@@ -195,12 +195,29 @@ func (s *Server) releaseStateDir() {
 	s.lock.release()
 }
 
-func (s *Server) applyWrite(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
+func (s *Server) applyWrite(ctx context.Context, req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
 	if !s.beginWrite() {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "write: the helper is shutting down")
 	}
-	defer s.endWrite()
-	return s.writes.apply(req)
+	type result struct {
+		response *ownsandv1.WriteFileResponse
+		err      error
+	}
+	// A file operation can outlive its stream. Keep the write admitted
+	// through cleanup and let the worker finish after the handler leaves.
+	done := make(chan result, 1)
+	go func() {
+		response, err := s.writes.apply(req)
+		s.endWrite()
+		done <- result{response: response, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-done:
+		return r.response, r.err
+	}
 }
 
 // GuestOS returns the GuestOs of the running operating system.
@@ -248,6 +265,7 @@ func (s *Server) SetClock(_ context.Context, req *connect.Request[ownsandv1.SetC
 
 // frameSender serializes sends on one Serve stream.
 type frameSender struct {
+	ctx    context.Context
 	mu     sync.Mutex
 	stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]
 }
@@ -255,22 +273,22 @@ type frameSender struct {
 func (fs *frameSender) send(f *ownsandv1.DataFrame) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+	// Cancellation can race with a completed write or occur while a
+	// response is waiting for the send lock.
+	if err := fs.ctx.Err(); err != nil {
+		return err
+	}
 	return fs.stream.Send(&ownsandv1.ServeResponse{Frame: f})
 }
 
 // Serve handles the DataFrame requests of one agent stream. Each request
-// runs on its own goroutine; execs keep running after the stream ends.
+// has its own response goroutine. Execs and admitted writes can outlive it.
 func (s *Server) Serve(ctx context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
 	ctx, cancel := context.WithCancel(ctx)
-	out := &frameSender{stream: stream}
+	out := &frameSender{ctx: ctx, stream: stream}
 	var wg sync.WaitGroup
-	// The handlers end only when ctx ends or their work finishes. Deferred
-	// calls run last in, first out, so deferring cancel and then Wait would
-	// wait for the handlers before it cancels them, and a receive error
-	// (for example an oversize frame) would reach the client only after
-	// every running exec ended. A client half-close (io.EOF) keeps the wait
-	// without a cancel: the handlers finish the responses of the requests
-	// that already arrived. A receive error cancels first.
+	// A client half-close lets the handlers finish their responses. A
+	// terminal receive error cancels them before waiting for them to exit.
 	defer func() {
 		wg.Wait()
 		cancel()
@@ -332,7 +350,7 @@ func (s *Server) handle(ctx context.Context, out *frameSender, f *ownsandv1.Data
 	case *ownsandv1.DataFrame_FileReadRequest:
 		s.serveRead(ctx, out, f, p.FileReadRequest)
 	case *ownsandv1.DataFrame_FileWriteChunk:
-		resp, err := s.applyWrite(p.FileWriteChunk)
+		resp, err := s.applyWrite(ctx, p.FileWriteChunk)
 		if err != nil {
 			s.sendError(out, f, err)
 			return
