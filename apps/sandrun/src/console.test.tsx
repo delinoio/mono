@@ -2316,7 +2316,7 @@ describe("integrations", () => {
     await click(screen.getByRole("combobox", { name: "Organization" }));
     await click(await screen.findByRole("option", { name: /Northwind Labs/ }));
     expect(
-      await screen.findByText("northwind-claude · Claude Code"),
+      await screen.findByText(`${"W".repeat(64)} · Claude Code`),
     ).toBeTruthy();
     expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
     expect(requests).toEqual([

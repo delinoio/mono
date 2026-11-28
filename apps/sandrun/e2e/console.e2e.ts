@@ -2459,6 +2459,146 @@ describe("integrations", () => {
     ).toBeVisible();
   });
 
+  test("fits agent integration titles and actions on narrow screens", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longName = "W".repeat(64);
+    const list = screen.getByRole("list", "Agent integrations");
+    const measureTitle = async (name: string) => {
+      const titleText = `${name} · Claude Code`;
+      await expect(list.getByText(titleText, { exact: true })).toBeVisible();
+      return browser.evaluate(
+        ({ name, titleText }) => {
+          const list = document.querySelector(
+            'ul[aria-label="Agent integrations"]',
+          );
+          const title = Array.from(
+            list?.querySelectorAll(".list-title") ?? [],
+          ).find((title) => title.textContent === titleText);
+          const column = title?.closest(".list-main");
+          const row = title?.closest("li");
+          if (!list || !title?.firstChild || !column || !row) {
+            throw new Error(`Missing agent integration row for ${name}`);
+          }
+
+          const range = document.createRange();
+          range.setStart(title.firstChild, 0);
+          range.setEnd(title.firstChild, name.length);
+          const nameLines = range.getClientRects().length;
+          range.selectNodeContents(title);
+          const fragments = Array.from(range.getClientRects());
+          const actions = Array.from(row.querySelectorAll("button"), (button) =>
+            button.getBoundingClientRect(),
+          );
+          const bounds = [
+            list.getBoundingClientRect(),
+            column.getBoundingClientRect(),
+          ];
+
+          return {
+            nameLines,
+            titleLines: new Set(fragments.map((rect) => rect.top)).size,
+            titleFits: fragments.every((rect) =>
+              bounds.every(
+                (box) =>
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  rect.left >= box.left &&
+                  rect.right <= box.right &&
+                  rect.top >= box.top &&
+                  rect.bottom <= box.bottom,
+              ),
+            ),
+            clearsActions: fragments.every((rect) =>
+              actions.every(
+                (action) =>
+                  rect.right <= action.left ||
+                  rect.left >= action.right ||
+                  rect.bottom <= action.top ||
+                  rect.top >= action.bottom,
+              ),
+            ),
+            documentFits:
+              document.documentElement.scrollWidth ===
+              document.documentElement.clientWidth,
+          };
+        },
+        { name, titleText },
+      );
+    };
+
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open(`/orgs/${ACME}/integrations`);
+    const shortRow = list
+      .getByRole("listitem")
+      .filter({ hasText: "claude-team · Claude Code" });
+    await expect(shortRow.getByRole("button", "Edit")).toBeVisible();
+    await expect(shortRow.getByRole("button", "Delete")).toBeVisible();
+    const short = await measureTitle("claude-team");
+    expect(short.titleLines).toBe(1);
+    expect(short.titleFits).toBe(true);
+
+    for (const [organizationId, role] of [
+      [ACME, "owner"],
+      [GLOBEX, "admin"],
+    ]) {
+      await browser.setViewport({ width: 1024, height: 844 });
+      await app.open(`/orgs/${organizationId}/integrations`);
+      await screen.getByRole("button", "Create agent integration").tap();
+      const create = screen.getByRole("dialog", "Create an agent integration");
+      await create.getByLabel("Name", { exact: true }).fill(longName);
+      await create
+        .getByLabel("Environment key", { exact: true })
+        .fill("fixture-key");
+      await create.getByRole("button", "Create integration").tap();
+      await expect(create).toBeHidden();
+
+      await browser.setViewport({ width: 320, height: 844 });
+      const layout = await measureTitle(longName);
+      expect(layout.nameLines, `${role}: name wraps`).toBeGreaterThan(1);
+      expect(layout.titleFits, `${role}: title fits`).toBe(true);
+      expect(layout.clearsActions, `${role}: title clears actions`).toBe(true);
+      expect(layout.documentFits, `${role}: document fits`).toBe(true);
+
+      const row = list
+        .getByRole("listitem")
+        .filter({ hasText: `${longName} · Claude Code` });
+      const edit = screen.getByRole("dialog", `Edit ${longName}`);
+      await row.getByRole("button", "Edit", { exact: true }).tap();
+      await expect(edit.getByLabel("Name", { exact: true })).toHaveValue(
+        longName,
+      );
+      await browser.keyboard.press("Escape");
+      await expect(edit).toBeHidden();
+
+      const remove = screen.getByRole("alertdialog", `Delete ${longName}?`);
+      await row.getByRole("button", "Delete", { exact: true }).tap();
+      await expect(remove).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(remove).toBeHidden();
+    }
+
+    await app.open(`/orgs/${NORTHWIND}/integrations`);
+    const member = await measureTitle(longName);
+    expect(member.nameLines, "member: name wraps").toBeGreaterThan(1);
+    expect(member.titleFits, "member: title fits").toBe(true);
+    expect(member.documentFits, "member: document fits").toBe(true);
+    const memberRow = list
+      .getByRole("listitem")
+      .filter({ hasText: `${longName} · Claude Code` });
+    await expect(
+      memberRow.getByRole("button", "Edit", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      memberRow.getByRole("button", "Delete", { exact: true }),
+    ).toHaveCount(0);
+  });
+
   test("removes and audits the OwnSand link only after confirmation", async ({
     app,
     browser,
