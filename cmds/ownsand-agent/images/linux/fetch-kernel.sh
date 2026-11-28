@@ -50,10 +50,24 @@ esac
 
 stage="$(mktemp -d "${out_dir}${out_name}.download.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+cancel_download() {
+  trap '' INT TERM
+  local pid="${!:-}"
+  if [ -n "$pid" ]; then
+    # Use the job table to avoid signaling a recycled PID after curl exits.
+    # SIGKILL also stops the child before it resets Bash's signal handlers.
+    kill -KILL %+ 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  exit "$1"
+}
+trap 'cancel_download 130' INT
+trap 'cancel_download 143' TERM
 tmp="$stage/$out_name"
-curl -fsSL -o "$tmp" "$url"
+# Bash can run the signal traps during wait. The sole background job is
+# available through $! as soon as Bash starts it.
+curl -fsSL -o "$tmp" "$url" &
+wait "$!"
 # Hash standard input so a newline in the path cannot affect verification.
 if ! checksum="$(sha256sum < "$tmp")" || [ "${checksum%% *}" != "$sha256" ]; then
   echo "could not verify the downloaded kernel against SHA-256 $sha256" >&2
