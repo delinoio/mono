@@ -3126,14 +3126,14 @@ const realFlock = spawnSync("sh", ["-c", "command -v flock"], {
   encoding: "utf8",
 }).stdout?.trim();
 const hasPgrep = spawnSync("sh", ["-c", "command -v pgrep"]).status === 0;
+const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 const isProxyLoad = (call) => call.startsWith("docker exec -i ");
 const dropletDeploy = join(root, "scripts/ci/droplet-deploy.sh");
 const skipDroplet =
   skip ||
   (!realFlock && "flock is not installed") ||
-  (spawnSync("sh", ["-c", "command -v python3"]).status !== 0 &&
-    "python3 is not installed") ||
+  (!hasPython && "python3 is not installed") ||
   deadlineSkipReason();
 const dropletDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const dropletImage = `registry.digitalocean.com/delino/api@sha256:${"e".repeat(64)}`;
@@ -3291,7 +3291,17 @@ function setupDroplet(
     while [[ -d "$STUB_DIR" && ! -e "$STUB_DIR/release-docker" ]]; do sleep 0.05; done
   fi
 fi
+if [[ "$1" == --host ]]; then
+  [[ "$2" == "${systemDockerHost}" && -z "\${DOCKER_CONTEXT:-}" ]] || exit 2
+  shift 2
+fi
 case "$1" in
+  container)
+    case "$2" in
+      ls) echo caddy-id ;;
+      inspect) echo '${caddyImage}|true|local' ;;
+      *) exit 1 ;;
+    esac ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3357,6 +3367,10 @@ case "$1" in
       exit 0
     fi
     active="$STUB_DIR/active-caddy.json"
+    if [[ "$2" == -i && "\${STUB_CADDY_STALE:-}" == 1 ]]; then
+      jq '.logging = {}' "$active" > "$active.new"
+      mv "$active.new" "$active"
+    fi
     read -r checksum _ < <(cksum < "$active")
     etag="$(printf '"/config/ %s"' "$checksum")"
     if [[ "$2" == -i ]]; then
@@ -3376,10 +3390,21 @@ case "$1" in
         *) cat > "$active"; echo -n 200 ;;
       esac
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
-      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' "$DROPLET_ROOT"/caddy/sites/*.caddy |
-        jq -Rn '{apps: {http: {servers: {srv0: {routes: [inputs | split(" ") |
+      [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
+      shopt -s nullglob
+      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' /dev/null "$DROPLET_ROOT"/caddy/sites/*.caddy |
+        jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" '{apps: {
+          tls: {automation: {policies: [{issuers: [{email: $email}]}]}},
+          http: {servers: {srv0: {routes: [inputs | split(" ") |
           {match: [{host: [.[0]]}], handle: [{handler: "subroute",
             routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]}]}]}]}]}}}}}'
+    elif [[ "$*" == *'%{http_code}'*'%header{etag}'* ]]; then
+      case "\${STUB_CADDY_READ:-}" in
+        unavailable) exit 1 ;;
+        invalid-tag) etag= ;;
+      esac
+      cat "$active"
+      printf '\\n200\\n%s' "$etag"
     elif [[ "$*" == *'%header{etag}'* ]]; then
       printf '%s' "$etag"
     else
@@ -6983,7 +7008,14 @@ case "$1" in
     printf '%s true %s\\n' "\${!#}" "$driver" > "$STUB_DIR/container"
     ;;
   exec)
-    if [[ "$*" == *wget* ]]; then
+    if [[ "$2" == caddy-id && "$3" == caddy && "$4" == adapt ]]; then
+      printf '{}\\n'
+    elif [[ "$2" == caddy-id && "$3" == curl ]]; then
+      printf '{}\\n200\\n"/config/ abcd"'
+    elif [[ "$2" == -i && "$3" == caddy-id && "$4" == curl ]]; then
+      cmp -s <(printf '{}\\n') - || exit 1
+      printf '200'
+    elif [[ "$*" == *wget* ]]; then
       if [[ -n "\${STUB_WGET_IGNORES_TERM:-}" ]]; then trap '' TERM; fi
       if [[ -n "\${STUB_WGET_DELAY:-}" ]]; then sleep "$STUB_WGET_DELAY"; fi
       count="$(cat "$STUB_DIR/wget.count" 2> /dev/null || echo 0)"
@@ -7054,6 +7086,9 @@ function runCaddy(t, options) {
 }
 
 const caddyReadiness = { skip: skip || deadlineSkipReason() };
+const caddyReloadFixture = {
+  skip: caddyReadiness.skip || (!hasPython && "python3 is not installed"),
+};
 const caddyZeroDeadline = {
   skip: skip || deadlineSkipReason({ needsTimeout: false }),
 };
@@ -7067,12 +7102,18 @@ const caddyState = `${systemDocker} inspect --format {{.State.Status}} caddy`;
 const caddyProbe = `${systemDocker} exec caddy wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/`;
 const caddyImageInspect = `${systemDocker} image inspect ${caddyImage}`;
 const caddyPull = `${systemDocker} pull ${caddyImage}`;
-const caddyReload = `${systemDocker} exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyAdminOptions =
+  "curl --disable --silent --show-error --noproxy * --max-time 20";
+const caddyAdminUrl = "http://127.0.0.1:2019/config/";
+const caddyRead = `${systemDocker} exec caddy-id ${caddyAdminOptions} --fail --write-out \\n%{http_code}\\n%header{etag} ${caddyAdminUrl}`;
+const caddyLoad = `${systemDocker} exec -i caddy-id ${caddyAdminOptions} --header If-Match: "/config/ abcd" --header Content-Type: application/json --header Caddy-Config-Source-File: /etc/caddy/Caddyfile --header Caddy-Config-Source-Adapter: caddyfile --data-binary @- --output /dev/stderr --write-out %{http_code} ${caddyAdminUrl}`;
+const caddyReload = [caddyAdapt, caddyRead, caddyLoad];
 const caddyLogs = `DOCKER_CONTEXT= ${systemDocker} logs caddy`;
 
 test(
   "start-caddy uses the system daemon for create, start and reload",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const endpoint of alternateDockerSelectors) {
       for (const [inspect, operations] of [
@@ -7081,7 +7122,7 @@ test(
           `${caddyImage} false`,
           [caddyInspect, caddyStart, caddyState, caddyProbe],
         ],
-        [`${caddyImage} true`, [caddyInspect, caddyReload]],
+        [`${caddyImage} true`, [caddyInspect, ...caddyReload]],
       ]) {
         const result = runCaddy(t, { endpoint, inspect });
         assert.equal(result.status, 0, result.stderr);
@@ -7104,11 +7145,213 @@ test("start-caddy creates a missing container", caddyReadiness, (t) => {
   ]);
 });
 
-test("start-caddy reloads a running container", { skip }, (t) => {
+test("start-caddy reloads a running container", caddyReloadFixture, (t) => {
   const result = runCaddy(t, { inspect: `${caddyImage} true` });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [caddyList, caddyInspect, caddyReload]);
+  assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
 });
+
+function reloadCaddyUnderLock(setup, env = {}) {
+  writeFileSync(join(setup.dir, "calls.log"), "");
+  return spawnSync(
+    realFlock,
+    [
+      join(setup.deployRoot, "state/.proxy.lock"),
+      "bash",
+      startCaddy,
+      caddyImage,
+      setup.deployRoot,
+      "delino",
+    ],
+    { encoding: "utf8", env: setup.spawnEnv(env) },
+  );
+}
+
+test(
+  "start-caddy blocks a retained route after a lost load until deployment reconciles it",
+  { skip: skipDroplet },
+  (t) => {
+    const oldState = {
+      old: ["old1"],
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+      previous: `${oldestImage}\n`,
+    };
+    for (const existing of [true, false]) {
+      const setup = setupDroplet(t, httpArgs, existing ? oldState : {});
+      const lost = executeDroplet(setup, httpArgs, { STUB_RELOAD: "lost" });
+      assert.equal(lost.status, 1, lost.stderr);
+      assert.match(lost.stderr, /route switch for api is unresolved/);
+      const site = "caddy/sites/api.caddy";
+      const backup = `${site}.previous.${dropletDeploymentUuid.replaceAll("-", "")}`;
+      const paths = [site, backup, "state/api.current", "state/api.previous"];
+      const before = paths.map(setup.read);
+      const liveFile = join(setup.dir, "active-caddy.json");
+      const active = readFileSync(liveFile, "utf8");
+      assert.match(before[0], new RegExp(expectedApiDial));
+      assert.deepEqual(
+        before.slice(1),
+        existing
+          ? [oldState.route, oldState.state, oldState.previous]
+          : [undefined, undefined, undefined],
+      );
+
+      const blocked = reloadCaddyUnderLock(setup);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /api\.example\.com.*deployment or rollback/);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), active);
+      assert.deepEqual(paths.map(setup.read), before);
+      assert.equal(existsSync(join(setup.dir, "removed-old1")), false);
+
+      const retryUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+      writeFileSync(join(setup.dir, "id-source"), `${retryUuid}\n`);
+      const retry = executeDroplet(setup, httpArgs, {}, undefined);
+      assert.equal(retry.status, 0, retry.stderr);
+      const dial = `api-${retryUuid.replaceAll("-", "")}:8080`;
+      assert.equal(activeDial(setup.dir), dial);
+      assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+      assert.equal(
+        setup.read("state/api.previous"),
+        existing ? oldState.state : undefined,
+      );
+      const email = "updated@example.com";
+      const reload = reloadCaddyUnderLock(setup, { STUB_CADDY_EMAIL: email });
+      assert.equal(reload.status, 0, reload.stderr);
+      assert.deepEqual(setup.calls().slice(0, -1), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.match(
+        setup.calls().at(-1),
+        /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
+      );
+      assert.equal(activeDial(setup.dir), dial);
+      const live = JSON.parse(readFileSync(liveFile, "utf8"));
+      assert.equal(
+        live.apps.tls.automation.policies[0].issuers[0].email,
+        email,
+      );
+    }
+  },
+);
+
+test(
+  "start-caddy blocks removal of a live service route",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, { route: oldApiRoute });
+    rmSync(join(setup.deployRoot, "caddy/sites/api.caddy"));
+    mkdirSync(join(setup.deployRoot, "state"));
+    const result = reloadCaddyUnderLock(setup);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /api\.example\.com.*deployment or rollback/);
+    assert.deepEqual(setup.calls(), [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+    ]);
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
+
+test(
+  "start-caddy fails closed on an unusable candidate or live snapshot",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, {
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+    });
+    const liveFile = join(setup.dir, "active-caddy.json");
+    const active = readFileSync(liveFile, "utf8");
+    for (const [env, diagnostic, calls] of [
+      [{ STUB_CADDY_ADAPT_FAIL: "1" }, /could not adapt/, []],
+      [
+        { STUB_CADDY_READ: "unavailable" },
+        /could not read the live/,
+        [caddyRead],
+      ],
+      [
+        { STUB_CADDY_READ: "invalid-tag" },
+        /lacks a successful status or valid tag/,
+        [caddyRead],
+      ],
+    ]) {
+      const result = reloadCaddyUnderLock(setup, env);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, diagnostic);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        ...calls,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), active);
+    }
+
+    for (const [live, diagnostic] of [
+      [
+        "invalid JSON",
+        /cannot read service routes from the live Caddy configuration/,
+      ],
+      [
+        active.replace('"reverse_proxy"', '"static_response"'),
+        /unrecognized service route for api\.example\.com/,
+      ],
+    ]) {
+      writeFileSync(liveFile, live);
+      const result = reloadCaddyUnderLock(setup);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, diagnostic);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), live);
+    }
+  },
+);
+
+test(
+  "start-caddy rejects a stale tag without applying the candidate",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, {
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+    });
+    const result = reloadCaddyUnderLock(setup, {
+      STUB_CADDY_EMAIL: "updated@example.com",
+      STUB_CADDY_STALE: "1",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /live Caddy configuration changed.*HTTP 412/);
+    assert.deepEqual(setup.calls().slice(0, -1), [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+    ]);
+    assert.match(setup.calls().at(-1), /exec -i caddy-id .*If-Match:/);
+    const active = JSON.parse(
+      readFileSync(join(setup.dir, "active-caddy.json"), "utf8"),
+    );
+    assert.deepEqual(active.logging, {});
+    assert.equal(active.apps.tls, undefined);
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
 
 test("start-caddy starts a stopped container", caddyReadiness, (t) => {
   const result = runCaddy(t, { inspect: `${caddyImage} false` });
@@ -7177,7 +7420,7 @@ test(
 
 test(
   "start-caddy migrates same-image legacy containers and then reuses them",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const running of ["true", "false"]) {
       const run = setupCaddy(t, {
@@ -7200,7 +7443,7 @@ test(
       const second = run();
       assert.equal(second.status, 0, second.stderr);
       assert.equal(second.container, first.container);
-      assert.deepEqual(second.calls, [caddyList, caddyInspect, caddyReload]);
+      assert.deepEqual(second.calls, [caddyList, caddyInspect, ...caddyReload]);
     }
   },
 );
@@ -7272,7 +7515,7 @@ test(
 
 test(
   "start-caddy needs no pull for a same-image container",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const running of ["true", "false"]) {
       const result = runCaddy(t, {
@@ -7338,7 +7581,7 @@ test(
 
     const rerun = run();
     assert.equal(rerun.status, 0, rerun.stderr);
-    assert.deepEqual(rerun.calls, [caddyList, caddyInspect, caddyReload]);
+    assert.deepEqual(rerun.calls, [caddyList, caddyInspect, ...caddyReload]);
     assert.equal(rerun.container, result.container);
   },
 );
@@ -7377,23 +7620,27 @@ test(
   },
 );
 
-test("start-caddy fails with the Docker diagnostic", { skip }, (t) => {
-  for (const [inspect, fail] of [
-    [`${caddyImage} false`, "start"],
-    [`${caddyImage} true`, "exec"],
-    [undefined, "run"],
-    ["caddy:other true", "run"],
-  ]) {
-    const result = runCaddy(t, { inspect, fail });
-    const label = `${inspect} ${fail}`;
-    assert.notEqual(result.status, 0, label);
-    assert.match(
-      result.stderr,
-      new RegExp(`Error response from daemon: stub ${fail} failed`),
-      label,
-    );
-  }
-});
+test(
+  "start-caddy fails with the Docker diagnostic",
+  caddyReloadFixture,
+  (t) => {
+    for (const [inspect, fail] of [
+      [`${caddyImage} false`, "start"],
+      [`${caddyImage} true`, "exec"],
+      [undefined, "run"],
+      ["caddy:other true", "run"],
+    ]) {
+      const result = runCaddy(t, { inspect, fail });
+      const label = `${inspect} ${fail}`;
+      assert.notEqual(result.status, 0, label);
+      assert.match(
+        result.stderr,
+        new RegExp(`Error response from daemon: stub ${fail} failed`),
+        label,
+      );
+    }
+  },
+);
 
 test("start-caddy rejects bad usage before any change", { skip }, (t) => {
   const result = runCaddy(t, { args: [caddyImage, "/srv/delino"] });
@@ -8031,15 +8278,19 @@ test("start-caddy fails when the container disappears", caddyReadiness, (t) => {
   );
 });
 
-test("start-caddy does not wait on the reload path", { skip }, (t) => {
-  const result = runCaddy(t, {
-    inspect: `${caddyImage} true`,
-    state: "exited",
-    wgetFails: "always",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [caddyList, caddyInspect, caddyReload]);
-});
+test(
+  "start-caddy does not wait on the reload path",
+  caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, {
+      inspect: `${caddyImage} true`,
+      state: "exited",
+      wgetFails: "always",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
+  },
+);
 
 test("start-caddy rejects a bad readiness setting", { skip }, (t) => {
   for (const env of [
