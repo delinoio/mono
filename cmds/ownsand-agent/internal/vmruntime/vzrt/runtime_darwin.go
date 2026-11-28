@@ -40,7 +40,6 @@ const (
 	// macOSReadyTimeout covers a macOS cold boot, which takes far longer
 	// than a Linux boot.
 	macOSReadyTimeout     = 5 * time.Minute
-	dialTimeout           = 10 * time.Second
 	snapshotResumeTimeout = 10 * time.Second
 )
 

@@ -6,9 +6,7 @@ package vzrt
 
 import (
 	"context"
-	"errors"
 	"net"
-	"time"
 
 	"github.com/Code-Hex/vz/v3"
 )
@@ -71,40 +69,19 @@ func WatchStopped(machine *vz.VirtualMachine) <-chan struct{} {
 // device of machine. It gives up when ctx ends, after dialTimeout or when
 // exited is closed.
 func DialGuest(ctx context.Context, machine *vz.VirtualMachine, port uint32, exited <-chan struct{}) (net.Conn, error) {
-	devices := machine.SocketDevices()
-	if len(devices) == 0 {
-		return nil, errors.New("vzrt: the VM has no socket device")
-	}
-	type result struct {
-		conn net.Conn
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		c, err := devices[0].Connect(port)
-		if err != nil {
-			ch <- result{nil, err}
-			return
+	return dialGuest(ctx, func() guestConnector {
+		devices := machine.SocketDevices()
+		if len(devices) == 0 {
+			return nil
 		}
-		ch <- result{c, nil}
-	}()
-	timer := time.NewTimer(dialTimeout)
-	defer timer.Stop()
-	select {
-	case res := <-ch:
-		return res.conn, res.err
-	case <-ctx.Done():
-	case <-timer.C:
-	case <-exited:
-	}
-	// Close a connection that completes after the caller gave up.
-	go func() {
-		if res := <-ch; res.conn != nil {
-			res.conn.Close()
+		device := devices[0]
+		return func() (net.Conn, error) {
+			conn, err := device.Connect(port)
+			// Keep a nil native connection nil when converting it to net.Conn.
+			if conn == nil {
+				return nil, err
+			}
+			return conn, err
 		}
-	}()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return nil, errors.New("vzrt: connect to the guest helper timed out")
+	}, exited)
 }
