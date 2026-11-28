@@ -219,28 +219,30 @@ func (a *app) newFlags(name string) *flag.FlagSet {
 // parse parses fs and applies the global settings. Flags may follow
 // positional arguments; "--" ends flag parsing.
 func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
-	return a.parseUntil(fs, args, -1)
+	operands, _, err := a.parseUntil(fs, args, -1)
+	return operands, err
 }
 
 // parseUntil is parse that stops reading flags after stopAfter positional
 // arguments (-1: never), so that `session exec <id> <command> -flag` keeps
-// the command's own flags.
-func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]string, error) {
+// the command's own flags. It also reports whether it consumed a terminator.
+func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]string, bool, error) {
 	var positional []string
+	var terminated bool
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				if err := a.printFlags(fs); err != nil {
-					return nil, err
+					return nil, false, err
 				}
-				return nil, &exitError{code: ExitOK}
+				return nil, false, &exitError{code: ExitOK}
 			}
-			return nil, usageErr("%s: %v", fs.Name(), err)
+			return nil, false, usageErr("%s: %v", fs.Name(), err)
 		}
 		rest := fs.Args()
-		consumedDash := endedWithTerminator(fs, args[:len(args)-len(rest)])
-		if len(rest) == 0 || consumedDash {
-			if consumedDash && len(positional) > 0 && stopAfter >= 0 {
+		terminated = endedWithTerminator(fs, args[:len(args)-len(rest)])
+		if len(rest) == 0 || terminated {
+			if terminated && len(positional) > 0 && stopAfter >= 0 {
 				positional = append(positional, "--")
 			}
 			positional = append(positional, rest...)
@@ -254,7 +256,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		}
 	}
 	if err := a.applyGlobals(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -266,7 +268,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 			a.g.outputSet = true
 		}
 	})
-	return positional, nil
+	return positional, terminated, nil
 }
 
 // endedWithTerminator reports whether the tokens that fs.Parse consumed
@@ -330,7 +332,7 @@ func (a *app) applyGlobals() error {
 func (a *app) run(ctx context.Context, args []string) error {
 	a.g.output = "text"
 	root := a.newFlags(rootFlagSetName)
-	rest, err := a.parseUntil(root, args, 1)
+	rest, terminated, err := a.parseUntil(root, args, 1)
 	if err != nil {
 		return err
 	}
@@ -346,8 +348,16 @@ func (a *app) run(ctx context.Context, args []string) error {
 		_, err := fmt.Fprintln(a.env.Stdout, Version)
 		return err
 	}
+	dispatch := func(cmd commandFunc, name string, operands []string) error {
+		if terminated {
+			// Restore the flag boundary for the handler's flag set. Any
+			// separator between the session ID and guest command stays in place.
+			operands = append([]string{"--"}, operands...)
+		}
+		return cmd(a, ctx, name, operands)
+	}
 	if cmd, ok := singleCommands[group]; ok {
-		return cmd(a, ctx, group, rest[1:])
+		return dispatch(cmd, group, rest[1:])
 	}
 	subs, ok := commandTable[group]
 	if !ok {
@@ -360,7 +370,7 @@ func (a *app) run(ctx context.Context, args []string) error {
 	if !ok {
 		return usageErr("unknown command %q %q; subcommands: %s", group, rest[1], strings.Join(subNames(subs), ", "))
 	}
-	return cmd(a, ctx, group+" "+rest[1], rest[2:])
+	return dispatch(cmd, group+" "+rest[1], rest[2:])
 }
 
 type commandFunc func(a *app, ctx context.Context, name string, args []string) error
