@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -3218,6 +3219,87 @@ func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
 // TestFailedPauseAndResumeKeepTheRecordedState checks that the manager records
 // PAUSED or RUNNING only when the runtime reports success, for example when a
 // runtime refuses a pause or a resume because the helper of the sandbox exited.
+func TestPauseResumeRejectsEndedContextBeforeDispatch(t *testing.T) {
+	for _, name := range []string{"pause", "resume"} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			pause := func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			resume := func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+			}
+			change, repeat := pause, resume
+			want := ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			if name == "resume" {
+				if _, err := pause(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				change, repeat = resume, pause
+				want = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+			}
+			before := e.m.StateEntry(id)
+			pausedBefore, pausesBefore, resumesBefore := e.rt.vmState(id)
+			checkRejected := func(err error, cause error) {
+				t.Helper()
+				var ce *CommandError
+				if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || !strings.Contains(ce.Message, cause.Error()) {
+					t.Fatalf("command error = %v, want ABORTED with %v", err, cause)
+				}
+				if after := e.m.StateEntry(id); !proto.Equal(after, before) {
+					t.Fatalf("sandbox changed after rejection: before %v, after %v", before, after)
+				}
+				if paused, pauses, resumes := e.rt.vmState(id); paused != pausedBefore || pauses != pausesBefore || resumes != resumesBefore {
+					t.Fatalf("runtime changed after rejection: paused=%t, pauses=%d, resumes=%d", paused, pauses, resumes)
+				}
+			}
+
+			unlock := lockSandbox(t, e, id)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := change(ctx)
+				result <- err
+			}()
+			stacks := make([]byte, 64<<10)
+			waitFor(t, func() bool {
+				n := runtime.Stack(stacks, true)
+				for trace := range strings.SplitSeq(string(stacks[:n]), "\n\n") {
+					header, _, _ := strings.Cut(trace, "\n")
+					blocked := strings.Contains(header, "sync.Mutex.Lock") || strings.Contains(header, "semacquire")
+					if blocked && strings.Contains(trace, "(*Manager).pauseResume(") {
+						return true
+					}
+				}
+				return false
+			})
+			cancel()
+			unlock()
+			checkRejected(<-result, context.Canceled)
+
+			expired, cancelDeadline := context.WithTimeout(context.Background(), 0)
+			defer cancelDeadline()
+			_, err := change(expired)
+			checkRejected(err, context.DeadlineExceeded)
+			if entry, err := repeat(ctx); err != nil || !proto.Equal(entry, before) {
+				t.Fatalf("idempotent command with canceled context = %v, %v", entry, err)
+			}
+			if entry, err := change(context.Background()); err != nil || entry.GetState() != want || entry.GetRevision().GetCounter() <= before.GetRevision().GetCounter() {
+				t.Fatalf("active command = %v, %v, want %v at a later revision", entry, err, want)
+			}
+			if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
+				t.Fatal(err)
+			}
+			var ce *CommandError
+			if _, err := change(ctx); !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+				t.Fatalf("command against a deleted sandbox with canceled context = %v, want FAILED_PRECONDITION", err)
+			}
+		})
+	}
+}
+
 func TestFailedPauseAndResumeKeepTheRecordedState(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()

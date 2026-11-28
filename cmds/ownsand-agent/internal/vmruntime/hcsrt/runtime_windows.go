@@ -687,8 +687,14 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := r.flushGuest(ctx, v); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := sys.pause(); err != nil {
 		return err
@@ -701,13 +707,16 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 }
 
 // Resume continues the vCPUs.
-func (r *Runtime) Resume(_ context.Context, m vmruntime.VM) error {
+func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
 	}
 	sys, err := v.system()
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := sys.resume(); err != nil {

@@ -1180,6 +1180,9 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		// A record kept live for a pending restart cleanup has no VM.
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
 	}
+	if err := ctx.Err(); err != nil {
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox command ended before runtime dispatch: %v", err)
+	}
 	if pause {
 		if err := m.rt.Pause(ctx, vm); err != nil {
 			m.logger.Error("pause failed", "sandbox_id", id, "error", err)

@@ -806,25 +806,34 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	r.flushForPause(ctx, v)
-	return r.pauseVM(ctx, v)
+	if err := r.flushForPause(ctx, v); err != nil {
+		return err
+	}
+	return r.pauseVM(ctx, ctx, v)
 }
 
-func (r *Runtime) flushForPause(ctx context.Context, v *vm) {
+func (r *Runtime) flushForPause(ctx context.Context, v *vm) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := guestsync.Sync(ctx, v.id, v.Dial); err != nil {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
 	}
+	return nil
 }
 
-func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
+func (r *Runtime) pauseVM(dispatchCtx, waitCtx context.Context, v *vm) error {
 	machine, _, err := v.current()
 	if err != nil {
+		return err
+	}
+	if err := dispatchCtx.Err(); err != nil {
 		return err
 	}
 	if err := machine.Pause(); err != nil {
 		return fmt.Errorf("vzrt: pause: %w", err)
 	}
-	if err := waitState(ctx, machine.State, vz.VirtualMachineStatePaused); err != nil {
+	if err := waitState(waitCtx, machine.State, vz.VirtualMachineStatePaused); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -841,6 +850,9 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	}
 	machine, _, err := v.current()
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := machine.Resume(); err != nil {
@@ -876,15 +888,14 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// A paused VM was flushed by its Pause; flush a running one before capture.
 	info, err := vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
 		func() error {
-			r.flushForPause(ctx, v)
-			if err := ctx.Err(); err != nil {
+			if err := r.flushForPause(ctx, v); err != nil {
 				return err
 			}
 			// Wait for a pause that started so SnapshotWithPause can resume
 			// the VM even if the channel closes during the native transition.
 			pauseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 			defer cancel()
-			return r.pauseVM(pauseCtx, v)
+			return r.pauseVM(ctx, pauseCtx, v)
 		},
 		func() error {
 			// Recover the source even when the snapshot context has ended.

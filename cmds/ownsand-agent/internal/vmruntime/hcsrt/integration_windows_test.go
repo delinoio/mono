@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,6 +178,90 @@ func logFailedVMConsoles(t *testing.T, vmsDir string) {
 	}
 }
 
+type sandboxVM struct {
+	vmruntime.VM
+	id string
+}
+
+func (v sandboxVM) SandboxID() string { return v.id }
+
+// cancelAtFlush cancels the parent when the guest flush derives its deadline.
+type cancelAtFlush struct {
+	context.Context
+	cancel  context.CancelFunc
+	started bool
+}
+
+func (c *cancelAtFlush) Deadline() (time.Time, bool) {
+	c.started = true
+	c.cancel()
+	return c.Context.Deadline()
+}
+
+func (e *env) requireGuestReady(id string, want bool) {
+	e.t.Helper()
+	guest, ok := e.m.Guest(id)
+	if !ok {
+		e.t.Fatal("source guest client is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := guest.CheckReady(ctx)
+	if (err == nil) != want {
+		e.t.Fatalf("guest readiness error = %v, want ready = %t", err, want)
+	}
+}
+
+func (e *env) checkNativePauseResume(rt vmruntime.Runtime, id string) {
+	e.t.Helper()
+	vm := sandboxVM{id: id}
+	base, cancel := context.WithCancel(context.Background())
+	cancel()
+	beforeFlush := &cancelAtFlush{Context: base, cancel: cancel}
+	if err := rt.Pause(beforeFlush, vm); err != context.Canceled || beforeFlush.started {
+		e.t.Fatalf("canceled pause = %v, started guest flush = %t", err, beforeFlush.started)
+	}
+	base, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	duringFlush := &cancelAtFlush{Context: base, cancel: cancel}
+	if err := rt.Pause(duringFlush, vm); err != context.Canceled || !duringFlush.started {
+		e.t.Fatalf("pause canceled during flush = %v, started guest flush = %t", err, duringFlush.started)
+	}
+	e.requireGuestReady(id, true)
+
+	// Force the flush's own timeout in a disposable guest. The pause
+	// command's parent stays active.
+	out, status := e.exec(id, "/bin/sh", "-ec", `
+		mv /bin/sync /bin/sync.ownsand-test
+		printf '#!/bin/sh\n: > /run/ownsand-test-sync-started\nsleep 45\n' > /bin/sync
+		chmod +x /bin/sync
+	`)
+	if !execSucceeded(status) {
+		e.t.Fatalf("install slow guest sync: %q %v", out, status)
+	}
+	pause := &ownsandv1.PauseSandboxCommand{SandboxId: id}
+	if entry, err := e.m.Pause(context.Background(), pause); err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		e.t.Fatalf("pause after guest flush timeout = %v, %v", entry, err)
+	}
+	if err := rt.Resume(base, vm); err != context.Canceled {
+		e.t.Fatalf("canceled resume = %v, want context.Canceled", err)
+	}
+	e.requireGuestReady(id, false)
+	resume := &ownsandv1.ResumeSandboxCommand{SandboxId: id}
+	if entry, err := e.m.Resume(context.Background(), resume); err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		e.t.Fatalf("active resume = %v, %v", entry, err)
+	}
+	out, status = e.exec(id, "/bin/sh", "-ec", `
+		test -f /run/ownsand-test-sync-started
+		mv -f /bin/sync.ownsand-test /bin/sync
+		rm /run/ownsand-test-sync-started
+	`)
+	if !execSucceeded(status) {
+		e.t.Fatalf("check and restore guest sync: %q %v", out, status)
+	}
+	e.t.Log("canceled pause and resume preserved native guest state; an active pause succeeded after the guest flush timed out")
+}
+
 func TestHyperVIntegration(t *testing.T) {
 	testHyperVIntegration(t, false)
 }
@@ -185,14 +270,56 @@ func TestHyperVLinuxBaseDiskSizing(t *testing.T) {
 	testHyperVIntegration(t, true)
 }
 
+func (e *env) requireCanceledSnapshot(st *store.Store, sandboxID string, cancelAtPause *atomic.Pointer[context.CancelFunc]) {
+	e.t.Helper()
+	id, err := uuidv7.NewString()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cancelAtPause != nil {
+		cancelAtPause.Store(&cancel)
+		defer cancelAtPause.Store(nil)
+	} else {
+		e.m.SetSnapshotPublishHookForTest(func(string) { cancel() })
+		defer e.m.SetSnapshotPublishHookForTest(nil)
+	}
+	snap, err := e.m.CreateSnapshot(ctx, &ownsandv1.CreateSnapshotCommand{SnapshotId: id, SandboxId: sandboxID})
+	var commandErr *sandboxes.CommandError
+	if ctx.Err() != context.Canceled || snap != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+		e.t.Fatalf("canceled snapshot = %v, %v; context error = %v", snap, err, ctx.Err())
+	}
+	dir, err := st.SnapshotDir(id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) || e.m.HasSnapshot(id) {
+		e.t.Fatalf("canceled snapshot is still present: directory error = %v", err)
+	}
+}
+
 func testHyperVIntegration(t *testing.T, diskSizing bool) {
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, envRootfs)
 	}
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	var cancelAtPause atomic.Pointer[context.CancelFunc]
+	handler := &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			// Hyper-V has finished pausing the source. Cancel before the disk copy.
+			if attr.Key == slog.MessageKey && attr.Value.String() == "VM paused" {
+				if cancel := cancelAtPause.Swap(nil); cancel != nil {
+					(*cancel)()
+				}
+			}
+			return attr
+		},
+	}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, handler))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		handler.Level = slog.LevelDebug
+		logger = slog.New(slog.NewTextHandler(os.Stderr, handler))
 	}
 	stateDir := os.Getenv(envStateDir)
 	if stateDir == "" {
@@ -282,16 +409,22 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 		t.Fatalf("NONE sandbox has a network device: %q", out)
 	}
 	start = time.Now()
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("pause and resume took %v", time.Since(start))
+	e.checkNativePauseResume(rt, sb.GetSandboxId())
+	t.Logf("pause and resume checks took %v", time.Since(start))
 	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
 		t.Fatalf("after resume %q", out)
 	}
+	e.requireCanceledSnapshot(st, sb.GetSandboxId(), &cancelAtPause)
+	e.requireGuestReady(sb.GetSandboxId(), true)
+	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
+		t.Fatal(err)
+	}
+	e.requireCanceledSnapshot(st, sb.GetSandboxId(), nil)
+	e.requireGuestReady(sb.GetSandboxId(), false)
+	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("canceled snapshots stayed unpublished and preserved the running or paused source state")
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
