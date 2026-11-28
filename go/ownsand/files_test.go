@@ -1336,6 +1336,170 @@ func TestWriteFileRetryStartedBeforeDeadlineMayFinishAfterIt(t *testing.T) {
 	}
 }
 
+func TestWriteFilePeerRetryRecoveryWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		endSession      bool
+		waitForExpiry   bool
+		holdReplacement bool
+		cancelCaller    bool
+		wantSessions    int
+		wantWrites      int
+	}{
+		{name: "session ends after expiry", endSession: true, waitForExpiry: true, wantSessions: 1, wantWrites: 2},
+		{name: "replacement setup crosses expiry", endSession: true, holdReplacement: true, wantSessions: 2, wantWrites: 2},
+		{name: "replacement sends in time", endSession: true, wantSessions: 2, wantWrites: 3},
+		{name: "timely retry acknowledges after expiry", waitForExpiry: true, wantSessions: 1, wantWrites: 2},
+		{name: "caller cancels after expiry", endSession: true, waitForExpiry: true, cancelCaller: true, wantSessions: 1, wantWrites: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const window = 750 * time.Millisecond
+			cp := newFakeCP(t)
+			c := cp.client(t, TransportPeerToPeer)
+			c.timing.recoveryWindow = window
+			c.timing.writeAttemptDeadline = 2 * time.Second
+			c.timing.p2pOpenTimeout = 5 * time.Second
+			s := cp.handle(t, c)
+			waitCtx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+			defer stop()
+			retryReply := make(chan struct{})
+			lostReply := make(chan struct{})
+			cp.p2pScript = func(n int) p2pAction {
+				switch n {
+				case 1:
+					return p2pAction{writeReplyGate: lostReply}
+				case 2:
+					return p2pAction{
+						writeReplyGate: retryReply,
+						endNow:         tc.endSession,
+						reason:         ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED,
+					}
+				default:
+					return p2pAction{}
+				}
+			}
+			initial, err := s.dp.route(waitCtx)
+			if err != nil || initial == nil {
+				t.Fatalf("initial peer setup: session=%v err=%v", initial, err)
+			}
+
+			if tc.holdReplacement {
+				cp.mu.Lock()
+				cp.openGate = make(chan struct{})
+				cp.mu.Unlock()
+			}
+
+			ctx, cancel := context.WithCancel(waitCtx)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.WriteFileBytes(ctx, "/w", []byte("data"), WriteOptions{})
+			}()
+			worker := requireReady(t, waitCtx, "the retry reaching the peer", func() bool {
+				return len(cp.agent.writeRequests()) >= 2
+			}, done)
+			// The first attempt timed out before the retry reached the peer.
+			// Waiting a full window from receipt therefore passes the recovery
+			// deadline while the retry can still accept a response.
+			afterExpiry := time.Now().Add(window)
+			if tc.waitForExpiry {
+				time.Sleep(time.Until(afterExpiry))
+			}
+			if tc.cancelCaller {
+				cancel()
+			}
+			close(retryReply)
+			if tc.holdReplacement {
+				worker = requireReady(t, waitCtx, "the replacement OpenSession reaching its gate", func() bool {
+					return cp.openSessionCount() >= 2
+				}, worker)
+				time.Sleep(time.Until(afterExpiry))
+				close(cp.openGate)
+			}
+
+			err = requireWorker(t, waitCtx, "after the peer reply or session end", worker)
+			reqs := cp.agent.writeRequests()
+			if n := cp.openSessionCount(); n != tc.wantSessions {
+				t.Errorf("opened %d peer sessions, want %d", n, tc.wantSessions)
+			}
+			if len(reqs) != tc.wantWrites {
+				t.Errorf("peer received %d writes, want %d", len(reqs), tc.wantWrites)
+			}
+			for _, req := range reqs[1:] {
+				if !proto.Equal(req, reqs[0]) {
+					t.Error("peer retry changed the write request")
+				}
+			}
+			if tc.holdReplacement {
+				if replacement := s.installedSession(); replacement == nil || replacement == initial || replacement.isDone() {
+					t.Error("the replacement session did not finish setup")
+				}
+			}
+			switch {
+			case tc.cancelCaller:
+				if err != context.Canceled {
+					t.Fatalf("write returned %v, want caller cancellation", err)
+				}
+			case tc.holdReplacement || (tc.endSession && tc.waitForExpiry):
+				var dp *DataPathError
+				if ctx.Err() != nil || !errors.As(err, &dp) || dp.Operation != "write-file" ||
+					dp.OperationID != reqs[0].GetWriteId() || !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, errAttemptDeadline) {
+					t.Fatalf("write returned %v with caller error %v, want a write DataPathError wrapping both deadlines", err, ctx.Err())
+				}
+			default:
+				if err != nil {
+					t.Fatalf("write did not accept the acknowledgement: %v", err)
+				}
+				if file, _ := cp.agent.file("/w"); string(file) != "data" {
+					t.Errorf("destination = %q, want data", file)
+				}
+			}
+			t.Logf("peer sessions=%d, write requests=%d, result=%v", cp.openSessionCount(), len(reqs), err)
+		})
+	}
+}
+
+func TestWriteFilePeerSessionEndsWithInactiveRecoveryWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		ends  int
+		wants int
+	}{
+		{name: "continues after session end", ends: 1, wants: 2},
+		{name: "stops after six session errors", ends: 6, wants: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.p2pScript = func(n int) p2pAction {
+				return p2pAction{endNow: n <= tc.ends, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}
+			}
+			c := cp.client(t, TransportPeerToPeer)
+			c.timing.recoveryWindow = time.Nanosecond
+			s := cp.handle(t, c)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			err := s.WriteFileBytes(ctx, "/w", []byte("data"), WriteOptions{})
+			if tc.ends < tc.wants {
+				if err != nil {
+					t.Fatalf("write did not continue with an inactive window: %v", err)
+				}
+			} else {
+				var ended *errSessionEnded
+				if !errors.As(err, &ended) || errors.Is(err, errRecoveryDeadline) {
+					t.Fatalf("write returned %v, want the sixth session error", err)
+				}
+			}
+			if opens, writes := cp.openSessionCount(), len(cp.agent.writeRequests()); opens != tc.wants || writes != tc.wants {
+				t.Fatalf("opened %d peer sessions and sent %d writes, want %d each", opens, writes, tc.wants)
+			}
+			t.Logf("peer sessions=%d, write requests=%d, result=%v", cp.openSessionCount(), len(cp.agent.writeRequests()), err)
+		})
+	}
+}
+
 func TestWriteFileRenewsGrantBeforeChunk(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)

@@ -128,8 +128,8 @@ type p2pAction struct {
 	failAfter int // close the data channel without a session-end frame
 	// frameBeforeEnd adds a frame immediately before endAfter sends the session end.
 	frameBeforeEnd func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
-	// endNow answers an exec request with a session-end frame before any
-	// frame, so the session ends before the agent accepted the request.
+	// endNow answers an exec or write request with a session-end frame
+	// instead of an operation response.
 	endNow bool
 	// failNow closes the data channel at an exec request without any frame
 	// and without a session-end frame.
@@ -156,6 +156,9 @@ type p2pAction struct {
 	// after the agent served it and before any chunk arrives. The request
 	// gets no further frame.
 	afterReadKeepalive func()
+	// writeReplyGate holds a received write's reply until the gate or the
+	// data channel closes.
+	writeReplyGate <-chan struct{}
 	// raw, when set, answers the request with this frame only.
 	raw func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
 }
@@ -226,7 +229,7 @@ type fakeCP struct {
 	iceFail      bool
 	// iceGate and openGate hold every GetIceServers or OpenSession request
 	// until the gate closes or the request context ends. The channel is
-	// created by the test before the first request and never replaced.
+	// configured by the test under cp.mu if requests have already started.
 	iceGate  chan struct{}
 	openGate chan struct{}
 	// gateErr, when set, is the error that a held request returns right
@@ -1620,6 +1623,17 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		res, err := cp.agent.write(f.GetFileWriteChunk(), nil)
 		if err != nil {
 			errFrame(err)
+			return
+		}
+		if act.writeReplyGate != nil {
+			select {
+			case <-act.writeReplyGate:
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		if act.endNow {
+			_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 			return
 		}
 		_ = s.send(frame(res))
