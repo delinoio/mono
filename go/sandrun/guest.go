@@ -169,34 +169,7 @@ if ($env:SANDRUN_SYNC_DELETE_LIST) {
     if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
   }
 }
-if ($env:SANDRUN_SYNC_REPLACE_FILE_LIST) {
-  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_FILE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
-    $t = Join-Path $ws $p
-    try {
-      $item = Get-Item -LiteralPath $t -Force
-    } catch [System.Management.Automation.ItemNotFoundException] {
-      continue
-    }
-    if ($item.Attributes -band [System.IO.FileAttributes]::Directory) {
-      # Keep a directory from an earlier apply. Unlink directory reparse points
-      # without recursing into their targets.
-      if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-        [System.IO.Directory]::Delete($t)
-      }
-    } else {
-      Remove-Item -LiteralPath $t -Force
-    }
-  }
-}
-if ($env:SANDRUN_SYNC_PRUNE_LIST) {
-  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
-    $t = Join-Path $ws $p
-    if (Test-Path -LiteralPath $t -PathType Container) { [System.IO.Directory]::Delete($t) }
-  }
-}
-if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
+if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST -or $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -226,7 +199,7 @@ public static class SandRunDirectoryIdentity {
     public static string Read(string workspace, string relativePath) {
         string[] parts = relativePath.Split('\\');
         string path = workspace;
-        // Check each parent before descending so alias pruning cannot traverse a junction.
+        // Check each parent before descending so identity lookup cannot traverse a junction.
         try {
             for (int i = 0; i < parts.Length - 1; i++) {
                 path = Path.Combine(path, parts[i]);
@@ -256,6 +229,50 @@ public static class SandRunDirectoryIdentity {
     }
 }
 '@
+}
+function Remove-ReplacedFile($p, $incoming) {
+  $t = Join-Path $ws $p
+  try {
+    $item = Get-Item -LiteralPath $t -Force
+  } catch [System.Management.Automation.ItemNotFoundException] {
+    return
+  }
+  if ($item.Attributes -band [System.IO.FileAttributes]::Directory) {
+    # Unlink directory reparse points without recursing into their targets.
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      [System.IO.Directory]::Delete($t)
+    } elseif ($incoming) {
+      $old = [SandRunDirectoryIdentity]::Read($ws, $p)
+      if ($null -eq $old -or $old -ne [SandRunDirectoryIdentity]::Read($ws, $incoming)) {
+        # Distinct directories still use strict, nonrecursive deletion.
+        [System.IO.Directory]::Delete($t)
+      }
+    }
+  } else {
+    Remove-Item -LiteralPath $t -Force
+  }
+}
+if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST) {
+  $paths = [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, [System.Text.Encoding]::UTF8)
+  if ($paths.Length % 2 -ne 0 -or $paths -contains '') { throw 'Incomplete sync alias replacement record' }
+  for ($i = 0; $i -lt $paths.Length; $i += 2) {
+    Remove-ReplacedFile $paths[$i] $paths[$i+1]
+  }
+}
+if ($env:SANDRUN_SYNC_REPLACE_FILE_LIST) {
+  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_FILE_LIST, [System.Text.Encoding]::UTF8)) {
+    if ($p -eq '') { continue }
+    Remove-ReplacedFile $p
+  }
+}
+if ($env:SANDRUN_SYNC_PRUNE_LIST) {
+  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_LIST, [System.Text.Encoding]::UTF8)) {
+    if ($p -eq '') { continue }
+    $t = Join-Path $ws $p
+    if (Test-Path -LiteralPath $t -PathType Container) { [System.IO.Directory]::Delete($t) }
+  }
+}
+if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   $paths = [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, [System.Text.Encoding]::UTF8)
   if ($paths.Length % 3 -ne 0) { throw 'Incomplete sync alias prune record' }
   for ($i = 0; $i -lt $paths.Length; $i += 3) {
@@ -288,7 +305,7 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
 exit 0`,
 	opCleanup: `$ProgressPreference = 'SilentlyContinue'
 $status = 0
-foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
+foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
   try {
     if ($f -and (Test-Path -LiteralPath $f -ErrorAction Stop)) {
       Remove-Item -LiteralPath $f -Force -ErrorAction Stop

@@ -1877,7 +1877,7 @@ func TestSyncRetryFileToDirectory(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
 func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
@@ -1887,16 +1887,19 @@ func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
-func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string)) {
+func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string), configureWorkspace func(*testing.T, string)) {
 	t.Helper()
 	for _, scenario := range []string{"first apply", "manifest write failure", "directory link", "ordinary deletion failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, guestOS)
 			ws := ds.GetWorkspacePath()
+			if configureWorkspace != nil {
+				configureWorkspace(t, ws)
+			}
 			child := incoming + "/nested/new.txt"
 			dir := newRepo(t, map[string]string{former: "old"}, nil, "")
 			p := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
