@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { pageLocale } from "@ui-sdk/core";
 import {
   Field,
   FieldDescription,
@@ -70,10 +71,7 @@ export type NumberInputProps = Omit<
 };
 
 function draftLocale(input: HTMLInputElement, locale: string | undefined) {
-  return (
-    locale ??
-    (input.closest("[lang]")?.getAttribute("lang") || navigator.language)
-  );
+  return locale ?? pageLocale(input) ?? "en-US";
 }
 
 function hasFraction(text: string, value: number | null, locale: string) {
