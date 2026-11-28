@@ -3617,6 +3617,11 @@ describe("runner profiles", () => {
     await browser.keyboard.type("linux-build-renamed");
     await edit.getByRole("button", "Save changes").tap();
     await expect(laterProfile).toBeHidden();
+    // A closing modal leaves the accessibility tree before its backdrop
+    // finishes the exit transition. Until the backdrop unmounts, the UI SDK
+    // swallows a press over it, so a link tap in that window does not
+    // navigate. Wait for the backdrop to go before the next tap.
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
 
     for (const page of ["Requests", "Runners"]) {
       await screen.getByRole("link", page).tap();
@@ -3656,6 +3661,8 @@ describe("runner profiles", () => {
     await expect(
       profiles.getByRole("listitem").filter({ hasText: "fixture-linux-197 ·" }),
     ).toBeVisible();
+    // The delete confirmation closes the same way as the editor above.
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
 
     for (const page of ["Requests", "Runners"]) {
       await screen.getByRole("link", page).tap();
