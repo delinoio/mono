@@ -520,18 +520,22 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 				return err
 			}
 		}
-		if bind {
-			// The request stays QUEUED until OwnSand created the sandbox, so
-			// a request that finds no capacity does not change state; the
-			// bound runner keeps the next pass from dispatching it again.
+		if req != nil {
 			cur, err := e.LockRequest(ctx, tx, req.ID)
 			if err != nil {
+				if !bind && isCode(err, connect.CodeNotFound) {
+					return errSkip
+				}
 				return err
 			}
 			if cur.State != reqQueued {
 				return errSkip
 			}
-			r.RequestID = req.ID
+			if bind {
+				// The request stays QUEUED until OwnSand creates the sandbox.
+				// The bound runner keeps the next pass from dispatching it again.
+				r.RequestID = req.ID
+			}
 		}
 		now := e.svc.NowUTC()
 		created, err := scanRunner(tx.QueryRow(ctx, `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state, request_id, pool_key,
