@@ -1665,6 +1665,107 @@ describe("OwnSand link", () => {
     };
   }
 
+  test("resets only this organization's work list pages after a dismissed removal succeeds", async () => {
+    const mock = createMockTransport();
+    const otherTransport = createMockTransport();
+    let completeRemoval!: () => void;
+    const removal = new Promise<void>((resolve) => {
+      completeRemoval = resolve;
+    });
+    const removed = rs.fn();
+    const link = createClient(OwnSandLinkService, mock);
+    const delayedLink = createRouterTransport((router) => {
+      router.rpc(
+        OwnSandLinkService.method.removeOwnSandLink,
+        async (request) => {
+          removed();
+          await removal;
+          return link.removeOwnSandLink(request);
+        },
+      );
+    });
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        return (
+          method.name === OwnSandLinkService.method.removeOwnSandLink.name
+            ? delayedLink
+            : mock
+        ).unary(method, ...args);
+      },
+    };
+    const client = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+      staleTime: Infinity,
+    });
+
+    const resetKeys = [];
+    const preservedKeys = [];
+    const methods: DescMethodUnary[] = [
+      WorkService.method.listRequests,
+      WorkService.method.listRunners,
+      DevSessionService.method.listDevSessions,
+    ];
+    for (const schema of methods) {
+      for (const includeEnded of [false, true]) {
+        for (const [organizationId, listTransport] of [
+          [MOCK_IDS.acme, transport],
+          [MOCK_IDS.northwind, transport],
+          [MOCK_IDS.acme, otherTransport],
+        ] as const) {
+          const key = createConnectQueryKey({
+            schema,
+            input: { organizationId, includeEnded, pageSize: PAGE_SIZE },
+            transport: listTransport,
+            cardinality: "infinite",
+          });
+          const page = create(schema.output);
+          client.setQueryData(key, {
+            pages: [page, page],
+            pageParams: ["", "next"],
+          });
+          if (organizationId === MOCK_IDS.acme && listTransport === transport) {
+            resetKeys.push(key);
+          } else {
+            preservedKeys.push(key);
+          }
+        }
+      }
+    }
+    const finiteKey = createConnectQueryKey({
+      schema: WorkService.method.listRequests,
+      input: { organizationId: MOCK_IDS.acme },
+      transport,
+      cardinality: "finite",
+    });
+    const finiteData = create(WorkService.method.listRequests.output);
+    client.setQueryData(finiteKey, finiteData);
+
+    await click(await screen.findByRole("button", { name: "Remove link" }));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Remove the OwnSand link?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Remove link" }));
+    expect(removed).toHaveBeenCalledOnce();
+    await act(async () => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    for (const key of resetKeys) {
+      expect(client.getQueryData(key)?.pageParams).toEqual(["", "next"]);
+    }
+
+    completeRemoval();
+    await screen.findByText("OwnSand is not linked");
+    for (const key of resetKeys) {
+      expect(client.getQueryData(key)).toBeUndefined();
+    }
+    for (const key of preservedKeys) {
+      expect(client.getQueryData(key)?.pageParams).toEqual(["", "next"]);
+    }
+    expect(client.getQueryData(finiteKey)).toBe(finiteData);
+  });
+
   async function openReplacement(key: string) {
     await click(await screen.findByRole("button", { name: "Replace API key" }));
     const dialog = screen.getByRole("dialog", { name: "Replace the API key" });
