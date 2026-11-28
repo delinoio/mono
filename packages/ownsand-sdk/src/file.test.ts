@@ -628,6 +628,31 @@ describe("file write", () => {
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
   });
 
+  test.each(["different", "empty"] as const)(
+    "rejects a %s response write ID without retrying or sending later chunks",
+    async (mismatch) => {
+      const h = setup();
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: mismatch === "empty" ? "" : `${req.writeId}-other`,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+      const error = await h.clock
+        .run(
+          h.client
+            .sandbox(SANDBOX)
+            .writeFile("/out", new Uint8Array((1 << 20) + 1)),
+        )
+        .catch((failure) => failure);
+      expect(error).toBeInstanceOf(DataPathError);
+      expect((error as DataPathError).code).toBe(Code.Internal);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+    },
+  );
+
   test("uploads reused fragments that cross the chunk boundary in order", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", (req) => ({
