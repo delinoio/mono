@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -264,6 +265,28 @@ func TestFetchKernelReplacesAnOlderKernelOnSuccess(t *testing.T) {
 	k.requireKernel(fetchKernelBody)
 }
 
+func TestFetchKernelReplacesAnOlderKernelWithALongName(t *testing.T) {
+	for _, length := range []int{239, 240, 255} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			k := newKernelFetch(t)
+			k.kernelName = strings.Repeat("a", length)
+			k.seed([]byte("an older kernel"))
+			body := k.body("good", fetchKernelBody)
+			if out, err := k.run(body); err != nil {
+				t.Fatalf("fetch: %v\n%s", err, out)
+			}
+			k.requireKernel(fetchKernelBody)
+			info, err := os.Stat(k.kernel())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode := info.Mode().Perm(); mode != 0o644 {
+				t.Fatalf("kernel mode = %04o, want 0644", mode)
+			}
+		})
+	}
+}
+
 func TestFetchKernelRejectsDirectoryDestination(t *testing.T) {
 	for _, test := range []struct {
 		name          string
@@ -345,13 +368,12 @@ func TestFetchKernelOverlappingFetchesUseOwnStagingFiles(t *testing.T) {
 	if len(staging) != 2 {
 		t.Fatalf("downloads = %v, want 2 (both fetches downloaded at once)", staging)
 	}
-	if staging[0] == staging[1] {
-		t.Fatalf("both fetches downloaded into the same file %q", staging[0])
+	if dir := filepath.Dir(staging[0]); dir == filepath.Dir(staging[1]) {
+		t.Fatalf("both fetches used the same staging directory %q", dir)
 	}
 	for _, path := range staging {
-		dir := filepath.Dir(path)
-		if filepath.Dir(dir) != k.outDir || !strings.HasPrefix(filepath.Base(dir), "vmlinux.download.") || filepath.Base(path) != "vmlinux" {
-			t.Fatalf("staging file %q is not named vmlinux in a temporary directory next to the output", path)
+		if filepath.Dir(filepath.Dir(path)) != k.outDir || filepath.Base(path) != k.kernelName {
+			t.Fatalf("staging file %q must be named %q in a temporary directory beside %q", path, k.kernelName, k.kernel())
 		}
 	}
 }

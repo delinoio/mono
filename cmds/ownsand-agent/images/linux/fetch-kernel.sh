@@ -48,7 +48,8 @@ case "$out" in
   */*) out_dir="./${out%/*}/" ;;
 esac
 
-stage="$(mktemp -d "${out_dir}${out_name}.download.XXXXXX")"
+# Keep the stage name short even when the output basename reaches NAME_MAX.
+stage="$(mktemp -d "${out_dir}.ownsand-kernel-fetch.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
