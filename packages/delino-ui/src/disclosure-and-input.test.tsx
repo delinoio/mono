@@ -1268,6 +1268,63 @@ describe("Slider", () => {
     });
   });
 
+  test.each([
+    {
+      scenario: "a lower space",
+      thumbLabels: [" ", " Maximum price "],
+      fallbackName: "Price 1 of 2",
+      explicitName: "Maximum price",
+    },
+    {
+      scenario: "an upper tab and newline",
+      thumbLabels: [" Minimum price ", "\t\n"],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an empty upper label",
+      thumbLabels: [" Minimum price ", ""],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an omitted upper label",
+      thumbLabels: [" Minimum price "],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+  ])(
+    "names a range thumb with the positional fallback for $scenario",
+    ({ thumbLabels, fallbackName, explicitName }) => {
+      const { container } = render(
+        <Slider
+          label={<span>Price</span>}
+          defaultValue={[20, 80]}
+          thumbLabels={thumbLabels}
+        />,
+      );
+
+      const group = screen.getByRole("group", { name: "Price" });
+      const fallback = screen.getByRole("slider", { name: fallbackName });
+      expect(fallback.hasAttribute("aria-label")).toBe(false);
+      expect(
+        fallback
+          .getAttribute("aria-labelledby")
+          ?.split(" ")
+          .map((id) => document.getElementById(id)),
+      ).toEqual([
+        container.querySelector("label"),
+        screen.getByText(fallbackName.slice("Price ".length)),
+      ]);
+
+      const explicit = screen.getByRole("slider", { name: explicitName });
+      expect(explicit.getAttribute("aria-label")).toBe(` ${explicitName} `);
+      expect(explicit.hasAttribute("aria-labelledby")).toBe(false);
+      expect(group.contains(fallback)).toBe(true);
+      expect(group.contains(explicit)).toBe(true);
+    },
+  );
+
   test("keeps naming each thumb of a range by thumbLabels", () => {
     render(
       <Slider
