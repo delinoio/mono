@@ -24,6 +24,33 @@ func withMacOSBuildDir(ctx context.Context, dir string, logger *slog.Logger, run
 	return cleanupFailedMacOSBuild(run, mountPoints, build, logger, buildImage(build))
 }
 
+// The native lookup has no cancellation operation. Its worker only returns
+// metadata and can finish after the build has cleaned staging and released its
+// lock. The buffered send lets the worker exit even if the caller has returned.
+func waitForMacOSRestoreImageURL(ctx context.Context, lookup func() (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	type result struct {
+		url string
+		err error
+	}
+	results := make(chan result, 1)
+	go func() {
+		url, err := lookup()
+		results <- result{url: url, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case result := <-results:
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return result.url, result.err
+	}
+}
+
 func finishMacOSImage(ctx context.Context, dir string, metadata images.Metadata, downloadedIPSW string, firstBoot func() (string, error)) error {
 	helper, err := firstBoot()
 	if err != nil {

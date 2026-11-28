@@ -17,6 +17,65 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+func TestWaitForMacOSRestoreImageURL(t *testing.T) {
+	t.Run("already canceled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			called := false
+			url, err := waitForMacOSRestoreImageURL(ctx, func() (string, error) {
+				called = true
+				return "unused", nil
+			})
+			synctest.Wait()
+			if called || url != "" || !errors.Is(err, context.Canceled) {
+				t.Fatalf("lookup called = %t, result = (%q, %v), want no lookup and cancellation", called, url, err)
+			}
+		})
+	})
+	t.Run("canceled with result ready", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// Hide Done so the result is delivered and the post-receive check
+		// must detect the cancellation.
+		url, err := waitForMacOSRestoreImageURL(restoreLookupResultContext{ctx}, func() (string, error) {
+			cancel()
+			return "unused", nil
+		})
+		if url != "" || !errors.Is(err, context.Canceled) {
+			t.Fatalf("lookup result = (%q, %v), want cancellation and no URL", url, err)
+		}
+	})
+	t.Run("late result", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			done := make(chan error, 1)
+			go func() {
+				_, err := waitForMacOSRestoreImageURL(ctx, func() (string, error) {
+					close(entered)
+					<-release
+					return "unused", nil
+				})
+				done <- err
+			}()
+			<-entered
+			if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("lookup error = %v, want deadline exceeded", err)
+			}
+			// The bubble waits for the lookup goroutine to exit after the
+			// gate opens. A blocked send to an abandoned receiver fails it.
+		})
+	})
+}
+
+type restoreLookupResultContext struct{ context.Context }
+
+func (restoreLookupResultContext) Done() <-chan struct{} { return nil }
+
 func TestMacOSImagePublication(t *testing.T) {
 	for _, tt := range []struct {
 		name            string

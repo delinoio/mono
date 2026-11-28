@@ -58,19 +58,25 @@ func buildMacOS(ctx context.Context, dir string, opts Options) error {
 		// which only root can write.
 		return errors.New("imagebuild: the macOS image build needs root; run it with sudo")
 	}
-	return withMacOSBuildDir(ctx, dir, logger, runTool, macOSMountPoints, func(build string) error {
-		return buildAndInstallMacOS(ctx, dir, build, opts, logger)
+	return buildMacOSWithRestoreImage(ctx, dir, opts.IPSW, logger, vz.GetLatestSupportedMacOSRestoreImageURL, func(build, ipsw string) error {
+		return buildAndInstallMacOS(ctx, dir, build, ipsw, opts, logger)
 	})
 }
 
-func buildAndInstallMacOS(ctx context.Context, dir, build string, opts Options, logger *slog.Logger) error {
-	ipsw := opts.IPSW
-	if ipsw == "" {
-		ipsw = filepath.Join(build, "restore.ipsw")
-		if err := downloadRestoreImage(ctx, ipsw, logger); err != nil {
-			return err
+func buildMacOSWithRestoreImage(ctx context.Context, dir, ipsw string, logger *slog.Logger, lookup func() (string, error), install func(build, ipsw string) error) error {
+	return withMacOSBuildDir(ctx, dir, logger, runTool, macOSMountPoints, func(build string) error {
+		restoreImage := ipsw
+		if restoreImage == "" {
+			restoreImage = filepath.Join(build, "restore.ipsw")
+			if err := downloadRestoreImage(ctx, restoreImage, logger, lookup); err != nil {
+				return err
+			}
 		}
-	}
+		return install(build, restoreImage)
+	})
+}
+
+func buildAndInstallMacOS(ctx context.Context, dir, build, ipsw string, opts Options, logger *slog.Logger) error {
 	restore, err := vz.LoadMacOSRestoreImageFromPath(ipsw)
 	if err != nil {
 		return fmt.Errorf("imagebuild: load the restore image: %w", err)
@@ -162,8 +168,8 @@ func buildAndInstallMacOS(ctx context.Context, dir, build string, opts Options, 
 
 // downloadRestoreImage downloads the latest restore image that this Mac
 // supports from Apple.
-func downloadRestoreImage(ctx context.Context, path string, logger *slog.Logger) error {
-	url, err := vz.GetLatestSupportedMacOSRestoreImageURL()
+func downloadRestoreImage(ctx context.Context, path string, logger *slog.Logger, lookup func() (string, error)) error {
+	url, err := waitForMacOSRestoreImageURL(ctx, lookup)
 	if err != nil {
 		return fmt.Errorf("imagebuild: look up the latest restore image: %w", err)
 	}

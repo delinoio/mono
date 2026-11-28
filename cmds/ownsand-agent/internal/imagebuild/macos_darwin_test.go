@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,202 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
+
+func TestMacOSRestoreImageBuildCancellation(t *testing.T) {
+	t.Parallel()
+	const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+
+	for _, tt := range []struct {
+		name     string
+		previous bool
+		wantErr  error
+	}{
+		{name: "cancel first build", wantErr: context.Canceled},
+		{name: "cancel replacement", previous: true, wantErr: context.Canceled},
+		{name: "deadline first build", wantErr: context.DeadlineExceeded},
+		{name: "deadline replacement", previous: true, wantErr: context.DeadlineExceeded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, images.MacOSDir)
+			if tt.previous {
+				writeMacOSFixture(t, dir, "previous")
+				if err := images.WriteMetadata(dir, images.Metadata{GuestOS: guestOS, GuestVersion: "previous"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prepared, err := Prepare(Options{GuestOS: guestOS, GuestBinary: fakeGuestBinary(t, guestOS)})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			releaseLookup := sync.OnceFunc(func() { close(release) })
+			defer releaseLookup()
+			lookupReturned := make(chan struct{})
+			lookup := func() (string, error) {
+				close(entered)
+				<-release
+				defer close(lookupReturned)
+				return server.URL, nil
+			}
+			var installs atomic.Int32
+			prepared.build = func(ctx context.Context, dir string, opts Options) error {
+				return buildMacOSWithRestoreImage(ctx, dir, opts.IPSW, opts.Logger, lookup, func(string, string) error {
+					installs.Add(1)
+					return errors.New("unexpected installation")
+				})
+			}
+
+			testCtx, stop := context.WithTimeout(t.Context(), 45*time.Second)
+			defer stop()
+			ctx, cancel := context.WithCancel(testCtx)
+			if tt.wantErr == context.DeadlineExceeded {
+				cancel()
+				ctx, cancel = context.WithTimeout(testCtx, 3*time.Second)
+			}
+			defer cancel()
+			logger := discardLogger()
+			done := make(chan error, 1)
+			go func() { done <- prepared.Build(ctx, root, logger) }()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("build returned before lookup started: %v", err)
+			case <-testCtx.Done():
+				t.Fatal("lookup did not start")
+			}
+
+			if _, err := os.Stat(images.BuildDir(dir)); err != nil {
+				t.Fatalf("staging during lookup: %v", err)
+			}
+			if err := withBuildLock(dir, logger, func() error { return nil }); !errors.Is(err, ErrBuildInProgress) {
+				t.Fatalf("build lock during lookup = %v, want build in progress", err)
+			}
+			if tt.wantErr == context.Canceled {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("build error = %v, want %v", err, tt.wantErr)
+				}
+			case <-testCtx.Done():
+				t.Fatal("build did not return with lookup still pending")
+			}
+			if _, err := os.Stat(images.BuildDir(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("staging after cancellation = %v, want os.ErrNotExist", err)
+			}
+			if err := withBuildLock(dir, logger, func() error { return nil }); err != nil {
+				t.Errorf("reacquire build lock: %v", err)
+			}
+			if tt.previous {
+				assertMacOSFixture(t, dir, "previous", "previous")
+			} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("first build destination = %v, want os.ErrNotExist", err)
+			}
+
+			releaseLookup()
+			select {
+			case <-lookupReturned:
+			case <-testCtx.Done():
+				t.Fatal("lookup fixture did not return after release")
+			}
+			if got := installs.Load(); got != 0 {
+				t.Errorf("install calls = %d, want 0", got)
+			}
+		})
+	}
+	if got := requests.Load(); got != 0 {
+		t.Errorf("HTTP requests from canceled builds = %d, want 0", got)
+	}
+}
+
+func TestMacOSRestoreImageBuildInputs(t *testing.T) {
+	t.Parallel()
+	const contents = "restore image fixture"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet {
+			t.Errorf("download method = %q, want GET", r.Method)
+		}
+		io.WriteString(w, contents)
+	}))
+	defer server.Close()
+
+	lookupErr := errors.New("restore image lookup failed")
+	for _, tt := range []struct {
+		name         string
+		explicitIPSW bool
+		lookupErr    error
+		wantRequests int32
+	}{
+		{name: "download", wantRequests: 1},
+		{name: "lookup error", lookupErr: lookupErr},
+		{name: "local IPSW", explicitIPSW: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, images.MacOSDir)
+			var ipsw string
+			if tt.explicitIPSW {
+				ipsw = filepath.Join(root, "operator.ipsw")
+				if err := os.WriteFile(ipsw, []byte(contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var lookups atomic.Int32
+			lookup := func() (string, error) {
+				lookups.Add(1)
+				return server.URL, tt.lookupErr
+			}
+			installCalled := false
+			stopInstall := errors.New("stop after restore image selection")
+			before := requests.Load()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			err := buildMacOSWithRestoreImage(ctx, dir, ipsw, discardLogger(), lookup, func(build, restoreImage string) error {
+				installCalled = true
+				wantPath := ipsw
+				if wantPath == "" {
+					wantPath = filepath.Join(build, "restore.ipsw")
+				}
+				if restoreImage != wantPath {
+					t.Errorf("installer restore image = %q, want %q", restoreImage, wantPath)
+				}
+				if got, err := os.ReadFile(restoreImage); err != nil || string(got) != contents {
+					t.Errorf("restore image contents = %q, %v", got, err)
+				}
+				return stopInstall
+			})
+			wantErr := tt.lookupErr
+			if wantErr == nil {
+				wantErr = stopInstall
+			}
+			if !errors.Is(err, wantErr) || installCalled != (tt.lookupErr == nil) {
+				t.Errorf("build error = %v, want %v; install called = %t", err, wantErr, installCalled)
+			}
+			wantLookups := int32(1)
+			if tt.explicitIPSW {
+				wantLookups = 0
+			}
+			if got := lookups.Load(); got != wantLookups {
+				t.Errorf("lookup calls = %d, want %d", got, wantLookups)
+			}
+			if got := requests.Load() - before; got != tt.wantRequests {
+				t.Errorf("HTTP requests = %d, want %d", got, tt.wantRequests)
+			}
+		})
+	}
+}
 
 const fixtureHelperVersion = "first-boot-fixture"
 
