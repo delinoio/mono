@@ -23,8 +23,10 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
@@ -1225,22 +1227,54 @@ func TestCursorWatchReconnectExpiredCursor(t *testing.T) {
 	t.Log("Cursor immediately relisted after HTTP 410 and admitted the pending request once")
 }
 
-// TestCursorWindowsNeedsGitBash: on Windows, Prepare fails clearly when
-// the guest has no Git Bash, and the request returns to the queue.
 func TestCursorWindowsNeedsGitBash(t *testing.T) {
 	t.Parallel()
-	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
-	w.guest.mu.Lock()
-	w.guest.installCode = 14
-	w.guest.mu.Unlock()
-	w.cursor.AddRequest("bc-win", true)
-	req := w.requestBySource(t, "bc-win")
-	eventually(t, "prepare failure logged", func() bool {
-		return strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image")
-	})
-	eventually(t, "start attempts", func() bool { return w.request(t, req.GetRequestId()).GetStartAttempts() >= 1 })
-	if !strings.Contains(w.guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
+	fake := ownsandfake.New()
+	org, key := api.NewID(), ownsandKey('a')
+	fake.AddOrg(org, key)
+	guest := newGuestRecorder(fake)
+	guest.installCode = 14
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: api.NewID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vendor cursor.Vendor
+	err = vendor.Prepare(t.Context(), &work.Guest{Client: client, Runner: &work.Runner{
+		ID: api.NewID(), SandboxID: sb.GetSandboxId(), GuestOS: sandrunv1.GuestOs_GUEST_OS_WINDOWS,
+	}}, integration.Integration{})
+	if err == nil || !strings.Contains(err.Error(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image") {
+		t.Fatalf("Prepare error = %v", err)
+	}
+	if !strings.Contains(guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
 		t.Fatal("no Windows install script")
+	}
+}
+
+func TestCursorSkipsLegacyWindowsProfile(t *testing.T) {
+	t.Parallel()
+	const linux = sandrunv1.GuestOs_GUEST_OS_LINUX
+	w := newCursorWorld(t, linux)
+	seedWindowsProfile(t, w.env, w.profileID)
+
+	const id = "bc-windows-profile"
+	w.cursor.AddRequest(id, true)
+	eventually(t, "ineligible Cursor demand", func() bool {
+		return strings.Contains(w.env.Logs.String(), `"msg":"agent_demand_ignored"`) &&
+			strings.Contains(w.env.Logs.String(), `"cause":"no_profile"`)
+	})
+	w.assertNoRequestsOrClaims(t)
+	if w.cursor.ClaimCount(id) != 0 {
+		t.Fatal("legacy Windows profile claimed vendor work")
+	}
+
+	fallback := w.createProfile(t, agentProfileProto("cursor-linux", w.integrationID, linux, time.Hour))
+	w.cursor.AddRequest("bc-supported-profile", true)
+	if req := w.requestBySource(t, "bc-supported-profile"); req.GetRunnerProfileId() != fallback {
+		t.Fatalf("request matched %s, want %s", req.GetRunnerProfileId(), fallback)
 	}
 }
 

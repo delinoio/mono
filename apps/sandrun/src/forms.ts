@@ -101,14 +101,19 @@ export function emptyProfileForm(): ProfileFormValues {
   };
 }
 
+export const PROFILE_GUEST_OSES: readonly GuestOs[] = [
+  GuestOs.LINUX,
+  GuestOs.MACOS,
+];
+
 /** The guest OSes supported by vendors other than OpenAI Codex. */
 const VENDOR_GUEST_OSES: Readonly<
   Record<Exclude<AgentVendor, AgentVendor.OPENAI_CODEX>, readonly GuestOs[]>
 > = {
   [AgentVendor.UNSPECIFIED]: [],
-  [AgentVendor.CLAUDE_CODE]: [GuestOs.LINUX, GuestOs.MACOS],
-  [AgentVendor.CURSOR]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
-  [AgentVendor.DEVIN]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
+  [AgentVendor.CLAUDE_CODE]: PROFILE_GUEST_OSES,
+  [AgentVendor.CURSOR]: PROFILE_GUEST_OSES,
+  [AgentVendor.DEVIN]: PROFILE_GUEST_OSES,
 };
 
 // Keep these checks in sync with ValidWorkspacePath in the control plane.
@@ -222,6 +227,8 @@ export function profileErrors(
   }
   if (codex && guestOses?.length === 0) {
     errors.guestOs = t(CODEX_GUEST_OS_UNAVAILABLE);
+  } else if (values.guestOs === GuestOs.WINDOWS) {
+    errors.guestOs = t("profiles.form.windowsGuestUpdateRequired");
   } else if (values.guestOs === GuestOs.UNSPECIFIED) {
     errors.guestOs = t("profiles.form.guestOsRequired");
   } else if (guestOses && !guestOses.includes(values.guestOs)) {

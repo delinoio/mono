@@ -557,7 +557,9 @@ describe("runner profile form", () => {
     ).toContain("Windows");
     expect(
       profileErrors({ ...values, workspacePath: "C:\\work" }, undefined),
-    ).toEqual({});
+    ).toEqual({
+      guestOs: "Select Linux or macOS to save this Windows profile.",
+    });
     const linux = { ...values, guestOs: GuestOs.LINUX, workspacePath: "work" };
     expect(profileErrors(linux, undefined).workspacePath).toBeDefined();
   });
@@ -595,7 +597,9 @@ describe("runner profile form", () => {
         guestOs,
       };
       for (const workspacePath of paths) {
-        expect(profileErrors({ ...form, workspacePath }, undefined)).toEqual({
+        expect(
+          profileErrors({ ...form, workspacePath }, undefined),
+        ).toMatchObject({
           workspacePath: expect.any(String),
         });
       }
@@ -638,7 +642,7 @@ describe("runner profile form", () => {
         guestOs,
         workspacePath,
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(profileErrors(form, undefined).workspacePath).toBeUndefined();
       const request = create(CreateRunnerProfileRequestSchema, {
         profile: profileFromForm(form),
       });

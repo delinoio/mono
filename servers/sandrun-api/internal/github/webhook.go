@@ -224,7 +224,7 @@ func (l *Layer) matchProfile(ctx context.Context, tx pgx.Tx, orgID, name string)
 		return nil, err
 	}
 	for _, p := range profiles {
-		if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB && p.Name == name {
+		if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB && p.Name == name && profile.GuestOSAvailable(p.GuestOS) {
 			return p, nil
 		}
 	}
@@ -261,7 +261,7 @@ func (l *Layer) createRequestTx(ctx context.Context, tx pgx.Tx, inst *Installati
 	if err != nil {
 		return nil, err
 	}
-	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name {
+	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name || !profile.GuestOSAvailable(p.GuestOS) {
 		return nil, nil
 	}
 	if err := lockSurplusPool(ctx, tx, inst.ID, p.ID); err != nil {

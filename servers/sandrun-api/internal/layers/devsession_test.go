@@ -1104,15 +1104,19 @@ func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	w := newWorkWorld(t, devsession.Timing{})
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
-	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: profile.GuestOs}
-	profile.WorkspacePath = workspace
 	owner := w.env.User(w.org.Member)
-	session := w.createSession(t, owner, w.createProfile(t, profile))
+	profileID := w.createProfile(t, profile)
+	session := w.createSession(t, owner, profileID)
 	sessionID := session.GetDevSessionId()
 	session = w.waitState(t, sessionID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	sandboxID := w.runner(t, session.GetRunnerId()).GetOwnsandSandboxId()
 	ctx := t.Context()
+	// Exercise the relay of a Windows session that already has a runner.
+	seedWindowsProfile(t, w.env, profileID)
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET guest_os = $2, workspace_path = $3 WHERE runner_id = $1",
+		session.GetRunnerId(), int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), workspace); err != nil {
+		t.Fatal(err)
+	}
 
 	exec := func(t *testing.T, input, want string) {
 		t.Helper()

@@ -10,6 +10,8 @@ SandRun also lets a coding agent develop across platforms. An agent that works o
 
 SandRun is a separate service on top of OwnSand. OwnSand stays a general sandbox platform and knows nothing about GitHub or agent vendors. SandRun holds the GitHub and vendor integrations, the queue and the priority rules.
 
+SandRun currently provisions Linux and macOS runners. Windows is a project goal that depends on [outbound networking for Windows guests](servers-sandrun-api-foundation.md#runner-profiles).
+
 Success criterion: a SandRun organization is linked to an OwnSand organization that has one Linux device, one macOS device and one Windows device. On this device pool:
 
 - GitHub Actions jobs with Linux, macOS and Windows guests run in SandRun runners.

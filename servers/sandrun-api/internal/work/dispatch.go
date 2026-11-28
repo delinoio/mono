@@ -44,8 +44,8 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 
 func (e *Engine) passAll(ctx context.Context) {
 	rows, err := e.queryWorkIDs(ctx, `SELECT organization_id::text FROM requests WHERE state = $1
-		UNION SELECT organization_id::text FROM runner_profiles WHERE warm_count > 0
-		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm))
+		UNION SELECT organization_id::text FROM runner_profiles WHERE warm_count > 0 AND guest_os <> $3
+		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm), int16(profile.UnavailableGuestOS))
 	var orgs []string
 	if err == nil {
 		orgs, err = pgx.CollectRows(rows, pgx.RowTo[string])
@@ -74,6 +74,9 @@ func (e *Engine) Pass(ctx context.Context, orgID string) {
 }
 
 func (e *Engine) pass(ctx context.Context, orgID string) error {
+	if err := e.failUnsupportedQueued(ctx, orgID); err != nil {
+		return err
+	}
 	if err := e.expire(ctx, orgID); err != nil {
 		return err
 	}
@@ -101,6 +104,12 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	if err != nil {
 		return err
 	}
+	// A correction can make a profile eligible while its old runners still
+	// have an unsupported guest. Keep bound reservations in coverage until
+	// their driver ends them, but do not offer unbound runners to new work.
+	runners = slices.DeleteFunc(runners, func(r *Runner) bool {
+		return r.RequestID == "" && !profile.GuestOSAvailable(r.GuestOS)
+	})
 	uncovered := e.uncovered(queued, runners)
 	reclaimed := false
 	for _, req := range uncovered {
@@ -109,7 +118,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 		}
 		p := byID[req.ProfileID]
 		a := e.adapters[req.Kind]
-		if p == nil || a == nil {
+		if p == nil || a == nil || !profile.GuestOSAvailable(p.GuestOS) {
 			// A deleted profile's requests end in its deletion hook; a kind
 			// without an adapter waits until its maximum queue wait.
 			continue
@@ -155,7 +164,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			return err
 		}
 		a := e.adapters[p.Kind]
-		if a == nil || p.WarmCount == 0 {
+		if a == nil || p.WarmCount == 0 || !profile.GuestOSAvailable(p.GuestOS) {
 			continue
 		}
 		if !a.BindsAtDispatch() {
@@ -220,6 +229,58 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 		}
 	}
 	return createOK
+}
+
+// failUnsupportedQueued ends work even if the link cannot dispatch or a
+// pending reservation covers the request. Recheck eligibility under the profile
+// lock so a concurrent profile correction or deletion can take effect.
+func (e *Engine) failUnsupportedQueued(ctx context.Context, orgID string) error {
+	rows, err := e.queryWorkIDs(ctx, `SELECT r.request_id::text, r.runner_profile_id::text
+		FROM requests r JOIN runner_profiles p USING (organization_id, runner_profile_id)
+		WHERE r.organization_id = $1 AND r.state = $2 AND p.guest_os = $3`,
+		orgID, int16(reqQueued), int16(profile.UnavailableGuestOS))
+	if err != nil {
+		return err
+	}
+	type candidate struct{ RequestID, ProfileID string }
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
+		var c candidate
+		err := row.Scan(&c.RequestID, &c.ProfileID)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, c := range candidates {
+		var ended *Request
+		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+			if err := profile.LockShare(ctx, tx, orgID, c.ProfileID); err != nil {
+				return err
+			}
+			p, err := e.profiles.Get(ctx, tx, orgID, c.ProfileID)
+			if err != nil || profile.GuestOSAvailable(p.GuestOS) {
+				return err
+			}
+			req, err := e.LockRequest(ctx, tx, c.RequestID)
+			if err != nil || req.State != reqQueued {
+				return err
+			}
+			ended, _, err = e.endRequestTx(ctx, tx, req.ID, RequestEnd{
+				State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSUPPORTED_GUEST_OS,
+			})
+			return err
+		})
+		if isCode(err, connect.CodeNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if ended != nil {
+			e.releaseClaim(ctx, ended)
+		}
+	}
+	return nil
 }
 
 // expire ends the QUEUED requests whose maximum queue wait ended.
@@ -491,6 +552,9 @@ func sandboxRequest(p *profile.Profile, r *Runner) *ownsandv1.CreateSandboxReque
 // credential revision of client. req is nil for a warm runner. pool is the
 // runner pool of a kind without BindsAtDispatch.
 func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string) createResult {
+	if !profile.GuestOSAvailable(p.GuestOS) {
+		return createSkipped
+	}
 	a := e.adapters[p.Kind]
 	r := &Runner{
 		ID: api.NewID(), OrganizationID: p.OrganizationID, ProfileID: p.ID, Kind: p.Kind, GuestOS: p.GuestOS,
@@ -674,11 +738,11 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 	case rejected(err, connect.CodeUnavailable):
 		// No device has free capacity: the sandbox does not exist, so the
 		// runner is removed and its request returns to the queue.
-		e.dropRunner(ctx, r, false)
+		e.dropRunner(ctx, r, sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSPECIFIED)
 		return createUnavailable
 	case rejected(err, connect.CodeFailedPrecondition):
 		// No device in the OwnSand organization is eligible for the profile.
-		e.dropRunner(ctx, r, true)
+		e.dropRunner(ctx, r, sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE)
 		return createFailed
 	case rejected(err, connect.CodeInvalidArgument), rejected(err, connect.CodeNotFound), rejected(err, connect.CodePermissionDenied):
 		// OwnSand rejected the request (for example, an unknown template):
@@ -714,9 +778,12 @@ func rejected(err error, code connect.Code) bool {
 }
 
 // dropRunner handles a runner whose sandbox was never created. For a
-// capacity rejection it removes the runner. For a no-device rejection it
-// records the failure, backs off warm fill, or ends demand that is still queued.
-func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
+// capacity rejection it removes the runner. Other rejections record the
+// failure and end any demand that is still queued. A no-device rejection
+// also backs off warm fill.
+func (e *Engine) dropRunner(ctx context.Context, r *Runner, reason sandrunv1.RequestEndReason) {
+	failed := reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSPECIFIED
+	noDevice := reason == sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE
 	var ended *Request
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if noDevice {
@@ -724,7 +791,7 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 				return err
 			}
 		}
-		if noDevice && r.RequestID == "" && r.sponsorRequestID != "" {
+		if failed && r.sponsorRequestID != "" {
 			// Profile deletion locks queued requests before runners. Hold the
 			// profile lock before taking those same locks in the reverse order.
 			err := api.LockOrganizationShare(ctx, tx, r.OrganizationID)
@@ -742,12 +809,12 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if err != nil || cur.State != runCreating {
 			return err
 		}
-		if !noDevice {
+		if !failed {
 			_, err := tx.Exec(ctx, "DELETE FROM runners WHERE runner_id = $1", r.ID)
 			return err
 		}
-		if _, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runFailed, "end_reason = $4",
-			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED)); err != nil {
+		if _, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runFailed, "end_reason = $4, sandbox_cleanup = $5",
+			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED), cur.SandboxID != ""); err != nil {
 			return err
 		}
 		requestID := cur.RequestID
@@ -755,7 +822,7 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 			requestID = cur.sponsorRequestID
 		}
 		if requestID == "" {
-			if cur.warmProfileRevision != "" {
+			if noDevice && cur.warmProfileRevision != "" {
 				// Device eligibility can change without a profile or link edit.
 				_, err := e.recordWarmFailure(ctx, tx, cur, false)
 				return err
@@ -771,11 +838,13 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if err != nil || req.State != reqQueued {
 			return err
 		}
-		ended, err = e.expireQueuedTx(ctx, tx, req)
-		if err != nil || ended != nil {
-			return err
+		if noDevice {
+			ended, err = e.expireQueuedTx(ctx, tx, req)
+			if err != nil || ended != nil {
+				return err
+			}
 		}
-		ended, _, err = e.endRequestTx(ctx, tx, requestID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE})
+		ended, _, err = e.endRequestTx(ctx, tx, requestID, RequestEnd{State: reqFailed, Reason: reason})
 		return err
 	})
 	if err != nil {

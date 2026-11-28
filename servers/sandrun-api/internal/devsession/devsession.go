@@ -230,7 +230,7 @@ func (h *Handler) ListDevSessionProfiles(ctx context.Context, req *connect.Reque
 	resp := &sandrunv1.ListDevSessionProfilesResponse{}
 	last := ""
 	for _, p := range all {
-		if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION || p.ID <= after {
+		if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION || !profile.GuestOSAvailable(p.GuestOS) || p.ID <= after {
 			continue
 		}
 		if len(resp.Profiles) == int(limit) {
@@ -290,6 +290,9 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		}
 		if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			return api.ErrInvalidf("invalid runner_profile_id: the profile is not a DEV_SESSION profile")
+		}
+		if !profile.GuestOSAvailable(p.GuestOS) {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New(profile.GuestOSUnavailableMessage))
 		}
 		var locked int
 		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {

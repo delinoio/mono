@@ -2300,7 +2300,9 @@ export function createMockTransport(
       listDevSessionProfiles(req) {
         const { org } = membership(req.organizationId);
         const items = org.profiles.filter(
-          (p) => p.workloadKind === WorkloadKind.DEV_SESSION,
+          (p) =>
+            p.workloadKind === WorkloadKind.DEV_SESSION &&
+            p.guestOs !== GuestOs.WINDOWS,
         );
         const p = page(items, req);
         return {
@@ -2500,6 +2502,10 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
     fail("workspace_path is required for DEV_SESSION");
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
     fail("workspace_path is only for DEV_SESSION");
+  if (p.guestOs === GuestOs.WINDOWS)
+    fail(
+      "Windows guests require outbound networking for SandRun, which OwnSand does not support yet. Select a Linux or macOS guest.",
+    );
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
   let source = p.source;
   if (source.case === "baseImage" && source.value !== p.guestOs)

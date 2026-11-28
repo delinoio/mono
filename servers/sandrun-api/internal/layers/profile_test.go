@@ -194,8 +194,8 @@ func TestRunnerProfiles(t *testing.T) {
 	admin := w.env.User(w.org.Admin)
 	base := func() *sandrunv1.RunnerProfile {
 		return &sandrunv1.RunnerProfile{
-			Name: "win-dev", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, WorkspacePath: `C:\work`,
-			GuestOs: sandrunv1.GuestOs_GUEST_OS_WINDOWS, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_WINDOWS},
+			Name: "linux-dev", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, WorkspacePath: "/home/dev/work",
+			GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
 			Resources: &sandrunv1.Resources{VcpuCount: 4, MemoryMib: 8192, DiskGib: 64}, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND,
 			IdleTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(8 * time.Hour), MaxQueueWait: durationpb.New(30 * time.Minute), WarmCount: 1,
 		}
@@ -205,15 +205,15 @@ func TestRunnerProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := resp.Msg.GetProfile()
-	if p.GetPriority() != sandrunv1.Priority_PRIORITY_NORMAL || p.GetGithubLabel() != "" || p.GetRunnerProfileId() == "" || p.GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+	if p.GetPriority() != sandrunv1.Priority_PRIORITY_NORMAL || p.GetGithubLabel() != "" || p.GetRunnerProfileId() == "" || p.GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_LINUX {
 		t.Fatalf("profile %v", p)
 	}
 	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
 	wantCode(t, "duplicate name", err, connect.CodeAlreadyExists)
 	gh := base()
-	gh.Name, gh.WorkloadKind, gh.WorkspacePath = "win-ci", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
+	gh.Name, gh.WorkloadKind, gh.WorkspacePath = "linux-ci", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
 	ghResp, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: gh}))
-	if err != nil || ghResp.Msg.GetProfile().GetPriority() != sandrunv1.Priority_PRIORITY_HIGH || ghResp.Msg.GetProfile().GetGithubLabel() != "sandrun-win-ci" {
+	if err != nil || ghResp.Msg.GetProfile().GetPriority() != sandrunv1.Priority_PRIORITY_HIGH || ghResp.Msg.GetProfile().GetGithubLabel() != "sandrun-linux-ci" {
 		t.Fatalf("github profile %v %v", ghResp, err)
 	}
 	_, err = w.env.User(w.org.Member).Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: base()}))
@@ -248,7 +248,7 @@ func TestRunnerProfiles(t *testing.T) {
 	wantCode(t, "change kind", err, connect.CodeInvalidArgument)
 	_, err = upd(&sandrunv1.RunnerProfile{}, "agent_integration_id")
 	wantCode(t, "change integration", err, connect.CodeInvalidArgument)
-	_, err = upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX}, "guest_os")
+	_, err = upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_MACOS}, "guest_os")
 	wantCode(t, "guest OS without a matching source and path", err, connect.CodeInvalidArgument)
 	np, err := upd(&sandrunv1.RunnerProfile{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, WorkspacePath: "/work", Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
 		Priority: sandrunv1.Priority_PRIORITY_LOW}, "guest_os", "workspace_path", "source", "priority")
@@ -300,73 +300,107 @@ func TestRunnerProfiles(t *testing.T) {
 	}
 }
 
-// Two updates of different masked fields of one profile that overlap both
-// stay applied.
-func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
+func TestWindowsRunnerProfileAdmission(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	ctx := t.Context()
-	admin := w.env.User(w.org.Admin).Profile
-	profile := linuxDevProfile()
-	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_WINDOWS}
-	profile.WorkspacePath = `C:\work\NUL`
-
-	_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
-		OrganizationId: w.org.ID, Profile: profile,
-	}))
-	wantCode(t, "create with reserved device name", err, connect.CodeInvalidArgument)
-	if !strings.Contains(err.Error(), "workspace_path") {
-		t.Fatalf("create error does not name workspace_path: %v", err)
-	}
-
-	// Creating a profile with the same name confirms the rejected create did not save it.
-	profile.WorkspacePath = `C:\work`
-	created, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
-		OrganizationId: w.org.ID, Profile: profile,
+	profiles := w.env.User(w.org.Admin).Profile
+	const windows = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	p := linuxDevProfile()
+	created, err := profiles.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+		OrganizationId: w.org.ID, Profile: p,
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := created.Msg.GetProfile().GetRunnerProfileId()
-	update := func(path string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
-		return admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
-			OrganizationId: w.org.ID, RunnerProfileId: id,
-			Profile:    &sandrunv1.RunnerProfile{WorkspacePath: path},
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"workspace_path"}},
+	update := func(p *sandrunv1.RunnerProfile, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return profiles.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id, Profile: p, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
 		}))
 	}
-	assertStoredPath := func(want string) {
+	assertWindowsRejected := func(t *testing.T, err error) {
 		t.Helper()
-		got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{
-			OrganizationId: w.org.ID, RunnerProfileId: id,
+		wantCode(t, "Windows profile", err, connect.CodeInvalidArgument)
+		if !strings.Contains(err.Error(), "outbound networking") {
+			t.Fatalf("Windows profile error = %v", err)
+		}
+	}
+
+	osOrg := api.NewID()
+	w.fake.AddOrg(osOrg, ownsandKey('a'))
+	windowsTemplateID := api.NewID()
+	w.fake.SetTemplate(osOrg, windowsTemplateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	if _, err := w.setLink(w.org.Admin, osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, useTemplate := range []bool{false, true} {
+		win := linuxDevProfile()
+		win.Name, win.GuestOs, win.WorkspacePath = "windows-dev", windows, `C:\work`
+		if useTemplate {
+			win.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: windowsTemplateID}
+		} else {
+			win.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windows}
+		}
+		_, err := profiles.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: w.org.ID, Profile: win,
 		}))
+		assertWindowsRejected(t, err)
+		_, err = update(win, "guest_os", "source", "workspace_path")
+		assertWindowsRejected(t, err)
+	}
+	if lookups := w.fake.Calls("ListTemplates"); lookups != 0 {
+		t.Fatalf("Windows profiles triggered %d template checks", lookups)
+	}
+	list := func() []*sandrunv1.RunnerProfile {
+		t.Helper()
+		got, err := profiles.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if path := got.Msg.GetProfile().GetWorkspacePath(); path != want {
-			t.Fatalf("stored workspace path = %q, want %q", path, want)
-		}
+		return got.Msg.GetProfiles()
+	}
+	if saved := list(); len(saved) != 1 || !proto.Equal(saved[0], created.Msg.GetProfile()) {
+		t.Fatalf("Windows create or update modified stored profiles: %v", saved)
 	}
 
-	_, err = update(`C:\work\LPT9.log`)
-	wantCode(t, "update with reserved device name", err, connect.CodeInvalidArgument)
-	if !strings.Contains(err.Error(), "workspace_path") {
-		t.Fatalf("update error does not name workspace_path: %v", err)
+	seedWindowsProfile(t, w.env, id)
+	if saved := list(); len(saved) != 1 || saved[0].GetGuestOs() != windows {
+		t.Fatalf("legacy profile is missing: %v", saved)
 	}
-	assertStoredPath(`C:\work`)
+	_, err = update(&sandrunv1.RunnerProfile{Name: "renamed"}, "name")
+	assertWindowsRejected(t, err)
 
-	// Simulate a profile saved before reserved device names were rejected.
-	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET workspace_path = $2 WHERE runner_profile_id = $1", id, `C:\work\NUL`); err != nil {
+	const mac = sandrunv1.GuestOs_GUEST_OS_MACOS
+	repaired, err := update(&sandrunv1.RunnerProfile{
+		GuestOs: mac, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: mac}, WorkspacePath: "/work",
+	}, "guest_os", "source", "workspace_path")
+	if err != nil || repaired.Msg.GetProfile().GetGuestOs() != mac {
+		t.Fatalf("correct legacy profile: %v (%v)", repaired, err)
+	}
+	seedWindowsProfile(t, w.env, id)
+	if _, err := profiles.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: id,
+	})); err != nil {
 		t.Fatal(err)
 	}
-	repaired, err := update(`C:\work\project`)
-	if err != nil || repaired.Msg.GetProfile().GetWorkspacePath() != `C:\work\project` {
-		t.Fatalf("repair workspace path: %v (%v)", repaired, err)
+	if saved := list(); len(saved) != 0 {
+		t.Fatalf("legacy profile was not deleted: %v", saved)
 	}
-	assertStoredPath(`C:\work\project`)
 }
 
+func seedWindowsProfile(t *testing.T, env *testenv.Env, id string) {
+	t.Helper()
+	const windows = int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	if _, err := env.DB.Pool.Exec(t.Context(), `UPDATE runner_profiles SET guest_os = $2, base_image = $2, ownsand_template_id = NULL,
+		workspace_path = CASE WHEN workspace_path <> '' THEN $3 ELSE '' END WHERE runner_profile_id = $1`, id, windows, `C:\work`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two updates of different masked fields of one profile that overlap both
+// stay applied.
 func TestRunnerProfileConcurrentUpdates(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -192,7 +192,9 @@ func (r *workIDRows) Scan(dst ...any) error {
 	if r.index == 2 {
 		return r.fail()
 	}
-	*dst[0].(*string) = "first-id"
+	for _, target := range dst {
+		*target.(*string) = "first-id"
+	}
 	return nil
 }
 
@@ -207,6 +209,7 @@ func TestWorkIDReadFailure(t *testing.T) {
 		run     func(*Engine, context.Context)
 	}{
 		{"dispatch", "dispatcher_list_failed", (*Engine).passAll},
+		{"eligibility", "dispatcher_pass_failed", func(e *Engine, ctx context.Context) { e.Pass(ctx, "org") }},
 		{"expiry", "dispatcher_pass_failed", func(e *Engine, ctx context.Context) { e.Pass(ctx, "org") }},
 		{"reconcile", "reconcile_list_failed", (*Engine).reconcile},
 	} {
@@ -240,23 +243,35 @@ func TestWorkIDReadFailure(t *testing.T) {
 					// or later steps of an organization pass would panic.
 					e := &Engine{svc: &api.Service{Now: time.Now, Logger: slog.New(slog.NewTextHandler(&logs, nil))}}
 					var queries int
+					expectedQueries := 1
+					if operation.name == "expiry" && !scenario.empty {
+						expectedQueries = 2
+					}
 					e.queryWorkIDs = func(context.Context, string, ...any) (pgx.Rows, error) {
 						queries++
+						if expectedQueries == 2 && queries == 1 {
+							return &workIDRows{}, nil
+						}
 						return rows, nil
 					}
 					e.SetReconcileDriverObserver(func(string, bool) {
 						t.Error("made a driver decision with no complete runner IDs")
 					})
 
-					if scenario.empty && operation.name == "expiry" {
+					switch {
+					case scenario.empty && operation.name == "eligibility":
+						if err := e.failUnsupportedQueued(ctx, "org"); err != nil {
+							t.Fatalf("empty eligibility read returned %v", err)
+						}
+					case scenario.empty && operation.name == "expiry":
 						if err := e.expire(ctx, "org"); err != nil {
 							t.Fatalf("empty expiry returned %v", err)
 						}
-					} else {
+					default:
 						operation.run(e, ctx)
 					}
-					if !rows.closed || queries != 1 {
-						t.Fatalf("rows closed = %v, queries = %d, want closed rows and one query", rows.closed, queries)
+					if !rows.closed || queries != expectedQueries {
+						t.Fatalf("rows closed = %v, queries = %d, want closed rows and %d queries", rows.closed, queries, expectedQueries)
 					}
 					if scenario.empty || scenario.cancel {
 						if logs.Len() != 0 {

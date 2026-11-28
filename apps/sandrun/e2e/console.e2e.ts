@@ -4179,12 +4179,19 @@ describe("runner profiles", () => {
     await save.tap();
     await expect(edit.getByText(invalid)).toBeVisible();
     await expect(editTemplate).toHaveAttribute("aria-invalid", "true");
+    await expect(
+      edit.getByText("Select Linux or macOS to save this Windows profile."),
+    ).toBeVisible();
+    await edit.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux").tap();
+    await edit.getByLabel("Workspace path").fill("/work");
     await editTemplate.tap();
     await browser.keyboard.press("ControlOrMeta+A");
     await browser.keyboard.type(" 0193A000-0000-7000-8000-0000000000C9 ");
     await save.tap();
     await expect(edit).toBeHidden();
     await waitForDialogExit(browser);
+    await expect(windows).toContainText("Dev session · Linux");
     await openEdit.tap();
     await expect(editTemplate).toHaveValue(
       "0193a000-0000-7000-8000-0000000000c9",
@@ -4769,15 +4776,14 @@ describe("runner profiles", () => {
     await screen.getByRole("option", "claude-team (Claude Code)").tap();
 
     await screen.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Windows").tap();
-    await screen.getByRole("button", "Create profile").tap();
+    await expect(screen.getByRole("option", "macOS")).toBeVisible();
+    await expect(screen.getByRole("option", "Windows")).toBeHidden();
     await expect(
       screen.getByText(
-        "The vendor of this integration does not run on this guest OS.",
+        "Windows guests need outbound networking, which OwnSand does not support for Windows yet.",
       ),
     ).toBeVisible();
-
-    await screen.getByRole("combobox", "Guest OS").tap();
+    await app.screenshot("runner-profile-guest-choices");
     await screen.getByRole("option", "Linux").tap();
     await screen.getByRole("button", "Create profile").tap();
     await expect(

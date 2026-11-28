@@ -325,6 +325,9 @@ type NewRequest struct {
 // and kicks the dispatcher after the commit (Service.WorkChanged).
 func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*Request, bool, error) {
 	p := n.Profile
+	if !profile.GuestOSAvailable(p.GuestOS) {
+		return nil, false, connect.NewError(connect.CodeFailedPrecondition, errors.New(profile.GuestOSUnavailableMessage))
+	}
 	id := n.RequestID
 	if id == "" {
 		id = api.NewID()

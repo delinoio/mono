@@ -90,6 +90,8 @@ export const labels = {
     [RequestEndReason.SESSION_TTL_EXPIRED]:
       "enum.requestEndReason.sessionTtlExpired",
     [RequestEndReason.MEMBER_REMOVED]: "enum.requestEndReason.memberRemoved",
+    [RequestEndReason.UNSUPPORTED_GUEST_OS]:
+      "enum.requestEndReason.unsupportedGuestOs",
   },
   runnerState: {
     [RunnerState.UNSPECIFIED]: UNKNOWN,

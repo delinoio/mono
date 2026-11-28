@@ -163,13 +163,24 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, w.progs.attach)
 	w.link(t, 501, "acme")
-	profile := ghProfile("windows", 0)
-	profile.GuestOs = guest
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: guest}
-	profileID := w.createProfile(t, profile)
-	w.send(t, "workflow_job", job("queued", 501, 9001, []string{"self-hosted", "sandrun-windows"}, ""))
-	if req := w.requestOfJob(t, 9001); req.GetRunnerProfileId() != profileID {
-		t.Fatalf("queued request did not match the Windows profile: %v", req)
+	profileID := w.createProfile(t, ghProfile("windows", 0))
+	// Seed a legacy runner whose Windows sandbox already exists. Preparation
+	// can still fail without creating a GitHub registration.
+	client, err := w.os.New(w.osOrg, "osk_"+strings.Repeat("a", 43))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: api.NewID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.env.DB.Pool.Exec(t.Context(), `INSERT INTO runners
+		(runner_id, organization_id, runner_profile_id, kind, guest_os, state, idempotency_key, create_request, ownsand_sandbox_id, create_time, update_time)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, '', $8, now(), now())`,
+		api.NewID(), w.org.ID, profileID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB), int16(guest),
+		int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING), api.NewID(), sb.GetSandboxId())
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	failed := sandrunv1.RunnerState_RUNNER_STATE_FAILED
@@ -248,6 +259,31 @@ func TestJobNoEligibleDevice(t *testing.T) {
 	w.l.Engine.Pass(t.Context(), w.org.ID)
 	if calls, rows := w.os.Calls("CreateSandbox"), len(w.runners(t)); calls != len(jobs) || rows != len(jobs) {
 		t.Fatalf("got %d CreateSandbox calls and %d runner rows for %d jobs", calls, rows, len(jobs))
+	}
+}
+
+func TestLegacyWindowsProfileDoesNotRouteJobs(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 1))
+	w.send(t, "workflow_job", job("queued", 501, 9001, sandRunLinux, ""))
+	guest := int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET guest_os = $2, base_image = $2 WHERE runner_profile_id = $1", profileID, guest); err != nil {
+		t.Fatal(err)
+	}
+	w.send(t, "workflow_job", job("queued", 501, 9002, sandRunLinux, ""))
+	if req := w.requestOfJob(t, 9002); req != nil {
+		t.Fatalf("legacy Windows profile routed a new job: %v", req)
+	}
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	if req := w.requestOfJob(t, 9001); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_FAILED ||
+		req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSUPPORTED_GUEST_OS || req.GetStartAttempts() != 0 {
+		t.Fatalf("legacy queued job after dispatch: %v", req)
+	}
+	if calls := w.os.Calls("CreateSandbox"); calls != 0 {
+		t.Fatalf("CreateSandbox called %d times for legacy Windows demand or warm fill", calls)
 	}
 }
 

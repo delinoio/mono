@@ -28,6 +28,18 @@ const (
 	maxDiskGiB        int64 = 1 << 20
 )
 
+// OwnSand currently requires NONE networking for Windows guests. SandRun
+// requires OUTBOUND for all runners. Remove this restriction after OwnSand
+// supports Windows OUTBOUND and SandRun verifies it on real guests.
+const UnavailableGuestOS = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+
+const GuestOSUnavailableMessage = "Windows guests require outbound networking for SandRun, which OwnSand does not support yet. Select a Linux or macOS guest."
+
+// GuestOSAvailable reports whether SandRun can provision a guest of this OS.
+func GuestOSAvailable(guestOS sandrunv1.GuestOs) bool {
+	return guestOS != UnavailableGuestOS
+}
+
 var namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // VerifiedCodexGuestOSes are the guest OSes on which `codex exec-server`
@@ -64,25 +76,15 @@ func DefaultRules() Rules { return Rules{CodexGuestOSes: VerifiedCodexGuestOSes}
 // AgentGuestOSes returns the guest OSes that an AGENT_SESSION profile of a
 // vendor may use (the Agent integrations table of the contract), with the
 // production rules.
-//
-// Cursor and Devin workers run on Linux, macOS and Windows. Devin has no
-// worker binary for macOS on x64 and Windows on arm64; a profile cannot
-// select those, because the OwnSand guest architecture is the device
-// architecture, OwnSand runs macOS guests on Apple silicon only and builds
-// Windows images with an amd64 guest helper only. The Devin Prepare step
-// still checks the guest architecture and fails clearly.
 func AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
 	return DefaultRules().AgentGuestOSes(vendor)
 }
 
 // AgentGuestOSes returns the guest OSes of a vendor under the rules.
 func (r Rules) AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
-	all := []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS}
 	switch vendor {
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
+	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN:
 		return []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS}
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN:
-		return all
 	case sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX:
 		return r.CodexGuestOSes
 	}
@@ -178,10 +180,13 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	default:
 		return api.ErrInvalidf("invalid workload_kind: must be GITHUB_JOB, AGENT_SESSION or DEV_SESSION")
 	}
+	if !GuestOSAvailable(p.GuestOS) {
+		return api.ErrInvalidf("invalid guest_os: %s", GuestOSUnavailableMessage)
+	}
 	switch p.GuestOS {
-	case sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS:
+	case sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS:
 	default:
-		return api.ErrInvalidf("invalid guest_os: must be LINUX, MACOS or WINDOWS")
+		return api.ErrInvalidf("invalid guest_os: must be LINUX or MACOS")
 	}
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
 		if p.AgentIntegrationID == "" {

@@ -38,7 +38,7 @@ func TestValidateAcceptsValidProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	gh := devProfile()
-	gh.Kind, gh.WorkspacePath, gh.GuestOS, gh.BaseImage, gh.WarmCount = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", windows, windows, 10
+	gh.Kind, gh.WorkspacePath, gh.GuestOS, gh.BaseImage, gh.WarmCount = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", macos, macos, 10
 	gh.MaxQueueWait = 24 * time.Hour
 	if err := Validate(gh, 0); err != nil {
 		t.Fatal(err)
@@ -146,13 +146,13 @@ func TestAgentGuestOSes(t *testing.T) {
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false},
-		// Cursor and Devin support Linux, macOS and Windows workers.
+		// Cursor and Devin accept Linux and macOS runner profiles.
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, false},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, false},
 		// Interim rule: no guest OS is verified for Codex yet, although the
 		// adapter has scripts for the candidates.
 		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false},

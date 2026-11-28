@@ -3808,7 +3808,7 @@ describe("runner profiles", () => {
     const form = within(dialog);
     const save = form.getByRole("button", { name: "Save changes" });
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-    await selectProfileOption(dialog, "Guest OS", "Windows");
+    await selectProfileOption(dialog, "Guest OS", "macOS");
     expect(save).toHaveProperty("disabled", true);
     await submitProfileForm(dialog);
     expect(updates).toHaveLength(0);
@@ -3828,19 +3828,10 @@ describe("runner profiles", () => {
     await waitFor(() => expect(save).toHaveProperty("disabled", false));
     expect(
       form.getByRole("combobox", { name: "Guest OS" }).textContent,
-    ).toContain("Windows");
-    await click(save);
-    expect(
-      form.getByText(
-        "The vendor of this integration does not run on this guest OS.",
-      ),
-    ).toBeTruthy();
-    expect(updates).toHaveLength(0);
-
-    await selectProfileOption(dialog, "Guest OS", "Linux");
+    ).toContain("macOS");
     await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
     await click(save);
-    await screen.findByText("claude-renamed · Agent session · Linux");
+    await screen.findByText("claude-renamed · Agent session · macOS");
     expect(updates).toHaveLength(1);
   });
 
@@ -3853,6 +3844,18 @@ describe("runner profiles", () => {
       const form = within(dialog);
       const edited = `${name}-renamed`;
       await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
+      if (name === "windows-dev") {
+        await click(form.getByRole("button", { name: "Save changes" }));
+        expect(
+          form.getByText("Select Linux or macOS to save this Windows profile."),
+        ).toBeTruthy();
+        expect(updates).toHaveLength(0);
+        await selectProfileOption(dialog, "Guest OS", "Linux");
+        await type(
+          form.getByRole("textbox", { name: "Workspace path" }),
+          "/work",
+        );
+      }
       await type(form.getByRole("textbox", { name: "Name" }), edited);
       await click(form.getByRole("button", { name: "Save changes" }));
       await screen.findByText(new RegExp(`^${edited} · `));
@@ -3986,7 +3989,7 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "codex-verified-check",
         );
-        await selectProfileOption(dialog, "Guest OS", "Windows");
+        await selectProfileOption(dialog, "Guest OS", "macOS");
         await selectProfileOption(dialog, "Workload kind", "Agent session");
         await selectProfileOption(
           dialog,
@@ -4069,16 +4072,13 @@ describe("runner profiles", () => {
       await screen.findByRole("option", { name: "claude-team (Claude Code)" }),
     );
     await click(form.getByRole("combobox", { name: "Guest OS" }));
-    await click(await screen.findByRole("option", { name: "Windows" }));
-    await click(form.getByRole("button", { name: "Create profile" }));
+    await screen.findByRole("option", { name: "macOS" });
+    expect(screen.queryByRole("option", { name: "Windows" })).toBeNull();
     expect(
-      await form.findByText(
-        "The vendor of this integration does not run on this guest OS.",
+      form.getByText(
+        "Windows guests need outbound networking, which OwnSand does not support for Windows yet.",
       ),
     ).toBeTruthy();
-    expect(createProfile).not.toHaveBeenCalled();
-
-    await click(form.getByRole("combobox", { name: "Guest OS" }));
     await click(await screen.findByRole("option", { name: "Linux" }));
     await click(form.getByRole("button", { name: "Create profile" }));
     expect(
@@ -4474,11 +4474,11 @@ describe("runner profiles", () => {
           await screen.findByRole("button", { name: "Create runner profile" }),
         );
       } else {
-        const row = (await screen.findByText(/^windows-dev ·/)).closest("li")!;
+        const row = (await screen.findByText(/^linux-build ·/)).closest("li")!;
         await click(within(row).getByRole("button", { name: "Edit" }));
       }
       const dialog = await screen.findByRole("dialog", {
-        name: creating ? "Create a runner profile" : "Edit windows-dev",
+        name: creating ? "Create a runner profile" : "Edit linux-build",
       });
       const form = within(dialog);
       if (creating) {
@@ -4486,8 +4486,8 @@ describe("runner profiles", () => {
           form.getByRole("textbox", { name: "Name" }),
           "template-check",
         );
-        await selectProfileOption(dialog, "Source", "OwnSand template");
       }
+      await selectProfileOption(dialog, "Source", "OwnSand template");
       const template = form.getByRole("textbox", { name: "Template ID" });
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
@@ -4818,71 +4818,70 @@ describe("runner profiles", () => {
     expect(creates[0]?.profile?.workspacePath).toBe("/work");
   });
 
-  test.each(["entered", "legacy"] as const)(
-    "replaces a %s reserved Windows workspace path in one edit",
-    async (origin) => {
-      const mock = createMockTransport();
-      const invalid = "C:\\work\\nUl.tar.gz";
-      const target = {
-        organizationId: MOCK_IDS.acme,
-        runnerProfileId: MOCK_IDS.devProfile,
-      };
-      if (origin === "legacy") {
-        await createClient(RunnerProfileService, mock).updateRunnerProfile({
-          ...target,
-          profile: { workspacePath: invalid },
-          updateMask: { paths: ["workspace_path"] },
-        });
-      }
-      const updates: UpdateRunnerProfileRequest[] = [];
-      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-        transport: {
-          ...mock,
-          unary(method, ...args) {
-            if (
-              method.name ===
-              RunnerProfileService.method.updateRunnerProfile.name
-            ) {
-              updates.push(args[3] as UpdateRunnerProfileRequest);
-            }
-            return mock.unary(method, ...args);
-          },
+  test("corrects a legacy Windows profile with a reserved workspace path", async () => {
+    const mock = createMockTransport();
+    const invalid = "C:\\work\\nUl.tar.gz";
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.devProfile,
+    };
+    const updates: UpdateRunnerProfileRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            updates.push(args[3] as UpdateRunnerProfileRequest);
+          }
+          return mock.unary(method, ...args);
         },
-      });
-      const row = (
-        await screen.findByText(/windows-dev · Dev session/)
-      ).closest("li")!;
-      await click(within(row).getByRole("button", { name: "Edit" }));
-      const dialog = await screen.findByRole("dialog", {
-        name: "Edit windows-dev",
-      });
-      const form = within(dialog);
-      const path = form.getByRole<HTMLInputElement>("textbox", {
-        name: "Workspace path",
-      });
-      if (origin === "entered") await type(path, invalid);
-      expect(path.value).toBe(invalid);
-      const save = form.getByRole("button", { name: "Save changes" });
-      await click(save);
-      expect(
-        form.getByText(/^Replace reserved Windows device names/),
-      ).toBeTruthy();
-      expect(path.getAttribute("aria-invalid")).toBe("true");
-      expect(screen.getByRole("dialog")).toBe(dialog);
-      expect(updates).toHaveLength(0);
+      },
+    });
+    const row = (await screen.findByText(/windows-dev · Dev session/)).closest(
+      "li",
+    )!;
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit windows-dev",
+    });
+    const form = within(dialog);
+    const path = form.getByRole<HTMLInputElement>("textbox", {
+      name: "Workspace path",
+    });
+    await type(path, invalid);
+    expect(path.value).toBe(invalid);
+    const save = form.getByRole("button", { name: "Save changes" });
+    await click(save);
+    expect(
+      form.getByText(/^Replace reserved Windows device names/),
+    ).toBeTruthy();
+    expect(path.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(updates).toHaveLength(0);
 
-      const valid = "C:\\work\\console.txt";
-      await type(path, valid);
-      await click(save);
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(updates).toHaveLength(1);
-      expect(updates[0]).toMatchObject({
-        ...target,
-        profile: { workspacePath: valid },
-        updateMask: { paths: ["workspace_path"] },
-      });
-    },
-  );
+    const valid = "/work";
+    await selectProfileOption(dialog, "Guest OS", "Linux");
+    await selectProfileOption(
+      dialog,
+      "Source",
+      "OwnSand base image of the guest OS",
+    );
+    await type(path, valid);
+    await click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      ...target,
+      profile: {
+        guestOs: GuestOs.LINUX,
+        source: { case: "baseImage", value: GuestOs.LINUX },
+        workspacePath: valid,
+      },
+      updateMask: { paths: ["workspace_path", "guest_os", "source"] },
+    });
+  });
 });
 
 describe("overview", () => {

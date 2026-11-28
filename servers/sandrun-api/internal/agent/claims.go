@@ -224,12 +224,12 @@ func (h *Hub) nextSourceKey(ctx context.Context, q db.Querier, orgID string, sou
 	return vendorRequestID + "#" + strconv.Itoa(high+1), nil
 }
 
-// demandProfileID selects the oldest AGENT_SESSION runner profile of the
+// demandProfileID selects the oldest eligible AGENT_SESSION runner profile of the
 // integration. The other profiles can still keep warm runners.
 func demandProfileID(ctx context.Context, q db.Querier, in integration.Integration) (string, error) {
 	var id string
-	err := q.QueryRow(ctx, `SELECT runner_profile_id::text FROM runner_profiles WHERE organization_id = $1 AND agent_integration_id = $2 AND workload_kind = $3
-		ORDER BY create_time, runner_profile_id LIMIT 1`, in.OrganizationID, in.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION)).Scan(&id)
+	err := q.QueryRow(ctx, `SELECT runner_profile_id::text FROM runner_profiles WHERE organization_id = $1 AND agent_integration_id = $2 AND workload_kind = $3 AND guest_os <> $4
+		ORDER BY create_time, runner_profile_id LIMIT 1`, in.OrganizationID, in.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION), int16(profile.UnavailableGuestOS)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -255,7 +255,7 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 	if err != nil {
 		return nil, err
 	}
-	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION || p.AgentIntegrationID != in.ID {
+	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION || p.AgentIntegrationID != in.ID || !profile.GuestOSAvailable(p.GuestOS) {
 		return nil, ErrNoProfile
 	}
 	return p, nil
@@ -275,7 +275,7 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 //     canceled it in SandRun, the same pending entry (same marker) is not
 //     claimed again.
 //   - Otherwise SandRun claims it with a new worker ID and creates a request
-//     with the oldest profile that names the integration. The source key is
+//     with the oldest eligible profile that names the integration. The source key is
 //     the vendor request ID, with `#<n>` for a later request of the same
 //     vendor request (a Cursor follow-up or a Devin resume reuses the ID);
 //     see nextSourceKey.

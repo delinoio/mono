@@ -37,6 +37,106 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
+func TestLegacyWindowsDevSessionDispatch(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	w.env.StopBackground()
+	ctx := t.Context()
+	owner := w.env.User(w.org.Member)
+	windowsID := w.createProfile(t, devProfileProto("windows-dev", 1, 0))
+	legacy := w.createSession(t, owner, windowsID).GetDevSessionId()
+	retry := w.createSession(t, owner, windowsID).GetDevSessionId()
+	seedWindowsProfile(t, w.env, windowsID)
+
+	list, err := owner.DevSession.ListDevSessionProfiles(ctx, connect.NewRequest(&sandrunv1.ListDevSessionProfilesRequest{OrganizationId: w.org.ID}))
+	if err != nil || len(list.Msg.GetProfiles()) != 0 {
+		t.Fatalf("legacy dev session choices = %v (%v)", list, err)
+	}
+	_, err = owner.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: windowsID,
+	}))
+	wantCode(t, "select legacy Windows profile", err, connect.CodeFailedPrecondition)
+	if !strings.Contains(err.Error(), "outbound networking") {
+		t.Fatalf("Windows dev session error = %v", err)
+	}
+
+	// Set up persisted Windows create retries for both the startup driver
+	// and the deletion path. Either path could previously call CreateSandbox.
+	seedRunner := func(state sandrunv1.RunnerState, requestID any) string {
+		t.Helper()
+		runnerID, key := api.NewID(), api.NewID()
+		raw, err := proto.Marshal(&ownsandv1.CreateSandboxRequest{
+			IdempotencyKey: key,
+			Source:         &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS}},
+			Network:        &ownsandv1.Network{Mode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.env.DB.Pool.Exec(ctx, `INSERT INTO runners
+			(runner_id, organization_id, runner_profile_id, kind, guest_os, state, request_id, idempotency_key, create_request, create_time, update_time)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())`,
+			runnerID, w.org.ID, windowsID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION),
+			int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), int16(state), requestID, key, raw); err != nil {
+			t.Fatal(err)
+		}
+		return runnerID
+	}
+	creating := seedRunner(sandrunv1.RunnerState_RUNNER_STATE_CREATING, retry)
+	deleting := seedRunner(sandrunv1.RunnerState_RUNNER_STATE_DELETING, nil)
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = w.l.Engine.RunReconciler(runCtx)
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	eventually(t, "legacy Windows runners to become terminal", func() bool {
+		return w.runner(t, creating).GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+			w.runner(t, deleting).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+
+	w.l.Engine.Pass(ctx, w.org.ID)
+	w.l.Engine.Pass(ctx, w.org.ID)
+	for _, id := range []string{legacy, retry} {
+		if got := w.session(t, id); got.GetState() != sandrunv1.RequestState_REQUEST_STATE_FAILED ||
+			got.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSUPPORTED_GUEST_OS {
+			t.Fatalf("legacy Windows session after dispatch: %v", got)
+		}
+	}
+	if calls := w.fake.Calls("CreateSandbox"); calls != 0 {
+		t.Fatalf("got %d CreateSandbox calls for Windows profiles or runners", calls)
+	}
+
+	creates := make(chan *ownsandv1.CreateSandboxRequest, 2)
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		select {
+		case creates <- req:
+		default:
+		}
+		return nil
+	})
+	for _, guest := range []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS} {
+		name := "supported-" + strings.ToLower(strings.TrimPrefix(guest.String(), "GUEST_OS_"))
+		p := devProfileProto(name, 0, 0)
+		p.GuestOs, p.Source = guest, &sandrunv1.RunnerProfile_BaseImage{BaseImage: guest}
+		id := w.createSession(t, owner, w.createProfile(t, p)).GetDevSessionId()
+		w.l.Engine.Pass(ctx, w.org.ID)
+		w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+		select {
+		case req := <-creates:
+			if req.GetSource().GetBaseImage() != profile.OwnSandBaseImage(guest) || req.GetNetwork().GetMode() != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+				t.Fatalf("sandbox create for %s: %v", guest, req)
+			}
+		default:
+			t.Fatalf("missing create for %s", guest)
+		}
+	}
+	if calls := w.fake.Calls("CreateSandbox"); calls != 2 {
+		t.Fatalf("got %d CreateSandbox calls, want exactly one per supported guest", calls)
+	}
+}
+
 // TestMembershipEndWithSessionsAndKeys: removing a member revokes the keys,
 // deletes the running session's sandbox (ENDED, MEMBER_REMOVED) and cancels
 // the queued one (CANCELED, MEMBER_REMOVED).

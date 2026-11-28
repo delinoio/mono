@@ -31,6 +31,7 @@ import {
 } from "../components/ui.tsx";
 import {
   CODEX_GUEST_OS_UNAVAILABLE,
+  PROFILE_GUEST_OSES,
   emptyProfileForm,
   formFromProfile,
   MAX_WARM_COUNT,
@@ -55,7 +56,6 @@ const KINDS = [
   WorkloadKind.AGENT_SESSION,
   WorkloadKind.DEV_SESSION,
 ];
-const GUEST_OSES = [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS];
 const PRIORITIES = [Priority.HIGH, Priority.NORMAL, Priority.LOW];
 const RESOURCE_FIELDS = [
   ["vcpuCount", "profiles.dialog.vcpus"],
@@ -327,7 +327,7 @@ function ProfileDialog({
   const guestOsOptions =
     agentSession && vendor === AgentVendor.OPENAI_CODEX
       ? codexGuestOses
-      : GUEST_OSES;
+      : PROFILE_GUEST_OSES;
   const guestOsUnavailable = guestOsOptions.length === 0;
   const setAgentSelection = (
     workloadKind: WorkloadKind,
@@ -454,7 +454,9 @@ function ProfileDialog({
           onValueChange={(v) => v && set("guestOs", Number(v) as GuestOs)}
           disabled={guestOsUnavailable}
           description={
-            guestOsUnavailable ? t(CODEX_GUEST_OS_UNAVAILABLE) : undefined
+            guestOsUnavailable
+              ? t(CODEX_GUEST_OS_UNAVAILABLE)
+              : t("profiles.dialog.windowsGuestUnavailable")
           }
           error={errors.guestOs}
         >

@@ -37,6 +37,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/vendorhttp"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
@@ -305,6 +306,8 @@ func failMessage(req *work.Request) string {
 	switch req.EndReason {
 	case sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT:
 		return "SandRun could not start a worker before the maximum queue wait of the runner profile ended."
+	case sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSUPPORTED_GUEST_OS:
+		return profile.GuestOSUnavailableMessage
 	case sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE:
 		return "No device of the SandRun organization can run the runner profile of this pool."
 	case sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED:

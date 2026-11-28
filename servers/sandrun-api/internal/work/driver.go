@@ -18,6 +18,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
 // SetReconcileDriverObserver sets a fixture callback for each selected runner
@@ -142,6 +143,13 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 				return
 			}
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_cleanup_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+			if !wait(e.timing.SandboxPoll) {
+				return
+			}
+			continue
+		}
+		if r.State == runCreating && r.SandboxID == "" && !profile.GuestOSAvailable(r.GuestOS) {
+			e.dropRunner(ctx, r, sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSUPPORTED_GUEST_OS)
 			if !wait(e.timing.SandboxPoll) {
 				return
 			}
@@ -589,6 +597,11 @@ func (e *Engine) deleteSandboxAttempt(ctx context.Context, client ownsandclient.
 // when OwnSand created nothing for the key, and ok=false while the result
 // is uncertain (the driver tries again).
 func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client, r *Runner) (sandboxID string, ok bool) {
+	if !profile.GuestOSAvailable(r.GuestOS) {
+		// OwnSand rejects Windows OUTBOUND before creating a sandbox. A
+		// replay during cleanup could otherwise submit a new Windows create.
+		return "", true
+	}
 	req, err := e.storedCreateRequest(ctx, r.ID)
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
