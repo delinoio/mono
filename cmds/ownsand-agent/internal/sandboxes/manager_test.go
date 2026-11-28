@@ -4127,6 +4127,11 @@ func TestFailedCreateRetriesStopUntilItSucceeds(t *testing.T) {
 	if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("entry %v/%v, want FAILED/CREATE_FAILED", entry.GetState(), entry.GetEndReason())
 	}
+	for _, state := range e.out.states(id) {
+		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Fatal("RUNNING reported after the runtime rejected startup")
+		}
+	}
 	if got := e.pendingCleanups(); got != 1 {
 		t.Fatalf("pending clean-ups after the failed create = %d, want 1", got)
 	}

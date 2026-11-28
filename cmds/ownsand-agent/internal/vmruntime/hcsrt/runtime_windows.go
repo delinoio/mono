@@ -554,7 +554,7 @@ func (r *Runtime) copyConsole(v *vm) {
 }
 
 // waitGuest waits until the guest helper answers CheckReady, at most
-// timeout, and fails when exited closes first.
+// timeout, and fails when the VM exits before readiness is accepted.
 func waitGuest(ctx context.Context, dial guestclient.Dialer, exited <-chan struct{}, timeout time.Duration) error {
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -565,15 +565,7 @@ func waitGuest(ctx context.Context, dial guestclient.Dialer, exited <-chan struc
 		_, err := client.WaitReady(rctx, 100*time.Millisecond)
 		done <- err
 	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("hcsrt: guest helper not ready: %w", err)
-		}
-		return nil
-	case <-exited:
-		return errors.New("hcsrt: the VM stopped during boot")
-	}
+	return waitGuestResult(done, exited)
 }
 
 // attachNetwork starts the userspace network stack of v and connects it to
