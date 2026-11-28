@@ -39,7 +39,7 @@
 // when it removes a variable (names only) and `rspress_preview_failed` when it
 // cannot find or start the CLI.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -117,7 +117,19 @@ export function resolveRspressBin(cwd) {
       `${RspressPackage} declares no \`${RspressBinName}\` bin file`,
     );
   }
-  return resolve(dirname(manifestPath), bin);
+  const binPath = resolve(dirname(manifestPath), bin);
+  try {
+    if (statSync(binPath).isFile()) {
+      closeSync(openSync(binPath, "r"));
+      return binPath;
+    }
+  } catch {
+    // Use the same diagnostic for a missing or unreadable CLI file.
+  }
+  throw new LaunchFailure(
+    FailureReason.CliNotFound,
+    `${RspressPackage} CLI is not a readable file at ${binPath}`,
+  );
 }
 
 // Resolves with the exit status of a child: its exit code, or the shell
