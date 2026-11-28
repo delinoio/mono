@@ -97,8 +97,8 @@ func TestLockRetryDeadline(t *testing.T) {
 					if !errors.Is(err, ErrLockTimeout) || release != nil {
 						t.Fatalf("got error %v and release function present = %t, want ErrLockTimeout and nil release", err, release != nil)
 					}
-					if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
-						t.Fatalf("lock handle is still open: Stat returned %v", err)
+					if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+						t.Fatalf("expected the lock handle to be closed, got Close error %v", err)
 					}
 					if !contenderAcquires(t, dir) {
 						t.Fatal("a later contender could not acquire the lock after timeout")
