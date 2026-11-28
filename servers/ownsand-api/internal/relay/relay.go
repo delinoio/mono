@@ -759,7 +759,7 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	c.out <- of
 	s.mu.Unlock()
 	if probe := c.execSend.Load(); probe.matches(of.frame) {
-		recordExecSendTime(probe.enqueued)
+		recordExecSendTime(probe.enqueued, time.Now())
 	}
 	return nil
 }
