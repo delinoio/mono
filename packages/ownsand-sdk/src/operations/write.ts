@@ -305,7 +305,17 @@ export async function runWriteFile(
         writeId,
         requestDigest(writeFileBinding(request)),
       );
-      const response = await sendChunk(ctx, selector, grants, request, signal);
+      const { response, peerClose } = await sendChunk(
+        ctx,
+        selector,
+        grants,
+        request,
+        signal,
+      );
+      if (peerClose !== undefined) {
+        throwIfAborted(signal);
+        throwIfAborted(peerClose);
+      }
       if (response.writeId !== request.writeId) {
         throw new DataPathError("the agent acknowledged a different write", {
           code: Code.Internal,
@@ -356,7 +366,7 @@ async function sendChunk(
   grants: GrantKeeper,
   request: WriteFileRequest,
   signal: AbortSignal | undefined,
-): Promise<WriteFileResponse> {
+): Promise<{ response: WriteFileResponse; peerClose?: AbortSignal }> {
   const window = new RecoveryWindow(ctx.clock);
   // The failure that started or last extended the recovery window. A retry
   // that finds the window used up after the back-off sleep, the transport
@@ -372,16 +382,22 @@ async function sendChunk(
     const session = await selector.select(signal);
     let failure: unknown;
     if (session !== undefined) {
+      const peerClose = selector.peerCloseSignal;
+      const attemptSignal = selector.peerAttemptSignal(signal);
+      throwIfAborted(signal);
+      throwIfAborted(peerClose);
       throwIfWindowUsedUp();
       try {
-        return await session.writeFile(request, signal);
+        const response = await session.writeFile(request, attemptSignal);
+        return { response, peerClose };
       } catch (error) {
         failure = error;
         lastFailure = error;
       }
       throwIfAborted(signal);
+      throwIfAborted(peerClose);
       if (failure instanceof SessionEndedError) {
-        if (session !== undefined) selector.sessionEnded(session);
+        selector.sessionEnded(session);
         continue;
       }
       if (failure instanceof PeerUnavailableError) {
@@ -389,7 +405,13 @@ async function sendChunk(
         window.fail();
         continue;
       }
-      await recoverOrThrow(ctx, window, failure, signal);
+      await recoverOrThrow(ctx, window, failure, attemptSignal).catch(
+        (error) => {
+          throwIfAborted(signal);
+          throwIfAborted(peerClose);
+          throw error;
+        },
+      );
       continue;
     }
     const grantId = await grants.acquire(
@@ -402,13 +424,14 @@ async function sendChunk(
     throwIfWindowUsedUp();
     grants.streamStarted();
     try {
-      return await relayCallWithDeadline(
+      const response = await relayCallWithDeadline(
         ctx,
         grantId,
         signal,
         Timing.writeAttemptDeadlineMs,
         (options) => ctx.relay.writeFile(request, options),
       );
+      return { response };
     } catch (error) {
       failure = error;
       lastFailure = error;
