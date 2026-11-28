@@ -763,8 +763,17 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) ([]
 // TryInstall installs a verified update when the device is idle and no
 // create or snapshot transfer runs. It reports whether it installed.
 func (u *Updater) TryInstall() (bool, error) {
+	return u.tryInstall(context.Background())
+}
+
+func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 	u.mu.Lock()
 	if u.removing || u.artifact == "" || u.installDone != nil || u.creating > 0 || u.transfers > 0 || (u.opts.Busy != nil && u.opts.Busy()) {
+		u.mu.Unlock()
+		return false, nil
+	}
+	// This check is the admission boundary. An admitted install runs to completion.
+	if ctx.Err() != nil {
 		u.mu.Unlock()
 		return false, nil
 	}
@@ -834,7 +843,7 @@ func (u *Updater) Run(ctx context.Context) {
 		case <-t.C:
 		case <-u.wake:
 		}
-		if _, err := u.TryInstall(); err != nil {
+		if _, err := u.tryInstall(ctx); err != nil {
 			u.opts.Logger.Error("agent update installation failed", "error", err)
 		}
 	}
