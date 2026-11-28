@@ -11,6 +11,7 @@ package stun
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"net"
@@ -23,8 +24,11 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
-// maxDatagram bounds a received datagram.
+// maxDatagram is the largest UDP datagram the server accepts.
 const maxDatagram = 1500
+
+// headerSize is the size of a STUN message header in bytes (RFC 8489 section 5).
+const headerSize = 20
 
 // statsInterval is how often the server logs aggregate counts.
 const statsInterval = time.Minute
@@ -47,13 +51,17 @@ func New(logger *slog.Logger, bytesPerSecond, burst int) *Server {
 	return &Server{Logger: logger, Limiter: ratelimit.New(float64(bytesPerSecond), burst, nil)}
 }
 
-// Respond returns the binding response for a datagram from src, or nil when
-// the datagram is not a binding request or has a reserved header bit set. A
-// request with unknown comprehension-required attributes gets a 420 error
-// response with UNKNOWN-ATTRIBUTES.
+// Respond returns a reply for a valid binding request from src and an error
+// for an invalid datagram. A request with unknown comprehension-required
+// attributes gets a 420 error response with UNKNOWN-ATTRIBUTES.
 func Respond(datagram []byte, src *net.UDPAddr) ([]byte, error) {
 	if !pionstun.IsMessage(datagram) {
 		return nil, errors.New("not a STUN message")
+	}
+	// The length field excludes the header. Require the whole datagram to
+	// match it because Pion accepts extra bytes after the declared message.
+	if len(datagram) != headerSize+int(binary.BigEndian.Uint16(datagram[2:4])) {
+		return nil, errors.New("STUN message length does not match datagram")
 	}
 	// RFC 8489 sections 5 and 6.3: the two most significant bits of a STUN
 	// message are zero. pion normalizes them away while decoding, so check the
@@ -168,7 +176,9 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 		defer helpers.Done()
 		s.logStats(runCtx)
 	}()
-	buf := make([]byte, maxDatagram)
+	// Read the full UDP datagram before applying the STUN limit. Some
+	// platforms return a read error when the datagram exceeds the buffer.
+	buf := make([]byte, 1<<16)
 	for {
 		n, addr, err := pc.ReadFrom(buf)
 		if err != nil {
@@ -182,6 +192,10 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 			continue
 		}
 		s.requests.Add(1)
+		if n > maxDatagram {
+			s.invalid.Add(1)
+			continue
+		}
 		resp, err := Respond(buf[:n], src)
 		if err != nil {
 			s.invalid.Add(1)
