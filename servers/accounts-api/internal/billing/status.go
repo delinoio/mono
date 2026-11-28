@@ -425,26 +425,31 @@ func CurrentStatus(ctx context.Context, q db.Querier, service, organizationID st
 // organizations of the service, ordered by organization ID. Organizations
 // without a link are left out. Due suspensions are recorded first.
 func (s *Service) CurrentStatuses(ctx context.Context, service string, organizationIDs []string) ([]OrganizationStatus, error) {
-	query := func() ([]OrganizationStatus, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
 			WHERE l.service = $1 AND l.organization_id = ANY($2::text[]) AND l.unlink_time IS NULL
 			ORDER BY l.organization_id COLLATE "C"`, service, nonNilIDs(organizationIDs))
 		if err != nil {
 			return nil, err
 		}
-		return collectStatuses(rows)
-	}
-	out, err := query()
-	if err != nil {
-		return nil, err
-	}
-	if due := s.dueAccounts(out); len(due) > 0 {
+		statuses, err := collectStatuses(rows)
+		if err != nil {
+			return nil, err
+		}
+
+		// Another link can become due while the sweep waits for an account
+		// lock. Reread the same scope and check the deadlines again.
+		due := s.dueAccounts(statuses)
+		if len(due) == 0 {
+			return statuses, nil
+		}
 		if err := s.SuspendDue(ctx, SuspendFilter{Service: service, BillingAccountIDs: due}); err != nil {
 			return nil, err
 		}
-		return query()
 	}
-	return out, nil
 }
 
 // dueAccounts returns the billing accounts of statuses that are BLOCKED past
