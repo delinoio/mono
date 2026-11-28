@@ -324,8 +324,38 @@ async function waitFor(run, predicate, what, timeout = WaitTimeout) {
 const events = (output, event) =>
   output
     .split("\n")
+    .slice(0, -1)
     .filter((line) => line.includes(`"event":"${event}"`))
     .map((line) => JSON.parse(line));
+
+test("events waits for the newline after a matching JSON record", () => {
+  let output = '{"event":"fake_server","pid":';
+  assert.deepEqual(events(output, "fake_server"), []);
+
+  output += '123,"descendant":null}';
+  assert.deepEqual(events(output, "fake_server"), []);
+
+  output += "\n";
+  assert.deepEqual(events(output, "fake_server"), [
+    { event: "fake_server", pid: 123, descendant: null },
+  ]);
+});
+
+test("events keeps complete matching records in order", () => {
+  const first = { event: "fake_signal", signal: "SIGINT", n: 1 };
+  const second = { event: "fake_signal", signal: "SIGTERM", n: 1 };
+  let output = `${JSON.stringify(first)}\n{"event":"fake_signal","signal":"SIGTERM","n":`;
+  assert.deepEqual(events(output, "fake_signal"), [first]);
+
+  output += "1}\n";
+  assert.deepEqual(events(output, "fake_signal"), [first, second]);
+});
+
+test("events rejects a malformed matching record once it ends with a newline", () => {
+  const output = '{"event":"fake_server","pid":';
+  assert.deepEqual(events(output, "fake_server"), []);
+  assert.throws(() => events(`${output}\n`, "fake_server"), SyntaxError);
+});
 
 // Waits for the fake server and records its pid, its supervisor and the pid of
 // its descendant, while the launcher is alive.
