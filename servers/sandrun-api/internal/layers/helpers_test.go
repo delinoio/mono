@@ -12,7 +12,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -111,21 +110,35 @@ func waitForLockWaiter(t *testing.T, env *testenv.Env, wait lockWait) int32 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
-	pid, err := observeLockWaiter(ctx, env.DB.Pool, wait)
+	// The holder and waiter can occupy every connection in the application pool.
+	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL lock observer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
+		defer cancel()
+		_ = observer.Close(ctx)
+	}()
+	pid, err := observeLockWaiter(ctx, observer, wait)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pid
 }
 
+type lockWaitQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 // observeLockWaiter matches the fixture holder and the expected waiter.
-// The same context bounds pool acquisition, query execution, and polling.
-func observeLockWaiter(ctx context.Context, pool *pgxpool.Pool, wait lockWait) (int32, error) {
+// The context bounds query execution and polling, including acquisition when using a pool.
+func observeLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) (int32, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var pid int32
-		err := pool.QueryRow(ctx, `
+		err := observer.QueryRow(ctx, `
 			SELECT pid FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 			  AND ($2::int = 0 OR pid = $2)
