@@ -892,6 +892,56 @@ func TestOutputFormats(t *testing.T) {
 	}
 }
 
+func TestListHeaderColorModes(t *testing.T) {
+	for _, tc := range []struct {
+		command   string
+		header    string
+		jsonField string
+	}{
+		{"request", "id  kind  state  priority  profile  queued\n", "requests"},
+		{"runner", "id  kind  state  os  request  device\n", "runners"},
+		{"session", "id  profile  os  state  label  queued\n", "dev_sessions"},
+		{"profile", "id  name  kind  os  resources  priority  warm\n", "profiles"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			f := newFixture(t)
+			f.env[EnvOrganization] = f.org
+			delete(f.env, EnvNoColor)
+			if got := f.ok("", tc.command, "list").stdout; got != strings.ToUpper(tc.header) {
+				t.Errorf("default output = %q, want %q", got, strings.ToUpper(tc.header))
+			}
+			if got := f.ok("", "--no-color", tc.command, "list").stdout; got != tc.header {
+				t.Errorf("--no-color output = %q, want %q", got, tc.header)
+			}
+			f.env[EnvNoColor] = ""
+			if got := f.ok("", tc.command, "list").stdout; got != tc.header {
+				t.Errorf("empty NO_COLOR output = %q, want %q", got, tc.header)
+			}
+			wantJSON := `{"` + tc.jsonField + `":[]}` + "\n"
+			if got := f.ok("", "--output", "json", tc.command, "list").stdout; got != wantJSON {
+				t.Errorf("JSON output = %q, want %q", got, wantJSON)
+			}
+		})
+	}
+}
+
+func TestConcurrentSessionListHeaders(t *testing.T) {
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	delete(f.env, EnvNoColor)
+
+	for range 16 {
+		t.Run("session list", func(t *testing.T) {
+			t.Parallel()
+			r := f.run("", "session", "list")
+			const want = "ID  PROFILE  OS  STATE  LABEL  QUEUED\n"
+			if r.code != ExitOK || r.stdout != want || r.stderr != "" {
+				t.Errorf("session list exited %d, stdout = %q, stderr = %q, want success with %q", r.code, r.stdout, r.stderr, want)
+			}
+		})
+	}
+}
+
 func TestEmptyJSONLists(t *testing.T) {
 	f := newFixture(t)
 	r := f.ok("", "--output", "json", "--org", f.org, "api-key", "list")
