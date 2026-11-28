@@ -3215,6 +3215,89 @@ func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
 	}
 }
 
+func TestUnpublishedSnapshotCleanup(t *testing.T) {
+	for _, failure := range []string{"capture", "publication", "cancellation"} {
+		t.Run(failure, func(t *testing.T) {
+			for _, cleanupFails := range []bool{false, true} {
+				t.Run(fmt.Sprintf("cleanupFails=%t", cleanupFails), func(t *testing.T) {
+					e := newEnv(t)
+					sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+					snapID, err := uuidv7.NewString()
+					if err != nil {
+						t.Fatal(err)
+					}
+					dir, err := e.st.SnapshotDir(snapID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					wantCode := ownsandv1.ErrorCode_ERROR_CODE_INTERNAL
+					switch failure {
+					case "capture":
+						e.rt.snapshotErr = errors.New("injected capture failure")
+					case "publication":
+						e.m.SetSnapshotPublishHookForTest(func(string) {
+							// Publication cannot rename a staged record that is gone.
+							if err := os.Remove(filepath.Join(dir, ".record.pending")); err != nil {
+								t.Fatal(err)
+							}
+						})
+					case "cancellation":
+						wantCode = ownsandv1.ErrorCode_ERROR_CODE_ABORTED
+						e.m.SetSnapshotPublishHookForTest(func(string) { cancel() })
+					}
+					if cleanupFails {
+						e.m.SetSnapshotRemovalHookForTest(func(string) error {
+							return errors.New("injected removal failure")
+						})
+					}
+					create := &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sandboxID}
+					entry, err := e.m.CreateSnapshot(ctx, create)
+					var commandErr *CommandError
+					if entry != nil || !errors.As(err, &commandErr) || commandErr.Code != wantCode {
+						t.Fatalf("create = %v, %v, want no entry and %s", entry, err, wantCode)
+					}
+					if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("published record after failed create: %v, want absent", err)
+					}
+
+					if cleanupFails {
+						snapshots := e.m.StateReport(1, nil).GetSnapshots()
+						if len(snapshots) != 1 || snapshots[0].GetSnapshotId() != snapID || snapshots[0].GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED {
+							t.Fatalf("state report = %v, want %s FAILED", snapshots, snapID)
+						}
+						if _, release, ok := e.m.AcquireSnapshot(snapID); ok {
+							release()
+							t.Fatal("failed capture is acquirable")
+						}
+						if entry, err := e.m.CreateSnapshot(t.Context(), create); entry != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+							t.Fatalf("duplicate create = %v, %v, want FAILED_PRECONDITION", entry, err)
+						}
+						deleteCmd := &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapID}
+						if err := e.m.DeleteSnapshot(deleteCmd); !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+							t.Fatalf("delete with a removal fault = %v, want INTERNAL", err)
+						}
+						if data, err := os.ReadFile(filepath.Join(dir, contentDir, "disk")); err != nil || string(data) != "disk" {
+							t.Fatalf("partial content after failed removal = %q, %v", data, err)
+						}
+						e.m.SetSnapshotRemovalHookForTest(nil)
+						if err := e.m.DeleteSnapshot(deleteCmd); err != nil {
+							t.Fatalf("retry delete after clearing the fault: %v", err)
+						}
+					}
+					if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("capture directory after successful cleanup: %v, want absent", err)
+					}
+					if e.m.HasSnapshot(snapID) || len(e.m.StateReport(2, nil).GetSnapshots()) != 0 {
+						t.Fatal("snapshot still present after successful cleanup")
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestFailedPauseAndResumeKeepTheRecordedState checks that the manager records
 // PAUSED or RUNNING only when the runtime reports success, for example when a
 // runtime refuses a pause or a resume because the helper of the sandbox exited.
