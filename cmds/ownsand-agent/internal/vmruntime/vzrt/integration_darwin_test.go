@@ -541,7 +541,71 @@ func TestVirtualizationIntegration(t *testing.T) {
 			t.Fatalf("VM directory after deleting %s: %v", id, err)
 		}
 	}
+	e.checkLegacySnapshotDiskSizing(snap, snap.GetResources().GetDiskGib()-1, func(id string, size int64) {
+		if out, ex := e.exec(id, "/bin/cat", "/root/marker"); out != "state\n" || !execSucceeded(ex) {
+			t.Fatalf("%d GiB restore marker %q exited %v", size, out, ex)
+		}
+		if out, ex := e.exec(id, "/bin/cat", "/sys/block/vda/size"); !execSucceeded(ex) ||
+			strings.TrimSpace(out) != strconv.FormatInt(size<<21, 10) {
+			t.Fatalf("%d GiB restore disk sectors %q exited %v", size, out, ex)
+		}
+	})
 	if ids, _ := rt.Running(context.Background()); len(ids) != 0 {
 		t.Fatalf("VMs still run: %v", ids)
+	}
+}
+
+// checkLegacySnapshotDiskSizing lowers the saved allocation of a disposable
+// snapshot while retaining its disk and its memory-restore metadata.
+func (e *env) checkLegacySnapshotDiskSizing(snap *ownsandv1.SnapshotStateEntry, recordedGiB int64, checkGuest func(string, int64)) {
+	t := e.t
+	t.Helper()
+	ctx := t.Context()
+	actualGiB := snap.GetResources().GetDiskGib()
+	snap = proto.CloneOf(snap)
+	snap.Resources.DiskGib = recordedGiB
+	if _, err := e.m.AddImportedSnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	create := func(size int64, allowMemory bool) (*ownsandv1.SandboxStateEntry, error) {
+		now := time.Now()
+		id, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resources := proto.CloneOf(snap.Resources)
+		resources.DiskGib = size
+		return e.m.Create(ctx, &ownsandv1.CreateSandboxCommand{
+			SandboxId: id, Source: &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: snap.GetSnapshotId()},
+			Resources: resources, NetworkMode: snap.GetNetworkMode(), GuestOs: snap.GetGuestOs(),
+			IdleTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(time.Hour),
+			CreateTime: timestamppb.New(now), MaxDeadline: timestamppb.New(now.Add(time.Hour)),
+			Limits:               &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 512, VcpuOvercommitPercent: 100},
+			MemoryRestoreAllowed: allowMemory,
+		})
+	}
+	for _, allowMemory := range []bool{false, true} {
+		entry, err := create(recordedGiB, allowMemory)
+		var commandErr *sandboxes.CommandError
+		if !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION ||
+			entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+			entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+			t.Fatalf("undersized restore (memory allowed: %v): entry %v, error %v", allowMemory, entry, err)
+		}
+		if _, err := os.Stat(e.st.Path(store.VMsDir, entry.GetSandboxId())); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("undersized restore left a VM directory: %v", err)
+		}
+	}
+	for _, size := range []int64{actualGiB, actualGiB + 1} {
+		entry, err := create(size, true)
+		if err != nil || entry.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
+			t.Fatalf("%d GiB restore = %v, %v", size, entry, err)
+		}
+		id := entry.GetSandboxId()
+		checkGuest(id, size)
+		if entry, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil ||
+			entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			t.Fatalf("delete restored sandbox %v %v", entry, err)
+		}
 	}
 }

@@ -3,6 +3,7 @@
 package fcrt_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -387,6 +388,7 @@ func testFirecrackerIntegration(t *testing.T, rootfsEnv string, diskSizing bool)
 			t.Fatalf("delete %v %v", en, err)
 		}
 	}
+	e.checkLegacySnapshotDiskSizing(st, snapID)
 	ids, err := rt.Running(context.Background())
 	if err != nil {
 		t.Fatalf("Running: %v (ids %v)", err, ids)
@@ -462,5 +464,63 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 	}
 	if digest() != original {
 		e.t.Fatal("the base image changed")
+	}
+}
+
+func (e *env) checkLegacySnapshotDiskSizing(st *store.Store, snapID string) {
+	t := e.t
+	t.Helper()
+	ctx := t.Context()
+	snapshotDir, err := st.SnapshotDir(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(snapshotDir, "record.json")
+	record, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce a legacy snapshot whose disk is larger than its recorded
+	// allocation. The captured ext4 filesystem and eligible memory stay in place.
+	disk := filepath.Join(snapshotDir, "content", "disk.ext4")
+	if err := os.Truncate(disk, 2<<30); err != nil {
+		t.Fatal(err)
+	}
+	for _, allowMemory := range []bool{false, true} {
+		cmd := createCommand(snapID, 256, 1, allowMemory)
+		entry, err := e.m.Create(ctx, cmd)
+		var commandErr *sandboxes.CommandError
+		if !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION ||
+			entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+			entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+			t.Fatalf("undersized restore (memory allowed: %v): entry %v, error %v", allowMemory, entry, err)
+		}
+		if _, err := os.Stat(st.Path(store.VMsDir, cmd.GetSandboxId())); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("undersized restore left a VM directory: %v", err)
+		}
+	}
+	for _, size := range []int64{2, 3} {
+		entry := e.createSized(snapID, 256, size, true)
+		id := entry.GetSandboxId()
+		if entry.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
+			t.Fatalf("%d GiB restore path = %v", size, entry.GetRestorePath())
+		}
+		if out, ex := e.exec(id, "/bin/cat", "/root/marker"); !hasRestoredMarker(out, ex) {
+			t.Fatalf("%d GiB restore marker %q exited %v", size, out, ex)
+		}
+		if out, ex := e.exec(id, "/bin/cat", "/sys/block/vda/size"); !execSucceeded(ex) ||
+			strings.TrimSpace(out) != strconv.FormatInt(size<<21, 10) {
+			t.Fatalf("%d GiB restore disk sectors %q exited %v", size, out, ex)
+		}
+		if entry, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil ||
+			entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			t.Fatalf("delete restored sandbox %v %v", entry, err)
+		}
+	}
+	if after, err := os.ReadFile(recordPath); err != nil || !bytes.Equal(after, record) {
+		t.Fatalf("snapshot record changed: %v", err)
+	}
+	if info, err := os.Stat(disk); err != nil || info.Size() != 2<<30 {
+		t.Fatalf("snapshot disk changed: %v, %v", info, err)
 	}
 }

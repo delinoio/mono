@@ -395,12 +395,15 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		cleanup()
 		return nil, fmt.Errorf("fcrt: prepare disk: %w", err)
 	}
-	// The local image builder can replace the source between the check and the copy.
-	if spec.Snapshot == nil {
-		if err := vmruntime.CheckLinuxBaseDiskSize(disk, diskGiB); err != nil {
+	if spec.Snapshot != nil {
+		if err := vmruntime.CheckRawSnapshotDiskSize(disk, diskGiB<<30); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("fcrt: check copied disk: %w", err)
 		}
+	} else if err := vmruntime.CheckLinuxBaseDiskSize(disk, diskGiB); err != nil {
+		// The local image builder can replace the source between the check and the copy.
+		cleanup()
+		return nil, fmt.Errorf("fcrt: check copied disk: %w", err)
 	}
 	if !memoryRestore {
 		if err := growDisk(ctx, disk, diskGiB<<30); err != nil {
@@ -453,6 +456,10 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		if err := copyDisk(ctx, src, disk); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("fcrt: prepare fallback disk: %w", err)
+		}
+		if err := vmruntime.CheckRawSnapshotDiskSize(disk, diskGiB<<30); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("fcrt: check fallback disk: %w", err)
 		}
 		if err := growDisk(ctx, disk, diskGiB<<30); err != nil {
 			cleanup()

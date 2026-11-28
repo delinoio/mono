@@ -5,10 +5,13 @@ package hcsrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 func TestVHDGeometry(t *testing.T) {
@@ -168,5 +171,26 @@ func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
 		if got, err := parseVHDFooter(footer[:]); err != nil || got != want {
 			t.Fatalf("footer size = %d, %v, want %d bytes", got, err, want)
 		}
+	}
+}
+
+func TestMakeFixedVHDChecksSnapshotCapacityBeforeWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk.vhd")
+	const capacity = 1 << 20
+	original := make([]byte, capacity+vhdFooterSize)
+	copy(original, "guest data")
+	copy(original[capacity:], newVHDFooter(capacity, vhdEpoch, [16]byte{}))
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := makeFixedVHD(path, capacity-vhdSectorSize, true); !errors.Is(err, vmruntime.ErrUnsupported) {
+		t.Fatalf("undersized request error = %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("undersized request changed the VHD: %v", err)
+	}
+	// The footer is outside the guest capacity.
+	if got, err := makeFixedVHD(path, capacity, true); err != nil || got != capacity {
+		t.Fatalf("request at capacity = %d, %v", got, err)
 	}
 }
