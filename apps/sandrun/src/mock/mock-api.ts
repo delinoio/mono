@@ -819,19 +819,23 @@ function seed(
   return { orgs, devicePools };
 }
 
+function listPageSize(pageSize: number): number {
+  if (pageSize < 0 || pageSize > 200) {
+    throw new ConnectError(
+      "page_size must be at most 200",
+      Code.InvalidArgument,
+    );
+  }
+  return pageSize === 0 ? 50 : pageSize;
+}
+
 /** Serves one page of a list with numeric offsets as page tokens. */
 function page<T>(
   items: readonly T[],
   req: { pageSize: number; pageToken: string },
   continueAfterFullPage = false,
 ): { items: T[]; nextPageToken: string } {
-  if (req.pageSize < 0 || req.pageSize > 200) {
-    throw new ConnectError(
-      "page_size must be at most 200",
-      Code.InvalidArgument,
-    );
-  }
-  const size = req.pageSize === 0 ? 50 : req.pageSize;
+  const size = listPageSize(req.pageSize);
   const start = req.pageToken === "" ? 0 : Number(req.pageToken);
   if (!Number.isInteger(start) || start < 0) {
     throw new ConnectError("invalid page_token", Code.InvalidArgument);
@@ -2406,13 +2410,28 @@ export function createMockTransport(
     router.service(AuditService, {
       listAuditEvents(req) {
         const { org } = membership(req.organizationId);
+        const size = listPageSize(req.pageSize);
         const events = org.audit.toSorted(
           (a, b) =>
             compareTimestamps(b.createTime, a.createTime) ||
             b.auditEventId.localeCompare(a.auditEventId),
         );
-        const p = page(events, req);
-        return { events: p.items, nextPageToken: p.nextPageToken };
+        let start = 0;
+        if (req.pageToken !== "") {
+          const index = events.findIndex(
+            (event) => event.auditEventId === req.pageToken,
+          );
+          if (index === -1) {
+            throw new ConnectError("invalid page_token", Code.InvalidArgument);
+          }
+          start = index + 1;
+        }
+        const end = start + size;
+        return {
+          events: events.slice(start, end),
+          nextPageToken:
+            end < events.length ? events[end - 1].auditEventId : "",
+        };
       },
     });
   });

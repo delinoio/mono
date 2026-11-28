@@ -50,6 +50,95 @@ import {
   MOCK_USER,
 } from "./mock-api.ts";
 
+test("resumes mock audit pagination after the prior event when a new event arrives", async () => {
+  const transport = createMockTransport();
+  const audit = createClient(AuditService, transport);
+  const work = createClient(WorkService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const request = { organizationId, pageSize: 1 };
+  const { events: originalEvents } = await audit.listAuditEvents({
+    organizationId,
+  });
+  const first = await audit.listAuditEvents(request);
+  expect(first.events).toEqual(originalEvents.slice(0, 1));
+
+  await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+
+  const second = await audit.listAuditEvents({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.events).toEqual(originalEvents.slice(1, 2));
+  expect(first.nextPageToken).toBe(originalEvents[0].auditEventId);
+  expect(second.nextPageToken).toBe(originalEvents[1].auditEventId);
+
+  const last = await audit.listAuditEvents({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(last.events).toEqual(originalEvents.slice(2));
+  expect(last.nextPageToken).toBe("");
+
+  const fresh = await audit.listAuditEvents(request);
+  expect(fresh.events).toEqual([
+    expect.objectContaining({
+      action: AuditAction.REQUEST_CANCELED,
+      targetId: MOCK_IDS.queuedJob,
+    }),
+  ]);
+});
+
+test("continues after the exact event ID when mock audit timestamps tie", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const audit = createClient(AuditService, transport);
+    const work = createClient(WorkService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const request = { organizationId, pageSize: 1 };
+    await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+    await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+
+    const first = await audit.listAuditEvents(request);
+    const second = await audit.listAuditEvents({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(first.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(second.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(first.events[0].createTime).toEqual(second.events[0].createTime);
+    expect(first.events[0].auditEventId > second.events[0].auditEventId).toBe(
+      true,
+    );
+    expect(second.nextPageToken).toBe(second.events[0].auditEventId);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("rejects unknown and foreign mock audit event IDs as page tokens", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const { events } = await audit.listAuditEvents({
+    organizationId: MOCK_IDS.acme,
+  });
+  await expect(
+    audit.listAuditEvents({ organizationId: MOCK_IDS.globex }),
+  ).resolves.toMatchObject({ events: [], nextPageToken: "" });
+
+  for (const request of [
+    { organizationId: MOCK_IDS.acme, pageToken: "1" },
+    { organizationId: MOCK_IDS.globex, pageToken: events[0].auditEventId },
+  ]) {
+    await expect(audit.listAuditEvents(request)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid page_token",
+    });
+  }
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = createMockTransport();
   const organizationId = MOCK_IDS.acme;

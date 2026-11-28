@@ -1434,6 +1434,35 @@ describe("runners", () => {
 });
 
 describe("audit", () => {
+  test("loads each older audit event once when a new event arrives", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.audit-pagination", "enabled");
+      return null;
+    });
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await screen.getByRole("link", "Audit events").tap();
+
+    const audit = screen.getByRole("table", "Audit events");
+    const showMore = screen.getByRole("button", "Show more");
+    await expect(
+      audit.getByRole("row").filter({ hasText: "Mina Kim" }),
+    ).toBeVisible();
+    await showMore.tap();
+    await expect(
+      audit.getByRole("cell", "mock-user-nora").first(),
+    ).toBeVisible();
+    await showMore.tap();
+    await expect(audit.getByRole("cell", "OwnSand link set")).toBeVisible();
+    await expect(audit.getByRole("row")).toHaveCount(4);
+    await expect(showMore).toBeHidden();
+  });
+
   test("shows the newest event first", async ({ app, browser, screen }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();

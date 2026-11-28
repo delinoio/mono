@@ -6703,8 +6703,11 @@ describe("failed query refreshes", () => {
   const refreshNotice = /The last refresh failed/;
   const seededKey = /claude-on-laptop/;
 
-  function queryFixture(methodName: string, fixtureNextPage?: string) {
-    const mock = createMockTransport();
+  function queryFixture(
+    methodName: string,
+    fixtureNextPage?: string,
+    mock = createMockTransport(),
+  ) {
     const pageTokens: string[] = [];
     let failure: Error | undefined;
     let failContinuationOnly = false;
@@ -7407,7 +7410,16 @@ describe("failed query refreshes", () => {
     });
 
     test(`retries the failed ${route} continuation with its original page token`, async () => {
-      const fixture = queryFixture(method, "50");
+      const mock = createMockTransport();
+      let nextPage = "50";
+      if (route === "audit") {
+        const { events } = await createClient(
+          AuditService,
+          mock,
+        ).listAuditEvents({ organizationId: MOCK_IDS.acme });
+        nextPage = events.at(-1)!.auditEventId;
+      }
+      const fixture = queryFixture(method, nextPage, mock);
       renderConsole(`/orgs/${MOCK_IDS.acme}/${route}`, fixture);
       const list = await screen.findByRole(role, { name });
 
@@ -7424,7 +7436,7 @@ describe("failed query refreshes", () => {
 
       fixture.fail(undefined);
       await click(screen.getByRole("button", { name: "Try again" }));
-      expect(fixture.pageTokens).toEqual(["", "50", "50"]);
+      expect(fixture.pageTokens).toEqual(["", nextPage, nextPage]);
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole(role, { name })).toBe(list);
     });
