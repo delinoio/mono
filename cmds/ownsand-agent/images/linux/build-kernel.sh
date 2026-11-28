@@ -66,7 +66,9 @@ mkdir -p "$cache"
 # mount source does not depend on the logical path that the caller passed. A
 # failure here stops the script (set -e) before docker runs. Clear CDPATH
 # so cd resolves a relative cache from the directory where mkdir ran.
-cache="$(CDPATH= cd "$cache" && pwd -P)"
+# The marker keeps command substitution from trimming newlines in the path.
+cache="$(CDPATH= cd "$cache" && pwd -P && printf '.')"
+cache="${cache%$'\n.'}"
 
 # Keep the stage on the destination filesystem so each final move is a rename.
 stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
