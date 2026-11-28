@@ -14,6 +14,18 @@ const INVITATION_SECRET = "osi_mock_contoso_invitation";
 // A seeded Acme invitation. The mock user already belongs to Acme, so
 // accepting it fails and leaves the invitation unused.
 const ACME_INVITATION_SECRET = "osi_7f3a_unused";
+const MEMBERSHIP_TEST_TIME = Date.UTC(2026, 10, 20, 12);
+const SEED_MEMBERSHIP_TIME = Date.UTC(2026, 9, 21, 12);
+
+async function joinedLabel(browser: Browser, time: number): Promise<string> {
+  return browser.evaluate((ms) => {
+    const label = new Date(ms).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    return `Joined ${label}`;
+  }, time);
+}
 
 type ResourceWrite = {
   resources?: { vcpuCount: number; memoryMib: string; diskGib: string };
@@ -118,6 +130,9 @@ describe("organizations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await screen.getByRole("button", "Create organization").tap();
@@ -129,6 +144,12 @@ describe("organizations", () => {
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
     await expect(
       screen.getByText("Fabrikam", { exact: false }).first(),
+    ).toBeVisible();
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    await expect(
+      screen.getByText(await joinedLabel(browser, MEMBERSHIP_TEST_TIME), {
+        exact: true,
+      }),
     ).toBeVisible();
   });
 
@@ -1313,6 +1334,9 @@ describe("invitations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open(`/invitations/accept#secret=${INVITATION_SECRET}`);
     await expect(browser).toHaveURL("/invitations/accept");
 
@@ -1323,6 +1347,12 @@ describe("invitations", () => {
     await expect(screen.getByRole("navigation", "Organization")).toContainText(
       "Contoso Research",
     );
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    for (const time of [MEMBERSHIP_TEST_TIME, SEED_MEMBERSHIP_TIME]) {
+      await expect(
+        screen.getByText(await joinedLabel(browser, time), { exact: true }),
+      ).toBeVisible();
+    }
   });
 
   for (const response of ["missing-organization", "empty-id"]) {
