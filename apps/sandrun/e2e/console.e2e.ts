@@ -339,6 +339,63 @@ describe("capacity after changing the OwnSand link", () => {
   });
 });
 
+describe("member row actions with delayed caller identity", () => {
+  for (const caller of ["admin", "member"] as const) {
+    test(`shows eligible row actions after the ${caller} ID resolves`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`/leave-organization-fixture.html?role=${caller}`);
+
+      const roster = screen.getByRole("list", "Members");
+      const rows = roster.getByRole("listitem");
+      const owner = rows.filter({ hasText: "Ada Park" });
+      const self = rows.filter({ hasText: "Mina Kim" });
+      const peer = rows.filter({ hasText: "Jun Park" });
+      const selectors = roster.getByRole("combobox");
+      const removeButtons = roster.getByRole("button", "Remove");
+      const isAdmin = caller === "admin";
+      const selfRole = isAdmin ? "Admin" : "Member";
+      const peerRole = isAdmin ? "Member" : "Admin";
+
+      await expect(rows).toHaveCount(3);
+      await expect(owner.getByText("Owner")).toBeVisible();
+      await expect(self.getByText(selfRole)).toBeVisible();
+      await expect(peer.getByText(peerRole)).toBeVisible();
+      await expect(roster.getByText("(you)")).toHaveCount(0);
+      await expect(selectors).toHaveCount(0);
+      await expect(removeButtons).toHaveCount(0);
+      await app.screenshot(`member-rows-${caller}-unresolved`);
+
+      await browser.evaluate(() =>
+        window.dispatchEvent(
+          new CustomEvent("sandrun-e2e-caller", { detail: "resolved" }),
+        ),
+      );
+
+      await expect(self.getByText("(you)")).toBeVisible();
+      await expect(owner.getByText("Owner")).toBeVisible();
+      await expect(self.getByText(selfRole)).toBeVisible();
+      await expect(selectors).toHaveCount(isAdmin ? 1 : 0);
+      await expect(removeButtons).toHaveCount(isAdmin ? 1 : 0);
+      if (isAdmin) {
+        await expect(
+          peer.getByRole("combobox", "Role of Jun Park"),
+        ).toBeVisible();
+        await expect(peer.getByRole("button", "Remove")).toBeVisible();
+      } else {
+        await expect(peer.getByText(peerRole)).toBeVisible();
+      }
+      await expect(browser.locator("body")).toHaveAttribute(
+        "data-roster-reads",
+        "1",
+      );
+      await app.screenshot(`member-rows-${caller}-resolved`);
+    });
+  }
+});
+
 describe("leave organization with delayed caller identity", () => {
   const fixture = "/leave-organization-fixture.html";
   const membersPath = `/orgs/${NORTHWIND}/members`;

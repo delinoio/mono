@@ -79,7 +79,7 @@ export function canManageMember(
   callerUserId: string | undefined,
   target: { userId: string; role: Role },
 ): boolean {
-  if (!can(callerRole, Permission.ManageMembers)) return false;
+  if (!callerUserId || !can(callerRole, Permission.ManageMembers)) return false;
   if (target.userId === callerUserId) return false;
   return target.role !== Role.OWNER;
 }

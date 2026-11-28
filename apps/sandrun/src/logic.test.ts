@@ -322,6 +322,23 @@ describe("roles", () => {
       canManageMember(Role.ADMIN, "a", { userId: "m", role: Role.MEMBER }),
     ).toBe(true);
   });
+
+  test.each([
+    { callerRole: Role.ADMIN, callerUserId: undefined },
+    { callerRole: Role.ADMIN, callerUserId: "" },
+    { callerRole: Role.MEMBER, callerUserId: "m" },
+  ])(
+    "denies row actions for caller $callerRole with ID $callerUserId",
+    ({ callerRole, callerUserId }) => {
+      for (const target of [
+        { userId: "o", role: Role.OWNER },
+        { userId: "a", role: Role.ADMIN },
+        { userId: "m", role: Role.MEMBER },
+      ]) {
+        expect(canManageMember(callerRole, callerUserId, target)).toBe(false);
+      }
+    },
+  );
 });
 
 describe("runner profile form", () => {

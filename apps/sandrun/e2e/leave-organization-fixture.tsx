@@ -2,8 +2,18 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { RemoveMemberRequestSchema } from "@delino/sandrun-protos/v1/member_pb";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
+import { Role } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  MemberService,
+  RemoveMemberRequestSchema,
+} from "@delino/sandrun-protos/v1/member_pb";
 import { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,6 +27,29 @@ import {
 } from "../src/mock/mock-api.ts";
 
 const mock = createMockTransport();
+const memberClient = createClient(MemberService, mock);
+const rosterFixture = createRouterTransport((router) => {
+  router.service(MemberService, {
+    async listMembers(request) {
+      const response = await memberClient.listMembers(request);
+      return {
+        nextPageToken: response.nextPageToken,
+        members: [
+          ...response.members,
+          {
+            organizationId: request.organizationId,
+            userId: "fixture-peer",
+            displayName: "Jun Park",
+            role:
+              request.organizationId === MOCK_IDS.globex
+                ? Role.MEMBER
+                : Role.ADMIN,
+          },
+        ],
+      };
+    },
+  });
+});
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: false } },
 });
@@ -35,6 +68,14 @@ const transport: Transport = {
     }
     if (method.name === "ListMembers") {
       data.rosterReads = String(++rosterReads);
+      return rosterFixture.unary(
+        method,
+        signal,
+        timeout,
+        header,
+        input,
+        contextValues,
+      );
     }
     if (method.name === "RemoveMember") {
       const request = input as MessageInitShape<

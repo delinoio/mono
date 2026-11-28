@@ -752,19 +752,35 @@ describe("leave organization confirmation", () => {
     { role: "admin", organizationId: MOCK_IDS.globex },
     { role: "member", organizationId: MOCK_IDS.northwind },
   ])(
-    "keeps the $role roster readable while the caller ID is missing",
-    async ({ organizationId }) => {
+    "keeps the $role roster read-only while the caller ID is missing",
+    async ({ organizationId, role }) => {
       const { calls, setUserId } = renderMembers(organizationId, undefined);
       const roster = await screen.findByRole("list", { name: "Members" });
-      expect(within(roster).getByText("Mina Kim")).toBeTruthy();
+      const [ownerRow, callerRow] = within(roster).getAllByRole("listitem");
+      const callerRole = role === "admin" ? "Admin" : "Member";
+      const expectReadOnlyRoster = () => {
+        expect(within(ownerRow).getByText("Ada Park")).toBeTruthy();
+        expect(within(ownerRow).getByText("Owner")).toBeTruthy();
+        expect(within(callerRow).getByText("Mina Kim")).toBeTruthy();
+        expect(within(callerRow).getByText(callerRole)).toBeTruthy();
+        expect(within(roster).queryByRole("combobox")).toBeNull();
+        expect(
+          within(roster).queryByRole("button", { name: "Remove" }),
+        ).toBeNull();
+      };
+      expectReadOnlyRoster();
+      expect(within(roster).queryByText("(you)")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
 
       setUserId("");
-      expect(within(roster).getByText("Mina Kim")).toBeTruthy();
+      expectReadOnlyRoster();
+      expect(within(roster).queryByText("(you)")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
       expect(calls).toHaveLength(0);
 
       setUserId(MOCK_USER);
+      expectReadOnlyRoster();
+      expect(within(callerRow).getByText("(you)")).toBeTruthy();
       await click(screen.getByRole("button", { name: leaveLabel }));
       const dialog = await screen.findByRole("alertdialog");
       await click(within(dialog).getByRole("button", { name: leaveLabel }));
