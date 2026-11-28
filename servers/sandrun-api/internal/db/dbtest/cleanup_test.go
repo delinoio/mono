@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
@@ -192,13 +193,91 @@ func TestNewURLDropsDatabaseOnCleanup(t *testing.T) {
 		checkDatabaseLifecycle(t, admin, false)
 	})
 	t.Run("pool options", func(t *testing.T) {
-		separator := "?"
-		if strings.Contains(admin, "?") {
-			separator = "&"
-		}
-		const options = "pool_max_conns=4&application_name=sandrun-dbtest"
-		checkDatabaseLifecycle(t, admin+separator+options, true)
+		checkDatabaseLifecycle(t, withTestPoolOptions(admin), true)
 	})
+}
+
+func withTestPoolOptions(admin string) string {
+	const options = "pool_max_conns=4&application_name=sandrun-dbtest"
+	_, query, hasQuery := strings.Cut(admin, "?")
+	switch {
+	case !hasQuery:
+		return admin + "?" + options
+	case query == "":
+		return admin + options
+	default:
+		return admin + "&" + options
+	}
+}
+
+func TestWithTestPoolOptions(t *testing.T) {
+	const tcpURL = "postgres://fixture@127.0.0.1:1/postgres"
+	const socketURL = "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql/postgres"
+	const options = "pool_max_conns=4&application_name=sandrun-dbtest"
+	for _, tc := range []struct {
+		name           string
+		admin          string
+		want           string
+		wantHost       string
+		wantSearchPath string
+	}{
+		{
+			name:     "no query",
+			admin:    tcpURL,
+			want:     tcpURL + "?" + options,
+			wantHost: "127.0.0.1",
+		},
+		{
+			name:     "empty query",
+			admin:    tcpURL + "?",
+			want:     tcpURL + "?" + options,
+			wantHost: "127.0.0.1",
+		},
+		{
+			name:     "populated query",
+			admin:    tcpURL + "?sslmode=disable",
+			want:     tcpURL + "?sslmode=disable&" + options,
+			wantHost: "127.0.0.1",
+		},
+		{
+			name:           "question mark in query value",
+			admin:          tcpURL + "?search_path=fixture?",
+			want:           tcpURL + "?search_path=fixture?&" + options,
+			wantHost:       "127.0.0.1",
+			wantSearchPath: "fixture?",
+		},
+		{
+			name:     "encoded socket authority",
+			admin:    socketURL + "?",
+			want:     socketURL + "?" + options,
+			wantHost: "/var/run/postgresql",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withTestPoolOptions(tc.admin)
+			if got != tc.want {
+				t.Fatalf("URL = %q, want %q", got, tc.want)
+			}
+			config, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("parse fixture URL: %v", err)
+			}
+			if config.MaxConns != 4 {
+				t.Errorf("MaxConns = %d, want 4", config.MaxConns)
+			}
+			if host := config.ConnConfig.Host; host != tc.wantHost {
+				t.Errorf("host = %q, want %q", host, tc.wantHost)
+			}
+			if appName := config.ConnConfig.RuntimeParams["application_name"]; appName != "sandrun-dbtest" {
+				t.Errorf("application_name = %q, want sandrun-dbtest", appName)
+			}
+			if tc.wantSearchPath != "" {
+				if searchPath := config.ConnConfig.RuntimeParams["search_path"]; searchPath != tc.wantSearchPath {
+					t.Errorf("search_path = %q, want %q", searchPath, tc.wantSearchPath)
+				}
+			}
+		})
+	}
 }
 
 func checkDatabaseLifecycle(t *testing.T, admin string, checkPoolOptions bool) {
