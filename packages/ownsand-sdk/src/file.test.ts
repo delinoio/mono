@@ -300,6 +300,42 @@ describe("file read", () => {
   });
 
   describe("a recovery read that the agent does not accept", () => {
+    test("rejects acceptance at expiry before timer dispatch without delivering another chunk", async () => {
+      let jump = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + jump,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+        if (call.index === 0) {
+          yield file.accepted();
+          yield file.chunk(0, "a");
+          yield new Disconnect();
+          return;
+        }
+        jump = MIN - h.clock.now();
+        yield file.accepted();
+        yield file.chunk(1, "b");
+        yield file.end(2);
+      });
+
+      const chunks: string[] = [];
+      const read = async () => {
+        for await (const chunk of h.client.sandbox(SANDBOX).readFile("/data")) {
+          chunks.push(text(chunk));
+        }
+      };
+      const error = await h.clock.run(read()).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+      expect(error).toMatchObject({ code: Code.Unavailable });
+      expect(chunks).toEqual(["a"]);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
+      expect(h.clock.now()).toBeLessThan(MIN);
+    });
+
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();
       let continuation: AbortSignal | undefined;
