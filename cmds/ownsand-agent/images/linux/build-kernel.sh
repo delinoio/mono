@@ -6,7 +6,7 @@
 # kernel.config fragment next to this script. The output is the
 # uncompressed kernel that the runtimes boot directly: the ELF vmlinux on
 # amd64 (Hyper-V and Firecracker) and the arm64 Image (Virtualization.framework
-# on Apple silicon). It needs Docker and runs on Linux and macOS hosts of
+# on Apple silicon). It needs Go and Docker and runs on Linux and macOS hosts of
 # either architecture; a cross compiler is used when the target differs from
 # the container architecture.
 #
@@ -40,6 +40,12 @@ validate_destination() {
     return 1
   fi
 }
+out_name="$(basename "$out")"
+lock_name=".ownsand-kernel-publish.lock"
+if [ "$out_name" = "$lock_name" ]; then
+  echo "kernel output path is reserved for the kernel publication lock: $out" >&2
+  exit 1
+fi
 validate_destination "$out"
 validate_destination "$out.config"
 
@@ -50,7 +56,7 @@ image="debian:trixie-20261104"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 out_dir="$(cd "$(dirname "$out")" && pwd -P)"
-out_name="$(basename "$out")"
+repo="$(cd "$here/../../../.." && pwd)"
 cache="${OWNSAND_KERNEL_CACHE:-$HOME/.cache/ownsand-kernel}"
 mkdir -p "$cache"
 # Docker reads a -v source without a slash as the name of a named volume, so
@@ -64,8 +70,7 @@ cache="$(cd "$cache" && pwd -P)"
 # Keep the stage on the destination filesystem so each final move is a rename.
 stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
 outputs=("$out_name" "$out_name.config")
-publish_lock="$out_dir/.ownsand-kernel-publish.lock"
-locked=false
+publish_lock="$out_dir/$lock_name"
 publishing=false
 
 cleanup() {
@@ -90,11 +95,8 @@ cleanup() {
   fi
   if "$keep_stage"; then
     echo "kernel rollback incomplete; recovery files are in $stage" >&2
-  elif ! rm -rf -- "$stage"; then
+  elif ! rm -rf -- "$stage" 9>&-; then
     echo "could not remove kernel staging directory: $stage" >&2
-  fi
-  if "$locked" && ! rmdir -- "$publish_lock"; then
-    echo "could not remove kernel publication lock: $publish_lock" >&2
   fi
   exit "$status"
 }
@@ -187,18 +189,37 @@ if ! checksum="$("${checksum_tool[@]}" < "$stage/out/$out_name")" ||
   exit 1
 fi
 
-# A directory lock works on Linux and macOS without requiring a host lock tool.
-if ! mkdir -- "$publish_lock"; then
-  echo "could not acquire kernel publication lock: $publish_lock" >&2
+host_os="$(go env GOHOSTOS)"
+host_arch="$(go env GOHOSTARCH)"
+(cd "$repo" && CGO_ENABLED=0 GOOS="$host_os" GOARCH="$host_arch" \
+  go build -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go")
+
+if [ ! -L "$publish_lock" ] && [ -d "$publish_lock" ]; then
+  echo "legacy kernel publication lock directory: $publish_lock" >&2
+  echo "Confirm no older kernel builder is active before removing the empty directory with rmdir." >&2
   exit 1
 fi
-locked=true
+if [ -L "$publish_lock" ] || { [ -e "$publish_lock" ] && [ ! -f "$publish_lock" ]; }; then
+  echo "kernel publication lock path is not a regular file: $publish_lock" >&2
+  exit 1
+fi
+
+# Keep the locked file description on fd 9. Destination mutations inherit it
+# so they keep the lock if Bash exits. Staging-only commands close it.
+exec 9<>"$publish_lock"
+"$stage/publish-lock" "$publish_lock" --kernel <&9 9>&-
+
+# Check the opened file's identity too, for example on a case-insensitive volume.
+if [[ ! -L "$out_dir/$out_name" && "$out_dir/$out_name" -ef "$publish_lock" ]]; then
+  echo "kernel output path is reserved for the kernel publication lock: $out" >&2
+  exit 1
+fi
 
 for name in "${outputs[@]}"; do
   dest="$out_dir/$name"
   validate_destination "$dest"
   if [ -L "$dest" ] || [ -f "$dest" ]; then
-    cp -pP -- "$dest" "$stage/previous/$name"
+    cp -pP -- "$dest" "$stage/previous/$name" 9>&-
   fi
 done
 
