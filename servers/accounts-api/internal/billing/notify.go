@@ -752,9 +752,9 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 
 // ExpireGrants removes the credit of expired grants with EXPIRY entries.
 func (s *Service) ExpireGrants(ctx context.Context) error {
-	now := s.timestamp()
+	candidateCutoff := s.timestamp()
 	rows, err := s.db.Pool.Query(ctx, `SELECT DISTINCT billing_account_id::text FROM credit_grants
-		WHERE remaining_usd_micros > 0 AND expire_time <= $1 LIMIT 100`, now)
+		WHERE remaining_usd_micros > 0 AND expire_time <= $1 LIMIT 100`, candidateCutoff)
 	if err != nil {
 		return err
 	}
@@ -764,11 +764,11 @@ func (s *Service) ExpireGrants(ctx context.Context) error {
 	}
 	for _, accountID := range accounts {
 		err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
-			now := s.timestamp()
 			acct, err := lockAccount(ctx, tx, accountID)
 			if err != nil {
 				return err
 			}
+			now := s.timestamp()
 			before := acct.Balance
 			if err := s.expireDue(ctx, tx, acct, now); err != nil {
 				return err
