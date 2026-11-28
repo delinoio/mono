@@ -51,8 +51,7 @@ func billingErrorText(err error) (string, bool) {
 }
 
 // billingStatusJSON is the --format json output of `billing status`: the
-// protobuf JSON of both responses. usage is absent when GetBillingUsage was
-// not called or the caller may not read it.
+// protobuf JSON of the status and any usage the command can show.
 type billingStatusJSON struct {
 	Status map[string]any `json:"status"`
 	Usage  map[string]any `json:"usage,omitempty"`
@@ -75,6 +74,7 @@ func (a *app) billingStatus(ctx context.Context, name string, args []string) err
 	apiKey := a.getenv(ownsand.EnvAPIKey) != ""
 	var usage *ownsandv1.GetBillingUsageResponse
 	usageDenied := false
+	accountChanged := false
 	switch {
 	case !billing.GetLinked():
 		// GetBillingUsage fails with failed_precondition without a link.
@@ -88,6 +88,10 @@ func (a *app) billingStatus(ctx context.Context, name string, args []string) err
 		usage, err = a.client.Billing().GetUsage(ctx, &ownsandv1.GetBillingUsageRequest{OrganizationId: org})
 		switch {
 		case err == nil:
+			statusID, usageID := st.GetBillingAccountId(), usage.GetBillingAccountId()
+			if statusID != "" && usageID != "" && statusID != usageID {
+				usage, accountChanged = nil, true
+			}
 		case connect.CodeOf(err) == connect.CodePermissionDenied:
 			a.logger.Debug("ownsand billing usage not readable for this caller", "organization_id", org)
 			usage, usageDenied = nil, true
@@ -116,12 +120,12 @@ func (a *app) billingStatus(ctx context.Context, name string, args []string) err
 		// The JSON result on standard output is complete at this point; the
 		// notes on standard error are advice, so a failed write of them does
 		// not change the exit status.
-		a.billingNotes(a.env.Stderr, org, billing, usageDenied)
+		a.billingNotes(a.env.Stderr, org, billing, usageDenied, accountChanged)
 		return nil
 	}
 	w := &stickyWriter{w: a.env.Stdout}
 	a.printBillingText(w, org, billing, usage)
-	a.billingNotes(w, org, billing, usageDenied)
+	a.billingNotes(w, org, billing, usageDenied, accountChanged)
 	return w.err
 }
 
@@ -175,7 +179,7 @@ func (a *app) printBillingText(w *stickyWriter, org string, billing *ownsandv1.O
 
 // billingNotes writes what the user can do next. Write errors are the
 // caller's to read from w, as for printBillingText.
-func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.OrganizationBilling, usageDenied bool) {
+func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.OrganizationBilling, usageDenied, accountChanged bool) {
 	if !billing.GetLinked() {
 		fmt.Fprintf(w, "No billing account is linked. The organization owner links one on the organization settings page of the console: %s/orgs/%s/settings\n", ConsoleURL, org)
 		fmt.Fprintf(w, "Create or manage billing accounts at %s\n", BillingURL)
@@ -188,6 +192,9 @@ func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.Organizat
 	}
 	if billing.GetLinked() && usageDenied {
 		fmt.Fprintln(w, "Only an organization owner or admin signed in as a user can see the balance and the usage.")
+	}
+	if accountChanged {
+		fmt.Fprintln(w, "The billing account changed during the read. Rerun this command to refresh the result.")
 	}
 }
 
