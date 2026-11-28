@@ -173,12 +173,10 @@ func guestServiceCommand() string {
 }
 
 // setupCompleteCmd returns Windows\Setup\Scripts\SetupComplete.cmd. Setup
-// runs it as LocalSystem after OOBE finished and before the sign-in screen,
-// so the guest helper service exists only once setup is complete: the
-// image build treats the first answer of the guest helper as the end of
-// setup. The script registers the service (auto start, LocalSystem,
-// restart on failure), starts it, deletes the answer file with its
-// password and deletes itself.
+// runs it as LocalSystem after OOBE and before the sign-in screen. The
+// script registers and starts the guest helper, deletes the answer files,
+// and deletes itself. The image builder waits for the last command to
+// remove this script before it checks the answer files.
 func setupCompleteCmd() string {
 	svc := hcsrt.WindowsGuestService
 	// sc.exe binPath= takes the whole command line as one argument; the

@@ -37,7 +37,7 @@ const (
 	shutdownTimeout     = 10 * time.Minute
 )
 
-// provisionCommands run through the guest helper once setup finished.
+// provisionCommands run once the guest helper answers.
 // Sandboxes have no network, so Windows Update only wastes the guest's
 // CPU; a sandbox must not sleep or hibernate while it runs.
 var provisionCommands = [][]string{
@@ -45,9 +45,6 @@ var provisionCommands = [][]string{
 	{`C:\Windows\System32\powercfg.exe`, "/hibernate", "off"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "standby-timeout-ac", "0"},
 	{`C:\Windows\System32\powercfg.exe`, "/change", "monitor-timeout-ac", "0"},
-	// SetupComplete.cmd deleted the answer file; this repeats it in case
-	// Setup kept a copy.
-	{`C:\Windows\System32\cmd.exe`, "/c", `del /f /q C:\Windows\Panther\unattend.xml C:\Windows\Panther\Unattend\unattend.xml 2>nul & exit /b 0`},
 }
 
 // shutdownCommand shuts the guest down at once; the build then waits for
@@ -63,8 +60,8 @@ func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
 // from the ISO, which waits for a key press on Hyper-V UEFI), adds the
 // boot files, the answer file and the guest helper, boots the disk once
-// until setup finished and the guest helper answers, provisions and shuts
-// the guest down, and installs the image directory.
+// until the guest helper answers, provisions the guest and verifies setup
+// cleanup, then shuts it down and installs the image directory.
 func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	logger := opts.Logger.With("guest_os", ownsandv1.GuestOs_GUEST_OS_WINDOWS.String())
 	start := time.Now()
@@ -170,53 +167,50 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		return err
 	}
 	ready := time.Now()
-	logger.Info("Windows setup finished; the guest helper answers", "helper_version", helperVersion,
+	logger.Info("the Windows guest helper answers", "helper_version", helperVersion,
 		"first_boot_ms", ready.Sub(applied).Milliseconds())
 	for _, c := range provisionCommands {
 		if err := runGuest(ctx, vm, c); err != nil {
 			return err
 		}
 	}
-	logger.Info("shutting the guest down")
-	if _, err := runGuestCode(ctx, vm, shutdownCommand); err != nil {
-		// The guest can end before the exec reports its exit.
-		logger.Debug("shutdown exec ended without a result", "error", err)
+	run := func(ctx context.Context, command []string) (int64, error) {
+		return runGuestCode(ctx, vm, command)
 	}
-	if err := vm.WaitExit(ctx, shutdownTimeout); err != nil {
-		return err
-	}
-	vm.Close()
-	size, err := hcsrt.VHDXSize(disk)
-	if err != nil {
-		return err
-	}
-	var fileBytes int64
-	if st, err := os.Stat(disk); err == nil {
-		fileBytes = st.Size()
-	}
-	_ = os.Remove(filepath.Join(build, "console.log"))
-	meta := images.Metadata{
-		GuestOS:          ownsandv1.GuestOs_GUEST_OS_WINDOWS,
-		Source:           fmt.Sprintf("%s %s (index %d)", details.Name, details.Version, chosen.Index),
-		BuiltAt:          time.Now().UTC(),
-		DiskBytes:        size,
-		MinimumCPUCount:  minCPUs,
-		MinimumMemoryMiB: minMemory,
-		GuestVersion:     helperVersion,
-	}
-	if err := images.WriteMetadata(build, meta); err != nil {
-		return err
-	}
-	if err := images.RemoveWindowsVMAccess(build); err != nil {
-		return fmt.Errorf("imagebuild: clear the build VM access entries: %w", err)
-	}
-	if err := images.Install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); err != nil {
-		return fmt.Errorf("imagebuild: install the image: %w", err)
-	}
-	logger.Info("Windows image installed", "source", meta.Source, "disk_bytes", size, "file_bytes", fileBytes,
-		"apply_ms", applied.Sub(start).Milliseconds(), "first_boot_ms", ready.Sub(applied).Milliseconds(),
-		"total_ms", time.Since(start).Milliseconds())
-	return nil
+	return finishWindowsBuild(ctx, logger, run, vm.WaitExit, func() error {
+		vm.Close()
+		size, err := hcsrt.VHDXSize(disk)
+		if err != nil {
+			return err
+		}
+		var fileBytes int64
+		if st, err := os.Stat(disk); err == nil {
+			fileBytes = st.Size()
+		}
+		_ = os.Remove(filepath.Join(build, "console.log"))
+		meta := images.Metadata{
+			GuestOS:          ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+			Source:           fmt.Sprintf("%s %s (index %d)", details.Name, details.Version, chosen.Index),
+			BuiltAt:          time.Now().UTC(),
+			DiskBytes:        size,
+			MinimumCPUCount:  minCPUs,
+			MinimumMemoryMiB: minMemory,
+			GuestVersion:     helperVersion,
+		}
+		if err := images.WriteMetadata(build, meta); err != nil {
+			return err
+		}
+		if err := images.RemoveWindowsVMAccess(build); err != nil {
+			return fmt.Errorf("imagebuild: clear the build VM access entries: %w", err)
+		}
+		if err := images.Install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); err != nil {
+			return fmt.Errorf("imagebuild: install the image: %w", err)
+		}
+		logger.Info("Windows image installed", "source", meta.Source, "disk_bytes", size, "file_bytes", fileBytes,
+			"apply_ms", applied.Sub(start).Milliseconds(), "first_boot_ms", ready.Sub(applied).Milliseconds(),
+			"total_ms", time.Since(start).Milliseconds())
+		return nil
+	})
 }
 
 // applyImage attaches the new disk, partitions it, applies the image,

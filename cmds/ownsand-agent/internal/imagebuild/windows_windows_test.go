@@ -359,6 +359,9 @@ func TestSetupCompleteCmd(t *testing.T) {
 			t.Errorf("SetupComplete.cmd lacks %q:\n%s", want, s)
 		}
 	}
+	if !strings.HasSuffix(s, `del /f /q "%~f0"`+"\r\n") {
+		t.Error("SetupComplete.cmd must delete itself as its last command")
+	}
 	if !strings.Contains(s, "\r\n") {
 		t.Error("SetupComplete.cmd needs CRLF line ends")
 	}
