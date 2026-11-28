@@ -133,6 +133,11 @@ func (a *app) getenv(k string) string {
 	return v
 }
 
+func (a *app) colorEnabled() bool {
+	_, noColorEnv := a.env.LookupEnv(EnvNoColor)
+	return !a.g.noColor && !noColorEnv
+}
+
 // Run runs one CLI invocation and returns the exit status.
 func Run(ctx context.Context, env Env) int {
 	if env.LookupEnv == nil {
@@ -150,8 +155,9 @@ func Run(ctx context.Context, env Env) int {
 	if env.Getwd == nil {
 		env.Getwd = os.Getwd
 	}
-	_, noColor := env.LookupEnv(EnvNoColor)
-	a := &app{env: env, color: !noColor, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := &app{env: env}
+	a.color = a.colorEnabled()
+	a.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	err := a.run(ctx, env.Args)
 	if err == nil {
 		return ExitOK
@@ -159,6 +165,10 @@ func Run(ctx context.Context, env Env) int {
 	var ee *exitError
 	if errors.As(err, &ee) {
 		if ee.msg != "" {
+			if ee.code == ExitUsage {
+				// Parsing may have accepted --no-color before it failed.
+				a.color = a.colorEnabled()
+			}
 			a.errorf("%s", ee.msg)
 		}
 		if ee.code == ExitUsage {
@@ -308,8 +318,7 @@ func (a *app) applyGlobals() error {
 		return usageErr("%v", err)
 	}
 	a.fmt = f
-	_, noColorEnv := a.env.LookupEnv(EnvNoColor)
-	a.color = !a.g.noColor && !noColorEnv
+	a.color = a.colorEnabled()
 	if a.g.verbose {
 		a.logger = slog.New(newLogHandler(a.env.Stderr, a.color, slog.LevelDebug))
 	} else {
