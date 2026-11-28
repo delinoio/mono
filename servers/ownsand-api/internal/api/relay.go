@@ -472,7 +472,13 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 	if acceptance > 0 {
 		err = c.stream.SendConfirmed(rctx, f, onWritten, acceptance)
 	} else {
-		err = c.stream.SendWriteRequest(rctx, f, onWritten)
+		var onDone func()
+		// The relay writer can account for a queued WriteFile after the RPC
+		// ends. Give the frame its own registration before queue admission.
+		if onWritten != nil {
+			onDone = p.S.enterUsage()
+		}
+		err = c.stream.SendWriteRequest(rctx, f, onWritten, onDone)
 	}
 	if err != nil {
 		if errors.Is(err, relay.ErrConnClosed) {
