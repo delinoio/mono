@@ -321,6 +321,26 @@ async function waitFor(run, predicate, what, timeout = WaitTimeout) {
   );
 }
 
+async function waitForOutputClose(run) {
+  let timer;
+  try {
+    await Promise.race([
+      run.closed,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              `timed out waiting for launcher output to close\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
+            ),
+          );
+        }, StopObservationTimeout);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const events = (output, event) =>
   output
     .split("\n")
@@ -625,6 +645,7 @@ test(
     const { code } = await run.exited;
 
     assert.equal(code, 130, run.stderr);
+    await waitForOutputClose(run);
     assert.deepEqual(
       events(run.stdout, "fake_signal").map(({ signal, n }) => [signal, n]),
       [["SIGINT", 1]],
@@ -660,6 +681,7 @@ test(
     const { code } = await run.exited;
 
     assert.equal(code, 130, run.stderr);
+    await waitForOutputClose(run);
     assert.deepEqual(
       events(run.stdout, "fake_signal").map(({ signal, n }) => [signal, n]),
       [
@@ -687,6 +709,7 @@ test(
     const { code } = await run.exited;
 
     assert.equal(code, 143, run.stderr);
+    await waitForOutputClose(run);
     assert.deepEqual(
       events(run.stdout, "fake_signal").map(({ signal, n }) => [signal, n]),
       [["SIGTERM", 1]],
@@ -712,13 +735,14 @@ test(
     const { code } = await run.exited;
 
     assert.equal(code, 131, run.stderr);
+    await waitGone(run, [server.pid, run.supervisor], "the server to end");
+    await waitForOutputClose(run);
     assert.deepEqual(
       events(run.stdout, "fake_signal").map(({ signal, n }) => [signal, n]),
       [["SIGQUIT", 1]],
     );
     assert.equal(events(run.stdout, "fake_shutdown_completed").length, 0);
     assert.equal(events(run.stderr, SignalEvent).length, 1);
-    await waitGone(run, [server.pid, run.supervisor], "the server to end");
     assert.deepEqual(
       readdirSync(run.buildTmp),
       [],
