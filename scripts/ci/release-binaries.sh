@@ -72,11 +72,10 @@ usage() {
   exit 2
 }
 
-# Requires the plan `binaries` output: a nonempty JSON list of objects with the
-# fields that these steps read, so a missing or malformed output cannot pass
-# as "nothing to release".
+# Requires one JSON document containing a nonempty list of release objects
+# with the fields that these steps read.
 require_binaries() {
-  if ! jq -e 'type == "array" and length > 0 and all(.[];
+  if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
       and (.dir | type == "string" and test("^cmds/[a-z0-9][a-z0-9-]*$"))
@@ -88,7 +87,7 @@ require_binaries() {
       and (.entitlements | type == "string")
       and (.licenseFiles | type == "array" and length > 0 and all(.[]; type == "string" and length > 0))
       and (.manifestObjectKey | type == "string")
-      and (.manifestPublicUrl | type == "string"))' <<< "${BINARIES:-}" > /dev/null 2>&1; then
+      and (.manifestPublicUrl | type == "string")))' <<< "${BINARIES:-}" > /dev/null 2>&1; then
     echo "::error::BINARIES is not a nonempty list of binary releases: ${BINARIES:-<empty>}" >&2
     exit 1
   fi
