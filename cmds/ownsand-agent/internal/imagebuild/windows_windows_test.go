@@ -4,8 +4,11 @@ package imagebuild
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -14,8 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 )
 
@@ -381,5 +387,128 @@ func TestDiskpartScript(t *testing.T) {
 	}
 	if got := strings.Split(diskpartScript(3, "S", "W"), "\r\n"); !slices.Equal(got, want) {
 		t.Fatalf("diskpartScript commands:\ngot  %q\nwant %q", got, want)
+	}
+}
+
+func TestRunGuestDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		buildTimeout time.Duration
+		wantWait     time.Duration
+		wantError    string
+	}{
+		{
+			name:         "earlier build deadline with a custom cause",
+			buildTimeout: time.Second,
+			wantWait:     time.Second,
+			wantError:    "imagebuild: guest command reg.exe: build deadline expired while waiting for the guest result: receive: context deadline exceeded",
+		},
+		{
+			name:      "command deadline",
+			wantWait:  5 * time.Minute,
+			wantError: "imagebuild: guest command reg.exe: no result within 5m0s: receive: context deadline exceeded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.buildTimeout != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeoutCause(ctx, tc.buildTimeout, errors.New("build timer expired"))
+					defer cancel()
+				}
+				var rpcErr error
+				start := time.Now()
+				run := func(ctx context.Context, _ []string) (int64, error) {
+					<-ctx.Done()
+					rpcErr = fmt.Errorf("receive: %w", ctx.Err())
+					return 0, rpcErr
+				}
+				err := runGuest(ctx, run, []string{filepath.Join("Windows", "System32", "reg.exe")})
+				if got := time.Since(start); got != tc.wantWait {
+					t.Errorf("waited %v, want %v", got, tc.wantWait)
+				}
+				if err == nil || err.Error() != tc.wantError {
+					t.Errorf("runGuest error = %v, want %q", err, tc.wantError)
+				}
+				if !errors.Is(err, rpcErr) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("runGuest error = %v, want it to wrap the RPC deadline error %v", err, rpcErr)
+				}
+			})
+		})
+	}
+}
+
+func TestRunGuestResult(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelParent bool
+		code         int64
+		rpcErr       error
+		wantCause    error
+		wantError    string
+	}{
+		{
+			name:      "independent dial deadline",
+			rpcErr:    &guestclient.DialError{Err: context.DeadlineExceeded},
+			wantCause: context.DeadlineExceeded,
+			wantError: "imagebuild: guest command reg.exe: dial guest helper: context deadline exceeded",
+		},
+		{
+			name:      "independent RPC deadline",
+			rpcErr:    fmt.Errorf("receive: %w", context.DeadlineExceeded),
+			wantCause: context.DeadlineExceeded,
+			wantError: "imagebuild: guest command reg.exe: receive: context deadline exceeded",
+		},
+		{
+			name:         "parent cancellation",
+			cancelParent: true,
+			wantCause:    context.Canceled,
+			wantError:    "imagebuild: guest command reg.exe: receive: context canceled",
+		},
+		{
+			name:      "ordinary RPC failure",
+			rpcErr:    errors.New("connection closed"),
+			wantError: "imagebuild: guest command reg.exe: connection closed",
+		},
+		{
+			name:      "nonzero exit",
+			code:      7,
+			wantError: "imagebuild: guest command reg.exe exited with 7",
+		},
+		{name: "successful exit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			command := []string{filepath.Join("Windows", "System32", "reg.exe"), "add"}
+			rpcErr := tc.rpcErr
+			run := func(ctx context.Context, args []string) (int64, error) {
+				if !slices.Equal(args, command) {
+					t.Errorf("command = %q, want %q", args, command)
+				}
+				if tc.cancelParent {
+					cancel()
+					rpcErr = fmt.Errorf("receive: %w", ctx.Err())
+				}
+				return tc.code, rpcErr
+			}
+			err := runGuest(parent, run, command)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Errorf("runGuest error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantError {
+				t.Errorf("runGuest error = %v, want %q", err, tc.wantError)
+			}
+			if rpcErr != nil && errors.Unwrap(err) != rpcErr {
+				t.Errorf("runGuest error = %v, want it to wrap the original RPC error directly", err)
+			}
+			if tc.wantCause != nil && !errors.Is(err, tc.wantCause) {
+				t.Errorf("runGuest error = %v, want it to match %v", err, tc.wantCause)
+			}
+		})
 	}
 }

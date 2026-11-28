@@ -57,6 +57,8 @@ var shutdownCommand = []string{`C:\Windows\System32\shutdown.exe`, "/s", "/t", "
 // buildGuestFrameID labels provisioning requests on the VM-specific connection.
 const buildGuestFrameID = "ownsand-image-build-windows"
 
+var errGuestCommandTimeout = errors.New("guest command timer expired")
+
 func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
 
 // buildWindows builds the Windows base image from opts.ISO: it applies the
@@ -172,13 +174,16 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	ready := time.Now()
 	logger.Info("Windows setup finished; the guest helper answers", "helper_version", helperVersion,
 		"first_boot_ms", ready.Sub(applied).Milliseconds())
+	run := func(ctx context.Context, command []string) (int64, error) {
+		return guestsync.Run(ctx, buildGuestFrameID, vm.Dial, command)
+	}
 	for _, c := range provisionCommands {
-		if err := runGuest(ctx, vm, c); err != nil {
+		if err := runGuest(ctx, run, c); err != nil {
 			return err
 		}
 	}
 	logger.Info("shutting the guest down")
-	if _, err := runGuestCode(ctx, vm, shutdownCommand); err != nil {
+	if _, err := runGuestCode(ctx, run, shutdownCommand); err != nil {
 		// The guest can end before the exec reports its exit.
 		logger.Debug("shutdown exec ended without a result", "error", err)
 	}
@@ -403,8 +408,8 @@ func checkSetupEntry(handle windows.Handle, directory bool) error {
 }
 
 // runGuest runs a provisioning command and requires exit code 0.
-func runGuest(ctx context.Context, vm *hcsrt.BuildVM, command []string) error {
-	code, err := runGuestCode(ctx, vm, command)
+func runGuest(ctx context.Context, run func(context.Context, []string) (int64, error), command []string) error {
+	code, err := runGuestCode(ctx, run, command)
 	if err != nil {
 		return fmt.Errorf("imagebuild: guest command %s: %w", filepath.Base(command[0]), err)
 	}
@@ -414,12 +419,17 @@ func runGuest(ctx context.Context, vm *hcsrt.BuildVM, command []string) error {
 	return nil
 }
 
-func runGuestCode(ctx context.Context, vm *hcsrt.BuildVM, command []string) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, provisionTimeout)
+func runGuestCode(ctx context.Context, run func(context.Context, []string) (int64, error), command []string) (int64, error) {
+	commandCtx, cancel := context.WithTimeoutCause(ctx, provisionTimeout, errGuestCommandTimeout)
 	defer cancel()
-	code, err := guestsync.Run(ctx, buildGuestFrameID, vm.Dial, command)
-	if err != nil && errors.Is(err, context.DeadlineExceeded) {
-		return 0, fmt.Errorf("no result within %v", provisionTimeout)
+	code, err := run(commandCtx, command)
+	if errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case context.Cause(commandCtx) == errGuestCommandTimeout:
+			return 0, fmt.Errorf("no result within %v: %w", provisionTimeout, err)
+		case commandCtx.Err() == context.DeadlineExceeded:
+			return 0, fmt.Errorf("build deadline expired while waiting for the guest result: %w", err)
+		}
 	}
 	return code, err
 }
