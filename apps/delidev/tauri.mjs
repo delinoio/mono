@@ -270,7 +270,7 @@ function preserveClears(base, override, additions) {
   return patch;
 }
 
-async function runPatchedCli(cli, args, options) {
+async function runCli(cli, args, options) {
   const child = spawn(cli, args, options);
   let interrupted;
   const onSignal = (signal) => {
@@ -386,14 +386,10 @@ async function runNoticeBuild(
       stdio: "inherit",
       shell: false,
     };
-    if (cli) {
-      process.exitCode = await runPatchedCli(cli, args, options);
-    } else {
-      const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
-      const { error, status } = spawnSync(process.execPath, cliArgs, options);
-      if (error) throw error;
-      process.exitCode = status ?? 1;
-    }
+    const cliArgs = cli
+      ? args
+      : [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
+    process.exitCode = await runCli(cli ?? process.execPath, cliArgs, options);
   } finally {
     rmSync(noticeDir, { recursive: true, force: true });
   }
@@ -405,7 +401,7 @@ try {
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
   } else if (cli) {
-    process.exitCode = await runPatchedCli(cli, args, { stdio: "inherit" });
+    process.exitCode = await runCli(cli, args, { stdio: "inherit" });
   } else {
     await run(args, "pnpm tauri");
   }

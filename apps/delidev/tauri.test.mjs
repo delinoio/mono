@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -299,9 +300,16 @@ test(
   "selects notice staging for embedded macOS apps and DMGs",
   unixOnly,
   (t) => {
-    const { run } = fixture(t, "darwin");
+    const { run, staging } = fixture(t, "darwin");
     for (const args of [
       ["bundle", "--bundles", "dmg"],
+      [
+        "bundle",
+        "--config",
+        '{"bundle":{"cef":{"embed":false}}}',
+        "--bundles",
+        "app",
+      ],
       ["bundle", "--config", embedCef, "--bundles"],
       ["bundle", "--config", embedCef, "--bundles", "ios"],
       ["build", "--config", embedCef, "--no-bundle"],
@@ -315,6 +323,7 @@ test(
       ],
     ]) {
       assert.deepEqual(run(...args), { cli: "stock", args });
+      assert.deepEqual(readdirSync(staging), []);
     }
 
     for (const args of [
@@ -657,50 +666,88 @@ test(
   },
 );
 
-test(
-  "cleans Debian notice staging on CLI exit and spawn failure",
-  linuxOnly,
-  (t) => {
-    const { root, staging, invoke } = fixture(t);
-    const cli = join(root, "cargo-tauri");
-    writeFileSync(
-      cli,
-      `#!/usr/bin/env node
-import { existsSync } from "node:fs";
+const noticeFixtures = {
+  linux: {
+    name: "Debian",
+    options: linuxOnly,
+    cliPath: "cargo-tauri",
+    argsFor: debianArgs,
+  },
+  darwin: {
+    name: "macOS",
+    options: unixOnly,
+    cliPath: "node_modules/@tauri-apps/cli/tauri.js",
+    argsFor: (command) => [
+      command,
+      "--config",
+      embedCef,
+      "--bundles",
+      command === "build" ? "app" : "dmg",
+    ],
+  },
+};
+
+for (const [platform, { name, options, cliPath, argsFor }] of Object.entries(
+  noticeFixtures,
+)) {
+  test(
+    `cleans ${name} notice staging on CLI exit and spawn failure`,
+    options,
+    (t) => {
+      const { root, staging, invoke } = fixture(t, platform);
+      const cli = join(root, cliPath);
+      writeFileSync(
+        cli,
+        `#!/usr/bin/env node
+const { existsSync } = process.getBuiltinModule("node:fs");
 if (!existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)) process.exit(99);
 process.exitCode = Number(process.env.FIXTURE_STATUS);
 `,
-    );
-    for (const code of [0, 2]) {
-      const result = invoke(debianArgs("build"), {
-        FIXTURE_STATUS: String(code),
-      });
-      assert.equal(result.status, code, result.stderr);
+      );
+      for (const code of [0, 2]) {
+        const result = invoke(argsFor("build"), {
+          FIXTURE_STATUS: String(code),
+        });
+        assert.equal(result.status, code, result.stderr);
+        assert.deepEqual(readdirSync(staging), []);
+      }
+
+      if (platform === "darwin") {
+        // Keep the stock entry point resolvable while making the spawn fail.
+        const missingNode = JSON.stringify(join(root, "missing-node"));
+        appendFileSync(
+          join(root, "platform.cjs"),
+          `\nObject.defineProperty(process, "execPath", { value: ${missingNode} });`,
+        );
+      } else {
+        rmSync(cli);
+      }
+      const result = invoke(argsFor("bundle"));
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /spawn.*(?:cargo-tauri|missing-node) ENOENT/);
       assert.deepEqual(readdirSync(staging), []);
-    }
+    },
+  );
+}
 
-    rmSync(cli);
-    const result = invoke(debianArgs("bundle"));
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /spawn.*cargo-tauri ENOENT/);
-    assert.deepEqual(readdirSync(staging), []);
-  },
-);
-
-for (const [command, signal, status] of [
-  ["build", "SIGTERM", 143],
-  ["bundle", "SIGTERM", 143],
-  ["bundle", "SIGINT", 130],
+for (const [platform, command, signal, status] of [
+  ["linux", "build", "SIGTERM", 143],
+  ["linux", "bundle", "SIGTERM", 143],
+  ["linux", "bundle", "SIGINT", 130],
+  ["darwin", "build", "SIGTERM", 143],
+  ["darwin", "bundle", "SIGTERM", 143],
+  ["darwin", "bundle", "SIGINT", 130],
 ]) {
+  const { name, options, cliPath, argsFor } = noticeFixtures[platform];
   test(
-    `waits for Debian ${command} to handle ${signal} before removing notices`,
-    { ...linuxOnly, timeout: 5000 },
+    `waits for ${name} ${command} to handle ${signal} before removing notices`,
+    { ...options, timeout: 5000 },
     async (t) => {
-      const { root, staging, start } = fixture(t);
+      const { root, staging, start } = fixture(t, platform);
       writeFileSync(
-        join(root, "cargo-tauri"),
+        join(root, cliPath),
         `#!/usr/bin/env node
-import { existsSync } from "node:fs";
+const { existsSync } = process.getBuiltinModule("node:fs");
 const noticeDir = process.env.DELIDEV_CEF_NOTICE_DIR;
 let deliveries = 0;
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -714,7 +761,7 @@ process.stdin.on("end", () => console.log(JSON.stringify({ deliveries })));
 console.log(JSON.stringify({ noticeDir }));
 `,
       );
-      const wrapper = start(debianArgs(command));
+      const wrapper = start(argsFor(command));
       const exited = once(wrapper, "exit");
       const closed = once(wrapper, "close");
       t.after(async () => {
@@ -744,6 +791,7 @@ console.log(JSON.stringify({ noticeDir }));
       ]);
       assert.deepEqual(JSON.parse(shutdown.value), { signal, staged: true });
       assert.equal(wrapper.exitCode, null);
+      assert.equal(wrapper.signalCode, null);
       assert.ok(existsSync(noticeDir));
       wrapper.stdin.end();
       assert.deepEqual(JSON.parse((await lines.next()).value), {
