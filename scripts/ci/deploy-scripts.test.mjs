@@ -2176,7 +2176,13 @@ const digest = `sha256:${"d".repeat(64)}`;
 function runTargets(
   t,
   command,
-  { env = {}, pnpmBody = "", dockerBody = "", sshBody = "" } = {},
+  {
+    env = {},
+    pnpmBody = "",
+    dockerBody = "",
+    sshBody = "",
+    relativeCdpath,
+  } = {},
 ) {
   const dir = scratch(t);
   const bin = join(dir, "bin");
@@ -2240,11 +2246,20 @@ esac`,
   }
   const summary = join(dir, "summary.md");
   writeFileSync(summary, "");
-  const result = spawnSync("bash", [targets, command], {
+  const script =
+    relativeCdpath === undefined ? targets : "scripts/ci/deploy-targets.sh";
+  if (relativeCdpath !== undefined) {
+    mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+    symlinkSync(targets, join(dir, script));
+    symlinkSync(guard, join(dir, "scripts/ci/check-pending-changesets.sh"));
+    mkdirSync(join(dir, "competing/scripts/ci"), { recursive: true });
+  }
+  const result = spawnSync("bash", [script, command], {
     cwd: dir,
     encoding: "utf8",
     env: {
       ...targetsEnv,
+      CDPATH: relativeCdpath,
       PATH: `${bin}${delimiter}${baseEnv.PATH}`,
       GITHUB_STEP_SUMMARY: summary,
       STUB_DIR: dir,
@@ -2331,6 +2346,22 @@ test("targets check the plan before each site upload", { skip }, (t) => {
     });
   }
 });
+
+test(
+  "targets resolve the default guard when invoked by relative path with CDPATH",
+  { skip },
+  (t) => {
+    for (const relativeCdpath of [".", "competing:."]) {
+      const result = runTargets(t, "static-sites", {
+        relativeCdpath,
+        env: { CHANGESET_BLOBS: "", DEPLOY_GUARD: "" },
+      });
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, /CHANGESET_BLOBS is not a nonempty map/);
+      assert.deepEqual(result.calls, [""]);
+    }
+  },
+);
 
 test("targets deploy site outputs from SITES_ROOT", { skip }, (t) => {
   const root = scratch(t);
