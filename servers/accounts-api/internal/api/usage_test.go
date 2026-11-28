@@ -157,7 +157,7 @@ func TestReportUsageValidation(t *testing.T) {
 	env := testenv.New(t)
 	c := env.Service()
 	org := newOrg(t)
-	now := time.Now().UTC()
+	now := env.Clock.Now()
 	good := report(org, meterEgress, window(now).Add(-time.Hour), 10, 5)
 	future := window(now).Add(10 * time.Minute)
 	for name, bad := range map[string]*accountsv1.UsageReport{
