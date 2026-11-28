@@ -783,7 +783,7 @@ function seed(
       agentIntegrationId: "0193b000-0000-7000-8000-0000000000c3",
       organizationId: MOCK_IDS.northwind,
       vendor: AgentVendor.CLAUDE_CODE,
-      name: "northwind-claude",
+      name: "W".repeat(64),
       settings: { case: "claudeCode", value: {} },
     }),
   );

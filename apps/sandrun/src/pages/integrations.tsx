@@ -837,7 +837,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                   return (
                     <li key={i.agentIntegrationId} className="list-row">
                       <div className="list-main">
-                        <span className="list-title">
+                        <span className="list-title agent-integration-title">
                           {i.name} · {vendorName(i.vendor, t)}
                         </span>
                         {settingKey !== undefined ? (
