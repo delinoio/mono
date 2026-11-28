@@ -1563,6 +1563,112 @@ func TestSyncRestoresRevertedFileAfterManifestWriteFailure(t *testing.T) {
 	}
 }
 
+func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
+	needPOSIX(t)
+	for _, tc := range []struct {
+		name    string
+		mode    fs.FileMode
+		restore bool
+	}{
+		{name: "restore regular file", mode: 0o644, restore: true},
+		{name: "restore executable file", mode: 0o755, restore: true},
+		{name: "file still absent", mode: 0o644},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			ws := ds.GetWorkspacePath()
+			const tracked = "tracked.txt"
+			dir := newRepo(t, map[string]string{tracked: "alpha"}, nil, "")
+			localPath := filepath.Join(dir, tracked)
+			guestPath := filepath.Join(ws, tracked)
+			if err := os.Chmod(localPath, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+			if _, err := c.Sync(t.Context(), params); err != nil {
+				t.Fatal(err)
+			}
+			manifestPath := ws + manifestSuffix
+			before, err := os.ReadFile(manifestPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ws, "build.log"), []byte("guest output"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(localPath); err != nil {
+				t.Fatal(err)
+			}
+			const message = "manifest write denied"
+			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+				env := req.GetEnv()
+				if env[guestEnvWorkspace] == ws && env[guestEnvDeletes] != "" && env[guestEnvLock] == "" {
+					srv.Fail(writeProc, connect.NewError(connect.CodePermissionDenied, errors.New(message)))
+				}
+			}
+			if res, err := c.Sync(t.Context(), params); res != nil || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), message) {
+				t.Fatalf("sync with failed manifest write = %+v, %v", res, err)
+			}
+			if _, err := os.Lstat(guestPath); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("guest file after failed manifest write: %v", err)
+			}
+			if got, err := os.ReadFile(manifestPath); err != nil || !bytes.Equal(got, before) {
+				t.Fatalf("manifest after failed write = %q, %v, want %q", got, err, before)
+			}
+			if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("lock after failed manifest write: %v", err)
+			}
+			checkPendingUpdates(t, ws, tracked)
+
+			if tc.restore {
+				if err := os.WriteFile(localPath, []byte("alpha"), tc.mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(localPath, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv.BeforeExec = nil
+			fresh, err := New(Options{BaseURL: srv.URL, APIKey: srv.AccessToken})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := fresh.Sync(t.Context(), params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.restore {
+				if res.Uploaded != 1 || res.Deleted != 0 || readGuest(t, ds, tracked) != "alpha" {
+					t.Fatalf("sync after restoring local file = %+v", res)
+				}
+				if info, err := os.Stat(guestPath); err != nil || info.Mode().Perm() != tc.mode {
+					t.Fatalf("guest file info after retry = %v, %v, want mode %04o", info, err, tc.mode)
+				}
+			} else {
+				if res.Uploaded != 0 || res.Deleted != 1 {
+					t.Fatalf("sync with local file still absent = %+v", res)
+				}
+				if _, err := os.Lstat(guestPath); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("guest file after confirming deletion: %v", err)
+				}
+			}
+			if _, present := guestManifest(t, ds).Files[tracked]; present != tc.restore {
+				t.Fatalf("manifest entry present = %t, want %t", present, tc.restore)
+			}
+			if got := readGuest(t, ds, "build.log"); got != "guest output" {
+				t.Fatalf("guest-only file after retry = %q", got)
+			}
+			checkPendingUpdates(t, ws)
+			writes := srv.Calls(writeProc)
+			res, err = fresh.Sync(t.Context(), params)
+			if err != nil || res.Uploaded != 0 || res.Deleted != 0 || res.BytesSent != 0 || srv.Calls(writeProc) != writes {
+				t.Fatalf("unchanged sync after retry = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
 func checkPendingUpdates(t *testing.T, ws string, paths ...string) {
 	t.Helper()
 	got, err := os.ReadFile(ws + pendingUpdatesSuffix)
@@ -1610,7 +1716,7 @@ func TestSyncRetainsPendingUpdatesAcrossManifestWriteFailures(t *testing.T) {
 	if _, err := c.Sync(t.Context(), params); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("second manifest write error = %v", err)
 	}
-	checkPendingUpdates(t, ws, "a.txt", "b.txt")
+	checkPendingUpdates(t, ws, "a.txt", "b.txt", "delete.txt")
 	if readGuest(t, ds, "a.txt") != "alpha" || readGuest(t, ds, "b.txt") != "bravo" {
 		t.Fatal("second apply did not send the reverted file and the new change")
 	}
@@ -1640,6 +1746,7 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 	}{
 		{name: "read denied", code: connect.CodePermissionDenied},
 		{name: "write denied", code: connect.CodePermissionDenied},
+		{name: "deletion write denied", code: connect.CodePermissionDenied},
 		{name: "malformed list", code: connect.CodeFailedPrecondition, data: []byte("a.txt")},
 		{name: "oversized list", code: connect.CodeFailedPrecondition, data: pathList([]string{strings.Repeat("x", 512)}, false)},
 		{name: "oversized union", code: connect.CodeFailedPrecondition, data: pathList([]string{strings.Repeat("x", 511)}, false)},
@@ -1654,8 +1761,16 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := guestManifest(t, ds)
-			if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("bravo"), 0o644); err != nil {
-				t.Fatal(err)
+			deleting := tc.name == "deletion write denied"
+			localPath := filepath.Join(dir, "a.txt")
+			if deleting {
+				if err := os.Remove(localPath); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.WriteFile(localPath, []byte("bravo"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.data != nil {
 				if err := os.WriteFile(ws+pendingUpdatesSuffix, tc.data, 0o644); err != nil {
@@ -1663,6 +1778,10 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 				}
 			}
 			denied := connect.NewError(connect.CodePermissionDenied, errors.New("pending updates denied"))
+			if deleting {
+				// Let the deletion list write succeed, then reject the pending list write.
+				srv.Fail(writeProc, nil, denied)
+			}
 			if tc.name == "write denied" {
 				params.Progress = func(p TransferProgress) {
 					if p.Phase == TransferUploading {
@@ -1709,7 +1828,17 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			srv.BeforeExec = nil
 			params.Progress = nil
 			res, err = c.Sync(t.Context(), params)
-			if err != nil || res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if deleting {
+				if res.Uploaded != 0 || res.Deleted != 1 {
+					t.Fatalf("deletion after pending update error = %+v", res)
+				}
+				if _, err := os.Lstat(filepath.Join(ws, "a.txt")); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("guest file after deletion: %v", err)
+				}
+			} else if res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
 				t.Fatalf("sync after pending update error = %+v, %v", res, err)
 			}
 			checkPendingUpdates(t, ws)
@@ -1905,12 +2034,15 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			p := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
 			ctx := context.Background()
 			sync := func() (*SyncResult, error) { return c.Sync(ctx, p) }
-			checkCleanup := func() {
+			checkCleanup := func(wantPending ...string) {
 				t.Helper()
 				if _, err := os.Lstat(ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("expected lock removal, stat returned %v", err)
 				}
-				if matches, err := filepath.Glob(ws + ".sandrun-sync-*"); err != nil || len(matches) != 0 {
+				checkPendingUpdates(t, ws, wantPending...)
+				matches, err := filepath.Glob(ws + ".sandrun-sync-*")
+				matches = slices.DeleteFunc(matches, func(name string) bool { return name == ws+pendingUpdatesSuffix })
+				if err != nil || len(matches) != 0 {
 					t.Fatalf("temporary files left: %v, glob error: %v", matches, err)
 				}
 			}
@@ -1997,7 +2129,11 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			res, err := sync()
-			checkCleanup()
+			if scenario == "ordinary deletion failure" {
+				checkCleanup(former)
+			} else {
+				checkCleanup()
+			}
 			if guestOnly != "" && readGuest(t, ds, guestOnly) != "keep" {
 				t.Fatal("sync changed a guest-only file")
 			}
