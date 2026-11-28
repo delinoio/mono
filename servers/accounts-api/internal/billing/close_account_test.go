@@ -19,7 +19,10 @@ import (
 // DeleteBillingAccount does, and returns the error that rolled it back.
 func (f *fixture) closeAccount(acct string) error {
 	f.t.Helper()
-	return f.db.InTx(ctx(), func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, acct) })
+	return f.db.InTx(ctx(), func(tx pgx.Tx) error {
+		_, err := f.s.CloseAccount(ctx(), tx, acct)
+		return err
+	})
 }
 
 // wantPendingCheckout asserts that the billing account still has the pending
@@ -267,7 +270,7 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPaddle(t *testing.T) {
 	f.grant(acct, LedgerManualTopUp, 25*usd)
 
 	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		if err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+		if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -330,7 +333,7 @@ func TestCloseAccountRetryAfterRollbackNeedsPaddleConfirmation(t *testing.T) {
 	t.Run("read fails", func(t *testing.T) {
 		f, acct, subID := setup(t)
 		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+			if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
 				return err
 			}
 			return errLaterWrite
