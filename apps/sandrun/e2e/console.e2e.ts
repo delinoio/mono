@@ -19,6 +19,12 @@ import {
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
 import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import {
+  PROFILE_DELETION_CASES,
+  PROFILE_DELETION_FIXTURE,
+  PROFILE_DELETION_READ_ERROR,
+  PROFILE_DELETION_WRITE_ERROR,
+} from "./profile-deletion-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
 import {
@@ -3330,6 +3336,50 @@ describe("integrations", () => {
   });
 });
 
+function measureProfileTitle(profileName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
+    (element) => element.textContent?.startsWith(profileName + " ·"),
+  );
+  const column = title?.closest(".list-main");
+  const actions = title?.closest("li")?.querySelector(".list-actions");
+  const name = title?.firstChild;
+  if (!list || !title || !column || !name) {
+    throw new Error("Missing runner profile title for " + profileName);
+  }
+
+  const range = document.createRange();
+  const fragments = () =>
+    Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+  range.setStart(name, 0);
+  range.setEnd(name, profileName.length);
+  const nameLines = new Set(fragments().map((rect) => rect.top)).size;
+  range.selectNodeContents(title);
+  const titleFragments = fragments();
+  const fits = (bounds: DOMRect) =>
+    titleFragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actionsBounds = actions?.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    text: title.textContent,
+    nameLines,
+    titleLines: new Set(titleFragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(list.getBoundingClientRect()),
+    clearsActions:
+      actionsBounds === undefined ||
+      titleFragments.every((rect) => rect.right <= actionsBounds.left),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
 function measureProfileWorkspace(profileName: string) {
   const list = document.querySelector('ul[aria-label="Runner profiles"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
@@ -3366,7 +3416,276 @@ function measureProfileWorkspace(profileName: string) {
   };
 }
 
+describe("runner profile deletion refresh", () => {
+  for (const scenario of PROFILE_DELETION_CASES) {
+    test(`refreshes ${scenario.page} after profile cleanup`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "success");
+        return null;
+      }, PROFILE_DELETION_FIXTURE);
+      await app.open(`/orgs/${ACME}/${scenario.route}`);
+
+      const table = screen.getByRole("table", scenario.page);
+      const row = table.getByRole("row").filter({ hasText: scenario.row });
+      const busy = table.getByRole("row").filter({ hasText: "0193b000…00f1" });
+      const showEnded = screen.getByRole(
+        "checkbox",
+        `Show ended ${scenario.page.toLowerCase()}`,
+      );
+      const action = row.getByRole("button", scenario.action);
+      const listLink = screen.getByRole("link", scenario.page);
+      const organization = screen.getByRole("combobox", "Organization");
+      await expect(action).toBeVisible();
+      if (scenario.route === "runners") {
+        await expect(busy.getByRole("cell", "Busy")).toBeVisible();
+      }
+      await showEnded.tap();
+      await expect(action).toBeVisible();
+      await showEnded.tap();
+      await expect(action).toBeVisible();
+      if (scenario.route === "requests") {
+        await organization.tap();
+        await screen.getByRole("option", "Northwind Labs").tap();
+        await expect
+          .poll(() =>
+            browser.evaluate(
+              (organizationId) =>
+                window.sandrunProfileDeletionFixture?.reads.filter(
+                  (read) => read.organizationId === organizationId,
+                ).length ?? null,
+              NORTHWIND,
+            ),
+          )
+          .toBe(1);
+        await organization.tap();
+        await screen.getByRole("option", "Acme Robotics").tap();
+        await expect(action).toBeVisible();
+      }
+
+      await screen.getByRole("link", "Runner profiles").tap();
+      const profile = screen
+        .getByRole("list", "Runner profiles")
+        .getByRole("listitem")
+        .filter({ hasText: `${scenario.profile} ·` });
+      await profile.getByRole("button", "Delete").tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        `Delete ${scenario.profile}?`,
+      );
+      await dialog.getByRole("button", "Delete profile").tap();
+      await expect(dialog).toBeHidden();
+      await expect(profile).toBeHidden();
+      await listLink.tap();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () => window.sandrunProfileDeletionFixture?.readPending ?? null,
+          ),
+        )
+        .toBe(true);
+      await expect(
+        screen.getByRole("status", `Loading ${scenario.page.toLowerCase()}`),
+      ).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await expect(action).toHaveCount(0);
+      await app.screenshot(`profile-deletion-${scenario.route}-pending`);
+
+      const rejectRead = scenario.route === "requests";
+      await browser.evaluate((reject) => {
+        window.sandrunProfileDeletionFixture?.releaseRead(reject);
+        return null;
+      }, rejectRead);
+      if (rejectRead) {
+        await expect(
+          screen.getByText(PROFILE_DELETION_READ_ERROR),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(action).toHaveCount(0);
+        await screen.getByRole("button", "Try again").tap();
+      }
+      const defaultContent =
+        scenario.route === "dev-sessions"
+          ? screen.getByText("No dev sessions")
+          : table;
+      await expect(defaultContent).toBeVisible();
+      await expect(row).toHaveCount(0);
+      if (scenario.route === "runners") {
+        await expect(busy.getByRole("cell", "Busy")).toBeVisible();
+      }
+
+      await showEnded.tap();
+      await expect(row.getByRole("cell", scenario.ended)).toBeVisible();
+      await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+      await expect(action).toHaveCount(0);
+      await app.screenshot(`profile-deletion-${scenario.route}-history`);
+      const acmeReads = await browser.evaluate(
+        ({ method, organizationId }) =>
+          window.sandrunProfileDeletionFixture?.reads
+            .filter(
+              (read) =>
+                read.method === method &&
+                read.organizationId === organizationId,
+            )
+            .map((read) => read.includeEnded) ?? null,
+        { method: scenario.method, organizationId: ACME },
+      );
+      expect(acmeReads).toEqual(
+        rejectRead
+          ? [false, true, false, false, true]
+          : [false, true, false, true],
+      );
+      if (scenario.route === "requests") {
+        await organization.tap();
+        await screen.getByRole("option", "Northwind Labs").tap();
+        await expect(browser).toHaveURL(`/orgs/${NORTHWIND}/${scenario.route}`);
+        await expect(screen.getByText("No requests match")).toBeVisible();
+        const reads = await browser.evaluate(
+          (id) =>
+            window.sandrunProfileDeletionFixture?.reads.filter(
+              (read) => read.organizationId === id,
+            ).length ?? null,
+          NORTHWIND,
+        );
+        expect(reads).toBe(1);
+      }
+    });
+  }
+
+  test("keeps the cached list when profile deletion fails", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "reject");
+      return null;
+    }, PROFILE_DELETION_FIXTURE);
+    await app.open(`/orgs/${ACME}/requests`);
+    const action = screen
+      .getByRole("table", "Requests")
+      .getByRole("row")
+      .filter({ hasText: "0193b000…00e1" })
+      .getByRole("button", "Cancel");
+    await expect(action).toBeVisible();
+    await screen.getByRole("link", "Runner profiles").tap();
+    await screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "linux-build ·" })
+      .getByRole("button", "Delete")
+      .tap();
+    const dialog = screen.getByRole("alertdialog", "Delete linux-build?");
+    await dialog.getByRole("button", "Delete profile").tap();
+    await expect(dialog.getByText(PROFILE_DELETION_WRITE_ERROR)).toBeVisible();
+    await dialog.getByRole("button", "Cancel").tap();
+    await screen.getByRole("link", "Requests").tap();
+    await expect(action).toBeVisible();
+    const reads = await browser.evaluate(
+      () => window.sandrunProfileDeletionFixture?.reads.length ?? null,
+    );
+    expect(reads).toBe(1);
+  });
+});
+
 describe("runner profiles", () => {
+  for (const [role, organizationId] of [
+    ["owner", ACME],
+    ["admin", GLOBEX],
+    ["member", NORTHWIND],
+  ] as const) {
+    test(`wraps a long runner profile name for an organization ${role} at 320 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const name = "w".repeat(40);
+      await browser.setViewport({ width: 320, height: 844 });
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${organizationId}/profiles`);
+
+      if (role !== "member") {
+        await screen.getByRole("button", "Create runner profile").tap();
+        const create = screen.getByRole("dialog", "Create a runner profile");
+        await create.getByLabel("Name").tap();
+        await browser.keyboard.type(name);
+        await create.getByRole("button", "Create profile").tap();
+        await expect(create).toBeHidden();
+      }
+
+      const row = screen
+        .getByRole("list", "Runner profiles")
+        .getByRole("listitem")
+        .filter({ hasText: name + " ·" });
+      await expect(row).toBeVisible();
+      const layout = await browser.evaluate(measureProfileTitle, name);
+      expect(layout.text).toBe(name + " · GitHub job · Linux");
+      expect(layout.nameLines).toBeGreaterThan(1);
+      expect(layout.fitsTextColumn).toBe(true);
+      expect(layout.fitsList).toBe(true);
+      expect(layout.clearsActions).toBe(true);
+      expect(layout.documentFits).toBe(true);
+
+      const edit = row.getByRole("button", "Edit");
+      const remove = row.getByRole("button", "Delete");
+      if (role === "member") {
+        await expect(edit).toBeHidden();
+        await expect(remove).toBeHidden();
+        return;
+      }
+
+      await edit.tap();
+      const editDialog = screen.getByRole("dialog", "Edit " + name);
+      await expect(editDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(editDialog).toBeHidden();
+
+      await remove.tap();
+      const deleteDialog = screen.getByRole(
+        "alertdialog",
+        "Delete " + name + "?",
+      );
+      await expect(deleteDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(deleteDialog).toBeHidden();
+    });
+  }
+
+  test("keeps a short runner profile title on one line at 1024 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/profiles`);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "linux-build ·" });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    expect(await browser.evaluate(measureProfileTitle, "linux-build")).toEqual({
+      text: "linux-build · GitHub job · Linux",
+      nameLines: 1,
+      titleLines: 1,
+      fitsTextColumn: true,
+      fitsList: true,
+      clearsActions: true,
+      documentFits: true,
+    });
+  });
+
   test("validates template IDs and saves a corrected Windows profile", async ({
     app,
     screen,
