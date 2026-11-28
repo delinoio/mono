@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -301,6 +302,54 @@ func TestFakeJITRunnerNamesAreScopedToOrganization(t *testing.T) {
 	}
 	checkRunner(alphaID, "alpha", 0)
 	checkRunner(betaID, "beta", betaRunnerID)
+}
+
+func TestFakeRunnerSnapshotsIsolateLabels(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+
+	const name = "snapshot-runner"
+	wantLabels := []string{"self-hosted", "fixture-label"}
+	first, err := c.GenerateJITConfig(t.Context(), 1, "acme", name, 1, wantLabels[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.GenerateJITConfig(t.Context(), 1, "acme", "snapshot-runner-second", 1, wantLabels[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkLabels := func(source string, labels []string) {
+		t.Helper()
+		if !slices.Equal(labels, wantLabels) {
+			t.Errorf("%s labels = %q, want %q", source, labels, wantLabels)
+		}
+	}
+	firstList, secondList := f.Runners(), f.Runners()
+	if len(firstList) != 2 || len(secondList) != 2 {
+		t.Fatalf("Runners returned %d and %d runners, want 2 each", len(firstList), len(secondList))
+	}
+	if firstList[0].ID != first.Runner.ID || firstList[1].ID != second.Runner.ID {
+		t.Fatalf("Runners IDs = [%d %d], want [%d %d]", firstList[0].ID, firstList[1].ID, first.Runner.ID, second.Runner.ID)
+	}
+	if !slices.Equal(firstList[0].Labels, wantLabels) {
+		t.Fatalf("initial labels = %q, want %q", firstList[0].Labels, wantLabels)
+	}
+	firstList[0].Labels[1] = "edited-list-result"
+	checkLabels("second list", secondList[0].Labels)
+	named, ok := f.RunnerByName(name)
+	if !ok || len(named.Labels) != len(wantLabels) {
+		t.Fatalf("lookup %q found = %t, labels = %q, want a runner with %d labels", name, ok, named.Labels, len(wantLabels))
+	}
+	checkLabels("name lookup", named.Labels)
+
+	named.Labels[1] = "edited-name-result"
+	checkLabels("second list after editing name lookup", secondList[0].Labels)
+	checkLabels("fresh list", f.Runners()[0].Labels)
+	if _, ok := f.RunnerByName("missing-runner"); ok {
+		t.Error("RunnerByName found an unregistered runner")
+	}
 }
 
 func TestFakeDeleteRunnerOrganization(t *testing.T) {

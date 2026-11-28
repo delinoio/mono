@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,13 +159,15 @@ func (f *Fake) Runners() []Runner {
 	defer f.mu.Unlock()
 	var out []Runner
 	for _, r := range f.runners {
-		out = append(out, *r)
+		snapshot := *r
+		snapshot.Labels = slices.Clone(r.Labels)
+		out = append(out, snapshot)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-// RunnerByName returns a registered runner.
+// RunnerByName returns a copy of a registered runner.
 func (f *Fake) RunnerByName(name string) (Runner, bool) {
 	for _, r := range f.Runners() {
 		if r.Name == name {
