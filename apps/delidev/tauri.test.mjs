@@ -18,11 +18,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
+import { patchCefLinuxDependencies } from "./tauri-cef-cli.mjs";
 
 function fixture(t, platform = process.platform) {
   const workspace = mkdtempSync(join(tmpdir(), "delidev-tauri-test-"));
-  const root = join(workspace, "apps", "delidev");
+  const root = join(
+    workspace,
+    "apps",
+    platform === "win32" ? "DeliDev & (CEF) %missing%" : "delidev",
+  );
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configDir = join(root, "src-tauri");
   const npmCli = join(root, "node_modules", "@tauri-apps", "cli");
@@ -93,9 +97,40 @@ console.log(JSON.stringify({ cli: "stock", args }));
 `,
   );
   writeFileSync(
-    join(root, "tauri-debian-cli.mjs"),
-    'import { fileURLToPath } from "node:url"; export const linuxCefCli = () => fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
+    join(root, "tauri-cef-cli.mjs"),
+    `import { fileURLToPath } from "node:url";
+export const patchedCefCli = () => ${platform === "win32" ? "process.execPath" : 'fileURLToPath(new URL("./cargo-tauri", import.meta.url))'};`,
   );
+  if (platform === "win32") {
+    const mock = `const { spawnSync } = require("node:child_process");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const args = [process.env.DELIDEV_TEST_COMMAND, ...process.argv.slice(2)];
+let notices;
+if (process.env.DELIDEV_TEST_RUN_HOOK) {
+  const patch = JSON.parse(args[args.lastIndexOf("--config") + 1]);
+  const hook = patch.build.beforeBundleCommand;
+  const script = hook.script ?? hook;
+  const options = {
+    cwd: hook.cwd ?? process.cwd(),
+    stdio: "inherit",
+    env: { ...process.env, TAURI_ENV_TARGET_TRIPLE: process.env.DELIDEV_TEST_TARGET },
+  };
+  const result = process.platform === "win32"
+    ? spawnSync("cmd", ["/S", "/C", script], options)
+    : spawnSync(process.env[script.slice(1, -1)], { ...options, shell: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+  notices = ["LICENSE.txt", "CREDITS.html"].map((name) =>
+    readFileSync(join(process.env.DELIDEV_CEF_NOTICE_DIR, name)).toString("base64")
+  );
+}
+console.log(JSON.stringify({ cli: "patched", args, notices }));
+`;
+    writeFileSync(join(root, "package.json"), '{"type":"commonjs"}');
+    for (const command of ["build", "bundle"])
+      writeFileSync(join(root, command), mock);
+  }
   writeFileSync(
     join(root, "cargo-tauri"),
     '#!/usr/bin/env node\nconsole.log(JSON.stringify({ cli: "patched", args: process.argv.slice(2) }));\n',
@@ -109,7 +144,14 @@ console.log(JSON.stringify({ cli: "stock", args }));
       {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, TMPDIR: staging, ...env },
+        env: {
+          ...process.env,
+          TMPDIR: staging,
+          TEMP: staging,
+          DELIDEV_TEST_COMMAND: args[0],
+          DELIDEV_TEST_TARGET: "x86_64-pc-windows-msvc",
+          ...env,
+        },
         ...options,
       },
     );
@@ -135,6 +177,154 @@ console.log(JSON.stringify({ cli: "stock", args }));
 const linuxOnly = { skip: process.platform !== "linux" };
 const unixOnly = { skip: !["darwin", "linux"].includes(process.platform) };
 const embedCef = '{"bundle":{"cef":{"embed":true}}}';
+
+test("uses one Windows notice hook for embedded installers", (t) => {
+  const { run } = fixture(t, "win32");
+  const resourceMap = { "assets/*.txt": "docs", "../README.md": "readme.txt" };
+  const resourceList = ["assets/**/*", "../README.md", "static/"];
+  const installerCommands = [
+    ["build"],
+    ["build", "--bundles", "msi"],
+    ["build", "--bundles=nsis"],
+    ["bundle", "--bundles", "msi,nsis"],
+  ];
+  for (const [index, command] of installerCommands.entries()) {
+    const resources = index % 2 === 0 ? resourceMap : resourceList;
+    const config = JSON.stringify({ bundle: { resources } });
+    const { args, cli } = run(...command, "--config", config);
+    assert.equal(cli, "patched", command.join(" "));
+    assert.deepEqual(args.slice(command.length), [
+      "--config",
+      config,
+      "--config",
+      '{"build":{"beforeBundleCommand":"%DELIDEV_CEF_NOTICE_COMMAND%"}}',
+    ]);
+  }
+
+  for (const args of [
+    ["build", "--no-bundle"],
+    ["build", "--version"],
+    ["build", "--bundles"],
+    ["build", "--config", '{"bundle":{"active":false}}'],
+    ["build", "--config", '{"bundle":{"cef":{"embed":false}}}'],
+    ["build", "--bundles", "deb"],
+    ["bundle", "--target", "x86_64-unknown-linux-gnu", "--bundles", "nsis"],
+  ]) {
+    assert.deepEqual(run(...args), { args, cli: "stock" });
+  }
+});
+
+test("stages both Windows notices before the caller hook in its working directory", (t) => {
+  const { root, staging, invoke } = fixture(t, "win32");
+  const distribution = join(root, "direct CEF");
+  const cwd = join(root, "hook folder");
+  mkdirSync(distribution);
+  mkdirSync(cwd);
+  writeFileSync(join(distribution, "libcef.dll"), "");
+  const license = Buffer.from("CEF license\r\n");
+  const credits = Buffer.from("<html>CEF credits</html>\r\n");
+  writeFileSync(join(distribution, "LICENSE.txt"), license);
+  writeFileSync(join(distribution, "CREDITS.html"), credits);
+  writeFileSync(
+    join(cwd, "record.cjs"),
+    `const { appendFileSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const notices = ["LICENSE.txt", "CREDITS.html"].map((name) =>
+  readFileSync(join(process.env.DELIDEV_CEF_NOTICE_DIR, name))
+);
+appendFileSync("called", Buffer.concat(notices));
+`,
+  );
+  const config = JSON.stringify({
+    build: { beforeBundleCommand: { script: "node record.cjs", cwd } },
+  });
+  const args = ["bundle", "--bundles", "msi,nsis", "--config", config];
+  const env = { CEF_PATH: "../direct CEF", DELIDEV_TEST_RUN_HOOK: "1" };
+  const result = invoke(args, env);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).notices.map((value) =>
+      Buffer.from(value, "base64"),
+    ),
+    [license, credits],
+  );
+  assert.deepEqual(
+    readFileSync(join(cwd, "called")),
+    Buffer.concat([license, credits]),
+  );
+  assert.deepEqual(readdirSync(staging), []);
+
+  rmSync(join(distribution, "CREDITS.html"));
+  const missingCredits = invoke(args, env);
+  assert.notEqual(missingCredits.status, 0);
+  assert.match(
+    missingCredits.stderr,
+    /Cannot bundle the original CEF notices for Windows:.*CREDITS\.html/,
+  );
+  assert.equal(missingCredits.stdout, "");
+  assert.deepEqual(
+    readFileSync(join(cwd, "called")),
+    Buffer.concat([license, credits]),
+  );
+  assert.deepEqual(readdirSync(staging), []);
+});
+
+test("verifies the pinned Windows cache archive before reading its license", (t) => {
+  const { root, staging, invoke } = fixture(t, "win32");
+  const cacheHome = join(root, "local app data");
+  const cache = join(cacheHome, "tauri-cef", "4.5.6");
+  const distribution = join(cache, "cef_windows_x86");
+  mkdirSync(distribution, { recursive: true });
+  writeFileSync(join(distribution, "libcef.dll"), "");
+  const credits = Buffer.from("Windows credits\r\n");
+  const license = Buffer.from("Original Windows license\r\n");
+  writeFileSync(join(distribution, "CREDITS.html"), credits);
+  const stem = "cef_binary_fixture_windows32_minimal";
+  mkdirSync(join(root, stem));
+  writeFileSync(join(root, stem, "LICENSE.txt"), license);
+  const name = `${stem}.tar.bz2`;
+  const archive = join(cache, name);
+  execFileSync("tar", ["-cjf", archive, "-C", root, stem]);
+  const sha1 = createHash("sha1").update(readFileSync(archive)).digest("hex");
+  const archiveMetadata = join(distribution, "archive.json");
+  writeFileSync(archiveMetadata, JSON.stringify({ name, sha1 }));
+
+  const args = ["build", "--bundles", "msi"];
+  const env = {
+    CEF_PATH: undefined,
+    LOCALAPPDATA: cacheHome,
+    DELIDEV_TEST_RUN_HOOK: "1",
+    DELIDEV_TEST_TARGET: "i686-pc-windows-msvc",
+  };
+  const result = invoke(args, env);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).notices.map((value) =>
+      Buffer.from(value, "base64"),
+    ),
+    [license, credits],
+  );
+
+  writeFileSync(
+    archiveMetadata,
+    JSON.stringify({ name, sha1: "0".repeat(40) }),
+  );
+  const badArchive = invoke(args, env);
+  assert.notEqual(badArchive.status, 0);
+  assert.match(
+    badArchive.stderr,
+    /CEF archive checksum mismatch.*cef_binary_fixture/,
+  );
+  assert.equal(badArchive.stdout, "");
+
+  writeFileSync(archiveMetadata, JSON.stringify({ name, sha1 }));
+  rmSync(archive);
+  const missingArchive = invoke(args, env);
+  assert.notEqual(missingArchive.status, 0);
+  assert.match(missingArchive.stderr, /ENOENT.*cef_binary_fixture/);
+  assert.equal(missingArchive.stdout, "");
+  assert.deepEqual(readdirSync(staging), []);
+});
 
 test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
   const pinned = `    match self {
