@@ -166,6 +166,55 @@ func TestReadEventsPayloadLimit(t *testing.T) {
 	}
 }
 
+func TestReadEventsSingleLinePayloadLimit(t *testing.T) {
+	const limit = 1 << 20
+	const prefix = `{"pad":"`
+	const suffix = `"}`
+	data := prefix + strings.Repeat("x", limit-len(prefix)-len(suffix)) + suffix
+	if len(data) != limit {
+		t.Fatalf("fixture length = %d, want %d", len(data), limit)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		ending string
+		prefix string
+		wantID string
+	}{
+		{name: "LF with initial BOM", ending: "\n", prefix: "\uFEFF"},
+		{name: "CRLF with preceding ID", ending: "\r\n", prefix: "id: cursor\r\n", wantID: "cursor"},
+		{name: "CR", ending: "\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.prefix + "data: " + data + tc.ending + tc.ending
+			var got []Event
+			if err := ReadEvents(strings.NewReader(body), func(e Event) error {
+				got = append(got, e)
+				return nil
+			}); err != nil {
+				t.Fatalf("ReadEvents returned %v", err)
+			}
+			if len(got) != 1 || got[0].ID != tc.wantID || got[0].Name != "message" || string(got[0].Data) != data {
+				t.Fatalf("events = %#v, want one exact %d-byte event with ID %q", got, limit, tc.wantID)
+			}
+		})
+	}
+
+	tooLarge := prefix + strings.Repeat("x", limit-len(prefix)-len(suffix)+1) + suffix
+	body := "data: " + tooLarge + "\r\n\r\ndata: {\"small\":true}\n\n"
+	var got []Event
+	err := ReadEvents(strings.NewReader(body), func(e Event) error {
+		got = append(got, e)
+		return nil
+	})
+	if err == nil || err.Error() != fmt.Sprintf("event stream payload exceeds %d bytes", limit) {
+		t.Fatalf("ReadEvents returned %v, want payload size error", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("dispatched %d events before rejecting the oversized payload", len(got))
+	}
+}
+
 func TestClientRequiresJSONForDestination(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
