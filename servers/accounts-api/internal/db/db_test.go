@@ -61,7 +61,11 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	holder, err := pgx.Connect(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal("parse migration pool config: invalid database configuration")
+	}
+	holder, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		t.Fatalf("connect migration lock holder: %v", err)
 	}
@@ -70,10 +74,6 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 		t.Fatalf("hold accounts migration lock: %v", err)
 	}
 
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse migration worker pool config: %v", err)
-	}
 	// Goose polls with pg_try_advisory_lock, so there is no waiting row in
 	// pg_locks. A completed probe on a separate session with the same key
 	// must have returned false while the holder still owns the lock.
