@@ -101,6 +101,11 @@ import {
   integrationOpenings,
   integrationPermissionFixture,
 } from "../e2e/integration-permission-fixture.ts";
+import {
+  MEMBER_SESSION_LABEL,
+  REMOVED_MEMBER_ID,
+  memberRemovalFixture,
+} from "../e2e/member-removal-fixture.ts";
 import { organizationCreationFixture } from "../e2e/organization-creation-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
@@ -1061,7 +1066,10 @@ describe("organization member pagination", () => {
     "loads a 201st member once and refreshes after %s",
     async (mutation) => {
       const { transport, lists, updateRole, remove } = await rosterFixture();
-      renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/members`, {
+        transport,
+      });
+      const reset = rs.spyOn(client, "resetQueries");
       const row = (
         await screen.findByText(laterMemberId, {}, waitForRoster)
       ).closest("li")!;
@@ -1087,6 +1095,7 @@ describe("organization member pagination", () => {
         expect(updateRole).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ ...target, role: Role.ADMIN }),
         );
+        expect(reset).not.toHaveBeenCalled();
       } else {
         await click(within(row).getByRole("button", { name: "Remove" }));
         const dialog = await screen.findByRole("alertdialog", {
@@ -6105,6 +6114,107 @@ describe("work", () => {
     });
   });
 
+  test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
+    const { transport, reads, finishRemoval, finishRead } =
+      memberRemovalFixture(createMockTransport, false);
+    const organizationId = MOCK_IDS.acme;
+    const client = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const rowName = new RegExp(MEMBER_SESSION_LABEL);
+    const initial = await screen.findByRole("row", { name: rowName });
+    expect(
+      within(initial).getByRole("button", { name: "Delete" }),
+    ).toBeTruthy();
+    expect(reads).toEqual([{ organizationId, includeEnded: false }]);
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = {
+      organizationId,
+      pageSize: MAX_PAGE_SIZE,
+      includeEnded: true,
+      owner: { case: "ownedByCaller", value: true } as const,
+    };
+    const affected = createConnectQueryKey({
+      schema,
+      input,
+      transport,
+      cardinality: "infinite",
+    });
+    const preserved = [
+      createConnectQueryKey({
+        schema,
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+        transport,
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport: createRouterTransport(() => {}),
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport,
+        cardinality: "finite",
+      }),
+      createConnectQueryKey({
+        schema: WorkService.method.listRequests,
+        input: { organizationId },
+        transport,
+        cardinality: "infinite",
+      }),
+    ];
+    const data = {
+      pages: [create(schema.output), create(schema.output)],
+      pageParams: ["", "next"],
+    };
+    client.setQueryData(affected, data);
+    for (const key of preserved) client.setQueryData(key, data);
+
+    await click(screen.getByRole("link", { name: "Members" }));
+    const member = await screen.findByText(REMOVED_MEMBER_ID);
+    const memberRow = within(member.closest("li")!);
+    await click(memberRow.getByRole("button", { name: "Remove" }));
+    const dialog = within(
+      screen.getByRole("alertdialog", {
+        name: `Remove ${REMOVED_MEMBER_ID}?`,
+      }),
+    );
+    await click(dialog.getByRole("button", { name: "Remove member" }));
+    await act(async () => finishRemoval());
+    await waitFor(() =>
+      expect(screen.queryByText(REMOVED_MEMBER_ID)).toBeNull(),
+    );
+
+    expect(client.getQueryData(affected)).toBeUndefined();
+    for (const key of preserved) expect(client.getQueryData(key)).toBe(data);
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    expect(reads).toEqual([
+      { organizationId, includeEnded: false },
+      { organizationId, includeEnded: false },
+    ]);
+    expect(
+      screen.getByRole("status", { name: "Loading dev sessions" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+
+    await act(async () => finishRead(false));
+    await screen.findByRole("row", { name: /msvc build/ });
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    await click(
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" }),
+    );
+    const ended = within(await screen.findByRole("row", { name: rowName }));
+    expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
+    expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
+    expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
   describe("dev session refresh from work", () => {
     const endedFilter = () =>
       screen.getByRole("checkbox", { name: "Show ended dev sessions" });
@@ -7676,10 +7786,11 @@ describe("confirmation dialog requests", () => {
           return transport.unary(method, ...args);
         },
       };
-      renderConsole(path, {
+      const client = renderConsole(path, {
         transport: heldTransport,
         staleTime: Infinity,
       });
+      const reset = rs.spyOn(client, "resetQueries");
       await screen.findByRole("combobox", { name: "Organization" });
       await submitOrganizationAction(label);
 
@@ -7688,6 +7799,7 @@ describe("confirmation dialog requests", () => {
         await act(async () => calls[0].settle());
         await waitFor(() => expect(onListRefresh).toHaveBeenCalled());
         expect(window.location.pathname).toBe("/");
+        if (method === "RemoveMember") expect(reset).not.toHaveBeenCalled();
       } finally {
         await act(async () => releaseList());
       }

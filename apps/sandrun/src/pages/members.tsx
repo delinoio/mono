@@ -15,6 +15,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type Invitation,
   ListInvitationsResponseSchema,
@@ -22,7 +23,11 @@ import {
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useState } from "react";
-import { invalidateServices, MAX_PAGE_SIZE } from "../api.ts";
+import {
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  resetOrganizationInfiniteList,
+} from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -52,6 +57,7 @@ export function MembersPage() {
   const { navigate } = useRouter();
   const { signInError, reportActionError } = useActionSignInNotice();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const refresh = () =>
     invalidateServices(queryClient, MemberService, OrganizationService);
   const roster = useMembers(organizationId);
@@ -176,7 +182,15 @@ export function MembersPage() {
             organizationId,
             userId: selectedMember.userId,
           });
-          await refresh();
+          await Promise.all([
+            resetOrganizationInfiniteList(
+              queryClient,
+              DevSessionService.method.listDevSessions,
+              organizationId,
+              transport,
+            ),
+            refresh(),
+          ]);
         }}
       />
       <ConfirmDialog

@@ -16,6 +16,11 @@ import {
   INTEGRATION_PERMISSION_FIXTURE,
   integrationOpenings,
 } from "./integration-permission-fixture.ts";
+import {
+  MEMBER_REMOVAL_FIXTURE,
+  MEMBER_SESSION_LABEL,
+  REMOVED_MEMBER_ID,
+} from "./member-removal-fixture.ts";
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
 import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -1708,6 +1713,179 @@ describe("OwnSand removal and work lists", () => {
           `ownsand-removal-${list.name.toLowerCase().replaceAll(" ", "-")}-history`,
         );
       }
+    });
+  }
+});
+
+describe("Dev Sessions after member removal", () => {
+  for (const outcome of ["confirmed", "dismissed", "rejected"] as const) {
+    test(`refreshes Dev Sessions after a ${outcome} member removal`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, value]) => {
+          sessionStorage.setItem(key, value);
+          return null;
+        },
+        [
+          MEMBER_REMOVAL_FIXTURE,
+          outcome === "rejected" ? "rejected" : "success",
+        ],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+      const sessions = screen.getByRole("link", "Dev sessions");
+      const switcher = screen.getByRole("combobox", "Organization");
+      const showEnded = screen.getByRole("checkbox", "Show ended dev sessions");
+      const table = screen.getByRole("table", "Dev sessions");
+      const row = table
+        .getByRole("row")
+        .filter({ hasText: MEMBER_SESSION_LABEL });
+      const member = screen
+        .getByRole("listitem")
+        .filter({ hasText: REMOVED_MEMBER_ID });
+      const loading = screen.getByRole("status", "Loading dev sessions");
+      const reads = () =>
+        browser.evaluate(() => window.sandrunMemberRemovalFixture!.reads);
+      const readPending = () =>
+        browser.evaluate(
+          () => window.sandrunMemberRemovalFixture!.state.readPending,
+        );
+      const changeOrg = async (name: string) => {
+        await switcher.tap();
+        await screen.getByRole("option", name).tap();
+      };
+
+      await sessions.tap();
+      await changeOrg("Northwind Labs");
+      await expect(
+        screen.getByText("No dev sessions", { exact: true }),
+      ).toBeVisible();
+      await changeOrg("Acme Robotics");
+      await expect(row.getByRole("cell", "Queued")).toBeVisible();
+      await expect(row.getByRole("button", "Delete")).toBeVisible();
+      const loadedAt = await browser.evaluate(() => performance.now());
+      await showEnded.tap();
+      await expect(table).toContainText("compiler check");
+      const primed = await reads();
+      expect(
+        primed
+          .filter((read) => read.organizationId === ACME)
+          .map((read) => read.includeEnded),
+      ).toContain(false);
+      expect(
+        primed
+          .filter((read) => read.organizationId === ACME)
+          .map((read) => read.includeEnded),
+      ).toContain(true);
+      expect(
+        primed
+          .filter((read) => read.organizationId === NORTHWIND)
+          .map((read) => read.includeEnded),
+      ).toContain(false);
+
+      await screen.getByRole("link", "Members").tap();
+      await member.getByRole("button", "Remove", { exact: true }).tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        `Remove ${REMOVED_MEMBER_ID}?`,
+      );
+      const confirm = dialog.getByRole("button", "Remove member");
+      await confirm.tap();
+
+      if (outcome === "rejected") {
+        await expect(
+          dialog.getByText("Fixture rejected member removal."),
+        ).toBeVisible();
+        await expect(confirm).toBeEnabled();
+        await app.screenshot("member-removal-rejected");
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await browser.back();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+        expect(await reads()).toEqual(primed);
+        return;
+      }
+
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () => window.sandrunMemberRemovalFixture!.state.removalPending,
+          ),
+        )
+        .toBe(true);
+      if (outcome === "dismissed") {
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await expect(dialog).toBeHidden();
+        await browser.back();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+        expect(await reads()).toEqual(primed);
+      }
+      await browser.evaluate(() => {
+        window.sandrunMemberRemovalFixture!.finishRemoval();
+        return null;
+      });
+      if (outcome === "confirmed") {
+        await expect(dialog).toBeHidden();
+        await expect(member).toHaveCount(0);
+        await browser.back();
+      }
+
+      await expect.poll(readPending).toBe(true);
+      expect(
+        (await browser.evaluate(() => performance.now())) - loadedAt,
+      ).toBeLessThan(10_000);
+      await expect(browser).toHaveURL(`/orgs/${ACME}/dev-sessions`);
+      await expect(loading).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await expect(
+        screen.getByRole("button", "Delete", { exact: true }),
+      ).toHaveCount(0);
+      await app.screenshot(`member-removal-${outcome}-pending`);
+      const failRead = outcome === "dismissed";
+      await browser.evaluate((fail) => {
+        window.sandrunMemberRemovalFixture!.finishRead(fail);
+        return null;
+      }, failRead);
+      if (failRead) {
+        await expect(
+          screen.getByText("Fixture rejected the session read."),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(
+          screen.getByRole("button", "Delete", { exact: true }),
+        ).toHaveCount(0);
+        await app.screenshot("member-removal-read-error");
+        await screen.getByRole("button", "Try again").tap();
+      }
+      await expect(table).toContainText("msvc build");
+      await expect(row).toHaveCount(0);
+
+      await changeOrg("Northwind Labs");
+      await expect(
+        screen.getByText("No dev sessions", { exact: true }),
+      ).toBeVisible();
+      expect(
+        (await reads()).filter((read) => read.organizationId === NORTHWIND),
+      ).toEqual(primed.filter((read) => read.organizationId === NORTHWIND));
+      await changeOrg("Acme Robotics");
+      await expect(table).toContainText("msvc build");
+      await showEnded.tap();
+      await expect(row.getByRole("cell", "Canceled")).toBeVisible();
+      await expect(row.getByRole("cell", "Member removed")).toBeVisible();
+      await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+      expect(
+        (await reads())
+          .slice(primed.length)
+          .some(
+            ({ organizationId, includeEnded }) =>
+              organizationId === ACME && includeEnded,
+          ),
+      ).toBe(true);
+      await app.screenshot(`member-removal-${outcome}-history`);
     });
   }
 });
