@@ -315,6 +315,133 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	}
 }
 
+type watchedLease struct {
+	lease   *Lease
+	confirm chan struct{}
+	started chan context.Context
+	losses  *atomic.Int32
+}
+
+func newWatchedLease(t *testing.T) watchedLease {
+	t.Helper()
+	l, losses := newTestLease()
+	w := watchedLease{
+		lease:   l,
+		confirm: make(chan struct{}),
+		started: make(chan context.Context, 2),
+		losses:  losses,
+	}
+	s := &Supervisor{Logger: l.Logger}
+	s.Add(ComponentFunc{ComponentName: "test", RunFunc: func(ctx context.Context) error {
+		w.started <- ctx
+		<-ctx.Done()
+		return nil
+	}})
+	l.OnAcquire = func(context.Context) { s.Start() }
+	l.OnLose = func() {
+		s.Stop()
+		losses.Add(1)
+	}
+	l.renew = func(context.Context) (bool, error) {
+		// Let the reply arrive after the attempt's deadline when the test asks.
+		select {
+		case <-w.confirm:
+			return true, nil
+		case <-t.Context().Done():
+			return false, t.Context().Err()
+		}
+	}
+	l.init()
+	go l.watch(t.Context())
+	t.Cleanup(s.Stop)
+	synctest.Wait()
+	return w
+}
+
+func (w watchedLease) componentContext(t *testing.T) context.Context {
+	t.Helper()
+	select {
+	case ctx := <-w.started:
+		return ctx
+	default:
+		t.Fatal("supervisor did not start the component")
+		return nil
+	}
+}
+
+func TestWatcherReschedulesForConfirmedAcquisition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWatchedLease(t)
+		for period := int32(1); period <= 2; period++ {
+			// The first attempt starts at 0.010 s and succeeds at 30.005 s.
+			// Both periods confirm while the watcher is waiting on an unheld poll.
+			time.Sleep(10 * time.Millisecond)
+			go w.lease.renewOnce(t.Context())
+			synctest.Wait()
+			time.Sleep(TTL - 5*time.Millisecond)
+			w.confirm <- struct{}{}
+			synctest.Wait()
+
+			ctx := w.componentContext(t)
+			go w.lease.renewOnce(t.Context())
+			synctest.Wait()
+			if !w.lease.Held() || ctx.Err() != nil || w.losses.Load() != period-1 {
+				t.Fatalf("period %d ended before its deadline", period)
+			}
+
+			time.Sleep(5 * time.Millisecond)
+			synctest.Wait()
+			if w.lease.Held() || ctx.Err() != context.Canceled || w.losses.Load() != period {
+				t.Fatalf("period %d at deadline: held = %v, component error = %v, losses = %d",
+					period, w.lease.Held(), ctx.Err(), w.losses.Load())
+			}
+
+			w.confirm <- struct{}{}
+			synctest.Wait()
+			if w.lease.Held() || len(w.started) != 0 || w.losses.Load() != period {
+				t.Fatalf("late renewal changed period %d after loss", period)
+			}
+		}
+	})
+}
+
+func TestWatcherReschedulesForConfirmedRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWatchedLease(t)
+		go w.lease.renewOnce(t.Context())
+		w.confirm <- struct{}{}
+		synctest.Wait()
+		ctx := w.componentContext(t)
+
+		time.Sleep(RenewInterval)
+		go w.lease.renewOnce(t.Context())
+		w.confirm <- struct{}{}
+		synctest.Wait()
+
+		time.Sleep(RenewInterval)
+		go w.lease.renewOnce(t.Context())
+		synctest.Wait()
+		time.Sleep(RenewInterval + time.Millisecond)
+		synctest.Wait()
+		if !w.lease.Held() || ctx.Err() != nil || len(w.started) != 0 || w.losses.Load() != 0 {
+			t.Fatal("confirmed renewal did not preserve the active component past the original deadline")
+		}
+
+		time.Sleep(RenewInterval - time.Millisecond)
+		synctest.Wait()
+		if w.lease.Held() || ctx.Err() != context.Canceled || w.losses.Load() != 1 {
+			t.Fatalf("at renewed deadline: held = %v, component error = %v, losses = %d",
+				w.lease.Held(), ctx.Err(), w.losses.Load())
+		}
+
+		w.confirm <- struct{}{}
+		synctest.Wait()
+		if w.lease.Held() || len(w.started) != 0 || w.losses.Load() != 1 {
+			t.Fatal("late renewal changed the ended ownership period")
+		}
+	})
+}
+
 func TestWaitIgnoresExpiredAcquisition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newTestClock()

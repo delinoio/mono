@@ -403,6 +403,25 @@ func (c *Client) FindRunner(ctx context.Context, installationID int64, org, name
 	return nil, nil
 }
 
+// RunnerExists checks whether GitHub still has the specified registration.
+func (c *Client) RunnerExists(ctx context.Context, installationID int64, org string, runnerID int64) (bool, error) {
+	const op = "get_runner"
+	var out Runner
+	_, err := c.installationRequest(ctx, installationID, request{op: op, method: http.MethodGet,
+		url: c.api(orgPath(org) + "/runners/" + strconv.FormatInt(runnerID, 10)), ok: []int{http.StatusOK}, out: &out})
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Op == op && apiErr.Status == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if out.ID != runnerID {
+		return false, errors.New("github get_runner: response identifies another runner")
+	}
+	return true, nil
+}
+
 // DeleteRunner removes a runner registration. A runner that is already gone
 // (404) counts as removed. A 422 answer returns ErrRunnerRefused.
 func (c *Client) DeleteRunner(ctx context.Context, installationID int64, org string, runnerID int64) error {

@@ -93,15 +93,17 @@ func TestDeleteKeepsVMDirWhenOrphanStopOutcomeUnknown(t *testing.T) {
 }
 
 func TestDeleteRemovesVMDirWhenSystemAbsent(t *testing.T) {
-	for _, hr := range []uint32{hrSystemNotFound, hrSystemAlreadyStopped} {
-		r, dir := newDeleteTestRuntime(t, "sb")
-		failOpenSystem(t, &hcsError{op: "HcsOpenComputeSystem", hr: hr})
-		if err := r.Delete(t.Context(), "sb"); err != nil {
-			t.Fatalf("Delete with hr %#x = %v", hr, err)
-		}
-		if _, serr := os.Stat(dir); !os.IsNotExist(serr) {
-			t.Errorf("hr %#x: the VM directory still exists: %v", hr, serr)
-		}
+	for _, result := range terminalHCSResults {
+		t.Run(result.name, func(t *testing.T) {
+			r, dir := newDeleteTestRuntime(t, "sb")
+			failOpenSystem(t, &hcsError{op: "HcsOpenComputeSystem", hr: result.hr})
+			if err := r.Delete(t.Context(), "sb"); err != nil {
+				t.Fatalf("Delete = %v", err)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the VM directory remains after Delete: %v", err)
+			}
+		})
 	}
 }
 
@@ -165,6 +167,16 @@ func exitsOnTerminate(s *system) error { s.markExited(); return nil }
 
 func neverExits(*system) error { return nil }
 
+var terminalHCSResults = [...]struct {
+	name string
+	hr   uint32
+}{
+	{"not found", hrSystemNotFound},
+	{"already stopped", hrSystemAlreadyStopped},
+	{"legacy not found", hrVmcomputeNotFound},
+	{"legacy already stopped", hrVmcomputeAlreadyStopped},
+}
+
 func TestStopSystemNeedsConfirmedExit(t *testing.T) {
 	shortStopTimeout(t)
 	termErr := errors.New("terminate failed")
@@ -173,22 +185,31 @@ func TestStopSystemNeedsConfirmedExit(t *testing.T) {
 		notifySystem(s, hcsEventServiceDisconnect)
 		return termErr
 	}
-	for _, tc := range []struct {
+	type stopCase struct {
 		name      string
 		terminate func(s *system) error
 		verify    func() (bool, error)
 		wantErr   error
 		wantTerm  bool
-	}{
+	}
+	cases := []stopCase{
 		{"terminate and exit event", exitsOnTerminate, nil, nil, false},
 		{"terminate error but exit event", func(s *system) error { notifySystem(s, hcsEventSystemExited); return termErr }, nil, nil, false},
 		{"terminate without exit event", neverExits, nil, errStopUnconfirmed, false},
 		{"terminate error without exit event", func(*system) error { return termErr }, nil, errStopUnconfirmed, true},
-		{"terminate reports already stopped", func(*system) error { return &hcsError{hr: hrSystemAlreadyStopped} }, nil, nil, false},
 		{"disconnect with unknown status", disconnectDuringTerminate, func() (bool, error) { return false, statusErr }, errStopUnconfirmed, true},
 		{"disconnect with running VM", disconnectDuringTerminate, func() (bool, error) { return false, nil }, errStopUnconfirmed, true},
 		{"disconnect with confirmed exit", disconnectDuringTerminate, func() (bool, error) { return true, nil }, nil, false},
-	} {
+	}
+	for _, result := range terminalHCSResults {
+		cases = append(cases, stopCase{
+			name: "terminate reports " + result.name,
+			terminate: func(*system) error {
+				return &hcsError{op: "HcsTerminateComputeSystem", hr: result.hr}
+			},
+		})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			sys := fakeSystem(tc.terminate)
@@ -249,25 +270,25 @@ func TestDeleteKeepsVMDirWhenOrphanExitUnconfirmed(t *testing.T) {
 }
 
 func TestDeleteKeepsTrackedVMWhenExitUnconfirmed(t *testing.T) {
-	for _, disconnect := range []bool{false, true} {
-		name := "no exit event"
-		if disconnect {
-			name = "disconnect and VM still running"
-		}
-		t.Run(name, func(t *testing.T) { testDeleteKeepsTrackedVM(t, disconnect) })
-	}
+	t.Run("no exit event", func(t *testing.T) { testDeleteKeepsTrackedVM(t, neverExits) })
+	t.Run("terminate error without exit event", func(t *testing.T) {
+		testDeleteKeepsTrackedVM(t, func(*system) error {
+			return &hcsError{op: "HcsTerminateComputeSystem", hr: 0x80070005}
+		})
+	})
+	t.Run("disconnect and VM still running", func(t *testing.T) {
+		testDeleteKeepsTrackedVM(t, func(s *system) error {
+			notifySystem(s, hcsEventServiceDisconnect)
+			return nil
+		})
+	})
 }
 
-func testDeleteKeepsTrackedVM(t *testing.T, disconnect bool) {
+func testDeleteKeepsTrackedVM(t *testing.T, terminate func(*system) error) {
 	t.Helper()
 	shortStopTimeout(t)
 	r, dir := newDeleteTestRuntime(t, "sb")
-	sys := fakeSystem(func(s *system) error {
-		if disconnect {
-			notifySystem(s, hcsEventServiceDisconnect)
-		}
-		return nil
-	})
+	sys := fakeSystem(terminate)
 	registerFakeCallback(t, sys)
 	sys.verifyExitFn = func(string, time.Time) (bool, error) { return false, nil }
 	v := &vm{id: "sb", dir: dir, exited: make(chan struct{}), stopping: make(chan struct{})}
@@ -420,6 +441,97 @@ func TestDeleteRemovesTrackedVMWhenExitConfirmed(t *testing.T) {
 	}
 	if _, serr := os.Stat(dir); !os.IsNotExist(serr) {
 		t.Errorf("the VM directory still exists: %v", serr)
+	}
+}
+
+func TestDeleteWhenTerminateReportsTerminalStatus(t *testing.T) {
+	shortStopTimeout(t)
+	for _, result := range terminalHCSResults {
+		t.Run(result.name, func(t *testing.T) {
+			t.Run("tracked", func(t *testing.T) { testDeleteWithTerminalStatus(t, result.hr, true) })
+			t.Run("reopened orphan", func(t *testing.T) { testDeleteWithTerminalStatus(t, result.hr, false) })
+		})
+	}
+}
+
+func testDeleteWithTerminalStatus(t *testing.T, hr uint32, tracked bool) {
+	t.Helper()
+	const id = "sb"
+	r, dir := newDeleteTestRuntime(t, id)
+	terminateCalls := 0
+	sys := fakeSystem(func(*system) error {
+		terminateCalls++
+		return &hcsError{op: "HcsTerminateComputeSystem", hr: hr}
+	})
+	registerFakeCallback(t, sys)
+	orig := openSystemFunc
+	openSystemFunc = func(computeID string) (*system, error) {
+		if tracked || computeID != systemID(id) {
+			t.Fatalf("unexpected open of compute system %q", computeID)
+		}
+		return sys, nil
+	}
+	t.Cleanup(func() { openSystemFunc = orig })
+
+	var v *vm
+	if tracked {
+		v = &vm{id: id, dir: dir, exited: make(chan struct{}), stopping: make(chan struct{})}
+		v.attachSystem(sys)
+		r.vms[id] = v
+	}
+	if err := r.Delete(t.Context(), id); err != nil {
+		t.Fatalf("first Delete = %v", err)
+	}
+	if terminateCalls != 1 {
+		t.Errorf("Delete called terminate %d times, want 1", terminateCalls)
+	}
+	waitForSignal(t, sys.closed, "handle closed")
+	waitForSignal(t, sys.exited, "compute system exit")
+	if tracked {
+		waitForSignal(t, v.Exited(), "tracked VM exit")
+		if _, ok := r.vms[id]; ok {
+			t.Error("the tracked VM registration remains after Delete")
+		}
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the VM directory remains after Delete: %v", err)
+	}
+}
+
+func TestDeleteReturnsRemovalErrorAfterTerminalStatus(t *testing.T) {
+	shortStopTimeout(t)
+	const id = "sb"
+	r, dir := newDeleteTestRuntime(t, id)
+	disk := filepath.Join(dir, "disk.vhd")
+	name, err := windows.UTF16PtrFromString(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the disk without delete sharing through the removal retry window.
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("hold the VM disk open: %v", err)
+	}
+	defer windows.CloseHandle(h)
+
+	sys := fakeSystem(func(*system) error {
+		return &hcsError{op: "HcsTerminateComputeSystem", hr: hrSystemAlreadyStopped}
+	})
+	registerFakeCallback(t, sys)
+	v := &vm{id: id, dir: dir, exited: make(chan struct{}), stopping: make(chan struct{})}
+	v.attachSystem(sys)
+	r.vms[id] = v
+	if err := r.Delete(t.Context(), id); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("Delete = %v, want a disk sharing violation", err)
+	}
+	waitForSignal(t, sys.closed, "handle closed")
+	waitForSignal(t, v.Exited(), "tracked VM exit")
+	if _, ok := r.vms[id]; ok {
+		t.Error("the tracked VM registration remains after confirmed exit")
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Errorf("the blocked disk removal removed the disk: %v", err)
 	}
 }
 

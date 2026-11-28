@@ -74,11 +74,11 @@ const (
 	// never serve real workloads. End-to-end tests use it where no
 	// hypervisor is available.
 	RuntimeKindProcess
-	// RuntimeKindVirtualization is the macOS runtime
-	// (Virtualization.framework); not implemented in this version.
+	// RuntimeKindVirtualization selects the Virtualization.framework backend
+	// for macOS builds with cgo.
 	RuntimeKindVirtualization
-	// RuntimeKindHyperV is the Windows runtime (Hyper-V through the Host
-	// Compute Service); not implemented in this version.
+	// RuntimeKindHyperV selects the Windows backend that uses Hyper-V
+	// through the Host Compute Service.
 	RuntimeKindHyperV
 )
 

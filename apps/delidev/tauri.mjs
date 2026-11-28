@@ -173,7 +173,11 @@ function resolveBundleConfig() {
   if (
     (command !== "build" && command !== "bundle") ||
     tauriOptions.some(
-      (option) => option === "--help" || /^-[dv]*h$/.test(option),
+      (option) =>
+        option === "--help" ||
+        /^-[dv]*h$/.test(option) ||
+        option === "--version" ||
+        option === "-V",
     ) ||
     tauriOptions.includes("--no-bundle")
   ) {

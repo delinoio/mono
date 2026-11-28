@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -351,6 +352,75 @@ func TestBuildKernelCachePathThatIsAFileFailsBeforeDocker(t *testing.T) {
 	}
 }
 
+func TestBuildKernelPreservesTrailingNewlinesInOutputPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		output   string
+		physical string
+		trimmed  string
+	}{
+		{"basename", "guest\n\n", "guest\n\n", "guest"},
+		{"literal parent", "parent\n\n/vmlinux", "parent\n\n/vmlinux", "parent/vmlinux"},
+		{"symlink parent", "alias/vmlinux", "parent\n\n/vmlinux", "parent/vmlinux"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newKernelBuild(t)
+			parent := filepath.Join(b.work, filepath.Dir(tc.physical))
+			trimmedParent := filepath.Join(b.work, filepath.Dir(tc.trimmed))
+			for _, dir := range []string{parent, trimmedParent} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if alias := filepath.Dir(tc.output); alias != filepath.Dir(tc.physical) {
+				if err := os.Symlink(parent, filepath.Join(b.work, alias)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.writeOutput(tc.physical, "old-kernel")
+			b.writeOutput(tc.physical+".config", "old-config")
+			b.writeOutput(tc.trimmed, "trimmed-kernel")
+			b.writeOutput(tc.trimmed+".config", "trimmed-config")
+
+			out, err := b.runOutput(tc.output, nil)
+			if err != nil || !strings.Contains(out, "wrote "+tc.output+" ("+fixtureKernelSHA256+")") {
+				t.Fatalf("build-kernel.sh output %q: %v\n%s", tc.output, err, out)
+			}
+			b.requireOutput(tc.physical, "kernel")
+			b.requireOutput(tc.physical+".config", "config")
+			b.requireOutput(tc.trimmed, "trimmed-kernel")
+			b.requireOutput(tc.trimmed+".config", "trimmed-config")
+
+			args := b.dockerArgs()
+			if want := "OUT_NAME=" + filepath.Base(tc.physical); !slices.Contains(args, want) {
+				t.Fatalf("docker arguments lack %q: %q", want, args)
+			}
+			var stage string
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-v" && strings.HasSuffix(args[i+1], ":/out") {
+					stage = filepath.Dir(strings.TrimSuffix(args[i+1], ":/out"))
+				}
+			}
+			if want := realPath(t, parent); stage == "" || filepath.Dir(stage) != want {
+				t.Fatalf("docker stage %q should be in %q", stage, want)
+			}
+			if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+				t.Fatalf("stage %q should be absent after the build: %v", stage, err)
+			}
+			lock := filepath.Join(parent, kernelLockName)
+			if info, err := os.Lstat(lock); err != nil || !info.Mode().IsRegular() {
+				t.Fatalf("want a regular lock at %q: %v, %v", lock, info, err)
+			}
+			if trimmedParent != parent {
+				lock := filepath.Join(trimmedParent, kernelLockName)
+				if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+					t.Fatalf("trimmed sibling lock %q should be absent: %v", lock, err)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildKernelRejectsDirectoryAtOutput(t *testing.T) {
 	for _, name := range []string{"vmlinux", "vmlinux.config"} {
 		for _, when := range []string{"existing", "during build"} {
@@ -443,9 +513,8 @@ func (b *kernelBuild) requireOutputPair(kernel, config string) {
 
 func (b *kernelBuild) requireNoStage() {
 	b.t.Helper()
-	matches, err := filepath.Glob(filepath.Join(b.work, ".ownsand-kernel-stage.*"))
-	if err != nil || len(matches) != 0 {
-		b.t.Fatalf("want no staging directories, got %v, %v", matches, err)
+	if stages := pathsWithPrefix(b.t, b.work, ".ownsand-kernel-stage."); len(stages) != 0 {
+		b.t.Fatalf("want no staging directories, got %v", stages)
 	}
 }
 
@@ -701,9 +770,9 @@ func TestBuildKernelRetainsRecoveryFiles(t *testing.T) {
 	out, err := b.run(nil, b.stubMove(), "STUB_KERNEL_MOVE_FAILURE=sidecar", "STUB_KERNEL_RESTORE_FAILURE=yes")
 	work := realPath(t, b.work)
 	requireBuildFailure(t, out, err, "could not restore "+filepath.Join(work, "vmlinux")+"\n")
-	stages, err := filepath.Glob(filepath.Join(work, ".ownsand-kernel-stage.*"))
-	if err != nil || len(stages) != 1 {
-		t.Fatalf("want one retained stage, got %v, %v", stages, err)
+	stages := pathsWithPrefix(t, work, ".ownsand-kernel-stage.")
+	if len(stages) != 1 {
+		t.Fatalf("want one retained stage, got %v", stages)
 	}
 	if !strings.Contains(out, "kernel rollback incomplete; recovery files are in "+stages[0]) {
 		t.Fatalf("failure did not identify the retained stage:\n%s", out)

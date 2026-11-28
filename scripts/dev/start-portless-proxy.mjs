@@ -41,7 +41,7 @@
 //
 // Child processes use explicit argument arrays and `shell: false` according
 // to the repository environment contract.
-import { spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -55,6 +55,7 @@ import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 
 // Values of `PORTLESS` that make `portless run` start the app without the
@@ -63,6 +64,7 @@ const PortlessSkipValues = Object.freeze(new Set(["0", "false", "skip"]));
 const DefaultProxyAddress = "127.0.0.1";
 const DefaultProxyPort = 443;
 const ProbeTimeoutMs = 1000;
+const execFileAsync = promisify(execFile);
 
 const PreflightEvent = Object.freeze({
   Disabled: "portless_proxy_preflight_disabled",
@@ -268,7 +270,21 @@ function readTrustedDefaultState(stateDir) {
   };
 }
 
-function proxyStartTime(pid) {
+async function readProbeCommand(command, args, env) {
+  try {
+    const { stdout } = await execFileAsync(command, args, {
+      encoding: "utf8",
+      env,
+      shell: false,
+      timeout: ProbeTimeoutMs,
+    });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+async function proxyStartTime(pid) {
   // Portless records Linux's boot-relative start time in proxy.start and
   // uses ps with a fixed locale and time zone on other POSIX platforms.
   if (process.platform === "linux") {
@@ -280,46 +296,38 @@ function proxyStartTime(pid) {
       return null;
     }
   }
-  const ps = spawnSync(
+  const output = await readProbeCommand(
     "ps",
     ["-o", "stat=", "-o", "lstart=", "-p", String(pid)],
-    {
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-      shell: false,
-      timeout: ProbeTimeoutMs,
-    },
+    { ...process.env, LC_ALL: "C", TZ: "UTC" },
   );
-  if (ps.status !== 0) return null;
-  const [status, ...start] = ps.stdout.trim().split(/\s+/);
+  if (output === null) return null;
+  const [status, ...start] = output.trim().split(/\s+/);
   return status.startsWith("Z") ? null : start.join(" ") || null;
 }
 
-async function matchesDefaultProxy(readState, pid) {
+async function matchesDefaultProxy(readState, pid, signal) {
   if (pid === null || readState("proxy.port") !== String(DefaultProxyPort)) {
     return false;
   }
   const start = readState("proxy.start");
-  const liveStart = proxyStartTime(pid);
-  if (liveStart === null) return false;
+  const liveStart = await proxyStartTime(pid);
+  if (signal?.aborted || liveStart === null) return false;
   if (start) return start === liveStart;
 
   // Older same-state proxies have no process start time record. Check the
   // listening PID when visible, or verify HTTPS with only this state's CA.
-  const lsof = spawnSync(
-    "lsof",
-    [
-      "-nP",
-      "-a",
-      "-p",
-      String(pid),
-      `-i4TCP:${DefaultProxyPort}`,
-      "-sTCP:LISTEN",
-      "-Fn",
-    ],
-    { encoding: "utf8", shell: false, timeout: ProbeTimeoutMs },
-  );
-  if (lsof.status === 0 && /^(?:n127\.0\.0\.1|n\*):443$/m.test(lsof.stdout)) {
+  const listeners = await readProbeCommand("lsof", [
+    "-nP",
+    "-a",
+    "-p",
+    String(pid),
+    `-i4TCP:${DefaultProxyPort}`,
+    "-sTCP:LISTEN",
+    "-Fn",
+  ]);
+  if (signal?.aborted) return false;
+  if (listeners !== null && /^(?:n127\.0\.0\.1|n\*):443$/m.test(listeners)) {
     return true;
   }
   const ca = readState("ca.pem");
@@ -341,17 +349,18 @@ function recordedProxyPid(stateDir, readState) {
 }
 
 // Returns the recorded proxy's version, when its command identifies Portless.
-function findRunningProxy(pid) {
+async function findRunningProxy(pid) {
   if (pid === null) return null;
-  const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], {
-    encoding: "utf8",
-    shell: false,
-    timeout: ProbeTimeoutMs,
-  });
-  if (ps.status !== 0 || typeof ps.stdout !== "string") return null;
+  const command = await readProbeCommand("ps", [
+    "-o",
+    "command=",
+    "-p",
+    String(pid),
+  ]);
+  if (command === null) return null;
   // The proxy runs as `node <portless cli> proxy start ...`. A path that
   // contains a space is split here, and the version stays unknown.
-  for (const arg of ps.stdout.trim().split(/\s+/)) {
+  for (const arg of command.trim().split(/\s+/)) {
     if (!isAbsolute(arg)) continue;
     const version = portlessVersionOf(arg);
     if (version !== null) return { pid, version };
@@ -359,10 +368,37 @@ function findRunningProxy(pid) {
   return null;
 }
 
+async function runProxyCommand(found, command, cancellation) {
+  const child = spawn(process.execPath, [found.cli, "proxy", command], {
+    cwd: found.appDir,
+    stdio: "inherit",
+    shell: false,
+  });
+  const relayTermination = () => {
+    // Terminal Ctrl-C already reaches the child in the shared process group.
+    if (cancellation.reason === "SIGTERM") child.kill("SIGTERM");
+  };
+  let error;
+  child.once("error", (cause) => {
+    error = cause;
+  });
+  cancellation?.addEventListener("abort", relayTermination, { once: true });
+  try {
+    return await new Promise((resolveResult) => {
+      child.once("close", (status, signal) => {
+        resolveResult({ status, signal, error });
+      });
+    });
+  } finally {
+    cancellation?.removeEventListener("abort", relayTermination);
+  }
+}
+
 // Stops a running proxy that is older than the pinned portless. Returns 0 when
 // no such proxy runs or it stopped, otherwise the exit status for the script.
-function stopOutdatedProxy(found, pid) {
-  const running = findRunningProxy(pid);
+async function stopOutdatedProxy(found, pid, signal) {
+  const running = await findRunningProxy(pid);
+  if (signal?.aborted) return 1;
   if (running === null || !isOlderVersion(running.version, found.version)) {
     return 0;
   }
@@ -372,11 +408,8 @@ function stopOutdatedProxy(found, pid) {
     runningVersion: running.version,
     pinnedVersion: found.version,
   });
-  const result = spawnSync(process.execPath, [found.cli, "proxy", "stop"], {
-    cwd: found.appDir,
-    stdio: "inherit",
-    shell: false,
-  });
+  const result = await runProxyCommand(found, "stop", signal);
+  if (signal?.aborted) return 1;
   if (result.error === undefined && result.status === 0) return 0;
   log({
     event: PreflightEvent.StopFailed,
@@ -389,7 +422,8 @@ function stopOutdatedProxy(found, pid) {
   return result.status || 1;
 }
 
-export async function startPortlessProxy() {
+export async function startPortlessProxy({ signal } = {}) {
+  if (signal?.aborted) return 1;
   const portlessSetting = process.env.PORTLESS;
   if (
     portlessSetting !== undefined &&
@@ -432,9 +466,14 @@ export async function startPortlessProxy() {
     process.platform !== "win32" &&
     defaultHttpsMode() &&
     (await probePortless());
+  if (signal?.aborted) return 1;
+
   const readState = needsStateMatch ? readTrustedDefaultState(stateDir) : null;
   const pid = recordedProxyPid(stateDir, readState);
-  if (readState && !(await matchesDefaultProxy(readState, pid))) {
+  const stateMatches =
+    !readState || (await matchesDefaultProxy(readState, pid, signal));
+  if (signal?.aborted) return 1;
+  if (!stateMatches) {
     log({
       event: PreflightEvent.StateMismatch,
       address: DefaultProxyAddress,
@@ -445,15 +484,13 @@ export async function startPortlessProxy() {
     return 1;
   }
 
-  const stopStatus = stopOutdatedProxy(found, pid);
+  const stopStatus = await stopOutdatedProxy(found, pid, signal);
+  if (signal?.aborted) return 1;
   if (stopStatus !== 0) return stopStatus;
 
   log({ event: PreflightEvent.Starting, app: found.appDir });
-  const result = spawnSync(process.execPath, [found.cli, "proxy", "start"], {
-    cwd: found.appDir,
-    stdio: "inherit",
-    shell: false,
-  });
+  const result = await runProxyCommand(found, "start", signal);
+  if (signal?.aborted) return 1;
   if (result.error !== undefined) {
     log({
       event: PreflightEvent.Failed,
