@@ -2617,6 +2617,144 @@ func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
 	}
 }
 
+func TestSnapshotCanceledAfterStagingWithFailedCleanup(t *testing.T) {
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	h := start(t, cp, st, id)
+	isReport := func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil }
+	h.wait(0, "initial state report", isReport)
+
+	sandboxID, _ := uuidv7.NewString()
+	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
+		t.Fatalf("create sandbox: %v", res)
+	}
+	const note = "snapshot content"
+	if err := os.WriteFile(st.Path(store.VMsDir, sandboxID, "root", "note"), []byte(note), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	create := func(id string) *ownsandv1.AgentCommand {
+		return &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSnapshot{
+			CreateSnapshot: &ownsandv1.CreateSnapshotCommand{SnapshotId: id, SandboxId: sandboxID},
+		}}
+	}
+	readyID, _ := uuidv7.NewString()
+	if res := h.command(create(readyID)); res.GetError() != nil || res.GetCreateSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+		t.Fatalf("uncanceled capture: %v, want READY", res)
+	}
+
+	canceledID, _ := uuidv7.NewString()
+	dir, err := st.SnapshotDir(canceledID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	h.agent.Sandboxes.SetSnapshotPublishHookForTest(func(id string) {
+		if id == canceledID {
+			close(staged)
+			<-resume
+		}
+	})
+	var removals atomic.Int32
+	h.agent.Sandboxes.SetSnapshotRemovalHookForTest(func(id string) error {
+		if id == canceledID && removals.Add(1) == 1 {
+			return errors.New("injected cancellation cleanup failure")
+		}
+		return nil
+	})
+
+	channel := cp.Current()
+	commandID := h.sendCommand(create(canceledID))
+	select {
+	case <-staged:
+	case <-time.After(10 * time.Second):
+		t.Fatal("capture did not stage its record")
+	}
+	from := cp.Received()
+	channel.Close()
+	reconnected, _ := h.wait(from, "state report after reconnect", isReport)
+	checkReport := func(report *ownsandv1.StateReport, cleanupPending bool) {
+		t.Helper()
+		snapshots := report.GetSnapshots()
+		wantCount := 1
+		if cleanupPending {
+			wantCount++
+		}
+		if len(snapshots) != wantCount {
+			t.Fatalf("reported snapshots: %v, want %d snapshots", snapshots, wantCount)
+		}
+		states := make(map[string]ownsandv1.SnapshotState, len(snapshots))
+		for _, snapshot := range snapshots {
+			states[snapshot.GetSnapshotId()] = snapshot.GetState()
+		}
+		if states[readyID] != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+			t.Fatalf("uncanceled snapshot state = %s, want READY", states[readyID])
+		}
+		if cleanupPending && states[canceledID] != ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED {
+			t.Fatalf("canceled snapshot state = %s, want FAILED", states[canceledID])
+		}
+		if !cleanupPending {
+			if _, ok := states[canceledID]; ok {
+				t.Fatalf("canceled snapshot remains after restart: %v", snapshots)
+			}
+		}
+	}
+	checkReport(reconnected.GetStateReport(), false)
+	// The replacement channel is open and the capture context has ended.
+	release()
+	if res := h.result(commandID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || res.GetCreateSnapshot() != nil {
+		t.Fatalf("canceled capture: %v, want ABORTED and no snapshot", res)
+	}
+	if attempts := removals.Load(); attempts != 1 {
+		t.Fatalf("cancellation cleanup attempts = %d, want 1", attempts)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canonical record after cancellation: %v, want absent", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".record.pending")); err != nil {
+		t.Fatalf("staged record after failed cleanup: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "content", "disk", "note")); err != nil || string(got) != note {
+		t.Fatalf("capture content after failed cleanup: %q, %v", got, err)
+	}
+	checkUnavailable := func(h *harness) {
+		t.Helper()
+		if _, release, ok := h.agent.Sandboxes.AcquireSnapshot(canceledID); ok {
+			release()
+			t.Fatal("canceled snapshot was acquirable")
+		}
+	}
+	checkReport(h.agent.Sandboxes.StateReport(0, nil), true)
+	checkUnavailable(h)
+
+	h.stop()
+	select {
+	case err := <-h.errc:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("stop agent: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("agent did not stop")
+	}
+	from = cp.Received()
+	restarted := start(t, cp, st, id)
+	report, _ := restarted.wait(from, "first state report after restart", isReport)
+	checkReport(report.GetStateReport(), false)
+	checkUnavailable(restarted)
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled capture directory after restart: %v, want absent", err)
+	}
+	content, unlock, ok := restarted.agent.Sandboxes.AcquireSnapshot(readyID)
+	if !ok {
+		t.Fatal("uncanceled snapshot was unavailable after restart")
+	}
+	defer unlock()
+	if got, err := os.ReadFile(filepath.Join(content, "disk", "note")); err != nil || string(got) != note {
+		t.Fatalf("uncanceled capture content after restart: %q, %v", got, err)
+	}
+}
+
 // retainedCreateRuntime models a runtime whose create failed and whose stop
 // of the failed create failed too: Create starts a real VM through the
 // wrapped runtime and then fails without stopping it, and the first
