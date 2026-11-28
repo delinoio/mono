@@ -529,7 +529,11 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 			return off, err
 		}
 		end := min(off+readChunk, size)
-		if _, err := w.Write(snap.data[off:end]); err != nil {
+		chunk := snap.data[off:end]
+		if n, err := w.Write(chunk); err != nil {
+			if n > 0 {
+				off += int64(min(n, len(chunk)))
+			}
 			return off, err
 		}
 		off = end
