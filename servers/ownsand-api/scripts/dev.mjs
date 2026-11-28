@@ -3,9 +3,8 @@
 // Development launcher for ownsand-api (`pnpm --filter ownsand-api dev`).
 //
 // It follows the accounts-api launcher: it builds the server into a
-// temporary directory, runs the binary as its direct child in its own
-// process group, forwards SIGINT, SIGTERM and SIGQUIT to the active child,
-// waits for it to exit and removes the build output. A signal before the
+// temporary directory, runs the binary, handles SIGINT, SIGTERM and SIGQUIT,
+// waits for the child to exit and removes the build output. A signal before the
 // server starts stops the launcher without starting the server. On POSIX the
 // build and the server run under a supervisor that stops them when the
 // launcher dies (see "Forced-stop protection" below), so SIGKILL of the
@@ -290,7 +289,18 @@ function run(phase, command, args, env) {
       });
       forwardSignal = send;
     } else {
-      forwardSignal = (signal) => child.kill(signal);
+      forwardSignal = (signal) => {
+        // The Windows console delivers Ctrl-C directly to the attached server.
+        // Calling child.kill("SIGINT") would terminate it before it can drain.
+        if (
+          !ownProcessGroup &&
+          phase === Phase.Server &&
+          signal === ForwardedSignal.Interrupt
+        ) {
+          return;
+        }
+        child.kill(signal);
+      };
     }
     child.once("error", (error) => {
       forwardSignal = null;
