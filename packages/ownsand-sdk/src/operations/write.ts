@@ -21,7 +21,7 @@ import {
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
-import { recoverOrThrow } from "./common.ts";
+import { abortable, recoverOrThrow } from "./common.ts";
 
 /** Contents that `writeFile` accepts. */
 export type WriteSource =
@@ -112,36 +112,6 @@ export async function* chunkSource(
     held = take(pendingLength);
   }
   yield { data: held ?? new Uint8Array(0), last: true };
-}
-
-/**
- * Settles with `promise`, or rejects with the signal's reason as soon as the
- * signal aborts, even if `promise` never settles. The late outcome of
- * `promise` is ignored (and never reported as an unhandled rejection).
- */
-function abortable<T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  if (signal === undefined) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-    if (signal.aborted) {
-      onAbort();
-    } else {
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-  });
 }
 
 function ignoreFailure(): void {}
