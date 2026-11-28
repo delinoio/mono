@@ -119,7 +119,12 @@ import {
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
-import { invalidateServices, MAX_PAGE_SIZE, PAGE_SIZE } from "./api.ts";
+import {
+  createQueryClient,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+} from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -143,6 +148,35 @@ rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
     actualCodexGuestOses.getVerifiedCodexGuestOses,
   ),
 }));
+
+/**
+ * The query clients that the current test created. React Query keeps an
+ * unused query or mutation for its `gcTime` (5 minutes by default) behind a
+ * pending timer. The timer keeps the entry, its cached responses and, through
+ * the query and mutation functions, the transport and its mock state
+ * reachable after the render unmounts. This file runs in less time than that,
+ * so without `clearQueryClients` the worker heap keeps every client of every
+ * test and runs out of memory.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+function clearQueryClients() {
+  for (const queryClient of queryClients) {
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+  queryClients.clear();
+}
 
 const config = {
   apiOrigin: "https://api.test",
@@ -171,12 +205,14 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: options.staleTime },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = trackQueryClient(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: options.staleTime },
+        mutations: { retry: false },
+      },
+    }),
+  );
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -262,6 +298,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearQueryClients();
 });
 
 describe("entry URLs during session restoration", () => {
@@ -276,6 +313,8 @@ describe("entry URLs during session restoration", () => {
   function openEntry(url: string, transport: Transport, isLoading = true) {
     window.history.replaceState(null, "", url);
     const historyLength = window.history.length;
+    // The app's own client defaults, created here so that the test can clear it.
+    const queryClient = trackQueryClient(createQueryClient());
     const tree = (isLoading: boolean, isAuthenticated: boolean) => (
       <StrictMode>
         <AuthContextProvider
@@ -289,7 +328,11 @@ describe("entry URLs during session restoration", () => {
             getAccessToken: async () => "token",
           }}
         >
-          <Console config={config} transport={transport} />
+          <Console
+            config={config}
+            transport={transport}
+            queryClient={queryClient}
+          />
         </AuthContextProvider>
       </StrictMode>
     );
@@ -660,9 +703,11 @@ describe("leave organization confirmation", () => {
       "RemoveMember",
       createMockTransport({ failFirstAcmeMemberContinuation: false }),
     );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
+    const queryClient = trackQueryClient(
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      }),
+    );
     const invalidate = rs.spyOn(queryClient, "invalidateQueries");
     const auth: Auth = {
       isAuthenticated: true,
