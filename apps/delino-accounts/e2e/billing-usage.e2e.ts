@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 declare global {
@@ -69,6 +69,31 @@ describe("billing usage month picker", () => {
 });
 
 describe("billing usage pagination", () => {
+  beforeEach(async ({ browser }) => {
+    // Keep the seeded rows in December while Chromium runs the app timers.
+    await browser.addInitScript(() => {
+      const rollover = Date.parse("2027-01-01T00:00:00Z");
+      let now = rollover - 1_000;
+      window.billingUsageMonth = { year: 2026, month: 12 };
+      window.Date = new Proxy(Date, {
+        construct(target, args) {
+          return Reflect.construct(target, args.length === 0 ? [now] : args);
+        },
+        get(target, property, receiver) {
+          return property === "now"
+            ? () => now
+            : Reflect.get(target, property, receiver);
+        },
+      });
+      window.addEventListener(
+        "billing-usage-fixture:cross-utc-boundary",
+        () => {
+          now = rollover;
+        },
+      );
+    });
+  });
+
   test("updates the monthly total when the last row costs more", async ({
     app,
     browser,
@@ -103,6 +128,12 @@ describe("billing usage pagination", () => {
     await expect(rows.last().getByText("$3.00")).toBeVisible();
     await expect(more).toBeHidden();
     expect(await pageTokens()).toEqual(["", "p200"]);
+    expect(
+      await browser.evaluate(() => window.billingUsageFixture.summaryMonths()),
+    ).toEqual([
+      [2026, 12],
+      [2026, 12],
+    ]);
     await browser.evaluate(() => {
       window.scrollTo(0, 0);
       return null;
@@ -147,6 +178,14 @@ describe("billing usage pagination", () => {
     });
     await app.screenshot("usage-failed-continuation");
 
+    expect(
+      await browser.evaluate(() => {
+        window.dispatchEvent(
+          new Event("billing-usage-fixture:cross-utc-boundary"),
+        );
+        return new Date().toISOString();
+      }),
+    ).toBe("2027-01-01T00:00:00.000Z");
     await retry.click();
 
     await expect(total).toHaveText("$203.00");
@@ -157,6 +196,13 @@ describe("billing usage pagination", () => {
     expect(
       await browser.evaluate(() => window.billingUsageFixture.pageTokens()),
     ).toEqual(["", "p200", "p200"]);
+    expect(
+      await browser.evaluate(() => window.billingUsageFixture.summaryMonths()),
+    ).toEqual([
+      [2026, 12],
+      [2026, 12],
+      [2026, 12],
+    ]);
     await app.screenshot("usage-successful-retry");
   });
 
@@ -189,6 +235,12 @@ describe("billing usage pagination", () => {
     expect(
       await browser.evaluate(() => window.billingUsageFixture.pageTokens()),
     ).toEqual(["", "p200"]);
+    expect(
+      await browser.evaluate(() => window.billingUsageFixture.summaryMonths()),
+    ).toEqual([
+      [2026, 12],
+      [2026, 12],
+    ]);
     await browser.evaluate(() => {
       window.scrollTo(0, 0);
       return null;
