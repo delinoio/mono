@@ -3337,6 +3337,141 @@ func TestFailedUndoJoinsTheErrors(t *testing.T) {
 	}
 }
 
+func TestFailedUndoIsRecoveredByTickWithoutAnotherCommand(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause succeeded despite the revision and undo failures")
+	}
+	restore()
+	e.rt.resumeErr = nil
+	e.m.Tick(context.Background(), false)
+	if got, _ := e.m.State(id); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("record state = %v; want RUNNING", got)
+	}
+	paused, _, _ := e.rt.vmState(id)
+	if paused {
+		t.Fatal("periodic restore did not resume the VM")
+	}
+}
+
+func TestPauseRetriesFailedUndoBeforeTheTargetStateFastPath(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause succeeded despite the revision and undo failures")
+	}
+	restore()
+	e.rt.resumeErr = nil
+	entry, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
+	if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("retry pause = %v, %v; want PAUSED", entry, err)
+	}
+	paused, pauseCalls, resumeCalls := e.rt.vmState(id)
+	if !paused || pauseCalls != 2 || resumeCalls != 2 {
+		t.Fatalf("paused=%v pause calls=%d resume calls=%d; want true, 2, 2", paused, pauseCalls, resumeCalls)
+	}
+}
+
+func TestResumeRetriesFailedUndoWithoutChangingTheRecordedRevision(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	before := e.m.StateReport(1, nil).GetSandboxes()[0]
+	revision := before.GetRevision().GetCounter()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.pauseErr = errors.New("injected undo failure")
+	entry, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+	if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, e.rt.pauseErr) {
+		t.Fatalf("resume = %v, %v; want joined revision and undo errors", entry, err)
+	}
+	paused, _, _ := e.rt.vmState(id)
+	if paused {
+		t.Fatal("failed undo left the VM paused; want the fake runtime's successful resume to remain in effect")
+	}
+	restore()
+	e.rt.pauseErr = nil
+	e.m.Tick(context.Background(), false)
+	paused, pauseCalls, resumeCalls := e.rt.vmState(id)
+	if !paused || pauseCalls != 3 || resumeCalls != 1 {
+		t.Fatalf("after tick paused=%v pause calls=%d resume calls=%d; want true, 3, 1", paused, pauseCalls, resumeCalls)
+	}
+	after := e.m.StateReport(2, nil).GetSandboxes()[0]
+	if after.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || after.GetRevision().GetCounter() != revision {
+		t.Fatalf("after recovery report = %v; want PAUSED at revision %d", after, revision)
+	}
+	e.m.Tick(context.Background(), false)
+	if _, gotPause, gotResume := e.rt.vmState(id); gotPause != pauseCalls || gotResume != resumeCalls {
+		t.Fatalf("second tick pause/resume calls = %d/%d; want unchanged %d/%d", gotPause, gotResume, pauseCalls, resumeCalls)
+	}
+}
+
+func TestResumeCommandRetriesFailedUndoAndSettlesWithoutAnotherMove(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause succeeded despite the revision and undo failures")
+	}
+	restore()
+	before := e.m.StateReport(1, nil).GetSandboxes()[0]
+	e.rt.resumeErr = errors.New("runtime still unavailable")
+	if _, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("resume succeeded while restoration still failed")
+	}
+	paused, _, _ := e.rt.vmState(id)
+	if !paused {
+		t.Fatal("failed restore changed the paused VM")
+	}
+	e.rt.resumeErr = nil
+	entry, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+	if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("resume recovery = %v, %v; want RUNNING", entry, err)
+	}
+	if entry.GetRevision().GetCounter() != before.GetRevision().GetCounter() {
+		t.Fatalf("revision after recovery = %d; want unchanged %d", entry.GetRevision().GetCounter(), before.GetRevision().GetCounter())
+	}
+	paused, pauseCalls, resumeCalls := e.rt.vmState(id)
+	if paused || pauseCalls != 1 || resumeCalls != 3 {
+		t.Fatalf("after recovery paused=%v pause calls=%d resume calls=%d; want false, 1, 3", paused, pauseCalls, resumeCalls)
+	}
+	if _, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, gotPause, gotResume := e.rt.vmState(id); gotPause != pauseCalls || gotResume != resumeCalls {
+		t.Fatalf("settled resume made another runtime move: calls %d/%d, want %d/%d", gotPause, gotResume, pauseCalls, resumeCalls)
+	}
+}
+
+func TestFailedUndoIntentIsDiscardedByTeardown(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+	e.rt.resumeErr = errors.New("injected undo failure")
+	if _, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err == nil {
+		t.Fatal("pause succeeded despite the revision and undo failures")
+	}
+	restore()
+	_, pauseCalls, resumeCalls := e.rt.vmState(id)
+	if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
+		t.Fatalf("delete after failed undo = %v", err)
+	}
+	e.m.Tick(context.Background(), false)
+	if got, _ := e.m.State(id); got != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		t.Fatalf("record state = %v; want DELETED", got)
+	}
+	if _, gotPause, gotResume := e.rt.vmState(id); gotPause != pauseCalls || gotResume != resumeCalls {
+		t.Fatalf("teardown retry made a runtime pause/resume call: %d/%d, want %d/%d", gotPause, gotResume, pauseCalls, resumeCalls)
+	}
+}
+
 func TestPauseDoesNotUndoWhenOnlyTheRecordSaveFails(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

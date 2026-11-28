@@ -62,6 +62,33 @@ func (c *apiClient) call(ctx context.Context, method, path string, body any) err
 	return nil
 }
 
+func (c *apiClient) vmState(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://firecracker/vm", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fcrt: GET /vm: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return "", fmt.Errorf("fcrt: read GET /vm: %w", err)
+	}
+	if resp.StatusCode/100 != 2 {
+		var fault apiFault
+		_ = json.Unmarshal(data, &fault)
+		return "", fmt.Errorf("fcrt: GET /vm: HTTP %d: %s", resp.StatusCode, fault.FaultMessage)
+	}
+	var state vmState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return "", fmt.Errorf("fcrt: decode GET /vm: %w", err)
+	}
+	return state.State, nil
+}
+
 // waitReady polls the API until it answers.
 func (c *apiClient) waitReady(ctx context.Context, exited <-chan struct{}) error {
 	for {

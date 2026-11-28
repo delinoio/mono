@@ -822,9 +822,21 @@ func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
 		return err
 	}
 	if err := machine.Pause(); err != nil {
+		if machine.State == vz.VirtualMachineStatePaused {
+			v.mu.Lock()
+			v.paused = true
+			v.mu.Unlock()
+			return nil
+		}
 		return fmt.Errorf("vzrt: pause: %w", err)
 	}
 	if err := waitState(ctx, machine.State, vz.VirtualMachineStatePaused); err != nil {
+		if machine.State == vz.VirtualMachineStatePaused {
+			v.mu.Lock()
+			v.paused = true
+			v.mu.Unlock()
+			return nil
+		}
 		return err
 	}
 	v.mu.Lock()
@@ -844,9 +856,21 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	if err := machine.Resume(); err != nil {
+		if machine.State == vz.VirtualMachineStateRunning {
+			v.mu.Lock()
+			v.paused = false
+			v.mu.Unlock()
+			return nil
+		}
 		return fmt.Errorf("vzrt: resume: %w", err)
 	}
 	if err := waitState(ctx, machine.State, vz.VirtualMachineStateRunning); err != nil {
+		if machine.State == vz.VirtualMachineStateRunning {
+			v.mu.Lock()
+			v.paused = false
+			v.mu.Unlock()
+			return nil
+		}
 		return err
 	}
 	v.mu.Lock()

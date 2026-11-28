@@ -96,6 +96,10 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
+	// pauseResumeRestoreTarget records the runtime state to restore when both
+	// the revision write and its immediate inverse operation failed. It is
+	// process-local because it describes an uncertain native VM state.
+	pauseResumeRestoreTarget ownsandv1.SandboxState
 	// vmExitPending is set when a confirmed VM exit could not be recorded
 	// as DELETING. Tick retries the end until the record enters DELETING.
 	vmExitPending bool
@@ -1152,6 +1156,10 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
+	restored, err := m.retryPauseResumeRestore(sb)
+	if err != nil {
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox runtime state could not be restored")
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from
@@ -1169,6 +1177,9 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		return entry, nil
 	}
 	m.mu.Unlock()
+	if restored && state == to {
+		return entry, nil
+	}
 	switch state {
 	case to:
 		return entry, nil
@@ -1257,11 +1268,62 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 		err = m.rt.Pause(ctx, vm)
 	}
 	if err != nil {
+		m.mu.Lock()
+		if !m.closed && !m.removing && m.sandboxes[id] == sb && sb.vm == vm && sb.rec.State == from && !sb.ending {
+			sb.pauseResumeRestoreTarget = from
+		}
+		m.mu.Unlock()
 		m.logger.Error("undo of the runtime move after a failed record update failed; the VM no longer matches the record", "sandbox_id", id, "state", from.String(), "error", err)
 		return errors.Join(updateErr, err)
 	}
 	m.logger.Warn("undid the runtime move after a failed record update", "sandbox_id", id, "state", from.String(), "error", updateErr)
 	return updateErr
+}
+
+// retryPauseResumeRestore retries the native state restoration recorded by
+// undoRuntimeMove. The caller holds sb.cmdMu, and runtime calls never run
+// under m.mu. A failed or uncertain operation keeps the intent for the next
+// command or Tick.
+func (m *Manager) retryPauseResumeRestore(sb *sandbox) (bool, error) {
+	m.mu.Lock()
+	target := sb.pauseResumeRestoreTarget
+	vm := sb.vm
+	eligible := target != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED &&
+		m.canRetryPauseResumeSaveLocked(sb, m.now()) && vm != nil && sb.rec.State == target
+	if !eligible {
+		m.mu.Unlock()
+		if target != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+			return false, errors.New("sandbox is ending or no longer live; runtime state restoration is pending")
+		}
+		return false, nil
+	}
+	select {
+	case <-vm.Exited():
+		m.mu.Unlock()
+		return false, errors.New("sandbox VM exited before runtime state restoration")
+	default:
+	}
+	m.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var err error
+	if target == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		err = m.rt.Pause(ctx, vm)
+	} else {
+		err = m.rt.Resume(ctx, vm)
+	}
+	if err != nil {
+		m.logger.Warn("retry runtime state restoration failed", "sandbox_id", sb.rec.SandboxID, "state", target.String(), "error", err)
+		return false, err
+	}
+	m.mu.Lock()
+	if m.sandboxes[sb.rec.SandboxID] == sb && sb.vm == vm && sb.pauseResumeRestoreTarget == target {
+		sb.pauseResumeRestoreTarget = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+	}
+	m.mu.Unlock()
+	m.logger.Info("restored runtime state to match sandbox record", "sandbox_id", sb.rec.SandboxID, "state", target.String())
+	return true, nil
 }
 
 // retryReasonBeforeDeadline returns the reason for a failed end that Tick
@@ -1311,6 +1373,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	}
 	var reports []idleReport
 	var failedCreates, unacked []*ownsandv1.SandboxStateEntry
+	var restore []*sandbox
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -1365,6 +1428,9 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				m.logger.Warn("retry pause or resume record save failed", "sandbox_id", sb.rec.SandboxID, "revision", sb.rec.Revision, "error", err)
 			}
 		}
+		if sb.pauseResumeRestoreTarget != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED && m.canRetryPauseResumeSaveLocked(sb, now) {
+			restore = append(restore, sb)
+		}
 		if sb.idleDirty && now.Sub(sb.lastIdleReport) >= IdleReportInterval {
 			reports = append(reports, idleReport{sb: sb, previous: sb.lastIdleReport})
 			sb.idleDirty = false
@@ -1388,6 +1454,13 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	outbox := m.outbox
 	m.bg.Add(len(expired))
 	m.mu.Unlock()
+	for _, sb := range restore {
+		sb.cmdMu.Lock()
+		if _, err := m.retryPauseResumeRestore(sb); err != nil {
+			m.logger.Warn("periodic runtime state restoration failed", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
+		sb.cmdMu.Unlock()
+	}
 	for _, entry := range failedCreates {
 		m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_CREATING, entry)
 	}

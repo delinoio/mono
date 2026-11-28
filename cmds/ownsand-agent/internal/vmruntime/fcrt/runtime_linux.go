@@ -620,7 +620,15 @@ func (r *Runtime) setState(ctx context.Context, m vmruntime.VM, state string, pa
 		return err
 	}
 	if err := v.api.call(ctx, http.MethodPatch, "/vm", vmState{State: state}); err != nil {
-		return err
+		// Firecracker can apply a state change before the HTTP response is
+		// lost. Confirm through its read-only VM state endpoint before treating
+		// that ambiguous response as a failed move.
+		confirmCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		actual, confirmErr := v.api.vmState(confirmCtx)
+		cancel()
+		if confirmErr != nil || actual != state {
+			return errors.Join(err, confirmErr)
+		}
 	}
 	v.mu.Lock()
 	v.paused = paused

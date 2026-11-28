@@ -691,6 +691,12 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		r.logger.Warn("guest sync before pause failed", "sandbox_id", v.id, "error", err)
 	}
 	if err := sys.pause(); err != nil {
+		if state, stateErr := sys.properties(); stateErr == nil && strings.EqualFold(state.State, "Paused") {
+			v.mu.Lock()
+			v.paused = true
+			v.mu.Unlock()
+			return nil
+		}
 		return err
 	}
 	v.mu.Lock()
@@ -711,6 +717,12 @@ func (r *Runtime) Resume(_ context.Context, m vmruntime.VM) error {
 		return err
 	}
 	if err := sys.resume(); err != nil {
+		if state, stateErr := sys.properties(); stateErr == nil && strings.EqualFold(state.State, "Running") {
+			v.mu.Lock()
+			v.paused = false
+			v.mu.Unlock()
+			return nil
+		}
 		return err
 	}
 	v.mu.Lock()

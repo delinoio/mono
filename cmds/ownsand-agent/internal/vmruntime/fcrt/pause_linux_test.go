@@ -4,6 +4,7 @@ package fcrt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -29,8 +30,47 @@ type recorder struct {
 	events []string
 	// rejectResume makes the fake API answer a Resumed state with an error.
 	rejectResume bool
+	vmState      string
 	// omitExitStatus makes the fake guest end an exec without an exit status.
 	omitExitStatus bool
+}
+
+func TestPauseConfirmsFirecrackerStateAfterPatchResponseError(t *testing.T) {
+	r := newFlushCheckedRuntime(t)
+	rec := &recorder{vmState: "Running"}
+	v := startFakeVM(t, r, "s1", rec)
+	transport := v.api.hc.Transport
+	v.api.hc.Transport = pauseRoundTripper(func(req *http.Request) (*http.Response, error) {
+		var body []byte
+		if req.Method == http.MethodPatch {
+			body = mustReadBody(t, req)
+		}
+		resp, err := transport.RoundTrip(req)
+		if err == nil && req.Method == http.MethodPatch && strings.Contains(string(body), `"Paused"`) {
+			return nil, errors.New("response connection lost after native pause")
+		}
+		return resp, err
+	})
+	if err := r.Pause(context.Background(), v); err != nil {
+		t.Fatalf("Pause = %v, want state confirmation to accept the applied pause", err)
+	}
+	v.mu.Lock()
+	paused := v.paused
+	v.mu.Unlock()
+	if !paused || rec.currentVMState() != "Paused" {
+		t.Fatalf("runtime paused=%v Firecracker state=%q; want true and Paused", paused, rec.currentVMState())
+	}
+}
+
+func mustReadBody(t *testing.T, req *http.Request) []byte {
+	t.Helper()
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = req.Body.Close()
+	req.Body = io.NopCloser(strings.NewReader(string(body)))
+	return body
 }
 
 func (r *recorder) add(e string) {
@@ -50,6 +90,18 @@ func (r *recorder) rejectsResume() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.rejectResume
+}
+
+func (r *recorder) setVMState(state string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.vmState = state
+}
+
+func (r *recorder) currentVMState() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.vmState
 }
 
 func (r *recorder) list() []string {
@@ -157,11 +209,22 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 	api := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		rec.add("api " + req.Method + " " + req.URL.Path + " " + string(body))
+		if req.Method == http.MethodGet && req.URL.Path == "/vm" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"state":"`+rec.currentVMState()+`"}`)
+			return
+		}
 		if rec.rejectsResume() && strings.Contains(string(body), `"Resumed"`) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"fault_message":"resume rejected"}`))
 			return
+		}
+		if req.Method == http.MethodPatch && req.URL.Path == "/vm" {
+			var state vmState
+			if json.Unmarshal(body, &state) == nil {
+				rec.setVMState(state.State)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})}
@@ -324,6 +387,9 @@ func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
 				t.Fatal("snapshot did not return after the pause reply")
 			}
 			want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
+			if tc.rejectResume {
+				want = append(want, "api GET /vm ")
+			}
 			if got := rec.list(); !slices.Equal(got, want) {
 				t.Fatalf("snapshot events %q, want %q", got, want)
 			}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -178,6 +180,68 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			t.Log("Failed confirmation kept RUNNING and continued the helper and both workers. Retry paused successfully and resume restored progress.")
 		})
 	}
+}
+
+type failFirstResume struct {
+	vmruntime.Runtime
+	failed bool
+}
+
+func (r *failFirstResume) Resume(ctx context.Context, vm vmruntime.VM) error {
+	if !r.failed {
+		r.failed = true
+		return errors.New("injected immediate undo failure")
+	}
+	return r.Runtime.Resume(ctx, vm)
+}
+
+func TestProcessManagerTickRestoresVMAfterRevisionAndUndoFailures(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newRuntime(t)
+	wrapped := &failFirstResume{Runtime: rt}
+	mgr, err := sandboxes.New(context.Background(), sandboxes.Options{
+		Store: st, Runtime: wrapped, Logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
+		FreeDisk: func() (int64, error) { return 1 << 50, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Close)
+	target := createManagedSandbox(t, rt, mgr)
+	entry := mgr.StateReport(1, nil).GetSandboxes()[0]
+	revision := entry.GetRevision().GetCounter()
+	agentPath := st.Path(store.AgentFile)
+	data, err := os.ReadFile(agentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(agentPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(agentPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pauseEntry, pauseErr := mgr.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: target.id})
+	if pauseEntry != nil || pauseErr == nil || !strings.Contains(pauseErr.Error(), "injected immediate undo failure") {
+		t.Fatalf("Pause = %v, %v; want the revision and injected undo errors", pauseEntry, pauseErr)
+	}
+	waitState(t, "VM after failed undo", target.helper.pid, "T")
+	if err := os.Remove(agentPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Tick(context.Background(), false)
+	waitState(t, "VM after periodic restore", target.helper.pid, "S", "R")
+	restored := mgr.StateReport(2, nil).GetSandboxes()[0]
+	if restored.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || restored.GetRevision().GetCounter() != revision {
+		t.Fatalf("state after real helper recovery = %v; want RUNNING at unchanged revision %d", restored, revision)
+	}
+	t.Log("The real process helper remained stopped after both the revision write and immediate undo failed. A manager tick resumed it without a command or revision change.")
 }
 
 func TestProcessPauseAcceptsExitedWorkers(t *testing.T) {
