@@ -270,25 +270,33 @@ func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration) err
 func (d *dataPath) sessionFailed(sess *p2pSession) {
 	sess.close()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.sessionFailedLocked(sess)
+	fellBack := d.sessionFailedLocked(sess)
+	d.mu.Unlock()
+	if fellBack {
+		d.logSessionFallback()
+	}
 }
 
 // sessionFailedLocked forgets sess and moves the handle to the relay unless
 // the transport is forced. It changes the route only when sess is still the
 // installed session: a session that another operation or a lookup already
-// replaced or forgot has no say over the route of its replacement. The caller
-// holds d.mu.
-func (d *dataPath) sessionFailedLocked(sess *p2pSession) {
+// replaced or forgot has no say over the route of its replacement. It reports
+// whether it moved to the relay. The caller holds d.mu.
+func (d *dataPath) sessionFailedLocked(sess *p2pSession) bool {
 	if d.sess != sess {
-		return
+		return false
 	}
 	d.sess = nil
-	if d.s.c.transport != TransportPeerToPeer && !d.relay {
-		d.relay = true
-		d.inUse = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY
-		d.s.c.logger.Debug("ownsand data path falls back to the relay after a session failure", "sandbox_id", d.s.id)
+	if d.s.c.transport == TransportPeerToPeer || d.relay {
+		return false
 	}
+	d.relay = true
+	d.inUse = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY
+	return true
+}
+
+func (d *dataPath) logSessionFallback() {
+	d.s.c.logger.Debug("ownsand data path falls back to the relay after a session failure", "sandbox_id", d.s.id)
 }
 
 // sessionEnded forgets a session that the agent ended; the next operation
@@ -308,17 +316,15 @@ func (d *dataPath) sessionEnded(sess *p2pSession) {
 // retirement or a close by the caller only forgets the session. The caller
 // holds d.mu and has seen sess.done closed, so sess.endErr is final (end
 // writes it before it closes done).
-func (d *dataPath) settleDoneSessionLocked(sess *p2pSession) {
+func (d *dataPath) settleDoneSessionLocked(sess *p2pSession) (message string, fellBack bool) {
 	var failed *errP2PFailed
 	if errors.As(sess.endErr, &failed) {
-		d.s.c.logger.Debug("ownsand data path session failed while idle", "sandbox_id", d.s.id, "session_id", sess.sessionID)
-		d.sessionFailedLocked(sess)
-		return
+		return "ownsand data path session failed while idle", d.sessionFailedLocked(sess)
 	}
-	d.s.c.logger.Debug("ownsand data path session ended while idle", "sandbox_id", d.s.id, "session_id", sess.sessionID)
 	if d.sess == sess {
 		d.sess = nil
 	}
+	return "ownsand data path session ended while idle", false
 }
 
 func (d *dataPath) setInUse(t ownsandv1.DataPathTransport) {
@@ -336,10 +342,10 @@ func (d *dataPath) current() ownsandv1.DataPathTransport {
 // lookup returns the installed session, or reports that the handle uses the
 // relay, or that it is closed. It returns all zero values when a session must
 // open.
-func (d *dataPath) lookup() (sess *p2pSession, relay bool, err error) {
+func (d *dataPath) lookup() (*p2pSession, bool, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		d.mu.Unlock()
 		return nil, false, errHandleClosed
 	}
 	// A session that ended while no operation used it still carries its
@@ -347,16 +353,26 @@ func (d *dataPath) lookup() (sess *p2pSession, relay bool, err error) {
 	// session that is installed now, so that an idle failure moves an
 	// automatic handle to the relay exactly as a failure during an operation
 	// does, and a routine end leaves direct setup available.
-	if d.sess != nil && d.sess.isDone() {
-		d.settleDoneSessionLocked(d.sess)
+	var idleMessage, idleSessionID string
+	var fellBack bool
+	if idle := d.sess; idle != nil && idle.isDone() {
+		idleSessionID = idle.sessionID
+		idleMessage, fellBack = d.settleDoneSessionLocked(idle)
 	}
-	switch {
-	case d.relay:
-		return nil, true, nil
-	case d.sess != nil:
-		return d.sess, false, nil
+	sess, relay := d.sess, d.relay
+	if relay {
+		sess = nil
 	}
-	return nil, false, nil
+	d.mu.Unlock()
+
+	// The caller's logger may read the transport on this handle.
+	if idleMessage != "" {
+		d.s.c.logger.Debug(idleMessage, "sandbox_id", d.s.id, "session_id", idleSessionID)
+	}
+	if fellBack {
+		d.logSessionFallback()
+	}
+	return sess, relay, nil
 }
 
 // close marks the handle closed, closes the installed session and cancels a
