@@ -40,10 +40,11 @@ type DB struct {
 	Pool *pgxpool.Pool
 }
 
-// Open creates the connection pool. It does not connect: pgxpool opens
-// connections on first use, so a server started with RUN_MIGRATIONS=false
-// serves /healthz before the database is reachable, and every query fails
-// until it is. The error never contains the URL, which can hold a password.
+// Open creates the connection pool without waiting for PostgreSQL to be ready.
+// With both pool minimums at their default of zero, the pool connects on first
+// use. A positive pool_min_conns or pool_min_idle_conns in the URL can start
+// background connection attempts during pool creation. The error never
+// contains the URL, which can hold a password.
 func Open(ctx context.Context, url string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
