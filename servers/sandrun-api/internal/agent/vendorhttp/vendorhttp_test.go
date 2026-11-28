@@ -309,6 +309,61 @@ func TestStreamCanceledBeforeReadingResponse(t *testing.T) {
 	}
 }
 
+func TestStreamBufferedEvents(t *testing.T) {
+	callbackErr := errors.New("callback failed")
+	for _, tc := range []struct {
+		name             string
+		cancelOnRead     bool
+		cancelInCallback bool
+		callbackErr      error
+		wantErr          error
+		wantEvents       []string
+		wantReads        int
+	}{
+		{name: "cancel before dispatch", cancelOnRead: true, wantErr: context.Canceled, wantReads: 1},
+		{name: "cancel during callback", cancelInCallback: true, wantErr: context.Canceled, wantEvents: []string{"first"}, wantReads: 1},
+		{name: "active through EOF", wantEvents: []string{"first", "second"}, wantReads: 2},
+		{name: "callback error", callbackErr: callbackErr, wantErr: callbackErr, wantEvents: []string{"first"}, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body := &streamBody{Reader: strings.NewReader("data: first\n\ndata: second\n\n")}
+			var responseBody io.ReadCloser = body
+			if tc.cancelOnRead {
+				responseBody = cancelingBody{ReadCloser: body, cancel: cancel}
+			}
+			c := &Client{
+				Vendor: "TEST", BaseURL: "https://vendor.example",
+				HTTP: &http.Client{Transport: streamTransport(func(*http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"text/event-stream"}},
+						Body:       responseBody,
+					}, nil
+				})},
+			}
+			var events []string
+			err := c.Stream(ctx, "watch", "/stream", nil, nil, func(e Event) error {
+				events = append(events, string(e.Data))
+				if tc.cancelInCallback {
+					cancel()
+				}
+				return tc.callbackErr
+			})
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("stream returned %v, want %v", err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(events, tc.wantEvents) {
+				t.Errorf("dispatched %q, want %q", events, tc.wantEvents)
+			}
+			if body.reads != tc.wantReads || !body.closed {
+				t.Errorf("body reads = %d, want %d, closed = %t, want true", body.reads, tc.wantReads, body.closed)
+			}
+		})
+	}
+}
+
 func TestClientSuccessfulJSONAndSSE(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer secret-token" {
