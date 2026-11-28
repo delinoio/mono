@@ -1032,13 +1032,18 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	t := s.transfers[in.TransferID]
 	s.mu.Unlock()
 	if t == nil {
-		if _, err := s.client(ctx); err != nil {
-			return nil, transferResult{}, err
-		}
-		return nil, transferResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no transfer with this transfer_id is available in this server process. The process keeps only the %d most recent sync or download outcomes, including failures", transferHistoryLimit)))
+		// wait_seconds controls polling. The local credential check uses the tool cap.
+		return withToolDeadline(s.cfg.maxWait, s.missingTransferStatus)(ctx, nil, noArgs{})
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
 	return nil, r, err
+}
+
+func (s *Server) missingTransferStatus(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, transferResult, error) {
+	if _, err := s.client(ctx); err != nil {
+		return nil, transferResult{}, err
+	}
+	return nil, transferResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no transfer with this transfer_id is available in this server process. The process keeps only the %d most recent sync or download outcomes, including failures", transferHistoryLimit)))
 }
 
 func codeText(err error) string {
