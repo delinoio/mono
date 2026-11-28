@@ -76,7 +76,7 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 }
 
 // A 20-byte STUN header and four bytes per empty attribute fill maxDatagram.
-const maxUnknownRequiredAttributes = (maxDatagram - 20) / 4
+const maxUnknownRequiredAttributes = (maxDatagram - headerSize) / 4
 
 func bindingRequestWithUnknownRequired(count int) *pionstun.Message {
 	setters := []pionstun.Setter{pionstun.TransactionID, pionstun.BindingRequest}
@@ -286,6 +286,57 @@ func (c *fakePacketConn) SetDeadline(time.Time) error      { return nil }
 func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
+func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1024, 4096)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, pc) }()
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+
+		plain := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
+		maximum := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: 0x8030, Value: make([]byte, maxDatagram-headerSize-4)})
+		oversized := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: 0x8030, Value: make([]byte, maxDatagram-headerSize)})
+		src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+
+		for i, raw := range [][]byte{
+			plain.Raw[:len(plain.Raw)-1],
+			append(bytes.Clone(plain.Raw), 0),
+			append(bytes.Clone(maximum.Raw), 0),
+			oversized.Raw,
+		} {
+			pc.enqueue(raw, src)
+			synctest.Wait()
+			want := int64(i + 1)
+			requests, responses, limited := s.Stats()
+			if invalid := s.invalid.Load(); requests != want || responses != 0 || limited != 0 || invalid != want {
+				t.Fatalf("%d-byte packet: requests %d, responses %d, limited %d, invalid %d; want %d, 0, 0, %d",
+					len(raw), requests, responses, limited, invalid, want, want)
+			}
+		}
+		if writes := pc.writtenTo(); len(writes) != 0 {
+			t.Fatalf("invalid datagrams produced %d writes", len(writes))
+		}
+
+		pc.enqueue(maximum.Raw, src)
+		pc.enqueue(plain.Raw, src)
+		synctest.Wait()
+		requests, responses, limited := s.Stats()
+		if invalid, writes := s.invalid.Load(), len(pc.writtenTo()); requests != 6 || responses != 2 || limited != 0 || invalid != 4 || writes != 2 {
+			t.Fatalf("requests %d, responses %d, limited %d, invalid %d, writes %d; want 6, 2, 0, 4, 2",
+				requests, responses, limited, invalid, writes)
+		}
+	})
+}
+
 // The byte budget is per source IP: one source that exhausts its budget is
 // dropped, and a different source still gets a response. A single global
 // bucket would drop the second source and fail this test.
@@ -391,6 +442,27 @@ func TestRejectsNonBinding(t *testing.T) {
 	ind := pionstun.MustBuild(pionstun.TransactionID, pionstun.NewType(pionstun.MethodBinding, pionstun.ClassIndication))
 	if _, err := Respond(ind.Raw, &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}); err == nil {
 		t.Fatal("indication answered")
+	}
+}
+
+func TestRespondRequiresExactDatagramLength(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
+	for _, tc := range []struct {
+		name    string
+		raw     []byte
+		wantErr bool
+	}{
+		{"exact", req.Raw, false},
+		{"short", req.Raw[:len(req.Raw)-1], true},
+		{"trailing byte", append(bytes.Clone(req.Raw), 0), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := Respond(tc.raw, src)
+			if (err != nil) != tc.wantErr || (resp == nil) != tc.wantErr {
+				t.Fatalf("Respond returned %x, %v, want error: %t", resp, err, tc.wantErr)
+			}
+		})
 	}
 }
 
