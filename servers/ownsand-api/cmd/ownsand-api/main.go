@@ -300,9 +300,11 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 	if metricsSrv != nil {
 		metricsDone = make(chan error, 1)
 		go func() {
-			err := metricsSrv.Serve(metricsListener)
+			metrics := &acceptErrorListener{Listener: metricsListener}
+			err := metricsSrv.Serve(metrics)
+			// Close can make Serve hide the listener's pending Accept error.
 			if errors.Is(err, http.ErrServerClosed) {
-				err = nil
+				err = metrics.terminalErr
 			}
 			if err != nil {
 				logger.Error("metrics_server_failed", slog.Any("error", err))
