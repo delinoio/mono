@@ -523,10 +523,32 @@ func TestFailedDownloadLeavesTheCacheUntouched(t *testing.T) {
 	body := f.body("good", goodBody)
 	out, err := f.run(body, "STUB_FAIL=1")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("want a nonzero exit after curl fails with a complete body, got %v\n%s", err, out)
+	if !errors.As(err, &exit) || exit.ExitCode() != 56 {
+		t.Fatalf("want curl exit status 56 after it writes a complete body, got %v\n%s", err, out)
 	}
 	f.requireArchive(stale)
+}
+
+func TestFetchKernelSourceCancelsActiveDownload(t *testing.T) {
+	for _, tc := range downloadInterruptions {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFill(t)
+			stale := []byte("a stale archive")
+			if tc.seeded {
+				f.seed(stale)
+			}
+			requireInterruptedDownload(t, f.command(""), f.stub, tc.signal, tc.status)
+			if tc.seeded {
+				f.requireArchive(stale)
+			} else {
+				if _, err := os.Lstat(f.archive()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("archive path after interruption: %v, want absent", err)
+				}
+				f.requireNoLeftovers()
+			}
+		})
+	}
 }
 
 func TestOverlappingColdFillsBothEndWithTheVerifiedArchive(t *testing.T) {
