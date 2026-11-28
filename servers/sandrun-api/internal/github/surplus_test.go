@@ -350,12 +350,13 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
 	pool := w.env.DB.Pool
 	barrier, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = barrier.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, barrier)
 	if _, err := barrier.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +365,7 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 		defer close(checked)
 		w.l.GitHub.CheckSurplusOnce(ctx)
 	}()
-	workerPID, query := waitForInstallationTestBlock(t, w, ctx, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
+	workerPID, query := waitForInstallationTestBlock(t, ctx, observer, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
 	if !strings.Contains(query, "FROM github_installations") || !strings.Contains(query, "FOR SHARE") {
 		t.Errorf("surplus check waited on %q, want the installation share lock", query)
 	}
@@ -377,7 +378,7 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 			return api.LockOrganization(ctx, tx, w.org.ID)
 		})
 	}()
-	_, query = waitForInstallationTestBlock(t, w, ctx, workerPID, "organization update behind the surplus check")
+	_, query = waitForInstallationTestBlock(t, ctx, observer, workerPID, "organization update behind the surplus check")
 	if !strings.Contains(query, "FROM organizations") || !strings.Contains(query, "FOR UPDATE") {
 		t.Errorf("organization update waited on %q, want the organization update lock", query)
 	}
