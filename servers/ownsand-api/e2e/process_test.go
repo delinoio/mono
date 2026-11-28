@@ -99,19 +99,36 @@ func helperArgs() (string, []string) {
 	return os.Args[0], []string{"-test.run=^TestHelperProcess$"}
 }
 
-func TestTypeScriptSDKLauncherSuccess(t *testing.T) {
+func TestTypeScriptSDKLauncherExit(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	bin, args := helperArgs()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), envHelperMode+"="+string(helperExit))
-	out, err := runTypeScriptSDKCommand(cmd)
-	if err != nil {
-		t.Fatalf("launcher failed: %v\n%s", err, out)
-	}
-	if got, want := string(out), "out-1\nout-finalerr-1\nerr-final"; got != want {
-		t.Fatalf("combined output = %q, want %q", got, want)
+	for _, tc := range []struct {
+		mode helperMode
+		code int
+	}{
+		{mode: helperExit, code: 0},
+		{mode: helperFail, code: 1},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			bin, args := helperArgs()
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = append(os.Environ(), envHelperMode+"="+string(tc.mode))
+			out, err := runTypeScriptSDKCommand(cmd)
+			if tc.code == 0 {
+				if err != nil {
+					t.Fatalf("launcher failed: %v\n%s", err, out)
+				}
+			} else {
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
+					t.Fatalf("launcher error = %v, want exit status %d\n%s", err, tc.code, out)
+				}
+			}
+			if got, want := string(out), "out-1\nout-finalerr-1\nerr-final"; got != want {
+				t.Fatalf("combined output = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -172,13 +189,20 @@ func TestTypeScriptSDKLauncherTimeout(t *testing.T) {
 		t.Fatal("launcher did not return within the pipe-drain delay and scheduling tolerance")
 	}
 
-	// The descendant keeps the pipe open until this connection is closed.
-	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+	wantReadErr := io.EOF
+	readTimeout := schedulingTolerance
+	if runtime.GOOS == "windows" {
+		// Windows cancels the direct child. The descendant keeps the pipe
+		// open until the fixture closes this connection.
+		wantReadErr = os.ErrDeadlineExceeded
+		readTimeout = 100 * time.Millisecond
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
 		t.Fatal(err)
 	}
 	var probe [1]byte
-	if _, err := conn.Read(probe[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("descendant stopped holding the pipe before the launcher returned: %v", err)
+	if _, err := conn.Read(probe[:]); !errors.Is(err, wantReadErr) {
+		t.Fatalf("descendant connection read = %v, want %v", err, wantReadErr)
 	}
 }
 
