@@ -36,6 +36,7 @@ import {
   type OwnSandLink,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -130,25 +131,47 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   const { organizationId } = useOrg();
   const transport = useTransport();
   const queryClient = useQueryClient();
-  const refresh = () => invalidateServices(queryClient, OwnSandLinkService);
+  const refreshAfterLinkChange = async (
+    _response: unknown,
+    { organizationId }: { organizationId?: string },
+    issuingTransport: typeof transport,
+  ) => {
+    const resets: Promise<unknown>[] = [];
+    if (organizationId !== undefined) {
+      const { queryKey } = createQueryOptions(
+        WorkService.method.getCapacity,
+        { organizationId },
+        { transport: issuingTransport },
+      );
+      // Reset drops the former pool and cancels any in-flight capacity request.
+      resets.push(queryClient.resetQueries({ queryKey, exact: true }));
+    }
+    await Promise.all([
+      ...resets,
+      invalidateServices(queryClient, OwnSandLinkService),
+    ]);
+  };
   const getLink = OwnSandLinkService.method.getOwnSandLink;
   const link = useQuery(getLink, { organizationId });
   const setLink = useMutation(OwnSandLinkService.method.setOwnSandLink, {
-    onSuccess: refresh,
+    onMutate: () => transport,
+    onSuccess: refreshAfterLinkChange,
   });
   const removeLink = useMutation(OwnSandLinkService.method.removeOwnSandLink, {
     onMutate: () => transport,
-    onSuccess: async (_, { organizationId }, issuingTransport) => {
+    onSuccess: async (response, variables, issuingTransport) => {
       // Clear rows that can still offer actions for work the removal ended.
-      const reset =
-        organizationId && issuingTransport
-          ? resetOrganizationWorkLists(
-              queryClient,
-              organizationId,
-              issuingTransport,
-            )
-          : undefined;
-      await Promise.all([reset, refresh()]);
+      const reset = variables.organizationId
+        ? resetOrganizationWorkLists(
+            queryClient,
+            variables.organizationId,
+            issuingTransport,
+          )
+        : undefined;
+      await Promise.all([
+        reset,
+        refreshAfterLinkChange(response, variables, issuingTransport),
+      ]);
     },
   });
   const [dialog, setDialog] = useState<OwnSandLinkDialog>();
