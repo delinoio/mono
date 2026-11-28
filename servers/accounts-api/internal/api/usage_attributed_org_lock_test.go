@@ -3,8 +3,11 @@
 package api_test
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
@@ -51,10 +54,24 @@ func linkedThenUnlinked(t *testing.T, env *testenv.Env, accountID, org, userID s
 
 func linkedOrganizations(t *testing.T, env *testenv.Env, accountID, org string) int {
 	t.Helper()
+	observeCtx, cancel := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancel()
+
+	// The holder and both waiting requests can occupy every pooled connection.
+	conn, err := pgx.ConnectConfig(observeCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("observe organization link visibility: connect to PostgreSQL: %v", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(ctx(), lockObservationTimeout)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
+
 	var n int
-	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM organization_links WHERE billing_account_id = $1 AND organization_id = $2`,
+	if err := conn.QueryRow(observeCtx, `SELECT count(*) FROM organization_links WHERE billing_account_id = $1 AND organization_id = $2`,
 		accountID, org).Scan(&n); err != nil {
-		t.Fatal(err)
+		t.Fatalf("observe organization link visibility: count links: %v", err)
 	}
 	return n
 }
