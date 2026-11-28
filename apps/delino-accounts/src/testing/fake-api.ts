@@ -343,6 +343,12 @@ export function createFakeApi({
     items: T[],
     req: { pageSize: number; pageToken: string },
   ): { page: T[]; nextPageToken: string } => {
+    if (req.pageSize < 0) {
+      throw new ConnectError(
+        "page_size must not be negative",
+        Code.InvalidArgument,
+      );
+    }
     const size = req.pageSize > 0 ? Math.min(req.pageSize, 200) : 50;
     if (!/^(|p\d+)$/.test(req.pageToken)) {
       throw new ConnectError("invalid page token", Code.InvalidArgument);

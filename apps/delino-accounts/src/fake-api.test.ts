@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import {
@@ -242,13 +243,65 @@ describe("fake billing history pagination", () => {
     expect(current).toEqual(before);
   });
 
-  test("an omitted page size is 50 and a larger one is capped at 200", async () => {
+  test("all list RPCs reject a negative page size", async () => {
+    const { transport } = createFakeApi({ usageMonth: DECEMBER });
+    const billing = createClient(BillingAccountService, transport);
+    const credit = createClient(CreditService, transport);
+    const usage = createClient(BillingUsageService, transport);
+    const pagination = { pageSize: -1, pageToken: "" };
+    const scoped = { ...pagination, billingAccountId: ACCOUNT_ID };
+
+    const errors = await Promise.all(
+      [
+        billing.listBillingAccounts(pagination),
+        billing.listMembers(scoped),
+        billing.listInvitations(scoped),
+        usage.listLinkedOrganizations(scoped),
+        credit.listLedgerEntries(scoped),
+        credit.listInvoices(scoped),
+        usage.listUsageSummary({ ...scoped, ...DECEMBER }),
+      ].map(rejection),
+    );
+
+    for (const error of errors) {
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("page_size must not be negative");
+    }
+  });
+
+  test("a negative page size is rejected before an invalid page token", async () => {
     const { credit } = seeded();
-    const byDefault = await credit.listLedgerEntries({
-      billingAccountId: ACCOUNT_ID,
-    });
-    expect(byDefault.ledgerEntries).toHaveLength(50);
-    expect(byDefault.nextPageToken).not.toBe("");
+    const error = await rejection(
+      credit.listLedgerEntries({
+        billingAccountId: ACCOUNT_ID,
+        pageSize: -1,
+        pageToken: "bogus",
+      }),
+    );
+    expect(error.code).toBe(Code.InvalidArgument);
+    expect(error.rawMessage).toBe("page_size must not be negative");
+  });
+
+  test.each([
+    { size: "omitted", pagination: {}, length: 50 },
+    { size: "0", pagination: { pageSize: 0 }, length: 50 },
+    { size: "1", pagination: { pageSize: 1 }, length: 1 },
+    { size: "1000", pagination: { pageSize: 1000 }, length: 200 },
+  ])(
+    "ListLedgerEntries returns $length rows when the page size is $size",
+    async ({ pagination, length }) => {
+      const { credit } = seeded();
+      const response = await credit.listLedgerEntries({
+        billingAccountId: ACCOUNT_ID,
+        ...pagination,
+      });
+      expect(response.ledgerEntries).toHaveLength(length);
+      expect(response.nextPageToken).not.toBe("");
+    },
+  );
+
+  test("ListInvoices caps the page size at 200", async () => {
+    const { credit } = seeded();
     const capped = await credit.listInvoices({
       billingAccountId: ACCOUNT_ID,
       pageSize: 1000,
