@@ -108,8 +108,11 @@ func hyperVCheck(isElevated func() bool) (bool, string) {
 }
 
 // Capabilities runs the hypervisor checks.
-func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
+func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
+	if ctx.Err() != nil {
+		return caps
+	}
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
@@ -121,8 +124,19 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	winImage, winDetail := r.windowsImageCheck()
-	check(checkWindowsImage, winImage, winDetail)
+	winImage, winDetail, err := r.windowsImageCheck(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return caps
+	case errors.Is(err, images.ErrLocked):
+		caps.DeferredBaseImage = &vmruntime.DeferredBaseImage{
+			Image: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage,
+		}
+	case err != nil:
+		check(checkWindowsImage, false, fmt.Sprintf("check the Windows base image: %v", err))
+	default:
+		check(checkWindowsImage, winImage, winDetail)
+	}
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}

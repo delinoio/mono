@@ -257,8 +257,25 @@ func recoverWithLocks(dir string, acquire func(string, lockMode) (*Lock, error))
 // returning. When a backup needs recovery, release shared access before
 // taking the build and publication locks, then select the image again.
 func WithBaseImage(ctx context.Context, dir string, read func() error) error {
+	return withBaseImage(ctx, dir, func(path string, mode lockMode) (*Lock, error) {
+		return waitLock(ctx, path, mode)
+	}, read)
+}
+
+// TryWithBaseImage reads the installed image with the same lock order and
+// recovery as WithBaseImage. It returns ErrLocked if a lock is busy.
+func TryWithBaseImage(ctx context.Context, dir string, read func() error) error {
+	return withBaseImage(ctx, dir, func(path string, mode lockMode) (*Lock, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return tryLock(path, mode)
+	}, read)
+}
+
+func withBaseImage(ctx context.Context, dir string, acquire func(string, lockMode) (*Lock, error), read func() error) error {
 	for {
-		lock, err := waitLock(ctx, publicationLockPath(dir), sharedLock)
+		lock, err := acquire(publicationLockPath(dir), sharedLock)
 		if err != nil {
 			return fmt.Errorf("images: read %s: %w", dir, err)
 		}
@@ -270,9 +287,7 @@ func WithBaseImage(ctx context.Context, dir string, read func() error) error {
 			return read()
 		}
 		lock.releaseAndLog()
-		if _, err := recoverWithLocks(dir, func(path string, mode lockMode) (*Lock, error) {
-			return waitLock(ctx, path, mode)
-		}); err != nil {
+		if _, err := recoverWithLocks(dir, acquire); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 
 // sendQueue bounds the envelopes waiting for the channel writer.
 const sendQueue = 1024
+
+var errInitialImageProbeDeferred = errors.New("initial base image capability probe deferred")
 
 // conn is one agent channel connection.
 type conn struct {
@@ -98,6 +101,12 @@ func (a *Agent) runChannel(ctx context.Context) error {
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	free, _ := a.opts.FreeDisk()
+	initial, _, err := a.capabilityReport(cctx, free, nil)
+	if err != nil {
+		return err
+	}
+
 	stream := a.cp.Agent.Channel(cctx)
 	cpclient.SetBearer(stream.RequestHeader(), res.Session.Credential)
 	guestclient.CloseOnDone(cctx, stream)
@@ -139,17 +148,19 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		}
 	}()
 
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: a.capabilityReport(ctx)}})
+	if !a.sendCapabilityReport(cctx, c, initial) {
+		return cctx.Err()
+	}
 	a.mu.Lock()
 	a.reportSeq++
 	seq := a.reportSeq
 	a.mu.Unlock()
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages)}})
+	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, initial.GetCapabilities().GetBuiltBaseImages())}})
 	a.dataPath.ChannelOpened(c)
 	a.setConnected(ctx, true)
 	a.logger.Info("agent channel connected", "generation", c.gen)
 
-	go a.heartbeats(cctx, c, cancel)
+	go a.heartbeats(cctx, c, cancel, initial.GetCapabilities())
 
 	for {
 		resp, err := stream.Receive()
@@ -170,14 +181,13 @@ func (a *Agent) runChannel(ctx context.Context) error {
 	}
 }
 
-// heartbeats sends a heartbeat every interval, reports capabilities when
-// the free disk needs it, and closes the channel when no acknowledgement
-// arrived on it within the acknowledgement timeout.
-func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc) {
+// heartbeats sends a heartbeat every interval, refreshes capabilities when
+// due and closes the channel when the acknowledgement timeout expires.
+func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc, lastCaps *ownsandv1.DeviceCapabilities) {
 	t := time.NewTicker(a.opts.HeartbeatInterval)
 	defer t.Stop()
 	lastCap := time.Now()
-	lastFree, _ := a.opts.FreeDisk()
+	var retryImageProbe bool
 	var seq uint64
 	for {
 		select {
@@ -201,13 +211,19 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		c.mu.Lock()
 		c.sentHB = seq
 		c.mu.Unlock()
-		c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
+		if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
 			Sequence: seq, UpdateState: state, UpdateTargetVersion: target,
-		}}})
+		}}}) {
+			return
+		}
 		free, _ := a.opts.FreeDisk()
-		if time.Since(lastCap) >= CapabilityInterval || abs(free-lastFree) > capabilityDiskDelta {
-			lastCap, lastFree = time.Now(), free
-			c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: a.capabilityReport(ctx)}})
+		if retryImageProbe || time.Since(lastCap) >= CapabilityInterval || abs(free-lastCaps.GetFreeDiskBytes()) > capabilityDiskDelta {
+			report, deferred, err := a.capabilityReport(ctx, free, lastCaps)
+			if err != nil || !a.sendCapabilityReport(ctx, c, report) {
+				return
+			}
+			lastCap, lastCaps = time.Now(), report.GetCapabilities()
+			retryImageProbe = deferred
 		}
 	}
 }
@@ -219,10 +235,30 @@ func abs(v int64) int64 {
 	return v
 }
 
-func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityReport {
+func (a *Agent) capabilityReport(ctx context.Context, free int64, previous *ownsandv1.DeviceCapabilities) (*ownsandv1.CapabilityReport, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	caps := a.rt.Capabilities(ctx)
-	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
-	free, _ := a.opts.FreeDisk()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	deferred := caps.DeferredBaseImage
+	if deferred != nil {
+		if previous == nil {
+			return nil, false, errInitialImageProbeDeferred
+		}
+		// Keep the previous image result while reporting the current host checks.
+		if slices.Contains(previous.GetBuiltBaseImages(), deferred.Image) {
+			caps.BaseImages = append(caps.BaseImages, deferred.Image)
+		}
+		for _, check := range previous.GetHypervisorChecks() {
+			if check.GetCheckId() == deferred.CheckID {
+				caps.Checks = append(caps.Checks, check)
+				break
+			}
+		}
+	}
 	report := &ownsandv1.CapabilityReport{
 		HostOs:               sysinfo.HostOS(),
 		Arch:                 sysinfo.Arch(),
@@ -235,12 +271,19 @@ func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityRepor
 			GuestOses:            caps.GuestOSes,
 			BuiltBaseImages:      caps.BaseImages,
 			MacosGuestsSupported: caps.MacOSGuestsSupported,
-			MacosHardwareModels:  caps.MacOSHardwareModels,
+			MacosHardwareModels:  a.macOSHardwareModels(caps.MacOSHardwareModels),
 			HypervisorChecks:     caps.Checks,
 		},
 	}
+	return report, deferred != nil, nil
+}
+
+func (a *Agent) sendCapabilityReport(ctx context.Context, c *conn, report *ownsandv1.CapabilityReport) bool {
+	if ctx.Err() != nil || !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
+		return false
+	}
 	a.setCapabilities(ctx, report.GetCapabilities())
-	return report
+	return true
 }
 
 // macOSHardwareModels adds the hardware models of the local macOS

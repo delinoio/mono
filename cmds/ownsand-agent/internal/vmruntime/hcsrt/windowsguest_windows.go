@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -41,33 +40,36 @@ func readWindowsImage(dir string) (images.Metadata, error) {
 	return m, nil
 }
 
-// recoverWindowsImage restores the previous Windows base image when an
-// `ownsand-agent image build` ended between the two renames of its install
-// (see images.Recover). It does nothing while a build holds the image lock.
-// A failure is logged; the callers then see the image as it is.
-func (r *Runtime) recoverWindowsImage() {
-	if r.opts.WindowsImage == "" {
-		return
+// windowsImageCheck checks the disk and metadata under shared publication access.
+func (r *Runtime) windowsImageCheck(ctx context.Context) (bool, string, error) {
+	dir := r.opts.WindowsImage
+	if dir == "" {
+		return false, "no Windows image directory is configured", ctx.Err()
 	}
-	if _, err := images.Recover(r.opts.WindowsImage); err != nil {
-		slog.Warn("recover the Windows base image failed", "image_dir", r.opts.WindowsImage, "error", err)
+	var present bool
+	var detail string
+	err := images.TryWithBaseImage(ctx, dir, func() error {
+		st, err := os.Stat(filepath.Join(dir, images.WindowsDisk))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("stat the disk: %w", err)
+		}
+		if err != nil || !st.Mode().IsRegular() {
+			detail = "the Windows base image is not built; run `ownsand-agent image build --iso <Windows ISO>`"
+			return nil
+		}
+		m, err := readWindowsImage(dir)
+		if err != nil {
+			detail = fmt.Sprintf("the Windows base image has no valid %s: %v", images.MetadataFile, err)
+			return nil
+		}
+		present = true
+		detail = fmt.Sprintf("the Windows base image (%s) is present", m.Source)
+		return nil
+	})
+	if err := ctx.Err(); err != nil {
+		return false, "", err
 	}
-}
-
-// windowsImageCheck reports whether the Windows base image is present.
-func (r *Runtime) windowsImageCheck() (bool, string) {
-	if r.opts.WindowsImage == "" {
-		return false, "no Windows image directory is configured"
-	}
-	r.recoverWindowsImage()
-	if !fileExists(filepath.Join(r.opts.WindowsImage, images.WindowsDisk)) {
-		return false, "the Windows base image is not built; run `ownsand-agent image build --iso <Windows ISO>`"
-	}
-	m, err := readWindowsImage(r.opts.WindowsImage)
-	if err != nil {
-		return false, fmt.Sprintf("the Windows base image has no valid %s: %v", images.MetadataFile, err)
-	}
-	return true, fmt.Sprintf("the Windows base image (%s) is present", m.Source)
+	return present, detail, err
 }
 
 // checkWindowsResources rejects resources below the minimums of the image.

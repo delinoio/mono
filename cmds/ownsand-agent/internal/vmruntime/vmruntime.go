@@ -99,6 +99,15 @@ type Capabilities struct {
 	MacOSGuestsSupported bool
 	MacOSHardwareModels  [][]byte
 	Checks               []*ownsandv1.HypervisorCheck
+	// DeferredBaseImage identifies the image and check omitted from this
+	// sample because publication or recovery is in progress.
+	DeferredBaseImage *DeferredBaseImage
+}
+
+// DeferredBaseImage identifies an unfinished base image capability probe.
+type DeferredBaseImage struct {
+	Image   ownsandv1.BaseImage
+	CheckID string
 }
 
 // VM is one running or paused sandbox VM.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -47,6 +48,79 @@ func TestInstallReplacesTheImage(t *testing.T) {
 			assertAbsent(t, stage)
 			assertAbsent(t, backup)
 		})
+	}
+}
+
+func TestTryWithBaseImageDuringWindowsPublication(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), images.WindowsDir)
+	writeImageFiles(t, dir, "previous", windows, []string{images.WindowsDisk})
+	writeImageFiles(t, images.BuildDir(dir), "replacement", windows, []string{images.WindowsDisk})
+	build, err := images.TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := build.Release(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	read := func(want string) func() error {
+		return func() error {
+			disk, err := os.ReadFile(filepath.Join(dir, images.WindowsDisk))
+			if err != nil {
+				return err
+			}
+			metadata, err := images.ReadMetadata(dir)
+			if err != nil {
+				return err
+			}
+			if string(disk) != want || metadata.Source != want {
+				t.Errorf("image disk and metadata = %q and %q, want %q", disk, metadata.Source, want)
+			}
+			return nil
+		}
+	}
+	if err := images.TryWithBaseImage(t.Context(), dir, read("previous")); err != nil {
+		t.Fatalf("read during staging: %v", err)
+	}
+
+	sawPublicationGap := false
+	t.Cleanup(images.SetRename(func(src, dst string) error {
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+		if src != dir || dst != images.OldDir(dir) {
+			return nil
+		}
+		sawPublicationGap = true
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := images.TryWithBaseImage(ctx, dir, func() error {
+			t.Error("read ran between the two publication renames")
+			return nil
+		})
+		if !errors.Is(err, images.ErrLocked) {
+			t.Errorf("read during publication = %v, want ErrLocked", err)
+		}
+		cancel()
+		err = images.TryWithBaseImage(ctx, dir, func() error {
+			t.Error("canceled read ran between the two publication renames")
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled read during publication = %v, want context.Canceled", err)
+		}
+		return nil
+	}))
+	if err := images.Install(t.Context(), dir, windows); err != nil {
+		t.Fatal(err)
+	}
+	if !sawPublicationGap {
+		t.Fatal("the fixture did not run between the two publication renames")
+	}
+	if err := images.TryWithBaseImage(t.Context(), dir, read("replacement")); err != nil {
+		t.Fatalf("read after publication: %v", err)
 	}
 }
 

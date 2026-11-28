@@ -59,6 +59,68 @@ func writeWindowsGeneration(t *testing.T, dir, diskName, marker string, cpu int3
 	}
 }
 
+func TestWindowsImageProbeDiagnosticsAndRecovery(t *testing.T) {
+	stubInventory(t, errors.New("fixture skips the HCS probe"), nil, nil)
+	r := &Runtime{}
+	check := func(passed bool, detail string) {
+		t.Helper()
+		caps := r.Capabilities(t.Context())
+		if caps.DeferredBaseImage != nil {
+			t.Fatalf("image probe deferred, want check with detail %q", detail)
+		}
+		for _, ch := range caps.Checks {
+			if ch.GetCheckId() == checkWindowsImage {
+				if ch.GetPassed() != passed || !strings.Contains(ch.GetDetail(), detail) {
+					t.Fatalf("Windows image check = %v, want passed = %t and detail containing %q", ch, passed, detail)
+				}
+				return
+			}
+		}
+		t.Fatal("capabilities omitted the Windows image check")
+	}
+	check(false, "no Windows image directory is configured")
+	dir := filepath.Join(t.TempDir(), images.WindowsDir)
+	r.opts.WindowsImage = dir
+	check(false, "the Windows base image is not built")
+
+	writeWindowsGeneration(t, dir, images.WindowsDisk, "invalid", 1, 2048)
+	if err := os.WriteFile(filepath.Join(dir, images.MetadataFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "the Windows base image has no valid image.json")
+
+	writeWindowsGeneration(t, images.OldDir(dir), images.WindowsDisk, "backup", 1, 2048)
+	lockPath := images.LockPath(dir)
+	if err := os.Mkdir(lockPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A corrupt lock path makes recovery fail with the underlying file error.
+	check(false, "open the image lock: open "+lockPath)
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+
+	lock, err := images.TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := r.Capabilities(t.Context())
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if got := caps.DeferredBaseImage; got == nil || got.Image != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS || got.CheckID != checkWindowsImage {
+		t.Fatalf("probe with pending recovery = %+v, want deferred Windows image", got)
+	}
+	for _, ch := range caps.Checks {
+		if ch.GetCheckId() == checkWindowsImage {
+			t.Fatalf("deferred probe reported a Windows check: %v", ch)
+		}
+	}
+
+	check(true, "the Windows base image (backup) is present")
+	checkWindowsGeneration(t, dir, filepath.Join(dir, images.WindowsDisk), "backup")
+}
+
 func checkWindowsGeneration(t *testing.T, dir, disk, marker string) {
 	t.Helper()
 	data, err := os.ReadFile(disk)
