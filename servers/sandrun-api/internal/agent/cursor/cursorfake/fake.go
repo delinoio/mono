@@ -313,6 +313,22 @@ func (f *Fake) AddRequest(id string, announce bool) Request {
 	return r
 }
 
+// SendRawToStreams writes a raw event-stream frame to every open stream.
+// It lets watcher tests exercise malformed and boundary-sized SSE payloads.
+func (f *Fake) SendRawToStreams(frame string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sent := 0
+	for _, ch := range f.streams {
+		select {
+		case ch <- frame:
+			sent++
+		default:
+		}
+	}
+	return sent
+}
+
 // HoldClaim blocks the next claim of id until resume closes or the caller
 // cancels the HTTP request. The returned channel closes on cancellation.
 func (f *Fake) HoldClaim(id string, resume <-chan struct{}) <-chan struct{} {
