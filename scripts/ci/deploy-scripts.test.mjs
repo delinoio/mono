@@ -3160,6 +3160,7 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_RELOAD   0 applies the candidate, 1 rejects it, lost-applied applies
 //                 it and loses the result, lost leaves the load pending.
 //   STUB_ADMIN    unavailable fails the verification read after a lost load.
+//   STUB_ADMIN_SNAPSHOT fails or corrupts the live config and tag read.
 //   STUB_OLD_IDS and STUB_RUNNING_IDS   override the two container lists.
 //   STUB_STATE_ON_STOP expected image state when the named old container stops.
 //   STUB_LOGS     exit code of `docker logs` (default 0).
@@ -3381,7 +3382,15 @@ case "$1" in
           {match: [{host: [.[0]]}], handle: [{handler: "subroute",
             routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]}]}]}]}]}}}}}'
     elif [[ "$*" == *'%header{etag}'* ]]; then
-      printf '%s' "$etag"
+      case "\${STUB_ADMIN_SNAPSHOT:-}" in
+        unavailable) exit 1 ;;
+        invalid-json) printf 'invalid JSON' ;;
+        unknown-routes) printf '{"apps":{"http":{"servers":{"srv0":{"routes":[{}]}}}}}' ;;
+        *) cat "$active" ;;
+      esac
+      if [[ "\${STUB_ADMIN_SNAPSHOT:-}" != missing-tag ]]; then
+        printf '\\n%s' "$etag"
+      fi
     else
       case "\${STUB_ADMIN:-}" in
         unavailable) exit 1 ;;
@@ -5817,9 +5826,12 @@ test(
 
 const oldApiRoute = "api.example.com {\n\treverse_proxy api-old:8080\n}\n";
 const expectedApiDial = `api-${dropletDeploymentUuid.replaceAll("-", "")}:8080`;
-const activeDial = (dir) =>
-  JSON.parse(readFileSync(join(dir, "active-caddy.json"), "utf8")).apps.http
-    .servers.srv0.routes[0].handle[0].routes[0].handle[0].upstreams[0].dial;
+const activeDial = (dir, hostname = "api.example.com") =>
+  JSON.parse(
+    readFileSync(join(dir, "active-caddy.json"), "utf8"),
+  ).apps?.http.servers.srv0.routes.find(
+    (route) => route.match[0].host[0] === hostname,
+  )?.handle[0].routes[0].handle[0].upstreams[0].dial;
 
 test(
   "droplet deploy confirms a replacement from Caddy after losing the load result",
@@ -8336,6 +8348,187 @@ test(
     assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
     assert.equal(setup.read("state/worker.current"), `${concurrentImage}\n`);
     assert.equal(setup.calls().filter(isProxyLoad).length, 2);
+  },
+);
+
+test(
+  "droplet deploy blocks another service from activating an unresolved route",
+  { skip: skipDroplet },
+  async (t) => {
+    for (const existing of [true, false]) {
+      await t.test(
+        existing ? "replacement route and UDP recovery" : "first route",
+        (t) => {
+          const workerEnv = existing
+            ? { STUB_OLD_IDS: "worker-old", STUB_RUNNING_IDS: "worker-old" }
+            : {};
+          const worker = existing
+            ? [...workerArgs.slice(0, -1), "9001"]
+            : workerArgs;
+          const setup = setupDroplet(t, apiArgs, {
+            route: existing ? oldApiRoute : undefined,
+            state: existing ? `${olderImage}\n` : undefined,
+            previous: existing ? `${oldestImage}\n` : undefined,
+            prepare: (root) => {
+              writeFileSync(join(root, "env/worker.env"), "LOG_LEVEL=info\n");
+            },
+          });
+          if (existing) {
+            const seed = executeDroplet(setup, [
+              worker[0],
+              olderImage,
+              ...worker.slice(2),
+            ]);
+            assert.equal(seed.status, 0, seed.stderr);
+          }
+
+          const lost = executeDroplet(setup, apiArgs, {
+            STUB_RELOAD: "lost",
+            STUB_OLD_IDS: existing ? "old1" : "",
+          });
+          assert.equal(lost.status, 1, lost.stderr);
+          assert.match(lost.stderr, /route switch for api is unresolved/);
+          const retained = lost.calls
+            .find((call) => call.startsWith("docker run "))
+            .match(/ --name (\S+)/)[1];
+          const apiSite = "caddy/sites/api.caddy";
+          const backupSuffix = `.previous.${dropletDeploymentUuid.replaceAll("-", "")}`;
+          const backup = apiSite + backupSuffix;
+          const paths = [
+            apiSite,
+            backup,
+            "state/api.current",
+            "state/api.previous",
+            "caddy/sites/worker.caddy",
+            "caddy/sites/worker.caddy" + backupSuffix,
+            "state/worker.current",
+            "state/worker.previous",
+          ];
+          const before = paths.map(setup.read);
+          const workerDial = activeDial(setup.dir, worker[3]);
+          assert.equal(
+            activeDial(setup.dir),
+            existing ? "api-old:8080" : undefined,
+          );
+          assert.match(before[0], /reverse_proxy api-/);
+          assert.equal(before[1], existing ? oldApiRoute : undefined);
+
+          const rejected = executeDroplet(setup, worker, workerEnv);
+          assert.equal(rejected.status, 1, rejected.stderr);
+          assert.match(
+            rejected.stderr,
+            /changes the route for 'api\.example\.com'.*Retry that service deployment or rollback/,
+          );
+          assert.ok(!rejected.calls.some(isProxyLoad));
+          assert.deepEqual(paths.map(setup.read), before);
+          assert.equal(
+            activeDial(setup.dir),
+            existing ? "api-old:8080" : undefined,
+          );
+          assert.equal(activeDial(setup.dir, worker[3]), workerDial);
+          const replacement = rejected.calls
+            .find((call) =>
+              call.startsWith(existing ? "docker create " : "docker run "),
+            )
+            .match(/ --name (\S+)/)[1];
+          assert.deepEqual(
+            rejected.calls.filter((call) =>
+              /^docker (start|stop|rm) /.test(call),
+            ),
+            existing
+              ? [
+                  "docker stop --time 30 worker-old",
+                  `docker start ${replacement}`,
+                  `docker rm --force ${replacement}`,
+                  "docker start worker-old",
+                ]
+              : [`docker rm --force ${replacement}`],
+          );
+
+          const uuid = "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+          writeFileSync(join(setup.dir, "id-source"), uuid);
+          const recovered = executeDroplet(setup, apiArgs, {
+            STUB_OLD_IDS: existing ? `old1 ${retained}` : retained,
+            STUB_STATE_ON_STOP: dropletImage,
+          });
+          assert.equal(recovered.status, 0, recovered.stderr);
+          const apiDial = `api-${uuid.replaceAll("-", "")}:8080`;
+          assert.equal(activeDial(setup.dir), apiDial);
+          assert.equal(activeDial(setup.dir, worker[3]), workerDial);
+          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(
+            setup.read("state/api.previous"),
+            existing ? `${olderImage}\n` : undefined,
+          );
+          assert.equal(setup.read(backup), undefined);
+          assert.ok(recovered.calls.includes(`docker rm ${retained}`));
+
+          const retry = executeDroplet(setup, worker, workerEnv);
+          assert.equal(retry.status, 0, retry.stderr);
+          assert.equal(
+            setup.read("state/worker.current"),
+            `${concurrentImage}\n`,
+          );
+          assert.equal(activeDial(setup.dir), apiDial);
+          assert.equal(
+            activeDial(setup.dir, worker[3]),
+            `worker-${uuid.replaceAll("-", "")}:9000`,
+          );
+        },
+      );
+    }
+  },
+);
+
+test(
+  "droplet deploy blocks removal of another live route",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, apiArgs, {
+      route: oldApiRoute,
+      prepare: (root) => {
+        rmSync(join(root, "caddy/sites/api.caddy"));
+        writeFileSync(join(root, "env/worker.env"), "LOG_LEVEL=info\n");
+      },
+    });
+    const result = executeDroplet(setup, workerArgs);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /changes the route for 'api\.example\.com'/);
+    assert.ok(!result.calls.some(isProxyLoad));
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+    assert.equal(setup.read("caddy/sites/worker.caddy"), undefined);
+  },
+);
+
+test(
+  "droplet deploy rejects the route when the live Caddy snapshot cannot be checked",
+  { skip: skipDroplet },
+  (t) => {
+    for (const [snapshot, diagnostic] of [
+      ["unavailable", /could not read the live Caddy configuration and tag/],
+      ["missing-tag", /could not read the live Caddy configuration and tag/],
+      ["invalid-json", /could not compare managed hostname targets/],
+      ["unknown-routes", /could not compare managed hostname targets/],
+    ]) {
+      const result = runDroplet(t, apiArgs, {
+        route: oldApiRoute,
+        state: `${olderImage}\n`,
+        env: { STUB_ADMIN_SNAPSHOT: snapshot },
+      });
+      assert.equal(result.status, 1, snapshot);
+      assert.match(result.stderr, diagnostic, snapshot);
+      assert.ok(!result.calls.some(isProxyLoad), snapshot);
+      assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute, snapshot);
+      assert.equal(
+        result.read("state/api.current"),
+        `${olderImage}\n`,
+        snapshot,
+      );
+      assert.ok(
+        result.calls.some((call) => call.startsWith("docker rm --force api-")),
+        snapshot,
+      );
+    }
   },
 );
 
