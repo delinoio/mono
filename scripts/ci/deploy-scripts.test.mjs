@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -126,12 +127,21 @@ const plannedSha = "c".repeat(40);
 const blobA = "a".repeat(40);
 const blobNew = "b".repeat(40);
 
-function runGuard(t, responses, blobs, { runsOnly = false } = {}) {
+function writeChangesetPlan(dir, sha, blobs, consumedBlobs = blobs) {
+  const file = join(dir, "changeset-plan.json");
+  writeFileSync(file, JSON.stringify({ sha, blobs, consumedBlobs }));
+  return file;
+}
+
+function runGuard(
+  t,
+  responses,
+  blobs,
+  { runsOnly = false, planFile, sha = plannedSha } = {},
+) {
   const dir = scratch(t);
   const bin = stubGh(dir, {
-    [`repos/owner/repo/compare/${plannedSha}...main`]: [
-      { body: { status: "ahead" } },
-    ],
+    [`repos/owner/repo/compare/${sha}...main`]: [{ body: { status: "ahead" } }],
     ...responses,
   });
   const result = spawnSync("bash", [guard], {
@@ -139,12 +149,12 @@ function runGuard(t, responses, blobs, { runsOnly = false } = {}) {
     env: {
       ...baseEnv,
       PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-      CHANGESET_BLOBS: JSON.stringify(blobs),
+      CHANGESET_PLAN_FILE: planFile ?? writeChangesetPlan(dir, sha, blobs),
       REPOSITORY: "owner/repo",
       WORKFLOW: "deploy.yml",
       GITHUB_RUN_NUMBER: "7",
       RUNS_ONLY: String(runsOnly),
-      SHA: plannedSha,
+      SHA: sha,
       GH_TOKEN: "token",
       CHECK_RETRY_DELAY: "0",
       GH_STUB_ARGS_LOG: join(dir, "args.log"),
@@ -575,31 +585,53 @@ test("guard reads every jobs page of a cancelled newer run", { skip }, (t) => {
   );
 });
 
-test("guard rejects a missing or malformed changeset map", { skip }, (t) => {
-  for (const blobs of ["", "null", "{}", '{"a":"short"}']) {
-    const dir = scratch(t);
-    const bin = stubGh(dir, {
-      ...runs([7, "in_progress"]),
-      ...changeset("a", { error: "gh: Not Found (HTTP 404)" }),
-    });
-    const result = spawnSync("bash", [guard], {
-      encoding: "utf8",
-      env: {
-        ...baseEnv,
-        PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-        CHANGESET_BLOBS: blobs,
-        REPOSITORY: "owner/repo",
-        WORKFLOW: "deploy.yml",
-        GITHUB_RUN_NUMBER: "7",
-        SHA: plannedSha,
-        GH_TOKEN: "token",
-        CHECK_RETRY_DELAY: "0",
-      },
-    });
-    assert.equal(result.status, 1, JSON.stringify(blobs));
-    assert.match(result.stdout, /CHANGESET_BLOBS is not a nonempty map/);
-  }
-});
+// Include valid JSON with invalid IDs, SHAs, revisions, and subsets.
+function invalidChangesetPlans(sha, blobs, id) {
+  const valid = { sha, blobs, consumedBlobs: blobs };
+  return [
+    undefined,
+    "",
+    "{",
+    `${JSON.stringify(valid)}\nnull`,
+    JSON.stringify({ ...valid, sha: "0".repeat(40) }),
+    JSON.stringify({ ...valid, blobs: {} }),
+    JSON.stringify({ ...valid, blobs: { [id]: "short" } }),
+    JSON.stringify({ ...valid, blobs: { [id]: `${blobA}\n` } }),
+    JSON.stringify({ ...valid, blobs: { "../bad": blobA } }),
+    JSON.stringify({ ...valid, consumedBlobs: null }),
+    JSON.stringify({ ...valid, consumedBlobs: { missing: blobA } }),
+    JSON.stringify({ ...valid, consumedBlobs: { [id]: "f".repeat(40) } }),
+  ];
+}
+
+function invalidPlanFile(t, contents) {
+  const file = join(scratch(t), "changeset-plan.json");
+  if (contents !== undefined) writeFileSync(file, contents);
+  return file;
+}
+
+test(
+  "guard rejects missing or invalid plan metadata in both modes",
+  { skip },
+  (t) => {
+    for (const contents of invalidChangesetPlans(
+      plannedSha,
+      { a: blobA },
+      "a",
+    )) {
+      const planFile = invalidPlanFile(t, contents);
+      for (const runsOnly of [false, true]) {
+        const result = runGuard(t, {}, null, { runsOnly, planFile });
+        assert.equal(result.status, 1, String(contents));
+        assert.match(
+          result.stdout,
+          /CHANGESET_PLAN_FILE is missing|Invalid changeset plan/,
+        );
+        assert.deepEqual(result.calls, {});
+      }
+    }
+  },
+);
 
 test("guard annotates an unset or malformed run number", { skip }, (t) => {
   for (const runNumber of [undefined, "", "abc"]) {
@@ -608,7 +640,7 @@ test("guard annotates an unset or malformed run number", { skip }, (t) => {
     const env = {
       ...baseEnv,
       PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-      CHANGESET_BLOBS: JSON.stringify({ a: "a".repeat(40) }),
+      CHANGESET_PLAN_FILE: writeChangesetPlan(dir, plannedSha, { a: blobA }),
       REPOSITORY: "owner/repo",
       WORKFLOW: "deploy.yml",
       SHA: plannedSha,
@@ -871,7 +903,7 @@ const changesetConfig = readFileSync(
 // A workspace with packages `a`, `b` and `delidev` (ignored by the
 // repository Changesets config), the repository Changesets config, a
 // pushed `main` and the repository `node_modules` for the Changesets CLI.
-function releaseFixture(t, { sandrun = false } = {}) {
+function releaseFixture(t, { sandrun = false, pages = false } = {}) {
   const dir = scratch(t);
   const remote = join(dir, "remote.git");
   const work = join(dir, "work");
@@ -893,6 +925,19 @@ function releaseFixture(t, { sandrun = false } = {}) {
       readFileSync(join(root, "cmds/sandrun/package.json")),
     );
   }
+  if (pages) {
+    workspace.push("  - apps/*");
+    mkdirSync(join(work, "apps/docs"), { recursive: true });
+    writeFileSync(
+      join(work, "apps/docs/package.json"),
+      JSON.stringify({
+        name: "delino-docs",
+        version: "0.0.0",
+        private: true,
+        deploy: { target: "cloudflare-pages", project: "docs" },
+      }),
+    );
+  }
   writeFileSync(join(work, "pnpm-workspace.yaml"), workspace.join("\n") + "\n");
   writeFileSync(join(work, ".gitignore"), "node_modules\n");
   for (const name of ["a", "b", "delidev"]) {
@@ -903,7 +948,12 @@ function releaseFixture(t, { sandrun = false } = {}) {
     );
   }
   mkdirSync(join(work, ".changeset"));
-  writeFileSync(join(work, ".changeset/config.json"), changesetConfig);
+  // The large Pages fixture exercises transport and release proofs. Skip the
+  // changelog generator, which spawns one Git process per changeset.
+  const config = pages
+    ? JSON.stringify({ ...JSON.parse(changesetConfig), changelog: false })
+    : changesetConfig;
+  writeFileSync(join(work, ".changeset/config.json"), config);
   symlinkSync(join(root, "node_modules"), join(work, "node_modules"), "dir");
   execFileSync(
     "pnpm",
@@ -919,7 +969,7 @@ function releaseFixture(t, { sandrun = false } = {}) {
   return { dir, remote, work };
 }
 
-function addChangeset(work, id, releases) {
+function writeChangeset(work, id, releases) {
   const header = Object.entries(releases)
     .map(([name, type]) => `"${name}": ${type}`)
     .join("\n");
@@ -927,6 +977,10 @@ function addChangeset(work, id, releases) {
     join(work, ".changeset", `${id}.md`),
     `---\n${header}\n---\n\nChange ${id}.\n`,
   );
+}
+
+function addChangeset(work, id, releases) {
+  writeChangeset(work, id, releases);
   commitAll(work, `changeset ${id}`);
   git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main");
   return git(work, "rev-parse", "HEAD");
@@ -965,52 +1019,64 @@ function readOutputs(file) {
   );
 }
 
-// Run the planner on real Changesets status output and execute the workflow's
-// blob-recording step with the planner outputs.
+// Run the planner and the workflow's blob-recording step on real Changesets
+// status output. Keep the artifact outside the checkout, as on the runner.
 function planRelease(work) {
-  const status = join(work, "..", "status.json");
-  const planOutput = join(work, "..", "plan-output");
-  const blobsOutput = join(work, "..", "blobs-output");
+  const dir = join(work, "..");
+  const status = join(dir, "status.json");
+  const planOutput = join(dir, "plan-output");
+  const ids = join(dir, "changeset-ids.json");
   execFileSync("pnpm", ["exec", "changeset", "status", "--output", status], {
     cwd: work,
     env: baseEnv,
   });
   deployPlan({
-    argv: [status],
+    argv: [status, ids],
     env: { GITHUB_OUTPUT: planOutput },
     repoRoot: work,
   });
   const outputs = readOutputs(planOutput);
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const script = workflow.match(
-    /^        id: blobs\n[\s\S]*?^        run: \|\n((?: {10}.*\n)+)/m,
+    /^      - name: Record the planned changeset files\n[\s\S]*?^        run: \|\n((?: {10}.*\n)+)/m,
   )?.[1];
   assert.ok(script, "workflow has a blob-recording step");
-  execFileSync("bash", ["-c", script], {
-    cwd: work,
-    env: {
-      ...baseEnv,
-      CHANGESETS: outputs.changesets,
-      CONSUMED_CHANGESETS: outputs.consumed_changesets,
-      GITHUB_OUTPUT: blobsOutput,
-    },
-  });
-  const maps = readOutputs(blobsOutput);
+  const file = join(dir, "changeset-plan.json");
+  if (outputs.has_changesets === "true") {
+    execFileSync("bash", ["-c", script], {
+      cwd: work,
+      env: {
+        ...baseEnv,
+        RUNNER_TEMP: dir,
+        SHA: git(work, "rev-parse", "HEAD"),
+      },
+    });
+  }
   return {
+    outputs,
+    ids: JSON.parse(readFileSync(ids, "utf8")),
     releases: JSON.parse(outputs.releases),
     hasBinaries: outputs.has_binaries,
-    blobs: JSON.parse(maps.changeset_blobs),
-    consumedBlobs: JSON.parse(maps.consumed_changeset_blobs),
+    file,
+    ...(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}),
   };
 }
 
-function runRelease(work, sha, releases, extraEnv = {}) {
+function runRelease(
+  work,
+  sha,
+  releases,
+  { CHANGESET_PLAN_FILE, ...extraEnv } = {},
+) {
   const summary = join(work, "..", "summary.md");
   writeFileSync(summary, "");
-  const blobs =
-    /^[0-9a-f]{40}$/.test(sha) && sha !== "0".repeat(40)
-      ? changesetBlobs(work, sha)
-      : {};
+  const planFile =
+    CHANGESET_PLAN_FILE ??
+    writeChangesetPlan(
+      dirname(work),
+      sha,
+      changesetBlobs(work, git(work, "rev-parse", "HEAD")),
+    );
   const result = spawnSync("bash", [release], {
     cwd: work,
     encoding: "utf8",
@@ -1021,7 +1087,7 @@ function runRelease(work, sha, releases, extraEnv = {}) {
       GIT_COMMITTER_NAME: "t",
       GIT_COMMITTER_EMAIL: "t@example.invalid",
       RELEASES: JSON.stringify(releases),
-      CHANGESET_BLOBS: JSON.stringify(blobs),
+      CHANGESET_PLAN_FILE: planFile,
       SHA: sha,
       GITHUB_STEP_SUMMARY: summary,
       ...extraEnv,
@@ -1031,6 +1097,41 @@ function runRelease(work, sha, releases, extraEnv = {}) {
 }
 
 const remoteGit = (remote, ...args) => git(remote, ...args);
+
+test("an empty plan publishes no changeset file artifact", { skip }, (t) => {
+  const { work } = releaseFixture(t);
+  const plan = planRelease(work);
+  assert.equal(plan.outputs.has_changesets, "false");
+  assert.equal(plan.outputs.has_servers, "false");
+  assert.equal(plan.outputs.has_static_sites, "false");
+  assert.equal(plan.outputs.has_binaries, "false");
+  assert.deepEqual(plan.ids, { changesets: [], consumedChangesets: [] });
+  assert.ok(!existsSync(plan.file));
+});
+
+test(
+  "release rejects missing or invalid metadata before changing anything",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    const sha = addChangeset(work, "one", { a: "patch" });
+    const before = remoteRefs(remote);
+    const blobs = changesetBlobs(work, sha);
+    for (const contents of invalidChangesetPlans(sha, blobs, "one")) {
+      const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }], {
+        CHANGESET_PLAN_FILE: invalidPlanFile(t, contents),
+      });
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(
+        result.stdout,
+        /CHANGESET_PLAN_FILE is missing|Invalid changeset plan/,
+      );
+      assert.equal(remoteRefs(remote), before);
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "status", "--porcelain"), "");
+    }
+  },
+);
 
 test("release pushes the version commit and tags atomically", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
@@ -1077,7 +1178,7 @@ test(
     assert.deepEqual(plan.consumedBlobs, {});
     const before = remoteRefs(remote);
     const result = runRelease(work, sha, plan.releases, {
-      CHANGESET_BLOBS: JSON.stringify(plan.blobs),
+      CHANGESET_PLAN_FILE: plan.file,
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /changed nothing/);
@@ -1305,7 +1406,11 @@ test(
         env: {
           ...baseEnv,
           RELEASES: releases,
-          CHANGESET_BLOBS: JSON.stringify(changesetBlobs(work, sha)),
+          CHANGESET_PLAN_FILE: writeChangesetPlan(
+            dirname(work),
+            sha,
+            changesetBlobs(work, sha),
+          ),
           SHA: sha,
         },
       });
@@ -1372,11 +1477,16 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
   const tag = `${name}@0.0.1`;
   const plan = mixed
     ? planRelease(work)
-    : { releases: [{ name, version: "0.0.1" }], blobs, consumedBlobs: blobs };
+    : {
+        releases: [{ name, version: "0.0.1" }],
+        blobs,
+        consumedBlobs: blobs,
+        file: writeChangesetPlan(dir, sha, blobs),
+      };
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
   if (land) {
     const result = runRelease(work, sha, plan.releases, {
-      CHANGESET_BLOBS: JSON.stringify(plan.blobs),
+      CHANGESET_PLAN_FILE: plan.file,
       GITHUB_RUN_ID: recoveryRunId,
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -1410,7 +1520,7 @@ function runRecovery(t, state, { env = {}, responses } = {}) {
       ...baseEnv,
       PATH: `${bin}${delimiter}${baseEnv.PATH}`,
       RELEASES: JSON.stringify(state.releases),
-      CONSUMED_CHANGESET_BLOBS: JSON.stringify(state.consumedBlobs),
+      CHANGESET_PLAN_FILE: state.file,
       SHA: state.sha,
       GITHUB_RUN_ID: recoveryRunId,
       GITHUB_RUN_ATTEMPT: "2",
@@ -1517,7 +1627,7 @@ test(
   "release rejects a changed ignored changeset when main moves",
   { skip },
   (t) => {
-    const { dir, remote, work, sha, releases, blobs } = landedRelease(t, {
+    const { dir, remote, work, sha, releases, file } = landedRelease(t, {
       mixed: true,
       land: false,
     });
@@ -1529,7 +1639,7 @@ test(
     );
     const before = remoteRefs(remote);
     const result = runRelease(work, sha, releases, {
-      CHANGESET_BLOBS: JSON.stringify(blobs),
+      CHANGESET_PLAN_FILE: file,
     });
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(
@@ -1571,28 +1681,40 @@ test(
   },
 );
 
-test("recovery requires a nonempty, valid consumed blob map", { skip }, (t) => {
-  const state = landedRelease(t);
-  for (const map of [
-    "",
-    "{}",
-    '{"one":"short"}',
-    '{"../one":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}',
-  ]) {
+test(
+  "recovery requires valid metadata with consumed entries",
+  { skip },
+  (t) => {
+    const state = landedRelease(t);
+    for (const contents of invalidChangesetPlans(
+      state.sha,
+      state.blobs,
+      "one",
+    )) {
+      const result = runRecovery(t, state, {
+        env: { CHANGESET_PLAN_FILE: invalidPlanFile(t, contents) },
+      });
+      assert.equal(result.recovered, "recovered=false");
+      assert.match(result.stdout, /changeset plan is missing or invalid/);
+      assert.ok(result.refsUnchanged);
+    }
+    const emptyConsumed = writeChangesetPlan(
+      scratch(t),
+      state.sha,
+      state.blobs,
+      {},
+    );
     const result = runRecovery(t, state, {
-      env: {
-        CONSUMED_CHANGESET_BLOBS: map,
-        CHANGESET_BLOBS: JSON.stringify(state.blobs),
-      },
+      env: { CHANGESET_PLAN_FILE: emptyConsumed },
     });
     assert.equal(result.recovered, "recovered=false");
     assert.match(
       result.stdout,
-      /CONSUMED_CHANGESET_BLOBS is not a nonempty map/,
+      /changeset plan has no readable consumed entries/,
     );
     assert.ok(result.refsUnchanged);
-  }
-});
+  },
+);
 
 test("recovery proves nothing when the push never landed", { skip }, (t) => {
   const state = landedRelease(t, { land: false });
@@ -1664,10 +1786,10 @@ test("recovery rejects a tag of another deployment", { skip }, (t) => {
 
 test("recovery rejects changesets that differ from the plan", { skip }, (t) => {
   const state = landedRelease(t);
-  const result = runRecovery(t, {
-    ...state,
-    consumedBlobs: { one: "e".repeat(40) },
+  const file = writeChangesetPlan(state.dir, state.sha, {
+    one: "e".repeat(40),
   });
+  const result = runRecovery(t, { ...state, file });
   assert.equal(result.recovered, "recovered=false");
   assert.match(result.stdout, /not consumed by the version commit/);
 });
@@ -1736,9 +1858,83 @@ test("recovery rejects incomplete workflow run history", { skip }, (t) => {
   assert.ok(result.refsUnchanged);
 });
 
+function deployJob(workflow, job) {
+  return (
+    workflow.match(
+      new RegExp(`^ {2}${job}:\\n(?:(?: {4}.*)?\\n)+`, "m"),
+    )?.[0] ?? ""
+  );
+}
+
+test("deploy.yml passes the immutable artifact ID to every plan consumer", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const plan = deployJob(workflow, "plan");
+  assert.ok(
+    plan.includes(
+      "changeset_plan_artifact_id: ${{ steps.changeset-plan.outputs.artifact-id }}",
+    ),
+  );
+  const upload = plan
+    .split(/^ {6}- /m)
+    .find((step) => step.startsWith("name: Upload the changeset plan"));
+  assert.ok(upload);
+  assert.ok(
+    upload.includes("if: ${{ steps.plan.outputs.has_changesets == 'true' }}"),
+  );
+  assert.ok(
+    upload.includes(
+      "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    ),
+  );
+  assert.ok(upload.includes("name: changeset-plan-${{ github.run_attempt }}"));
+  assert.ok(upload.includes("path: ${{ runner.temp }}/changeset-plan.json"));
+  assert.match(upload, /if-no-files-found: error/);
+  assert.doesNotMatch(upload, /overwrite:/);
+  assert.doesNotMatch(
+    workflow,
+    /CHANGESET_BLOBS|outputs\.(?:changesets|consumed_changesets|changeset_blobs|consumed_changeset_blobs)\b/,
+  );
+  for (const [name, scripts] of Object.entries({
+    "deploy-servers": ["check-pending-changesets", "deploy-targets"],
+    "deploy-static-sites": ["check-pending-changesets", "deploy-targets"],
+    release: ["check-pending-changesets", "release-recovery", "deploy-release"],
+  })) {
+    const steps = deployJob(workflow, name)
+      .split(/^ {6}- /m)
+      .slice(1);
+    const download = steps.findIndex((step) =>
+      step.startsWith("name: Download the changeset plan"),
+    );
+    assert.ok(download >= 0, name);
+    for (const input of [
+      "if: ${{ needs.plan.outputs.changeset_plan_artifact_id != '' }}",
+      "uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "artifact-ids: ${{ needs.plan.outputs.changeset_plan_artifact_id }}",
+      "github-token: ${{ github.token }}",
+      "run-id: ${{ github.run_id }}",
+      "path: ${{ runner.temp }}/changeset-plan",
+    ]) {
+      assert.ok(steps[download].includes(input), `${name}: ${input}`);
+    }
+    for (const script of scripts) {
+      const index = steps.findIndex(
+        (step) =>
+          step.includes(`scripts/ci/${script}.sh`) && step.includes("run:"),
+      );
+      assert.ok(index > download, `${name}: ${script}`);
+      assert.ok(
+        steps[index].includes(
+          "CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json",
+        ),
+        `${name}: ${script}`,
+      );
+    }
+  }
+});
+
 test("deploy.yml tries the recovery before the stale-plan check", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const job = workflow.match(/^ {2}release:\n(?:(?: {4}.*)?\n)+/m)?.[0] ?? "";
+  const job = deployJob(workflow, "release");
   const steps = job.split(/^ {6}- /m).slice(1);
   const index = (needle) => steps.findIndex((step) => step.includes(needle));
   const recover = index("scripts/ci/release-recovery.sh");
@@ -1746,23 +1942,7 @@ test("deploy.yml tries the recovery before the stale-plan check", () => {
   assert.ok(recover < index("scripts/ci/check-pending-changesets.sh"));
   assert.match(steps[recover], /id: recover/);
   assert.match(steps[recover], /github\.run_attempt > 1/);
-  assert.ok(
-    steps[recover].includes(
-      "CONSUMED_CHANGESET_BLOBS: ${{ needs.plan.outputs.consumed_changeset_blobs }}",
-    ),
-  );
-  assert.ok(
-    steps[index("scripts/ci/check-pending-changesets.sh")].includes(
-      "CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}",
-    ),
-  );
-  assert.ok(
-    steps[index("scripts/ci/deploy-release.sh")].includes(
-      "CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}",
-    ),
-  );
-  const publish =
-    workflow.match(/^ {2}publish-binaries:\n(?:(?: {4}.*)?\n)+/m)?.[0] ?? "";
+  const publish = deployJob(workflow, "publish-binaries");
   assert.match(
     publish,
     /needs\.release\.result == 'success' && needs\.plan\.outputs\.has_binaries == 'true'/,
@@ -2182,9 +2362,11 @@ function runTargets(
     dockerBody = "",
     sshBody = "",
     relativeCdpath,
+    guardResponses,
   } = {},
 ) {
   const dir = scratch(t);
+  const ghBin = guardResponses && stubGh(scratch(t), guardResponses);
   const bin = join(dir, "bin");
   mkdirSync(bin);
   writeFileSync(join(dir, "calls.log"), "");
@@ -2216,7 +2398,9 @@ ${pnpmBody}`,
   const guardStub = shellStub(
     bin,
     "guard",
-    '[[ ! -e "$STUB_DIR/withdrawn" ]] || { echo "::error::The plan is stale"; exit 1; }',
+    ghBin
+      ? 'exec bash "$REAL_DEPLOY_GUARD"'
+      : '[[ ! -e "$STUB_DIR/withdrawn" ]] || { echo "::error::The plan is stale"; exit 1; }',
   );
   const providerStub = shellStub(
     bin,
@@ -2252,6 +2436,10 @@ esac`,
     mkdirSync(join(dir, "scripts/ci"), { recursive: true });
     symlinkSync(targets, join(dir, script));
     symlinkSync(guard, join(dir, "scripts/ci/check-pending-changesets.sh"));
+    symlinkSync(
+      join(dirname(guard), "changeset-plan.sh"),
+      join(dir, "scripts/ci/changeset-plan.sh"),
+    );
     mkdirSync(join(dir, "competing/scripts/ci"), { recursive: true });
   }
   const result = spawnSync("bash", [script, command], {
@@ -2260,12 +2448,18 @@ esac`,
     env: {
       ...targetsEnv,
       CDPATH: relativeCdpath,
-      PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+      PATH: [bin, ghBin, baseEnv.PATH].filter(Boolean).join(delimiter),
+      REAL_DEPLOY_GUARD: guard,
+      REPOSITORY: "owner/repo",
+      WORKFLOW: "deploy.yml",
+      GITHUB_RUN_NUMBER: "7",
+      CHECK_RETRY_DELAY: "0",
       GITHUB_STEP_SUMMARY: summary,
       STUB_DIR: dir,
       RUNNER_TEMP: dir,
       SHA: "a".repeat(40),
       DEPLOY_GUARD: guardStub,
+      CHANGESET_PLAN_FILE: writeChangesetPlan(dir, blobA, { a: blobA }),
       DEPLOY_PROVIDER: providerStub,
       REAL_DEPLOY_PROVIDER: provider,
       DROPLET_REGISTRY: "registry.digitalocean.com/delino",
@@ -2354,12 +2548,199 @@ test(
     for (const relativeCdpath of [".", "competing:."]) {
       const result = runTargets(t, "static-sites", {
         relativeCdpath,
-        env: { CHANGESET_BLOBS: "", DEPLOY_GUARD: "" },
+        env: { CHANGESET_PLAN_FILE: "", DEPLOY_GUARD: "" },
       });
       assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(result.stdout, /CHANGESET_BLOBS is not a nonempty map/);
+      assert.match(result.stdout, /CHANGESET_PLAN_FILE is missing/);
       assert.deepEqual(result.calls, [""]);
     }
+  },
+);
+
+test(
+  "targets perform no upload when the plan file is missing or invalid",
+  { skip },
+  (t) => {
+    for (const command of ["servers", "static-sites"]) {
+      for (const contents of [
+        undefined,
+        "{",
+        JSON.stringify({
+          sha: "0".repeat(40),
+          blobs: { a: blobA },
+          consumedBlobs: { a: blobA },
+        }),
+      ]) {
+        const result = runTargets(t, command, {
+          guardResponses: {},
+          env: { CHANGESET_PLAN_FILE: invalidPlanFile(t, contents) },
+        });
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(
+          result.stdout,
+          /CHANGESET_PLAN_FILE is missing|Invalid changeset plan/,
+        );
+        assert.ok(
+          !result.calls.some((call) =>
+            /^(docker push|pnpm exec wrangler|ssh) /.test(call),
+          ),
+        );
+      }
+    }
+  },
+);
+
+test(
+  "a 1,686-entry plan drives deployment, release and recovery",
+  { skip },
+  (t) => {
+    const { dir, remote, work } = releaseFixture(t, { pages: true });
+    const plannedIds = Array.from(
+      { length: 1684 },
+      (_, i) =>
+        `release-tooling-follow-up-change-${String(i).padStart(4, "0")}`,
+    );
+    for (const id of plannedIds)
+      writeChangeset(work, id, { "delino-docs": "patch" });
+    writeChangeset(work, "ignored", { delidev: "patch" });
+    const sha = addChangeset(work, "empty", {});
+    const plan = planRelease(work);
+    const pending = changesetBlobs(work, sha);
+    const { ignored, ...consumed } = pending;
+    assert.equal(Object.keys(pending).length, 1686);
+    assert.deepEqual(
+      plan.ids.changesets.toSorted(),
+      Object.keys(pending).toSorted(),
+    );
+    assert.deepEqual(
+      plan.ids.consumedChangesets.toSorted(),
+      Object.keys(consumed).toSorted(),
+    );
+    assert.equal(plan.sha, sha);
+    assert.deepEqual(plan.blobs, pending);
+    assert.deepEqual(plan.consumedBlobs, consumed);
+    assert.equal(plan.outputs.has_static_sites, "true");
+    assert.ok(Buffer.byteLength(JSON.stringify(plan.blobs)) > 131072);
+    assert.ok(Buffer.byteLength(JSON.stringify(plan.consumedBlobs)) > 131072);
+
+    // Model upload and download by ID, including a fresh runner for the
+    // failed-job rerun. The run ID and the retained artifact ID stay the same.
+    const artifactId = "1234";
+    const artifact = join(
+      dir,
+      `run-${recoveryRunId}`,
+      artifactId,
+      "changeset-plan.json",
+    );
+    mkdirSync(dirname(artifact), { recursive: true });
+    copyFileSync(plan.file, artifact);
+    function download(attempt) {
+      const file = join(
+        dir,
+        `attempt-${attempt}`,
+        "changeset-plan",
+        "changeset-plan.json",
+      );
+      mkdirSync(dirname(file), { recursive: true });
+      copyFileSync(artifact, file);
+      return file;
+    }
+    const planFile = download(1);
+
+    // Exercise the individual lookup path with a planned entry omitted from
+    // a full listing. The guard's 1,000-entry boundary has its own fixture.
+    const omitted = plannedIds.at(-1);
+    const contents = "repos/owner/repo/contents/.changeset";
+    const individual = `${contents}/${omitted}.md`;
+    const listing = Object.entries(pending)
+      .filter(([id]) => id !== omitted)
+      .map(([id, blob]) => ({ name: `${id}.md`, type: "file", sha: blob }));
+    const responses = (file) => ({
+      ...runs([7, "in_progress"]),
+      [`repos/owner/repo/compare/${sha}...main`]: [
+        { body: { status: "identical" } },
+      ],
+      [individual]: [file],
+      [contents]: [{ body: listing }],
+    });
+    const verified = runGuard(
+      t,
+      responses({ body: { sha: pending[omitted] } }),
+      null,
+      { planFile, sha },
+    );
+    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+    assert.match(verified.stdout, /all 1686 planned changesets are unchanged/);
+    assert.equal(verified.calls[individual], 1);
+
+    for (const [entry, failure] of [
+      [{ body: { sha: pending[omitted] } }, null],
+      [{ body: { sha: blobNew } }, /changed on main after planning/],
+      [{ error: "gh: Not Found (HTTP 404)" }, /is no longer on main/],
+    ]) {
+      const result = runTargets(t, "static-sites", {
+        guardResponses: responses(entry),
+        env: {
+          CHANGESET_PLAN_FILE: planFile,
+          SHA: sha,
+          SITES: plan.outputs.static_sites,
+        },
+      });
+      const uploads = result.calls.filter((call) =>
+        call.startsWith("pnpm exec wrangler "),
+      );
+      if (failure) {
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stdout, failure);
+        assert.deepEqual(uploads, []);
+      } else {
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.match(
+          result.stdout,
+          /all 1686 planned changesets are unchanged/,
+        );
+        assert.match(result.calls[0], /^guard /);
+        assert.equal(uploads.length, 1);
+      }
+    }
+
+    const releaseResult = runRelease(work, sha, plan.releases, {
+      CHANGESET_PLAN_FILE: planFile,
+      GITHUB_RUN_ID: recoveryRunId,
+    });
+    assert.equal(
+      releaseResult.status,
+      0,
+      releaseResult.stdout + releaseResult.stderr,
+    );
+    assert.equal(
+      remoteGit(remote, "rev-parse", "delino-docs@0.0.1^{commit}^"),
+      sha,
+    );
+    assert.equal(
+      remoteGit(remote, "rev-parse", "main:.changeset/ignored.md"),
+      ignored,
+    );
+    assert.deepEqual(Object.keys(changesetBlobs(remote, "main")), ["ignored"]);
+
+    git(work, "reset", "--quiet", "--hard", sha);
+    git(work, "tag", "--delete", "delino-docs@0.0.1");
+    const rerunFile = download(2);
+    assert.deepEqual(readFileSync(rerunFile), readFileSync(planFile));
+    const recovered = runRecovery(t, {
+      remote,
+      work,
+      sha,
+      file: rerunFile,
+      releases: plan.releases,
+    });
+    assert.equal(
+      recovered.recovered,
+      "recovered=true",
+      recovered.stdout + recovered.stderr,
+    );
+    assert.match(recovered.stdout, /No newer run/);
+    assert.ok(recovered.refsUnchanged);
   },
 );
 
