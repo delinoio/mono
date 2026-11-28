@@ -25,6 +25,7 @@ var fetchKernelBody = []byte("the pinned guest kernel")
 // file. With STUB_FAIL set, it writes the full body before returning a curl
 // error so that a matching checksum cannot hide an ignored exit status.
 // STUB_DESTINATION_DIRECTORY makes the destination a directory during the download.
+// STUB_RELEASE delays writing the body until the named file exists.
 const fetchKernelStubCurl = `#!/usr/bin/env bash
 set -e
 out=""
@@ -46,6 +47,7 @@ if [ -n "${STUB_BARRIER:-}" ]; then
     exit 1
   fi
 fi
+` + waitForDownloadRelease + `
 if [ -n "${STUB_DESTINATION_DIRECTORY:-}" ]; then
   mkdir "$STUB_DESTINATION_DIRECTORY"
   cp "$STUB_BODY" "$STUB_DESTINATION_DIRECTORY/sentinel"
@@ -362,25 +364,10 @@ func TestFetchKernelFailedFetchNeverReplacesAKernelAnotherFetchPublished(t *test
 	k := newKernelFetch(t)
 	good := k.body("good", fetchKernelBody)
 	bad := k.body("bad", []byte("wrong bytes"))
-	barrier := t.TempDir()
-	var wg sync.WaitGroup
-	var goodErr, badErr error
-	var goodOut, badOut string
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		goodOut, goodErr = k.run(good, "STUB_BARRIER="+barrier)
-	}()
-	go func() {
-		defer wg.Done()
-		badOut, badErr = k.run(bad, "STUB_BARRIER="+barrier)
-	}()
-	wg.Wait()
-	if goodErr != nil {
-		t.Fatalf("the fetch with the right download: %v\n%s", goodErr, goodOut)
-	}
-	if badErr == nil {
-		t.Fatalf("the fetch with the wrong download succeeded\n%s", badOut)
+	out, err := runOverlappingKernelDownloads(t, k.run, good, bad, k.kernel(), fetchKernelBody)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(out, "could not verify the downloaded kernel against SHA-256 "+k.sum) {
+		t.Fatalf("the fetch with the wrong download: want a checksum failure, got %v\n%s", err, out)
 	}
 	k.requireKernel(fetchKernelBody)
 }
