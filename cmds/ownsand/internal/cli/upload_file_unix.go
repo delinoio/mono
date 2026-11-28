@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func uploadFileReader(ctx context.Context, f *os.File) (io.Reader, error) {
+func inputFileReader(ctx context.Context, f *os.File) (io.Reader, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -28,16 +28,16 @@ func uploadFileReader(ctx context.Context, f *os.File) (io.Reader, error) {
 	if err := unix.SetNonblock(fd, true); err != nil {
 		return nil, &os.PathError{Op: "set nonblocking", Path: f.Name(), Err: err}
 	}
-	return &fifoUploadReader{ctx: ctx, fd: fd, path: f.Name()}, nil
+	return &fifoInputReader{ctx: ctx, fd: fd, path: f.Name()}, nil
 }
 
-type fifoUploadReader struct {
+type fifoInputReader struct {
 	ctx  context.Context
 	fd   int
 	path string
 }
 
-func (r *fifoUploadReader) Read(p []byte) (int, error) {
+func (r *fifoInputReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, r.ctx.Err()
 	}
