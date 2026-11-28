@@ -257,6 +257,10 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.profile-title {
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   display: flex;
   align-items: center;

@@ -765,6 +765,14 @@ function seed(
       source: { case: "baseImage", value: GuestOs.LINUX },
       priority: Priority.NORMAL,
     }),
+    profile(MOCK_IDS.northwind, {
+      runnerProfileId: uuidV7(),
+      name: "w".repeat(40),
+      workloadKind: WorkloadKind.GITHUB_JOB,
+      guestOs: GuestOs.LINUX,
+      source: { case: "baseImage", value: GuestOs.LINUX },
+      priority: Priority.HIGH,
+    }),
   );
   northwind.installations.push(
     create(GitHubInstallationSchema, {

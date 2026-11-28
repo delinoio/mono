@@ -158,7 +158,7 @@ export function ProfilesPage() {
               {profiles.map((p) => (
                 <li key={p.runnerProfileId} className="list-row">
                   <div className="list-main">
-                    <span className="list-title">
+                    <span className="list-title profile-title">
                       {p.name} · {t(labels.workloadKind[p.workloadKind])} ·{" "}
                       {guestOsName(p.guestOs, t)}
                     </span>

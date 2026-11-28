@@ -3301,6 +3301,50 @@ describe("integrations", () => {
   });
 });
 
+function measureProfileTitle(profileName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
+    (element) => element.textContent?.startsWith(profileName + " ·"),
+  );
+  const column = title?.closest(".list-main");
+  const actions = title?.closest("li")?.querySelector(".list-actions");
+  const name = title?.firstChild;
+  if (!list || !title || !column || !name) {
+    throw new Error("Missing runner profile title for " + profileName);
+  }
+
+  const range = document.createRange();
+  const fragments = () =>
+    Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+  range.setStart(name, 0);
+  range.setEnd(name, profileName.length);
+  const nameLines = new Set(fragments().map((rect) => rect.top)).size;
+  range.selectNodeContents(title);
+  const titleFragments = fragments();
+  const fits = (bounds: DOMRect) =>
+    titleFragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actionsBounds = actions?.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    text: title.textContent,
+    nameLines,
+    titleLines: new Set(titleFragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(list.getBoundingClientRect()),
+    clearsActions:
+      actionsBounds === undefined ||
+      titleFragments.every((rect) => rect.right <= actionsBounds.left),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
 function measureProfileWorkspace(profileName: string) {
   const list = document.querySelector('ul[aria-label="Runner profiles"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
@@ -3338,6 +3382,96 @@ function measureProfileWorkspace(profileName: string) {
 }
 
 describe("runner profiles", () => {
+  for (const [role, organizationId] of [
+    ["owner", ACME],
+    ["admin", GLOBEX],
+    ["member", NORTHWIND],
+  ] as const) {
+    test(`wraps a long runner profile name for an organization ${role} at 320 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const name = "w".repeat(40);
+      await browser.setViewport({ width: 320, height: 844 });
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${organizationId}/profiles`);
+
+      if (role !== "member") {
+        await screen.getByRole("button", "Create runner profile").tap();
+        const create = screen.getByRole("dialog", "Create a runner profile");
+        await create.getByLabel("Name").tap();
+        await browser.keyboard.type(name);
+        await create.getByRole("button", "Create profile").tap();
+        await expect(create).toBeHidden();
+      }
+
+      const row = screen
+        .getByRole("list", "Runner profiles")
+        .getByRole("listitem")
+        .filter({ hasText: name + " ·" });
+      await expect(row).toBeVisible();
+      const layout = await browser.evaluate(measureProfileTitle, name);
+      expect(layout.text).toBe(name + " · GitHub job · Linux");
+      expect(layout.nameLines).toBeGreaterThan(1);
+      expect(layout.fitsTextColumn).toBe(true);
+      expect(layout.fitsList).toBe(true);
+      expect(layout.clearsActions).toBe(true);
+      expect(layout.documentFits).toBe(true);
+
+      const edit = row.getByRole("button", "Edit");
+      const remove = row.getByRole("button", "Delete");
+      if (role === "member") {
+        await expect(edit).toBeHidden();
+        await expect(remove).toBeHidden();
+        return;
+      }
+
+      await edit.tap();
+      const editDialog = screen.getByRole("dialog", "Edit " + name);
+      await expect(editDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(editDialog).toBeHidden();
+
+      await remove.tap();
+      const deleteDialog = screen.getByRole(
+        "alertdialog",
+        "Delete " + name + "?",
+      );
+      await expect(deleteDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(deleteDialog).toBeHidden();
+    });
+  }
+
+  test("keeps a short runner profile title on one line at 1024 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/profiles`);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "linux-build ·" });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    expect(await browser.evaluate(measureProfileTitle, "linux-build")).toEqual({
+      text: "linux-build · GitHub job · Linux",
+      nameLines: 1,
+      titleLines: 1,
+      fitsTextColumn: true,
+      fitsList: true,
+      clearsActions: true,
+      documentFits: true,
+    });
+  });
+
   test("validates template IDs and saves a corrected Windows profile", async ({
     app,
     screen,
