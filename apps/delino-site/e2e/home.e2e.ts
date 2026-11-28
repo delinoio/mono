@@ -83,8 +83,14 @@ describe("home", () => {
   test(
     "presents the product features",
     { tags: ["agent"] },
-    async ({ app, agent }) => {
+    async ({ app, agent, browser }) => {
       await app.open("/");
+      // The development server renders the page in the browser after
+      // `app.open` returns. Without this wait, the judge can observe the page
+      // before the cards exist and report the assertion as inconclusive.
+      await expect(
+        browser.locator(".rp-home-feature__title").first(),
+      ).toBeVisible();
 
       await agent.assert("the page lists three feature cards");
     },
