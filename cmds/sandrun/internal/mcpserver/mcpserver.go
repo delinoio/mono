@@ -376,12 +376,11 @@ func (s *Server) createSession(ctx context.Context, _ *mcp.CallToolRequest, in c
 	return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 }
 
+var errWaitSessionTimeout = errors.New("wait_session tool deadline")
+
 func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in waitSessionArgs) (*mcp.CallToolResult, sessionResult, error) {
+	start := time.Now()
 	wait, err := s.waitDuration(in.WaitSeconds)
-	if err != nil {
-		return nil, sessionResult{}, err
-	}
-	c, err := s.client(ctx)
 	if err != nil {
 		return nil, sessionResult{}, err
 	}
@@ -389,8 +388,12 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 	if singleLookup {
 		wait = s.cfg.maxWait
 	}
-	wctx, cancel := context.WithTimeout(ctx, wait)
+	wctx, cancel := context.WithDeadlineCause(ctx, start.Add(wait), errWaitSessionTimeout)
 	defer cancel()
+	c, err := s.clientBeforeDeadline(wctx)
+	if err != nil {
+		return nil, sessionResult{}, err
+	}
 	if singleLookup {
 		res, err := c.DevSessions().GetDevSession(wctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: s.cfg.OrganizationID, DevSessionId: in.SessionID}))
 		if err != nil {
@@ -399,10 +402,36 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 		return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 	}
 	d, err := c.WaitDevSession(wctx, sandrun.WaitDevSessionParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID})
-	if err != nil && (d == nil || ctx.Err() != nil || wctx.Err() != context.DeadlineExceeded || !errors.Is(err, context.DeadlineExceeded)) {
+	if err != nil && (d == nil || context.Cause(wctx) != errWaitSessionTimeout || !errors.Is(err, context.DeadlineExceeded)) {
 		return nil, sessionResult{}, toolError(err)
 	}
 	return nil, sessionResult{Session: sessionOf(d)}, nil
+}
+
+// clientBeforeDeadline lets the caller leave while a local credential read is blocked.
+func (s *Server) clientBeforeDeadline(ctx context.Context) (*sandrun.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, toolError(err)
+	}
+	type result struct {
+		client *sandrun.Client
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		client, err := s.client(ctx)
+		done <- result{client: client, err: err}
+	}()
+
+	var acquired result
+	select {
+	case acquired = <-done:
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, toolError(err)
+	}
+	return acquired.client, acquired.err
 }
 
 func (s *Server) listSessions(ctx context.Context, _ *mcp.CallToolRequest, in listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
