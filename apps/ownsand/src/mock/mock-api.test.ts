@@ -40,6 +40,7 @@ import { uuidV7 } from "../uuid.ts";
 import {
   createMockTransport,
   MOCK_IDS,
+  MOCK_INVITATION_SECRET,
   MOCK_USER,
   MockBillingState,
   type MockBillingAccount,
@@ -2028,6 +2029,62 @@ describe("mock member pagination", () => {
         pageToken: "not-a-token",
       }),
     ).rejects.toMatchObject({ code: Code.NotFound });
+  });
+});
+
+describe("mock membership join times", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  test("records request times for new members and keeps seeded members backdated", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.UTC(2026, 10, 20);
+    rs.setSystemTime(start);
+    const transport = createMockTransport({ extraMembers: 1 });
+    const organizations = createClient(OrganizationService, transport);
+    const members = createClient(MemberService, transport);
+
+    const { organization } = await organizations.createOrganization({
+      name: "Fabrikam",
+    });
+    const created = await members.listMembers({
+      organizationId: organization!.organizationId,
+    });
+    expect(created.members).toMatchObject([
+      { userId: MOCK_USER, role: Role.OWNER, joinTime: timestampFromMs(start) },
+    ]);
+
+    const acceptedAt = start + 60 * 60 * 1000;
+    rs.setSystemTime(acceptedAt);
+    const { member } = await members.acceptInvitation({
+      invitationSecret: MOCK_INVITATION_SECRET,
+    });
+    expect(member).toMatchObject({
+      userId: MOCK_USER,
+      role: Role.MEMBER,
+      joinTime: timestampFromMs(acceptedAt),
+    });
+    const contoso = await members.listMembers({
+      organizationId: MOCK_IDS.contoso,
+    });
+    expect(contoso.members.find((row) => row.userId === MOCK_USER)).toEqual(
+      member,
+    );
+
+    const acme = await members.listMembers({ organizationId: MOCK_IDS.acme });
+    const northwind = await members.listMembers({
+      organizationId: MOCK_IDS.northwind,
+    });
+    expect(acme.members.at(-1)?.userId).toBe("user-extra-001");
+    const seeded = [
+      ...acme.members,
+      ...northwind.members,
+      ...contoso.members.filter((row) => row.userId !== MOCK_USER),
+    ];
+    for (const row of seeded) {
+      expect(row.joinTime).toEqual(timestampFromMs(Date.UTC(2026, 9, 21)));
+    }
   });
 });
 
