@@ -1606,6 +1606,14 @@ func (m *Manager) StateReport(seq uint64, builtImages []ownsandv1.BaseImage) *ow
 	return report
 }
 
+// DiscardStateReport releases the acknowledgement bookkeeping for a closed
+// channel. It leaves the retained sandbox records available for the next report.
+func (m *Manager) DiscardStateReport(seq uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.reports, seq)
+}
+
 // AckStateReport applies a state report acknowledgement: it marks the
 // acknowledged revisions and drops the records of ended sandboxes that the
 // report contained.

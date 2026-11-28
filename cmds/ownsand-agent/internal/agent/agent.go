@@ -318,7 +318,10 @@ func (a *Agent) send(env *ownsandv1.AgentEnvelope) bool {
 	a.mu.Lock()
 	c := a.conn
 	a.mu.Unlock()
-	if c == nil {
+	// Hold sandbox resends until the full multipart acknowledgement arrives.
+	// The manager will retry them and avoids flooding the channel send queue
+	// with revisions that this report already covers.
+	if c == nil || (c.inventoryPending.Load() && env.GetSandboxUpdate() != nil) {
 		return false
 	}
 	return c.Send(env)

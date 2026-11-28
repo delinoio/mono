@@ -15,6 +15,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/validate"
+	"github.com/delinoio/mono/protos/delino/ownsand/channelinventory"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
@@ -33,14 +34,10 @@ const RelayGrantHeader = "Ownsand-Relay-Grant-Id"
 // without bound, so the server sets the limit on every handler. It applies to
 // each message of a stream, not to the stream as a whole.
 //
-// The value is 2 MiB. The largest legitimate message is a relay WriteFile
-// request that carries 1 MiB of file data: protojson encodes the bytes field
-// as base64, which is about 1.4 MB, and the binary codec needs 1 MiB plus the
-// identifiers. The largest relay frame, datapath.MaxFrameSize (1 MiB plus
-// 64 KiB, 1,179,648 bytes), travels inside a RelayAgentService.Connect
-// message, and a full agent state report is far smaller than both. 2 MiB
-// leaves headroom above all of them.
-const MaxRequestBytes = 2 << 20
+// The 2 MiB limit holds a relay WriteFile request carrying 1 MiB of data,
+// including the base64 overhead of the JSON codec. The same limit applies
+// to each inventory request.
+const MaxRequestBytes = channelinventory.MaxRequestBytes
 
 // Compile-time check that the limit holds the largest relay frame with room
 // to spare; it fails to build when MaxFrameSize grows past the limit.

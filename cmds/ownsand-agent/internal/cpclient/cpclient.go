@@ -24,6 +24,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/identity"
 	"github.com/delinoio/mono/go/ownsand/datapath"
+	"github.com/delinoio/mono/protos/delino/ownsand/channelinventory"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -176,7 +177,7 @@ func New(apiURL string, tlsConfig *tls.Config) (*Client, error) {
 	return &Client{
 		APIURL: apiURL,
 		HTTP:   hc,
-		Agent:  ownsandv1connect.NewAgentServiceClient(hc, apiURL, readMax),
+		Agent:  ownsandv1connect.NewAgentServiceClient(hc, apiURL, connect.WithReadMaxBytes(channelinventory.MaxResponseBytes)),
 		Relay:  ownsandv1connect.NewRelayAgentServiceClient(hc, apiURL, readMax),
 	}, nil
 }

@@ -158,6 +158,10 @@ message AgentEnvelope {
     RelayGrantAck relay_grant_ack = 16;
     // Agent to control plane.
     RelayGrantRelease relay_grant_release = 17;
+    // Agent to control plane, after configuration advertises support.
+    InventoryReportPart inventory_report_part = 18;
+    // Control plane to agent, after reconciliation commits.
+    InventoryAckPart inventory_ack_part = 19;
   }
 }
 
@@ -218,6 +222,22 @@ message StateReport {
   repeated SandboxStateEntry sandboxes = 3;
   repeated SnapshotStateEntry snapshots = 4;
   repeated BaseImage built_base_images = 5;
+}
+
+// One part of an authoritative inventory. All parts carry the same report
+// sequence and state epoch. Indices start at zero and increase by one.
+message InventoryReportPart {
+  StateReport report = 1;
+  uint32 index = 2;
+  bool complete = 3;
+}
+
+// One part of the acknowledgement of a multipart inventory. All parts carry
+// the same report sequence. Indices start at zero and increase by one.
+message InventoryAckPart {
+  StateReportAck ack = 1;
+  uint32 index = 2;
+  bool complete = 3;
 }
 
 // One local change of a sandbox, including a moved idle deadline (at most
@@ -416,6 +436,8 @@ message AgentConfiguration {
   // For example `stun:ownsand.api.delino.io:3478`.
   repeated string stun_urls = 1;
   DeviceLimits limits = 2;
+  // This channel accepts inventory_report_part and returns inventory_ack_part.
+  bool multipart_inventory_supported = 3;
 }
 
 message SignalingOffer {

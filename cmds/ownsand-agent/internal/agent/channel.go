@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
@@ -15,6 +16,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sysinfo"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	"github.com/delinoio/mono/protos/delino/ownsand/channelinventory"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -29,12 +31,13 @@ type conn struct {
 	// cancel cancels the stream context of the connection. close calls it so
 	// that a closed connection also aborts a stream whose writer is blocked
 	// in a send and whose receiver is blocked in a receive.
-	cancel context.CancelFunc
-	logger *slog.Logger
-	once   sync.Once
-	mu     sync.Mutex
-	acked  time.Time
-	sentHB uint64
+	cancel           context.CancelFunc
+	logger           *slog.Logger
+	once             sync.Once
+	mu               sync.Mutex
+	acked            time.Time
+	sentHB           uint64
+	inventoryPending atomic.Bool
 }
 
 func (c *conn) Generation() uint64    { return c.gen }
@@ -104,8 +107,9 @@ func (a *Agent) runChannel(ctx context.Context) error {
 
 	a.mu.Lock()
 	a.generation++
+	a.reportSeq++
+	seq := a.reportSeq
 	c := &conn{gen: a.generation, queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), cancel: cancel, logger: a.logger, acked: time.Now()}
-	a.conn = c
 	a.mu.Unlock()
 	defer func() {
 		c.close()
@@ -120,37 +124,78 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		a.logger.Info("agent channel disconnected", "generation", c.gen)
 	}()
 
+	capability := a.capabilityReport(ctx)
+	report := a.Sandboxes.StateReport(seq, capability.GetCapabilities().GetBuiltBaseImages())
+	defer a.Sandboxes.DiscardStateReport(seq)
+	expected := channelinventory.ReportAck(report)
+	multipart := !channelinventory.LegacyFits(report, expected)
+	ack := inventoryAck{expected: expected}
+	var inventoryTimeout *time.Timer
+	if multipart {
+		c.inventoryPending.Store(true)
+		inventoryTimeout = time.AfterFunc(channelinventory.TransferTimeout, func() {
+			a.logger.Warn("inventory transfer timed out", "generation", c.gen)
+			c.close()
+		})
+		defer inventoryTimeout.Stop()
+	}
+
+	initial := make(chan []*ownsandv1.AgentEnvelope, 1)
 	writerErr := make(chan error, 1)
 	go func() {
+		send := func(env *ownsandv1.AgentEnvelope) bool {
+			if err := stream.Send(&ownsandv1.ChannelRequest{Envelope: env}); err != nil {
+				writerErr <- err
+				c.close()
+				return false
+			}
+			return true
+		}
+		// The first send starts the Connect request. The server can then
+		// send configuration while the writer waits for the report plan.
+		if !send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: capability}}) {
+			return
+		}
+		select {
+		case parts := <-initial:
+			for _, part := range parts {
+				if !send(part) {
+					return
+				}
+			}
+		case <-c.done:
+			return
+		}
+		// No incremental updates or command results can overtake the
+		// complete initial report, even when the writer is backpressured.
 		for {
 			select {
 			case <-c.done:
-				writerErr <- errors.New("agent channel closed")
-				cancel()
 				return
 			case env := <-c.queue:
-				if err := stream.Send(&ownsandv1.ChannelRequest{Envelope: env}); err != nil {
-					writerErr <- err
-					c.close()
-					cancel()
+				if !send(env) {
 					return
 				}
 			}
 		}
 	}()
 
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: a.capabilityReport(ctx)}})
-	a.mu.Lock()
-	a.reportSeq++
-	seq := a.reportSeq
-	a.mu.Unlock()
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages)}})
-	a.dataPath.ChannelOpened(c)
-	a.setConnected(ctx, true)
-	a.logger.Info("agent channel connected", "generation", c.gen)
+	start := func(parts []*ownsandv1.AgentEnvelope) {
+		a.mu.Lock()
+		a.conn = c
+		a.mu.Unlock()
+		initial <- parts
+		a.dataPath.ChannelOpened(c)
+		a.setConnected(ctx, true)
+		a.logger.Info("agent channel connected", "generation", c.gen)
+		go a.heartbeats(cctx, c, cancel)
+	}
 
-	go a.heartbeats(cctx, c, cancel)
-
+	waitingForConfig := multipart
+	if !waitingForConfig {
+		start([]*ownsandv1.AgentEnvelope{channelinventory.ReportEnvelope(report)})
+		report = nil
+	}
 	for {
 		resp, err := stream.Receive()
 		if err != nil {
@@ -164,7 +209,52 @@ func (a *Agent) runChannel(ctx context.Context) error {
 			}
 			return err
 		}
-		if env := resp.GetEnvelope(); env != nil {
+		env := resp.GetEnvelope()
+		if env == nil {
+			continue
+		}
+		if cfg := env.GetConfiguration(); waitingForConfig && cfg != nil {
+			if !cfg.GetMultipartInventorySupported() {
+				return errors.New("the retained inventory requires a control plane with multipart inventory support")
+			}
+			parts, err := channelinventory.ReportParts(report)
+			if err != nil {
+				return err
+			}
+			a.dispatch(cctx, ctx, c, env)
+			start(parts)
+			report = nil
+			waitingForConfig = false
+			continue
+		}
+		switch {
+		case env.GetInventoryAckPart() != nil:
+			if !multipart || waitingForConfig || ack.expected == nil {
+				return errors.New("unexpected multipart inventory acknowledgement")
+			}
+			complete, err := ack.add(env.GetInventoryAckPart())
+			if err != nil {
+				return err
+			}
+			if complete {
+				inventoryTimeout.Stop()
+				a.Sandboxes.AckStateReport(ack.expected)
+				ack.expected = nil
+				c.mu.Lock()
+				c.acked = time.Now()
+				c.inventoryPending.Store(false)
+				c.mu.Unlock()
+			}
+		case env.GetStateAck().GetStateReport() != nil:
+			if multipart {
+				return errors.New("expected a multipart inventory acknowledgement")
+			}
+			legacy := env.GetStateAck().GetStateReport()
+			if ack.expected != nil && legacy.GetReportSequence() == seq {
+				a.Sandboxes.AckStateReport(legacy)
+				ack.expected = nil
+			}
+		default:
 			a.dispatch(cctx, ctx, c, env)
 		}
 	}
@@ -188,9 +278,9 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		case <-t.C:
 		}
 		c.mu.Lock()
-		acked := c.acked
+		expired := !c.inventoryPending.Load() && time.Since(c.acked) > a.opts.AckTimeout
 		c.mu.Unlock()
-		if time.Since(acked) > a.opts.AckTimeout {
+		if expired {
 			a.logger.Warn("no heartbeat acknowledgement; treating the agent channel as lost", "generation", c.gen)
 			c.close()
 			cancel()
@@ -277,8 +367,6 @@ func (a *Agent) dispatch(chanCtx, agentCtx context.Context, c *conn, env *ownsan
 		c.mu.Unlock()
 	case *ownsandv1.AgentEnvelope_StateAck:
 		switch ack := m.StateAck.GetAck().(type) {
-		case *ownsandv1.StateAck_StateReport:
-			a.Sandboxes.AckStateReport(ack.StateReport)
 		case *ownsandv1.StateAck_SandboxUpdate:
 			a.Sandboxes.AckSandboxUpdate(ack.SandboxUpdate)
 		}

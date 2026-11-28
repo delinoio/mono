@@ -17,6 +17,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/internal/semver"
+	"github.com/delinoio/mono/protos/delino/ownsand/channelinventory"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
@@ -307,14 +308,39 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		return nil
 	}
 	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
+	var inventory stagedInventory
+	defer inventory.clear()
 	for {
 		select {
 		case env := <-inbound:
-			if env.GetHeartbeat() != nil && !refreshHeartbeat() {
-				<-conn.Done()
+			if env.GetHeartbeat() != nil || env.GetInventoryReportPart() != nil {
+				if !refreshHeartbeat() {
+					<-conn.Done()
+					return channelReadLimitError(context.Cause(conn.Context()))
+				}
+			}
+			if err := conn.Context().Err(); err != nil {
 				return channelReadLimitError(context.Cause(conn.Context()))
 			}
+			if part := env.GetInventoryReportPart(); part != nil {
+				if conn.Reconciled() {
+					return errInvalid(errors.New("multipart inventory is only accepted for the initial state report"))
+				}
+				report, err := inventory.add(env, part)
+				if err != nil {
+					return err
+				}
+				if report != nil {
+					h.logStateReportError(conn, h.handleStateReport(conn.Context(), conn, report, true))
+				}
+				continue
+			}
+			if inventory.report != nil && env.GetHeartbeat() == nil && env.GetCapabilityReport() == nil {
+				return errInvalid(errors.New("only heartbeats and capabilities can interleave with an unfinished inventory report"))
+			}
 			h.handleEnvelope(conn.Context(), conn, env)
+		case <-inventory.expiry:
+			return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the inventory transfer timed out"))
 		case <-conn.Done():
 			return channelReadLimitError(context.Cause(conn.Context()))
 		}
@@ -485,7 +511,7 @@ func (s *Service) sendConfiguration(ctx context.Context, conn *hub.Conn) error {
 		return err
 	}
 	return conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
-		StunUrls: s.STUNURLs, Limits: limits,
+		StunUrls: s.STUNURLs, Limits: limits, MultipartInventorySupported: true,
 	}}})
 }
 
@@ -499,7 +525,7 @@ func (s *Service) handleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsa
 	case *ownsandv1.AgentEnvelope_CapabilityReport:
 		err = s.handleCapabilityReport(ctx, conn, m.CapabilityReport)
 	case *ownsandv1.AgentEnvelope_StateReport:
-		err = s.handleStateReport(ctx, conn, m.StateReport)
+		s.logStateReportError(conn, s.handleStateReport(ctx, conn, m.StateReport, false))
 	case *ownsandv1.AgentEnvelope_SandboxUpdate:
 		err = s.handleSandboxUpdate(ctx, conn, m.SandboxUpdate.GetSandbox())
 	case *ownsandv1.AgentEnvelope_CommandResult:
@@ -554,7 +580,14 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	return s.evaluateUpdate(ctx, conn)
 }
 
-func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport) error {
+func (s *Service) logStateReportError(conn *hub.Conn, err error) {
+	ctx := conn.Context()
+	if err != nil && ctx.Err() == nil {
+		s.Logger.WarnContext(ctx, "agent_state_report_failed", slog.String("device_id", conn.DeviceID), slog.Any("error", err))
+	}
+}
+
+func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport, multipart bool) error {
 	epoch := r.GetStateEpoch()
 	if !uuidv7.Valid(epoch) {
 		s.Logger.WarnContext(ctx, "agent_state_report_rejected", slog.String("device_id", conn.DeviceID),
@@ -564,11 +597,26 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 		}
 		return nil
 	}
+	// Validate the response plan before starting reconciliation. Legacy
+	// peers must be able to read the acknowledgement as one message.
+	ack := channelinventory.ReportAck(r)
+	acks := []*ownsandv1.AgentEnvelope{channelinventory.AckEnvelope(ack)}
+	var ackErr error
+	if multipart {
+		acks, ackErr = channelinventory.AckParts(ack)
+	} else if !channelinventory.ResponseFits(acks[0]) {
+		ackErr = errors.New("the inventory acknowledgement requires multipart inventory support")
+	}
+	if ackErr != nil {
+		conn.Close(connect.NewError(connect.CodeResourceExhausted, ackErr))
+		return ackErr
+	}
+
 	initial := !conn.Reconciled()
 	if initial && s.control != nil {
 		s.control.beginInitialReport(conn)
 	}
-	res, err := s.reconcileStateReport(ctx, conn.DeviceID, conn.ID, r)
+	res, err := s.reconcileStateReport(ctx, conn.DeviceID, conn.ID, r, conn)
 	if err != nil {
 		if initial && ctx.Err() == nil {
 			// No acknowledgement is sent and the channel stays not
@@ -598,14 +646,10 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 			(*hook)(conn)
 		}
 	}
-	ack := &ownsandv1.StateReportAck{ReportSequence: r.GetReportSequence()}
-	for _, e := range r.GetSandboxes() {
-		ack.Sandboxes = append(ack.Sandboxes, &ownsandv1.SandboxUpdateAck{SandboxId: e.GetSandboxId(), Revision: e.GetRevision()})
-	}
-	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateAck{StateAck: &ownsandv1.StateAck{
-		Ack: &ownsandv1.StateAck_StateReport{StateReport: ack},
-	}}}); err != nil {
-		return err
+	for _, env := range acks {
+		if err := conn.Send(ctx, env); err != nil {
+			return err
+		}
 	}
 	if initial {
 		if s.control == nil {
@@ -616,7 +660,7 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	}
 	s.Logger.InfoContext(ctx, "agent_state_report", slog.String("device_id", conn.DeviceID), slog.Int("sandboxes", len(r.GetSandboxes())),
 		slog.Int("snapshots", len(r.GetSnapshots())), slog.Int("changed", len(res.changed)), slog.Int("deletes", len(res.deletes)),
-		slog.Int("recovered_copies", res.recoveredCopies))
+		slog.Int("recovered_copies", res.recoveredCopies), slog.Uint64("report_sequence", r.GetReportSequence()), slog.Bool("multipart", multipart))
 	for _, id := range res.changed {
 		s.watch.fire(id)
 	}

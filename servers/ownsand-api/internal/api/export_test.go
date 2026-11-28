@@ -21,7 +21,7 @@ const SandboxPointLookupForTest = sandboxPointLookup
 // snapshot of the device still has in EXPORTING counts as owned by another
 // channel; the tests that use this hook have no such export.
 func (s *Service) ReconcileStateReportForTest(ctx context.Context, deviceID string, report *ownsandv1.StateReport) (removed bool, err error) {
-	res, err := s.reconcileStateReport(ctx, deviceID, "", report)
+	res, err := s.reconcileStateReport(ctx, deviceID, "", report, nil)
 	return res.removed, err
 }
 

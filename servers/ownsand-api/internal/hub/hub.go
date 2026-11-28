@@ -377,6 +377,19 @@ func (h *Hub) IfNoChannel(deviceID string, fn func()) bool {
 	return true
 }
 
+// IfCurrent runs fn under the device fence if c is the current open channel.
+// Registration waits until fn returns. A state report takes the database
+// device row lock before calling this method, the same order as IfNoChannel.
+func (h *Hub) IfCurrent(c *Conn, fn func()) bool {
+	unlock := h.lockDevice(c.DeviceID)
+	defer unlock()
+	if h.Get(c.DeviceID) != c {
+		return false
+	}
+	fn()
+	return true
+}
+
 // Get returns the current channel of the device, or nil.
 func (h *Hub) Get(deviceID string) *Conn {
 	h.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
 // canonicalUUID returns the lowercase canonical text of a valid UUID v7 and
@@ -207,11 +208,15 @@ type reconcileResult struct {
 // (or no recorded channel) owns lost its owner: the command or its result
 // was lost with the earlier channel or control plane process, so the
 // report fails the export.
-func (s *Service) reconcileStateReport(ctx context.Context, deviceID, channelID string, report *ownsandv1.StateReport) (reconcileResult, error) {
+func (s *Service) reconcileStateReport(ctx context.Context, deviceID, channelID string, report *ownsandv1.StateReport, conn *hub.Conn) (reconcileResult, error) {
 	var out reconcileResult
 	var exportFailures []snapshotExportOutcome
-	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		out = reconcileResult{}
+	tx, err := s.DB.Pool.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = func() error {
 		// Step 1 resolves the organization without a lock, so the
 		// transaction never holds the device lock while it waits for the
 		// organization lock. The organization of a device never changes.
@@ -308,7 +313,15 @@ func (s *Service) reconcileStateReport(ctx context.Context, deviceID, channelID 
 		_, err = tx.Exec(ctx, "UPDATE devices SET state = $2, state_epoch = $3, last_seen_time = $4 WHERE device_id = $1 AND state <> $5",
 			deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_ONLINE), report.GetStateEpoch(), s.now(), int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 		return err
-	})
+	}()
+	if err != nil {
+		return out, err
+	}
+	if conn == nil {
+		err = tx.Commit(ctx)
+	} else if !s.Hub.IfCurrent(conn, func() { err = tx.Commit(ctx) }) {
+		return out, hub.ErrChannelClosed
+	}
 	if err != nil {
 		return out, err
 	}
