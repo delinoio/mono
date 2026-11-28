@@ -21,8 +21,7 @@
 # reported as errors, not as a stale plan.
 #
 # Environment:
-#   CHANGESET_BLOBS     JSON object that maps each planned changeset id to the
-#                       Git blob SHA of `.changeset/<id>.md` at the plan.
+#   CHANGESET_PLAN_FILE Path to the revision-bound changeset plan JSON.
 #   REPOSITORY          owner/name of the GitHub repository.
 #   WORKFLOW            file name of the deploy workflow, e.g. deploy.yml.
 #   GITHUB_RUN_NUMBER   run number of this run (kept by reruns).
@@ -75,16 +74,10 @@ stale() {
   exit 1
 }
 
-# A missing or malformed map would skip every changeset check below.
-if ! jq -es 'length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "string" and test("^[0-9a-f]{40}$")))' \
-  <<< "${CHANGESET_BLOBS:-}" > /dev/null 2>&1; then
-  echo "::error::CHANGESET_BLOBS is not a nonempty map of changeset blob SHAs: ${CHANGESET_BLOBS:-<empty>}"
-  exit 1
-fi
-if [[ ! "${SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "::error::SHA is not a full commit SHA: ${SHA:-}"
-  exit 1
-fi
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+source "$script_dir/changeset-plan.sh"
+validate_changeset_plan
+
 if [[ ! "${GITHUB_RUN_NUMBER:-}" =~ ^[0-9]+$ ]]; then
   echo "::error::GITHUB_RUN_NUMBER is not a number: ${GITHUB_RUN_NUMBER:-}"
   exit 1
@@ -226,10 +219,14 @@ listing_full=false
 if (( $(jq 'length' <<< "$current") >= 1000 )); then
   listing_full=true
 fi
-mapfile -t ids < <(jq -r 'keys[]' <<< "$CHANGESET_BLOBS")
-for id in "${ids[@]}"; do
-  expected="$(jq -r --arg id "$id" '.[$id]' <<< "$CHANGESET_BLOBS")"
-  actual="$(jq -r --arg file "$id.md" '.[$file] // ""' <<< "$current")"
+# Match planned blobs against the directory listing in one jq call.
+# Only missing entries in a full listing need another API call.
+entries="$(jq -er --slurpfile plan "$CHANGESET_PLAN_FILE" '
+  . as $current | $plan[0].blobs | to_entries[]
+  | [.key, .value, ($current[.key + ".md"] // "")] | @tsv
+' <<< "$current")"
+checked=0
+while IFS=$'\t' read -r id expected actual; do
   if [[ -z "$actual" && "$listing_full" == true ]]; then
     status=0
     api "repos/$REPOSITORY/contents/.changeset/$id.md?ref=main" --jq '.sha' || status=$?
@@ -248,5 +245,6 @@ for id in "${ids[@]}"; do
   if [[ "$actual" != "$expected" ]]; then
     stale ".changeset/$id.md changed on main after planning."
   fi
-done
-echo "The plan is current: no newer run, and all ${#ids[@]} planned changesets are unchanged on main."
+  (( checked += 1 ))
+done <<< "$entries"
+echo "The plan is current: no newer run, and all $checked planned changesets are unchanged on main."
