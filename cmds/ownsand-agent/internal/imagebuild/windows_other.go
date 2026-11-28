@@ -4,12 +4,8 @@
 
 package imagebuild
 
-import (
-	"context"
-	"fmt"
-)
+import "fmt"
 
-// buildWindows needs Hyper-V and the Windows image tools of a Windows host.
-func buildWindows(context.Context, string, Options) error {
-	return fmt.Errorf("%w: Windows images are built on a Windows host with Hyper-V", ErrUnsupported)
+func windowsBuilder() (imageBuilder, error) {
+	return nil, fmt.Errorf("%w: Windows images are built on a Windows host with Hyper-V", ErrUnsupported)
 }
