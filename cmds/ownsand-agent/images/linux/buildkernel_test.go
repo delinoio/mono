@@ -443,9 +443,8 @@ func (b *kernelBuild) requireOutputPair(kernel, config string) {
 
 func (b *kernelBuild) requireNoStage() {
 	b.t.Helper()
-	matches, err := filepath.Glob(filepath.Join(b.work, ".ownsand-kernel-stage.*"))
-	if err != nil || len(matches) != 0 {
-		b.t.Fatalf("want no staging directories, got %v, %v", matches, err)
+	if stages := pathsWithPrefix(b.t, b.work, ".ownsand-kernel-stage."); len(stages) != 0 {
+		b.t.Fatalf("want no staging directories, got %v", stages)
 	}
 }
 
@@ -701,9 +700,9 @@ func TestBuildKernelRetainsRecoveryFiles(t *testing.T) {
 	out, err := b.run(nil, b.stubMove(), "STUB_KERNEL_MOVE_FAILURE=sidecar", "STUB_KERNEL_RESTORE_FAILURE=yes")
 	work := realPath(t, b.work)
 	requireBuildFailure(t, out, err, "could not restore "+filepath.Join(work, "vmlinux")+"\n")
-	stages, err := filepath.Glob(filepath.Join(work, ".ownsand-kernel-stage.*"))
-	if err != nil || len(stages) != 1 {
-		t.Fatalf("want one retained stage, got %v, %v", stages, err)
+	stages := pathsWithPrefix(t, work, ".ownsand-kernel-stage.")
+	if len(stages) != 1 {
+		t.Fatalf("want one retained stage, got %v", stages)
 	}
 	if !strings.Contains(out, "kernel rollback incomplete; recovery files are in "+stages[0]) {
 		t.Fatalf("failure did not identify the retained stage:\n%s", out)
