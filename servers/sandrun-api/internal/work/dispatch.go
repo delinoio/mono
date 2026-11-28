@@ -200,7 +200,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 	for _, pool := range pools {
 		idle := 0
 		for _, r := range runners {
-			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
+			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && !r.surplusRemovalPending && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
 				idle++
 			}
 		}
@@ -307,7 +307,7 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	pools := map[string]int{}
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if a == nil || a.BindsAtDispatch() || r.RequestID != "" {
+		if a == nil || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
 			continue
 		}
 		if r.State == runCreating || r.State == runPrep || r.State == runWaiting {
@@ -874,7 +874,7 @@ func (e *Engine) warmPoolRunners(queued []*Request, runners []*Runner) []*Runner
 	var keys []string
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" {
+		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
 			continue
 		}
 		if r.State != runCreating && r.State != runPrep && r.State != runWaiting {
