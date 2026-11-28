@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -149,6 +150,89 @@ func TestReadCopyDetectsChange(t *testing.T) {
 	h.srv.reads.copyHook = nil
 	if data, _, errd := h.readAll(readReq(t, path)); errd != nil || string(data) != "after, longer" {
 		t.Fatalf("copy read: %q %v", data, errd)
+	}
+}
+
+func TestReadSnapshotCloseFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		changeSource bool
+		code         ownsandv1.ErrorCode
+		message      string
+	}{
+		{"close-error", false, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "read snapshot: file system error"},
+		{"earlier-error", true, ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "source")
+			if err := os.WriteFile(path, []byte("0123456789"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h := newHarness(t, nil)
+			h.srv.reads.forceCopy = true
+			if tc.changeSource {
+				h.srv.reads.copyHook = func() {
+					if err := os.Truncate(path, 5); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			var closeCalls atomic.Int32
+			h.srv.reads.closeSnapshot = func(out *os.File) error {
+				if err := out.Close(); err != nil {
+					t.Errorf("close snapshot output: %v", err)
+					return err
+				}
+				if closeCalls.Add(1) == 1 {
+					return syscall.EIO
+				}
+				return nil
+			}
+
+			req := readReq(t, path)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s := h.open(ctx)
+			s.send(1, req)
+			if err := s.s.CloseRequest(); err != nil {
+				t.Fatal(err)
+			}
+			frame := s.recv()
+			if detail := frame.GetError(); detail.GetCode() != tc.code || detail.GetMessage() != tc.message {
+				t.Fatalf("first frame = %v, want %v (%q)", frame, tc.code, tc.message)
+			}
+			// Half-closing the request lets Serve finish after the read handler ends.
+			if extra, err := s.s.Receive(); !errors.Is(err, io.EOF) {
+				t.Fatalf("after the error frame: received %v, err %v, want EOF", extra, err)
+			}
+			if got := closeCalls.Load(); got != 1 {
+				t.Fatalf("snapshot output closed %d times, want 1", got)
+			}
+			if _, err := os.Stat(filepath.Join(h.srv.reads.dir, req.GetReadId())); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stat of failed snapshot: %v, want not-exist", err)
+			}
+
+			if tc.changeSource {
+				return
+			}
+			const content = "replacement"
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if data, size, errd := h.readAll(req); errd != nil || string(data) != content || size != int64(len(content)) {
+				t.Fatalf("retry: data %q, size %d, error %v", data, size, errd)
+			}
+			if err := os.WriteFile(path, []byte("changed again"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			const offset = 4
+			req.Offset = offset
+			if data, size, errd := h.readAll(req); errd != nil || string(data) != content[offset:] || size != int64(len(content)) {
+				t.Fatalf("resume: data %q, size %d, error %v", data, size, errd)
+			}
+		})
 	}
 }
 

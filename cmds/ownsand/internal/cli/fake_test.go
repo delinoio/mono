@@ -52,9 +52,10 @@ type fakeServer struct {
 	auths  []string
 	calls  []string
 	files  map[string][]byte
-	// limit is the last limits input of ReplaceDeviceLimits; its optional
-	// fields keep the presence that the CLI sent.
-	limit *ownsandv1.DeviceLimitsInput
+	// replacement captures the request, including optional field presence.
+	replacement *ownsandv1.ReplaceDeviceLimitsRequest
+	// legacyLimitsAPI ignores the preservation flag, as an older API does.
+	legacyLimitsAPI bool
 	// deviceOvercommitPercent is the stored percentage that GetDevice returns.
 	deviceOvercommitPercent int32
 	creat                   []*ownsandv1.CreateSandboxRequest
@@ -191,11 +192,26 @@ func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetD
 // ReplaceDeviceLimits is the only limits RPC that the fake implements, so a
 // CLI that called the legacy UpdateDeviceLimits would fail with unimplemented.
 func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[ownsandv1.ReplaceDeviceLimitsRequest]) (*connect.Response[ownsandv1.ReplaceDeviceLimitsResponse], error) {
-	in := r.Msg.GetLimits()
 	h.f.mu.Lock()
-	h.f.limit = in
-	h.f.mu.Unlock()
-	limits := &ownsandv1.DeviceLimits{VcpuCount: in.GetVcpuCount(), MemoryMib: in.GetMemoryMib(), DiskGib: in.GetDiskGib(), VcpuOvercommitPercent: in.GetVcpuOvercommitPercent()}
+	defer h.f.mu.Unlock()
+	h.f.replacement = r.Msg
+	check := validate.ReplaceDeviceLimitsInput
+	if h.f.legacyLimitsAPI {
+		check = func(req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.DeviceLimits, error) {
+			return validate.DeviceLimitsInput(req.GetLimits())
+		}
+	}
+	limits, err := check(r.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if !h.f.legacyLimitsAPI && r.Msg.GetPreserveVcpuOvercommit() {
+		limits.VcpuOvercommitPercent = h.f.deviceOvercommitPercent
+		if err := validate.DeviceLimits(limits); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
+	h.f.deviceOvercommitPercent = limits.GetVcpuOvercommitPercent()
 	return connect.NewResponse(&ownsandv1.ReplaceDeviceLimitsResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 

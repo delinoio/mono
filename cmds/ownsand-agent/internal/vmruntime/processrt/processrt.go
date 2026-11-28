@@ -418,18 +418,29 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		_, err := client.WaitReady(readyCtx, 50*time.Millisecond)
 		readyDone <- err
 	}()
-	select {
-	case err := <-readyDone:
-		if err != nil {
-			r.deleteAfterFailedStart(v)
-			return nil, fmt.Errorf("processrt: guest helper not ready: %w", err)
-		}
-	case <-v.exited:
+	if err := waitReadyResult(readyDone, v.exited); err != nil {
 		r.deleteAfterFailedStart(v)
-		return nil, errors.New("processrt: guest helper exited during start")
+		return nil, err
 	}
 	r.logger.Info("process sandbox started", "sandbox_id", spec.SandboxID, "pid", helper.pid)
 	return v, nil
+}
+
+func waitReadyResult(ready <-chan error, exited <-chan struct{}) error {
+	select {
+	case err := <-ready:
+		if err != nil {
+			return fmt.Errorf("processrt: guest helper not ready: %w", err)
+		}
+		select {
+		case <-exited:
+			return errors.New("processrt: guest helper exited during start")
+		default:
+			return nil
+		}
+	case <-exited:
+		return errors.New("processrt: guest helper exited during start")
+	}
 }
 
 // deleteAfterFailedStart removes a sandbox whose helper did not become ready.

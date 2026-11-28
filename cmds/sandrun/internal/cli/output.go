@@ -321,6 +321,7 @@ func (a *app) printList(m proto.Message, headers []string, rows [][]string) erro
 		return writeJSON(a.env.Stdout, value)
 	}
 	if a.color {
+		headers = slices.Clone(headers)
 		for i := range headers {
 			headers[i] = strings.ToUpper(headers[i])
 		}

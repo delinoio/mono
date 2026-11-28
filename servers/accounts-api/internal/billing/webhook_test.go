@@ -533,7 +533,9 @@ func TestCloseAccountCancelsSubscription(t *testing.T) {
 	acct := f.account()
 	subID := f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.tx(func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, acct) })
+	if err := f.closeAccount(acct); err != nil {
+		t.Fatal(err)
+	}
 	sub, _ := f.paddle.Subscription(subID)
 	if sub.Status != paddle.SubscriptionStatusCanceled {
 		t.Fatalf("Paddle subscription %s", sub.Status)
@@ -551,7 +553,7 @@ func TestCloseAccountCancelsSubscription(t *testing.T) {
 	other := f.account()
 	otherSub := f.activate(other)
 	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
-	err := f.db.InTx(ctx(), func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, other) })
+	err := f.closeAccount(other)
 	if err == nil {
 		t.Fatal("CloseAccount succeeded while Paddle is unavailable")
 	}

@@ -312,8 +312,8 @@ func (a *app) printDone(res proto.Message, text string) error {
 	if a.fmt == FormatJSON {
 		return a.printMessage(res)
 	}
-	fmt.Fprintln(a.env.Stderr, text)
-	return nil
+	_, err := fmt.Fprintln(a.env.Stderr, text)
+	return err
 }
 
 // ---- member ----
@@ -413,20 +413,30 @@ func (a *app) memberAccept(ctx context.Context, name string, args []string) erro
 	// Standard input can block without data, for example on a terminal, and a
 	// blocked read cannot observe ctx: read it through a reader that returns
 	// when an interrupt cancels ctx.
+	interrupted := &exitError{code: ExitInterrupted, msg: "interrupted"}
 	var r io.Reader = newCtxReader(ctx, a.env.Stdin)
 	if *secretFile != "" {
-		f, err := os.Open(*secretFile)
+		f, err := openFileOrCancel(ctx, *secretFile, os.O_RDONLY)
 		if err != nil {
+			if ctx.Err() != nil {
+				return interrupted
+			}
 			return fmt.Errorf("open the secret file: %w", err)
 		}
 		defer f.Close()
-		r = f
+		r, err = inputFileReader(ctx, f)
+		if err != nil {
+			if ctx.Err() != nil {
+				return interrupted
+			}
+			return fmt.Errorf("read the invitation secret: %w", err)
+		}
 	}
 	line, err := bufio.NewReader(io.LimitReader(r, 4096)).ReadString('\n')
+	if ctx.Err() != nil {
+		return interrupted
+	}
 	if err != nil && err != io.EOF {
-		if ctx.Err() != nil {
-			return &exitError{code: ExitInterrupted, msg: "interrupted"}
-		}
 		return fmt.Errorf("read the invitation secret: %w", err)
 	}
 	secret := strings.TrimSpace(line)
@@ -440,7 +450,7 @@ func (a *app) memberAccept(ctx context.Context, name string, args []string) erro
 	res, err := c.Members().AcceptInvitation(ctx, &ownsandv1.AcceptInvitationRequest{InvitationSecret: secret})
 	if err != nil {
 		if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
-			return &exitError{code: ExitInterrupted, msg: "interrupted"}
+			return interrupted
 		}
 		return err
 	}
@@ -576,36 +586,26 @@ func (a *app) deviceSetLimits(ctx context.Context, name string, args []string) e
 	if !seen["vcpu"] || !seen["memory"] || !seen["disk"] {
 		return usageErr("--vcpu, --memory and --disk are required")
 	}
-	overcommitGiven := seen["vcpu-overcommit"]
-	percent := *overcommit
-	if !overcommitGiven {
-		// Use a valid placeholder to check the other limits before setup.
-		percent = validate.MinVCPUOvercommitPercent
+	// Use explicit presence so that a zero capacity reaches the server.
+	req := &ownsandv1.ReplaceDeviceLimitsRequest{
+		DeviceId: rest[0],
+		Limits: &ownsandv1.DeviceLimitsInput{
+			VcpuCount: proto.Int32(*vcpu), MemoryMib: proto.Int64(*memory), DiskGib: proto.Int64(*disk),
+		},
+		PreserveVcpuOvercommit: !seen["vcpu-overcommit"],
 	}
-	// ReplaceDeviceLimits needs every value to be present, so an explicit zero
-	// (for example --vcpu 0) reaches the server as zero.
-	limits := &ownsandv1.DeviceLimitsInput{
-		VcpuCount: proto.Int32(*vcpu), MemoryMib: proto.Int64(*memory), DiskGib: proto.Int64(*disk),
-		VcpuOvercommitPercent: proto.Int32(percent),
+	if !req.GetPreserveVcpuOvercommit() {
+		req.Limits.VcpuOvercommitPercent = proto.Int32(*overcommit)
 	}
-	if _, err := validate.DeviceLimitsInput(limits); err != nil {
+	if _, err := validate.ReplaceDeviceLimitsInput(req); err != nil {
 		return deviceLimitsUsageErr(err)
 	}
 	org, err := a.orgSetup()
 	if err != nil {
 		return err
 	}
-	if !overcommitGiven {
-		dev, err := a.client.Devices().Get(ctx, &ownsandv1.GetDeviceRequest{OrganizationId: org, DeviceId: rest[0]})
-		if err != nil {
-			return err
-		}
-		limits.VcpuOvercommitPercent = proto.Int32(dev.GetDevice().GetLimits().GetVcpuOvercommitPercent())
-		if _, err := validate.DeviceLimitsInput(limits); err != nil {
-			return deviceLimitsUsageErr(err)
-		}
-	}
-	res, err := a.client.Devices().ReplaceLimits(ctx, &ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org, DeviceId: rest[0], Limits: limits})
+	req.OrganizationId = org
+	res, err := a.client.Devices().ReplaceLimits(ctx, req)
 	if err != nil {
 		return err
 	}

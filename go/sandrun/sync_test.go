@@ -1877,7 +1877,7 @@ func TestSyncRetryFileToDirectory(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
 func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
@@ -1887,16 +1887,19 @@ func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
-func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string)) {
+func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string), configureWorkspace func(*testing.T, string)) {
 	t.Helper()
 	for _, scenario := range []string{"first apply", "manifest write failure", "directory link", "ordinary deletion failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, guestOS)
 			ws := ds.GetWorkspacePath()
+			if configureWorkspace != nil {
+				configureWorkspace(t, ws)
+			}
 			child := incoming + "/nested/new.txt"
 			dir := newRepo(t, map[string]string{former: "old"}, nil, "")
 			p := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
@@ -3134,10 +3137,18 @@ exec "$SANDRUN_TEST_REAL_TAR" "$@"
 	}
 }
 
+// posixGuestOS matches the guest OS to the host tar used by the test server.
+func posixGuestOS() sandrunv1.GuestOs {
+	if runtime.GOOS == "darwin" {
+		return sandrunv1.GuestOs_GUEST_OS_MACOS
+	}
+	return sandrunv1.GuestOs_GUEST_OS_LINUX
+}
+
 func TestDownloadFileAndDirectory(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	ws := ds.GetWorkspacePath()
 	mustWrite := func(p, content string, mode os.FileMode) {
 		t.Helper()
@@ -3262,7 +3273,7 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 func TestDownloadHardLinkFallback(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	guest := filepath.Join(ds.GetWorkspacePath(), "out")
 	if err := os.Mkdir(guest, 0o755); err != nil {
 		t.Fatal(err)
@@ -3354,7 +3365,7 @@ func TestDownloadHardLinkFallback(t *testing.T) {
 func TestDownloadBackupCleanup(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	guest := filepath.Join(ds.GetWorkspacePath(), "out")
 	if err := os.Mkdir(guest, 0o755); err != nil {
 		t.Fatal(err)
@@ -3445,7 +3456,7 @@ func TestDownloadBackupCleanup(t *testing.T) {
 func TestDownloadAtFilenameLimit(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	ws := ds.GetWorkspacePath()
 	if err := os.Mkdir(filepath.Join(ws, "tree"), 0o755); err != nil {
 		t.Fatal(err)
@@ -3497,15 +3508,15 @@ func TestDownloadAtFilenameLimit(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if res.LocalPath != dest || res.Directory != (tc.guest == "tree") {
+				if res.LocalPath != dest || res.Directory != (tc.guest == "tree") || res.Files != 1 || res.Bytes != 3 {
 					t.Fatalf("download result = %+v", res)
 				}
 				if contents, err := os.ReadFile(filepath.Join(dest, tc.newPath)); err != nil || string(contents) != "new" {
 					t.Fatalf("downloaded content = %q, %v", contents, err)
 				}
-				if tc.oldPath == "old.txt" {
-					if _, err := os.Lstat(filepath.Join(dest, tc.oldPath)); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("old directory entry remains: %v", err)
+				if res.Directory {
+					if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 || entries[0].Name() != tc.newPath {
+						t.Fatalf("destination entries = %v, %v", entries, err)
 					}
 				}
 			}

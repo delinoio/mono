@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
@@ -47,6 +47,7 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 				cancel()
 				workers.Wait()
 			}()
+			observer := newGitHubLockObserver(t, ctx, w)
 
 			prepared, deleteProfile := make(chan struct{}), make(chan struct{})
 			w.l.Profiles.OnDeletion(profile.DeletionHook{
@@ -150,24 +151,24 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = barrier.Rollback(context.Background()) }()
+			defer rollbackGitHubTestBarrier(t, barrier)
 			if _, err := barrier.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", sponsorID); err != nil {
 				t.Fatal(err)
 			}
 			barrierPID := int32(barrier.Conn().PgConn().PID())
 			if tc.cleanupFirst {
 				close(rejectCreate)
-				cleanupPID, _ := waitForSponsoredCleanupLock(t, ctx, w, []int32{barrierPID}, "%FROM requests WHERE request_id =% FOR UPDATE")
+				cleanupPID, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID}, "%FROM requests WHERE request_id =% FOR UPDATE")
 				close(deleteProfile)
-				waitForSponsoredCleanupLock(t, ctx, w, []int32{cleanupPID}, "SELECT 1 FROM runner_profiles WHERE % FOR UPDATE")
+				waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{cleanupPID}, "SELECT 1 FROM runner_profiles WHERE % FOR UPDATE")
 			} else {
 				close(deleteProfile)
-				deletePID, _ := waitForSponsoredCleanupLock(t, ctx, w, []int32{barrierPID}, "SELECT request_id::text FROM requests WHERE % FOR UPDATE")
+				deletePID, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID}, "SELECT request_id::text FROM requests WHERE % FOR UPDATE")
 				close(rejectCreate)
 				// Without the profile lock, cleanup waits for the sponsor while
 				// holding the runner. Release the barrier in either case so
 				// PostgreSQL can surface the resulting deadlock.
-				_, query := waitForSponsoredCleanupLock(t, ctx, w, []int32{deletePID, barrierPID},
+				_, query := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{deletePID, barrierPID},
 					"SELECT 1 FROM runner_profiles WHERE % FOR SHARE", "%FROM requests WHERE request_id =% FOR UPDATE")
 				if !strings.HasSuffix(query, "FOR SHARE") {
 					t.Error("cleanup waited for the sponsor before taking the profile lock")
@@ -228,20 +229,17 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 
 func waitForSponsoredCleanupLock(t *testing.T, ctx context.Context, w *ghWorld, blockers []int32, patterns ...string) (int32, string) {
 	t.Helper()
-	var pid int32
-	var query string
-	eventually(t, "PostgreSQL lock wait for "+strings.Join(patterns, " or "), func() bool {
-		err := w.env.DB.Pool.QueryRow(ctx, `SELECT pid, query FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid()
-				AND pg_blocking_pids(pid) && $1::int[] AND query LIKE ANY($2) LIMIT 1`, blockers, patterns).Scan(&pid, &query)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return true
-	})
+	return waitForGitHubTestLockMatchingSQL(t, ctx, w.env.DB.Pool, blockers, patterns...)
+}
+
+func waitForGitHubTestLockMatchingSQL(t *testing.T, ctx context.Context, conn db.Querier, blockers []int32, patterns ...string) (int32, string) {
+	t.Helper()
+	pid, query, err := queryGitHubTestLock(ctx, conn, `SELECT pid, query FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid()
+			AND pg_blocking_pids(pid) && $1::int[] AND query LIKE ANY($2) LIMIT 1`, blockers, patterns)
+	if err != nil {
+		t.Fatalf("observe PostgreSQL lock wait for %s: %v", strings.Join(patterns, " or "), err)
+	}
 	t.Logf("PostgreSQL backend %d waited on %s", pid, query)
-	return pid, query
+	return int32(pid), query
 }

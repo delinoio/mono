@@ -2439,6 +2439,46 @@ func TestCreateRecoversFromOneRevisionFailure(t *testing.T) {
 	}
 }
 
+func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
+	e := newEnv(t)
+	e.m.runningBackoff = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	id := cmd.GetSandboxId()
+	var restore func()
+	e.rt.onCreate = func(vmruntime.Spec) { restore = failRevisions(t, e.st) }
+	failures := 0
+	e.m.onRunningCommitFailed = func(attempt int, willRetry bool) {
+		failures++
+		if attempt != 1 || !willRetry {
+			t.Errorf("attempt %d willRetry = %t, want 1 and true", attempt, willRetry)
+		}
+		restore()
+		cancel()
+	}
+
+	entry, err := e.m.Create(ctx, cmd)
+	requireInternal(t, err)
+	rec := persistedRecord(t, e.st, id)
+	if rec.State != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+		rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED ||
+		!proto.Equal(rec.Entry(e.m.Epoch()), entry) {
+		t.Fatalf("saved record = %v / %v, result = %v, want a matching FAILED / CREATE_FAILED entry", rec.State, rec.EndReason, entry)
+	}
+	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{
+		ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
+		ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+		ownsandv1.SandboxState_SANDBOX_STATE_FAILED,
+	})
+	if failures != 1 || e.rt.startCount() != 1 || e.rt.deleteCalls != 1 {
+		t.Fatalf("failed attempts %d, VM starts %d, deletes %d, want 1 each", failures, e.rt.startCount(), e.rt.deleteCalls)
+	}
+	if ids, err := e.rt.Running(context.Background()); err != nil || len(ids) != 0 || e.rt.hasFiles(id) {
+		t.Fatalf("running VMs %v, error %v, files remain %t", ids, err, e.rt.hasFiles(id))
+	}
+}
+
 func TestCreateRecoversFromOneRecordSaveFailure(t *testing.T) {
 	t.Run("unacknowledged", func(t *testing.T) {
 		testCreateRunningRecordSaveFailures(t, 1, false)
@@ -3212,6 +3252,89 @@ func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
 	e.rt.mu.Unlock()
 	if en, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id}); err != nil || en.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("retry %v %v", en, err)
+	}
+}
+
+func TestUnpublishedSnapshotCleanup(t *testing.T) {
+	for _, failure := range []string{"capture", "publication", "cancellation"} {
+		t.Run(failure, func(t *testing.T) {
+			for _, cleanupFails := range []bool{false, true} {
+				t.Run(fmt.Sprintf("cleanupFails=%t", cleanupFails), func(t *testing.T) {
+					e := newEnv(t)
+					sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+					snapID, err := uuidv7.NewString()
+					if err != nil {
+						t.Fatal(err)
+					}
+					dir, err := e.st.SnapshotDir(snapID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					wantCode := ownsandv1.ErrorCode_ERROR_CODE_INTERNAL
+					switch failure {
+					case "capture":
+						e.rt.snapshotErr = errors.New("injected capture failure")
+					case "publication":
+						e.m.SetSnapshotPublishHookForTest(func(string) {
+							// Publication cannot rename a staged record that is gone.
+							if err := os.Remove(filepath.Join(dir, ".record.pending")); err != nil {
+								t.Fatal(err)
+							}
+						})
+					case "cancellation":
+						wantCode = ownsandv1.ErrorCode_ERROR_CODE_ABORTED
+						e.m.SetSnapshotPublishHookForTest(func(string) { cancel() })
+					}
+					if cleanupFails {
+						e.m.SetSnapshotRemovalHookForTest(func(string) error {
+							return errors.New("injected removal failure")
+						})
+					}
+					create := &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sandboxID}
+					entry, err := e.m.CreateSnapshot(ctx, create)
+					var commandErr *CommandError
+					if entry != nil || !errors.As(err, &commandErr) || commandErr.Code != wantCode {
+						t.Fatalf("create = %v, %v, want no entry and %s", entry, err, wantCode)
+					}
+					if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("published record after failed create: %v, want absent", err)
+					}
+
+					if cleanupFails {
+						snapshots := e.m.StateReport(1, nil).GetSnapshots()
+						if len(snapshots) != 1 || snapshots[0].GetSnapshotId() != snapID || snapshots[0].GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED {
+							t.Fatalf("state report = %v, want %s FAILED", snapshots, snapID)
+						}
+						if _, release, ok := e.m.AcquireSnapshot(snapID); ok {
+							release()
+							t.Fatal("failed capture is acquirable")
+						}
+						if entry, err := e.m.CreateSnapshot(t.Context(), create); entry != nil || !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+							t.Fatalf("duplicate create = %v, %v, want FAILED_PRECONDITION", entry, err)
+						}
+						deleteCmd := &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapID}
+						if err := e.m.DeleteSnapshot(deleteCmd); !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+							t.Fatalf("delete with a removal fault = %v, want INTERNAL", err)
+						}
+						if data, err := os.ReadFile(filepath.Join(dir, contentDir, "disk")); err != nil || string(data) != "disk" {
+							t.Fatalf("partial content after failed removal = %q, %v", data, err)
+						}
+						e.m.SetSnapshotRemovalHookForTest(nil)
+						if err := e.m.DeleteSnapshot(deleteCmd); err != nil {
+							t.Fatalf("retry delete after clearing the fault: %v", err)
+						}
+					}
+					if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("capture directory after successful cleanup: %v, want absent", err)
+					}
+					if e.m.HasSnapshot(snapID) || len(e.m.StateReport(2, nil).GetSnapshots()) != 0 {
+						t.Fatal("snapshot still present after successful cleanup")
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -4126,6 +4249,11 @@ func TestFailedCreateRetriesStopUntilItSucceeds(t *testing.T) {
 	}
 	if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("entry %v/%v, want FAILED/CREATE_FAILED", entry.GetState(), entry.GetEndReason())
+	}
+	for _, state := range e.out.states(id) {
+		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Fatal("RUNNING reported after the runtime rejected startup")
+		}
 	}
 	if got := e.pendingCleanups(); got != 1 {
 		t.Fatalf("pending clean-ups after the failed create = %d, want 1", got)
