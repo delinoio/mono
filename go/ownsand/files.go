@@ -718,6 +718,9 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			res, authErr, err = op.relayAttempt(ctx, req, rec)
 		}
 		if err == nil {
+			if res.GetWriteId() != req.GetWriteId() {
+				return nil, op.dpErr(errors.New("ownsand: write result ID does not match the request write ID"))
+			}
 			return res, nil
 		}
 		if sess != nil && s.dp.handleSessionError(sess, err) {

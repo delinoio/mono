@@ -675,6 +675,98 @@ func TestWriteFileChunkedBothTransports(t *testing.T) {
 	}
 }
 
+func TestWriteFileRejectsAckWithWrongID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			t.Run("empty first acknowledgement", func(t *testing.T) {
+				cp := newFakeCP(t)
+				cp.agent.mutateWriteReply = func(_ int, res *ownsandv1.WriteFileResponse) {
+					res.WriteId = ""
+				}
+				s := cp.handle(t, cp.client(t, tr))
+				var progress []int64
+				n, err := s.WriteFile(context.Background(), "/out", strings.NewReader("hello"), WriteOptions{
+					OnProgress: func(written int64) { progress = append(progress, written) },
+				})
+				reqs := checkWriteAttempts(t, cp, tr, 1)
+				checkWriteAckError(t, err, reqs[0].GetWriteId())
+				if n != 0 || len(progress) != 0 {
+					t.Fatalf("acknowledged %d bytes with progress %v, want no acknowledgement", n, progress)
+				}
+				err = s.WriteFileBytes(context.Background(), "/bytes", []byte("hello"), WriteOptions{})
+				reqs = checkWriteAttempts(t, cp, tr, 2)
+				checkWriteAckError(t, err, reqs[1].GetWriteId())
+			})
+			t.Run("different ID after a valid chunk", func(t *testing.T) {
+				cp := newFakeCP(t)
+				otherID := mustID(t)
+				cp.agent.mutateWriteReply = func(attempt int, res *ownsandv1.WriteFileResponse) {
+					if attempt == 2 {
+						res.WriteId = otherID
+					}
+				}
+				c := cp.client(t, tr)
+				c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
+				s := cp.handle(t, c)
+				var progress []int64
+				data := make([]byte, 2*datapath.MaxFileChunkSize+7)
+				n, err := s.WriteFile(context.Background(), "/out", bytes.NewReader(data), WriteOptions{
+					OnProgress: func(written int64) { progress = append(progress, written) },
+				})
+				reqs := checkWriteAttempts(t, cp, tr, 2)
+				checkWriteAckError(t, err, reqs[1].GetWriteId())
+				if n != datapath.MaxFileChunkSize || !slices.Equal(progress, []int64{datapath.MaxFileChunkSize}) {
+					t.Fatalf("acknowledged %d bytes with progress %v, want one acknowledged chunk", n, progress)
+				}
+			})
+		})
+	}
+}
+
+func TestWriteFileChecksRangeAfterMatchingAckID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.mutateWriteReply = func(_ int, res *ownsandv1.WriteFileResponse) {
+				res.Length++
+			}
+			s := cp.handle(t, cp.client(t, tr))
+			n, err := s.WriteFile(context.Background(), "/out", strings.NewReader("hello"), WriteOptions{})
+			reqs := checkWriteAttempts(t, cp, tr, 1)
+			var dp *DataPathError
+			if n != 0 || !errors.As(err, &dp) || dp.Operation != "write-file" || dp.OperationID != reqs[0].GetWriteId() ||
+				!strings.Contains(dp.Err.Error(), "write result for offset") {
+				t.Fatalf("WriteFile = (%d, %v), want no acknowledged bytes and a range error", n, err)
+			}
+		})
+	}
+}
+
+func checkWriteAckError(t *testing.T, err error, writeID string) {
+	t.Helper()
+	var dp *DataPathError
+	if !errors.As(err, &dp) || dp.Operation != "write-file" || dp.OperationID != writeID {
+		t.Fatalf("error = %v, want a write data path error for %s", err, writeID)
+	}
+}
+
+func checkWriteAttempts(t *testing.T, cp *fakeCP, tr Transport, want int) []*ownsandv1.WriteFileRequest {
+	t.Helper()
+	reqs := cp.agent.writeRequests()
+	wantRelayCalls := 0
+	wantSessions := 1
+	if tr == TransportRelay {
+		wantRelayCalls = want
+		wantSessions = 0
+	}
+	if relayCalls, sessions := cp.relayCount("WriteFile"), cp.openSessionCount(); len(reqs) != want || relayCalls != wantRelayCalls || sessions != wantSessions {
+		t.Fatalf("got %d write requests, %d relay calls and %d peer sessions, want %d/%d/%d", len(reqs), relayCalls, sessions, want, wantRelayCalls, wantSessions)
+	}
+	return reqs
+}
+
 func TestWriteFileFinalSizeMismatch(t *testing.T) {
 	t.Parallel()
 	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
@@ -2002,6 +2094,59 @@ func TestFileWriteChunksAcrossCalls(t *testing.T) {
 			big, _ := s.OpenFileWrite(FileWriteParams{WriteID: mustID(t), Path: "/big"})
 			if _, err := big.WriteChunk(ctx, 0, make([]byte, datapath.MaxFileChunkSize+1)); !validate.IsValidationError(err) {
 				t.Fatalf("chunk above 1 MiB: %v", err)
+			}
+		})
+	}
+}
+
+func TestFileWritePreservesFirstRequestAfterWrongAckID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			for _, method := range []string{"WriteChunk", "Finish"} {
+				t.Run(method, func(t *testing.T) {
+					cp := newFakeCP(t)
+					replyID := mustID(t)
+					if method == "Finish" {
+						replyID = ""
+					}
+					cp.agent.mutateWriteReply = func(attempt int, res *ownsandv1.WriteFileResponse) {
+						if attempt == 1 {
+							res.WriteId = replyID
+						}
+					}
+					s := cp.handle(t, cp.client(t, tr))
+					params := FileWriteParams{WriteID: mustID(t), Path: "/out", BindingSalt: randomBytes(t, relaybinding.SaltSize)}
+					fw, err := s.OpenFileWrite(params)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx := context.Background()
+					data := []byte("hello")
+					send := func() (*ownsandv1.WriteFileResponse, error) {
+						if method == "Finish" {
+							return fw.Finish(ctx, 0, data, int64(len(data)), 0o644)
+						}
+						return fw.WriteChunk(ctx, 0, data)
+					}
+					res, err := send()
+					if res != nil {
+						t.Fatalf("%s returned a response with a rejected write ID: %v", method, res)
+					}
+					checkWriteAckError(t, err, params.WriteID)
+					checkWriteAttempts(t, cp, tr, 1)
+
+					res, err = send()
+					if err != nil || res.GetWriteId() != params.WriteID {
+						t.Fatalf("explicit %s with matching ID = (%v, %v)", method, res, err)
+					}
+					reqs := checkWriteAttempts(t, cp, tr, 2)
+					for i, req := range reqs {
+						if req.GetWriteId() != params.WriteID || req.GetPath() != params.Path || !bytes.Equal(req.GetBindingSalt(), params.BindingSalt) {
+							t.Fatalf("request %d did not carry the original write ID, path and salt", i+1)
+						}
+					}
+				})
 			}
 		})
 	}
