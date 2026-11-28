@@ -548,6 +548,190 @@ func TestWaitSessionDeadline(t *testing.T) {
 	}
 }
 
+func TestWaitSessionDeadlineDuringClientSetup(t *testing.T) {
+	t.Parallel()
+	const cap = 2 * time.Second
+	for _, tc := range []struct {
+		name         string
+		waitSeconds  *int
+		callerEndsAt time.Duration
+		cancelCaller bool
+		code         connect.Code
+	}{
+		{name: "default wait", code: connect.CodeDeadlineExceeded},
+		{name: "positive wait", waitSeconds: new(1), code: connect.CodeDeadlineExceeded},
+		{name: "zero wait", waitSeconds: new(0), code: connect.CodeDeadlineExceeded},
+		{name: "earlier caller deadline", waitSeconds: new(0), callerEndsAt: 500 * time.Millisecond, code: connect.CodeDeadlineExceeded},
+		{name: "caller cancellation", waitSeconds: new(1), cancelCaller: true, code: connect.CodeCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					calls++
+					return waitSessionResponse("retry", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+				})
+				entered, release := make(chan struct{}), make(chan struct{})
+				unblock := sync.OnceFunc(func() { close(release) })
+				defer unblock()
+				blockSetup := sync.OnceFunc(func() {
+					close(entered)
+					<-release // Simulate a credential read that ignores cancellation.
+				})
+				s := New(Config{maxWait: cap, Client: func(context.Context) (*sandrun.Client, error) {
+					blockSetup()
+					return c, nil
+				}})
+				defer s.Close()
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.callerEndsAt > 0 {
+					var cancelDeadline context.CancelFunc
+					ctx, cancelDeadline = context.WithTimeout(ctx, tc.callerEndsAt)
+					defer cancelDeadline()
+				}
+				returned := make(chan error, 1)
+				go func() {
+					_, _, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "expired", WaitSeconds: tc.waitSeconds})
+					returned <- err
+				}()
+				synctest.Wait()
+				select {
+				case <-entered:
+				default:
+					t.Fatal("wait_session did not enter client setup")
+				}
+
+				switch {
+				case tc.cancelCaller:
+					cancel()
+				case tc.callerEndsAt > 0:
+					time.Sleep(tc.callerEndsAt)
+				case tc.waitSeconds != nil && *tc.waitSeconds > 0:
+					time.Sleep(time.Duration(*tc.waitSeconds) * time.Second)
+				default:
+					time.Sleep(cap)
+				}
+				synctest.Wait()
+				select {
+				case err := <-returned:
+					if err == nil || !strings.HasPrefix(err.Error(), tc.code.String()+":") {
+						t.Errorf("wait_session error = %v, want %s", err, tc.code)
+					}
+				default:
+					t.Fatal("wait_session did not return while client setup was blocked")
+				}
+
+				unblock()
+				synctest.Wait()
+				if calls != 0 {
+					t.Fatalf("expired wait sent %d lookups", calls)
+				}
+				_, got, err := s.waitSession(t.Context(), nil, waitSessionArgs{SessionID: "retry", WaitSeconds: new(0)})
+				if err != nil || got.Session.SessionID != "retry" || calls != 1 {
+					t.Errorf("retry = %+v, %v, with %d lookups, want the live session and one lookup", got, err, calls)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitSessionSharesSetupAndLookupDeadline(t *testing.T) {
+	t.Parallel()
+	const (
+		toolCap   = 5 * time.Second
+		setupTime = time.Second
+	)
+	for _, tc := range []struct {
+		name        string
+		waitSeconds *int
+		callerLimit time.Duration
+		state       sandrunv1.RequestState
+		wantState   string
+		wantCalls   int
+		wantElapsed time.Duration
+	}{
+		{name: "default wait retains queued state", state: sandrunv1.RequestState_REQUEST_STATE_QUEUED, wantState: "queued", wantCalls: 2, wantElapsed: toolCap},
+		{name: "positive wait retains starting state", waitSeconds: new(4), state: sandrunv1.RequestState_REQUEST_STATE_STARTING, wantState: "starting", wantCalls: 2, wantElapsed: 4 * time.Second},
+		{name: "earlier caller deadline returns error after queued state", callerLimit: 4 * time.Second, state: sandrunv1.RequestState_REQUEST_STATE_QUEUED, wantCalls: 2, wantElapsed: 4 * time.Second},
+		{name: "zero wait makes one lookup", waitSeconds: new(0), state: sandrunv1.RequestState_REQUEST_STATE_QUEUED, wantState: "queued", wantCalls: 1, wantElapsed: setupTime},
+		{name: "running returns immediately", state: sandrunv1.RequestState_REQUEST_STATE_RUNNING, wantState: "running", wantCalls: 1, wantElapsed: setupTime},
+		{name: "terminal returns immediately", state: sandrunv1.RequestState_REQUEST_STATE_FAILED, wantState: "failed", wantCalls: 1, wantElapsed: setupTime},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				budget := toolCap
+				if tc.waitSeconds != nil && *tc.waitSeconds > 0 {
+					budget = time.Duration(*tc.waitSeconds) * time.Second
+				}
+				ctx := t.Context()
+				if tc.callerLimit > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.callerLimit)
+					defer cancel()
+					budget = min(budget, tc.callerLimit)
+				}
+				deadline := start.Add(budget)
+				calls := 0
+				c := waitSessionTestClient(t, func(r *http.Request) (*http.Response, error) {
+					if got, ok := r.Context().Deadline(); !ok || !got.Equal(deadline) {
+						t.Errorf("lookup deadline = %v (set %t), want %v", got, ok, deadline)
+					}
+					calls++
+					if calls == 1 {
+						return waitSessionResponse("test", tc.state)
+					}
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})
+				s := New(Config{maxWait: toolCap, Client: func(ctx context.Context) (*sandrun.Client, error) {
+					if got, ok := ctx.Deadline(); !ok || !got.Equal(deadline) {
+						t.Errorf("setup deadline = %v (set %t), want %v", got, ok, deadline)
+					}
+					time.Sleep(setupTime)
+					return c, nil
+				}})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "test", WaitSeconds: tc.waitSeconds})
+				if tc.callerLimit > 0 {
+					if err == nil || !strings.HasPrefix(err.Error(), "deadline_exceeded:") || got.Session.SessionID != "" {
+						t.Errorf("wait_session = %+v, %v, want a caller deadline error", got, err)
+					}
+				} else if err != nil || got.Session.State != tc.wantState {
+					t.Errorf("wait_session = %+v, %v, want %q state", got, err, tc.wantState)
+				}
+				if elapsed := time.Since(start); elapsed != tc.wantElapsed || calls != tc.wantCalls {
+					t.Errorf("wait_session used %v and %d lookups, want %v and %d lookups", elapsed, calls, tc.wantElapsed, tc.wantCalls)
+				}
+			})
+		})
+	}
+}
+
+func waitSessionTestClient(t *testing.T, transport toolDeadlineTransport) *sandrun.Client {
+	t.Helper()
+	c, err := sandrun.New(sandrun.Options{BaseURL: "http://sandrun.test", APIKey: "test-key", HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func waitSessionResponse(id string, state sandrunv1.RequestState) (*http.Response, error) {
+	body, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{DevSession: &sandrunv1.DevSession{DevSessionId: id, State: state}})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/proto"}},
+		Body:       io.NopCloser(bytes.NewReader(body)),
+	}, nil
+}
+
 func TestExecTimeoutRange(t *testing.T) {
 	needPOSIX(t)
 	h := newHarness(t, Config{})
