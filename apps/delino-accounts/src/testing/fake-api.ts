@@ -6,7 +6,7 @@
  * clients without a backend. It enforces the role table roughly like the
  * server so that tests can also check server-side errors.
  */
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import {
@@ -20,6 +20,7 @@ import {
   type AutoTopUpSettings,
   type CreditGrant,
   CreditService,
+  type GetSubscriptionResponseSchema,
   type Invoice,
   type LedgerEntry,
   LedgerEntryKind,
@@ -265,8 +266,12 @@ const PAYMENT_ROLES = new Set([
 
 /** Assigns seeded usage to the given UTC month or the current month of each request. */
 export function createFakeApi({
+  subscriptionResponse,
   usageMonth,
-}: { usageMonth?: UtcMonth } = {}): FakeApi {
+}: {
+  subscriptionResponse?: MessageInitShape<typeof GetSubscriptionResponseSchema>;
+  usageMonth?: UtcMonth;
+} = {}): FakeApi {
   const fixedUsageMonth =
     usageMonth === undefined ? undefined : { ...usageMonth };
   const invitationTokens = new Map([
@@ -653,9 +658,8 @@ export function createFakeApi({
       },
       getSubscription(req) {
         record("GetSubscription", req);
-        return {
-          subscription: subscription(load(req.billingAccountId).account),
-        };
+        const { account } = load(req.billingAccountId);
+        return subscriptionResponse ?? { subscription: subscription(account) };
       },
       async startSubscription(req) {
         record("StartSubscription", req);

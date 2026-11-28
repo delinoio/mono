@@ -129,7 +129,7 @@
   "topUp.accepted": "Paddle accepted the {amount} top-up. The credit appears when the payment is confirmed.",
   "subscription.title": "Subscription",
   "subscription.loading": "Loading the subscription",
-  "subscription.price": "{price} per month. Each payment adds {price} of credit. Services need an active subscription.",
+  "subscription.price": "{price} per month. Each payment adds up to {creditCap} in credit, based on the amount paid after discounts and before tax. Services need an active subscription.",
   "subscription.pending": "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, continue the checkout.",
   "subscription.pastDue": "A renewal payment failed, and Paddle retries it. Check the payment method in the email from Paddle.",
   "subscription.endsOn": "Ends on {date}.",

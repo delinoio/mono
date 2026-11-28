@@ -14,7 +14,12 @@ import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
 import { ACCOUNT_ID, ADMIN, createFakeApi } from "../src/testing/fake-api.ts";
 import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
 
-const api = createFakeApi();
+const api = createFakeApi({
+  subscriptionResponse:
+    new URLSearchParams(window.location.search).get("subscription") === "none"
+      ? {}
+      : undefined,
+});
 const queryClient = createQueryClient();
 api.userId = ADMIN;
 const account = api.accounts.get(ACCOUNT_ID)!;
