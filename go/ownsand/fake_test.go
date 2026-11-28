@@ -493,18 +493,17 @@ func (f *fakeSandboxes) CreateSandbox(ctx context.Context, req *connect.Request[
 		panic(http.ErrAbortHandler)
 	}
 	cp.mu.Lock()
-	stall := cp.stallCreates > 0
-	if stall {
+	if cp.stallCreates > 0 {
 		cp.stallCreates--
-	}
-	cp.mu.Unlock()
-	if stall {
+		cp.mu.Unlock()
 		// The response never comes; the request ends when the caller
 		// closes the connection.
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
+	snapshot := proto.CloneOf(sb)
+	cp.mu.Unlock()
+	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: snapshot}), nil
 }
 
 func (f *fakeSandboxes) GetSandbox(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
@@ -519,7 +518,7 @@ func (f *fakeSandboxes) GetSandbox(ctx context.Context, req *connect.Request[own
 	for _, sb := range cp.created {
 		if sb.GetSandboxId() == canonicalFakeID(req.Msg.GetSandboxId()) {
 			sb.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-			return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
+			return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: proto.CloneOf(sb)}), nil
 		}
 	}
 	if canonicalFakeID(req.Msg.GetSandboxId()) != cp.sandboxID {
