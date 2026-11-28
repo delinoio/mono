@@ -511,6 +511,9 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	}
 	batch, err := h.readWatchBatch(ctx, c.OrganizationID, "", removable)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
+			return nil
+		}
 		return s.Internal(ctx, "watch queue", err)
 	}
 	if err := emit(batch); err != nil {
