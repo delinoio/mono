@@ -607,7 +607,9 @@ If the public and metrics listeners both fail during shutdown, the exit log incl
 - For runner profile template validation, `sandrun_ownsand_calls_total` counts each `ListTemplates` page and each `GetSnapshot` call with its own result code. A template miss after a successful search contributes only the successful list calls.
 - The lease holder samples the two work gauges at acquisition and every 15 seconds. The metrics listener stops serving those gauges on lease loss. A new lease period starts without labels from the previous period. Process-wide metrics remain available.
 - Each gauge keeps its last complete sample if its grouped query fails. An error in one query does not prevent the other gauge from updating. A complete sample reports zero for groups seen earlier in the lease period that are now absent.
-- The `kind` label includes `DEV_SESSION`. `sandrun_dev_session_execs_total` counts ended dev session execs by `result` (`exited`, `failed`, `sandbox_ended`). `sandrun_dev_session_transfer_bytes_total` counts the file bytes that `sandrun-api` relays, with `direction` `upload` or `download`, so that operators can see the Droplet bandwidth that dev sessions use.
+- The `kind` label includes `DEV_SESSION`.
+- `sandrun_dev_session_execs_total` counts observed terminal results by guest OS and `result` (`exited`, `failed`, `sandbox_ended`). Each `sandrun-api` process counts only the first terminal result for a given organization, dev session and lowercase exec ID. Either the initial exec stream or an attachment can record the first result. Each stream still forwards the terminal event it receives. The process keeps the claim for the 10-minute OwnSand result retention window plus the relay stream limit and write grace period, starting at the first observation.
+- `sandrun_dev_session_transfer_bytes_total` counts the file bytes that `sandrun-api` relays, with `direction` `upload` or `download`, so that operators can see the Droplet bandwidth that dev sessions use.
 
 - A webhook delivery that the server rejects for a missing or invalid signature counts with `result` `invalid_signature`.
 

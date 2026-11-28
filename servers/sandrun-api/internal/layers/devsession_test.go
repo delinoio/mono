@@ -9,10 +9,13 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -21,6 +24,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
@@ -360,9 +364,30 @@ func collectExec(t *testing.T, stream interface {
 	return out, stream.Err()
 }
 
+func newDevSessionMetricWorld(t *testing.T, timing devsession.Timing) (*workWorld, *sdkmetric.ManualReader) {
+	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	fake := ownsandfake.New()
+	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, DevSessionTiming: timing},
+		func(o *app.Options) { o.Metrics = provider })
+	return w, reader
+}
+
+func assertExitedDevSessionExecs(t *testing.T, reader *sdkmetric.ManualReader, want uint64) {
+	t.Helper()
+	assertWorkMetric(t, reader, "sandrun_dev_session_execs", attribute.NewSet(
+		attribute.String("guest_os", "LINUX"), attribute.String("result", "exited")), want, 0)
+}
+
 func TestDevSessionExecResumeOffsets(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	w, reader := newDevSessionMetricWorld(t, devsession.Timing{})
 	s, _ := w.runningSession(t)
 	ctx := t.Context()
 	client := w.env.User(w.org.Member).DevSession
@@ -428,7 +453,7 @@ func TestDevSessionExecResumeOffsets(t *testing.T) {
 	attach := func(t *testing.T, stdout, stderr int64, count int) []*sandrunv1.DevSessionExecEvent {
 		t.Helper()
 		stream, err := client.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
-			OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: execID,
+			OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: strings.ToUpper(execID),
 			StdoutOffset: stdout, StderrOffset: stderr,
 		}))
 		if err != nil {
@@ -464,6 +489,7 @@ func TestDevSessionExecResumeOffsets(t *testing.T) {
 		events := attach(t, 100, 300, 2)
 		checkGap(t, events[0], 200, 400)
 	})
+	assertExitedDevSessionExecs(t, reader, 1)
 }
 
 func TestDevSessionExecGuestTimestamps(t *testing.T) {
@@ -552,12 +578,14 @@ func TestDevSessionExecGuestTimestamps(t *testing.T) {
 
 func TestDevSessionExec(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
+	w, reader := newDevSessionMetricWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
 	ctx := context.Background()
 	s, _ := w.runningSession(t)
 	var mu sync.Mutex
 	var got ownsand.ExecParams
 	rotatedID := api.NewID()
+	var attachments atomic.Int32
+	attachReady := make(chan struct{})
 	w.fake.SetExec(func(ctx context.Context, id string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 		mu.Lock()
 		got = p
@@ -590,7 +618,15 @@ func TestDevSessionExec(t *testing.T) {
 			return nil, err
 		}
 		sig := int32(9)
-		return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, Signal: &sig}, nil
+		if attachments.Add(1) == 2 {
+			close(attachReady)
+		}
+		select {
+		case <-attachReady:
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, Signal: &sig}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	})
 	ownerKeyID, ownerKey := w.env.NewAPIKey(w.org.ID, w.org.Member)
 	owner := w.env.Bearer(ownerKey)
@@ -604,6 +640,7 @@ func TestDevSessionExec(t *testing.T) {
 	if err != nil || len(events) != 3 || events[0].GetStarted() == nil || string(events[1].GetStdout().GetData()) != "hello" || events[2].GetExited().GetExitCode() != 3 {
 		t.Fatalf("events %v %v", events, err)
 	}
+	assertExitedDevSessionExecs(t, reader, 1)
 	firstUse := w.env.Clock.Now()
 	if got := keyLastUsed(t, w.env, ownerKeyID); got == nil || !got.Equal(firstUse) {
 		t.Fatalf("last use after exec admission = %v, want %v", got, firstUse)
@@ -646,18 +683,41 @@ func TestDevSessionExec(t *testing.T) {
 		}
 	}
 
-	// Attach continues from offsets.
-	astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
-		ExecId:       rotatedID,
-		StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
-		StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData()))}))
+	assertExitedDevSessionExecs(t, reader, 1)
+
+	// Both attachments receive the retained result at the same time.
+	var attaching sync.WaitGroup
+	for range 2 {
+		attaching.Go(func() {
+			astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+				OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: rotatedID,
+				StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
+				StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData())),
+			}))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			events, err := collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
+			if err != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
+				t.Errorf("attach %v %v", events, err)
+			}
+		})
+	}
+	attaching.Wait()
+	assertExitedDevSessionExecs(t, reader, 2)
+
+	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: api.NewID(), Command: []string{"true"},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err = collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
-	if err != nil || len(events) != 2 || events[0].GetStderr().GetOffset() != 2 || events[1].GetExited().GetSignal() != 9 {
-		t.Fatalf("attach %v %v", events, err)
+	events, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return stream.Msg().GetEvent() })
+	if err != nil || len(events) != 3 || events[2].GetExited() == nil {
+		t.Fatalf("new exec %v %v", events, err)
 	}
+	assertExitedDevSessionExecs(t, reader, 3)
 
 	// Only the owner runs commands, also an organization owner cannot.
 	otherKeyID, otherKey := w.env.NewAPIKey(w.org.ID, w.org.Owner)
@@ -1274,10 +1334,10 @@ func newWorkWorldWithProvider(t *testing.T, ds devsession.Timing, fake *ownsandf
 	return newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, DevSessionTiming: ds})
 }
 
-func newWorkWorldWithOptions(t *testing.T, fake *ownsandfake.Fake, opts layers.Options) *workWorld {
+func newWorkWorldWithOptions(t *testing.T, fake *ownsandfake.Fake, opts layers.Options, appOpts ...testenv.Option) *workWorld {
 	t.Helper()
 	w := &world{fake: fake, l: &layers.Layers{}}
-	w.env = testenv.New(t, testenv.WithLayerOptions(opts, w.l))
+	w.env = testenv.New(t, append([]testenv.Option{testenv.WithLayerOptions(opts, w.l)}, appOpts...)...)
 	w.org = w.env.NewOrg("alice")
 	ww := &workWorld{world: w, osOrg: api.NewID()}
 	w.fake.AddOrg(ww.osOrg, ownsandKey('a'))
