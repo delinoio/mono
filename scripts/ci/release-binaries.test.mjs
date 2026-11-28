@@ -2411,22 +2411,51 @@ test(
     const f = fixture(t);
     const output = join(f.dir, "github-output");
     for (const [binaries, expected] of [
-      [[agent, cli], "has_manifests=true\n"],
-      [[cli], "has_manifests=false\n"],
+      [` \t\n${JSON.stringify([agent, cli])}\n\t `, "has_manifests=true\n"],
+      [JSON.stringify([cli]), "has_manifests=false\n"],
     ]) {
       writeFileSync(output, "");
-      const result = f.run(
-        ["has-manifests"],
-        { GITHUB_OUTPUT: output },
-        binaries,
-      );
+      const result = f.run(["has-manifests"], {
+        GITHUB_OUTPUT: output,
+        BINARIES: binaries,
+      });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(readFileSync(output, "utf8"), expected);
     }
-    // A malformed plan fails instead of reading as "no manifest".
-    const result = f.run(["has-manifests"], { GITHUB_OUTPUT: output }, []);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /BINARIES is not a nonempty list/);
+  },
+);
+
+test(
+  "has-manifests rejects invalid plans before writing step output",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const output = join(f.dir, "github-output");
+    const cliPlan = JSON.stringify([cli]);
+    for (const [scenario, binaries] of [
+      ["missing input", undefined],
+      ["invalid JSON", "["],
+      ["empty array", "[]"],
+      ["invalid release fields", JSON.stringify([{ ...cli, platforms: [] }])],
+      ["empty array followed by a valid plan", `[]\n${cliPlan}`],
+      [
+        "manifest plan followed by a CLI-only plan",
+        `${JSON.stringify([agent])}\n${cliPlan}`,
+      ],
+    ]) {
+      writeFileSync(output, "");
+      const result = f.run(["has-manifests"], {
+        GITHUB_OUTPUT: output,
+        BINARIES: binaries,
+      });
+      assert.equal(result.status, 1, scenario);
+      assert.match(
+        result.stderr,
+        /BINARIES is not a nonempty list of binary releases/,
+        scenario,
+      );
+      assert.equal(readFileSync(output, "utf8"), "", scenario);
+    }
   },
 );
 
