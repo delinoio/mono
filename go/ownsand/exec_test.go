@@ -279,6 +279,8 @@ func TestExecQuietSessionExpiriesDoNotHitFailureCap(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
 	cp.agent.run = func(_ []string, e *fakeExec) {
 		<-gate
 		e.write(0, []byte("line 0\n"))
@@ -290,7 +292,7 @@ func TestExecQuietSessionExpiriesDoNotHitFailureCap(t *testing.T) {
 			return p2pAction{endAfterStarted: true, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}
 		}
 		if n == quietRotations+1 {
-			close(gate)
+			releaseGate()
 		}
 		return p2pAction{}
 	}
@@ -1989,6 +1991,8 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
 	cp.agent.run = func(_ []string, e *fakeExec) {
 		<-gate
 		e.write(0, []byte("line 0\n"))
@@ -2002,7 +2006,7 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 			return p2pAction{afterStarted: retire}
 		}
 		if n == quietRotations+1 {
-			close(gate)
+			releaseGate()
 		}
 		return p2pAction{}
 	}
