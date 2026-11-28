@@ -44,6 +44,15 @@ export function connectCodeOf(error: unknown): Code | undefined {
   return undefined;
 }
 
+const redactedWireErrors = new WeakSet<ConnectError>();
+
+function isServerStreamError(error: ConnectError): boolean {
+  // Connect-ES 2.3.0 marks decoded errors with this internal field. Use a
+  // public provenance API when Connect exposes one. Track redacted copies
+  // in the SDK because Connect reserves writes to the field for its decoder.
+  return redactedWireErrors.has(error) || error.isWireError === true;
+}
+
 /**
  * Reports whether a failed stream call can continue on a new stream: a
  * transport interruption without a status from the server (a network or
@@ -58,18 +67,18 @@ export function isRetryableStreamError(error: unknown): boolean {
     // A fetch or body read failure that Connect did not wrap.
     return !(error instanceof SandRunError);
   }
-  if (hasConfigErrorCause(error)) {
-    // Connect wraps an interceptor failure, for example a token source that
-    // returned no token. A new stream fails in the same way.
-    return false;
-  }
-  if (error.cause !== undefined && !(error.cause instanceof ConnectError)) {
-    return true;
-  }
-  if (
-    error.rawMessage.startsWith("protocol error: missing EndStreamResponse")
-  ) {
-    return true;
+  if (!isServerStreamError(error)) {
+    if (hasConfigErrorCause(error)) {
+      // Connect wraps an interceptor failure, for example a token source that
+      // returned no token. A new stream fails in the same way.
+      return false;
+    }
+    if (
+      (error.cause !== undefined && !(error.cause instanceof ConnectError)) ||
+      error.rawMessage.startsWith("protocol error: missing EndStreamResponse")
+    ) {
+      return true;
+    }
   }
   switch (error.code) {
     case Code.Unavailable:
@@ -172,6 +181,9 @@ function redactChain(
       cause,
     );
     copy.details = value.details;
+    if (isServerStreamError(value)) {
+      redactedWireErrors.add(copy);
+    }
     return copy;
   }
   const message = redactText(value.message, secrets);
