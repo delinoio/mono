@@ -112,7 +112,7 @@ export function ApiKeysPage() {
               {keys.map((k) => (
                 <li key={k.apiKeyId} className="list-row">
                   <div className="list-main">
-                    <span className="list-title">
+                    <span className="list-title api-key-title">
                       {k.name} · {t(labels.apiKeyState[k.state])}
                     </span>
                     <span className="muted">

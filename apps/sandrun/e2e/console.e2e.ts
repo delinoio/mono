@@ -4011,7 +4011,119 @@ describe("runner profiles", () => {
   });
 });
 
+function measureApiKeyTitle(keyName: string) {
+  const list = document.querySelector('ul[aria-label="Personal API keys"]');
+  const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
+    (element) => element.textContent === keyName + " · Active",
+  );
+  const name = title?.firstChild;
+  const column = title?.closest(".list-main");
+  const revoke = title?.closest("li")?.querySelector("button");
+  if (!list || !title || !(name instanceof Text) || !column || !revoke) {
+    throw new Error("Missing active API key row for " + keyName);
+  }
+
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const fragments = Array.from(range.getClientRects()).filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  const fits = (bounds: DOMRect) =>
+    fragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const revokeLeft = revoke.getBoundingClientRect().left;
+  const titleLines = new Set(fragments.map((rect) => rect.top)).size;
+
+  range.setStart(name, 0);
+  range.setEnd(name, keyName.length);
+  const nameLines = new Set(
+    Array.from(range.getClientRects(), (rect) => rect.top),
+  ).size;
+
+  const root = document.documentElement;
+  return {
+    nameLines,
+    titleLines,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(list.getBoundingClientRect()),
+    clearsRevoke: fragments.every((rect) => rect.right <= revokeLeft),
+    viewportWidth: root.clientWidth,
+    documentWidth: root.scrollWidth,
+  };
+}
+
 describe("personal API keys", () => {
+  test("wraps a 64-character key name clear of Revoke at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/api-keys`);
+    await screen.getByRole("button", "Create API key").tap();
+    const name = "W".repeat(64);
+    await browser.keyboard.type(name);
+    await screen.getByRole("button", "Create key").tap();
+    const secret = screen.getByRole("dialog", "Your new personal API key");
+    await secret.getByRole("button", "Done").tap();
+    await expect(secret).toBeHidden();
+    await browser.setViewport({ width: 320, height: 844 });
+
+    const title = screen.getByText(name + " · Active", { exact: true });
+    const row = screen.getByRole("listitem").filter({ hasText: name });
+    const revoke = row.getByRole("button", "Revoke", { exact: true });
+    await expect(title).toBeVisible();
+    await expect(revoke).toBeVisible();
+
+    const layout = await browser.evaluate(measureApiKeyTitle, name);
+    expect(layout.nameLines).toBeGreaterThan(1);
+    expect(layout.fitsTextColumn).toBe(true);
+    expect(layout.fitsList).toBe(true);
+    expect(layout.clearsRevoke).toBe(true);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.documentWidth).toBe(layout.viewportWidth);
+
+    await revoke.tap();
+    const confirmation = screen.getByRole("alertdialog", `Revoke ${name}?`, {
+      exact: true,
+    });
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole("button", "Cancel").tap();
+    await expect(confirmation).toBeHidden();
+    await expect(title).toBeVisible();
+    await expect(revoke).toBeVisible();
+  });
+
+  test("keeps a short key title on one line beside Revoke at 1024 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/api-keys`);
+
+    const name = "claude-on-laptop";
+    const row = screen.getByRole("listitem").filter({ hasText: name });
+    await expect(
+      row.getByText(name + " · Active", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      row.getByRole("button", "Revoke", { exact: true }),
+    ).toBeVisible();
+
+    const layout = await browser.evaluate(measureApiKeyTitle, name);
+    expect(layout.titleLines).toBe(1);
+    expect(layout.clearsRevoke).toBe(true);
+  });
+
   test("shows a new key once and closes the dialog with Escape", async ({
     app,
     screen,
