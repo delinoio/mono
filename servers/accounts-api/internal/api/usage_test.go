@@ -792,6 +792,104 @@ func TestBillingStatusPollRechecksSuspensionAfterLockWait(t *testing.T) {
 	}
 }
 
+func TestListLinkedOrganizationsRechecksSuspensionAfterLockWait(t *testing.T) {
+	t.Parallel()
+	const suspended = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+	for _, tc := range []struct {
+		name            string
+		crossesDeadline bool
+		pageSize        int32
+	}{
+		{name: "deadline passes", crossesDeadline: true},
+		{name: "deadline stays in the future"},
+		{name: "deadline passes with pagination", crossesDeadline: true, pageSize: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Unpaid account").GetBillingAccountId()
+			orgID := newOrg(t)
+			initial := link(t, env, accountID, orgID, owner.ID, "First").GetStatus()
+			deadline := initial.GetSuspendTime().AsTime()
+			if initial.GetStatus() != blocked || initial.GetSuspendTime() == nil {
+				t.Fatalf("first link must start blocked with a deadline: %v", initial)
+			}
+			var future *accountsv1.OrganizationBillingStatus
+			if tc.pageSize == 1 {
+				env.Clock.Advance(time.Minute)
+				future = link(t, env, accountID, newOrg(t), owner.ID, "Second").GetStatus()
+				if future.GetStatus() != blocked || !future.GetSuspendTime().AsTime().After(deadline) {
+					t.Fatalf("second link must have a later deadline: %v", future)
+				}
+			}
+			env.Clock.Advance(deadline.Add(-15 * time.Second).Sub(env.Clock.Now()))
+
+			client := env.BillingUsage(owner.ID)
+			request := &accountsv1.ListLinkedOrganizationsRequest{BillingAccountId: accountID, PageSize: tc.pageSize}
+			var page *connect.Response[accountsv1.ListLinkedOrganizationsResponse]
+			err := raceLockWait(t, env, "organization links table lock", func(tx pgx.Tx) {
+				execTx(t, tx, `LOCK TABLE organization_links IN ACCESS EXCLUSIVE MODE`)
+			}, func(pgx.Tx) {
+				if tc.crossesDeadline {
+					env.Clock.Advance(deadline.Sub(env.Clock.Now()))
+				}
+			}, func() error {
+				var err error
+				page, err = client.ListLinkedOrganizations(ctx(), connect.NewRequest(request))
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			stored, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", orgID)
+			if err != nil || !found {
+				t.Fatalf("read stored first link: found = %t, error = %v", found, err)
+			}
+			want := blocked
+			if tc.crossesDeadline {
+				want = suspended
+			}
+			links := page.Msg.GetLinkedOrganizations()
+			if len(links) != 1 || links[0].GetOrganizationId() != orgID ||
+				links[0].GetStatus().GetStatus() != want || links[0].GetStatus().GetSequence() != stored.Sequence {
+				t.Fatalf("first page = %v, want %s at stored sequence %d for %s", page.Msg, want, stored.Sequence, orgID)
+			}
+			if stored.Status.Proto() != want ||
+				(tc.crossesDeadline && stored.Sequence <= initial.GetSequence()) ||
+				(!tc.crossesDeadline && stored.Sequence != initial.GetSequence()) {
+				t.Fatalf("stored first link = %s at sequence %d, want %s with the corresponding change from sequence %d",
+					stored.Status, stored.Sequence, want, initial.GetSequence())
+			}
+			t.Logf("confirmed PostgreSQL lock wait and stored first link at sequence %d -> %d (%s)",
+				initial.GetSequence(), stored.Sequence, stored.Status)
+
+			token := page.Msg.GetNextPageToken()
+			if future == nil {
+				if token != "" {
+					t.Fatalf("unexpected token for the only link: %q", token)
+				}
+				return
+			}
+			if token == "" {
+				t.Fatal("first page is missing a token for the second link")
+			}
+			next, err := client.ListLinkedOrganizations(ctx(), connect.NewRequest(&accountsv1.ListLinkedOrganizationsRequest{
+				BillingAccountId: accountID, PageSize: tc.pageSize, PageToken: token,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			links = next.Msg.GetLinkedOrganizations()
+			if len(links) != 1 || links[0].GetOrganizationId() != future.GetOrganizationId() ||
+				links[0].GetStatus().GetStatus() != blocked || links[0].GetStatus().GetSequence() != future.GetSequence() ||
+				next.Msg.GetNextPageToken() != "" {
+				t.Fatalf("second page = %v, want only the second link at its original blocked sequence %d", next.Msg, future.GetSequence())
+			}
+		})
+	}
+}
+
 func TestLinkOrganizationRoles(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
