@@ -158,6 +158,10 @@ func (k *kernelFetch) seed(data []byte) {
 	if err := os.WriteFile(k.kernel(), data, 0o644); err != nil {
 		k.t.Fatal(err)
 	}
+	// Set the fixture mode explicitly because the umask can narrow it on creation.
+	if err := os.Chmod(k.kernel(), 0o644); err != nil {
+		k.t.Fatal(err)
+	}
 }
 
 // command builds one helper run; extra holds more environment variables.
