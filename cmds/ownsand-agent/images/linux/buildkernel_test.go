@@ -13,11 +13,11 @@ import (
 )
 
 // stubKernelDocker replaces docker for build-kernel.sh. It records its
-// arguments, one per line, in $STUB_LOG_DIR/docker.args and writes the kernel
+// NUL-separated arguments in $STUB_LOG_DIR/docker.args and writes the kernel
 // and config using the production copy commands against the mounted stage.
 const stubKernelDocker = `#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$@" >"$STUB_LOG_DIR/docker.args"
+printf '%s\0' "$@" >"$STUB_LOG_DIR/docker.args"
 out_dir=""
 out_name=""
 prev=""
@@ -181,7 +181,7 @@ func (b *kernelBuild) dockerArgs() []string {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 }
 
 // cacheMounts returns every -v argument that mounts at /cache.
@@ -196,8 +196,8 @@ func cacheMounts(args []string) []string {
 }
 
 // wantCacheMount fails the test unless docker ran with exactly one cache
-// mount of the host directory dir, which must exist.
-func (b *kernelBuild) wantCacheMount(dir string) {
+// mount of the host directory dir, which must exist. It returns the recorded source.
+func (b *kernelBuild) wantCacheMount(dir string) string {
 	b.t.Helper()
 	args := b.dockerArgs()
 	if args == nil {
@@ -207,10 +207,12 @@ func (b *kernelBuild) wantCacheMount(dir string) {
 	if len(mounts) != 1 || mounts[0] != dir+":/cache" {
 		b.t.Fatalf("cache mounts = %q, want [%q]", mounts, dir+":/cache")
 	}
-	info, err := os.Stat(dir)
+	source := strings.TrimSuffix(mounts[0], ":/cache")
+	info, err := os.Stat(source)
 	if err != nil || !info.IsDir() {
-		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", dir, err)
+		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", source, err)
 	}
+	return source
 }
 
 // realPath resolves symbolic links of a directory the way the script's
@@ -269,6 +271,37 @@ func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 	}
 	b.wantCacheMount(filepath.Join(realPath(t, filepath.Dir(cache)), "kernel cache dir"))
+}
+
+func TestBuildKernelAbsoluteCachePreservesTrailingNewlines(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, suffix string }{
+		{"one newline", "\n"},
+		{"two newlines", "\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newKernelBuild(t)
+			sibling := filepath.Join(t.TempDir(), "kernel-cache")
+			cache := sibling + tc.suffix
+			if err := os.Mkdir(cache, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const archive = "linux-6.18.64.tar.xz"
+			if err := os.WriteFile(filepath.Join(cache, archive), []byte("archive"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := b.run(&cache); err != nil {
+				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+			}
+			source := b.wantCacheMount(realPath(t, cache))
+			if _, err := os.Stat(filepath.Join(source, archive)); err != nil {
+				t.Fatalf("seeded archive is missing from the mounted cache: %v", err)
+			}
+			if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+				t.Fatalf("cache path without trailing newlines should be absent, stat error: %v", err)
+			}
+		})
+	}
 }
 
 // Without an override the cache is under $HOME/.cache/ownsand-kernel.
