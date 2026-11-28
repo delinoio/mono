@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -159,20 +160,26 @@ func TestLockContenderHelper(t *testing.T) {
 	}
 	if guestOS := ownsandv1.GuestOs(guest); guestOS != ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED {
 		opts := Options{
+			ImagesDir:   dir,
 			GuestOS:     guestOS,
 			ISO:         filepath.Join(dir, "missing.iso"),
 			IPSW:        filepath.Join(dir, "missing.ipsw"),
 			GuestBinary: os.Getenv(lockContenderBinEnv),
+			Logger:      lockTestLogger(),
 		}
-		prepared, err := Prepare(opts)
-		if err != nil {
-			t.Fatalf("prepare build: %v", err)
+		want := ErrUnsupported
+		switch guestOS {
+		case ownsandv1.GuestOs_GUEST_OS_MACOS:
+			if _, err := macOSBuilder(); runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && err == nil {
+				want = ErrBuildInProgress
+			}
+		case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
+			if runtime.GOOS == "windows" {
+				want = ErrBuildInProgress
+			}
 		}
-		if prepared.opts.GuestBinary != opts.GuestBinary {
-			t.Fatalf("prepared build uses %q, want the original helper %q", prepared.opts.GuestBinary, opts.GuestBinary)
-		}
-		if err := prepared.Build(t.Context(), dir, lockTestLogger()); !errors.Is(err, ErrBuildInProgress) {
-			t.Fatalf("want ErrBuildInProgress, got %v", err)
+		if err := Build(t.Context(), opts); !errors.Is(err, want) {
+			t.Fatalf("Build error = %v, want %v", err, want)
 		}
 		return
 	}
@@ -338,8 +345,8 @@ func fakeGuestBinary(t *testing.T, guest ownsandv1.GuestOs) string {
 	return path
 }
 
-// TestBuildRefusesWhileAnotherProcessBuilds checks that a prepared build
-// reaches the destination lock with each supported helper format.
+// TestBuildRefusesWhileAnotherProcessBuilds checks that a build rejects an
+// unsupported host before it checks the destination lock for contention.
 func TestBuildRefusesWhileAnotherProcessBuilds(t *testing.T) {
 	macOS := ownsandv1.GuestOs_GUEST_OS_MACOS
 	windows := ownsandv1.GuestOs_GUEST_OS_WINDOWS
@@ -361,8 +368,8 @@ func TestBuildRefusesWhileAnotherProcessBuilds(t *testing.T) {
 			dir := imageDir(t, imagesDir, tc.guest)
 			startLockHolder(t, dir)
 			runLockContender(t, imagesDir, tc.guest, tc.helper)
-			if _, err := os.Stat(filepath.Join(images.BuildDir(dir), stagingSentinel)); err != nil {
-				t.Fatalf("Build touched the staging directory of the holder: %v", err)
+			if data, err := os.ReadFile(filepath.Join(images.BuildDir(dir), stagingSentinel)); err != nil || string(data) != "staged" {
+				t.Fatalf("Build touched the staging directory of the holder: %q, %v", data, err)
 			}
 		})
 	}

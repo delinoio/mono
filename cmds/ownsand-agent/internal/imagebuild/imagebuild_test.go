@@ -140,3 +140,30 @@ func TestBuildChecksTheGuestBinary(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildUnsupportedDoesNotCreateImagesDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires a host that cannot build either guest image")
+	}
+	for _, guestOS := range []ownsandv1.GuestOs{
+		ownsandv1.GuestOs_GUEST_OS_MACOS,
+		ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+	} {
+		t.Run(guestOS.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			imagesDir := filepath.Join(dir, "images")
+			err := Build(t.Context(), Options{
+				ImagesDir:   imagesDir,
+				GuestOS:     guestOS,
+				GuestBinary: fakeGuestBinary(t, guestOS),
+				ISO:         filepath.Join(dir, "missing.iso"),
+			})
+			if !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("Build error = %v, want ErrUnsupported", err)
+			}
+			if _, err := os.Lstat(imagesDir); !os.IsNotExist(err) {
+				t.Fatalf("unsupported build changed the images path: %v", err)
+			}
+		})
+	}
+}

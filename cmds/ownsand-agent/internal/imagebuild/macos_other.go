@@ -4,12 +4,8 @@
 
 package imagebuild
 
-import (
-	"context"
-	"fmt"
-)
+import "fmt"
 
-// buildMacOS needs Virtualization.framework (cgo) on an Apple silicon Mac.
-func buildMacOS(context.Context, string, Options) error {
-	return fmt.Errorf("%w: macOS images are built on an Apple silicon Mac by an agent built with cgo", ErrUnsupported)
+func macOSBuilder() (imageBuilder, error) {
+	return nil, fmt.Errorf("%w: macOS images are built on an Apple silicon Mac by an agent built with cgo", ErrUnsupported)
 }
