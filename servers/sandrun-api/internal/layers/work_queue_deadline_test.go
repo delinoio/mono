@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -248,6 +249,202 @@ func TestWarmBindingSamePass(t *testing.T) {
 		})
 	}
 }
+
+func TestWarmAssignmentRollback(t *testing.T) {
+	t.Parallel()
+	const (
+		queued   = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		starting = sandrunv1.RequestState_REQUEST_STATE_STARTING
+	)
+	for _, tc := range []struct {
+		name           string
+		deferred       bool
+		dropCommitAck  bool
+		failRunnerRead bool
+		runnerMoved    bool
+		first, second  sandrunv1.RequestState
+		runnerReads    int
+		runnerLocks    int
+		createCalls    int
+	}{
+		{name: "statement_error", first: queued, second: starting, runnerReads: 1, runnerLocks: 2, createCalls: 1},
+		{name: "commit_rejected", deferred: true, first: queued, second: starting, runnerReads: 1, runnerLocks: 2, createCalls: 1},
+		{name: "runner_read_failed", failRunnerRead: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 2},
+		{name: "runner_changed_profile", runnerMoved: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 2},
+		{name: "commit_ack_lost", dropCommitAck: true, first: starting, second: queued, runnerLocks: 1, createCalls: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			w := newWorkWorld(t, devsession.Timing{})
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
+			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			var runnerID string
+			eventually(t, "one warm runner", func() bool {
+				err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 AND state = $2",
+					profileID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM)).Scan(&runnerID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatal(err)
+				}
+				return err == nil
+			})
+
+			var newProfileID string
+			if tc.runnerMoved {
+				newProfileID = w.createProfile(t, devProfileProto("other", 0, 0))
+			}
+			w.env.StopBackground()
+			parked := lease.Lease{DB: w.env.DB, InstanceID: "parked"}
+			if held, err := parked.TryAcquire(ctx); err != nil || !held {
+				t.Fatalf("park lease: held=%v, err=%v", held, err)
+			}
+			defer parked.Release()
+
+			member := w.env.User(w.org.Member)
+			first := w.createSession(t, member, profileID).GetDevSessionId()
+			w.env.Clock.Advance(time.Millisecond)
+			second := w.createSession(t, member, profileID).GetDevSessionId()
+
+			trace := &warmAssignmentTrace{runnerID: runnerID}
+			switch {
+			case tc.failRunnerRead:
+				trace.beforeRead = func(_ context.Context, conn *pgx.Conn) { _ = conn.PgConn().Conn().Close() }
+			case tc.runnerMoved:
+				trace.beforeRead = func(ctx context.Context, _ *pgx.Conn) {
+					if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET runner_profile_id = $2 WHERE runner_id = $1",
+						runnerID, newProfileID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			proxy := newAdmissionProxy(t, admissionDropAck)
+			proxy.commitAfterQuery = "UPDATE requests SET start_attempts = start_attempts + 1"
+			var replica layers.Layers
+			replicaEnv := w.env.NewReplica(t, testenv.WithLayers(w.fake, &replica), func(o *app.Options) {
+				cfg := o.DB.Pool.Config()
+				cfg.ConnConfig.Tracer = trace
+				if tc.dropCommitAck {
+					if cfg.ConnConfig.TLSConfig != nil || len(cfg.ConnConfig.Fallbacks) != 0 {
+						t.Skip("the PostgreSQL wire fault fixture requires sslmode=disable")
+					}
+					cfg.ConnConfig.DialFunc = proxy.dial
+				}
+				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				o.DB = &db.DB{Pool: pool}
+			})
+			if !tc.dropCommitAck {
+				trigger := "CREATE TRIGGER fail_start BEFORE UPDATE ON requests"
+				if tc.deferred {
+					trigger = "CREATE CONSTRAINT TRIGGER fail_start AFTER UPDATE ON requests DEFERRABLE INITIALLY DEFERRED"
+				}
+				// Scope the failure to the first request's start attempt.
+				if _, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
+					CREATE FUNCTION fail_start() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN RAISE EXCEPTION 'start attempt failed'; END; $$;
+					%s FOR EACH ROW
+					WHEN (OLD.request_id = '%s'::uuid AND NEW.start_attempts > OLD.start_attempts)
+					EXECUTE FUNCTION fail_start();
+				`, trigger, first)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			dispatchCtx := context.WithValue(ctx, manualDispatchKey{}, true)
+			replica.Engine.Pass(dispatchCtx, w.org.ID)
+			if tc.dropCommitAck && proxy.armed.Load() {
+				t.Fatal("the proxy did not drop the warm assignment's COMMIT acknowledgement")
+			}
+			if !strings.Contains(replicaEnv.Logs.String(), "dispatch_assign_failed") {
+				t.Fatal("warm assignment failure was not logged")
+			}
+			assertRequest := func(id string, want sandrunv1.RequestState) {
+				t.Helper()
+				req := workRequest(t, w, id)
+				var wantRunner string
+				var attempts int32
+				if want == starting {
+					wantRunner, attempts = runnerID, 1
+				}
+				if req.GetState() != want || req.GetRunnerId() != wantRunner || req.GetStartAttempts() != attempts {
+					t.Fatalf("request %s: state=%s, runner=%q, attempts=%d, want %s, %q, %d",
+						id, req.GetState(), req.GetRunnerId(), req.GetStartAttempts(), want, wantRunner, attempts)
+				}
+			}
+			assertRequest(first, tc.first)
+			assertRequest(second, tc.second)
+			var wantBinding string
+			switch {
+			case tc.first == starting:
+				wantBinding = first
+			case tc.second == starting:
+				wantBinding = second
+			}
+			if got := w.runner(t, runnerID).GetRequestId(); got != wantBinding {
+				t.Fatalf("warm runner binding = %q, want %q", got, wantBinding)
+			}
+			if trace.reads != tc.runnerReads || trace.locks != tc.runnerLocks {
+				t.Fatalf("warm runner reads = %d, locks = %d, want %d and %d", trace.reads, trace.locks, tc.runnerReads, tc.runnerLocks)
+			}
+			if got := w.fake.Calls("CreateSandbox"); got != tc.createCalls {
+				t.Fatalf("CreateSandbox calls = %d, want %d", got, tc.createCalls)
+			}
+			t.Logf("first request %s, second request %s, warm runner re-reads %d, warm runner locks %d, new CreateSandbox calls %d",
+				tc.first, tc.second, trace.reads, trace.locks, tc.createCalls-1)
+
+			switch {
+			case tc.dropCommitAck:
+				replica.Engine.Pass(dispatchCtx, w.org.ID)
+				assertRequest(first, starting)
+				assertRequest(second, queued)
+				if trace.snapshots != 2 || trace.locks != 1 || w.fake.Calls("CreateSandbox") != 3 {
+					t.Fatalf("next pass: snapshots=%d, locks=%d, CreateSandbox calls=%d, want 2, 1, 3",
+						trace.snapshots, trace.locks, w.fake.Calls("CreateSandbox"))
+				}
+				t.Log("next pass loaded the committed binding and sent the queued request to the cold path")
+			case tc.failRunnerRead:
+				replica.Engine.Pass(dispatchCtx, w.org.ID)
+				assertRequest(first, queued)
+				assertRequest(second, starting)
+				if trace.snapshots != 2 || w.fake.Calls("CreateSandbox") != 2 {
+					t.Fatalf("next pass: snapshots=%d, CreateSandbox calls=%d, want 2 and 2",
+						trace.snapshots, w.fake.Calls("CreateSandbox"))
+				}
+				t.Log("next pass loaded the idle runner again and assigned it to the second request")
+			}
+		})
+	}
+}
+
+type warmAssignmentTrace struct {
+	runnerID                string
+	beforeRead              func(context.Context, *pgx.Conn)
+	reads, locks, snapshots int
+}
+
+func (g *warmAssignmentTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if ctx.Value(manualDispatchKey{}) == nil {
+		return ctx
+	}
+	switch {
+	case strings.HasSuffix(q.SQL, "FROM runners WHERE runner_id = $1 FOR UPDATE") && q.Args[0] == g.runnerID:
+		g.locks++
+	case strings.HasSuffix(q.SQL, "FROM runners WHERE organization_id = $1 AND runner_id = $2") && q.Args[1] == g.runnerID:
+		g.reads++
+		if g.beforeRead != nil {
+			g.beforeRead(ctx, conn)
+			g.beforeRead = nil
+		}
+	case strings.HasSuffix(q.SQL, "FROM runners WHERE organization_id = $1 AND state = ANY($2) ORDER BY create_time, runner_id"):
+		g.snapshots++
+	}
+	return ctx
+}
+
+func (*warmAssignmentTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestColdBindingQueueDeadline(t *testing.T) {
 	t.Parallel()
