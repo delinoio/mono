@@ -34,16 +34,17 @@ const fixtureHelperVersion = "first-boot-fixture"
 
 type firstBootGuest struct {
 	ownsandv1connect.UnimplementedGuestServiceHandler
-	mu       sync.Mutex
-	commands [][]string
-	shutdown func()
+	mu        sync.Mutex
+	commands  [][]string
+	provision func(context.Context) (int64, error)
+	shutdown  func()
 }
 
 func (*firstBootGuest) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
 	return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: fixtureHelperVersion}), nil
 }
 
-func (g *firstBootGuest) Serve(_ context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
+func (g *firstBootGuest) Serve(ctx context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
 	req, err := stream.Receive()
 	if err != nil {
 		return err
@@ -53,13 +54,137 @@ func (g *firstBootGuest) Serve(_ context.Context, stream *connect.BidiStream[own
 	g.mu.Lock()
 	g.commands = append(g.commands, command)
 	g.mu.Unlock()
-	if slices.Equal(command, []string{"/sbin/shutdown", "-h", "now"}) {
+	if g.shutdown != nil && slices.Equal(command, []string{"/sbin/shutdown", "-h", "now"}) {
 		g.shutdown()
 		panic(http.ErrAbortHandler) // The guest disconnects without a shutdown reply.
 	}
-	exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
+	var code int64
+	if g.provision != nil {
+		code, err = g.provision(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: code}}
 	event := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: exited}}
 	return stream.Send(&ownsandv1.ServeResponse{Frame: datapath.MustNewFrame(frame.GetStreamId(), frame.GetExecRequest().GetSandboxId(), event)})
+}
+
+func dialFirstBootGuest(t *testing.T, guest *firstBootGuest) func(context.Context) (net.Conn, error) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(ownsandv1connect.NewGuestServiceHandler(guest))
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}
+}
+
+func (g *firstBootGuest) receivedCommands() [][]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.commands)
+}
+
+func TestMacOSImageFirstBootProvisioningFailure(t *testing.T) {
+	t.Parallel()
+
+	const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
+	const diagnostic = `imagebuild: provisioning command "/usr/sbin/networksetup" failed`
+	firstCommand := []string{"/usr/sbin/networksetup", "-detectnewhardware"}
+	tests := []struct {
+		name        string
+		contextErr  error
+		code        int64
+		rpcErr      error
+		wantMessage string
+	}{
+		{name: "canceled", contextErr: context.Canceled},
+		{name: "build deadline", contextErr: context.DeadlineExceeded},
+		{name: "nonzero exit", code: 7, wantMessage: diagnostic + " (exit code 7)"},
+		{
+			name:        "RPC error",
+			rpcErr:      connect.NewError(connect.CodeUnavailable, errors.New("guest helper unavailable")),
+			wantMessage: diagnostic + " (exit code 0): unavailable: guest helper unavailable",
+		},
+		{
+			name:        "RPC deadline with active build",
+			rpcErr:      connect.NewError(connect.CodeDeadlineExceeded, errors.New("guest RPC deadline")),
+			wantMessage: diagnostic + " (exit code 0): deadline_exceeded: guest RPC deadline",
+		},
+	}
+	for _, tt := range tests {
+		for _, existing := range []bool{true, false} {
+			name := tt.name + "/first install"
+			if existing {
+				name = tt.name + "/replacement"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := filepath.Join(t.TempDir(), images.MacOSDir)
+				build := images.BuildDir(dir)
+				writeMacOSFixture(t, build, "staged")
+				if existing {
+					writeMacOSFixture(t, dir, "previous")
+					if err := images.WriteMetadata(dir, images.Metadata{GuestOS: guestOS, GuestVersion: "previous"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				timeout := 10 * time.Second
+				if tt.contextErr == context.DeadlineExceeded {
+					timeout = 3 * time.Second
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				defer cancel()
+				states := make(chan vz.VirtualMachineState)
+				defer close(states)
+				exit := vzrt.WatchVMExit(states)
+				guest := &firstBootGuest{
+					provision: func(rpcCtx context.Context) (int64, error) {
+						if tt.contextErr == nil {
+							return tt.code, tt.rpcErr
+						}
+						// Hold the reply once the helper has recorded the request.
+						if tt.contextErr == context.Canceled {
+							cancel()
+						}
+						<-rpcCtx.Done()
+						return 0, rpcCtx.Err()
+					},
+				}
+				dial := dialFirstBootGuest(t, guest)
+				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+				err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: guestOS}, "", func() (string, error) {
+					return provisionAndShutdownMacOS(ctx, dial, exit, logger, time.Now(), 100*time.Millisecond)
+				})
+				if tt.contextErr != nil {
+					if !errors.Is(err, tt.contextErr) {
+						t.Errorf("build error = %v, want %v", err, tt.contextErr)
+					}
+				} else if ctx.Err() != nil || err == nil || !strings.Contains(err.Error(), tt.wantMessage) {
+					t.Errorf("build context error = %v, build error = %v, want active context and %q", ctx.Err(), err, tt.wantMessage)
+				}
+				if commands := guest.receivedCommands(); !slices.EqualFunc(commands, [][]string{firstCommand}, slices.Equal[[]string]) {
+					t.Errorf("guest command sequence = %q, want only %q", commands, firstCommand)
+				}
+				if _, err := os.Stat(filepath.Join(build, images.MetadataFile)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("staged metadata stat error = %v, want os.ErrNotExist", err)
+				}
+				if existing {
+					assertMacOSFixture(t, dir, "previous", "previous")
+				} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("destination stat error = %v, want os.ErrNotExist", err)
+				}
+			})
+		}
+	}
 }
 
 func TestMacOSImageFirstBootShutdown(t *testing.T) {
@@ -124,24 +249,12 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 					}
 				},
 			}
-			mux := http.NewServeMux()
-			mux.Handle(ownsandv1connect.NewGuestServiceHandler(guest))
-			srv := httptest.NewUnstartedServer(mux)
-			srv.Config.Protocols = new(http.Protocols)
-			srv.Config.Protocols.SetUnencryptedHTTP2(true)
-			srv.Start()
-			t.Cleanup(srv.Close)
-			dial := func(ctx context.Context) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
-			}
+			dial := dialFirstBootGuest(t, guest)
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			err := finishMacOSImage(ctx, dir, images.Metadata{GuestOS: guestOS}, "", func() (string, error) {
 				return provisionAndShutdownMacOS(ctx, dial, exit, logger, time.Now(), 100*time.Millisecond)
 			})
-			guest.mu.Lock()
-			gotCommands := slices.Clone(guest.commands)
-			guest.mu.Unlock()
+			gotCommands := guest.receivedCommands()
 			if !slices.EqualFunc(gotCommands, wantCommands, slices.Equal[[]string]) {
 				t.Fatalf("guest command sequence = %q, want %q (build error: %v)", gotCommands, wantCommands, err)
 			}

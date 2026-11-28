@@ -288,6 +288,9 @@ func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exi
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		code, err := guestsync.Run(cctx, buildSandboxID, dial, cmd)
 		cancel()
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if err != nil || code != 0 {
 			return "", fmt.Errorf("imagebuild: provisioning command %q failed (exit code %d): %v", cmd[0], code, err)
 		}

@@ -3,6 +3,7 @@
 package vzrt
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -222,19 +223,22 @@ func TestStopForCleanupStopReachesTerminal(t *testing.T) {
 }
 
 func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
-	primary := errors.New("first boot failed")
 	rejected := errors.New("framework rejected the stop")
-	m := &fakeMachine{canStop: true, stopErr: rejected}
-	// A nil-free but never closed channel: the cleanup must not wait for it.
-	start := time.Now()
-	err := stopForCleanup(primary, m, make(chan struct{}), time.Minute)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("cleanup waited %v after a rejected stop", elapsed)
-	}
-	for _, want := range []error{primary, rejected, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Fatalf("error %v does not wrap %v", err, want)
-		}
+	for _, primary := range []error{errors.New("first boot failed"), context.Canceled, context.DeadlineExceeded} {
+		t.Run(primary.Error(), func(t *testing.T) {
+			m := &fakeMachine{canStop: true, stopErr: rejected}
+			// Leave the exit channel open to check that cleanup returns after rejection.
+			start := time.Now()
+			err := stopForCleanup(primary, m, make(chan struct{}), time.Minute)
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Fatalf("cleanup waited %v after a rejected stop", elapsed)
+			}
+			for _, want := range []error{primary, rejected, ErrVMMayRun} {
+				if !errors.Is(err, want) {
+					t.Fatalf("error %v does not wrap %v", err, want)
+				}
+			}
+		})
 	}
 }
 

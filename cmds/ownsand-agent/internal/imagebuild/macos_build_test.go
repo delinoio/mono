@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/vzrt"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -34,6 +35,54 @@ func TestMacOSImagePublication(t *testing.T) {
 		t.Run(tt.name+"/first install", func(t *testing.T) {
 			testMacOSImagePublication(t, false, tt.cancelAfterBoot, tt.wantErr)
 		})
+	}
+}
+
+func TestMacOSImageProvisioningCleanup(t *testing.T) {
+	t.Parallel()
+
+	stopErr := errors.New("framework rejected the stop")
+	unconfirmedStop := errors.Join(stopErr, vzrt.ErrVMMayRun)
+	for _, contextErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		for _, tt := range []struct {
+			name    string
+			stopErr error
+		}{
+			{name: "confirmed stop"},
+			{name: "unconfirmed stop", stopErr: unconfirmedStop},
+		} {
+			t.Run(contextErr.Error()+"/"+tt.name, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), images.MacOSDir)
+				run := func(context.Context, string, ...string) ([]byte, error) {
+					return []byte(emptyDiskInventory), nil
+				}
+				mountPoints := func() ([]string, error) { return nil, nil }
+				err := withMacOSBuildDir(t.Context(), dir, slog.Default(), run, mountPoints, func(build string) error {
+					writeMacOSFixture(t, build, "staged")
+					metadata := images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS}
+					return finishMacOSImage(t.Context(), dir, metadata, "", func() (string, error) {
+						if tt.stopErr == nil {
+							return "", contextErr
+						}
+						return "", errors.Join(contextErr, tt.stopErr)
+					})
+				})
+				if !errors.Is(err, contextErr) {
+					t.Errorf("build error = %v, want %v", err, contextErr)
+				}
+				build := images.BuildDir(dir)
+				if tt.stopErr != nil {
+					if !errors.Is(err, stopErr) || !errors.Is(err, vzrt.ErrVMMayRun) {
+						t.Errorf("build error = %v, want stop failure and ErrVMMayRun", err)
+					}
+					if got, err := os.ReadFile(filepath.Join(build, images.MacOSDisk)); err != nil || string(got) != "staged" {
+						t.Errorf("staged disk = %q, %v, want retained disk", got, err)
+					}
+				} else if _, err := os.Stat(build); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("staging stat error = %v, want os.ErrNotExist", err)
+				}
+			})
+		}
 	}
 }
 
