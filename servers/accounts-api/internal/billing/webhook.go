@@ -507,11 +507,19 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
+		completed, err := hasSubscriptionCreditGrant(ctx, tx, accountID, txn.ID)
+		if err != nil {
+			return out, fmt.Errorf("read subscription credit grant: %w", err)
+		}
+		if completed {
+			out.Result = webhookIgnored
+			return out, nil
+		}
 		s.logger.WarnContext(ctx, "billing_subscription_payment_failed",
 			slog.String("billing_account_id", accountID),
 			slog.String("paddle_subscription_id", txn.SubscriptionID),
 			slog.String("paddle_transaction_id", txn.ID))
-		if err := s.enqueue(ctx, tx, accountID, NotifyPaymentFailed, "payment_failed/subscription/"+txn.ID,
+		if err := s.enqueue(ctx, tx, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
 			map[string]string{
 				notifyDetailPaymentScope:   notifyScopeSubscription,
 				notifyDetailSubscriptionID: txn.SubscriptionID,
