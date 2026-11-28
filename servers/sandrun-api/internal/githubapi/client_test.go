@@ -250,6 +250,59 @@ func TestRunners(t *testing.T) {
 	}
 }
 
+func TestFakeJITRunnerNamesAreScopedToOrganization(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const alphaID, betaID, name = 10, 20, "named-runner"
+	f.AddInstallation(alphaID, "alpha", "Organization")
+	f.AddInstallation(betaID, "beta", "Organization")
+	ctx := t.Context()
+	labels := []string{"fixture-label"}
+
+	register := func(installationID int64, org string) int64 {
+		t.Helper()
+		jit, err := c.GenerateJITConfig(ctx, installationID, org, name, 1, labels)
+		if err != nil {
+			t.Fatalf("register %q in %s: %v", name, org, err)
+		}
+		return jit.Runner.ID
+	}
+	checkRunner := func(installationID int64, org string, wantID int64) {
+		t.Helper()
+		runner, err := c.FindRunner(ctx, installationID, org, name)
+		if err != nil {
+			t.Fatalf("find %q in %s: %v", name, org, err)
+		}
+		if wantID == 0 {
+			if runner != nil {
+				t.Fatalf("find %q in %s: got runner ID %d, want no runner", name, org, runner.ID)
+			}
+			return
+		}
+		if runner == nil || runner.ID != wantID {
+			t.Fatalf("find %q in %s: got %v, want runner ID %d", name, org, runner, wantID)
+		}
+	}
+
+	alphaRunnerID := register(alphaID, "alpha")
+	checkRunner(betaID, "beta", 0)
+	betaRunnerID := register(betaID, "beta")
+	if alphaRunnerID == 0 || betaRunnerID == 0 || alphaRunnerID == betaRunnerID {
+		t.Fatalf("alpha runner ID = %d, beta runner ID = %d, want distinct nonzero IDs", alphaRunnerID, betaRunnerID)
+	}
+	checkRunner(alphaID, "alpha", alphaRunnerID)
+	checkRunner(betaID, "beta", betaRunnerID)
+
+	if _, err := c.GenerateJITConfig(ctx, betaID, "BETA", name, 7, labels); !errors.Is(err, githubapi.ErrRunnerNameTaken) {
+		t.Fatalf("register duplicate name in BETA group 7: got %v, want ErrRunnerNameTaken", err)
+	}
+	if err := c.DeleteRunner(ctx, alphaID, "alpha", alphaRunnerID); err != nil {
+		t.Fatalf("delete alpha runner: %v", err)
+	}
+	checkRunner(alphaID, "alpha", 0)
+	checkRunner(betaID, "beta", betaRunnerID)
+}
+
 func TestFakeDeleteRunnerOrganization(t *testing.T) {
 	c, f, _ := newClient(t)
 	const ownerID, otherID = 1, 2

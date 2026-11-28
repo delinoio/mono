@@ -438,7 +438,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			return
 		}
 		for _, x := range f.runners {
-			if x.Name == body.Name {
+			if strings.EqualFold(x.Org, org) && x.Name == body.Name {
 				writeJSON(w, http.StatusConflict, map[string]string{"message": "Already exists"})
 				return
 			}
