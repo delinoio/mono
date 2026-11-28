@@ -264,9 +264,6 @@ func (l *Layer) createRequestTx(ctx context.Context, tx pgx.Tx, inst *Installati
 	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name {
 		return nil, nil
 	}
-	if err := lockSurplusPool(ctx, tx, inst.ID, p.ID); err != nil {
-		return nil, err
-	}
 	req, created, err := l.engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub,
 		SourceKey: strconv.FormatInt(ev.WorkflowJob.ID, 10), PoolKey: inst.PoolKey()})
 	if err != nil {
@@ -487,9 +484,7 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 	}
 	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT r.runner_id::text FROM runners r JOIN github_runners g ON g.runner_id = r.runner_id
 		WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3 AND r.request_id IS NULL AND r.state = ANY($4)
-		AND lower(g.github_label) <> lower($5)
-		AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
-		ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
+		AND lower(g.github_label) <> lower($5) ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
 		[]int16{int16(sandrunv1.RunnerState_RUNNER_STATE_CREATING), int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING), int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)},
 		p.GitHubLabel())
 	if err != nil {
@@ -517,8 +512,9 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 		return false
 	}
 	complete := true
+	rename := &renamePool{profileID: profileID, key: pool}
 	for _, id := range ids {
-		deleted, err := l.removeIdleRunner(ctx, inst, orgID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP)
+		deleted, err := l.removeIdleRunner(ctx, inst, orgID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, rename)
 		if err != nil {
 			l.svc.Logger.WarnContext(ctx, "github_renamed_runner_delete_failed", slog.String("organization_id", orgID), slog.String("runner_id", id), slog.Any("error", err))
 			complete = false
@@ -531,6 +527,12 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 	return complete
 }
 
+// renamePool identifies the profile and pool used to select rename candidates.
+type renamePool struct {
+	profileID string
+	key       string
+}
+
 // removeIdleRunner deletes a GITHUB_JOB runner of inst's pool with reason
 // while it is in CREATING, PREPARING or WAITING_FOR_WORK without a request,
 // and reports whether it did. It decides on the current state, not on an
@@ -541,39 +543,26 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 // records the registration later, removes it and does not start the runner
 // program. Without an ACTIVE installation (or a GitHub App configuration),
 // a registered runner stays.
-func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID, runnerID string, reason sandrunv1.RunnerEndReason) (bool, error) {
+func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID, runnerID string, reason sandrunv1.RunnerEndReason, rename *renamePool) (bool, error) {
 	// Two rounds: the registration removal, then the deletion.
+	var removedID int64
 	for range 2 {
 		registered := false
 		var d *work.Runner
 		err := l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			if _, err := l.lockIdleRunnerInstallation(ctx, tx, orgID, inst); err != nil {
-				return err
-			}
-			var state int16
-			var bound bool
-			err := tx.QueryRow(ctx, "SELECT state, request_id IS NOT NULL FROM runners WHERE organization_id = $1 AND runner_id = $2 FOR UPDATE", orgID, runnerID).
-				Scan(&state, &bound)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
+			current, err := l.lockIdleRunnerInstallation(ctx, tx, orgID, inst)
 			if err != nil {
 				return err
 			}
-			switch sandrunv1.RunnerState(state) {
-			case sandrunv1.RunnerState_RUNNER_STATE_CREATING, sandrunv1.RunnerState_RUNNER_STATE_PREPARING, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK:
-			default:
+			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS && (current == nil || !current.Active()) {
 				return nil
 			}
-			if bound {
-				return nil
+			reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockUpdate, rename, removedID)
+			if err != nil || !idle {
+				return err
 			}
 			var claimed bool
 			if err := tx.QueryRow(ctx, surplusClaimExistsSQL, runnerID).Scan(&claimed); err != nil || claimed {
-				return err
-			}
-			reg, err := l.registration(ctx, tx, runnerID)
-			if err != nil {
 				return err
 			}
 			if reg != nil && !reg.removed && reg.githubRunnerID != 0 {
@@ -594,7 +583,11 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 				return false, nil
 			}
 			l.engine.RunnerChanged(d.ID)
-			l.engine.DeleteSandboxOf(ctx, orgID, d.ID)
+			// The lease-scoped reconciler can finish surplus deletion even
+			// if this instance stops after committing DELETING.
+			if reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS {
+				l.engine.DeleteSandboxOf(ctx, orgID, d.ID)
+			}
 			l.svc.WorkChanged(orgID)
 			return true, nil
 		}
@@ -613,6 +606,23 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 			if err := tx.QueryRow(ctx, surplusClaimExistsSQL, runnerID).Scan(&claimed); err != nil || claimed {
 				return err
 			}
+			if rename != nil {
+				// Recheck under the profile lock, which stays held through
+				// deregistration. Job deliveries can still update the runner.
+				reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockNone, rename, 0)
+				if err != nil || !idle || reg.githubRunnerID == 0 {
+					return err
+				}
+				if !reg.removed {
+					refused, err := l.removeKnownRegistration(ctx, tx, current, runnerID, reg)
+					if err != nil || refused {
+						return err
+					}
+				}
+				removedID = reg.githubRunnerID
+				removed = true
+				return nil
+			}
 			refused, err := l.removeRegistration(ctx, tx, current, runnerID)
 			removed = !refused
 			return err
@@ -625,6 +635,59 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 		}
 	}
 	return false, nil
+}
+
+// idleRunnerRegistration rechecks a rename candidate using the current profile
+// label. Take the profile lock before the runner lock, as label publication does.
+func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, runnerID string, lock rowLock, rename *renamePool, removedID int64) (*registration, bool, error) {
+	var label string
+	if rename != nil {
+		if err := profile.LockShare(ctx, tx, orgID, rename.profileID); err != nil {
+			return nil, false, err
+		}
+		p, err := l.profiles.Get(ctx, tx, orgID, rename.profileID)
+		if err != nil {
+			return nil, false, err
+		}
+		label = p.GitHubLabel()
+	}
+
+	var state int16
+	var bound bool
+	var profileID, pool string
+	err := tx.QueryRow(ctx, `SELECT state, request_id IS NOT NULL, runner_profile_id::text, coalesce(pool_key, '')
+		FROM runners WHERE organization_id = $1 AND runner_id = $2`+lock.clause(), orgID, runnerID).
+		Scan(&state, &bound, &profileID, &pool)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	switch sandrunv1.RunnerState(state) {
+	case sandrunv1.RunnerState_RUNNER_STATE_CREATING, sandrunv1.RunnerState_RUNNER_STATE_PREPARING, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK:
+	default:
+		return nil, false, nil
+	}
+	if bound || (rename != nil && (profileID != rename.profileID || pool != rename.key)) {
+		return nil, false, nil
+	}
+	reg, err := l.registration(ctx, tx, runnerID)
+	if err != nil {
+		return nil, false, err
+	}
+	if rename != nil {
+		if reg == nil {
+			return nil, false, nil
+		}
+		// Finish retirement of this registration if GitHub already accepted
+		// removal based on a mismatch. A new registration must qualify again.
+		confirmed := removedID != 0 && reg.removed && reg.githubRunnerID == removedID
+		if !confirmed && strings.EqualFold(reg.label, label) {
+			return nil, false, nil
+		}
+	}
+	return reg, true, nil
 }
 
 // lockIdleRunnerInstallation uses the organization deletion lock order.

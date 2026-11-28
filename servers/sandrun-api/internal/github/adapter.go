@@ -380,7 +380,7 @@ func (a *Adapter) ReclaimWarm(ctx context.Context, r *work.Runner) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return l.removeIdleRunner(ctx, inst, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED)
+	return l.removeIdleRunner(ctx, inst, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED, nil)
 }
 
 // DecorateRequests adds the GitHub job to GITHUB_JOB requests.
