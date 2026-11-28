@@ -24,8 +24,6 @@ export function useFieldAutoFocus(
   disabled: boolean | undefined,
 ) {
   const mode = React.useContext(PanelAutoFocusContext);
-  const inDialog =
-    mode === PanelAutoFocus.DialogOpening || mode === PanelAutoFocus.DialogOpen;
 
   return {
     autoFocus:
@@ -33,8 +31,11 @@ export function useFieldAutoFocus(
       (mode === PanelAutoFocus.DialogOpen && !disabled)
         ? autoFocus
         : undefined,
-    // The SDK only checks the first marker, so a disabled Dialog control can
+    // The SDK only checks the first marker, so a disabled panel control can
     // hide the next eligible target. Callers can still supply their own marker.
-    marker: autoFocus && !(inDialog && disabled) ? "" : undefined,
+    marker:
+      autoFocus && (mode === PanelAutoFocus.Default || !disabled)
+        ? ""
+        : undefined,
   };
 }
