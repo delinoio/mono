@@ -312,8 +312,8 @@ func (a *app) printDone(res proto.Message, text string) error {
 	if a.fmt == FormatJSON {
 		return a.printMessage(res)
 	}
-	fmt.Fprintln(a.env.Stderr, text)
-	return nil
+	_, err := fmt.Fprintln(a.env.Stderr, text)
+	return err
 }
 
 // ---- member ----
