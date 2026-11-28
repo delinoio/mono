@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -130,6 +131,76 @@ func requireExecRetryError(t *testing.T, err error, id string, stdout, stderr in
 			err, id, stdout, stderr, started)
 	}
 	return se
+}
+
+func TestExecCancelAndReplay(t *testing.T) {
+	const execID = "exec"
+	const output = "hello\nworld\n"
+	for _, tc := range []struct {
+		name   string
+		first  string
+		replay string
+	}{
+		{name: "split stdout", first: "hello\n", replay: "world\n"},
+		{name: "coalesced stdout", first: output},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantOffset := int64(len(tc.first))
+			attachEvents := []*sandrunv1.DevSessionExecEvent{retryStarted}
+			if tc.replay != "" {
+				attachEvents = append(attachEvents, execRetryStdout(wantOffset, tc.replay))
+			}
+			streams := [][]*sandrunv1.DevSessionExecEvent{
+				{retryStarted, execRetryStdout(0, tc.first)},
+				append(attachEvents, retryExited),
+			}
+			c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+				if index >= len(streams) {
+					return connect.NewError(connect.CodeInternal, errors.New("unexpected extra exec request"))
+				}
+				for _, ev := range streams[index] {
+					if err := send(ev); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var accepted collected
+			res, err := c.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"true"}, OnEvent: func(ev ExecEvent) error {
+				_ = accepted.on(ev)
+				if ev.Kind == ExecEventStdout {
+					cancel()
+				}
+				return nil
+			}})
+			se := requireExecRetryError(t, err, execID, wantOffset, 0, true)
+			if res != nil || !errors.Is(se, context.Canceled) {
+				t.Fatalf("result = %+v, error = %v, want nil result and wrapped context.Canceled", res, err)
+			}
+			if accepted.started != 1 || accepted.stdout.String() != tc.first {
+				t.Fatalf("exec starts = %d, stdout = %q, want 1 start and %q", accepted.started, accepted.stdout.String(), tc.first)
+			}
+
+			var replayed collected
+			res, err = c.AttachExec(t.Context(), AttachParams{
+				ExecID: se.ExecID, StdoutOffset: se.StdoutOffset, StderrOffset: se.StderrOffset, OnEvent: replayed.on,
+			})
+			if err != nil || res == nil || res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 0 ||
+				res.StdoutOffset != int64(len(output)) || res.StderrOffset != 0 || res.Incomplete {
+				t.Fatalf("attach result = %+v, error = %v, want exit code 0 and complete output at offsets (%d, 0)", res, err, len(output))
+			}
+			if replayed.started != 0 || replayed.stdout.String() != tc.replay || accepted.stdout.String()+replayed.stdout.String() != output {
+				t.Fatalf("attach starts = %d, stdout = %q, want 0 starts and %q after %q", replayed.started, replayed.stdout.String(), tc.replay, accepted.stdout.String())
+			}
+			wantCalls := []execRetryCall{{initial: true, id: execID}, {id: execID, stdout: wantOffset, stderr: 0}}
+			if calls := f.calls(); !slices.Equal(calls, wantCalls) {
+				t.Fatalf("calls = %+v, want %+v", calls, wantCalls)
+			}
+		})
+	}
 }
 
 func TestExecRetryBudgetWithoutProgress(t *testing.T) {
