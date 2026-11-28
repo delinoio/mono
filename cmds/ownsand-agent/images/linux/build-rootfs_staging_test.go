@@ -211,6 +211,39 @@ func TestSuccessfulBuildReplacesAnEarlierImage(t *testing.T) {
 	b.requireNoScratch()
 }
 
+func TestSuccessfulBuildReplacesAnImageWithALongName(t *testing.T) {
+	const formatted = "a formatted image"
+	const mkfs = `#!/usr/bin/env bash
+set -eu
+printf '%s' '` + formatted + `' > "${!#}"
+`
+	for _, length := range []int{247, 248, 255} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			b := newRootfsBuild(t)
+			name := strings.Repeat("a", length)
+			b.out = filepath.Join(b.dir, name)
+			if err := os.WriteFile(b.out, []byte("an earlier image"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(mkfs), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := b.run(stubApplets); err != nil {
+				t.Fatalf("the build failed: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(b.out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != formatted {
+				t.Fatalf("image contents = %q, want %q", data, formatted)
+			}
+			b.requireOutputDirEntries(name)
+			b.requireNoScratch()
+		})
+	}
+}
+
 func TestDirectoryAtTheOutputPathFailsTheBuild(t *testing.T) {
 	b := newRootfsBuild(t)
 	if err := os.Mkdir(b.out, 0o755); err != nil {
