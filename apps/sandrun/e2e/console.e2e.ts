@@ -1921,6 +1921,62 @@ describe("requests", () => {
     await expect(showMore).toBeHidden();
   });
 
+  test("shows the terminal state of a repeated request in its original row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.request-pagination", "terminal-overlap");
+      return null;
+    });
+    await app.open(`/orgs/${GLOBEX}/requests`);
+
+    const table = screen.getByRole("table", "Requests");
+    const showMore = screen.getByRole("button", "Show more");
+    const queued = table.getByRole("row").filter({
+      has: screen.getByText("request-49", { exact: true }),
+    });
+    const boundary = table.getByRole("row").filter({
+      has: screen.getByText("request-50", { exact: true }),
+    });
+    const sources = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:nth-child(4)',
+          ),
+          (cell) => cell.textContent,
+        ),
+      );
+    const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
+
+    await expect(boundary.getByRole("button", "Cancel")).toBeVisible();
+    await screen.getByRole("checkbox", "Show ended requests").tap();
+    await showMore.tap();
+
+    await expect(
+      boundary.getByRole("cell", "Expired", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      boundary.getByRole("cell", "Maximum queue wait reached"),
+    ).toBeVisible();
+    await expect(
+      boundary.getByRole("cell", "2 min", { exact: true }),
+    ).toBeVisible();
+    await expect(boundary.getByRole("button", "Cancel")).toBeHidden();
+    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    expect(await sources()).toEqual(firstPage);
+
+    await showMore.tap();
+    await expect(table.getByText("request-51", { exact: true })).toBeVisible();
+    await expect(showMore).toBeHidden();
+    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    expect(await sources()).toEqual([...firstPage, "request-51"]);
+  });
+
   test("shows only requests that match the selected kind and state", async ({
     app,
     screen,

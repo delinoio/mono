@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -7,6 +8,7 @@ import {
 } from "@connectrpc/connect";
 import {
   GitHubInstallationState,
+  RequestEndReason,
   RequestState,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
@@ -130,33 +132,75 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
-  if (sessionStorage.getItem("sandrun.request-pagination") === "enabled") {
+  const requestPagination = sessionStorage.getItem(
+    "sandrun.request-pagination",
+  );
+  if (
+    requestPagination === "enabled" ||
+    requestPagination === "terminal-overlap"
+  ) {
     const base = createSettingsMock(options);
     const continuation = "opaque-queue-boundary";
+    const afterOverlap = "opaque-after-overlap";
+    const request = (number: number) => ({
+      requestId: `fixture-${number}`,
+      sourceKey: `request-${number}`,
+      state: RequestState.QUEUED,
+    });
     const pages = createRouterTransport((router) => {
       router.service(WorkService, {
-        listRequests({ pageSize, pageToken }) {
-          if (
-            pageSize !== PAGE_SIZE ||
-            (pageToken !== "" && pageToken !== continuation)
-          ) {
+        listRequests({ includeEnded, pageSize, pageToken }) {
+          if (pageSize !== PAGE_SIZE) {
             throw new ConnectError(
-              "Unexpected request page",
+              "Unexpected request page size",
               Code.InvalidArgument,
             );
           }
-          const start = pageToken === "" ? 1 : PAGE_SIZE + 1;
-          return {
-            requests: Array.from(
-              { length: pageToken === "" ? PAGE_SIZE : 2 },
-              (_, i) => ({
-                requestId: `fixture-${start + i}`,
-                sourceKey: `request-${start + i}`,
-                state: RequestState.QUEUED,
-              }),
-            ),
-            nextPageToken: pageToken === "" ? continuation : "",
-          };
+          if (pageToken === "") {
+            return {
+              requests: Array.from({ length: PAGE_SIZE }, (_, i) =>
+                request(i + 1),
+              ),
+              nextPageToken: continuation,
+            };
+          }
+          if (pageToken === continuation && requestPagination === "enabled") {
+            return {
+              requests: [request(PAGE_SIZE + 1), request(PAGE_SIZE + 2)],
+            };
+          }
+          if (requestPagination === "terminal-overlap" && includeEnded) {
+            if (pageToken === continuation) {
+              const queuedAt = Date.UTC(2026, 0, 1);
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE),
+                    state: RequestState.EXPIRED,
+                    endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                    queuedAt: timestampFromMs(queuedAt),
+                    endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                  },
+                ],
+                nextPageToken: afterOverlap,
+              };
+            }
+            if (pageToken === afterOverlap) {
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE - 1),
+                    sourceKey: "changed queued source",
+                  },
+                  request(PAGE_SIZE + 1),
+                ],
+              };
+            }
+          }
+          throw new ConnectError(
+            "Unexpected request page",
+            Code.InvalidArgument,
+          );
         },
       });
     });
