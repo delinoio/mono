@@ -333,6 +333,95 @@ func testDeleteKeepsTrackedVM(t *testing.T, terminate func(*system) error) {
 	}
 }
 
+func TestSnapshotResumeFailureSourceState(t *testing.T) {
+	t.Parallel()
+	captureErr := errors.New("disk copy failed")
+	resumeErr := errors.New("HcsResumeComputeSystem failed")
+	for _, tc := range []struct {
+		name       string
+		exit       func(*testing.T, *vm, *system)
+		captureErr error
+		wantState  ownsandv1.SandboxState
+	}{
+		{
+			name: "HCS callback before forwarding",
+			exit: func(t *testing.T, v *vm, sys *system) {
+				notifySystem(sys, hcsEventSystemExited)
+				waitForSignal(t, sys.exited, "HCS exit")
+				requireOpenSignal(t, v.Exited(), "VM exit")
+			},
+			wantState: ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED,
+		},
+		{
+			name: "VM exit with capture error",
+			exit: func(t *testing.T, v *vm, sys *system) {
+				v.markExited()
+				requireOpenSignal(t, sys.exited, "HCS exit")
+			},
+			captureErr: captureErr,
+			wantState:  ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED,
+		},
+		{
+			name:      "live source",
+			wantState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := fakeSystem(neverExits)
+			registerFakeCallback(t, sys)
+			// Install the system without the asynchronous exit watcher so
+			// the fixture controls the two signals independently.
+			v := &vm{id: "sb", sys: sys, exited: make(chan struct{})}
+			var calls []string
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			info, err := v.snapshotWithPause(logger, func() error {
+				calls = append(calls, "pause")
+				return nil
+			}, func() error {
+				calls = append(calls, "resume")
+				return resumeErr
+			}, func() (vmruntime.SnapshotInfo, error) {
+				calls = append(calls, "capture")
+				if tc.exit != nil {
+					tc.exit(t, v, sys)
+				}
+				return vmruntime.SnapshotInfo{SizeBytes: 7}, tc.captureErr
+			})
+			if !slices.Equal(calls, []string{"pause", "capture", "resume"}) {
+				t.Errorf("snapshot calls = %v, want pause, capture, resume", calls)
+			}
+			if !errors.Is(err, resumeErr) {
+				t.Errorf("snapshot error = %v, want resume error", err)
+			}
+			if tc.captureErr != nil && (!errors.Is(err, tc.captureErr) || !strings.HasPrefix(err.Error(), tc.captureErr.Error())) {
+				t.Errorf("snapshot error = %v, want capture error first", err)
+			}
+			if info.SourceState != tc.wantState || info.SizeBytes != 0 {
+				t.Errorf("snapshot info = %+v, want source state %v and no capture", info, tc.wantState)
+			}
+			if !strings.Contains(logs.String(), "resume after snapshot failed") {
+				t.Errorf("missing resume failure log: %s", &logs)
+			}
+		})
+	}
+}
+
+func TestSnapshotAlreadyPausedSkipsPauseAndResume(t *testing.T) {
+	t.Parallel()
+	v := &vm{id: "sb", paused: true}
+	unexpectedCall := func() error {
+		t.Fatal("snapshot attempted to pause or resume an already paused source")
+		return nil
+	}
+	info, err := v.snapshotWithPause(slog.Default(), unexpectedCall, unexpectedCall, func() (vmruntime.SnapshotInfo, error) {
+		return vmruntime.SnapshotInfo{SizeBytes: 7}, nil
+	})
+	if err != nil || info.SizeBytes != 7 || info.SourceState != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+		t.Fatalf("snapshot = %+v, %v, want successful capture with unspecified source state", info, err)
+	}
+}
+
 func TestVMWatcherForwardsConfirmedExit(t *testing.T) {
 	for _, tc := range []string{"active handle", "closing handle", "disconnect and running status"} {
 		t.Run(tc, func(t *testing.T) {

@@ -723,16 +723,34 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	v.mu.Lock()
-	wasPaused := v.paused
-	v.mu.Unlock()
-	// A paused VM was flushed by its Pause; Pause flushes a running one. A
-	// failed resume after a completed capture fails the snapshot, so no READY
-	// record is saved for a VM that stays paused.
-	return vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
+	// A paused VM was flushed by its Pause; Pause flushes a running one.
+	return v.snapshotWithPause(r.logger,
 		func() error { return r.Pause(ctx, m) },
 		func() error { return r.Resume(context.Background(), m) },
 		func() (vmruntime.SnapshotInfo, error) { return r.captureDisk(ctx, v, dir) })
+}
+
+func (v *vm) snapshotWithPause(logger *slog.Logger, pause, resume func() error, capture func() (vmruntime.SnapshotInfo, error)) (vmruntime.SnapshotInfo, error) {
+	v.mu.Lock()
+	wasPaused, sys := v.paused, v.sys
+	v.mu.Unlock()
+	info, err := vmruntime.SnapshotWithPause(logger, v.id, wasPaused, pause, resume, capture)
+	if err != nil && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		var systemExited <-chan struct{}
+		if sys != nil {
+			systemExited = sys.exited
+		}
+		// The HCS callback can confirm exit before the runtime watcher
+		// forwards it. The manager's exit watcher finalizes the source.
+		select {
+		case <-systemExited:
+		case <-v.Exited():
+		default:
+			return info, err
+		}
+		info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+	}
+	return info, err
 }
 
 // captureDisk copies the disk of the paused VM v into dir. The copy ends

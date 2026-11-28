@@ -5,11 +5,13 @@ package sandboxes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -319,7 +321,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	info, err := m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
 	if err != nil {
 		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-			m.recordSourcePausedAfterSnapshot(sb)
+			m.recordSourcePausedAfterSnapshot(sb, vm)
 		}
 		if m.snapshotDeletedDuringCreate(claim) {
 			m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
@@ -395,16 +397,24 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 // vmruntime.SnapshotInfo.SourceState). The VM is paused while the record says
 // running, and a resume command that finds a running record returns success
 // without reaching the runtime, so the record must follow the VM. The caller
-// holds sb.cmdMu, so no other command of the sandbox moves its state meanwhile;
-// the guard skips a sandbox that ended or was dropped in the meantime. The
-// snapshot stays failed when the state cannot be published: the failure is
-// only logged, because the snapshot error is the result of the command.
-func (m *Manager) recordSourcePausedAfterSnapshot(sb *sandbox) {
+// holds sb.cmdMu, so the exit watcher can only finalize the source after
+// this command returns. Check for exit under the commit guard to leave the
+// original record available to the watcher. The snapshot error remains the
+// command result even if publishing the paused state fails.
+func (m *Manager) recordSourcePausedAfterSnapshot(sb *sandbox, vm vmruntime.VM) {
 	id := sb.rec.SandboxID
 	_, err := m.updateIf(sb, func() bool {
-		return m.sandboxes[id] == sb && !sb.ending && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+		if m.sandboxes[id] != sb || sb.ending || sb.vm != vm || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			return false
+		}
+		select {
+		case <-vm.Exited():
+			return false
+		default:
+			return true
+		}
 	}, func(r *Record) { r.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED })
-	if err != nil {
+	if err != nil && !errors.Is(err, errSandboxGone) {
 		m.logger.Error("sandbox paused by a failed snapshot could not be recorded as paused", "sandbox_id", id, "error", err)
 	}
 }

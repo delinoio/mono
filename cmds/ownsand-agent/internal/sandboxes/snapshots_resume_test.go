@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,28 +160,47 @@ func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
 }
 
 func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
-	e := newEnv(t)
-	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	snapID, err := uuidv7.NewString()
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		elapsed    time.Duration
+		wantReason ownsandv1.SandboxEndReason
+	}{
+		{"idle deadline passed", 70 * time.Minute, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+		{"deadlines pending", 10 * time.Minute, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			snapID, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	started, release := make(chan struct{}), make(chan struct{})
-	e.rt.snapStarted, e.rt.snapBlock = started, release
-	e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
-	source := e.rt.vms[id]
-	go func() {
-		<-started
-		source.stop()
-		close(release)
-	}()
+			started, release := make(chan struct{}), make(chan struct{})
+			e.rt.snapStarted, e.rt.snapBlock = started, release
+			e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
+			// The manager must reject a paused outcome if exit is confirmed
+			// before it commits the update.
+			e.rt.snapshotSourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			source := e.rt.vms[id]
+			go func() {
+				<-started
+				e.clk.Advance(tc.elapsed)
+				source.stop()
+				close(release)
+			}()
 
-	entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
-	requireSnapshotFailedClean(t, e, snapID, entry, err)
-	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
-	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
-		t.Fatalf("source end reason %v, want LOST_ON_DEVICE", reason)
+			entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+			if states := e.out.states(id); slices.Contains(states, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED) {
+				t.Errorf("published PAUSED for an exited source: %v", states)
+			}
+			waitState(t, e.m, id, finalStateFor(tc.wantReason))
+			if reason := endReason(e.m, id); reason != tc.wantReason {
+				t.Fatalf("source end reason %v, want %v", reason, tc.wantReason)
+			}
+		})
 	}
 }
 
