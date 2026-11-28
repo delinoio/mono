@@ -226,21 +226,25 @@ func realPath(t *testing.T, dir string) string {
 
 // A bare name is a Docker named volume when it reaches docker unchanged, so
 // the script mounts the directory that it created under the working
-// directory by its absolute path, where existing archives are visible.
+// directory by its absolute path, even if CDPATH contains the same name.
 func TestBuildKernelBareCacheNameMountsDirectoryUnderWorkingDirectory(t *testing.T) {
 	b := newKernelBuild(t)
-	seeded := filepath.Join(b.work, "kernel-cache")
+	name := "kernel-cache"
+	searchDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(searchDir, name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seeded := filepath.Join(b.work, name)
 	if err := os.Mkdir(seeded, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(seeded, "linux-6.18.64.tar.xz"), []byte("archive"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name := "kernel-cache"
-	if out, err := b.run(&name); err != nil {
+	if out, err := b.run(&name, "CDPATH="+searchDir); err != nil {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 	}
-	b.wantCacheMount(filepath.Join(realPath(t, b.work), "kernel-cache"))
+	b.wantCacheMount(filepath.Join(realPath(t, b.work), name))
 	if _, err := os.Stat(filepath.Join(seeded, "linux-6.18.64.tar.xz")); err != nil {
 		t.Fatalf("the seeded archive is not in the mounted directory: %v", err)
 	}
