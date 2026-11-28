@@ -544,6 +544,21 @@ func (b *imageBuild) requireRegularLock() os.FileInfo {
 	return info
 }
 
+func pathsWithPrefix(t *testing.T, dir, prefix string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths
+}
+
 func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 	b := newImageBuild(t)
 	b.seedImage("amd64")
@@ -609,9 +624,9 @@ exec "$STUB_REAL_CP" "$@"
 		t.Fatalf("want a publication lock contention error, got %v\n%s", err, out)
 	}
 	b.requireImage("amd64")
-	stages, err := filepath.Glob(filepath.Join(b.out, ".ownsand-image-stage.*"))
-	if err != nil || !slices.Equal(stages, []string{holderStage}) {
-		t.Fatalf("want only the holder's stage, got %v (glob error: %v)", stages, err)
+	stages := pathsWithPrefix(t, b.out, ".ownsand-image-stage.")
+	if !slices.Equal(stages, []string{holderStage}) {
+		t.Fatalf("want only the holder's stage, got %v", stages)
 	}
 
 	other := *b
@@ -637,9 +652,9 @@ exec "$STUB_REAL_CP" "$@"
 	if !os.SameFile(lock, b.requireRegularLock()) {
 		t.Fatal("the retry replaced the persistent lock file")
 	}
-	stages, err = filepath.Glob(filepath.Join(b.out, ".ownsand-image-stage.*"))
-	if err != nil || !slices.Equal(stages, []string{holderStage}) {
-		t.Fatalf("want only the killed publisher's stage, got %v (glob error: %v)", stages, err)
+	stages = pathsWithPrefix(t, b.out, ".ownsand-image-stage.")
+	if !slices.Equal(stages, []string{holderStage}) {
+		t.Fatalf("want only the killed publisher's stage, got %v", stages)
 	}
 }
 
