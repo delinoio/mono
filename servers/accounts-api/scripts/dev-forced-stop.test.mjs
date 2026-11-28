@@ -84,7 +84,7 @@ function parentOf(pid) {
 //   child       like drain, and the server runs a descendant that also lives
 //               until it is killed and reports its pid.
 // SIGQUIT ends the server at once like the Go runtime does.
-const fakeServer = `#!${process.execPath}
+const fakeServer = `
 // getBuiltinModule works whether the file is treated as CommonJS or as an ES
 // module, which depends on the package.json above the temporary directory.
 const net = process.getBuiltinModule("node:net");
@@ -152,6 +152,7 @@ function fakeGo(t) {
   const dir = mkdtempSync(join(tmpdir(), "accounts-api-fake-go-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "go");
+  const node = `'${process.execPath.replaceAll("'", "'\\''")}'`;
   writeFileSync(join(dir, "cancel-build.cjs"), cancelBuild);
   writeFileSync(
     file,
@@ -171,11 +172,16 @@ if [ "$FAKE_PHASE" = build ]; then
   exit 0
 fi
 while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done
-cat > "$out" <<'PROGRAM'
+cat > "$out.js" <<'PROGRAM' &&
 ${fakeServer}PROGRAM
-chmod 755 "$out"
+cat > "$out" <<'LAUNCHER' &&
+#!/bin/sh
+# Keep the server PID when starting Node.js.
+exec ${node} "$0.js" "$@"
+LAUNCHER
+chmod 755 "$out" || exit
 if [ "$FAKE_PHASE" = cancel-build ]; then
-  exec "${process.execPath}" "$(dirname "$0")/cancel-build.cjs"
+  exec ${node} "$(dirname "$0")/cancel-build.cjs"
 fi
 `,
   );
