@@ -117,6 +117,105 @@ func TestReplaceDeviceLimitsRequiresEveryField(t *testing.T) {
 	}
 }
 
+func TestReplaceDeviceLimitsPreservesOvercommit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+	dev, agent := setupAgent(t, env, org, nil)
+	request := func() *ownsandv1.ReplaceDeviceLimitsRequest {
+		return &ownsandv1.ReplaceDeviceLimitsRequest{
+			OrganizationId: org.ID, DeviceId: dev.ID, PreserveVcpuOvercommit: true,
+			Limits: &ownsandv1.DeviceLimitsInput{VcpuCount: i32(2), MemoryMib: i64(1000), DiskGib: i64(10)},
+		}
+	}
+	complete := &ownsandv1.ReplaceDeviceLimitsRequest{OrganizationId: org.ID, DeviceId: dev.ID, Limits: fullInput()}
+	owner := org.OwnerClient.Device
+	if _, err := owner.ReplaceDeviceLimits(ctx, connect.NewRequest(complete)); err != nil {
+		t.Fatal(err)
+	}
+	assertWrites := func(wantEvents, wantAudits int) {
+		t.Helper()
+		if e, a := deviceWriteCounts(t, env, org.ID, dev.ID); e != wantEvents || a != wantAudits {
+			t.Fatalf("events = %d, audits = %d, want %d, %d", e, a, wantEvents, wantAudits)
+		}
+	}
+	env.Join(org.ID, org.OwnerClient, "reader", ownsandv1.Role_ROLE_MEMBER)
+	baseEvents, baseAudits := deviceWriteCounts(t, env, org.ID, dev.ID)
+	if _, err := env.User("reader").Device.ReplaceDeviceLimits(ctx, connect.NewRequest(request())); testenv.Code(err) != connect.CodePermissionDenied {
+		t.Fatalf("member: %v", err)
+	}
+	assertWrites(baseEvents, baseAudits)
+
+	for name, client := range map[string]ownsandv1connect.DeviceServiceClient{
+		"binary": owner, "json": env.JSONDeviceClient(testenv.UserToken(org.Owner)),
+	} {
+		before, err := owner.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseEvents, baseAudits := deviceWriteCounts(t, env, org.ID, dev.ID)
+		for field, change := range map[string]func(*ownsandv1.ReplaceDeviceLimitsRequest){
+			"limits":                         func(r *ownsandv1.ReplaceDeviceLimitsRequest) { r.Limits = nil },
+			"limits.vcpu_count":              func(r *ownsandv1.ReplaceDeviceLimitsRequest) { r.Limits.VcpuCount = nil },
+			"limits.memory_mib":              func(r *ownsandv1.ReplaceDeviceLimitsRequest) { r.Limits.MemoryMib = nil },
+			"limits.disk_gib":                func(r *ownsandv1.ReplaceDeviceLimitsRequest) { r.Limits.DiskGib = nil },
+			"limits.vcpu_overcommit_percent": func(r *ownsandv1.ReplaceDeviceLimitsRequest) { r.Limits.VcpuOvercommitPercent = i32(0) },
+		} {
+			bad := request()
+			change(bad)
+			_, err := client.ReplaceDeviceLimits(ctx, connect.NewRequest(bad))
+			if testenv.Code(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), field) {
+				t.Fatalf("%s: invalid %s: %v", name, field, err)
+			}
+		}
+		got, err := owner.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+		if problem := readbackLimitsProblem(got, err, before.Msg.GetDevice().GetLimits()); problem != "" {
+			t.Fatal(problem)
+		}
+		assertWrites(baseEvents, baseAudits)
+
+		resp, err := client.ReplaceDeviceLimits(ctx, connect.NewRequest(request()))
+		if err != nil {
+			t.Fatalf("%s: preserve: %v", name, err)
+		}
+		want := &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1000, DiskGib: 10, VcpuOvercommitPercent: 200}
+		d := resp.Msg.GetDevice()
+		if !proto.Equal(d.GetLimits(), want) || d.GetEffectiveVcpuLimitCount() != 4 {
+			t.Fatalf("%s: device = %v", name, d)
+		}
+		assertWrites(baseEvents+1, baseAudits+1)
+	}
+	agent.WaitFor("preserved limits configuration", func(e *ownsandv1.AgentEnvelope) bool {
+		l := e.GetConfiguration().GetLimits()
+		return l.GetVcpuCount() == 2 && l.GetMemoryMib() == 1000 && l.GetDiskGib() == 10 && l.GetVcpuOvercommitPercent() == 200
+	})
+
+	if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET vcpu_overcommit_percent = 110 WHERE device_id = $1", dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	baseEvents, baseAudits = deviceWriteCounts(t, env, org.ID, dev.ID)
+	badStored := request()
+	badStored.Limits.VcpuCount = i32(6)
+	_, err := owner.ReplaceDeviceLimits(ctx, connect.NewRequest(badStored))
+	if testenv.Code(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "limits.vcpu_overcommit_percent") {
+		t.Fatalf("invalid stored percentage: %v", err)
+	}
+	got, err := owner.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+	if problem := readbackLimitsProblem(got, err, &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1000, DiskGib: 10, VcpuOvercommitPercent: 110}); problem != "" {
+		t.Fatal(problem)
+	}
+	assertWrites(baseEvents, baseAudits)
+
+	if _, err := owner.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.ReplaceDeviceLimits(ctx, connect.NewRequest(request())); testenv.Code(err) != connect.CodeNotFound {
+		t.Fatalf("removed device: %v", err)
+	}
+	assertWrites(baseEvents, baseAudits)
+}
+
 // TestReplaceDeviceLimitsAcceptsExplicitZero checks that an explicit zero of
 // each of vcpu_count, memory_mib and disk_gib is stored, over both codecs,
 // and that the device then cannot accept a sandbox that needs the resource.

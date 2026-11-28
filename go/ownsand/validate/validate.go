@@ -459,6 +459,17 @@ func CreateSandboxRequest(req *ownsandv1.CreateSandboxRequest) error {
 // missing one fails with its field path, before any numeric rule. It then
 // applies the numeric rules of DeviceLimits and returns the resolved limits.
 func DeviceLimitsInput(l *ownsandv1.DeviceLimitsInput) (*ownsandv1.DeviceLimits, error) {
+	return deviceLimitsInput(l, false)
+}
+
+// ReplaceDeviceLimitsInput validates the limits and their presence in the
+// selected request mode. In preservation mode the returned limits contain
+// only the capacities. The server must supply and validate the stored percentage.
+func ReplaceDeviceLimitsInput(req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.DeviceLimits, error) {
+	return deviceLimitsInput(req.GetLimits(), req.GetPreserveVcpuOvercommit())
+}
+
+func deviceLimitsInput(l *ownsandv1.DeviceLimitsInput, preserveOvercommit bool) (*ownsandv1.DeviceLimits, error) {
 	if l == nil {
 		return nil, fail("limits", "is required")
 	}
@@ -471,7 +482,11 @@ func DeviceLimitsInput(l *ownsandv1.DeviceLimitsInput) (*ownsandv1.DeviceLimits,
 	if l.DiskGib == nil {
 		return nil, fail("limits.disk_gib", "is required")
 	}
-	if l.VcpuOvercommitPercent == nil {
+	if preserveOvercommit {
+		if l.VcpuOvercommitPercent != nil {
+			return nil, fail("limits.vcpu_overcommit_percent", "must be omitted when preserve_vcpu_overcommit is true")
+		}
+	} else if l.VcpuOvercommitPercent == nil {
 		return nil, fail("limits.vcpu_overcommit_percent", "is required")
 	}
 	limits := &ownsandv1.DeviceLimits{
@@ -480,7 +495,11 @@ func DeviceLimitsInput(l *ownsandv1.DeviceLimitsInput) (*ownsandv1.DeviceLimits,
 		DiskGib:               l.GetDiskGib(),
 		VcpuOvercommitPercent: l.GetVcpuOvercommitPercent(),
 	}
-	if err := DeviceLimits(limits); err != nil {
+	check := DeviceLimits
+	if preserveOvercommit {
+		check = deviceCapacityLimits
+	}
+	if err := check(limits); err != nil {
 		return nil, err
 	}
 	return limits, nil
@@ -491,6 +510,17 @@ func DeviceLimitsInput(l *ownsandv1.DeviceLimitsInput) (*ownsandv1.DeviceLimits,
 // makes the device ineligible for new sandboxes, like a new device), and
 // vcpu_overcommit_percent is 100 to 400 in steps of 25.
 func DeviceLimits(l *ownsandv1.DeviceLimits) error {
+	if err := deviceCapacityLimits(l); err != nil {
+		return err
+	}
+	p := l.GetVcpuOvercommitPercent()
+	if p < MinVCPUOvercommitPercent || p > MaxVCPUOvercommitPercent || p%VCPUOvercommitPercentStep != 0 {
+		return fail("limits.vcpu_overcommit_percent", "must be %d to %d in steps of %d", MinVCPUOvercommitPercent, MaxVCPUOvercommitPercent, VCPUOvercommitPercentStep)
+	}
+	return nil
+}
+
+func deviceCapacityLimits(l *ownsandv1.DeviceLimits) error {
 	if l == nil {
 		return fail("limits", "is required")
 	}
@@ -502,10 +532,6 @@ func DeviceLimits(l *ownsandv1.DeviceLimits) error {
 	}
 	if l.GetDiskGib() < 0 {
 		return fail("limits.disk_gib", "must not be negative")
-	}
-	p := l.GetVcpuOvercommitPercent()
-	if p < MinVCPUOvercommitPercent || p > MaxVCPUOvercommitPercent || p%VCPUOvercommitPercentStep != 0 {
-		return fail("limits.vcpu_overcommit_percent", "must be %d to %d in steps of %d", MinVCPUOvercommitPercent, MaxVCPUOvercommitPercent, VCPUOvercommitPercentStep)
 	}
 	return nil
 }
