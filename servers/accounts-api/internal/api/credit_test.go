@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -529,6 +530,38 @@ func wantCancellationLookupLog(t *testing.T, env *testenv.Env, operation, accoun
 	t.Fatalf("no Paddle failure log for %s", operation)
 }
 
+func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID string, wantCount int, subscriptionID string, forfeited int64) {
+	t.Helper()
+	count := 0
+	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+		if line == "" {
+			continue
+		}
+		var event struct {
+			Message              string  `json:"msg"`
+			Level                string  `json:"level"`
+			BillingAccountID     string  `json:"billing_account_id"`
+			PaddleSubscriptionID *string `json:"paddle_subscription_id"`
+			ForfeitedUSDMicros   *int64  `json:"forfeited_usd_micros"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("decode log record: %v", err)
+		}
+		if event.Message != "billing_account_closed" || event.BillingAccountID != accountID {
+			continue
+		}
+		count++
+		if wantCount > 0 && (event.Level != "INFO" ||
+			event.PaddleSubscriptionID == nil || *event.PaddleSubscriptionID != subscriptionID ||
+			event.ForfeitedUSDMicros == nil || *event.ForfeitedUSDMicros != forfeited) {
+			t.Errorf("close event = %s, want INFO with subscription %q and forfeiture %d", line, subscriptionID, forfeited)
+		}
+	}
+	if count != wantCount {
+		t.Fatalf("close events for %s = %d, want %d", accountID, count, wantCount)
+	}
+}
+
 func injectMemberDeleteFailure(t *testing.T, env *testenv.Env) {
 	t.Helper()
 	// The member rows are deleted after the cancellation: fail that write.
@@ -664,6 +697,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 	injectMemberDeleteFailure(t, env)
 	wantCode(t, del(), connect.CodeInternal)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
 		t.Fatalf("Paddle subscription after the failed deletion = %s, want canceled", sub.Status)
 	}
@@ -684,6 +718,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
 	wantCode(t, del(), connect.CodeUnavailable)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	wantCancellationLookupLog(t, env, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
 	if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
 		t.Fatalf("balance after the lookup failed = %d, want %d", got, 10*usd)
@@ -698,6 +733,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 
 	env.Paddle.Fail("GET /subscriptions/", nil)
 	wantCode(t, del(), 0)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, subID, 10*usd)
 	if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 1 {
 		t.Fatalf("deletion audits after the retry = %d, want 1", n)
 	}
@@ -707,6 +743,16 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM ledger_entries WHERE billing_account_id = $1 AND kind = 'expiry'`, f.AccountID).Scan(&expiries); err != nil || expiries != 1 {
 		t.Fatalf("EXPIRY entries after the retry = %d, %v; want the credit forfeited once", expiries, err)
 	}
+}
+
+func TestDeleteBillingAccountLogsClosureWithoutSubscriptionOrCredit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+
+	_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+	wantCode(t, err, 0)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, "", 0)
 }
 
 // A 2xx answer of Paddle that does not confirm the cancellation (here an empty
