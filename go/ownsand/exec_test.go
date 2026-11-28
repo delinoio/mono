@@ -1484,6 +1484,116 @@ func TestInvalidFrameFailsItsStream(t *testing.T) {
 	}
 }
 
+func TestExecPeerSessionEndWithQueuedReplies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		invalid bool
+		cancel  bool
+	}{
+		{name: "invalid frame", invalid: true},
+		{name: "ordinary end"},
+		{name: "canceled caller", invalid: true, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const lines = 3
+			cp := newFakeCP(t)
+			cp.agent.execChunk = len("line 0\n")
+			cp.agent.run = lineRun(lines, 0)
+			cp.p2pScript = func(n int) p2pAction {
+				if n != 1 {
+					return p2pAction{}
+				}
+				act := p2pAction{
+					endAfter: lines, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE,
+					omitKeepalives: true,
+				}
+				if tc.invalid {
+					act.frameBeforeEnd = func(id uint64, sb string) *ownsandv1.DataFrame {
+						return &ownsandv1.DataFrame{StreamId: id, SandboxId: sb, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT}
+					}
+				}
+				return act
+			}
+			s := cp.handle(t, cp.client(t, TransportAuto))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			r := &recorder{}
+			var streamErr error
+			res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: func(ev ExecEvent) error {
+				if err := r.on(ev); err != nil {
+					return err
+				}
+				if ev.Kind != ExecEventStdout || ev.Offset != 0 {
+					return nil
+				}
+				// Hold delivery of later replies until the loopback peer ends the session.
+				sess := s.installedSession()
+				if sess == nil {
+					t.Fatal("no installed peer session while handling stdout")
+				}
+				select {
+				case <-sess.done:
+				case <-ctx.Done():
+					return fmt.Errorf("waiting for peer session end: %w", ctx.Err())
+				}
+				var ended *errSessionEnded
+				if !errors.As(sess.endErr, &ended) {
+					t.Fatalf("session error = %v, want ordinary session end", sess.endErr)
+				}
+				sess.mu.Lock()
+				st := sess.streams[1]
+				sess.mu.Unlock()
+				if st == nil {
+					t.Fatal("peer stream is missing while handling stdout")
+				}
+				if got := len(st.ch); got != lines-1 {
+					t.Fatalf("queued frames = %d, want %d", got, lines-1)
+				}
+				if tc.invalid {
+					select {
+					case <-st.failed:
+						streamErr = st.failErr
+					default:
+						t.Fatal("stream validation error was not latched before session end")
+					}
+				}
+				if tc.cancel {
+					cancel()
+				}
+				return nil
+			}})
+			wantSessions := 1
+			switch {
+			case tc.cancel:
+				if res != nil || !errors.Is(err, context.Canceled) || r.stdout.String() != expectedLines(1) {
+					t.Fatalf("Exec = (%+v, %v), stdout = %q, want only the first line and context.Canceled", res, err, r.stdout.String())
+				}
+			case tc.invalid:
+				var dp *DataPathError
+				if res != nil || !errors.As(err, &dp) || !errors.Is(err, streamErr) || !errors.Is(err, datapath.ErrMalformedFrame) {
+					t.Fatalf("Exec = (%+v, %v), want DataPathError wrapping the latched stream error %v", res, err, streamErr)
+				}
+				if got := r.stdout.String(); got != expectedLines(lines) {
+					t.Fatalf("stdout = %q, want %q in FIFO order", got, expectedLines(lines))
+				}
+			default:
+				if err != nil {
+					t.Fatalf("Exec after ordinary session end: %v", err)
+				}
+				checkLines(t, res, r, lines)
+				wantSessions = 2
+			}
+			cp.mu.Lock()
+			peerCalls := cp.p2pRequests
+			cp.mu.Unlock()
+			if opens, grants := cp.openSessionCount(), len(cp.authRequests()); opens != wantSessions || peerCalls != wantSessions || grants != 0 {
+				t.Fatalf("OpenSession calls = %d, peer requests = %d, AuthorizeRelay calls = %d, want (%d, %d, 0)", opens, peerCalls, grants, wantSessions, wantSessions)
+			}
+		})
+	}
+}
+
 // TestBlockedStreamDoesNotBlockOtherStreams checks that an exec whose
 // OnEvent callback waits for another operation on the same handle does not
 // deadlock the shared data channel receiver when the exec's stream queue

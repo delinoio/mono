@@ -126,6 +126,8 @@ type p2pAction struct {
 	endAfter  int // send a session-end frame after N output events
 	reason    ownsandv1.SessionEndReason
 	failAfter int // close the data channel without a session-end frame
+	// frameBeforeEnd adds a frame immediately before endAfter sends the session end.
+	frameBeforeEnd func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
 	// endNow answers an exec request with a session-end frame before any
 	// frame, so the session ends before the agent accepted the request.
 	endNow bool
@@ -1523,6 +1525,11 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		case *ownsandv1.ExecEvent_Stdout, *ownsandv1.ExecEvent_Stderr:
 			outputs++
 			if act.endAfter > 0 && outputs >= act.endAfter {
+				if act.frameBeforeEnd != nil {
+					if err := s.send(act.frameBeforeEnd(id, s.sandboxID)); err != nil {
+						return err
+					}
+				}
 				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 				time.Sleep(20 * time.Millisecond)
 				_ = s.pc.Close()
