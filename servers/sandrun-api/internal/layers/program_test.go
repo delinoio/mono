@@ -39,7 +39,10 @@ func (programAdapter) ProgramExited(req *work.Request, res *ownsand.ExecResult) 
 	return new(agent.Adapter).ProgramExited(req, res)
 }
 func (a programAdapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, error) {
-	execID := api.NewID()
+	execID := g.ProgramExecID
+	if execID == "" {
+		execID = api.NewID()
+	}
 	if _, err := g.Client.Exec(ctx, g.Runner.SandboxID, ownsand.ExecParams{ExecID: execID, Command: []string{"agent", "worker", "start"}}); err != nil {
 		return work.StartResult{}, err
 	}

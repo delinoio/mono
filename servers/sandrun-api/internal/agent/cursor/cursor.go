@@ -408,6 +408,9 @@ agent --version >/dev/null 2>&1 || exit 13
 // worker serves the one agent of the claim and exits when its claim is
 // released or at the idle release timeout (exit code 0).
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, cl *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Cursor program exec ID must be reserved before start")
+	}
 	key, err := v.hub.Credential(ctx, in, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY)
 	if err != nil {
 		return work.StartResult{}, err

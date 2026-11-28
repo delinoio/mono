@@ -162,6 +162,8 @@ type Guest struct {
 	// SandboxMaxTTL is the stored creation-time TTL for an agent session
 	// at Start, or zero if it could not be read.
 	SandboxMaxTTL time.Duration
+	// ProgramExecID is the reserved program exec ID for a Cursor start.
+	ProgramExecID string
 }
 
 // Exec runs one command in the guest and waits for its result.

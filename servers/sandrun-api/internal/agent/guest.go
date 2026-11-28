@@ -290,7 +290,10 @@ func StartProgram(ctx context.Context, g *work.Guest, p Program) (work.StartResu
 			}
 		}
 	}
-	execID := api.NewID()
+	execID := g.ProgramExecID
+	if execID == "" {
+		execID = api.NewID()
+	}
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: Command(g.Runner.GuestOS, StartScript(g.Runner.GuestOS, p)),

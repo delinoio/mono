@@ -71,6 +71,9 @@ type Runner struct {
 	EndTime          *time.Time
 	UpdateTime       time.Time
 	ChangeSeq        int64
+	// A Cursor program may have started before its outcome was recorded.
+	pendingProgramExecID string
+	legacyCursorStart    bool
 	// A pool runner can have a queued sponsor before GitHub assigns work.
 	sponsorRequestID string
 	// Pending surplus removal makes a pool runner unavailable to dispatch.
@@ -153,7 +156,8 @@ func scanRequest(row scanner) (*Request, error) {
 
 const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id::text, kind, guest_os, state, end_reason, COALESCE(request_id::text, ''),
 	COALESCE(pool_key, ''), idempotency_key::text, COALESCE(ownsand_sandbox_id::text, ''), ownsand_device_id, ownsand_end_reason, workspace_path,
-	COALESCE(program_exec_id::text, ''), create_time, ready_time, end_time, update_time, change_seq,
+	COALESCE(program_exec_id::text, ''), COALESCE(pending_program_exec_id::text, ''), legacy_cursor_start,
+	create_time, ready_time, end_time, update_time, change_seq,
 	COALESCE(warm_profile_revision::text, ''), COALESCE(warm_link_revision::text, ''), COALESCE(sponsor_request_id::text, ''),
 	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)`
 
@@ -161,8 +165,8 @@ func scanRunner(row scanner) (*Runner, error) {
 	var r Runner
 	var kind, guest, state, reason int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
-		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.CreateTime, &r.ReadyTime, &r.EndTime,
-		&r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.surplusRemovalPending); err != nil {
+		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
+		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.surplusRemovalPending); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)

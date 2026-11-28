@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -260,6 +261,398 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	}
 	if strings.Contains(w.env.Logs.String(), cursorKey) {
 		t.Fatal("the API key reached the log")
+	}
+}
+
+// Keep a successful Exec's outcome from committing until the old lease holder
+// stops. The worker command and credential write use the real driver path.
+func failCursorStartCommits(t *testing.T, w *cursorWorld) func() {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := w.env.DB.Pool.Exec(ctx, `
+		CREATE FUNCTION fail_cursor_start() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected Cursor start commit failure' USING ERRCODE = '40001';
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER fail_cursor_start
+			AFTER UPDATE ON runners DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW WHEN (OLD.program_exec_id IS NULL AND NEW.program_exec_id IS NOT NULL)
+			EXECUTE FUNCTION fail_cursor_start();`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_cursor_start ON runners; DROP FUNCTION fail_cursor_start();"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (w *cursorWorld) startSuccessor(t *testing.T) *testenv.Env {
+	t.Helper()
+	return w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: fastAgentTiming(), Cursor: cursor.Options{BaseURL: w.cursor.Server.URL, RelistInterval: time.Hour},
+	}, &layers.Layers{}))
+}
+
+func (w *cursorWorld) cursorExecIDs(t *testing.T, runnerID string) (pending, saved string) {
+	t.Helper()
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `
+		SELECT COALESCE(pending_program_exec_id::text, ''), COALESCE(program_exec_id::text, '')
+		FROM runners WHERE runner_id = $1`, runnerID).Scan(&pending, &saved); err != nil {
+		t.Fatal(err)
+	}
+	return pending, saved
+}
+
+type cursorWorkerStart struct {
+	sandboxID string
+	execID    string
+}
+
+func recordCursorStarts(t *testing.T, w *cursorWorld, attach ownsandfake.AttachFunc) <-chan cursorWorkerStart {
+	t.Helper()
+	starts := make(chan cursorWorkerStart, 8)
+	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		code := int64(0)
+		if !strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}
+		select {
+		case starts <- cursorWorkerStart{sandboxID, p.ExecID}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		now := time.Now()
+		return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now})
+	}, attach)
+	return starts
+}
+
+func takeCursorStart(t *testing.T, starts <-chan cursorWorkerStart) cursorWorkerStart {
+	t.Helper()
+	select {
+	case start := <-starts:
+		return start
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cursor worker start did not reach OwnSand")
+		return cursorWorkerStart{}
+	}
+}
+
+func (w *cursorWorld) stopAtPendingStart(t *testing.T, req *sandrunv1.Request, start cursorWorkerStart, want sandrunv1.RunnerState) *sandrunv1.Runner {
+	t.Helper()
+	eventually(t, "the failed start commit", func() bool {
+		return strings.Contains(w.env.Logs.String(), "injected Cursor start commit failure")
+	})
+	w.env.StopBackground()
+	req = w.request(t, req.GetRequestId())
+	runner := w.runner(t, req.GetRunnerId())
+	if runner.GetState() != want || runner.GetOwnsandSandboxId() != start.sandboxID {
+		t.Fatalf("runner after failed start commit = %v", runner)
+	}
+	if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != start.execID || saved != "" {
+		t.Fatalf("pending and saved exec IDs = %q and %q, want %q pending only", pending, saved, start.execID)
+	}
+	return runner
+}
+
+func TestCursorRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
+	t.Parallel()
+	type recoveryCase int
+	const (
+		live recoveryCase = iota
+		retainedExit
+		deletion
+		concurrentStart
+	)
+	for _, tc := range []struct {
+		name  string
+		state sandrunv1.RunnerState
+		mode  recoveryCase
+	}{
+		{"cold", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, live},
+		{"warm", sandrunv1.RunnerState_RUNNER_STATE_WARM, live},
+		{"retained exit", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, retainedExit},
+		{"concurrent runner deletion", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, deletion},
+		{"concurrent start outcome", sandrunv1.RunnerState_RUNNER_STATE_PREPARING, concurrentStart},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			if tc.state == sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				enableWarmProfiles(t, w.workWorld, w.profileID)
+				eventually(t, "an unbound warm runner", func() bool {
+					var count int
+					err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE runner_profile_id = $1 AND state = $2 AND request_id IS NULL",
+						w.profileID, tc.state).Scan(&count)
+					return err == nil && count == 1
+				})
+			}
+			attachIDs := make(chan cursorWorkerStart, 8)
+			exit := make(chan struct{})
+			replayed := make(chan struct{})
+			var attempts atomic.Int32
+			starts := recordCursorStarts(t, w, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+				select {
+				case attachIDs <- cursorWorkerStart{sandboxID, execID}:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if tc.mode == retainedExit {
+					return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: new(int64)}, nil
+				}
+				switch attempts.Add(1) {
+				case 1:
+					return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("injected attachment failure"))
+				case 2:
+					return nil, p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID})
+				case 3:
+					if tc.mode == concurrentStart {
+						// The old driver settles its write while an earlier
+						// attach returns not_found for the same exec.
+						_, err := w.env.DB.Pool.Exec(ctx, `
+							UPDATE runners SET program_exec_id = $2, pending_program_exec_id = NULL, state = $3
+							WHERE ownsand_sandbox_id = $1 AND pending_program_exec_id = $2`,
+							sandboxID, execID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+						if err != nil {
+							return nil, err
+						}
+						return nil, connect.NewWireError(connect.CodeNotFound, errors.New("exec was not found before the start committed"))
+					}
+				}
+				if tc.mode != deletion {
+					now := time.Now()
+					if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now}); err != nil {
+						return nil, err
+					}
+				}
+				select {
+				case <-exit:
+					if tc.mode == deletion {
+						now := time.Now()
+						err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID, StartTime: &now})
+						close(replayed)
+						if err != nil {
+							return nil, err
+						}
+					}
+					return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: new(int64)}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			})
+			restore := failCursorStartCommits(t, w)
+			w.cursor.AddRequest("handoff", true)
+			req := w.requestBySource(t, "handoff")
+			start := takeCursorStart(t, starts)
+			runner := w.stopAtPendingStart(t, req, start, tc.state)
+			writes := w.fake.Calls("WriteFile")
+			restore()
+			w.startSuccessor(t)
+
+			wantAttachments := 3
+			switch tc.mode {
+			case retainedExit:
+				wantAttachments = 1
+			case concurrentStart:
+				wantAttachments = 4
+			}
+			for range wantAttachments {
+				if got := takeCursorStart(t, attachIDs); got != start {
+					t.Fatalf("AttachExec = %v, want the original %v", got, start)
+				}
+			}
+			if tc.mode == deletion {
+				w.fake.Update(w.osOrg, func(org *ownsandfake.Org) {
+					org.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("hold runner in DELETING"))
+				})
+				_, err := w.env.User(w.org.Admin).Work.DeleteRunner(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+					OrganizationId: w.org.ID, RunnerId: runner.GetRunnerId(),
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				close(exit)
+				select {
+				case <-replayed:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the attach did not replay the guest start")
+				}
+				if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != start.execID || saved != "" {
+					t.Fatalf("stale start changed exec IDs to %q and %q", pending, saved)
+				}
+				w.fake.Update(w.osOrg, func(org *ownsandfake.Org) { org.DeleteError = nil })
+				ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
+				if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST {
+					t.Fatalf("deletion request outcome = %v", ended)
+				}
+			} else {
+				if tc.mode != retainedExit {
+					w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+					close(exit)
+				}
+				ended := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
+				if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+					t.Fatalf("recovered request outcome = %v", ended)
+				}
+				if pending, saved := w.cursorExecIDs(t, runner.GetRunnerId()); pending != "" || saved != start.execID {
+					t.Fatalf("pending and saved exec IDs = %q and %q, want %q saved only", pending, saved, start.execID)
+				}
+			}
+			w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+			if got := w.fake.Calls("WriteFile"); got != writes {
+				t.Fatalf("credential writes = %d, want %d", got, writes)
+			}
+			select {
+			case duplicate := <-starts:
+				t.Fatalf("second worker start = %v", duplicate)
+			default:
+			}
+		})
+	}
+}
+
+func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
+	t.Parallel()
+	for _, legacy := range []bool{false, true} {
+		name := "exec not found"
+		if legacy {
+			name = "first rollout"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			var missing atomic.Pointer[cursorWorkerStart]
+			attached := make(chan cursorWorkerStart, 8)
+			starts := recordCursorStarts(t, w, func(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+				select {
+				case attached <- cursorWorkerStart{sandboxID, execID}:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if m := missing.Load(); m != nil && m.sandboxID == sandboxID {
+					return nil, connect.NewWireError(connect.CodeNotFound, errors.New("exec is no longer retained"))
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+
+			var saved cursorWorkerStart
+			if legacy {
+				w.cursor.AddRequest("saved", true)
+				savedReq := w.requestBySource(t, "saved")
+				saved = takeCursorStart(t, starts)
+				if got := takeCursorStart(t, attached); got != saved {
+					t.Fatalf("initial saved exec attachment = %v, want %v", got, saved)
+				}
+				savedReq = w.request(t, savedReq.GetRequestId())
+				w.waitRunner(t, savedReq.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+			}
+			restore := failCursorStartCommits(t, w)
+			w.cursor.AddRequest("ambiguous", true)
+			req := w.requestBySource(t, "ambiguous")
+			start := takeCursorStart(t, starts)
+			missing.Store(&start)
+			original := w.stopAtPendingStart(t, req, start, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+			restore()
+			if legacy {
+				// Restore the pre-upgrade schema and make Goose apply the actual
+				// migration to these rows while the old lease worker is stopped.
+				if _, err := w.env.DB.Pool.Exec(t.Context(), `
+					ALTER TABLE runners DROP COLUMN pending_program_exec_id, DROP COLUMN legacy_cursor_start;
+					DELETE FROM goose_db_version WHERE version_id = 17;`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.env.DB.Pool.Exec(t.Context(), `
+					INSERT INTO instance_leases (lease_name, holder, expire_time)
+					VALUES ('control-plane', 'old-instance', clock_timestamp() + interval '1 minute')`); err != nil {
+					t.Fatal(err)
+				}
+				logger := slog.New(slog.DiscardHandler)
+				if err := w.env.DB.Migrate(t.Context(), logger); err == nil || !strings.Contains(err.Error(), "stop pre-upgrade SandRun lease workers") {
+					t.Fatalf("migration with an active old lease = %v", err)
+				}
+				if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM instance_leases WHERE holder = 'old-instance'"); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.env.DB.Migrate(t.Context(), logger); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) {
+				org.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("injected sandbox cleanup failure"))
+			})
+			firstWrites := w.fake.Calls("WriteFile")
+			replica := w.startSuccessor(t)
+			if legacy {
+				if got := takeCursorStart(t, attached); got != saved {
+					t.Fatalf("saved exec after cutover = %v, want %v", got, saved)
+				}
+			} else if got := takeCursorStart(t, attached); got != start {
+				t.Fatalf("unavailable exec attachment = %v, want %v", got, start)
+			}
+			eventually(t, "a failed sandbox cleanup", func() bool {
+				return strings.Contains(replica.Logs.String(), "injected sandbox cleanup failure")
+			})
+			w.waitRunner(t, original.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+			assertHeld := func() {
+				t.Helper()
+				current := w.request(t, req.GetRequestId())
+				if current.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || current.GetRunnerId() != original.GetRunnerId() || current.GetStartAttempts() != 1 {
+					t.Fatalf("request during cleanup = %v", current)
+				}
+				claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+				if err != nil || claim.State != agent.ClaimHeld {
+					t.Fatalf("claim during cleanup = %v, %v", claim, err)
+				}
+				if w.fake.Calls("WriteFile") != firstWrites {
+					t.Fatal("credential written before the original sandbox ended")
+				}
+				select {
+				case duplicate := <-starts:
+					t.Fatalf("started %v before the original sandbox ended", duplicate)
+				default:
+				}
+			}
+			assertHeld()
+			replica.StopBackground()
+
+			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) {
+				org.DeleteError = nil
+				org.DeletePending = true
+			})
+			replica = w.startSuccessor(t)
+			if legacy {
+				if got := takeCursorStart(t, attached); got != saved {
+					t.Fatalf("saved exec after another handoff = %v, want %v", got, saved)
+				}
+			}
+			eventually(t, "a nonterminal sandbox delete response", func() bool {
+				return strings.Contains(replica.Logs.String(), "OwnSand has not confirmed the end of the Cursor sandbox")
+			})
+			assertHeld()
+			select {
+			case unexpected := <-attached:
+				t.Fatalf("unexpected attachment while retiring the original sandbox = %v", unexpected)
+			default:
+			}
+
+			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) { org.DeletePending = false })
+			replacement := takeCursorStart(t, starts)
+			if replacement.sandboxID == start.sandboxID || replacement.execID == start.execID {
+				t.Fatalf("replacement = %v, original = %v", replacement, start)
+			}
+			for _, sb := range w.fake.Sandboxes(w.osOrg) {
+				if sb.GetSandboxId() == start.sandboxID && !ownsand.IsTerminal(sb.GetState()) {
+					t.Fatalf("original sandbox is still %s", sb.GetState())
+				}
+			}
+			current := w.request(t, req.GetRequestId())
+			if current.GetRunnerId() == original.GetRunnerId() || current.GetStartAttempts() != 2 {
+				t.Fatalf("request after cleanup = %v", current)
+			}
+		})
 	}
 }
 
