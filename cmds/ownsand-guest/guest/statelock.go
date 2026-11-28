@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -17,6 +16,8 @@ var ErrStateDirInUse = errors.New("guest: state directory is in use by another h
 // stateLockName is the lock file in the state directory. The helper never
 // removes it: the lock belongs to the open file, not to the name.
 const stateLockName = "guest.lock"
+
+const stateLockMode = 0o600
 
 // stateLock is the exclusive ownership of a state directory. The operating
 // system releases it when the process ends, so a helper that crashed never
@@ -35,7 +36,7 @@ func lockStateDir(dir string) (*stateLock, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("guest: create state directory: %w", pathFree(err))
 	}
-	f, err := os.OpenFile(filepath.Join(dir, stateLockName), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := openStateLockFile(dir)
 	if err != nil {
 		return nil, fmt.Errorf("guest: open state directory lock: %w", pathFree(err))
 	}
@@ -51,13 +52,12 @@ func lockStateDir(dir string) (*stateLock, error) {
 	return &stateLock{file: f}, nil
 }
 
-// release drops the lock. It is safe to call more than once. Closing the
-// file releases the lock on every platform.
+// release drops the lock and closes its file. It is safe to call more than once.
 func (l *stateLock) release() {
 	if l == nil {
 		return
 	}
-	l.once.Do(func() { _ = l.file.Close() })
+	l.once.Do(func() { closeStateLockFile(l.file) })
 }
 
 // pathFree returns the operating system error inside a *os.PathError, whose

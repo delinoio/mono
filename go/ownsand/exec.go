@@ -556,6 +556,11 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
+		// A response body read can finish successfully after the caller cancels.
+		if err := ctx.Err(); err != nil {
+			at.err = err
+			return at
+		}
 		done := op.handleEvent(ctx, next(), &at, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 		if at.accepted || !op.rec.inRecovery() {
 			// The agent accepted the continuation, or progress ended the

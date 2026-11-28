@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1242,6 +1243,93 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 		settle(t, org, dev, agent)
 		wantUpdates(t, agent)
 	})
+}
+
+func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		initialPin string
+	}{
+		{name: "replaces a newer pin", initialPin: "1.1.0"},
+		{name: "replaces an ordinary command for the same target", initialPin: "1.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			org := env.NewOrg("alice")
+			if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ('1.0.0', 1, 1, true, false), ('1.1.0', 1, 1, false, false)"); err != nil {
+				t.Fatal(err)
+			}
+			setPin := func(version string) {
+				t.Helper()
+				if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+					OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN, PinnedVersion: version,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPin(tc.initialPin)
+			dev, agent := setupAgent(t, env, org, nil)
+
+			type update struct {
+				target   string
+				recovery bool
+			}
+			recovery := update{target: "1.0.0", recovery: true}
+			var sequence uint64
+			checkUpdates := func(agent *testenv.FakeAgent, want ...update) {
+				t.Helper()
+				// A heartbeat acknowledgment follows the update evaluations
+				// from earlier capability and state reports on this channel.
+				sequence++
+				agent.Heartbeat(sequence)
+				agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetHeartbeatAck().GetSequence() == sequence
+				})
+				var got []update
+				for _, cmd := range agent.Commands() {
+					if u := cmd.GetUpdateAgent(); u != nil {
+						got = append(got, update{target: u.GetTargetVersion(), recovery: u.GetRevocationRecovery()})
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("update commands = %v, want %v", got, want)
+				}
+			}
+			ordinary := update{target: tc.initialPin}
+			checkUpdates(agent, ordinary)
+
+			func() {
+				if tc.initialPin != "1.1.0" {
+					// Change the stored pin while the release is still valid.
+					// Keep evaluation waiting until the revocation is visible.
+					conn := env.App.Service.Hub.Live(dev.ID)
+					unlock, err := conn.LockUpdates(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+					setPin("1.1.0")
+				}
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE agent_releases SET revoked = true WHERE version = '1.1.0' AND host_os = 1 AND arch = 1"); err != nil {
+					t.Fatal(err)
+				}
+			}()
+
+			agent.SendStateReport()
+			checkUpdates(agent, ordinary, recovery)
+			agent.SendStateReport()
+			checkUpdates(agent, ordinary, recovery)
+
+			agent.Close()
+			again := env.NewFakeAgent(dev)
+			again.Connect()
+			checkUpdates(again, recovery)
+			again.SendStateReport()
+			checkUpdates(again, recovery)
+		})
+	}
 }
 
 func TestDeviceRemovalOverTheChannel(t *testing.T) {

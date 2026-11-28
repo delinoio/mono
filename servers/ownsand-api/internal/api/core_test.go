@@ -141,6 +141,93 @@ func TestTransferOwnershipAndLeave(t *testing.T) {
 	}
 }
 
+func TestUpdateMemberRoleSelfAuthorizationUsesLockedMembership(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	admin := env.User(org.Admin)
+
+	// A still-authorized administrator can change their own role.
+	if _, err := admin.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+		OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
+	})); err != nil {
+		t.Fatalf("admin self-demotion: %v", err)
+	}
+	if got := countRows(t, env, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2 AND role = $3",
+		org.ID, org.Admin, int16(ownsandv1.Role_ROLE_MEMBER)); got != 1 {
+		t.Fatalf("self-demoted membership count = %d, want 1", got)
+	}
+
+	// Restore the fixture directly, then hold the row lock while the RPC reads
+	// the old admin role for authorization. Once it is waiting on the lock,
+	// commit a demotion and verify the RPC rechecks the locked member role.
+	if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
+		org.ID, org.Admin, int16(ownsandv1.Role_ROLE_ADMIN)); err != nil {
+		t.Fatal(err)
+	}
+	beforeAudits := countRows(t, env, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
+		org.ID, int16(ownsandv1.AuditAction_AUDIT_ACTION_MEMBER_ROLE_CHANGED))
+	blocker, err := env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(ctx)
+	var blockerPID int32
+	if err := blocker.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
+	var locked bool
+	if err := blocker.QueryRow(ctx, "SELECT true FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Admin).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	type roleUpdateResult struct{ err error }
+	result := make(chan roleUpdateResult, 1)
+	go func() {
+		_, err := admin.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+			OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
+		}))
+		result <- roleUpdateResult{err: err}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		blocked, err := membershipRoleUpdateBlockedBy(ctx, env.DB.Pool, blockerPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("self role update did not wait on the locked membership")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := blocker.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
+		org.ID, org.Admin, int16(ownsandv1.Role_ROLE_MEMBER)); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-result:
+		if testenv.Code(got.err) != connect.CodePermissionDenied {
+			t.Fatalf("self role update after locked demotion: %v, want permission_denied", got.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("self role update did not finish after the membership lock was released")
+	}
+	if got := countRows(t, env, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2 AND role = $3",
+		org.ID, org.Admin, int16(ownsandv1.Role_ROLE_MEMBER)); got != 1 {
+		t.Fatalf("membership after denied self update = %d, want one member row", got)
+	}
+	if got := countRows(t, env, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
+		org.ID, int16(ownsandv1.AuditAction_AUDIT_ACTION_MEMBER_ROLE_CHANGED)); got != beforeAudits {
+		t.Fatalf("role-change audits after denied self update = %d, want %d", got, beforeAudits)
+	}
+}
+
 func TestInvitations(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -440,6 +527,17 @@ func membershipInsertBlockedBy(ctx context.Context, pool queryRower, blockerPID 
 	WHERE datname = current_database()
 	AND wait_event_type = 'Lock'
 	AND query LIKE 'INSERT INTO memberships%'
+	AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&blocked)
+	return blocked, err
+}
+
+func membershipRoleUpdateBlockedBy(ctx context.Context, pool queryRower, blockerPID int32) (bool, error) {
+	var blocked bool
+	err := pool.QueryRow(ctx, `SELECT EXISTS (
+	SELECT 1 FROM pg_stat_activity
+	WHERE datname = current_database()
+	AND wait_event_type = 'Lock'
+	AND query LIKE 'SELECT membership_id::text, role FROM memberships%'
 	AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&blocked)
 	return blocked, err
 }

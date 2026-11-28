@@ -129,7 +129,7 @@
   "topUp.accepted": "Paddle 已受理 {amount} 的充值。付款确认后，额度将到账。",
   "subscription.title": "订阅",
   "subscription.loading": "正在加载订阅",
-  "subscription.price": "每月 {price}。每次付款增加 {price} 的额度。使用服务需要有效的订阅。",
+  "subscription.price": "每月 {price}。每次付款获得的额度根据折扣后的税前实付金额计算，最高为 {creditCap}。使用服务需要有效的订阅。",
   "subscription.pending": "正在等待 Paddle 确认首笔付款。付款确认后，此页面将更新。如果你在付款前关闭了结账页面，请继续结账。",
   "subscription.pastDue": "续订付款失败，Paddle 正在重试。请在 Paddle 发来的邮件中检查付款方式。",
   "subscription.endsOn": "将于 {date} 结束。",

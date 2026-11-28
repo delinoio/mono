@@ -75,6 +75,7 @@ type Lease struct {
 	expireAt      time.Time // confirmed expiry of the current ownership period
 	epoch         uint64    // changes at every acquisition and every loss
 	acquired      chan struct{}
+	changed       chan struct{} // closed and replaced when ownership or its deadline changes
 	pendingExpiry chan struct{} // shared expiry request for the current period
 }
 
@@ -82,8 +83,14 @@ func (l *Lease) init() {
 	l.mu.Lock()
 	if l.acquired == nil {
 		l.acquired = make(chan struct{})
+		l.changed = make(chan struct{})
 	}
 	l.mu.Unlock()
+}
+
+func (l *Lease) signalChangeLocked() {
+	close(l.changed)
+	l.changed = make(chan struct{})
 }
 
 func (l *Lease) deadlineNow() time.Time {
@@ -186,6 +193,7 @@ func (l *Lease) loseLocked(reason string) {
 	l.expireAt = time.Time{}
 	l.epoch++
 	l.acquired = make(chan struct{})
+	l.signalChangeLocked()
 	l.completeExpiryRequestLocked()
 	l.mu.Unlock()
 	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
@@ -257,6 +265,7 @@ func (l *Lease) applyRenewal(epoch uint64, ok bool, reason string, expireAt time
 	case l.held && ok && now.Before(l.expireAt):
 		if expireAt.After(l.expireAt) {
 			l.expireAt = expireAt
+			l.signalChangeLocked()
 		}
 		l.mu.Unlock()
 	case l.held && ok:
@@ -268,6 +277,7 @@ func (l *Lease) applyRenewal(epoch uint64, ok bool, reason string, expireAt time
 		l.expireAt = expireAt
 		l.epoch++
 		close(l.acquired)
+		l.signalChangeLocked()
 		// OnAcquire holds transitionMu, which the expiry transition needs
 		// before it can run OnLose. Bound it by the confirmed expiry, so
 		// that its I/O cannot keep work of this ownership period running
@@ -292,8 +302,8 @@ func (l *Lease) snapshot() (epoch uint64, expireAt time.Time, held bool) {
 }
 
 // watch ends the ownership period at the confirmed expiry, even when the
-// renewal call has not returned. It wakes at the deadline or after the poll
-// interval, whichever is sooner, so it does not depend on the renewal loop.
+// renewal call has not returned. Confirmed changes let it reschedule before
+// the current timer fires.
 func (l *Lease) watch(ctx context.Context) {
 	poll := l.poll
 	if poll <= 0 {
@@ -302,19 +312,24 @@ func (l *Lease) watch(ctx context.Context) {
 	timer := time.NewTimer(poll)
 	defer timer.Stop()
 	for {
+		// Read the deadline and its signal together so a change before the
+		// select also wakes the watcher.
+		l.mu.Lock()
+		held, expireAt, changed := l.held, l.expireAt, l.changed
+		l.mu.Unlock()
+		wait := poll
+		if held {
+			wait = min(poll, expireAt.Sub(l.deadlineNow()))
+		}
+		timer.Reset(wait)
+
 		select {
 		case <-ctx.Done():
 			return
+		case <-changed:
 		case <-timer.C:
+			l.expireIfDue(nil)
 		}
-		l.expireIfDue(nil)
-		wait := poll
-		if _, expireAt, held := l.snapshot(); held {
-			if remaining := expireAt.Sub(l.deadlineNow()); remaining < wait {
-				wait = max(remaining, time.Millisecond)
-			}
-		}
-		timer.Reset(wait)
 	}
 }
 
