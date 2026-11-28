@@ -137,14 +137,24 @@ async function captureAcceptances(
   browser: Browser,
   {
     holdFirst = false,
+    holdFirstList = false,
     firstResponse = { billingAccount: ACCOUNT },
   }: {
     holdFirst?: boolean;
+    holdFirstList?: boolean;
     firstResponse?: MessageInitShape<
       typeof AcceptInvitationResponseSchema
     > | null;
   } = {},
 ) {
+  let markFirstListStarted!: () => void;
+  let releaseFirstList!: () => void;
+  const firstListStarted = new Promise<void>((resolve) => {
+    markFirstListStarted = resolve;
+  });
+  const firstListGate = new Promise<void>((resolve) => {
+    releaseFirstList = resolve;
+  });
   const accepted: string[] = [];
   const joined: (typeof ACCOUNT)[] = [];
   let listReads = 0;
@@ -214,10 +224,21 @@ async function captureAcceptances(
         ListBillingAccountsResponseSchema,
         create(ListBillingAccountsResponseSchema, { billingAccounts: joined }),
       );
+      if (holdFirstList && listReads === 1) {
+        markFirstListStarted();
+        await firstListGate;
+      }
     }
     await route.fulfill({ contentType: "application/proto", headers, body });
   });
-  return { accepted, firstStarted, releaseFirst, listReads: () => listReads };
+  return {
+    accepted,
+    firstStarted,
+    releaseFirst,
+    firstListStarted,
+    releaseFirstList,
+    listReads: () => listReads,
+  };
 }
 
 async function openReplacement(browser: Browser) {
@@ -506,6 +527,63 @@ describe("billing invitation acceptance", () => {
         fixture.releaseFirst();
       }
     });
+  }
+
+  for (const succeeds of [true, false]) {
+    test(
+      succeeds
+        ? "replaces the first list read when acceptance succeeds after Not now"
+        : "keeps the first list read when acceptance fails after Not now",
+      async ({ app, browser, screen }) => {
+        await seedFixtureSession(browser, app.baseUrl);
+        const fixture = await captureAcceptances(browser, {
+          holdFirst: true,
+          holdFirstList: true,
+          firstResponse: succeeds ? { billingAccount: ACCOUNT } : null,
+        });
+        try {
+          await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+          await screen.getByRole("button", "Accept invitation").click();
+          await fixture.firstStarted;
+          await screen.getByRole("link", "Not now").click();
+          await fixture.firstListStarted;
+          expect(fixture.listReads()).toBe(1);
+          const entry = await browser.evaluate(() => [
+            location.href,
+            history.length,
+          ]);
+          const joined = screen.getByRole("link", /Example account.*Viewer/);
+          const accepted = browser.waitForResponse(/\/AcceptInvitation$/);
+          fixture.releaseFirst();
+          await (await accepted).body();
+          if (succeeds) {
+            await expect(joined).toBeVisible();
+          }
+
+          fixture.releaseFirstList();
+          if (succeeds) {
+            await expect(joined).toBeVisible();
+          } else {
+            await expect(
+              screen.getByText("No billing accounts yet"),
+            ).toBeVisible();
+          }
+          expect(fixture.listReads()).toBe(succeeds ? 2 : 1);
+          expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+          expect(
+            await browser.evaluate(() => [location.href, history.length]),
+          ).toEqual(entry);
+          await app.screenshot(
+            succeeds
+              ? "list-after-late-acceptance"
+              : "list-after-acceptance-error",
+          );
+        } finally {
+          fixture.releaseFirst();
+          fixture.releaseFirstList();
+        }
+      },
+    );
   }
 });
 
