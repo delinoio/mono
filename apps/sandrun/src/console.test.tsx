@@ -3476,6 +3476,71 @@ describe("GitHub setup callback", () => {
 });
 
 describe("runner profiles", () => {
+  test("clears all work list variants only for the organization and transport that deleted the profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const methods: readonly DescMethodUnary[] = [
+      WorkService.method.listRequests,
+      WorkService.method.listRunners,
+      DevSessionService.method.listDevSessions,
+    ];
+    const clearedKeys = methods.flatMap((schema) =>
+      [false, true].map((includeEnded) =>
+        createConnectQueryKey({
+          schema,
+          transport,
+          cardinality: "infinite",
+          input: {
+            organizationId: MOCK_IDS.acme,
+            includeEnded,
+            pageSize: PAGE_SIZE,
+            pageToken: "",
+          },
+        }),
+      ),
+    );
+    const retainedKeys = methods.flatMap((schema) => [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.northwind, pageSize: PAGE_SIZE },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.acme, pageSize: PAGE_SIZE },
+      }),
+    ]);
+    const page = { $typeName: "fixture.Page" };
+    const cached = { pages: [page, page], pageParams: ["", "next-page"] };
+    for (const key of [...clearedKeys, ...retainedKeys]) {
+      queryClient.setQueryData(key, cached);
+    }
+    const profile = (await screen.findByText(/^linux-build · /)).closest("li")!;
+    await click(within(profile).getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^linux-build · /)).toBeNull(),
+    );
+
+    for (const key of clearedKeys) {
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(cached);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  });
+
   const missingIntegration =
     "You cannot save this profile because its agent integration is missing.";
 
