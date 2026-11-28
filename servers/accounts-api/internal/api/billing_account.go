@@ -290,7 +290,6 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	now := h.timestamp()
 	audit := &auditLog{}
 	var closure billing.AccountClosure
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
@@ -321,6 +320,7 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 		if err != nil {
 			return err
 		}
+		now := h.timestamp()
 		if _, err := tx.Exec(ctx, `UPDATE billing_accounts SET delete_time = $2, update_time = $2 WHERE billing_account_id = $1`,
 			accountID, now); err != nil {
 			return err
