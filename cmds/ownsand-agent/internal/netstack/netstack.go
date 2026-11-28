@@ -244,6 +244,20 @@ func (l *flowLimiter) inUse(t Transport) int {
 	return l.slots[t].inUse
 }
 
+// pendingTCP holds a host connection while the guest handshake runs.
+type pendingTCP struct {
+	conn      net.Conn
+	release   func()
+	closeOnce sync.Once
+}
+
+func (p *pendingTCP) close() {
+	p.closeOnce.Do(func() {
+		p.conn.Close()
+		p.release()
+	})
+}
+
 // Network is the stack of one sandbox.
 type Network struct {
 	opts   Options
@@ -260,6 +274,9 @@ type Network struct {
 	mu     sync.Mutex
 	closed bool
 	conns  map[io.Closer]bool
+	// mu guards TCP dial admission and ownership of sockets pending a handshake.
+	tcpDials   sync.WaitGroup
+	pendingTCP map[*pendingTCP]struct{}
 	// limiter bounds the guest TCP connections and UDP flows.
 	limiter *flowLimiter
 }
@@ -335,10 +352,10 @@ func New(opts Options) (*Network, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Network{opts: opts, logger: opts.Logger.With("sandbox_id", opts.SandboxID), stack: s, sw: sw,
-		ctx: ctx, cancel: cancel, conns: map[io.Closer]bool{}}
+		ctx: ctx, cancel: cancel, conns: map[io.Closer]bool{}, pendingTCP: make(map[*pendingTCP]struct{})}
 	n.limiter = newFlowLimiter(n.logger, opts.limits, time.Now)
 
-	tcpFwd := tcp.NewForwarder(s, 0, maxInFlightTCP, n.forwardTCP)
+	tcpFwd := tcp.NewForwarder(s, 0, maxInFlightTCP, func(r *tcp.ForwarderRequest) { n.forwardTCP(r) })
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
 		// The gateway's own TCP port 53 is the DNS listener.
 		if id.LocalAddress == gw && id.LocalPort == 53 {
@@ -427,9 +444,11 @@ func (n *Network) Serve(ctx context.Context, conn net.Conn, framing Framing) err
 // Close closes them, and runs relay in a goroutine that Close waits for.
 // The registration and the WaitGroup increment happen under the lock that
 // Close takes to mark the network closed, so Close either sees every
-// connection and the goroutine or none of them. When the network is closed
-// already, startProxy closes the connections and reports false.
-func (n *Network) startProxy(relay func(), conns ...io.Closer) bool {
+// connection and the goroutine or none of them. If pending is set, the
+// relay takes its host connection and slot under the same lock.
+// If shutdown has started, Close owns pending and startProxy closes the
+// other connections and reports false.
+func (n *Network) startProxy(pending *pendingTCP, relay func(), conns ...io.Closer) bool {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -437,6 +456,10 @@ func (n *Network) startProxy(relay func(), conns ...io.Closer) bool {
 			c.Close()
 		}
 		return false
+	}
+	if pending != nil {
+		delete(n.pendingTCP, pending)
+		conns = append(conns, pending.conn)
 	}
 	for _, c := range conns {
 		n.conns[c] = true
@@ -452,6 +475,9 @@ func (n *Network) startProxy(relay func(), conns ...io.Closer) bool {
 			}
 			n.mu.Unlock()
 		}()
+		if pending != nil {
+			defer pending.release()
+		}
 		relay()
 	}()
 	return true
@@ -462,12 +488,18 @@ func destination(addr tcpip.Address) netip.Addr {
 	return a
 }
 
+type tcpForwarderRequest interface {
+	ID() stack.TransportEndpointID
+	CreateEndpoint(*waiter.Queue) (tcpip.Endpoint, tcpip.Error)
+	Complete(sendReset bool)
+}
+
 // forwardTCP opens the host connection of one guest TCP connection after
 // the filter allowed its destination and a connection slot is free, and then
 // completes the guest's handshake. A blocked or unreachable destination, and
 // a connection beyond the limit, get a reset. The slot is held through the
 // host dial and the relay and returns on every path.
-func (n *Network) forwardTCP(r *tcp.ForwarderRequest) {
+func (n *Network) forwardTCP(r tcpForwarderRequest) {
 	id := r.ID()
 	dst := destination(id.LocalAddress)
 	if !n.opts.Filter.Allows(dst) {
@@ -475,16 +507,8 @@ func (n *Network) forwardTCP(r *tcp.ForwarderRequest) {
 		r.Complete(true)
 		return
 	}
-	release, ok := n.limiter.acquire(TransportTCP)
-	if !ok {
-		r.Complete(true)
-		return
-	}
-	ctx, cancel := context.WithTimeout(n.ctx, tcpConnectTimeout)
-	out, err := n.opts.dial(ctx, "tcp", net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
-	cancel()
-	if err != nil {
-		release()
+	pending := n.dialTCP(net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
+	if pending == nil {
 		r.Complete(true)
 		return
 	}
@@ -492,18 +516,55 @@ func (n *Network) forwardTCP(r *tcp.ForwarderRequest) {
 	ep, terr := r.CreateEndpoint(&wq)
 	r.Complete(false)
 	if terr != nil {
-		out.Close()
-		release()
+		// Leave the socket visible to Close until cleanup finishes.
+		pending.close()
+		n.mu.Lock()
+		delete(n.pendingTCP, pending)
+		n.mu.Unlock()
 		return
 	}
 	in := gonet.NewTCPConn(&wq, ep)
 	halfCloseIdle := n.opts.limits.tcpHalfCloseIdle
-	if !n.startProxy(func() {
-		defer release()
-		proxy(in, out, halfCloseIdle)
-	}, in, out) {
-		release()
+	n.startProxy(pending, func() {
+		proxy(in, pending.conn, halfCloseIdle)
+	}, in)
+}
+
+// dialTCP admits a dial and records its result before the guest handshake.
+// Close waits for this work so a socket that arrives during shutdown
+// closes before Close returns.
+func (n *Network) dialTCP(addr string) *pendingTCP {
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return nil
 	}
+	release, ok := n.limiter.acquire(TransportTCP)
+	if !ok {
+		n.mu.Unlock()
+		return nil
+	}
+	n.tcpDials.Add(1)
+	n.mu.Unlock()
+	defer n.tcpDials.Done()
+
+	ctx, cancel := context.WithTimeout(n.ctx, tcpConnectTimeout)
+	out, err := n.opts.dial(ctx, "tcp", addr)
+	cancel()
+	if err != nil {
+		release()
+		return nil
+	}
+	pending := &pendingTCP{conn: out, release: release}
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		pending.close()
+		return nil
+	}
+	n.pendingTCP[pending] = struct{}{}
+	n.mu.Unlock()
+	return pending
 }
 
 // halfCloseGuard is shared by both directions of a proxy. Once one direction
@@ -608,7 +669,7 @@ func (n *Network) forwardUDP(r *udp.ForwarderRequest) bool {
 		return true
 	}
 	idle := n.opts.limits.udpIdle
-	if !n.startProxy(func() {
+	if !n.startProxy(nil, func() {
 		defer release()
 		proxyUDP(in, out, idle)
 	}, in, out) {
@@ -707,7 +768,7 @@ func proxyUDPWithClock(in, out net.Conn, idle time.Duration, elapsed func() time
 	<-done
 }
 
-// Close stops the stack and closes every forwarded connection.
+// Close stops the stack and closes every outbound TCP socket and registered flow.
 func (n *Network) Close() {
 	n.mu.Lock()
 	if n.closed {
@@ -717,8 +778,13 @@ func (n *Network) Close() {
 	n.closed = true
 	conns := n.conns
 	n.conns = map[io.Closer]bool{}
+	pending := n.pendingTCP
+	n.pendingTCP = nil
 	n.mu.Unlock()
 	n.cancel()
+	for p := range pending {
+		p.close()
+	}
 	for c := range conns {
 		c.Close()
 	}
@@ -732,6 +798,7 @@ func (n *Network) Close() {
 		_ = n.dhcp.Underlying.Close()
 	}
 	n.stack.Close()
+	n.tcpDials.Wait()
 	n.wg.Wait()
 	n.stack.Destroy()
 	n.logger.Info("sandbox network stack stopped")

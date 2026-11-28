@@ -28,6 +28,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 )
@@ -199,8 +200,8 @@ func (c *closeRecorder) Close() error {
 	return nil
 }
 
-// A flow that starts after Close gets its connections closed and no relay,
-// and Close returns while a forwarded host connection stays open.
+// Close ends a forwarded connection even if its peer stays open.
+// A flow offered after Close gets its connections closed.
 func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	filter := netpolicy.NewFilter(logger)
@@ -256,7 +257,7 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 
 	a, b := &closeRecorder{closed: make(chan struct{})}, &closeRecorder{closed: make(chan struct{})}
 	ran := false
-	if n.startProxy(func() { ran = true }, a, b) {
+	if n.startProxy(nil, func() { ran = true }, a, b) {
 		t.Fatal("startProxy started a flow on a closed network")
 	}
 	for _, r := range []*closeRecorder{a, b} {
@@ -269,6 +270,140 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	if ran {
 		t.Fatal("startProxy ran the relay of a refused flow")
 	}
+}
+
+type trackedTCPConn struct {
+	net.Conn
+	closes atomic.Int32
+}
+
+func (c *trackedTCPConn) Close() error {
+	c.closes.Add(1)
+	return c.Conn.Close()
+}
+
+func awaitTCPShutdownStep(t *testing.T, done <-chan struct{}, step string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", step)
+	}
+}
+
+func assertPendingTCPClosed(t *testing.T, n *Network, host *trackedTCPConn, peer *net.TCPConn) {
+	t.Helper()
+	if got := host.closes.Load(); got != 1 {
+		t.Fatalf("host socket close calls = %d, want 1", got)
+	}
+	if got := n.limiter.inUse(TransportTCP); got != 0 {
+		t.Fatalf("TCP slots in use after Close = %d, want 0", got)
+	}
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("peer read after Close: %v, want EOF", err)
+	}
+}
+
+func TestNetworkCloseWaitsForTCPDialResult(t *testing.T) {
+	host, peer := tcpLoopbackPair(t)
+	out := &trackedTCPConn{Conn: host}
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	dialResult := make(chan struct{})
+	returnDial := sync.OnceFunc(func() { close(dialResult) })
+	n, g := newLimitedNetwork(t, flowLimits{maxTCPConns: 1}, nil,
+		func(ctx context.Context, _, _ string) (net.Conn, error) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			<-dialResult
+			return out, nil
+		})
+	warmUp(t, g)
+	ctx, cancel := context.WithCancel(context.Background())
+	guestDone := make(chan struct{})
+	go func() {
+		defer close(guestDone)
+		if c, err := g.dial(ctx, "203.0.113.10:80"); err == nil {
+			c.Close()
+			t.Error("guest connected despite shutdown during the dial")
+		}
+	}()
+	defer func() {
+		returnDial()
+		cancel()
+		<-guestDone
+	}()
+	awaitTCPShutdownStep(t, started, "host dial")
+
+	closed := make(chan struct{})
+	go func() { n.Close(); close(closed) }()
+	awaitTCPShutdownStep(t, canceled, "host dial cancellation")
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the canceled dial reported its socket")
+	case <-time.After(100 * time.Millisecond):
+	}
+	returnDial()
+	awaitTCPShutdownStep(t, closed, "network shutdown")
+	assertPendingTCPClosed(t, n, out, peer)
+}
+
+type gatedTCPRequest struct {
+	create func()
+	reset  bool
+}
+
+func (*gatedTCPRequest) ID() stack.TransportEndpointID {
+	return stack.TransportEndpointID{LocalAddress: tcpip.AddrFrom4([4]byte{203, 0, 113, 10}), LocalPort: 80}
+}
+
+func (r *gatedTCPRequest) CreateEndpoint(*waiter.Queue) (tcpip.Endpoint, tcpip.Error) {
+	r.create()
+	return nil, &tcpip.ErrConnectionAborted{}
+}
+
+func (r *gatedTCPRequest) Complete(reset bool) { r.reset = reset }
+
+func TestNetworkCloseReleasesTCPAwaitingHandshake(t *testing.T) {
+	host, peer := tcpLoopbackPair(t)
+	out := &trackedTCPConn{Conn: host}
+	var dials atomic.Int32
+	n, _ := newLimitedNetwork(t, flowLimits{maxTCPConns: 1}, nil,
+		func(context.Context, string, string) (net.Conn, error) {
+			if dials.Add(1) != 1 {
+				return nil, errors.New("unexpected second host dial")
+			}
+			return out, nil
+		})
+	handshakeStarted := make(chan struct{})
+	handshakeResult := make(chan struct{})
+	resumeHandshake := sync.OnceFunc(func() { close(handshakeResult) })
+	defer resumeHandshake()
+	r := &gatedTCPRequest{create: func() {
+		close(handshakeStarted)
+		<-handshakeResult
+	}}
+	forwarded := make(chan struct{})
+	go func() { n.forwardTCP(r); close(forwarded) }()
+	awaitTCPShutdownStep(t, handshakeStarted, "guest handshake")
+
+	closed := make(chan struct{})
+	go func() { n.Close(); close(closed) }()
+	awaitTCPShutdownStep(t, closed, "network shutdown while the handshake is blocked")
+	assertPendingTCPClosed(t, n, out, peer)
+
+	refused := &gatedTCPRequest{create: func() { t.Error("guest handshake started after shutdown") }}
+	n.forwardTCP(refused)
+	if !refused.reset || dials.Load() != 1 {
+		t.Fatalf("TCP request after Close: reset = %t, host dials = %d, want true and 1", refused.reset, dials.Load())
+	}
+	resumeHandshake()
+	awaitTCPShutdownStep(t, forwarded, "guest handshake cleanup")
+	assertPendingTCPClosed(t, n, out, peer)
 }
 
 // peerUDPConn is a loopback UDP socket that sends every datagram to one fixed
