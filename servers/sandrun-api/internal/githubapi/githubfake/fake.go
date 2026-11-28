@@ -410,6 +410,8 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		op = "generate_jitconfig"
 	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runners":
 		op = "list_runners"
+	case r.Method == http.MethodGet && len(rest) == 2 && rest[0] == "runners":
+		op = "get_runner"
 	case r.Method == http.MethodDelete && len(rest) == 2 && rest[0] == "runners":
 		op = "delete_runner"
 	}
@@ -457,6 +459,14 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": list})
+	case "get_runner":
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		x := f.runners[id]
+		if x == nil || !strings.EqualFold(x.Org, org) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, x.Runner)
 	case "delete_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]
