@@ -63,7 +63,7 @@ func imageBuild(cfg config.Config, f imageBuildFlags, stdout, stderr io.Writer, 
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, c.bad("image build failed:"), err)
-		if _, ok := errors.AsType[*imagebuild.UsageError](err); ok {
+		if _, ok := errors.AsType[*imagebuild.UsageError](err); ok || errors.Is(err, imagebuild.ErrUnsupported) {
 			return exitUsage
 		}
 		return exitError

@@ -29,6 +29,10 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  ownSandRemovalFixture,
+  OWNSAND_REMOVAL_FIXTURE,
+} from "./ownsand-removal-fixture.ts";
+import {
   REQUEST_CANCELLATION_FIXTURE,
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
@@ -56,6 +60,10 @@ import {
 declare global {
   interface Window {
     sandrunDevSessionReads?: boolean[];
+    sandrunOwnSandRemovalFixture?: Omit<
+      ReturnType<typeof ownSandRemovalFixture>,
+      "transport"
+    >;
     sandrunWorkDialogPermissionFixture?: Omit<
       ReturnType<typeof workDialogPermissionFixture>,
       "transport"
@@ -80,6 +88,17 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const removalMode = sessionStorage.getItem(OWNSAND_REMOVAL_FIXTURE);
+  if (removalMode === "success" || removalMode === "rejected") {
+    const { transport, ...fixture } = ownSandRemovalFixture(
+      createSettingsMock,
+      removalMode === "rejected",
+      options,
+    );
+    window.sandrunOwnSandRemovalFixture = fixture;
+    return transport;
+  }
+
   const deletionMode = sessionStorage.getItem(DEV_SESSION_DELETION_FIXTURE);
   if (deletionMode === "starting" || deletionMode === "running") {
     return createSettingsMock({

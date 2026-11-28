@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createConnectQueryKey, useMutation } from "@connectrpc/connect-query";
+import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { useEffect, useRef, useState } from "react";
+import { refreshBillingAccounts } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { Page } from "../components/shell.tsx";
 import {
@@ -157,12 +158,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
               .catch(() => undefined);
             if (response !== undefined) {
               // A successful request changes membership even after the user leaves.
-              void queryClient.invalidateQueries({
-                queryKey: createConnectQueryKey({
-                  schema: BillingAccountService.method.listBillingAccounts,
-                  cardinality: undefined,
-                }),
-              });
+              void refreshBillingAccounts(
+                queryClient,
+                BillingAccountService.method.listBillingAccounts,
+              ).catch(() => undefined);
             }
 
             // The address can change before React unmounts or hashchange runs.

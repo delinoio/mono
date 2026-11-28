@@ -94,7 +94,8 @@ case "$out" in
   /*) out_dir="${out%/*}/" ;;
   */*) out_dir="./${out%/*}/" ;;
 esac
-stage="$(mktemp -d "${out_dir}.${out_name}.XXXXXX")"
+# Keep the stage name short even when the output basename reaches NAME_MAX.
+stage="$(mktemp -d "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
 staged="$stage/$out_name"
 : > "$staged"
 truncate -s "${size_mib}M" "$staged"

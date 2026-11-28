@@ -41,6 +41,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
+  resetOrganizationWorkLists,
   useAgentIntegrations,
 } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -136,7 +137,19 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     onSuccess: refresh,
   });
   const removeLink = useMutation(OwnSandLinkService.method.removeOwnSandLink, {
-    onSuccess: refresh,
+    onMutate: () => transport,
+    onSuccess: async (_, { organizationId }, issuingTransport) => {
+      // Clear rows that can still offer actions for work the removal ended.
+      const reset =
+        organizationId && issuingTransport
+          ? resetOrganizationWorkLists(
+              queryClient,
+              organizationId,
+              issuingTransport,
+            )
+          : undefined;
+      await Promise.all([reset, refresh()]);
+    },
   });
   const [dialog, setDialog] = useState<OwnSandLinkDialog>();
   const [ownsandOrg, setOwnsandOrg] = useState("");
@@ -837,7 +850,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                   return (
                     <li key={i.agentIntegrationId} className="list-row">
                       <div className="list-main">
-                        <span className="list-title">
+                        <span className="list-title agent-integration-title">
                           {i.name} · {vendorName(i.vendor, t)}
                         </span>
                         {settingKey !== undefined ? (

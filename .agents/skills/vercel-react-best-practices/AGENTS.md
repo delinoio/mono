@@ -1081,12 +1081,13 @@ const fontData = readFileSync(
 const logoData = readFileSync(
   join(process.cwd(), 'public/images/logo.png')
 )
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
 export async function GET(request: Request) {
   return new ImageResponse(
     <div style={{ display: 'flex', fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -1180,7 +1181,11 @@ In traditional serverless, each cold start re-executes module-level code, but su
 
 **Impact: HIGH (reduces data transfer size)**
 
-The React Server/Client boundary serializes all object properties into strings and embeds them in the HTML response and subsequent RSC requests. This serialized data directly impacts page weight and load time, so **size matters a lot**. Only pass fields that the client actually uses.
+Props passed from a Server Component to a Client Component must use values that React can serialize. React encodes those props in the React Server Component (RSC) payload. When React reads the payload, numbers and booleans retain their types, as do supported values such as arrays and plain objects with serializable contents. See [React's supported serializable types](https://react.dev/reference/rsc/use-client#serializable-types).
+
+On the first App Router load, the browser displays the server-rendered HTML as a preview. React uses the RSC payload to reconcile the Server and Client Component trees. On later client-side navigations, Next.js uses the RSC payload, which it can prefetch and cache, and renders Client Components in the browser. See [Next.js first-load behavior](https://nextjs.org/docs/app/getting-started/server-and-client-components#on-the-client-first-load) and [subsequent navigations](https://nextjs.org/docs/app/getting-started/server-and-client-components#subsequent-navigations).
+
+To keep the RSC payload small, pass only the fields that the Client Component needs.
 
 **Incorrect: serializes all 50 fields**
 
@@ -1236,7 +1241,9 @@ export function Profile({ name }: { name: string }) {
 
 **Impact: CRITICAL (eliminates server-side waterfalls)**
 
-React Server Components execute sequentially within a tree. Restructure with composition to parallelize data fetching.
+When a parent Server Component awaits data before returning its children, requests started by those children wait until the parent returns. Returning independent components as siblings, directly or through a `children` prop, lets their requests overlap.
+
+Within a single component, starting one request after awaiting another makes the requests sequential, even when the requests are independent.
 
 **Incorrect: Sidebar waits for Page's fetch to complete**
 
@@ -1257,7 +1264,7 @@ async function Sidebar() {
 }
 ```
 
-**Correct: both fetch simultaneously**
+**Correct: independent fetches can overlap**
 
 ```tsx
 async function Header() {
@@ -1422,7 +1429,9 @@ Reference: [https://react.dev/reference/react/cache](https://react.dev/reference
 
 **Impact: MEDIUM (faster response times)**
 
-Use Next.js's `after()` to schedule work that should execute after a response is sent. This prevents logging, analytics, and other side effects from blocking the response.
+Use Next.js's `after()` to defer side effects until after the response is sent or the prerender finishes.
+
+Calling `after()` alone preserves the route's rendering mode. For a static page, Next.js runs the callback at build time and whenever it revalidates the page. Serving a cached page without revalidation skips the callback.
 
 **Incorrect: blocks response**
 
@@ -1472,7 +1481,7 @@ The response is sent immediately while logging happens in the background. Await 
 
 **Common use cases:**
 
-- Analytics tracking
+- Per-request analytics on a path that observes every request you want to count
 
 - Audit logging
 

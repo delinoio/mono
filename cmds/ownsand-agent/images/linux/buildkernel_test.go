@@ -3,21 +3,23 @@
 package linux
 
 import (
-	"bytes"
+	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // stubKernelDocker replaces docker for build-kernel.sh. It records its
-// arguments, one per line, in $STUB_LOG_DIR/docker.args and writes the kernel
+// NUL-separated arguments in $STUB_LOG_DIR/docker.args and writes the kernel
 // and config using the production copy commands against the mounted stage.
 const stubKernelDocker = `#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$@" >"$STUB_LOG_DIR/docker.args"
+printf '%s\0' "$@" >"$STUB_LOG_DIR/docker.args"
 out_dir=""
 out_name=""
 prev=""
@@ -90,12 +92,13 @@ printf '%s  -\n' '` + fixtureKernelSHA256 + `'
 `
 
 type kernelBuild struct {
-	t      *testing.T
-	script string
-	stub   string // directory with the stub docker and shasum
-	logs   string
-	work   string // working directory of the script, where ./vmlinux goes
-	home   string
+	t       *testing.T
+	script  string
+	stub    string // directory with the fixture commands
+	logs    string
+	work    string // working directory of the script, where ./vmlinux goes
+	home    string
+	goCache string
 }
 
 func newKernelBuild(t *testing.T) *kernelBuild {
@@ -106,18 +109,23 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skipf("bash is not available: %v", err)
 	}
+	cache, err := exec.Command("go", "env", "GOCACHE").Output()
+	if err != nil {
+		t.Fatalf("locate the host Go build cache: %v", err)
+	}
 	script, err := filepath.Abs("build-kernel.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	b := &kernelBuild{
-		t:      t,
-		script: script,
-		stub:   filepath.Join(dir, "bin"),
-		logs:   filepath.Join(dir, "logs"),
-		work:   filepath.Join(dir, "work"),
-		home:   filepath.Join(dir, "home"),
+		t:       t,
+		script:  script,
+		stub:    filepath.Join(dir, "bin"),
+		logs:    filepath.Join(dir, "logs"),
+		work:    filepath.Join(dir, "work"),
+		home:    filepath.Join(dir, "home"),
+		goCache: strings.TrimSpace(string(cache)),
 	}
 	for _, d := range []string{b.stub, b.logs, b.work, b.home} {
 		if err := os.Mkdir(d, 0o755); err != nil {
@@ -129,7 +137,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"bash", "basename", "cp", "dirname", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed"} {
+	for _, name := range []string{"bash", "basename", "cp", "dirname", "go", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -146,7 +154,22 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 // output and exit error.
 func (b *kernelBuild) run(cache *string, extra ...string) (string, error) {
 	b.t.Helper()
-	cmd := exec.Command("bash", b.script, "amd64", "./vmlinux")
+	return b.runOutput("./vmlinux", cache, extra...)
+}
+
+func (b *kernelBuild) runOutput(output string, cache *string, extra ...string) (string, error) {
+	b.t.Helper()
+	ctx, cancel := context.WithTimeout(b.t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := b.command(ctx, output, cache, extra...)
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (b *kernelBuild) command(ctx context.Context, output string, cache *string, extra ...string) *exec.Cmd {
+	b.t.Helper()
+	cmd := exec.CommandContext(ctx, "bash", b.script, "amd64", output)
 	cmd.Dir = b.work
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "OWNSAND_KERNEL_CACHE=") || strings.HasPrefix(kv, "HOME=") {
@@ -156,6 +179,7 @@ func (b *kernelBuild) run(cache *string, extra ...string) (string, error) {
 	}
 	cmd.Env = append(cmd.Env,
 		"HOME="+b.home,
+		"GOCACHE="+b.goCache,
 		"PATH="+b.stub,
 		"STUB_LOG_DIR="+b.logs,
 	)
@@ -163,11 +187,7 @@ func (b *kernelBuild) run(cache *string, extra ...string) (string, error) {
 		cmd.Env = append(cmd.Env, "OWNSAND_KERNEL_CACHE="+*cache)
 	}
 	cmd.Env = append(cmd.Env, extra...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	return out.String(), err
+	return cmd
 }
 
 // dockerArgs returns the arguments of the recorded docker call, or nil when
@@ -181,7 +201,7 @@ func (b *kernelBuild) dockerArgs() []string {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	return strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 }
 
 // cacheMounts returns every -v argument that mounts at /cache.
@@ -196,8 +216,8 @@ func cacheMounts(args []string) []string {
 }
 
 // wantCacheMount fails the test unless docker ran with exactly one cache
-// mount of the host directory dir, which must exist.
-func (b *kernelBuild) wantCacheMount(dir string) {
+// mount of the host directory dir, which must exist. It returns the recorded source.
+func (b *kernelBuild) wantCacheMount(dir string) string {
 	b.t.Helper()
 	args := b.dockerArgs()
 	if args == nil {
@@ -207,10 +227,12 @@ func (b *kernelBuild) wantCacheMount(dir string) {
 	if len(mounts) != 1 || mounts[0] != dir+":/cache" {
 		b.t.Fatalf("cache mounts = %q, want [%q]", mounts, dir+":/cache")
 	}
-	info, err := os.Stat(dir)
+	source := strings.TrimSuffix(mounts[0], ":/cache")
+	info, err := os.Stat(source)
 	if err != nil || !info.IsDir() {
-		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", dir, err)
+		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", source, err)
 	}
+	return source
 }
 
 // realPath resolves symbolic links of a directory the way the script's
@@ -226,21 +248,25 @@ func realPath(t *testing.T, dir string) string {
 
 // A bare name is a Docker named volume when it reaches docker unchanged, so
 // the script mounts the directory that it created under the working
-// directory by its absolute path, where existing archives are visible.
+// directory by its absolute path, even if CDPATH contains the same name.
 func TestBuildKernelBareCacheNameMountsDirectoryUnderWorkingDirectory(t *testing.T) {
 	b := newKernelBuild(t)
-	seeded := filepath.Join(b.work, "kernel-cache")
+	name := "kernel-cache"
+	searchDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(searchDir, name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seeded := filepath.Join(b.work, name)
 	if err := os.Mkdir(seeded, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(seeded, "linux-6.18.64.tar.xz"), []byte("archive"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name := "kernel-cache"
-	if out, err := b.run(&name); err != nil {
+	if out, err := b.run(&name, "CDPATH="+searchDir); err != nil {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 	}
-	b.wantCacheMount(filepath.Join(realPath(t, b.work), "kernel-cache"))
+	b.wantCacheMount(filepath.Join(realPath(t, b.work), name))
 	if _, err := os.Stat(filepath.Join(seeded, "linux-6.18.64.tar.xz")); err != nil {
 		t.Fatalf("the seeded archive is not in the mounted directory: %v", err)
 	}
@@ -265,6 +291,37 @@ func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 	}
 	b.wantCacheMount(filepath.Join(realPath(t, filepath.Dir(cache)), "kernel cache dir"))
+}
+
+func TestBuildKernelAbsoluteCachePreservesTrailingNewlines(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, suffix string }{
+		{"one newline", "\n"},
+		{"two newlines", "\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newKernelBuild(t)
+			sibling := filepath.Join(t.TempDir(), "kernel-cache")
+			cache := sibling + tc.suffix
+			if err := os.Mkdir(cache, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const archive = "linux-6.18.64.tar.xz"
+			if err := os.WriteFile(filepath.Join(cache, archive), []byte("archive"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := b.run(&cache); err != nil {
+				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+			}
+			source := b.wantCacheMount(realPath(t, cache))
+			if _, err := os.Stat(filepath.Join(source, archive)); err != nil {
+				t.Fatalf("seeded archive is missing from the mounted cache: %v", err)
+			}
+			if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+				t.Fatalf("cache path without trailing newlines should be absent, stat error: %v", err)
+			}
+		})
+	}
 }
 
 // Without an override the cache is under $HOME/.cache/ownsand-kernel.
@@ -386,9 +443,9 @@ func (b *kernelBuild) requireOutputPair(kernel, config string) {
 
 func (b *kernelBuild) requireNoStage() {
 	b.t.Helper()
-	matches, err := filepath.Glob(filepath.Join(b.work, ".ownsand-kernel-*"))
+	matches, err := filepath.Glob(filepath.Join(b.work, ".ownsand-kernel-stage.*"))
 	if err != nil || len(matches) != 0 {
-		b.t.Fatalf("want no staging or lock items, got %v, %v", matches, err)
+		b.t.Fatalf("want no staging directories, got %v, %v", matches, err)
 	}
 }
 
@@ -415,6 +472,12 @@ func TestBuildKernelContainerFailurePreservesOutputs(t *testing.T) {
 const stubKernelMove = `#!/usr/bin/env bash
 set -euo pipefail
 case "$3" in
+  */out/vmlinux)
+    if [ "${STUB_KERNEL_PAUSE_RENAME:-}" = yes ]; then
+      printf 'ready\n'
+      IFS= read -r release && [ "$release" = go ] || exit 89
+    fi
+    ;;
   */out/vmlinux.config)
     case "${STUB_KERNEL_MOVE_FAILURE:-}" in
       sidecar) exit 42 ;;
@@ -486,23 +549,148 @@ func TestBuildKernelPublicationPreservesLateDirectory(t *testing.T) {
 	b.requireNoStage()
 }
 
-func TestBuildKernelPublicationDoesNotTakeAnOccupiedLock(t *testing.T) {
+const kernelLockName = ".ownsand-kernel-publish.lock"
+
+func (b *kernelBuild) requireRegularLock() os.FileInfo {
+	b.t.Helper()
+	info, err := os.Lstat(filepath.Join(b.work, kernelLockName))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		b.t.Fatalf("want a regular lock file, got %v", info.Mode())
+	}
+	return info
+}
+
+func TestBuildKernelPublicationLockOutlivesPublisherDuringRename(t *testing.T) {
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
-	const lock = ".ownsand-kernel-publish.lock"
-	path := filepath.Join(b.work, lock)
+	realMV := b.stubMove()
+	holder := b.command(t.Context(), "./vmlinux", nil, realMV, "STUB_KERNEL_PAUSE_RENAME=yes")
+	release, notify := startPublicationMutator(t, holder, filepath.Join(b.logs, "publisher.log"))
+	lock := b.requireRegularLock()
+
+	compete := func() {
+		t.Helper()
+		out, err := b.run(nil, realMV)
+		path := filepath.Join(realPath(t, b.work), kernelLockName)
+		requireBuildFailure(t, out, err, "could not acquire kernel publication lock: "+path+": another publisher holds the lock")
+		b.requireOutputPair("old-kernel", "old-config")
+	}
+	compete()
+	killPublisher(t, holder)
+	compete()
+
+	if _, err := io.WriteString(release, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	// The shim execs the real mv. EOF waits for that child to finish.
+	if line, err := notify.ReadString('\n'); line != "" || err != io.EOF {
+		t.Fatalf("waiting for the orphaned rename: got %q, %v", line, err)
+	}
+	b.requireOutputPair("kernel", "old-config")
+
+	if out, err := b.run(nil, realMV); err != nil {
+		t.Fatalf("retry after the rename exited failed: %v\n%s", err, out)
+	}
+	b.requireOutputPair("kernel", "config")
+	if !os.SameFile(lock, b.requireRegularLock()) {
+		t.Fatal("the retry replaced the persistent lock file")
+	}
+}
+
+func TestBuildKernelPublicationRejectsLegacyLockDirectory(t *testing.T) {
+	b := newKernelBuild(t)
+	b.writeOutput("vmlinux", "old-kernel")
+	b.writeOutput("vmlinux.config", "old-config")
+	path := filepath.Join(realPath(t, b.work), kernelLockName)
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b.writeOutput(filepath.Join(lock, "sentinel"), "keep")
+	sentinel := filepath.Join(kernelLockName, "sentinel")
+	b.writeOutput(sentinel, "keep")
 	out, err := b.run(nil)
-	requireBuildFailure(t, out, err, "could not acquire kernel publication lock:")
+	requireBuildFailure(t, out, err, "legacy kernel publication lock directory: "+path)
+	if !strings.Contains(out, "Confirm no older kernel builder is active before removing the empty directory with rmdir.") {
+		t.Fatalf("missing legacy lock recovery guidance:\n%s", out)
+	}
 	b.requireOutputPair("old-kernel", "old-config")
 	requireSentinelDirectory(t, path)
-	if err := os.RemoveAll(path); err != nil {
+	b.requireNoStage()
+
+	// Both builders have exited. Model removal of an empty legacy directory.
+	if err := os.Remove(filepath.Join(b.work, sentinel)); err != nil {
 		t.Fatal(err)
 	}
+	if out, err := exec.Command("rmdir", path).CombinedOutput(); err != nil {
+		t.Fatalf("rmdir failed: %v\n%s", err, out)
+	}
+	if out, err := b.run(nil); err != nil {
+		t.Fatalf("retry after rmdir failed: %v\n%s", err, out)
+	}
+	b.requireRegularLock()
+	b.requireOutputPair("kernel", "config")
+	b.requireNoStage()
+}
+
+func TestBuildKernelPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
+	b := newKernelBuild(t)
+	b.writeOutput("vmlinux", "old-kernel")
+	b.writeOutput("vmlinux.config", "old-config")
+	path := filepath.Join(realPath(t, b.work), kernelLockName)
+	if err := os.Symlink("vmlinux", path); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.run(nil)
+	requireBuildFailure(t, out, err, "kernel publication lock path is not a regular file: "+path)
+	if target, err := os.Readlink(path); err != nil || target != "vmlinux" {
+		t.Fatalf("lock symlink target = %q, %v", target, err)
+	}
+	b.requireOutputPair("old-kernel", "old-config")
+	b.requireNoStage()
+}
+
+func TestBuildKernelPublicationRejectsFIFOAtLockPath(t *testing.T) {
+	b := newKernelBuild(t)
+	b.writeOutput("vmlinux", "old-kernel")
+	b.writeOutput("vmlinux.config", "old-config")
+	path := filepath.Join(realPath(t, b.work), kernelLockName)
+	if out, err := exec.Command("mkfifo", path).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo failed: %v\n%s", err, out)
+	}
+	out, err := b.run(nil)
+	requireBuildFailure(t, out, err, "kernel publication lock path is not a regular file: "+path)
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("want the original FIFO, got %v, %v", info, err)
+	}
+	b.requireOutputPair("old-kernel", "old-config")
+	b.requireNoStage()
+}
+
+func TestBuildKernelPublicationReservesLockPath(t *testing.T) {
+	b := newKernelBuild(t)
+	if out, err := b.run(nil); err != nil {
+		t.Fatalf("initial build failed: %v\n%s", err, out)
+	}
+	lock := b.requireRegularLock()
+	alias := filepath.Join(b.work, "lock-alias")
+	if err := os.Link(filepath.Join(b.work, kernelLockName), alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []string{"./" + kernelLockName, alias} {
+		out, err := b.runOutput(output, nil)
+		requireBuildFailure(t, out, err, "kernel output path is reserved for the kernel publication lock: "+output)
+		b.requireOutput(filepath.Base(output)+".config", "")
+		if !os.SameFile(lock, b.requireRegularLock()) {
+			t.Fatal("the rejected output replaced the persistent lock file")
+		}
+	}
+	if info, err := os.Lstat(alias); err != nil || !os.SameFile(lock, info) {
+		t.Fatalf("the rejected output replaced the lock alias: %v, %v", info, err)
+	}
+	b.requireOutputPair("kernel", "config")
 	b.requireNoStage()
 }
 

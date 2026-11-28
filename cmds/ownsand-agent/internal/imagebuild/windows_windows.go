@@ -57,6 +57,8 @@ var shutdownCommand = []string{`C:\Windows\System32\shutdown.exe`, "/s", "/t", "
 // buildGuestFrameID labels provisioning requests on the VM-specific connection.
 const buildGuestFrameID = "ownsand-image-build-windows"
 
+func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
+
 // buildWindows builds the Windows base image from opts.ISO: it applies the
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
 // from the ISO, which waits for a key press on Hyper-V UEFI), adds the

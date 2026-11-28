@@ -16,6 +16,7 @@ import {
   INTEGRATION_PERMISSION_FIXTURE,
   integrationOpenings,
 } from "./integration-permission-fixture.ts";
+import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
 import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
@@ -1495,6 +1496,187 @@ describe("Dev session deletion", () => {
   });
 });
 
+describe("OwnSand removal and work lists", () => {
+  const lists = [
+    {
+      name: "Requests",
+      row: "0193b000…00e3",
+      active: "Queued",
+      ended: "Canceled",
+      action: "Cancel",
+      loading: "Loading requests",
+      empty: "No requests match",
+      history: "Show ended requests",
+    },
+    {
+      name: "Runners",
+      row: DELETION_RUNNER_ID,
+      active: "Busy",
+      ended: "Deleted",
+      action: "Delete",
+      loading: "Loading runners",
+      empty: "No runners match",
+      history: "Show ended runners",
+    },
+    {
+      name: "Dev sessions",
+      row: DELETION_SESSION_LABEL,
+      active: "Running",
+      ended: "Ended",
+      action: "Delete",
+      loading: "Loading dev sessions",
+      empty: "No dev sessions",
+      history: "Show ended dev sessions",
+    },
+  ] as const;
+
+  for (const mode of ["success", "rejected"] as const) {
+    test(`refreshes work after OwnSand removal only on success (${mode})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, value]) => {
+          sessionStorage.setItem(key, value);
+          return null;
+        },
+        [OWNSAND_REMOVAL_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+      const switcher = screen.getByRole("combobox", "Organization");
+      const requests = screen.getByRole("link", "Requests");
+      const reads = () =>
+        browser.evaluate(() => window.sandrunOwnSandRemovalFixture!.reads);
+      const workRow = (list: (typeof lists)[number]) =>
+        screen.getByRole("table", list.name).getByRole("row").filter({
+          hasText: list.row,
+        });
+      const finishRead = (list: string, fail = false) =>
+        browser.evaluate(
+          ([name, failed]) => {
+            window.sandrunOwnSandRemovalFixture!.finishRead(name, failed);
+            return null;
+          },
+          [list, fail] as const,
+        );
+
+      await requests.tap();
+      await switcher.tap();
+      await screen.getByRole("option", "Northwind Labs").tap();
+      await expect(browser).toHaveURL(`/orgs/${NORTHWIND}/requests`);
+      await expect(screen.getByText("No requests match")).toBeVisible();
+      await switcher.tap();
+      await screen.getByRole("option", "Acme Robotics").tap();
+
+      for (const list of lists) {
+        await screen.getByRole("link", list.name).tap();
+        const row = workRow(list);
+        await expect(row.getByRole("cell", list.active)).toBeVisible();
+        await expect(row.getByRole("button", list.action)).toBeVisible();
+        await screen.getByRole("checkbox", list.history).tap();
+        await expect(row.getByRole("cell", list.active)).toBeVisible();
+        await expect(row.getByRole("button", list.action)).toBeVisible();
+      }
+      const before = await reads();
+      for (const list of lists) {
+        const filters = before
+          .filter(
+            (read) => read.list === list.name && read.organizationId === ACME,
+          )
+          .map((read) => read.includeEnded);
+        expect(filters).toContain(false);
+        expect(filters).toContain(true);
+      }
+
+      await screen.getByRole("link", "Integrations").tap();
+      await screen.getByRole("button", "Remove link", { exact: true }).tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Remove the OwnSand link?",
+      );
+      await dialog.getByRole("button", "Remove link").tap();
+
+      if (mode === "rejected") {
+        await expect(
+          dialog.getByText("Fixture rejected link removal."),
+        ).toBeVisible();
+        await app.screenshot("ownsand-removal-rejected");
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await expect(dialog).toBeHidden();
+        for (const list of lists) {
+          await screen.getByRole("link", list.name).tap();
+          await expect(
+            workRow(list).getByRole("button", list.action),
+          ).toBeVisible();
+        }
+        expect(await reads()).toEqual(before);
+        return;
+      }
+
+      await expect(screen.getByText("OwnSand is not linked")).toBeVisible();
+      await switcher.tap();
+      await screen.getByRole("option", "Northwind Labs").tap();
+      await requests.tap();
+      await expect(browser).toHaveURL(`/orgs/${NORTHWIND}/requests`);
+      await expect(screen.getByText("No requests match")).toBeVisible();
+      expect(
+        (await reads()).filter((read) => read.organizationId === NORTHWIND),
+      ).toEqual(before.filter((read) => read.organizationId === NORTHWIND));
+      await switcher.tap();
+      await screen.getByRole("option", "Acme Robotics").tap();
+      await expect(browser).toHaveURL(`/orgs/${ACME}/requests`);
+
+      for (const list of lists) {
+        await screen.getByRole("link", list.name).tap();
+        const loading = screen.getByRole("status", list.loading);
+        await expect(loading).toBeVisible();
+        await expect(workRow(list)).toHaveCount(0);
+        await expect(
+          screen.getByRole("button", list.action, { exact: true }),
+        ).toHaveCount(0);
+        if (list.name === "Requests") {
+          await app.screenshot("ownsand-removal-requests-pending");
+          await finishRead(list.name, true);
+          await expect(
+            screen.getByText("Fixture rejected the work read."),
+          ).toBeVisible();
+          await expect(workRow(list)).toHaveCount(0);
+          await expect(
+            screen.getByRole("button", list.action, { exact: true }),
+          ).toHaveCount(0);
+          await app.screenshot("ownsand-removal-requests-error");
+          await screen.getByRole("button", "Try again").tap();
+          await expect(loading).toBeVisible();
+        }
+        await finishRead(list.name);
+        await expect(screen.getByText(list.empty)).toBeVisible();
+
+        await screen.getByRole("checkbox", list.history).tap();
+        const row = workRow(list);
+        await expect(row.getByRole("cell", list.ended)).toBeVisible();
+        await expect(row.getByRole("button", list.action)).toHaveCount(0);
+        expect(
+          (await reads())
+            .slice(before.length)
+            .some(
+              (read) =>
+                read.list === list.name &&
+                read.organizationId === ACME &&
+                read.includeEnded,
+            ),
+        ).toBe(true);
+        await app.screenshot(
+          `ownsand-removal-${list.name.toLowerCase().replaceAll(" ", "-")}-history`,
+        );
+      }
+    });
+  }
+});
+
 describe("Dev session refresh from work", () => {
   for (const scenario of DEV_SESSION_REFRESH_CASES) {
     for (const mode of ["success", scenario.failureMode] as const) {
@@ -2275,6 +2457,146 @@ describe("integrations", () => {
     await expect(
       screen.getByRole("option", "first-integration (Claude Code)"),
     ).toBeVisible();
+  });
+
+  test("fits agent integration titles and actions on narrow screens", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longName = "W".repeat(64);
+    const list = screen.getByRole("list", "Agent integrations");
+    const measureTitle = async (name: string) => {
+      const titleText = `${name} · Claude Code`;
+      await expect(list.getByText(titleText, { exact: true })).toBeVisible();
+      return browser.evaluate(
+        ({ name, titleText }) => {
+          const list = document.querySelector(
+            'ul[aria-label="Agent integrations"]',
+          );
+          const title = Array.from(
+            list?.querySelectorAll(".list-title") ?? [],
+          ).find((title) => title.textContent === titleText);
+          const column = title?.closest(".list-main");
+          const row = title?.closest("li");
+          if (!list || !title?.firstChild || !column || !row) {
+            throw new Error(`Missing agent integration row for ${name}`);
+          }
+
+          const range = document.createRange();
+          range.setStart(title.firstChild, 0);
+          range.setEnd(title.firstChild, name.length);
+          const nameLines = range.getClientRects().length;
+          range.selectNodeContents(title);
+          const fragments = Array.from(range.getClientRects());
+          const actions = Array.from(row.querySelectorAll("button"), (button) =>
+            button.getBoundingClientRect(),
+          );
+          const bounds = [
+            list.getBoundingClientRect(),
+            column.getBoundingClientRect(),
+          ];
+
+          return {
+            nameLines,
+            titleLines: new Set(fragments.map((rect) => rect.top)).size,
+            titleFits: fragments.every((rect) =>
+              bounds.every(
+                (box) =>
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  rect.left >= box.left &&
+                  rect.right <= box.right &&
+                  rect.top >= box.top &&
+                  rect.bottom <= box.bottom,
+              ),
+            ),
+            clearsActions: fragments.every((rect) =>
+              actions.every(
+                (action) =>
+                  rect.right <= action.left ||
+                  rect.left >= action.right ||
+                  rect.bottom <= action.top ||
+                  rect.top >= action.bottom,
+              ),
+            ),
+            documentFits:
+              document.documentElement.scrollWidth ===
+              document.documentElement.clientWidth,
+          };
+        },
+        { name, titleText },
+      );
+    };
+
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open(`/orgs/${ACME}/integrations`);
+    const shortRow = list
+      .getByRole("listitem")
+      .filter({ hasText: "claude-team · Claude Code" });
+    await expect(shortRow.getByRole("button", "Edit")).toBeVisible();
+    await expect(shortRow.getByRole("button", "Delete")).toBeVisible();
+    const short = await measureTitle("claude-team");
+    expect(short.titleLines).toBe(1);
+    expect(short.titleFits).toBe(true);
+
+    for (const [organizationId, role] of [
+      [ACME, "owner"],
+      [GLOBEX, "admin"],
+    ]) {
+      await browser.setViewport({ width: 1024, height: 844 });
+      await app.open(`/orgs/${organizationId}/integrations`);
+      await screen.getByRole("button", "Create agent integration").tap();
+      const create = screen.getByRole("dialog", "Create an agent integration");
+      await create.getByLabel("Name", { exact: true }).fill(longName);
+      await create
+        .getByLabel("Environment key", { exact: true })
+        .fill("fixture-key");
+      await create.getByRole("button", "Create integration").tap();
+      await expect(create).toBeHidden();
+
+      await browser.setViewport({ width: 320, height: 844 });
+      const layout = await measureTitle(longName);
+      expect(layout.nameLines, `${role}: name wraps`).toBeGreaterThan(1);
+      expect(layout.titleFits, `${role}: title fits`).toBe(true);
+      expect(layout.clearsActions, `${role}: title clears actions`).toBe(true);
+      expect(layout.documentFits, `${role}: document fits`).toBe(true);
+
+      const row = list
+        .getByRole("listitem")
+        .filter({ hasText: `${longName} · Claude Code` });
+      const edit = screen.getByRole("dialog", `Edit ${longName}`);
+      await row.getByRole("button", "Edit", { exact: true }).tap();
+      await expect(edit.getByLabel("Name", { exact: true })).toHaveValue(
+        longName,
+      );
+      await browser.keyboard.press("Escape");
+      await expect(edit).toBeHidden();
+
+      const remove = screen.getByRole("alertdialog", `Delete ${longName}?`);
+      await row.getByRole("button", "Delete", { exact: true }).tap();
+      await expect(remove).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(remove).toBeHidden();
+    }
+
+    await app.open(`/orgs/${NORTHWIND}/integrations`);
+    const member = await measureTitle(longName);
+    expect(member.nameLines, "member: name wraps").toBeGreaterThan(1);
+    expect(member.titleFits, "member: title fits").toBe(true);
+    expect(member.documentFits, "member: document fits").toBe(true);
+    const memberRow = list
+      .getByRole("listitem")
+      .filter({ hasText: `${longName} · Claude Code` });
+    await expect(
+      memberRow.getByRole("button", "Edit", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      memberRow.getByRole("button", "Delete", { exact: true }),
+    ).toHaveCount(0);
   });
 
   test("removes and audits the OwnSand link only after confirmation", async ({

@@ -73,11 +73,19 @@ const SANDBOX_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 interface CreateAttempt {
-  request: MessageInitShape<typeof CreateSandboxRequestSchema>;
-  expiresAt: number;
+  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema>;
+  readonly wallDeadline: number;
+  readonly monotonicDeadline: number;
   status: "pending" | "unconfirmed" | "expired";
   sourceLabel: string;
   deviceLabel: string | undefined;
+}
+
+function createReplayRemainingMs(attempt: CreateAttempt): number {
+  return Math.min(
+    attempt.wallDeadline - Date.now(),
+    attempt.monotonicDeadline - performance.now(),
+  );
 }
 
 /** Whether CreateSandbox rejected the request before reserving a sandbox. */
@@ -99,7 +107,10 @@ export function SandboxesPage() {
   const i18n = useI18n();
   const { t } = i18n;
   const [state, setState] = useState<string>(ALL);
-  const [deviceId, setDeviceId] = useState<string>(ALL);
+  const [deviceFilter, setDeviceFilter] = useState<{
+    id: string;
+    name: string | undefined;
+  } | null>(null);
   const [includeEnded, setIncludeEnded] = useState(false);
   const [creating, setCreating] = useState(false);
   const deviceList = useDevices(organizationId);
@@ -108,6 +119,17 @@ export function SandboxesPage() {
     () => new Map(devices.map((d) => [d.deviceId, d.name])),
     [devices],
   );
+  const deviceId = deviceFilter?.id;
+  const deviceName =
+    deviceId === undefined ? undefined : deviceNames.get(deviceId);
+  // Keep the last name shown for the selected device across inventory refreshes.
+  if (deviceFilter && deviceName && deviceName !== deviceFilter.name) {
+    setDeviceFilter({ id: deviceFilter.id, name: deviceName });
+  }
+  const missingDeviceLabel =
+    deviceFilter && deviceList.isComplete && !deviceNames.has(deviceFilter.id)
+      ? deviceFilter.name || deviceFilter.id
+      : undefined;
   const transport = useTransport();
   const listOptions = createInfiniteQueryOptions(
     SandboxService.method.listSandboxes,
@@ -116,7 +138,7 @@ export function SandboxesPage() {
       pageSize: 50,
       pageToken: "",
       state: state === ALL ? undefined : (Number(state) as SandboxState),
-      deviceId: deviceId === ALL ? undefined : deviceId,
+      deviceId,
       includeEnded,
     },
     {
@@ -205,8 +227,14 @@ export function SandboxesPage() {
         </Select>
         <Select
           label={t("sandboxes.filters.device")}
-          value={deviceId}
-          onValueChange={(v) => setDeviceId(v ?? ALL)}
+          value={deviceId ?? ALL}
+          onValueChange={(id) =>
+            setDeviceFilter(
+              id === null || id === ALL
+                ? null
+                : { id, name: deviceNames.get(id) },
+            )
+          }
         >
           <SelectOption value={ALL}>
             {t("sandboxes.filters.allDevices")}
@@ -222,6 +250,14 @@ export function SandboxesPage() {
           checked={includeEnded}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
+      </div>
+      <div className="muted device-filter-status" role="status">
+        {missingDeviceLabel
+          ? t("sandboxes.filters.deviceMissing", {
+              device: missingDeviceLabel,
+              allDevices: t("sandboxes.filters.allDevices"),
+            })
+          : null}
       </div>
       {creating ? null : <DeviceListNotice list={deviceList} />}
       <QueryBoundary query={boundaryQuery} loading={t("sandboxes.loading")}>
@@ -446,27 +482,27 @@ function CreateSandboxDialog({
   );
   const selectedDevice = devices.find((item) => item.deviceId === device);
   const deviceUnavailable = device !== ALL && !selectedDevice;
-  const retryDeadline =
-    attempt?.status === "unconfirmed" ? attempt.expiresAt : undefined;
+  const retryAttempt = attempt?.status === "unconfirmed" ? attempt : undefined;
   const expired = attempt?.status === "expired";
-  const recovering = retryDeadline !== undefined || expired;
+  const recovering = retryAttempt !== undefined || expired;
   const fieldsLocked = attempt !== undefined;
 
   useEffect(() => {
-    if (retryDeadline === undefined) return;
-    const timer = window.setTimeout(
-      () => {
-        setAttempt((current) =>
-          current?.status === "unconfirmed" &&
-          current.expiresAt === retryDeadline
-            ? { ...current, status: "expired" }
-            : current,
-        );
-      },
-      Math.max(0, retryDeadline - Date.now()),
-    );
+    if (!retryAttempt) return;
+    let timer: number;
+    const expireOrSchedule = () => {
+      const remaining = createReplayRemainingMs(retryAttempt);
+      if (remaining > 0) {
+        timer = window.setTimeout(expireOrSchedule, Math.ceil(remaining));
+        return;
+      }
+      setAttempt((current) =>
+        current === retryAttempt ? { ...current, status: "expired" } : current,
+      );
+    };
+    expireOrSchedule();
     return () => window.clearTimeout(timer);
-  }, [retryDeadline]);
+  }, [retryAttempt]);
 
   const reset = () => {
     sending.current = false;
@@ -498,7 +534,7 @@ function CreateSandboxDialog({
         let submission = attempt;
         if (submission) {
           if (submission.status !== "unconfirmed") return;
-          if (Date.now() >= submission.expiresAt) {
+          if (createReplayRemainingMs(submission) <= 0) {
             setAttempt({ ...submission, status: "expired" });
             return;
           }
@@ -534,7 +570,8 @@ function CreateSandboxDialog({
           // hide a reservation made with this key.
           submission = {
             status: "pending",
-            expiresAt: Date.now() + CREATE_RESERVATION_MS,
+            wallDeadline: Date.now() + CREATE_RESERVATION_MS,
+            monotonicDeadline: performance.now() + CREATE_RESERVATION_MS,
             sourceLabel: selectedSource.label,
             deviceLabel: selectedDevice
               ? deviceOptionLabel(
@@ -590,11 +627,14 @@ function CreateSandboxDialog({
         if (!opening.isCurrent()) return;
         const sandboxId = res?.sandbox?.sandboxId;
         if (!sandboxId || !SANDBOX_ID.test(sandboxId)) {
-          setAttempt({
+          const deadlineReached = createReplayRemainingMs(submission) <= 0;
+          setAttempt((current) => ({
             ...submission,
             status:
-              Date.now() >= submission.expiresAt ? "expired" : "unconfirmed",
-          });
+              deadlineReached || current?.status === "expired"
+                ? "expired"
+                : "unconfirmed",
+          }));
           return;
         }
         onOpenChange(false);

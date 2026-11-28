@@ -12,6 +12,7 @@ import { createQueryClient } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
+import type { UtcMonth } from "../src/format.ts";
 import {
   ACCOUNT_ID,
   addLedgerEntries,
@@ -20,7 +21,7 @@ import {
   VIEWER,
 } from "../src/testing/fake-api.ts";
 
-const api = createFakeApi();
+const api = createFakeApi({ usageMonth: window.billingUsageMonth });
 api.userId = VIEWER;
 
 const usageSummaryMethod = "ListUsageSummary";
@@ -73,6 +74,7 @@ const fixture = {
 
 declare global {
   interface Window {
+    billingUsageMonth?: UtcMonth;
     billingUsageFixture: typeof fixture;
   }
 }

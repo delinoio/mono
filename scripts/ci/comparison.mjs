@@ -9,7 +9,15 @@
 // an ancestor of the head: the planner then selects checks for the changes
 // that the head adds and nothing else.
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  unlinkSync,
+} from "node:fs";
 import { repositoryRoot } from "./format-changed.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -176,6 +184,75 @@ export function resolveComparison(env, cwd = process.cwd()) {
   }
 }
 
+// Nonblocking open lets us reject a pipe without waiting for a reader.
+const APPEND_FLAGS =
+  constants.O_WRONLY | constants.O_APPEND | (constants.O_NONBLOCK ?? 0);
+
+function openPublicationTarget(path, contents) {
+  try {
+    const fd = openSync(
+      path,
+      APPEND_FLAGS | constants.O_CREAT | constants.O_EXCL,
+    );
+    return { path, contents, fd, created: true };
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    return { path, contents, fd: openSync(path, APPEND_FLAGS), created: false };
+  }
+}
+
+function publishComparison(destinations) {
+  const targets = [];
+  const failures = [];
+  try {
+    for (const [path, contents] of destinations) {
+      const target = openPublicationTarget(path, contents);
+      targets.push(target);
+      const stats = fstatSync(target.fd);
+      if (!stats.isFile()) throw new Error(`Not a regular file: ${path}`);
+      target.originalSize = stats.size;
+    }
+    for (const target of targets) {
+      target.appendStarted = true;
+      appendFileSync(target.fd, target.contents);
+    }
+  } catch (error) {
+    failures.push(error);
+  }
+
+  for (const target of targets) {
+    try {
+      closeSync(target.fd);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 0) return;
+
+  // The runner gives this step exclusive use of the files. Close both before
+  // rollback so a close error also triggers recovery and removal can proceed.
+  for (const target of targets.reverse()) {
+    try {
+      if (target.created) {
+        unlinkSync(target.path);
+      } else if (target.appendStarted) {
+        const fd = openSync(target.path, constants.O_WRONLY);
+        try {
+          ftruncateSync(fd, target.originalSize);
+        } finally {
+          closeSync(fd);
+        }
+      }
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  throw new Error(failures.map((error) => error.message).join("\n"), {
+    cause: failures[0],
+  });
+}
+
 export function main(env = process.env, cwd = process.cwd()) {
   // Check the publication targets before resolving so a missing variable
   // fails closed with nothing printed or written.
@@ -187,14 +264,13 @@ export function main(env = process.env, cwd = process.cwd()) {
     }
   }
   const comparison = resolveComparison(env, cwd);
-  appendFileSync(
-    env.GITHUB_OUTPUT,
-    `base=${comparison.base}\nhead=${comparison.head}\n`,
-  );
-  appendFileSync(
-    env.GITHUB_STEP_SUMMARY,
-    `Validation revision: ${comparison.head}\nComparison: ${comparison.base}..${comparison.head}\n`,
-  );
+  publishComparison([
+    [env.GITHUB_OUTPUT, `base=${comparison.base}\nhead=${comparison.head}\n`],
+    [
+      env.GITHUB_STEP_SUMMARY,
+      `Validation revision: ${comparison.head}\nComparison: ${comparison.base}..${comparison.head}\n`,
+    ],
+  ]);
   // Logged last so a failed publication never leaves a success record behind.
   console.log(
     JSON.stringify({
@@ -205,7 +281,7 @@ export function main(env = process.env, cwd = process.cwd()) {
   );
 }
 
-// A resolution failure must reach the log as one parseable record, like the
+// A handled failure must reach the log as one parseable record, like the
 // planner's. Exit code 2 tells a handled failure apart from a crash (1).
 if (isWorkspaceCli(import.meta)) {
   try {

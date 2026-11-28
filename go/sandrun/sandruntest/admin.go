@@ -250,12 +250,30 @@ func (o *orgService) ListOrganizations(_ context.Context, req *connect.Request[s
 }
 
 func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[sandrunv1.DeleteOrganizationRequest]) (*connect.Response[sandrunv1.DeleteOrganizationResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	if _, err := o.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+	s := o.s
+	orgID := req.Msg.GetOrganizationId()
+	s.mu.Lock()
+	if _, err := s.requireOrg(orgID); err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
-	o.s.orgs = slices.DeleteFunc(o.s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == req.Msg.GetOrganizationId() })
+	s.orgs = slices.DeleteFunc(s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == orgID })
+	execScopes := make(map[string]*sessionExecs)
+	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
+		if record.session.GetOrganizationId() != orgID {
+			return false
+		}
+		id := record.session.GetDevSessionId()
+		delete(s.sessionGets, id)
+		if execs := s.sessionExecs[id]; execs != nil {
+			execs.cancel()
+			execScopes[id] = execs
+		}
+		return true
+	})
+	s.mu.Unlock()
+
+	s.waitSessionExecs(execScopes)
 	return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
 }
 

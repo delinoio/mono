@@ -43,6 +43,8 @@ const (
 	buildSandboxID = "00000000-0000-7000-8000-000000000000"
 )
 
+func macOSBuilder() (imageBuilder, error) { return buildMacOS, nil }
+
 // buildMacOS installs macOS from an Apple restore image into a new disk,
 // installs the guest helper as a launchd daemon, boots the guest once until
 // the helper answers and installs the image.

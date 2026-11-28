@@ -66,9 +66,10 @@ type fakeServer struct {
 	// execIDs are the exec IDs of the relay Exec requests, in order.
 	execIDs []string
 	// billing and usage are the BillingService state; usage is served only
-	// while billing.linked is true.
-	billing *ownsandv1.OrganizationBilling
-	usage   *ownsandv1.GetBillingUsageResponse
+	// while billing.linked is true. Only an owner sees billingAccountID in status.
+	billing          *ownsandv1.OrganizationBilling
+	billingAccountID string
+	usage            *ownsandv1.GetBillingUsageResponse
 	// reject, when set, is the error of CreateSandbox, AuthorizeRelay and
 	// the relay RPCs, as billing enforcement returns it.
 	reject error

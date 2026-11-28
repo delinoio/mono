@@ -22,6 +22,7 @@ import {
   InvitationState,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import { createQueryClient } from "./api.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { afterSignInPath } from "./pages/callback.tsx";
 import {
@@ -41,6 +42,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
@@ -2111,6 +2113,53 @@ describe("invitation acceptance", () => {
         expect(window.history.length).toBe(historyLength);
       } finally {
         held.resolve();
+      }
+    },
+  );
+
+  test.each([INVITATION_TOKEN, "bai_missing"])(
+    "replaces the pending first billing list read only if acceptance succeeds (%s)",
+    async (token) => {
+      const api = createFakeApi();
+      api.userId = OUTSIDER;
+      const firstRead = holdFirstBillingAccountRead(api);
+      const held = holdAcceptance();
+      api.gates.set(`AcceptInvitation:${token}`, held.promise);
+      const queryClient = createQueryClient();
+      renderApp(`${INVITATION_PATH}#token=${token}`, { api, queryClient });
+
+      try {
+        await click(screen.getByRole("button", { name: "Accept invitation" }));
+        expect(queryClient.isMutating()).toBe(1);
+        await click(screen.getByRole("link", { name: "Not now" }));
+        await firstRead.captured;
+        expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+        const historyLength = window.history.length;
+        const joined = { name: /Acme Robotics.*Viewer/ };
+
+        held.resolve();
+        await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+        if (token === INVITATION_TOKEN) {
+          await screen.findByRole("link", joined);
+        }
+        firstRead.release();
+        await settle();
+
+        if (token === INVITATION_TOKEN) {
+          expect(screen.getByRole("link", joined)).toBeTruthy();
+          expect(calls(api, "ListBillingAccounts")).toHaveLength(2);
+        } else {
+          await screen.findByText("No billing accounts yet");
+          expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+        }
+        expect(calls(api, "AcceptInvitation")).toEqual([
+          expect.objectContaining({ invitationToken: token }),
+        ]);
+        expect(window.location.pathname).toBe("/billing");
+        expect(window.history.length).toBe(historyLength);
+      } finally {
+        held.resolve();
+        firstRead.release();
       }
     },
   );

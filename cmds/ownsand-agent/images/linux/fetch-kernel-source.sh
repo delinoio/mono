@@ -60,11 +60,25 @@ fi
 mkdir -p "$cache"
 stage="$(mktemp -d "$archive.download.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+cancel_download() {
+  trap '' INT TERM
+  local pid="${!:-}"
+  if [ -n "$pid" ]; then
+    # Use the job table to avoid signaling a recycled PID after curl exits.
+    # SIGKILL also stops the child before it resets Bash's signal handlers.
+    kill -KILL %+ 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  exit "$1"
+}
+trap 'cancel_download 130' INT
+trap 'cancel_download 143' TERM
 tmp="$stage/$archive_name"
 
-curl -fsSL -o "$tmp" "$url"
+# Bash can run the signal traps during wait. The sole background job is
+# available through $! as soon as Bash starts it.
+curl -fsSL -o "$tmp" "$url" &
+wait "$!"
 if ! verify "$tmp"; then
   echo "the downloaded kernel source from $url does not match SHA-256 $sha256" >&2
   exit 1

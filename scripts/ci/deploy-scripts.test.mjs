@@ -1836,9 +1836,33 @@ const hasTimeout = ["timeout", "gtimeout"].some(
 const skipWait =
   skip || (!hasTimeout && "GNU coreutils timeout is not installed");
 
-function runProvider(t, args, { responses = {}, input, env = {} } = {}) {
+function runProvider(
+  t,
+  args,
+  { responses = {}, input, env = {}, stubTiming = false } = {},
+) {
   const dir = scratch(t);
   const bin = stubProvider(dir, responses);
+  const timingFile = join(dir, "timing.bash");
+  if (stubTiming) {
+    // Turn SECONDS into an ordinary variable and advance it on each sleep.
+    writeFileSync(
+      timingFile,
+      String.raw`
+unset SECONDS
+SECONDS=0
+timeout() {
+  printf 'timeout %s\n' "$1" >> "$STUB_DIR/calls.log"
+  shift
+  "$@"
+}
+sleep() {
+  printf 'sleep %s\n' "$1" >> "$STUB_DIR/calls.log"
+  SECONDS=$((SECONDS + $1))
+}
+`,
+    );
+  }
   const result = spawnSync("bash", [provider, ...args], {
     encoding: "utf8",
     input,
@@ -1849,6 +1873,7 @@ function runProvider(t, args, { responses = {}, input, env = {} } = {}) {
       CLOUDFLARE_ACCOUNT_ID: "account",
       DEPLOY_POLL_INTERVAL: "0",
       DEPLOY_POLL_TIMEOUT: "30",
+      ...(stubTiming ? { BASH_ENV: timingFile, STUB_DIR: dir } : {}),
       ...env,
     },
   });
@@ -1962,6 +1987,37 @@ test("provider waits for the Pages deploy stage", { skip: skipWait }, (t) => {
     result.stdout.replace(/\n$/, "").split("\n").at(-1),
     "Pages deployment pages-1 of site: production deploy success",
   );
+});
+
+test("provider uses decimal seconds for Pages polling", { skip }, (t) => {
+  for (const [interval, timeout, timing, status] of [
+    ["08", "010", ["timeout 10", "sleep 8", "timeout 2"], 0],
+    ["8", "10", ["timeout 10", "sleep 8", "timeout 2"], 0],
+    ["010", "08", ["timeout 8", "sleep 8"], 1],
+    ["10", "8", ["timeout 8", "sleep 8"], 1],
+    ["000", "08", ["timeout 8", "sleep 0", "timeout 8"], 0],
+    ["08", "000", [], 1],
+    ["", "", ["timeout 600", "sleep 10", "timeout 590"], 0],
+  ]) {
+    const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+      responses: {
+        curl: [pagesStage("deploy", "active"), pagesStage("deploy", "success")],
+      },
+      env: { DEPLOY_POLL_INTERVAL: interval, DEPLOY_POLL_TIMEOUT: timeout },
+      stubTiming: true,
+    });
+    const context = `interval=${JSON.stringify(interval)}, timeout=${JSON.stringify(timeout)}`;
+    assert.equal(
+      result.status,
+      status,
+      `${context}\n${result.stdout}${result.stderr}`,
+    );
+    assert.deepEqual(
+      result.calls.split("\n").filter((call) => /^(timeout|sleep) /.test(call)),
+      timing,
+      context,
+    );
+  }
 });
 
 test(
