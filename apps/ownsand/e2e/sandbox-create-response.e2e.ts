@@ -3,39 +3,68 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 const SANDBOXES = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
+const RESERVATION_MS = 24 * 60 * 60 * 1000;
+
+type CreateResponse =
+  "missing-sandbox" | "empty-id" | "held" | "valid" | "lost" | "lost-twice";
 
 const createSandbox = test.extend<{
   fixture: {
-    open(
-      response:
-        | "missing-sandbox"
-        | "empty-id"
-        | "held"
-        | "valid"
-        | "lost"
-        | "lost-twice",
-    ): Promise<void>;
+    open(response: CreateResponse): Promise<void>;
+    openWithClockRollback(elapsedMs: number, ticking?: boolean): Promise<void>;
     creates(): Promise<{ request: string; sandboxId: string }[]>;
   };
 }>({
   fixture: async ({ app, browser, screen }, use) => {
+    const open = async (response: CreateResponse) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate((mode) => {
+        sessionStorage.setItem("ownsand-e2e-create-response", mode);
+        return true;
+      }, response);
+      await app.open(SANDBOXES);
+      await screen.getByRole("button", "Create sandbox").tap();
+    };
+    const creates = () =>
+      browser.evaluate(() =>
+        JSON.parse(sessionStorage.getItem("ownsand-e2e-creates") ?? "[]"),
+      );
     await use({
-      async open(response) {
-        await app.open("/");
-        await screen.getByRole("button", "Sign in with Delino").tap();
-        await expect(
-          screen.getByRole("link", "Acme Robotics Owner"),
-        ).toBeVisible();
-        await browser.evaluate((mode) => {
-          sessionStorage.setItem("ownsand-e2e-create-response", mode);
-          return true;
-        }, response);
-        await app.open(SANDBOXES);
-        await screen.getByRole("button", "Create sandbox").tap();
-      },
-      creates() {
-        return browser.evaluate(() =>
-          JSON.parse(sessionStorage.getItem("ownsand-e2e-creates") ?? "[]"),
+      open,
+      creates,
+      async openWithClockRollback(elapsedMs, ticking = false) {
+        await open("held");
+        const wallStart = await browser.evaluate(() => {
+          const start = Date.now();
+          Date.now = () => start;
+          performance.now = () => 0;
+          return start;
+        });
+        await screen
+          .getByRole("dialog", "Create a sandbox")
+          .getByRole("button", "Create")
+          .tap();
+        const [first] = await creates();
+        expect(first?.sandboxId).toMatch(/^[0-9a-f-]{36}$/);
+        await browser.evaluate(
+          ({ wallTime, elapsed, ticking }) => {
+            Date.now = () => wallTime;
+            const nativeNow = Performance.prototype.now.bind(performance);
+            const releasedAt = nativeNow();
+            performance.now = () =>
+              elapsed + (ticking ? nativeNow() - releasedAt : 0);
+            window.dispatchEvent(new Event("ownsand-e2e-release-create"));
+            return true;
+          },
+          {
+            wallTime: wallStart - 60 * 60 * 1000,
+            elapsed: elapsedMs,
+            ticking,
+          },
         );
       },
     });
@@ -84,7 +113,6 @@ describe("sandbox create replies", () => {
   createSandbox(
     "blocks retry at the original deadline after two lost replies",
     async ({ app, browser, screen, fixture }) => {
-      const windowMs = 24 * 60 * 60 * 1000;
       await fixture.open("lost-twice");
       const dialog = screen.getByRole("dialog", "Create a sandbox");
       const start = await browser.evaluate(() => {
@@ -102,7 +130,7 @@ describe("sandbox create replies", () => {
           Date.now = () => time;
           return true;
         },
-        start + windowMs - 60_000,
+        start + RESERVATION_MS - 60_000,
       );
       await retry.tap();
       await expect(retry).toBeEnabled();
@@ -114,7 +142,7 @@ describe("sandbox create replies", () => {
       await browser.evaluate((time) => {
         Date.now = () => time;
         return true;
-      }, start + windowMs);
+      }, start + RESERVATION_MS);
       await expect(retry).toBeEnabled();
       await retry.tap();
       await expect(retry).toBeDisabled();
@@ -124,6 +152,56 @@ describe("sandbox create replies", () => {
       await expect(browser).toHaveURL(SANDBOXES);
       expect(await fixture.creates()).toEqual([first, first]);
       await app.screenshot("sandbox-create-lost-expired");
+    },
+  );
+
+  for (const extraMs of [0, 1]) {
+    createSandbox(
+      `blocks forced replay ${extraMs} ms past the monotonic cutoff after wall-clock rollback`,
+      async ({ app, browser, screen, fixture }) => {
+        await fixture.openWithClockRollback(10);
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const [first] = await fixture.creates();
+
+        const retry = dialog.getByRole("button", "Retry original request");
+        await expect(retry).toBeEnabled();
+        await browser.evaluate((elapsed) => {
+          performance.now = () => elapsed;
+          const form = document.querySelector('[role="dialog"] form');
+          if (!(form instanceof HTMLFormElement)) {
+            throw new Error("The sandbox create form is missing");
+          }
+          form.dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true }),
+          );
+          return true;
+        }, RESERVATION_MS + extraMs);
+
+        await expect(retry).toBeDisabled();
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Check the sandbox list",
+        );
+        await expect(browser).toHaveURL(SANDBOXES);
+        expect(await fixture.creates()).toEqual([first]);
+        await app.screenshot(`sandbox-create-rollback-cutoff-${extraMs}ms`);
+      },
+    );
+  }
+
+  createSandbox(
+    "disables retry at the monotonic cutoff without a submit after wall-clock rollback",
+    async ({ app, screen, fixture }) => {
+      // Leave a short remainder so Chromium can run the actual retry timer.
+      await fixture.openWithClockRollback(RESERVATION_MS - 750, true);
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      await expect(
+        dialog.getByRole("button", "Retry original request"),
+      ).toBeDisabled();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Check the sandbox list",
+      );
+      expect(await fixture.creates()).toHaveLength(1);
+      await app.screenshot("sandbox-create-rollback-timer-expired");
     },
   );
 
