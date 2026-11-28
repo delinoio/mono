@@ -338,23 +338,31 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	if err := hcsLoad(); err != nil {
 		return nil, fmt.Errorf("%w: the Host Compute Service is not available: %v", vmruntime.ErrUnsupported, err)
 	}
-	return r.createVM(ctx, spec, vmCreateOps{
+	return r.createVM(ctx, spec, r.createOps())
+}
+
+func (r *Runtime) createOps() vmCreateOps {
+	return vmCreateOps{
 		copyFile:     copyFile,
 		makeFixedVHD: makeFixedVHD,
 		growVHDX:     growVHDX,
 		grantVM:      grantVM,
 		createSystem: createSystem,
-	})
+		bootGuest:    r.bootGuest,
+		setClock:     (*guestclient.Client).SetClock,
+	}
 }
 
-// vmCreateOps lets tests control disk preparation and detect attempts to
-// create a compute system without booting a VM.
+// vmCreateOps lets tests control disk preparation, compute system boot and
+// the guest clock RPC.
 type vmCreateOps struct {
 	copyFile     func(context.Context, string, string) error
 	makeFixedVHD func(string, int64, bool) (int64, error)
 	growVHDX     func(string, int64) (int64, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
+	bootGuest    func(context.Context, *vm, *system, time.Duration) (time.Time, time.Time, error)
+	setClock     func(*guestclient.Client, context.Context, time.Time) error
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
@@ -440,38 +448,23 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	props, err := sys.properties()
-	if err == nil {
-		v.runtimeID, err = guid.FromString(props.RuntimeID)
-	}
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("hcsrt: read the VM runtime ID: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	if err := sys.start(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	v.consoleDone = make(chan struct{})
-	go r.copyConsole(v)
-	booted := time.Now()
 	timeout := readyTimeout
 	if windowsGuest {
 		timeout = windowsReadyTimeout
 	}
-	if err := waitGuest(ctx, v.Dial, v.exited, timeout); err != nil {
+	booted, ready, err := ops.bootGuest(ctx, v, sys, timeout)
+	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	ready := time.Now()
 	if windowsGuest {
 		// The guest has no time synchronization with the host and its RTC
 		// need not hold UTC, so the clock is set at every boot.
-		r.setGuestClock(ctx, v)
+		r.setGuestClock(ctx, v, ops.setClock)
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		if err := r.attachNetwork(ctx, v); err != nil {
@@ -489,6 +482,30 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		"disk_ms", diskReady.Sub(start).Milliseconds(), "create_ms", booted.Sub(diskReady).Milliseconds(),
 		"guest_ready_ms", ready.Sub(booted).Milliseconds(), "total_ms", time.Since(start).Milliseconds())
 	return v, nil
+}
+
+// bootGuest starts the attached compute system and waits for guest readiness.
+func (r *Runtime) bootGuest(ctx context.Context, v *vm, sys *system, timeout time.Duration) (booted, ready time.Time, err error) {
+	props, err := sys.properties()
+	if err == nil {
+		v.runtimeID, err = guid.FromString(props.RuntimeID)
+	}
+	if err != nil {
+		return booted, ready, fmt.Errorf("hcsrt: read the VM runtime ID: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return booted, ready, err
+	}
+	if err := sys.start(); err != nil {
+		return booted, ready, err
+	}
+	v.consoleDone = make(chan struct{})
+	go r.copyConsole(v)
+	booted = time.Now()
+	if err := waitGuest(ctx, v.Dial, v.exited, timeout); err != nil {
+		return booted, ready, err
+	}
+	return booted, time.Now(), nil
 }
 
 // prepareLinuxDisk makes the fixed VHD of a Linux guest from the root file

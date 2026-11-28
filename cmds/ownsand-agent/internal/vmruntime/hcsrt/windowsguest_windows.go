@@ -182,14 +182,13 @@ func (r *Runtime) flushGuest(ctx context.Context, v *vm) error {
 	return nil
 }
 
-// setGuestClock sets the guest clock from the host clock; a failure only
-// logs.
-func (r *Runtime) setGuestClock(ctx context.Context, v *vm) {
+// setGuestClock sets the guest clock from the host clock and logs RPC failures.
+func (r *Runtime) setGuestClock(ctx context.Context, v *vm, setClock func(*guestclient.Client, context.Context, time.Time) error) {
 	ctx, cancel := context.WithTimeout(ctx, clockTimeout)
 	defer cancel()
 	client := guestclient.New(v.Dial)
 	defer client.Close()
-	if err := client.SetClock(ctx, time.Now()); err != nil {
+	if err := setClock(client, ctx, time.Now()); err != nil {
 		r.logger.Warn("set the guest clock failed", "sandbox_id", v.id, "error", err)
 	}
 }

@@ -5,22 +5,28 @@ package hcsrt_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -72,10 +78,27 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("image %s, %d bytes, minimum %d vCPUs %d MiB", meta.Source, meta.DiskBytes, meta.MinimumCPUCount, meta.MinimumMemoryMiB)
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	var started, clockWarnings atomic.Int64
+	var output io.Writer = io.Discard
+	level := slog.LevelInfo
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		output = os.Stderr
+		level = slog.LevelDebug
 	}
+	logger := slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{
+		Level: level,
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == slog.MessageKey {
+				switch attr.Value.String() {
+				case "VM started":
+					started.Add(1)
+				case "set the guest clock failed":
+					clockWarnings.Add(1)
+				}
+			}
+			return attr
+		},
+	}))
 	stateDir := os.Getenv(envStateDir)
 	if stateDir == "" {
 		stateDir = t.TempDir()
@@ -118,7 +141,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if !windowsCheck || len(caps.BaseImages) != 1 || caps.BaseImages[0] != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS {
 		t.Fatalf("capabilities %v %v", caps.BaseImages, caps.Checks)
 	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
+	clockRT := &windowsClockRuntime{Runtime: rt}
+	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: clockRT, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +303,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("delete %v %v", en, err)
 		}
 	}
+	checkWindowsCreateClock(t, e, clockRT, vmsDir, snapID, vcpus, mem, &started, &clockWarnings)
+
 	// The inventory must succeed: a failed enumeration is not proof that no VM runs.
 	ids, err := rt.Running(context.Background())
 	if err != nil {
@@ -286,5 +312,128 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	}
 	if len(ids) != 0 {
 		t.Fatalf("VMs still run: %v", ids)
+	}
+}
+
+// windowsClockRuntime lets the manager drive a real VM while the test controls
+// the clock call and inspects the runtime result before the manager maps errors.
+type windowsClockRuntime struct {
+	vmruntime.Runtime
+	setClock func(*guestclient.Client, context.Context, time.Time) error
+	vm       vmruntime.VM
+	err      error
+}
+
+func (r *windowsClockRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
+	if r.setClock == nil {
+		return r.Runtime.Create(ctx, spec)
+	}
+	r.vm, r.err = r.Runtime.(*hcsrt.Runtime).CreateWithGuestClockForTest(ctx, spec, r.setClock)
+	return r.vm, r.err
+}
+
+type windowsClockOutbox func(*ownsandv1.SandboxStateEntry) bool
+
+func (send windowsClockOutbox) SendSandboxUpdate(entry *ownsandv1.SandboxStateEntry) bool {
+	return send(entry)
+}
+
+func checkWindowsCreateClock(t *testing.T, e *env, rt *windowsClockRuntime, vmsDir, snapshotID string, vcpus int32, mem int64, started, warnings *atomic.Int64) {
+	t.Helper()
+	for _, tc := range []struct {
+		name        string
+		snapshotID  string
+		cancel      bool
+		wantWarning bool
+	}{
+		{name: "base-clock-canceled", cancel: true, wantWarning: true},
+		{name: "snapshot-clock-succeeds-as-parent-ends", snapshotID: snapshotID, cancel: true},
+		{name: "base-clock-timeout", wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			t.Cleanup(func() {
+				if err := rt.Delete(t.Context(), id); err != nil {
+					t.Errorf("delete test VM: %v", err)
+				}
+			})
+
+			var reportedRunning atomic.Bool
+			e.m.SetOutbox(windowsClockOutbox(func(entry *ownsandv1.SandboxStateEntry) bool {
+				if entry.GetSandboxId() == id && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					reportedRunning.Store(true)
+				}
+				return true
+			}))
+			t.Cleanup(func() { e.m.SetOutbox(nil) })
+			beforeStarted, beforeWarnings := started.Load(), warnings.Load()
+			calls := 0
+			rt.setClock = func(client *guestclient.Client, clockCtx context.Context, now time.Time) error {
+				calls++
+				switch {
+				case tc.snapshotID != "":
+					err := client.SetClock(clockCtx, now)
+					cancel()
+					return err
+				case tc.cancel:
+					// Cancel as the clock client opens a real Hyper-V socket.
+					gated := client.WithDialer(func(dial guestclient.Dialer) guestclient.Dialer {
+						return func(ctx context.Context) (net.Conn, error) {
+							conn, err := dial(ctx)
+							if err != nil {
+								return nil, err
+							}
+							cancel()
+							_ = conn.Close()
+							return nil, context.Canceled
+						}
+					})
+					defer gated.Close()
+					return gated.SetClock(clockCtx, now)
+				default:
+					<-clockCtx.Done()
+					if !errors.Is(clockCtx.Err(), context.DeadlineExceeded) || ctx.Err() != nil {
+						t.Fatalf("clock error = %v, parent error = %v, want a clock-only deadline", clockCtx.Err(), ctx.Err())
+					}
+					return client.SetClock(clockCtx, now)
+				}
+			}
+			t.Cleanup(func() { rt.setClock, rt.vm, rt.err = nil, nil, nil })
+
+			entry, err := e.m.Create(ctx, windowsCommand(id, tc.snapshotID, vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE))
+			if calls != 1 {
+				t.Fatalf("clock RPC calls = %d, want one; create error = %v", calls, err)
+			}
+			if warned := warnings.Load() > beforeWarnings; warned != tc.wantWarning {
+				t.Fatalf("clock warning = %t, want %t", warned, tc.wantWarning)
+			}
+			loggedStart := started.Load() > beforeStarted
+			if tc.cancel {
+				if rt.vm != nil || !errors.Is(rt.err, context.Canceled) || err == nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
+					t.Fatalf("canceled create: runtime VM = %v, runtime error = %v, manager state = %v, manager error = %v", rt.vm, rt.err, entry.GetState(), err)
+				}
+				if loggedStart || reportedRunning.Load() {
+					t.Fatalf("canceled create logged VM started = %t, reported RUNNING = %t", loggedStart, reportedRunning.Load())
+				}
+			} else {
+				if err != nil || rt.vm == nil || !loggedStart || !reportedRunning.Load() || entry.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE {
+					t.Fatalf("clock timeout: runtime VM = %v, manager error = %v, logged VM started = %t, reported RUNNING = %t, restore path = %v", rt.vm, err, loggedStart, reportedRunning.Load(), entry.GetRestorePath())
+				}
+				if deleted, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil || deleted.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+					t.Fatalf("delete VM: state = %v, error = %v", deleted.GetState(), err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(vmsDir, id)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("VM directory after cleanup: %v, want no directory", err)
+			}
+			if ids, err := rt.Running(t.Context()); err != nil || slices.Contains(ids, id) {
+				t.Fatalf("VM remains in inventory after cleanup: IDs = %v, error = %v", ids, err)
+			}
+		})
 	}
 }

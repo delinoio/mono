@@ -3,6 +3,7 @@
 package hcsrt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,10 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -256,5 +259,116 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 	spec.Resources.MemoryMib = 2048
 	if _, err := r.createVM(ctx, spec, ops); !errors.Is(err, reachedHCS) {
 		t.Fatalf("restore while the base image is locked = %v, want compute system creation", err)
+	}
+}
+
+func TestWindowsCreateClock(t *testing.T) {
+	clockFailure := errors.New("clock RPC failed")
+	for _, tc := range []struct {
+		name          string
+		snapshot      bool
+		cancelParent  bool
+		parentTimeout time.Duration
+		waitForClock  bool
+		clockErr      error
+		wantErr       error
+		wantWarning   bool
+		keepVM        bool
+	}{
+		{name: "cancel during RPC", cancelParent: true, waitForClock: true, wantErr: context.Canceled, wantWarning: true},
+		{name: "cancel as RPC succeeds", snapshot: true, cancelParent: true, wantErr: context.Canceled},
+		{name: "parent deadline", snapshot: true, parentTimeout: time.Second, waitForClock: true, wantErr: context.DeadlineExceeded, wantWarning: true},
+		{name: "unconfirmed stop", cancelParent: true, wantErr: context.Canceled, keepVM: true},
+		{name: "RPC deadline", waitForClock: true, wantWarning: true},
+		{name: "RPC failure", snapshot: true, clockErr: clockFailure, wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, spec, ops, _ := windowsGenerationFixture(t)
+				spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+				wantPath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE
+				if tc.snapshot {
+					spec.Snapshot = &vmruntime.SnapshotSource{Dir: filepath.Join(r.opts.VMsDir, "snapshot")}
+					writeWindowsGeneration(t, spec.Snapshot.Dir, snapWindowsDisk, "source", 1, 2048)
+					wantPath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
+				} else {
+					writeWindowsGeneration(t, r.opts.WindowsImage, images.WindowsDisk, "source", 1, 2048)
+				}
+
+				var logs bytes.Buffer
+				r.logger = slog.New(slog.NewTextHandler(&logs, nil))
+				terminate := exitsOnTerminate
+				if tc.keepVM {
+					shortStopTimeout(t)
+					terminate = neverExits
+				}
+				sys := fakeSystem(terminate)
+				defer sys.close()
+				ops.createSystem = func(string, any) (*system, error) { return sys, nil }
+				ops.bootGuest = func(context.Context, *vm, *system, time.Duration) (time.Time, time.Time, error) {
+					return time.Now(), time.Now(), nil
+				}
+
+				parent := t.Context()
+				if tc.parentTimeout != 0 {
+					var stopTimer context.CancelFunc
+					parent, stopTimer = context.WithTimeout(parent, tc.parentTimeout)
+					defer stopTimer()
+				}
+				ctx, cancel := context.WithCancel(parent)
+				defer cancel()
+				calls := 0
+				ops.setClock = func(_ *guestclient.Client, clockCtx context.Context, _ time.Time) error {
+					calls++
+					if err := ctx.Err(); err != nil {
+						t.Fatalf("parent ended before clock RPC: %v", err)
+					}
+					if tc.cancelParent {
+						cancel()
+					}
+					if tc.waitForClock {
+						<-clockCtx.Done()
+						return clockCtx.Err()
+					}
+					return tc.clockErr
+				}
+
+				got, err := r.createVM(ctx, spec, ops)
+				if calls != 1 || !errors.Is(err, tc.wantErr) || !errors.Is(ctx.Err(), tc.wantErr) {
+					t.Fatalf("clock calls = %d, create error = %v, parent error = %v, want one call and errors matching %v", calls, err, ctx.Err(), tc.wantErr)
+				}
+				if logged := strings.Contains(logs.String(), `level=WARN msg="set the guest clock failed"`); logged != tc.wantWarning {
+					t.Fatalf("clock warning = %t, want %t", logged, tc.wantWarning)
+				}
+				wantStarted := tc.wantErr == nil
+				if logged := strings.Contains(logs.String(), `msg="VM started"`); logged != wantStarted {
+					t.Fatalf("VM started log = %t, want %t", logged, wantStarted)
+				}
+				if wantStarted {
+					if got == nil || got.RestorePath() != wantPath {
+						t.Fatalf("create = %v, want a VM with restore path %v", got, wantPath)
+					}
+				} else if got != nil {
+					t.Fatalf("create = %v, want no VM", got)
+				}
+
+				if tc.keepVM {
+					if r.vms[spec.SandboxID] == nil {
+						t.Fatal("unconfirmed stop dropped the VM registration")
+					}
+					if _, err := os.Stat(filepath.Join(spec.Dir, windowsDiskFile)); err != nil {
+						t.Fatalf("unconfirmed stop did not keep the VM disk: %v", err)
+					}
+				}
+				if wantStarted || tc.keepVM {
+					if err := r.Delete(t.Context(), spec.SandboxID); err != nil {
+						t.Fatalf("delete the VM: %v", err)
+					}
+				}
+				if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) || r.vms[spec.SandboxID] != nil {
+					t.Fatalf("VM registration or directory remains after confirmed stop: %v", err)
+				}
+			})
+		})
 	}
 }
