@@ -18,6 +18,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
@@ -352,11 +353,15 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 
 func oldestWarm(runners []*Runner, profileID string) *Runner {
 	for _, r := range runners {
-		if r.ProfileID == profileID && r.State == runWarm && r.RequestID == "" {
+		if idleWarmForProfile(r, profileID) {
 			return r
 		}
 	}
 	return nil
+}
+
+func idleWarmForProfile(r *Runner, profileID string) bool {
+	return r.ProfileID == profileID && r.State == runWarm && r.RequestID == ""
 }
 
 type warmAssignment int
@@ -367,12 +372,13 @@ const (
 	warmBound
 )
 
-// assignWarm reports whether the committed transaction bound the runner or
-// left it available. A failed transaction leaves its availability uncertain.
+// assignWarm reports the runner's eligibility for the rest of the pass.
 func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (warmAssignment, error) {
 	var start bindingResult
+	var commitAttempted bool
 	outcome := warmUnavailable
-	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) (err error) {
+		defer func() { commitAttempted = err == nil }()
 		if err := api.LockOrganizationShare(ctx, tx, req.OrganizationID); err != nil {
 			return err
 		}
@@ -383,24 +389,36 @@ func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (wa
 			return err
 		}
 		r, err := e.lockRunner(ctx, tx, warm.ID)
-		if err != nil || r.State != runWarm || r.RequestID != "" {
+		if err != nil || !idleWarmForProfile(r, warm.ProfileID) {
 			return err
 		}
 		start, err = e.bindStartTx(ctx, tx, r, req.ID)
 		outcome = warmAvailable
-		if start.bound {
-			outcome = warmBound
-		}
 		return err
 	})
 	if err != nil {
+		// pgx can return a retryable "conn closed" error after losing
+		// the COMMIT reply. Only a server rejection settles the outcome.
+		if commitAttempted && !db.CommitRejected(err) {
+			return warmUnavailable, err
+		}
+		// This transaction could not bind the runner. Check whether the
+		// runner is still eligible before another request tries to lock it.
+		r, readErr := e.GetRunner(ctx, e.svc.DB.Pool, req.OrganizationID, warm.ID)
+		if readErr != nil {
+			return warmUnavailable, errors.Join(err, readErr)
+		}
+		if idleWarmForProfile(r, warm.ProfileID) {
+			return warmAvailable, err
+		}
 		return warmUnavailable, err
 	}
 	if start.expired != nil {
 		e.releaseClaim(ctx, start.expired)
 	}
-	if outcome == warmBound {
+	if start.bound {
 		e.kickRunner(warm.ID)
+		return warmBound, nil
 	}
 	return outcome, nil
 }
