@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -964,14 +965,18 @@ func TestExecRequestPath(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
 	client, ds := createExecTestSession(t, t.Context(), s, t.TempDir())
-	run := func(t *testing.T, name string, env map[string]string, wantPath string) (childPath, childPathExt string) {
+	execEvents := func(t *testing.T, name string, env map[string]string) []*sandrunv1.DevSessionExecEvent {
 		t.Helper()
 		stream, err := client.ExecDevSession(t.Context(), listTestRequest(&sandrunv1.ExecDevSessionRequest{
 			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: s.newID(),
 			Command: []string{name, "-test.run=^TestExecRequestPathProcess$"},
 			Env:     env,
 		}))
-		events := receiveExecEvents(t, stream, err)
+		return receiveExecEvents(t, stream, err)
+	}
+	run := func(t *testing.T, name string, env map[string]string, wantPath string) (childPath, childPathExt string) {
+		t.Helper()
+		events := execEvents(t, name, env)
 		if len(events) == 0 {
 			t.Fatal("exec returned no events")
 		}
@@ -1052,6 +1057,35 @@ func TestExecRequestPath(t *testing.T) {
 			}, comTool)
 			if childPathExt != wantPathExt {
 				t.Errorf("child PATHEXT = %q, want %q", childPathExt, wantPathExt)
+			}
+		})
+		t.Run("implicit current directory", func(t *testing.T) {
+			t.Chdir(requestDir)
+			t.Run("same absolute executable", func(t *testing.T) {
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": ".EXE"}, requestTool)
+			})
+			t.Run("same relative then absolute executable", func(t *testing.T) {
+				run(t, tool, map[string]string{"Path": ".;" + requestDir, "PATHEXT": ".EXE"}, requestTool)
+			})
+			for _, tc := range []struct {
+				name string
+				path string
+			}{
+				{name: "empty PATH"},
+				{name: "relative only", path: "."},
+				{name: "different file first", path: inheritedDir + ";" + requestDir},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					const pathExt = ".EXE"
+					if path, err := lookupRequestProgram(tool, tc.path, pathExt); !errors.Is(err, exec.ErrDot) {
+						t.Fatalf("lookup returned (%q, %v), want exec.ErrDot", path, err)
+					}
+					events := execEvents(t, tool, map[string]string{"Path": tc.path, "PATHEXT": pathExt})
+					want := sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER
+					if len(events) != 2 || events[0].GetStarted() == nil || events[1].GetFailed().GetReason() != want {
+						t.Fatalf("got %v, want Started and Failed (%s) without child output", events, want)
+					}
+				})
 			}
 		})
 	} else {
