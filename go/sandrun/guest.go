@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 
@@ -554,12 +555,28 @@ func (c *Client) recoverGuestExec(ctx context.Context, s *sandrunv1.DevSession, 
 // code. The message carries the end of its standard error, which describes
 // guest paths only, never file contents.
 func (r *guestResult) failure(op guestOp) error {
-	msg := strings.TrimSpace(string(r.stderr))
-	if len(msg) > 2000 {
-		msg = "..." + msg[len(msg)-2000:]
+	const excerptLimit = 2000
+	stderr := r.stderr
+	if len(stderr) == guestOutputLimit {
+		// A full raw tail can start inside a UTF-8 character.
+		for len(stderr) > 0 && !utf8.RuneStart(stderr[0]) {
+			stderr = stderr[1:]
+		}
+	}
+	truncated := len(stderr) < len(r.stderr)
+	msg := strings.TrimSpace(string(stderr))
+	if len(msg) > excerptLimit {
+		msg = msg[len(msg)-excerptLimit:]
+		for len(msg) > 0 && !utf8.RuneStart(msg[0]) {
+			msg = msg[1:]
+		}
+		truncated = true
 	}
 	if msg == "" {
 		return localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command exited with code %d", op, r.exitCode))
+	}
+	if truncated {
+		msg = "..." + msg
 	}
 	return localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command exited with code %d: %s", op, r.exitCode, msg))
 }
