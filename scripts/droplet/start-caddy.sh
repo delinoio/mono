@@ -29,9 +29,9 @@
 # state; a container that is exited, dead or restarting fails the script at
 # once. The state reads, probes and retry delays share one 30-second
 # deadline. On timeout the failure message reports the last known state
-# and points to the Caddy logs. The reload path does not wait.
-# The running process already answered, and `caddy reload` validates the
-# new configuration itself.
+# and points to the Caddy logs. For a running container, the caller holds
+# the proxy lock while this script checks the live routes and conditionally
+# loads the adapted configuration.
 #
 # Environment (optional, for tests and slow hosts):
 #   START_CADDY_READY_TIMEOUT   whole decimal seconds to wait for the admin API; default 30.
@@ -130,6 +130,133 @@ wait_ready() {
   return 1
 }
 
+# Match the deployment helper's bounds and loopback admin endpoint.
+proxy_admin() {
+  local proxy="$1" interactive="$2"
+  shift 2
+  local -a exec_args=()
+  if [[ "$interactive" == yes ]]; then exec_args=(-i); fi
+  timeout --signal=KILL 25s "${docker_command[@]}" exec "${exec_args[@]}" "$proxy" curl --disable \
+    --silent --show-error --noproxy '*' --max-time 20 "$@" http://127.0.0.1:2019/config/
+}
+
+compare_service_routes() {
+  python3 - "$1" "$2" <<'PYTHON'
+import json
+import re
+import sys
+from pathlib import Path
+
+
+def service_routes(config):
+    # Provisioning imports the site form written by droplet-deploy.sh. The
+    # adapter emits no HTTP app when there are no sites.
+    servers = config.get("apps", {}).get("http", {}).get("servers", {})
+    sites = {}
+    for server in servers.values():
+        routes = server.get("routes", [])
+        if not isinstance(routes, list):
+            raise ValueError("expected a list of HTTP routes")
+        for site in routes:
+            hostname = None
+            try:
+                [matcher] = site["match"]
+                [host] = matcher["host"]
+                if isinstance(host, str):
+                    hostname = host
+                [subroute] = site["handle"]
+                [route] = subroute["routes"]
+                [proxy] = route["handle"]
+                [upstream] = proxy["upstreams"]
+                dial = upstream["dial"]
+                if (
+                    site["match"] != [{"host": [hostname]}]
+                    or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", hostname)
+                    or site.get("group")
+                    or subroute["handler"] != "subroute"
+                    or route.get("match")
+                    or proxy["handler"] != "reverse_proxy"
+                    or proxy.get("dynamic_upstreams")
+                    or not re.fullmatch(r"[a-z0-9-]+:[0-9]+", dial)
+                ):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, AttributeError):
+                subject = f" for {hostname}" if hostname else ""
+                raise ValueError(f"unrecognized service route{subject}") from None
+            if hostname in sites:
+                raise ValueError(f"more than one service route for {hostname}")
+            sites[hostname] = dial
+    return sites
+
+
+def read_routes(config, source):
+    try:
+        return service_routes(json.loads(config))
+    except (ValueError, AttributeError) as error:
+        sys.exit(f"error: cannot read service routes from the {source} Caddy configuration: {error}.")
+
+
+try:
+    active_json, status, etag = Path(sys.argv[2]).read_text().rsplit("\n", 2)
+except (ValueError, OSError) as error:
+    sys.exit(f"error: cannot read the live Caddy configuration response: {error}.")
+if status != "200" or not re.fullmatch(r'"/config/ [0-9a-f]+"', etag):
+    sys.exit("error: the live Caddy configuration response lacks a successful status or valid tag.")
+
+try:
+    candidate_json = Path(sys.argv[1]).read_bytes()
+except OSError as error:
+    sys.exit(f"error: cannot read the adapted Caddy configuration: {error}.")
+
+active = read_routes(active_json, "live")
+candidate = read_routes(candidate_json, "adapted")
+for hostname in sorted(active.keys() | candidate.keys()):
+    if active.get(hostname) != candidate.get(hostname):
+        sys.exit(
+            f"error: provisioning would change the Caddy route for {hostname}. "
+            "Retry that service's deployment or rollback, then rerun provisioning."
+        )
+print(etag)
+PYTHON
+}
+
+reload_running_proxy() (
+  local proxy="$1" work etag status
+  work="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$work"' EXIT
+  # Keep the adapted bytes for the load. Reading the ETag with the response
+  # body binds the comparison to the configuration that Caddy can replace.
+  if ! timeout --signal=KILL 25s "${docker_command[@]}" exec "$proxy" caddy adapt \
+    --config /etc/caddy/Caddyfile --adapter caddyfile > "$work/candidate.json"; then
+    echo "error: could not adapt the provisioning Caddyfile." >&2
+    return 1
+  fi
+  if ! proxy_admin "$proxy" no --fail --write-out '\n%{http_code}\n%header{etag}' > "$work/live"; then
+    echo "error: could not read the live Caddy configuration and tag." >&2
+    return 1
+  fi
+  etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
+  if ! status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
+    --header 'Content-Type: application/json' \
+    --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
+    --header 'Caddy-Config-Source-Adapter: caddyfile' \
+    --data-binary @- --output /dev/stderr --write-out '%{http_code}' < "$work/candidate.json")"; then
+    echo "error: could not confirm the conditional Caddy load. Rerun provisioning to check the live configuration again." >&2
+    return 1
+  fi
+  case "$status" in
+    200) ;;
+    412)
+      echo "error: the live Caddy configuration changed before the load (HTTP 412). Rerun provisioning to check the live configuration again." >&2
+      return 1
+      ;;
+    *)
+      echo "error: Caddy rejected the conditional configuration load (HTTP $status)." >&2
+      return 1
+      ;;
+  esac
+)
+
 # List by exact name to distinguish an absent container from an inspect
 # failure. Keep the ID so removal targets only the container we inspected.
 if ! current_id="$("${docker_command[@]}" container ls --all --no-trunc --filter 'name=^/caddy$' --format '{{.ID}}')"; then
@@ -180,5 +307,5 @@ elif [[ "$running" != "true" ]]; then
   "${docker_command[@]}" start caddy
   wait_ready
 else
-  "${docker_command[@]}" exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+  reload_running_proxy "$current_id"
 fi
