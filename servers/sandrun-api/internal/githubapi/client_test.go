@@ -85,6 +85,47 @@ func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
 	}
 }
 
+func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.FixedZone("UTC+09", 9*60*60))
+	clock := func() time.Time { return now }
+	f := githubfake.New(clock)
+	t.Cleanup(f.Server.Close)
+	c := githubapi.New(f.Config(), f.Server.Client(), slog.New(slog.DiscardHandler), clock)
+
+	f.AddInstallation(501, "acme", "Organization", "octo")
+	f.AddInstallation(502, "private", "Organization", "someone")
+	f.SetSuspended(502, true)
+	f.AddCode("suspension-test-code", "octo")
+	token, err := c.ExchangeCode(t.Context(), "suspension-test-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, suspended := range []bool{false, true, false} {
+		f.SetSuspended(501, suspended)
+		got, err := c.InstallationSuspended(t.Context(), 501)
+		if err != nil || got != suspended {
+			t.Fatalf("app lookup suspended = %v, error = %v, want %v", got, err, suspended)
+		}
+		list, err := c.UserInstallations(t.Context(), token)
+		if err != nil || len(list) != 1 || list[0].ID != 501 {
+			t.Fatalf("user installations = %v, error = %v, want only installation 501", list, err)
+		}
+		stamp := list[0].SuspendedAt
+		if suspended {
+			if stamp == nil {
+				t.Fatal("suspended user installation has no suspended_at timestamp")
+			}
+			if want := now.UTC().Format(time.RFC3339); *stamp != want {
+				t.Fatalf("user installation suspended_at = %q, want %q", *stamp, want)
+			}
+		} else if stamp != nil {
+			t.Fatalf("active user installation suspended_at = %q, want nil", *stamp)
+		}
+	}
+}
+
 func TestInstallationSuspendedRejectsUnverifiableState(t *testing.T) {
 	_, f, _ := newClient(t)
 	for _, tc := range []struct {

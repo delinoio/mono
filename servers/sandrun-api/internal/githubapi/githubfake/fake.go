@@ -251,6 +251,15 @@ func (f *Fake) verifyJWT(r *http.Request) bool {
 	return claims.Iss == f.ClientID && claims.Exp > now && claims.Exp-claims.Iat <= 600 && claims.Iat <= now
 }
 
+// suspendedAt projects installation state into the API response with f.mu held.
+func (f *Fake) suspendedAt(inst *Installation) *string {
+	if !inst.Suspended {
+		return nil
+	}
+	stamp := f.now().UTC().Format(time.RFC3339)
+	return &stamp
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	parts := strings.Split(strings.Trim(p, "/"), "/")
@@ -300,12 +309,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
-		var suspendedAt *time.Time
-		if inst.Suspended {
-			now := f.now().UTC()
-			suspendedAt = &now
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": suspendedAt})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": f.suspendedAt(inst)})
 	case r.Method == http.MethodPost && len(parts) == 4 && parts[0] == "app" && parts[1] == "installations" && parts[3] == "access_tokens":
 		count("create_installation_token")
 		if !f.verifyJWT(r) {
@@ -351,7 +355,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, inst := range f.installations {
 			for _, u := range inst.Users {
 				if u == user {
-					list = append(list, inst.Installation)
+					entry := inst.Installation
+					entry.SuspendedAt = f.suspendedAt(inst)
+					list = append(list, entry)
 				}
 			}
 		}

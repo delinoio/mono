@@ -1785,6 +1785,58 @@ func wantLinkErrorMessage(t *testing.T, err error, want string) {
 	}
 }
 
+func TestLinkFlowSuspension(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	admin := w.env.User(w.org.Admin).GitHub
+	const activeID, suspendedID = 501, 502
+	w.gh.AddInstallation(activeID, "active", "Organization", "octo")
+	w.gh.AddInstallation(suspendedID, "acme", "Organization", "octo")
+	link := func(id int64, code string) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
+		w.gh.AddCode(code, "octo")
+		return admin.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+			OrganizationId: w.org.ID, GithubInstallationId: id, Code: code, State: w.installState(t, w.org.Admin),
+		}))
+	}
+	wantCalls := func(tokens, groups int) {
+		t.Helper()
+		if got := w.gh.Calls("create_installation_token"); got != tokens {
+			t.Errorf("installation token requests = %d, want %d", got, tokens)
+		}
+		if got := w.gh.Calls("list_runner_groups"); got != groups {
+			t.Errorf("runner group requests = %d, want %d", got, groups)
+		}
+	}
+	wantLinked := func(id int64, code string) {
+		t.Helper()
+		resp, err := link(id, code)
+		if err != nil {
+			t.Fatalf("link installation %d: %v", id, err)
+		}
+		inst := resp.Msg.GetInstallation()
+		if inst.GetGithubInstallationId() != id || inst.GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE ||
+			inst.GetGithubRunnerGroupId() != 1 {
+			t.Fatalf("linked installation = %v, want installation %d active with the default runner group", inst, id)
+		}
+	}
+
+	wantLinked(activeID, "active-code")
+	wantCalls(1, 1)
+
+	w.gh.SetSuspended(suspendedID, true)
+	_, err := link(suspendedID, "suspended-code")
+	wantCode(t, "suspended installation", err, connect.CodeFailedPrecondition)
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Message() != "the installation is suspended in GitHub; unsuspend it first" {
+		t.Fatalf("suspended installation error = %v", err)
+	}
+	wantCalls(1, 1)
+
+	w.gh.SetSuspended(suspendedID, false)
+	wantLinked(suspendedID, "unsuspended-code")
+	wantCalls(2, 2)
+}
+
 func TestLinkFlowOrganizationRecovery(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
