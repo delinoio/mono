@@ -58,8 +58,9 @@ mkdir -p "$cache"
 # path always names the host directory. pwd -P prints the physical path with
 # symbolic links resolved (for example /private/var for /var on macOS), so the
 # mount source does not depend on the logical path that the caller passed. A
-# failure here stops the script (set -e) before docker runs.
-cache="$(cd "$cache" && pwd -P)"
+# failure here stops the script (set -e) before docker runs. Clear CDPATH
+# so cd resolves a relative cache from the directory where mkdir ran.
+cache="$(CDPATH= cd "$cache" && pwd -P)"
 
 # Keep the stage on the destination filesystem so each final move is a rename.
 stage="$(mktemp -d "$out_dir/.ownsand-kernel-stage.XXXXXX")"
