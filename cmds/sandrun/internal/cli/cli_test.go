@@ -619,6 +619,63 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestUsageErrorColor(t *testing.T) {
+	const (
+		rootError   = "sandrun: flag provided but not defined: -unknown"
+		subError    = "org list: flag provided but not defined: -unknown"
+		formatError = `unknown output format "yaml" (want text or json)`
+		usageHint   = "\nRun 'sandrun help' for usage.\n"
+	)
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		noColor *string
+		red     bool
+		message string
+	}{
+		{name: "root flag error", args: []string{"--no-color", "--unknown"}, message: rootError},
+		{name: "subcommand flag error", args: []string{"org", "list", "--no-color", "--unknown"}, message: subError},
+		{name: "root format error", args: []string{"--no-color", "--output", "yaml", "org", "list"}, message: formatError},
+		{name: "subcommand format error", args: []string{"org", "list", "--no-color", "--output", "yaml"}, message: formatError},
+		{name: "root opt-out reaches subcommand", args: []string{"--no-color", "org", "list", "--unknown"}, message: subError},
+		{name: "default red", args: []string{"org", "list", "--unknown"}, red: true, message: subError},
+		{name: "NO_COLOR present", args: []string{"org", "list", "--unknown"}, noColor: new("1"), message: subError},
+		{name: "NO_COLOR empty", args: []string{"org", "list", "--unknown"}, noColor: new(""), message: subError},
+		{name: "NO_COLOR with false flag", args: []string{"org", "list", "--no-color=false", "--unknown"}, noColor: new(""), message: subError},
+		{name: "flag after first error", args: []string{"org", "list", "--unknown", "--no-color"}, red: true, message: subError},
+		{name: "flag after terminator", args: []string{"org", "list", "--", "--no-color"}, red: true, message: "usage: sandrun org list [flags]"},
+		{name: "subcommand reverses root opt-out", args: []string{"--no-color", "org", "list", "--no-color=false", "--unknown"}, red: true, message: subError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.noColor == nil {
+				delete(f.env, EnvNoColor)
+			} else {
+				f.env[EnvNoColor] = *tc.noColor
+			}
+			attempts := 0
+			f.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				attempts++
+				return nil, errors.New("unexpected HTTP request")
+			})}
+
+			prefix := "error:"
+			if tc.red {
+				prefix = "\x1b[31merror:\x1b[0m"
+			}
+			wantStderr := prefix + " " + tc.message + usageHint
+			r := f.run("", tc.args...)
+			if r.code != ExitUsage || r.stdout != "" || r.stderr != wantStderr {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and stderr %q",
+					r.code, r.stdout, r.stderr, ExitUsage, wantStderr)
+			}
+			if attempts != 0 {
+				t.Errorf("attempted %d HTTP requests, want none", attempts)
+			}
+		})
+	}
+}
+
 func TestSessionListRejectsOutOfRangeAPIPort(t *testing.T) {
 	const invalidOrigin = "https://127.0.0.1:65536"
 	const wantDiagnostic = "error: sandrun: invalid base URL: want a port between 0 and 65535\n"
@@ -1307,8 +1364,9 @@ func TestSessionCommands(t *testing.T) {
 	if r.code != 3 || r.stdout != "out\n" || r.stderr != "err\n" {
 		t.Fatalf("exec = %d %q %q", r.code, r.stdout, r.stderr)
 	}
-	if r := f.run("", "session", "exec", "--env", "X=1", id, "sh", "-c", `test "$X" = 1`); r.code != 0 {
-		t.Fatalf("exec env = %d %s", r.code, r.stderr)
+	if r := f.run("", "session", "exec", "--env", "X=1", id, "sh", "-c",
+		`test "$X" = 1 && test "$1" = --no-color`, "sh", "--no-color"); r.code != 0 {
+		t.Fatalf("exec env and guest flag = %d %s", r.code, r.stderr)
 	}
 	if r := f.run("", "session", "exec", id, "--", "sh", "-c", "kill -TERM $$"); r.code != ExitSignalBase+15 {
 		t.Fatalf("signal exit = %d", r.code)
