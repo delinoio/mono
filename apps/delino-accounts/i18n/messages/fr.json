@@ -129,7 +129,7 @@
   "topUp.accepted": "Paddle a accepté la recharge de {amount}. Le crédit s’affiche dès que le paiement est confirmé.",
   "subscription.title": "Abonnement",
   "subscription.loading": "Chargement de l’abonnement",
-  "subscription.price": "{price} par mois. Chaque paiement ajoute {price} de crédit. Un abonnement actif est nécessaire pour utiliser les services.",
+  "subscription.price": "{price} par mois. Chaque paiement ajoute jusqu’à {creditCap} de crédit, selon le montant payé après remise et avant taxes. Un abonnement actif est nécessaire pour utiliser les services.",
   "subscription.pending": "En attente de la confirmation du premier paiement par Paddle. Cette page se met à jour dès que le paiement est confirmé. Si vous avez fermé la page de paiement avant de payer, reprenez le paiement.",
   "subscription.pastDue": "Un paiement de renouvellement a échoué et Paddle effectue une nouvelle tentative. Consultez l’e-mail de Paddle pour vérifier le moyen de paiement.",
   "subscription.endsOn": "Prend fin le {date}.",

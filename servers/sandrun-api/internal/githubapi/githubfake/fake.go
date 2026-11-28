@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,13 +159,15 @@ func (f *Fake) Runners() []Runner {
 	defer f.mu.Unlock()
 	var out []Runner
 	for _, r := range f.runners {
-		out = append(out, *r)
+		snapshot := *r
+		snapshot.Labels = slices.Clone(r.Labels)
+		out = append(out, snapshot)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-// RunnerByName returns a registered runner.
+// RunnerByName returns a copy of a registered runner.
 func (f *Fake) RunnerByName(name string) (Runner, bool) {
 	for _, r := range f.Runners() {
 		if r.Name == name {
@@ -410,6 +413,8 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		op = "generate_jitconfig"
 	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runners":
 		op = "list_runners"
+	case r.Method == http.MethodGet && len(rest) == 2 && rest[0] == "runners":
+		op = "get_runner"
 	case r.Method == http.MethodDelete && len(rest) == 2 && rest[0] == "runners":
 		op = "delete_runner"
 	}
@@ -438,7 +443,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			return
 		}
 		for _, x := range f.runners {
-			if x.Name == body.Name {
+			if strings.EqualFold(x.Org, org) && x.Name == body.Name {
 				writeJSON(w, http.StatusConflict, map[string]string{"message": "Already exists"})
 				return
 			}
@@ -457,6 +462,14 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": list})
+	case "get_runner":
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		x := f.runners[id]
+		if x == nil || !strings.EqualFold(x.Org, org) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, x.Runner)
 	case "delete_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]

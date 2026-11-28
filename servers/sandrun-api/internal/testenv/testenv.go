@@ -100,8 +100,9 @@ type Env struct {
 	Clock  *Clock
 	Logs   *SafeBuffer
 	// SecretKey is the key of the test keyring.
-	SecretKey secrets.Key
-	stop      func()
+	SecretKey      secrets.Key
+	stopBackground func()
+	stop           func()
 }
 
 // Option changes the app options before New wires the app.
@@ -218,14 +219,24 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 		defer close(done)
 		a.Run(ctx)
 	}()
-	stop := sync.OnceFunc(func() {
+	stopBackground := sync.OnceFunc(func() {
 		cancel()
 		<-done
+	})
+	stop := sync.OnceFunc(func() {
+		stopBackground()
 		srv.Close()
 	})
 	t.Cleanup(stop)
-	return &Env{T: t, DB: database, App: a, Server: srv, Clock: clock, Logs: logs, SecretKey: key, stop: stop}
+	return &Env{
+		T: t, DB: database, App: a, Server: srv, Clock: clock, Logs: logs, SecretKey: key,
+		stopBackground: stopBackground, stop: stop,
+	}
 }
+
+// StopBackground stops the lease loop and waits for it to release the lease.
+// The HTTP server and database stay open.
+func (e *Env) StopBackground() { e.stopBackground() }
 
 // Stop shuts down this instance and leaves its database open for a replica.
 func (e *Env) Stop() { e.stop() }

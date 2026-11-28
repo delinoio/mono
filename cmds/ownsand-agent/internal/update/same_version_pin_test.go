@@ -15,12 +15,14 @@ import (
 func TestSameVersionPin(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		recovery    bool
 		revoked     bool
 		downloading bool
 	}{
 		{name: "queued recovery", revoked: true},
 		{name: "downloading recovery", revoked: true, downloading: true},
 		{name: "unrevoked running version"},
+		{name: "recovery to the unrevoked running version", recovery: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRelease(t, func(m *Manifest, _ *[]byte) {
@@ -32,7 +34,7 @@ func TestSameVersionPin(t *testing.T) {
 			busy.Store(true)
 			u, inst, restarts := newUpdater(t, r, "1.0.0", busy)
 			ctx := context.Background()
-			pin := &ownsandv1.UpdateAgentCommand{TargetVersion: "v1.0.0"}
+			command := &ownsandv1.UpdateAgentCommand{TargetVersion: "v1.0.0", RevocationRecovery: tc.recovery}
 			staleOrder := u.NextOrder()
 
 			var finishDownload func()
@@ -47,28 +49,37 @@ func TestSameVersionPin(t *testing.T) {
 						t.Fatalf("finish recovery download: %v", err)
 					}
 				}
-			} else if err := update(u, "1.1.0", false); err != nil {
-				t.Fatalf("queue update: %v", err)
+			} else {
+				if err := update(u, "1.1.0", false); err != nil {
+					t.Fatalf("queue update: %v", err)
+				}
+				wantState := ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE
+				if tc.revoked {
+					wantState = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE
+				}
+				if state, target := u.State(); state != wantState || target != "1.1.0" {
+					t.Fatalf("queued update: state %v, target %q, want %v, %q", state, target, wantState, "1.1.0")
+				}
 			}
 
-			if err := u.HandleOrdered(ctx, pin, staleOrder); !errors.Is(err, ErrSuperseded) {
-				t.Fatalf("stale pin: %v, want %v", err, ErrSuperseded)
+			if err := u.HandleOrdered(ctx, command, staleOrder); !errors.Is(err, ErrSuperseded) {
+				t.Fatalf("stale same-version command: %v, want %v", err, ErrSuperseded)
 			}
-			var wantPinErr error
+			var wantErr error
 			wantState, wantTarget := ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, ""
 			if tc.revoked {
-				wantPinErr = ErrRunningRevoked
+				wantErr = ErrRunningRevoked
 				wantState, wantTarget = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE, "1.1.0"
 			}
-			if err := u.Handle(ctx, pin); !errors.Is(err, wantPinErr) {
-				t.Fatalf("same-version pin: %v, want %v", err, wantPinErr)
+			if err := u.Handle(ctx, command); !errors.Is(err, wantErr) {
+				t.Fatalf("same-version command: %v, want %v", err, wantErr)
 			}
 			if state, target := u.State(); state != wantState || target != wantTarget {
-				t.Fatalf("after pin: state %v, target %q, want %v, %q", state, target, wantState, wantTarget)
+				t.Fatalf("after same-version command: state %v, target %q, want %v, %q", state, target, wantState, wantTarget)
 			}
 			if tc.revoked {
 				if _, err := u.BeginCreate(); !errors.Is(err, ErrRunningRevoked) {
-					t.Fatalf("create after pin: %v, want %v", err, ErrRunningRevoked)
+					t.Fatalf("create after same-version command: %v, want %v", err, ErrRunningRevoked)
 				}
 			}
 			if finishDownload != nil {
@@ -88,16 +99,16 @@ func TestSameVersionPin(t *testing.T) {
 			wantInstalls := int32(0)
 			if tc.revoked {
 				wantInstalls = 1
-				if err := u.HandleOrdered(ctx, pin, staleOrder); !errors.Is(err, ErrInstalling) {
-					t.Fatalf("pin after installation started: %v, want %v", err, ErrInstalling)
+				if err := u.HandleOrdered(ctx, command, staleOrder); !errors.Is(err, ErrInstalling) {
+					t.Fatalf("same-version command after installation started: %v, want %v", err, ErrInstalling)
 				}
 			}
 			if installed, restarted := inst.installed.Load(), restarts.Load(); installed != wantInstalls || restarted != wantInstalls {
 				t.Fatalf("installs %d, restarts %d, want %d each", installed, restarted, wantInstalls)
 			}
 			u.FenceForRemoval()
-			if err := u.HandleOrdered(ctx, pin, staleOrder); !errors.Is(err, ErrRemoving) {
-				t.Fatalf("pin during removal: %v, want %v", err, ErrRemoving)
+			if err := u.HandleOrdered(ctx, command, staleOrder); !errors.Is(err, ErrRemoving) {
+				t.Fatalf("same-version command during removal: %v, want %v", err, ErrRemoving)
 			}
 		})
 	}

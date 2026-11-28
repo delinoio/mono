@@ -5,9 +5,11 @@ package sandruntest
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	"connectrpc.com/connect"
@@ -236,15 +238,36 @@ func (o *orgService) GetOrganization(_ context.Context, req *connect.Request[san
 }
 
 func (o *orgService) ListOrganizations(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	items, next, err := page(o.s.orgs, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	size, err := listPageSize(req.Msg.GetPageSize())
 	if err != nil {
 		return nil, err
 	}
-	res := &sandrunv1.ListOrganizationsResponse{NextPageToken: next}
-	for _, it := range items {
-		res.Organizations = append(res.Organizations, proto.CloneOf(it))
+	after := ""
+	if token := req.Msg.GetPageToken(); token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		id, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = id.String()
+	}
+
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+	orgs := slices.Clone(o.s.orgs)
+	slices.SortFunc(orgs, func(a, b *sandrunv1.Organization) int {
+		return cmp.Compare(a.GetOrganizationId(), b.GetOrganizationId())
+	})
+	start := sort.Search(len(orgs), func(i int) bool {
+		return orgs[i].GetOrganizationId() > after
+	})
+	end := min(start+size, len(orgs))
+	res := &sandrunv1.ListOrganizationsResponse{}
+	for _, org := range orgs[start:end] {
+		res.Organizations = append(res.Organizations, proto.CloneOf(org))
+	}
+	if end < len(orgs) {
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(orgs[end-1].GetOrganizationId()))
 	}
 	return connect.NewResponse(res), nil
 }

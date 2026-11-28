@@ -1486,7 +1486,7 @@ interface LayoutMetrics {
   navListClientWidth: number;
   navListLinksReachable: boolean;
   navColumnWidth: number;
-  navListFlexDirection: string;
+  navListLinksInSeparateRows: boolean;
   offscreen: string[];
 }
 
@@ -1516,6 +1516,8 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
     // Every section link must be reachable: either inside the viewport or
     // inside the scrollable list, so scrolling the list to its end shows it.
     let reachable = true;
+    let linksInSeparateRows = links.length >= 2;
+    let previousLinkBottom = -Infinity;
     if (list) {
       const listBox = list.getBoundingClientRect();
       for (const a of links) {
@@ -1524,6 +1526,15 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
         if (start < -0.5 || start + box.width > list.scrollWidth + 0.5) {
           reachable = false;
         }
+        linksInSeparateRows &&=
+          box.width > 0 &&
+          box.height > 0 &&
+          a.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }) &&
+          box.top >= previousLinkBottom - 0.5;
+        previousLinkBottom = box.bottom;
       }
       if (listBox.left < -0.5 || listBox.right > doc.clientWidth + 0.5) {
         reachable = false;
@@ -1538,7 +1549,7 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
       navListClientWidth: list ? list.clientWidth : 0,
       navListLinksReachable: reachable,
       navColumnWidth: nav ? Math.round(nav.getBoundingClientRect().width) : 0,
-      navListFlexDirection: list ? getComputedStyle(list).display : "",
+      navListLinksInSeparateRows: linksInSeparateRows,
       offscreen,
     };
   });
@@ -1861,9 +1872,8 @@ describe("narrow screens", () => {
       const m = await measureLayout(browser);
       expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
       expect(m.navColumnWidth).toBe(220);
-      // The list is vertical: it does not scroll sideways.
       expect(m.navListScrollWidth).toBeLessThanOrEqual(m.navListClientWidth);
-      expect(m.navListFlexDirection).not.toBe("flex");
+      expect(m.navListLinksInSeparateRows).toBe(true);
     }
   });
 

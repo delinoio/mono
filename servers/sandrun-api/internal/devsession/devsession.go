@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -39,6 +40,8 @@ import (
 // Limits of the contract.
 const (
 	maxLabelLength = 100
+	// execResultRetention is how long OwnSand retains a terminal exec result.
+	execResultRetention = 10 * time.Minute
 	// StreamLimit ends a forwarded exec or read stream before 14 minutes,
 	// with an OK status and no final event.
 	StreamLimit = 13*time.Minute + 30*time.Second
@@ -64,6 +67,8 @@ type Handler struct {
 	e      *work.Engine
 	timing Timing
 	writes *writes
+
+	execCompletions sync.Map // execCompletionKey -> struct{}
 }
 
 var _ sandrunv1connect.DevSessionServiceHandler = (*Handler)(nil)
