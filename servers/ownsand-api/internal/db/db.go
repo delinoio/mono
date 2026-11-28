@@ -111,6 +111,19 @@ func IsCommitOutcomeUnknown(err error) bool {
 		strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "40003"
 }
 
+// CommitRejected reports whether PostgreSQL confirmed that COMMIT failed.
+// A connection error can hide a successful commit. In particular, pgx can
+// report a closed connection after COMMIT was sent, even when it marks the
+// error safe to retry. SQLSTATE 40003 also leaves the outcome unknown.
+func CommitRejected(err error) bool {
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
+		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003"
+}
+
 // Migrations returns the embedded migration files, rooted at the migrations
 // directory.
 func Migrations() fs.FS {
