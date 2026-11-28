@@ -231,25 +231,37 @@ describe.each(FORMS)("$name form dialog openings", (form) => {
     expect(submitButton(second).disabled).toBe(false);
   });
 
-  test("a late success does not close the new opening, open a secret dialog or move the user", async () => {
-    const held = await start();
-    const first = await open();
-    await submit(first);
-    await dismiss(first);
-    const second = await open();
-    const before = held.seen[form.refreshed] ?? 0;
-    await settleCall(held, 0);
-    expect(screen.getByRole("dialog", { name: form.dialog })).toBe(second);
-    expect(submitButton(second).disabled).toBe(false);
-    expect(window.location.pathname).toBe(
-      new URL(form.path, "http://x").pathname,
-    );
-    if (form.secret) {
-      expect(screen.queryByRole("dialog", { name: form.secret })).toBeNull();
-    }
-    // The cache refresh of the success still ran.
-    expect(held.seen[form.refreshed] ?? 0).toBeGreaterThan(before);
-  });
+  test(
+    form.billing
+      ? "a late success refreshes billing and closes the new opening when status confirms a link"
+      : "a late success leaves the new opening open without showing a secret or navigating",
+    async () => {
+      const held = await start();
+      const first = await open();
+      await submit(first);
+      await dismiss(first);
+      const second = await open();
+      const before = held.seen[form.refreshed] ?? 0;
+      await settleCall(held, 0);
+      if (form.billing) {
+        expect(
+          await screen.findByRole("button", { name: "Unlink billing account" }),
+        ).toBeTruthy();
+        expect(screen.queryByRole("dialog", { name: form.dialog })).toBeNull();
+      } else {
+        expect(screen.getByRole("dialog", { name: form.dialog })).toBe(second);
+        expect(submitButton(second).disabled).toBe(false);
+      }
+      expect(window.location.pathname).toBe(
+        new URL(form.path, "http://x").pathname,
+      );
+      if (form.secret) {
+        expect(screen.queryByRole("dialog", { name: form.secret })).toBeNull();
+      }
+      // The cache refresh of the success still ran.
+      expect(held.seen[form.refreshed] ?? 0).toBeGreaterThan(before);
+    },
+  );
 
   test("a late success leaves the page alone when no form is open", async () => {
     const held = await start();
