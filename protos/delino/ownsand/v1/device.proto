@@ -27,9 +27,8 @@ service DeviceService {
   // missing value reads as zero, so an omitted `disk_gib` is stored as zero.
   // Kept for v1 clients; new clients call ReplaceDeviceLimits.
   rpc UpdateDeviceLimits(UpdateDeviceLimitsRequest) returns (UpdateDeviceLimitsResponse);
-  // Replace all four device limits. Every value must be present: a missing
-  // value is rejected with `invalid_argument`, and an explicit zero for
-  // `vcpu_count`, `memory_mib` or `disk_gib` is stored as zero.
+  // Replace device limits, with an option to keep the current vCPU
+  // overcommit percentage. An explicit zero capacity is stored as zero.
   rpc ReplaceDeviceLimits(ReplaceDeviceLimitsRequest) returns (ReplaceDeviceLimitsResponse);
   // Revoke the device credentials and request local clean-up.
   rpc RemoveDevice(RemoveDeviceRequest) returns (RemoveDeviceResponse);
@@ -192,8 +191,12 @@ message UpdateDeviceLimitsResponse {
 message ReplaceDeviceLimitsRequest {
   string organization_id = 1;
   string device_id = 2;
-  // Every value must be present.
+  // The three capacity values must be present in both modes.
   DeviceLimitsInput limits = 3;
+  // When true, omit limits.vcpu_overcommit_percent. The server keeps the
+  // percentage in effect when it writes the new limits. When false, the
+  // request must supply limits.vcpu_overcommit_percent.
+  bool preserve_vcpu_overcommit = 4;
 }
 
 message ReplaceDeviceLimitsResponse {

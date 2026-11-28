@@ -997,45 +997,35 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 	}
 }
 
-func TestDeviceSetLimitsRejectsInvalidStoredOvercommit(t *testing.T) {
-	r := newRunner(t)
-	r.f.mu.Lock()
-	r.f.deviceOvercommitPercent = 0
-	r.f.mu.Unlock()
-	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
-	if res.code != ExitUsage || !strings.Contains(res.stderr, "--vcpu-overcommit: invalid limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25") {
-		t.Errorf("expected a usage error for the stored overcommit: %+v", res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"GetDevice"}) {
-		t.Errorf("calls %v, want only GetDevice", calls)
-	}
-}
-
-func TestDeviceSetLimitsKeepsCurrentOvercommit(t *testing.T) {
-	r := newRunner(t)
-	if res := r.run("device", "set-limits", r.f.dev, "--vcpu", "8", "--memory", "16384", "--disk", "200"); res.code != 0 {
-		t.Fatalf("%+v", res)
-	}
-	r.f.mu.Lock()
-	l := r.f.limit
-	r.f.mu.Unlock()
-	if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || l.GetVcpuOvercommitPercent() != 150 {
-		t.Fatalf("limits %v", l)
-	}
-	for _, c := range r.f.callNames() {
-		if c == "UpdateDeviceLimits" {
-			t.Fatal("device set-limits called the legacy UpdateDeviceLimits")
-		}
-	}
-	if res := r.run("device", "set-limits", r.f.dev, "--vcpu", "8", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "110"); res.code != ExitUsage {
-		t.Fatalf("overcommit not in steps of 25 accepted: %+v", res)
+func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		legacy  bool
+		percent int32
+		want    string
+	}{
+		{"invalid stored percentage", false, 0, "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"},
+		{"older API", true, 150, "limits.vcpu_overcommit_percent: is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			r.f.mu.Lock()
+			r.f.deviceOvercommitPercent = tc.percent
+			r.f.legacyLimitsAPI = tc.legacy
+			r.f.mu.Unlock()
+			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
+			if res.code != ExitError || !strings.Contains(res.stderr, tc.want) {
+				t.Errorf("expected an API error containing %q: %+v", tc.want, res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+				t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
+			}
+		})
 	}
 }
 
-// TestDeviceSetLimitsOvercommitFlag checks that only an absent
-// --vcpu-overcommit falls back to the device's current value, that every
-// explicit value is validated before any RPC, and that an explicit valid value
-// is sent without a preceding GetDevice.
+// TestDeviceSetLimitsOvercommitFlag checks local validation and the two
+// request modes over Connect.
 func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 	base := []string{"--vcpu", "8", "--memory", "16384", "--disk", "200"}
 	for _, tc := range []struct {
@@ -1045,8 +1035,9 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 		wantCalls []string
 		wantPct   int32
 	}{
-		{name: "absent keeps the current value", wantCalls: []string{"GetDevice", "ReplaceDeviceLimits"}, wantPct: 150},
+		{name: "absent keeps the current value", wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 150},
 		{name: "explicit 100", flag: []string{"--vcpu-overcommit", "100"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 100},
+		{name: "explicit 200", flag: []string{"--vcpu-overcommit", "200"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 200},
 		{name: "explicit 400", flag: []string{"--vcpu-overcommit=400"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 400},
 		{name: "explicit 110", flag: []string{"--vcpu-overcommit", "110"}, wantCode: ExitUsage},
 		{name: "explicit -1", flag: []string{"--vcpu-overcommit", "-1"}, wantCode: ExitUsage},
@@ -1060,53 +1051,66 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 			if res.code != tc.wantCode {
 				t.Fatalf("exit code %d, want %d: %+v", res.code, tc.wantCode, res)
 			}
-			calls := r.f.callNames()
-			if len(calls) != len(tc.wantCalls) {
+			if calls := r.f.callNames(); !slices.Equal(calls, tc.wantCalls) {
 				t.Fatalf("calls %v, want %v", calls, tc.wantCalls)
 			}
-			for i := range calls {
-				if calls[i] != tc.wantCalls[i] {
-					t.Fatalf("calls %v, want %v", calls, tc.wantCalls)
-				}
-			}
 			r.f.mu.Lock()
-			l := r.f.limit
+			req, percent := r.f.replacement, r.f.deviceOvercommitPercent
 			r.f.mu.Unlock()
 			if tc.wantCode != 0 {
 				if !strings.Contains(res.stderr, "--vcpu-overcommit") || !strings.Contains(res.stderr, "limits.vcpu_overcommit_percent") || !strings.Contains(res.stderr, "100 to 400 in steps of 25") {
 					t.Fatalf("stderr does not name the option, the field and the allowed range: %q", res.stderr)
 				}
-				if l != nil {
-					t.Fatalf("limits were sent: %v", l)
+				if req != nil {
+					t.Fatalf("limits were sent: %v", req)
 				}
 				return
 			}
-			if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || l.VcpuOvercommitPercent == nil || l.GetVcpuOvercommitPercent() != tc.wantPct {
-				t.Fatalf("limits %v, want overcommit %d", l, tc.wantPct)
+			l := req.GetLimits()
+			if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || percent != tc.wantPct {
+				t.Fatalf("limits %v, stored percentage %d, want %d", l, percent, tc.wantPct)
+			}
+			if len(tc.flag) == 0 {
+				if !req.GetPreserveVcpuOvercommit() || l.VcpuOvercommitPercent != nil {
+					t.Fatalf("expected a preservation request: %v", req)
+				}
+			} else if req.GetPreserveVcpuOvercommit() || l.VcpuOvercommitPercent == nil || l.GetVcpuOvercommitPercent() != tc.wantPct {
+				t.Fatalf("expected a complete replacement: %v", req)
 			}
 		})
 	}
 }
 
 // TestDeviceSetLimitsSendsExplicitZero checks that a zero flag value is sent
-// as a present zero, which the strict RPC accepts, and that every field of
-// the request is present.
+// as a present zero in both replacement modes.
 func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
-	r := newRunner(t)
-	if res := r.run("device", "set-limits", "--vcpu", "0", r.f.dev, "--memory", "0", "--disk", "0", "--vcpu-overcommit", "100"); res.code != 0 {
-		t.Fatalf("%+v", res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-		t.Fatalf("calls %v, want only ReplaceDeviceLimits", calls)
-	}
-	r.f.mu.Lock()
-	l := r.f.limit
-	r.f.mu.Unlock()
-	if l == nil || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil || l.VcpuOvercommitPercent == nil {
-		t.Fatalf("a field is missing in %v", l)
-	}
-	if l.GetVcpuCount() != 0 || l.GetMemoryMib() != 0 || l.GetDiskGib() != 0 || l.GetVcpuOvercommitPercent() != 100 {
-		t.Fatalf("limits %v", l)
+	for _, tc := range []struct {
+		name string
+		flag []string
+	}{
+		{"preserve", nil},
+		{"replace", []string{"--vcpu-overcommit", "100"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			args := []string{"device", "set-limits", "--vcpu", "0", r.f.dev, "--memory", "0", "--disk", "0"}
+			if res := r.run(append(args, tc.flag...)...); res.code != 0 {
+				t.Fatalf("%+v", res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+				t.Fatalf("calls %v, want only ReplaceDeviceLimits", calls)
+			}
+			r.f.mu.Lock()
+			req := r.f.replacement
+			r.f.mu.Unlock()
+			l := req.GetLimits()
+			if l == nil || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil {
+				t.Fatalf("a capacity is missing in %v", req)
+			}
+			if l.GetVcpuCount() != 0 || l.GetMemoryMib() != 0 || l.GetDiskGib() != 0 {
+				t.Fatalf("capacities are not zero in %v", req)
+			}
+		})
 	}
 }
 
