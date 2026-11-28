@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
@@ -46,7 +49,11 @@ func (h *fakeBilling) GetBillingStatus(_ context.Context, r *connect.Request[own
 	}
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.GetBillingStatusResponse{Billing: h.f.billing}), nil
+	status := &ownsandv1.GetBillingStatusResponse{Billing: h.f.billing}
+	if callerRole(r.Header()) == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
+		status.BillingAccountId = &h.f.billingAccountID
+	}
+	return connect.NewResponse(status), nil
 }
 
 func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[ownsandv1.GetBillingUsageRequest]) (*connect.Response[ownsandv1.GetBillingUsageResponse], error) {
@@ -64,7 +71,10 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 	return connect.NewResponse(h.f.usage), nil
 }
 
-const billingMsg = "the organization is suspended because of non-payment; manage billing at https://accounts.delino.io"
+const (
+	billingMsg = "the organization is suspended because of non-payment; manage billing at https://accounts.delino.io"
+	relinkNote = "The billing account changed during the read. Rerun this command to refresh the result."
+)
 
 func cliBillingErr(reason ownsandv1.BillingReason) error {
 	err := connect.NewError(connect.CodeResourceExhausted, errors.New(billingMsg))
@@ -142,9 +152,13 @@ func TestBillingStatus(t *testing.T) {
 			r := newRunner(t)
 			r.signInAs(role)
 			r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
+			r.f.billingAccountID = billingAcctID
 			res := r.run("billing", "status", "--no-color")
 			if res.code != ExitOK {
 				t.Fatalf("%+v", res)
+			}
+			if strings.Contains(res.stdout, relinkNote) || strings.Contains(res.stderr, relinkNote) {
+				t.Fatalf("unexpected relink note: %+v", res)
 			}
 			for _, want := range []string{"organization: " + r.f.org, "status: allowed"} {
 				if !strings.Contains(res.stdout, want) {
@@ -177,9 +191,13 @@ func TestBillingStatus(t *testing.T) {
 			r := newRunner(t)
 			r.signInAs(role)
 			r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
+			r.f.billingAccountID = billingAcctID
 			res := r.run("billing", "status", "--format", "json")
 			if res.code != ExitOK {
 				t.Fatalf("%+v", res)
+			}
+			if strings.Contains(res.stderr, relinkNote) {
+				t.Fatalf("unexpected relink note: %+v", res)
 			}
 			wantUsageCalls := 1
 			if role == "api-key" {
@@ -308,6 +326,67 @@ func TestBillingStatusSuspended(t *testing.T) {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
+	}
+}
+
+func TestBillingStatusRelink(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			r := newRunner(t)
+			r.signInAs("owner")
+			r.f.billing = unlinkedBlocked()
+			r.f.billing.Linked = true
+			r.f.billing.Reason = ownsandv1.BillingReason_BILLING_REASON_BLOCKED
+			r.f.billingAccountID = "0192f4b6-0000-7000-8000-0000000000aa"
+			r.f.usage = billingUsage()
+			r.f.usage.BillingAccountName = "Replacement billing"
+
+			res := r.run("billing", "status", "--no-color", "--format", format)
+			if res.code != ExitOK {
+				t.Fatalf("%+v", res)
+			}
+			wantCalls := []string{"GetBillingStatus", "GetBillingUsage"}
+			if calls := r.f.callNames(); !slices.Equal(calls, wantCalls) {
+				t.Fatalf("calls = %v, want %v", calls, wantCalls)
+			}
+
+			if format == "json" {
+				var out map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(res.stdout), &out); err != nil {
+					t.Fatalf("invalid billing result: %v: %q", err, res.stdout)
+				}
+				if _, ok := out["usage"]; ok {
+					t.Fatalf("unexpected usage: %s", res.stdout)
+				}
+				var status ownsandv1.GetBillingStatusResponse
+				if err := protojson.Unmarshal(out["status"], &status); err != nil {
+					t.Fatalf("invalid billing status: %v: %s", err, res.stdout)
+				}
+				want := &ownsandv1.GetBillingStatusResponse{Billing: r.f.billing, BillingAccountId: &r.f.billingAccountID}
+				if !proto.Equal(&status, want) || !strings.Contains(res.stderr, relinkNote) {
+					t.Fatalf("expected the first status and a relink note on stderr: %+v", res)
+				}
+				return
+			}
+
+			for _, want := range []string{
+				"status: blocked", "reason: blocked", "billing account: linked",
+				"blocked since: 2026-11-02T03:04:05Z", "suspension time: 2026-11-05T03:04:05Z",
+				relinkNote,
+			} {
+				if !strings.Contains(res.stdout, want) {
+					t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
+				}
+			}
+			for _, unexpected := range []string{"Replacement billing", billingAcctID, "balance:", "month start:", "relay egress"} {
+				if strings.Contains(res.stdout, unexpected) {
+					t.Fatalf("stdout contains %q:\n%s", unexpected, res.stdout)
+				}
+			}
+			if strings.Contains(res.stderr, relinkNote) {
+				t.Fatalf("unexpected relink note on stderr: %s", res.stderr)
+			}
+		})
 	}
 }
 
