@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,7 @@ func TestHelpAndVersionWriteErrors(t *testing.T) {
 		{name: "org list help", args: []string{"org", "list", "--help"}},
 		{name: "session exec help", args: []string{"session", "exec", "--help"}},
 		{name: "version", args: []string{"version"}},
+		{name: "version help", args: []string{"version", "--help"}},
 		{name: "root command list", args: []string{"help"}, writesBefore: 1},
 		{name: "subcommand flag list", args: []string{"org", "list", "--help"}, writesBefore: 1},
 	} {
@@ -64,6 +66,14 @@ func TestHelpAndVersionWriteErrors(t *testing.T) {
 }
 
 func TestHelpAndVersionOutput(t *testing.T) {
+	f := &fixture{
+		t:   t,
+		env: map[string]string{EnvConfigDir: t.TempDir(), EnvNoColor: "1"},
+		httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("unexpected HTTP request")
+			return nil, errors.New("unexpected HTTP request")
+		})},
+	}
 	for _, tc := range []struct {
 		name   string
 		args   []string
@@ -72,28 +82,32 @@ func TestHelpAndVersionOutput(t *testing.T) {
 	}{
 		{name: "root help", args: []string{"help"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
 		{name: "subcommand help", args: []string{"org", "list", "--help"}, prefix: "Usage: sandrun org list [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
+		{name: "version short help", args: []string{"version", "-h"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
+		{name: "version long help", args: []string{"version", "--help"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := Run(context.Background(), Env{Args: tc.args, Stdout: &stdout, Stderr: &stderr})
-			if code != ExitOK || stderr.Len() != 0 {
-				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", code, stderr.String(), ExitOK)
+			r := f.run("", tc.args...)
+			if r.code != ExitOK || r.stderr != "" {
+				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", r.code, r.stderr, ExitOK)
 			}
-			if got := stdout.String(); !strings.HasPrefix(got, tc.prefix) || !strings.HasSuffix(got, tc.suffix) {
-				t.Errorf("stdout = %q, want prefix %q and suffix %q", got, tc.prefix, tc.suffix)
+			if !strings.HasPrefix(r.stdout, tc.prefix) || !strings.HasSuffix(r.stdout, tc.suffix) {
+				t.Errorf("stdout = %q, want prefix %q and suffix %q", r.stdout, tc.prefix, tc.suffix)
 			}
 		})
 	}
 
 	checkVersion := func(t *testing.T, want string) {
 		t.Helper()
-		var stdout, stderr bytes.Buffer
-		code := Run(context.Background(), Env{Args: []string{"version"}, Stdout: &stdout, Stderr: &stderr})
-		if code != ExitOK || stderr.Len() != 0 {
-			t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", code, stderr.String(), ExitOK)
-		}
-		if got := stdout.String(); got != want {
-			t.Errorf("stdout = %q, want %q", got, want)
+		for _, args := range [][]string{
+			{"version"},
+			{"version", "--"},
+			{"--output", "json", "version"},
+			{"version", "--output", "json"},
+		} {
+			r := f.run("", args...)
+			if r.code != ExitOK || r.stdout != want || r.stderr != "" {
+				t.Errorf("sandrun %v: exit = %d, stdout = %q, stderr = %q, want exit %d, stdout %q, and empty stderr", args, r.code, r.stdout, r.stderr, ExitOK, want)
+			}
 		}
 	}
 	t.Run("default version", func(t *testing.T) {
@@ -105,6 +119,29 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		Version = "0.1.0"
 		checkVersion(t, "0.1.0\n")
 	})
+
+	const formatError = `unknown output format "yaml" (want text or json)`
+	const operandError = "usage: sandrun version [flags]"
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		message string
+	}{
+		{name: "version invalid format before command", args: []string{"--output", "yaml", "version"}, message: formatError},
+		{name: "version invalid format after command", args: []string{"version", "--output", "yaml"}, message: formatError},
+		{name: "version extra operand", args: []string{"version", "extra"}, message: operandError},
+		{name: "version unknown flag", args: []string{"version", "--unknown"}, message: "version: flag provided but not defined: -unknown"},
+		{name: "version missing flag value", args: []string{"version", "--output"}, message: "version: flag needs an argument: -output"},
+		{name: "version help after terminator", args: []string{"version", "--", "--help"}, message: operandError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantStderr := "error: " + tc.message + "\nRun 'sandrun help' for usage.\n"
+			r := f.run("", tc.args...)
+			if r.code != ExitUsage || r.stdout != "" || r.stderr != wantStderr {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and stderr %q", r.code, r.stdout, r.stderr, ExitUsage, wantStderr)
+			}
+		})
+	}
 }
 
 func TestNoArgumentsPrintsUsageToStderr(t *testing.T) {
