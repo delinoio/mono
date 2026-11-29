@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { durationMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BillingReason,
@@ -251,7 +252,7 @@ export function retryAfterMs(error: unknown): number {
   if (after === undefined) {
     return 0;
   }
-  return Number(after.seconds) * 1000 + Math.floor(after.nanos / 1e6);
+  return durationMs(after);
 }
 
 /** Converts an ErrorDetail of a data channel error frame to a ConnectError. */

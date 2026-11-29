@@ -8,6 +8,7 @@ import {
   toBinary,
 } from "@bufbuild/protobuf";
 import { base64Encode } from "@bufbuild/protobuf/wire";
+import { durationFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { codeToHttpStatus } from "@connectrpc/connect/protocol-connect";
 import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
@@ -421,10 +422,7 @@ export function ownsandError(
         retryAfter:
           detail.retryAfterMs === undefined
             ? undefined
-            : {
-                seconds: BigInt(Math.floor(detail.retryAfterMs / 1000)),
-                nanos: (detail.retryAfterMs % 1000) * 1e6,
-              },
+            : durationFromMs(detail.retryAfterMs),
         sessionEndReason: detail.sessionEndReason ?? 0,
         billingReason: detail.billingReason ?? 0,
       },

@@ -406,6 +406,16 @@ describe("format", () => {
     ).toBe("Dec 1, 2026");
   });
 
+  test("rounds a timestamp across midnight", () => {
+    const beforeMidnight = timestampFromDate(new Date("2026-11-30T23:59:59Z"));
+    expect(formatDate({ ...beforeMidnight, nanos: 999_499_999 })).toBe(
+      "Nov 30, 2026",
+    );
+    expect(formatDate({ ...beforeMidnight, nanos: 999_500_000 })).toBe(
+      "Dec 1, 2026",
+    );
+  });
+
   test("moves across UTC years", () => {
     expect(addMonths({ year: 2026, month: 1 }, -1)).toEqual({
       year: 2025,

@@ -9,6 +9,7 @@
 import { create } from "@bufbuild/protobuf";
 import {
   durationFromMs,
+  durationMs,
   type FieldMask,
   FieldMaskSchema,
 } from "@bufbuild/protobuf/wkt";
@@ -24,7 +25,6 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
-import { durationMs } from "./format.ts";
 import type { MessageKey, Translate } from "./i18n.ts";
 import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
 
@@ -369,9 +369,17 @@ export function formFromProfile(profile: RunnerProfile): ProfileFormValues {
       profile.resources === undefined
         ? null
         : Number(profile.resources.diskGib),
-    idleTtlMinutes: minutes(durationMs(profile.idleTtl)),
-    maxTtlHours: hours(durationMs(profile.maxTtl)),
-    maxQueueWaitMinutes: minutes(durationMs(profile.maxQueueWait)),
+    idleTtlMinutes: minutes(
+      profile.idleTtl === undefined ? undefined : durationMs(profile.idleTtl),
+    ),
+    maxTtlHours: hours(
+      profile.maxTtl === undefined ? undefined : durationMs(profile.maxTtl),
+    ),
+    maxQueueWaitMinutes: minutes(
+      profile.maxQueueWait === undefined
+        ? undefined
+        : durationMs(profile.maxQueueWait),
+    ),
     priority: profile.priority,
     warmCount: profile.warmCount,
   };

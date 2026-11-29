@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { durationMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   classifyFailure,
@@ -252,10 +253,7 @@ export class GrantKeeper {
       }
       const receivedAt = this.#ctx.clock.now();
       const expiresInMs =
-        res.expiresIn === undefined
-          ? 0
-          : Number(res.expiresIn.seconds) * 1000 +
-            Math.floor(res.expiresIn.nanos / 1e6);
+        res.expiresIn === undefined ? 0 : durationMs(res.expiresIn);
       this.#grant = {
         id: res.grantId,
         origin,

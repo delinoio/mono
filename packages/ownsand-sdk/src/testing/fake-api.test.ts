@@ -20,6 +20,7 @@ import {
 } from "./fake-api.ts";
 import { ev, execMsg, setup } from "./harness.ts";
 import { VirtualClock } from "./virtual-clock.ts";
+import { retryAfterMs } from "../errors.ts";
 
 const EXEC_URL = `https://ownsand.api.test/${RelayService.typeName}/Exec`;
 // One enveloped, empty request message.
@@ -123,6 +124,28 @@ describe("FakeApi unary errors", () => {
 
     expect(response.status).toBe(501);
     expect(await response.json()).toMatchObject({ code: "unimplemented" });
+  });
+
+  test("encodes a signed retry duration with matching signs", () => {
+    const error = ownsandError(Code.ResourceExhausted, "retry", {
+      retryAfterMs: -1500,
+    });
+    expect(error.findDetails(ErrorDetailSchema)[0]?.retryAfter).toMatchObject({
+      seconds: -1n,
+      nanos: -500_000_000,
+    });
+    expect(retryAfterMs(error)).toBe(-1500);
+  });
+
+  test("rounds a retry delay to the nearest millisecond", () => {
+    const error = new ConnectError("retry", Code.ResourceExhausted, undefined, [
+      {
+        desc: ErrorDetailSchema,
+        value: { retryAfter: { seconds: 1n, nanos: 999_600_000 } },
+      },
+    ]);
+    expect(retryAfterMs(error)).toBe(2000);
+    expect(retryAfterMs(new ConnectError("no delay"))).toBe(0);
   });
 
   test("preserves the encoded OwnSand error detail", async () => {

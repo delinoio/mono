@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
+import {
+  type Duration,
+  durationMs,
+  type Timestamp,
+  timestampDate,
+  timestampMs,
+} from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { AgentCredential } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
@@ -279,15 +285,9 @@ export function compareTimestamps(
   );
 }
 
-export function timestampMs(ts: Timestamp | undefined): number | undefined {
-  if (ts === undefined) return undefined;
-  return Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6);
-}
-
 export function formatTime(ts: Timestamp | undefined, lang: string): string {
-  const ms = timestampMs(ts);
-  if (ms === undefined) return "—";
-  return new Date(ms).toLocaleString(lang, {
+  if (ts === undefined) return "—";
+  return timestampDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -315,17 +315,12 @@ export function formatSpan(ms: number, { lang, t }: Localizer): string {
     : t("duration.daysHours", { days: n(days), hours: n(restHours) });
 }
 
-export function durationMs(duration: Duration | undefined): number | undefined {
-  if (duration === undefined) return undefined;
-  return Number(duration.seconds) * 1000 + Math.floor(duration.nanos / 1e6);
-}
-
 export function formatDuration(
   duration: Duration | undefined,
   localizer: Localizer,
 ): string {
+  if (duration === undefined) return "—";
   const ms = durationMs(duration);
-  if (ms === undefined) return "—";
   if (ms > 0 && ms < 1000) {
     return new Intl.NumberFormat(localizer.lang, {
       style: "unit",
@@ -347,11 +342,11 @@ export function queueWaitMs(
   },
   now: number,
 ): number | undefined {
-  const queued = timestampMs(request.queuedAt);
-  if (queued === undefined) return undefined;
-  const until =
-    timestampMs(request.startedAt) ?? timestampMs(request.endedAt) ?? now;
-  return Math.max(0, until - queued);
+  const { queuedAt, startedAt, endedAt } = request;
+  if (queuedAt === undefined) return undefined;
+  const end = startedAt ?? endedAt;
+  const until = end === undefined ? now : timestampMs(end);
+  return Math.max(0, until - timestampMs(queuedAt));
 }
 
 /**

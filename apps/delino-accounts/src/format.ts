@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BillingAccountRole,
@@ -160,17 +160,13 @@ export function formatQuantity(
     : text.plural(unit, Number(quantity), { count });
 }
 
-function toDate(ts: Timestamp): Date {
-  return new Date(Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6));
-}
-
 /** Formats a protobuf Timestamp as a date and time in the language. */
 export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return toDate(ts).toLocaleString(lang, {
+  return timestampDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -182,7 +178,7 @@ export function formatDate(
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return toDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
+  return timestampDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
 }
 
 /** A UTC calendar month. */
