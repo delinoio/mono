@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/tracelog"
 
@@ -486,10 +487,15 @@ func TestBackoffCapsAtFiveMinutes(t *testing.T) {
 
 func TestReportBatchesAndRejectsMismatchedResults(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, t0.Add(24*time.Hour))
+	f := newStatusFixture(t, t0.Add(24*time.Hour))
+	f.addOrg(t, org2)
+	linked := f.link(t, org2, accountA)
 	accounts, client := newFakeAccounts(t)
-	m := f.metering(client)
-	ctx := context.Background()
+	m := f.metering(client, func(o *billing.Options) { o.Statuses = f.statuses })
+	ctx := t.Context()
+	f.fake.SetAccountStatus(accountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, f.clock.Now())
+	blocked := f.fake.Status(org2)
+	accounts.statuses = []*accountsv1.OrganizationBillingStatus{blocked}
 	// 501 sealed rows, one per window of one organization.
 	if _, err := f.db.Pool.Exec(ctx, `INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time)
 		SELECT $1, $2, $3::timestamptz + make_interval(mins => 5 * i), 1, 1, $4, $4 FROM generate_series(0, 500) AS i`, org2, int16(classB), t0.Add(-48*time.Hour), f.clock.Now()); err != nil {
@@ -499,7 +505,12 @@ func TestReportBatchesAndRejectsMismatchedResults(t *testing.T) {
 	if err := m.Report(ctx); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("mismatched results: %v", err)
 	}
+	if got := f.load(t, org2); got.Phase != billing.PhaseAllowed || got.Sequence != linked.Sequence {
+		t.Fatalf("mismatched response changed status: %+v", got)
+	}
+	accounts.mu.Lock()
 	accounts.badResults = false
+	accounts.mu.Unlock()
 	f.clock.Advance(time.Second)
 	if err := m.Report(ctx); err != nil {
 		t.Fatal(err)
@@ -511,6 +522,67 @@ func TestReportBatchesAndRejectsMismatchedResults(t *testing.T) {
 	depth, _, err := m.OutboxStats(ctx)
 	if err != nil || depth != 0 {
 		t.Fatalf("depth = %d %v", depth, err)
+	}
+	if got := f.load(t, org2); got.Phase != billing.PhaseBlocked || got.Sequence != blocked.GetSequence() {
+		t.Fatalf("accepted response did not apply status: %+v", got)
+	}
+
+	// The constraint rejects acknowledgements while allowing retry and status writes.
+	if _, err := f.db.Pool.Exec(ctx, `ALTER TABLE usage_outbox ADD CONSTRAINT test_acknowledgement_fault
+		CHECK (report_time IS NULL) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Pool.Exec(ctx, `INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time)
+		VALUES ($1, $2, $3, 2, 3, $4, $4)`, org2, int16(classB), t0, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.SetAccountStatus(accountA, accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, time.Time{})
+	allowed := f.fake.Status(org2)
+	accounts.mu.Lock()
+	accounts.statuses = []*accountsv1.OrganizationBillingStatus{allowed}
+	accounts.mu.Unlock()
+
+	accounts.setFailing(connect.NewError(connect.CodeUnavailable, errors.New("accounts unavailable")))
+	if err := m.Report(ctx); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("rejected RPC: %v", err)
+	}
+	if got := f.load(t, org2); got.Phase != billing.PhaseBlocked || got.Sequence != blocked.GetSequence() {
+		t.Fatalf("rejected RPC changed status: %+v", got)
+	}
+	accounts.setFailing(nil)
+	f.clock.Advance(time.Second)
+
+	pending, ok := f.outbox(t, org2, classB, t0)
+	if !ok || pending.reported {
+		t.Fatalf("expected a pending outbox row: %+v, found=%v", pending, ok)
+	}
+	logsBefore := f.logText()
+	var pgErr *pgconn.PgError
+	if err := m.Report(ctx); !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "test_acknowledgement_fault" {
+		t.Fatalf("expected original acknowledgement error, got %v", err)
+	}
+	if got := f.load(t, org2); got.Phase != billing.PhaseAllowed || got.Sequence != allowed.GetSequence() {
+		t.Fatalf("acknowledgement failure suppressed accepted status: %+v", got)
+	}
+	if got, ok := f.outbox(t, org2, classB, t0); !ok || got != pending {
+		t.Fatalf("acknowledgement failure changed outbox row: %+v, found=%v, want %+v", got, ok, pending)
+	}
+	if logs := strings.TrimPrefix(f.logText(), logsBefore); strings.Contains(logs, `"msg":"billing_usage_reported"`) {
+		t.Fatalf("logged a successful acknowledgement: %s", logs)
+	}
+
+	if _, err := f.db.Pool.Exec(ctx, "ALTER TABLE usage_outbox DROP CONSTRAINT test_acknowledgement_fault"); err != nil {
+		t.Fatal(err)
+	}
+	logsBefore = f.logText()
+	if err := m.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := f.outbox(t, org2, classB, t0); !ok || !got.reported || got.attempts != pending.attempts+1 {
+		t.Fatalf("duplicate retry did not acknowledge the pending row: %+v, found=%v", got, ok)
+	}
+	if logs := strings.TrimPrefix(f.logText(), logsBefore); !strings.Contains(logs, `"result":"duplicate"`) {
+		t.Fatalf("retry did not report the same key as a duplicate: %s", logs)
 	}
 }
 
