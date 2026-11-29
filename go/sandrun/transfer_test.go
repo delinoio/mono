@@ -486,30 +486,34 @@ func TestTransferReadDeadline(t *testing.T) {
 }
 
 func TestTransferReadProgressRenewsIdleBudget(t *testing.T) {
-	const budget = 600 * time.Millisecond
-	c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-		if err := transferTestChunk(stream, 0, "a"); err != nil {
-			return err
-		}
-		for i, data := range []string{"b", "c"} {
-			if err := sleep(ctx, 350*time.Millisecond); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		// Each 350 ms gap fits in the idle budget, and the two gaps exceed it.
+		const budget = 600 * time.Millisecond
+		c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+			if err := transferTestChunk(stream, 0, "a"); err != nil {
 				return err
 			}
-			if err := transferTestChunk(stream, int64(i+1), data); err != nil {
-				return err
+			for i, data := range []string{"b", "c"} {
+				if err := sleep(ctx, 350*time.Millisecond); err != nil {
+					return err
+				}
+				if err := transferTestChunk(stream, int64(i+1), data); err != nil {
+					return err
+				}
 			}
+			return transferTestEnd(stream, 3)
+		}})
+		c.timing.retryBudget = budget
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		start := time.Now()
+		n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
+		elapsed := time.Since(start)
+		if err != nil || n != 3 || out.String() != "abc" || elapsed <= budget {
+			t.Fatalf("read %q (%d bytes) after %v: %v", out.String(), n, elapsed, err)
 		}
-		return transferTestEnd(stream, 3)
-	}})
-	c.timing.retryBudget = budget
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	var out bytes.Buffer
-	start := time.Now()
-	n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
-	if err != nil || n != 3 || out.String() != "abc" || time.Since(start) <= budget {
-		t.Fatalf("read %q (%d bytes): %v", out.String(), n, err)
-	}
+	})
 }
 
 func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
