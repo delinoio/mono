@@ -9,15 +9,21 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -181,6 +187,156 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	expectQueueWatchState(t, delta, deltaID, watchRequestOpen, watchRunnerOpen)
 	readToRotation(watch)
 	readToRotation(readSnapshot(requestID, runnerID, deltaID))
+}
+
+func TestWatchQueueEndsWithMembership(t *testing.T) {
+	t.Parallel()
+	const poll = 250 * time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		self    bool
+		rejoin  bool
+		initial bool
+	}{
+		{name: "admin removes member"},
+		{name: "member leaves", self: true},
+		{name: "member leaves and rejoins", self: true, rejoin: true},
+		{name: "membership ends before initial read", initial: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timing := work.WatchQueueTiming{Lifetime: 10 * time.Second, Poll: poll}
+			opts := []testenv.Option{testenv.WithLayerOptions(layers.Options{
+				OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+			}, &layers.Layers{})}
+
+			blocked, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			if tc.initial || tc.rejoin {
+				// Gate the initial transaction, or the first poll after the
+				// initial transaction. No batch can take a snapshot at the gate.
+				var reads atomic.Int32
+				tracer := guestReadTracer(func(ctx context.Context, q pgx.TraceQueryStartData) {
+					if q.SQL != "begin isolation level repeatable read read only" {
+						return
+					}
+					read := reads.Add(1)
+					if (read == 1 && tc.initial) || (read == 2 && tc.rejoin) {
+						close(blocked)
+						select {
+						case <-resume:
+						case <-ctx.Done():
+						}
+					}
+				})
+				opts = append(opts, func(o *app.Options) {
+					cfg := o.DB.Pool.Config()
+					cfg.ConnConfig.Tracer = tracer
+					pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(pool.Close)
+					o.DB = &db.DB{Pool: pool}
+				})
+			}
+
+			env := testenv.New(t, opts...)
+			env.StopBackground()
+			org := env.NewOrg("alice")
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var membershipID string
+			if err := env.DB.Pool.QueryRow(ctx, "SELECT membership_id FROM memberships WHERE organization_id = $1 AND user_id = $2",
+				org.ID, org.Member).Scan(&membershipID); err != nil {
+				t.Fatal(err)
+			}
+			var watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+			type watchResult struct {
+				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+				err    error
+			}
+			opened := make(chan watchResult, 1)
+			if tc.initial {
+				go func() {
+					req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+					stream, err := env.User(org.Member).Work.WatchQueue(ctx, req)
+					opened <- watchResult{stream, err}
+				}()
+			} else {
+				watch = startQueueWatch(t, ctx, env, org)
+				defer watch.Close()
+				if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+					t.Fatalf("expected snapshot_complete, got %v", event)
+				}
+			}
+			if tc.initial || tc.rejoin {
+				select {
+				case <-blocked:
+				case <-ctx.Done():
+					t.Fatal("watch did not reach its read transaction")
+				}
+			}
+
+			remover := org.Admin
+			if tc.self {
+				remover = org.Member
+			}
+			if _, err := env.User(remover).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{
+				OrganizationId: org.ID, UserId: org.Member,
+			})); err != nil {
+				t.Fatal(err)
+			}
+			removedAt := time.Now()
+			if tc.rejoin {
+				env.Join(org.ID, org.Owner, org.Member, sandrunv1.Role_ROLE_MEMBER)
+			}
+			requestID := seedQueueWatchRow(t, env, org.ID, false)
+			runnerID := seedQueueWatchRow(t, env, org.ID, true)
+			release()
+			if tc.initial {
+				result := <-opened
+				if result.err != nil {
+					t.Fatal(result.err)
+				}
+				watch = result.stream
+				defer watch.Close()
+			}
+			if watch.Receive() {
+				t.Fatalf("unexpected event after membership ended: %v", watch.Msg())
+			}
+			elapsed := time.Since(removedAt)
+			err := watch.Err()
+			if connect.CodeOf(err) != connect.CodeNotFound || !connect.IsWireError(err) ||
+				err.Error() != "not_found: organization not found" || elapsed > 2*poll {
+				t.Fatalf("final status = %v after %s, want on-wire organization not_found within %s", err, elapsed, 2*poll)
+			}
+			const logMessage = `"msg":"watch_queue_membership_ended"`
+			logs := env.Logs.String()
+			if strings.Count(logs, logMessage) != 1 {
+				t.Fatal("expected exactly one membership end log")
+			}
+			for line := range strings.Lines(logs) {
+				if strings.Contains(line, logMessage) && (!strings.Contains(line, `"level":"INFO"`) ||
+					!strings.Contains(line, `"organization_id":"`+org.ID+`"`) ||
+					!strings.Contains(line, `"membership_id":"`+membershipID+`"`)) {
+					t.Fatal("membership end log has incorrect level or identifiers")
+				}
+			}
+			t.Logf("received organization not_found after %s with no queue events and one membership end log", elapsed)
+			if tc.rejoin {
+				watch := startQueueWatch(t, ctx, env, org)
+				defer watch.Close()
+				for _, id := range []string{requestID, runnerID} {
+					expectQueueWatchState(t, nextQueueWatchEvent(t, watch), id, watchRequestOpen, watchRunnerOpen)
+				}
+				if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+					t.Fatalf("expected snapshot_complete after rejoin, got %v", event)
+				}
+				t.Log("the replacement stream received both rows and snapshot_complete")
+			}
+		})
+	}
 }
 
 func TestWatchQueueRotationDuringRead(t *testing.T) {

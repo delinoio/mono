@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -451,7 +452,10 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 
 type watchQueueRotationKey struct{}
 
-var errWatchQueueRotation = errors.New("watch queue rotation")
+var (
+	errWatchQueueRotation   = errors.New("watch queue rotation")
+	errWatchMembershipEnded = errors.New("watch queue membership ended")
+)
 
 func (h *Handler) withWatchQueueDeadline(next http.Handler, errorWriter *connect.ErrorWriter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -481,6 +485,11 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	if err != nil {
 		return err
 	}
+	membershipEnded := func() error {
+		s.Logger.InfoContext(ctx, "watch_queue_membership_ended",
+			slog.String("organization_id", c.OrganizationID), slog.String("membership_id", c.MembershipID))
+		return api.ErrNotFound("organization")
+	}
 	// Only a CREATING runner without a sandbox can disappear without a
 	// terminal state when OwnSand rejects CreateSandbox for capacity.
 	removable := map[string]*sandrunv1.Runner{}
@@ -509,8 +518,11 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		return nil
 	}
-	batch, err := h.readWatchBatch(ctx, c.OrganizationID, "", removable)
+	batch, err := h.readWatchBatch(ctx, c.OrganizationID, c.MembershipID, "", removable)
 	if err != nil {
+		if errors.Is(err, errWatchMembershipEnded) {
+			return membershipEnded()
+		}
 		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
 			return nil
 		}
@@ -537,8 +549,11 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		batch, err := h.readWatchBatch(ctx, c.OrganizationID, checkpoint, removable)
+		batch, err := h.readWatchBatch(ctx, c.OrganizationID, c.MembershipID, checkpoint, removable)
 		if err != nil {
+			if errors.Is(err, errWatchMembershipEnded) {
+				return membershipEnded()
+			}
 			if ctx.Err() != nil {
 				continue
 			}
@@ -579,13 +594,22 @@ const watchChangedCondition = `watch_xact_id IS NOT NULL AND (
 	OR watch_xact_id = ANY(ARRAY(SELECT pg_snapshot_xip($2::text::pg_snapshot)))
 )`
 
-func (h *Handler) readWatchBatch(ctx context.Context, orgID, checkpoint string, removable map[string]*sandrunv1.Runner) (watchBatch, error) {
+func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, checkpoint string, removable map[string]*sandrunv1.Runner) (watchBatch, error) {
 	s := h.e.svc
 	tx, err := s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return watchBatch{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	// Check the original membership in the snapshot that supplies the events.
+	var present int
+	if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE membership_id = $1 AND organization_id = $2", membershipID, orgID).Scan(&present); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return watchBatch{}, errWatchMembershipEnded
+		}
+		return watchBatch{}, err
+	}
 
 	var batch watchBatch
 	if err := tx.QueryRow(ctx, "SELECT pg_current_snapshot()::text").Scan(&batch.snapshot); err != nil {
