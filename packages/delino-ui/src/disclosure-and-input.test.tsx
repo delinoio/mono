@@ -709,52 +709,66 @@ describe("Slider", () => {
     });
   });
 
-  test("rejects a controller update that adds values to a single thumb", async () => {
-    const controller = createSliderController();
-    const changes: (number | number[])[] = [];
-    render(
-      <form>
-        <Slider
-          label="Price"
-          name="price"
-          defaultValue={[20]}
-          controller={controller}
-          onValueChange={(value) => changes.push(value)}
-          showValue
-          locale="en-US"
-        />
-      </form>,
-    );
-    const thumb = screen.getByRole<HTMLInputElement>("slider", {
-      name: "Price",
-    });
-    const form = thumb.form!;
-    thumb.focus();
+  test.each<{
+    defaultValue: number | number[];
+    rejected: number[][];
+    expected: [number | number[], number | number[]];
+  }>([
+    { defaultValue: [40], rejected: [[25, 75], []], expected: [[50], [60]] },
+    { defaultValue: 40, rejected: [[]], expected: [50, 60] },
+  ])(
+    "keeps controller writes and form data aligned for a single thumb starting at $defaultValue",
+    async ({ defaultValue, rejected, expected }) => {
+      const controller = createSliderController();
+      const changes: (number | number[])[] = [];
+      render(
+        <form>
+          <Slider
+            label="Price"
+            name="price"
+            defaultValue={defaultValue}
+            controller={controller}
+            onValueChange={(value) => changes.push(value)}
+            showValue
+            locale="en-US"
+          />
+        </form>,
+      );
+      const thumb = screen.getByRole<HTMLInputElement>("slider", {
+        name: "Price",
+      });
+      const form = thumb.form!;
+      thumb.focus();
 
-    await act(async () => {
-      expect(controller.setValue([25, 75])).toBe(false);
-    });
+      function expectValue(liveValue: number | number[], displayed: string) {
+        expect(controller.getValue()).toEqual(liveValue);
+        expect(screen.getAllByRole("slider")).toEqual([thumb]);
+        expect(document.activeElement).toBe(thumb);
+        expect(thumb.value).toBe(displayed);
+        expect(screen.getByText(displayed)).toBeTruthy();
+        expect(new FormData(form).get("price")).toBe(displayed);
+      }
 
-    expect(changes).toEqual([]);
-    expect(controller.getValue()).toEqual([20]);
-    expect(screen.getAllByRole("slider")).toEqual([thumb]);
-    expect(document.activeElement).toBe(thumb);
-    expect(thumb.value).toBe("20");
-    expect(screen.getByText("20")).toBeTruthy();
-    expect(new FormData(form).get("price")).toBe("20");
+      for (const value of rejected) {
+        await act(async () => {
+          expect(controller.setValue(value)).toBe(false);
+        });
+        expect(changes).toEqual([]);
+        expectValue(defaultValue, "40");
+      }
 
-    await act(async () => {
-      expect(controller.setValue([30])).toBe(true);
-    });
+      await act(async () => {
+        expect(controller.setValue(50)).toBe(true);
+      });
+      expectValue(expected[0], "50");
 
-    expect(changes).toEqual([[30]]);
-    expect(controller.getValue()).toEqual([30]);
-    expect(screen.getAllByRole("slider")).toEqual([thumb]);
-    expect(document.activeElement).toBe(thumb);
-    expect(thumb.value).toBe("30");
-    expect(screen.getByText("30")).toBeTruthy();
-    expect(new FormData(form).get("price")).toBe("30");
-  });
+      await act(async () => {
+        expect(controller.setValue([60])).toBe(true);
+      });
+      expectValue(expected[1], "60");
+      expect(changes).toEqual(expected);
+    },
+  );
 
   describe("when a controller changes the range values", () => {
     const thumbs = () =>
