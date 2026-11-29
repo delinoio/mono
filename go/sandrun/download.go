@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -33,8 +34,9 @@ type DownloadParams struct {
 	// workspace path.
 	GuestPath string
 	// LocalPath is the local destination. An existing file or directory
-	// there is replaced after the download succeeds; missing parent
-	// directories are created.
+	// there is replaced after the download succeeds. Missing parent
+	// directories are created. On Unix, parent components resolve in
+	// filesystem order, including ".." after a symbolic link.
 	LocalPath string
 	// Progress receives progress reports. Nil reports nothing.
 	Progress func(TransferProgress)
@@ -137,15 +139,11 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		return nil, limits.exceeded(dir, guestPath, probeSize)
 	}
 
-	dest, err := filepath.Abs(p.LocalPath)
+	dest, err := prepareDownloadDestination(p.LocalPath)
 	if err != nil {
 		return nil, err
 	}
-	parent := filepath.Dir(dest)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, err
-	}
-	tmp, err := os.MkdirTemp(parent, ".sandrun-download-*")
+	tmp, err := os.MkdirTemp(filepath.Dir(dest), ".sandrun-download-*")
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +211,46 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	report(TransferProgress{Phase: TransferDone, BytesDone: wireBytes, BytesTotal: wireBytes})
 	return res, nil
+}
+
+// prepareDownloadDestination creates and resolves the publication parent. It
+// leaves the final directory entry intact so replacement can move a symlink
+// at the destination without touching its target.
+func prepareDownloadDestination(local string) (string, error) {
+	if runtime.GOOS == "windows" {
+		dest, err := filepath.Abs(local)
+		if err != nil {
+			return "", err
+		}
+		return dest, os.MkdirAll(filepath.Dir(dest), 0o755)
+	}
+	if !filepath.IsAbs(local) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		local = wd + "/" + local
+	}
+
+	// Keep the original parent components until the filesystem has followed
+	// the symlinks, including those before a ".." component.
+	parent, name := filepath.Split(strings.TrimRight(local, "/"))
+	if parent == "" {
+		return "/", nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
+	// Keep the supplied absolute spelling if cleaning it cannot change
+	// which entry the filesystem reaches.
+	if !strings.Contains(parent, "/../") && name != "." && name != ".." {
+		return filepath.Join(parent, name), nil
+	}
+	resolved, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, name), nil
 }
 
 func (c *Client) cleanupDownloadArchive(ctx context.Context, s *sandrunv1.DevSession, archive string, probeErr error) {

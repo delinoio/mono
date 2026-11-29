@@ -641,7 +641,7 @@ func (a *app) sessionDownload(ctx context.Context, name string, args []string) e
 		if err != nil {
 			return err
 		}
-		local = filepath.Join(wd, local)
+		local = syncpath.FromWorkDir(wd, local)
 	}
 	org, c, err := a.orgSetup()
 	if err != nil {
