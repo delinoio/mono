@@ -407,14 +407,21 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		e.t.Fatalf("undersized create: entry %v, error %v", entry, err)
 	}
-	if e.m.Busy() {
-		e.t.Fatal("undersized create left an active sandbox")
-	}
 	if ids, err := rt.Running(ctx); err != nil || len(ids) != 0 {
 		e.t.Fatalf("running VMs after undersized create: %v, error %v", ids, err)
 	}
 	if _, err := os.Stat(filepath.Join(vmsDir, cmd.GetSandboxId())); !errors.Is(err, os.ErrNotExist) {
 		e.t.Fatalf("undersized create left a VM directory: %v", err)
+	}
+	// Tick starts cleanup in the background. Busy reports the pending cleanup
+	// until it finishes.
+	e.m.Tick(ctx, false)
+	cleanupDeadline := time.Now().Add(5 * time.Second)
+	for e.m.Busy() && time.Now().Before(cleanupDeadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e.m.Busy() {
+		e.t.Fatal("manager stayed busy after the undersized create")
 	}
 	for _, diskGiB := range []int64{2, 3} {
 		cmd := createCommand("", 512, diskGiB, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
