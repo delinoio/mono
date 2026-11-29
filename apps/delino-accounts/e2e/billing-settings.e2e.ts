@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 describe("subscription credit", () => {
@@ -55,23 +55,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     // Control the wall clock while leaving the app's month timer in Chromium.
-    await browser.addInitScript(() => {
-      const rollover = Date.parse("2027-01-01T00:00:00Z");
-      let now = rollover - 1_000;
-      window.Date = new Proxy(Date, {
-        construct(target, args) {
-          return Reflect.construct(target, args.length === 0 ? [now] : args);
-        },
-        get(target, property, receiver) {
-          return property === "now"
-            ? () => now
-            : Reflect.get(target, property, receiver);
-        },
-      });
-      window.addEventListener("billing-fixture:cross-utc-boundary", () => {
-        now = rollover;
-      });
-    });
+    await installCapUsageClock(browser, 1_000);
     await app.open("/billing-settings");
     await screen.getByRole("tab", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
@@ -82,7 +66,9 @@ describe("automatic top-up settings", () => {
 
     await browser.evaluate(() => {
       window.capUsageFixture.setUsage("0");
-      window.dispatchEvent(new Event("billing-fixture:cross-utc-boundary"));
+      window.dispatchEvent(
+        new CustomEvent("billing-fixture:advance-clock", { detail: 1_000 }),
+      );
       return null;
     });
 
@@ -96,6 +82,49 @@ describe("automatic top-up settings", () => {
     ).toBe(0);
     await app.screenshot("cap-usage-after-rollover");
   });
+
+  for (const crossesRollover of [true, false]) {
+    test(
+      crossesRollover
+        ? "reads current cap usage when Settings reopens after UTC rollover"
+        : "reuses fresh cap usage when Settings reopens in the same UTC month",
+      async ({ app, browser, screen }) => {
+        await installCapUsageClock(browser, crossesRollover ? 5_000 : 15_000);
+        await app.open("/billing-settings");
+        await screen.getByRole("tab", "Settings").click();
+        const capUsage = browser.locator(
+          'dt:text-is("Monthly cap usage") + dd',
+        );
+        await expect(capUsage).toHaveText("$25.00");
+        expect(
+          await browser.evaluate(() => window.capUsageFixture.readCount()),
+        ).toBe(1);
+
+        await screen.getByRole("link", "Billing accounts").click();
+        const account = screen.getByRole("link", /Acme Robotics/);
+        await expect(account).toBeVisible();
+        await browser.evaluate(() => {
+          window.capUsageFixture.setUsage("0");
+          window.dispatchEvent(
+            new CustomEvent("billing-fixture:advance-clock", { detail: 6_000 }),
+          );
+          return null;
+        });
+        await account.click();
+        await screen.getByRole("tab", "Settings").click();
+
+        await expect(capUsage).toHaveText(crossesRollover ? "$0.00" : "$25.00");
+        expect(
+          await browser.evaluate(() => window.capUsageFixture.readCount()),
+        ).toBe(crossesRollover ? 2 : 1);
+        await app.screenshot(
+          crossesRollover
+            ? "cap-usage-reopened-after-rollover"
+            : "cap-usage-reopened-same-month",
+        );
+      },
+    );
+  }
 });
 
 describe("low-balance alert settings", () => {
@@ -240,3 +269,25 @@ describe("low-balance alert settings", () => {
     await expect(threshold).toHaveValue("40.00");
   });
 });
+
+async function installCapUsageClock(
+  browser: Browser,
+  msBeforeRollover: number,
+) {
+  await browser.addInitScript((msBeforeRollover) => {
+    let now = Date.parse("2027-01-01T00:00:00Z") - msBeforeRollover;
+    window.Date = new Proxy(Date, {
+      construct(target, args) {
+        return Reflect.construct(target, args.length === 0 ? [now] : args);
+      },
+      get(target, property, receiver) {
+        return property === "now"
+          ? () => now
+          : Reflect.get(target, property, receiver);
+      },
+    });
+    window.addEventListener("billing-fixture:advance-clock", (event) => {
+      now += (event as CustomEvent<number>).detail;
+    });
+  }, msBeforeRollover);
+}
