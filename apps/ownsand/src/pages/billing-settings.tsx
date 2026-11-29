@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   createQueryOptions,
@@ -14,7 +15,6 @@ import {
 import { Button, ButtonVariant } from "delino-ui/button";
 import { RadioGroup, RadioGroupItem } from "delino-ui/radio-group";
 import { toast } from "delino-ui/toast";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   BillingMeter,
   type BillingMeterUsage,
@@ -68,10 +68,11 @@ function meterQuantity(usage: BillingMeterUsage, text: Text): string {
 /** The label of the cost of the UTC calendar month of a timestamp. */
 function monthCostLabel(ts: Timestamp | undefined, text: Text): string {
   if (ts === undefined) return text.t("billing.costThisMonth");
-  const month = new Date(Number(ts.seconds) * 1000).toLocaleDateString(
-    text.lang,
-    { month: "long", year: "numeric", timeZone: "UTC" },
-  );
+  const month = timestampDate(ts).toLocaleDateString(text.lang, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   return text.t("billing.costInMonth", { month });
 }
 

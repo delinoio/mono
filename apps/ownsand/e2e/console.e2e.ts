@@ -1258,6 +1258,7 @@ describe("billing", () => {
 
   test("shows the billing account and this month's usage to the owner", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -1265,10 +1266,19 @@ describe("billing", () => {
     await app.open(`/orgs/${ACME}/settings`);
 
     const section = screen.getByRole("region", "Billing");
+    const month = await browser.evaluate(() =>
+      new Date().toLocaleDateString("en", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
+    );
     await expect(section).toContainText("Acme Robotics billing");
+    await expect(section).toContainText(`Cost in ${month} (UTC)`);
     await expect(section).toContainText("$42.52");
     await expect(section).toContainText("Class A RPCs");
     await expect(section).toContainText("$0.00558");
+    await app.screenshot("owner-current-month-usage");
     await expect(
       screen.getByRole("region", "This organization is blocked"),
     ).toBeHidden();

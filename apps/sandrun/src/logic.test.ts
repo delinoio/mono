@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  durationFromMs,
+  DurationSchema,
+  timestampFromMs,
+  TimestampSchema,
+} from "@bufbuild/protobuf/wkt";
 import { describe, expect, test } from "@rstest/core";
 import {
   AgentVendor,
@@ -905,12 +910,17 @@ describe("queue view", () => {
   });
 
   test("measures the queue wait until start, end or now", () => {
+    expect(queueWaitMs({}, 5)).toBeUndefined();
     expect(queueWaitMs({ queuedAt: timestampFromMs(1000) }, 61_000)).toBe(
       60_000,
     );
     expect(
       queueWaitMs(
-        { queuedAt: timestampFromMs(0), startedAt: timestampFromMs(5000) },
+        {
+          queuedAt: timestampFromMs(0),
+          startedAt: timestampFromMs(5000),
+          endedAt: timestampFromMs(9000),
+        },
         99_999,
       ),
     ).toBe(5000);
@@ -922,9 +932,22 @@ describe("queue view", () => {
     ).toBe(4000);
     expect(formatSpan(3_900_000, sourceLocalizer)).toBe("1 h 5 min");
   });
+
+  test("rounds the queue timestamp to milliseconds and clamps negative waits", () => {
+    const queuedAt = create(TimestampSchema, { nanos: 999_600_000 });
+    expect(queueWaitMs({ queuedAt }, 2000)).toBe(1000);
+    expect(queueWaitMs({ queuedAt, endedAt: timestampFromMs(999) }, 2000)).toBe(
+      0,
+    );
+  });
 });
 
 describe("configured durations", () => {
+  test("rounds a duration across the one-second display boundary", () => {
+    const duration = create(DurationSchema, { nanos: 999_600_000 });
+    expect(formatDuration(duration, sourceLocalizer)).toBe("1 s");
+  });
+
   test.each([
     [undefined, "—"],
     [0, "0 s"],

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, createClient } from "@connectrpc/connect";
 import {
   AuditAction,
@@ -17,7 +17,6 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { timestampMs } from "../format.ts";
 import {
   createMockTransport,
   MOCK_IDS,
@@ -61,7 +60,7 @@ describe("mock invitation lifecycle", () => {
       });
     }
     const { invitation: expired } = await invite();
-    rs.setSystemTime(timestampMs(expired?.expireTime)!);
+    rs.setSystemTime(timestampMs(expired!.expireTime!));
     const { invitation: first } = await invite();
     const fullPage = await members.listInvitations({
       organizationId,
@@ -123,7 +122,7 @@ describe("mock invitation lifecycle", () => {
       members.acceptInvitation({ invitationSecret }),
     ).rejects.toMatchObject({ code: Code.NotFound });
 
-    const expiry = timestampMs(expiring?.expireTime)!;
+    const expiry = timestampMs(expiring!.expireTime!);
     rs.setSystemTime(expiry - 1);
     expect(
       (await members.listInvitations({ organizationId })).invitations,
@@ -341,7 +340,7 @@ describe("mock invitation lifecycle", () => {
     expect(
       (await members.listInvitations({ organizationId })).invitations,
     ).toEqual([invitation]);
-    rs.setSystemTime(timestampMs(invitation?.expireTime)!);
+    rs.setSystemTime(timestampMs(invitation!.expireTime!));
     await expect(
       members.acceptInvitation({ invitationSecret }),
     ).rejects.toMatchObject({ code: Code.NotFound });

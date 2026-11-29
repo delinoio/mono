@@ -5284,6 +5284,7 @@ describe("runner profiles", () => {
       .getByRole("listitem")
       .filter({ hasText: "precise-linux ·" });
     await expect(row).toContainText("queue wait at most 300 ms");
+    await app.screenshot("runner-profile-millisecond-duration");
     await row.getByRole("button", "Edit").tap();
     const edit = screen.getByRole("dialog", "Edit precise-linux");
     await expect(edit.getByLabel("Idle TTL (minutes)")).toHaveValue("0.005");

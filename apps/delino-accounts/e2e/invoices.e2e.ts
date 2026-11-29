@@ -35,6 +35,7 @@ async function installInvoiceFixture(
     popupBlocked = false,
     unauthenticatedFirst = false,
     transactionIds = ["txn_fixture"],
+    createTime = timestampFromDate(INVOICE_DATE),
   }: {
     invoiceFailure?: {
       status: number;
@@ -44,6 +45,7 @@ async function installInvoiceFixture(
     popupBlocked?: boolean;
     unauthenticatedFirst?: boolean;
     transactionIds?: string[];
+    createTime?: ReturnType<typeof timestampFromDate>;
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -85,7 +87,7 @@ async function installInvoiceFixture(
             paddleTransactionId,
             amountUsdMicros: 25_000_000n,
             kind: LedgerEntryKind.MANUAL_TOP_UP,
-            createTime: timestampFromDate(INVOICE_DATE),
+            createTime,
           })),
         }),
       ),
@@ -253,8 +255,14 @@ describe("invoice navigation", () => {
     screen,
   }) => {
     const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+    const midnight = new Date(INVOICE_DATE);
+    midnight.setHours(0, 0, 0, 0);
+    const beforeMidnight = timestampFromDate(
+      new Date(midnight.getTime() - 1000),
+    );
     const invoice = await installInvoiceFixture(browser, app.baseUrl, {
       transactionIds,
+      createTime: { ...beforeMidnight, nanos: 999_600_000 },
     });
     invoice.release();
     await app.open(ACCOUNT_PATH);

@@ -11,6 +11,7 @@ import {
   type FieldMask,
   type Timestamp,
   timestampFromMs,
+  timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import {
   Code,
@@ -109,7 +110,6 @@ import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
   TERMINAL_RUNNER_STATES,
-  timestampMs,
 } from "../format.ts";
 import {
   MAX_DISK_GIB,
@@ -222,11 +222,10 @@ interface OrgState {
 }
 
 function isEligibleInvitation(invitation: Invitation, at: number): boolean {
-  const expiresAt = timestampMs(invitation.expireTime);
   return (
     invitation.state === InvitationState.PENDING &&
-    expiresAt !== undefined &&
-    expiresAt > at
+    invitation.expireTime !== undefined &&
+    timestampMs(invitation.expireTime) > at
   );
 }
 
