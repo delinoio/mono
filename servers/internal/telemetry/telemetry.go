@@ -18,7 +18,9 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -38,15 +40,17 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 )
 
-// Environment variables that turn on OTLP export. The OTLP exporters read
-// these and the other standard OTEL_EXPORTER_OTLP_* variables (headers,
-// compression, timeout) themselves; see
+// Environment variables that turn on OTLP export. The OTLP exporters also
+// read the standard OTEL_EXPORTER_OTLP_* variables for headers, compression
+// and timeout. See
 // https://opentelemetry.io/docs/specs/otel/protocol/exporter/.
 const (
 	EnvOTLPEndpoint        = "OTEL_EXPORTER_OTLP_ENDPOINT"
 	EnvOTLPMetricsEndpoint = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
 	EnvOTLPLogsEndpoint    = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
 )
+
+const envResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
 
 // Options configure New.
 type Options struct {
@@ -93,6 +97,22 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	level := opts.Level
 	if level == nil {
 		level = slog.LevelInfo
+	}
+
+	// The SDK retains values with invalid escapes and reports the decode error
+	// through its global error handler. Validate values before resource detection
+	// so startup can fail without logging any part of the setting. The SDK
+	// still decodes valid values and reports entries that have no assignment.
+	// Remove this check when the SDK returns decode errors without the input.
+	attrs := strings.TrimSpace(os.Getenv(envResourceAttributes))
+	for entry := range strings.SplitSeq(attrs, ",") {
+		_, value, found := strings.Cut(entry, "=")
+		if !found {
+			continue
+		}
+		if _, err := url.PathUnescape(strings.TrimSpace(value)); err != nil {
+			return nil, errors.New(envResourceAttributes + " contains invalid percent encoding")
+		}
 	}
 
 	// The service name comes first so that OTEL_SERVICE_NAME and
@@ -147,7 +167,7 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	}))
 	handler := slog.Handler(stdoutHandler)
 	if t.LogsExport {
-		exp, err := otlploghttp.New(ctx)
+		exp, err := otlploghttp.New(ctx, normalizedLogEndpointOptions()...)
 		if err != nil {
 			_ = t.meterProvider.Shutdown(ctx)
 			return nil, err
@@ -190,6 +210,44 @@ const ShutdownTimeout = 5 * time.Second
 func envSet(lookup func(string) (string, bool), name string) bool {
 	v, _ := lookup(name)
 	return strings.TrimSpace(v) != ""
+}
+
+// normalizedLogEndpointOptions works around the log exporter's use of raw
+// endpoint values. Use SDK defaults and environment parsing unless trimming
+// changes the selected URL or skips a blank logs override. Remove this
+// workaround when the SDK trims ASCII whitespace and skips blank overrides.
+func normalizedLogEndpointOptions() []otlploghttp.Option {
+	const asciiWhitespace = " \t\n\v\f\r"
+	rawLogs := os.Getenv(EnvOTLPLogsEndpoint)
+	endpoint := strings.Trim(rawLogs, asciiWhitespace)
+	signalSpecific := endpoint != ""
+	if signalSpecific {
+		if endpoint == rawLogs {
+			return nil
+		}
+	} else {
+		rawGeneric := os.Getenv(EnvOTLPEndpoint)
+		endpoint = strings.Trim(rawGeneric, asciiWhitespace)
+		if rawLogs == "" && endpoint == rawGeneric {
+			return nil
+		}
+	}
+
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+
+	// Match the SDK's environment resolver. The generic base path is joined
+	// with the signal suffix, and the signal-specific path is used as parsed.
+	exportPath := u.Path
+	if !signalSpecific {
+		exportPath = path.Join(exportPath, "/v1/logs")
+	} else if exportPath == "" {
+		exportPath = "/"
+	}
+	resolved := url.URL{Scheme: u.Scheme, Host: u.Host, Path: exportPath}
+	return []otlploghttp.Option{otlploghttp.WithEndpointURL(resolved.String())}
 }
 
 // levelHandler drops records below level. The OpenTelemetry log bridge is

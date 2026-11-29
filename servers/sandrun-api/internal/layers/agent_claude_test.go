@@ -300,20 +300,21 @@ func TestClaudeHookExitCodes(t *testing.T) {
 	w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_MACOS, 0)
 	p := w.proc(t)
 	for name, tc := range map[string]struct {
-		spawn claudefake.Spawn
-		code  int
+		spawn  claudefake.Spawn
+		code   int
+		stderr string
 	}{
-		"pre-warming request":  {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2},
-		"no order ID":          {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2},
-		"no work order file":   {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1},
-		"an empty work order":  {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1},
-		"an invalid order ID":  {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2},
-		"a valid spawn result": {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0},
+		"pre-warming request":  {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no order ID":          {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no work order file":   {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1, "CLAUDE_RUNNER_WORK_ORDER_FILE is not set"},
+		"an empty work order":  {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1, "the work order file is empty"},
+		"an invalid order ID":  {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"a valid spawn result": {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0, ""},
 	} {
-		if code, stderr := p.Spawn(tc.spawn); code != tc.code {
-			t.Errorf("%s: exit %d (%s), want %d", name, code, stderr, tc.code)
-		} else if strings.Contains(stderr, claudeWorkOrder) {
+		if code, stderr := p.Spawn(tc.spawn); strings.Contains(stderr, claudeWorkOrder) {
 			t.Errorf("%s: the work order reached stderr", name)
+		} else if code != tc.code || !strings.Contains(stderr, tc.stderr) {
+			t.Errorf("%s: exit %d (%s), want %d with %q in stderr", name, code, stderr, tc.code, tc.stderr)
 		}
 	}
 	if n := len(w.requests(t)); n != 1 {

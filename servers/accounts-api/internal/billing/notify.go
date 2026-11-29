@@ -185,11 +185,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		return s.interruptedOr(ctx, n, err)
 	}
 	if deleted {
-		return s.settle(ctx, func(ctx context.Context) error {
-			_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL WHERE notification_id = $1`,
-				n.ID, s.timestamp())
-			return err
-		})
+		return s.abandonDeletedAccountNotice(ctx, n)
 	}
 	if stale, err := s.staleTopUpFailure(ctx, n); err != nil {
 		return s.interruptedOr(ctx, n, err)
@@ -289,6 +285,28 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				recipientErr = err
 			}
 		}
+		if recipientErr == nil {
+			if user.PrimaryEmail != "" {
+				if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
+					return err
+				}
+			}
+			// Use the same committed snapshot for deletion and membership.
+			// The statement holds no lock across the provider call.
+			var accountDeleted, eligible bool
+			err := s.db.Pool.QueryRow(ctx, `SELECT a.delete_time IS NOT NULL, EXISTS (
+				SELECT 1 FROM billing_account_members m
+				WHERE m.billing_account_id = a.billing_account_id AND m.user_id = $2 AND m.role IN ('owner', 'admin'))
+				FROM billing_accounts a WHERE a.billing_account_id = $1`, n.BillingAccountID, userID).Scan(&accountDeleted, &eligible)
+			switch {
+			case err != nil:
+				recipientErr = fmt.Errorf("read recipient eligibility: %w", err)
+			case accountDeleted:
+				return s.abandonDeletedAccountNotice(ctx, n)
+			case !eligible:
+				continue
+			}
+		}
 		if recipientErr != nil {
 			if ctx.Err() != nil {
 				return s.deferNotification(ctx, n, lastStarted)
@@ -315,9 +333,6 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			}
 			if n.Kind == NotifyCreditExpiry && !recipientExpiry.After(s.timestamp()) {
 				return s.abandonCreditExpiryNotice(ctx, n, "credit_expired")
-			}
-			if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
-				return err
 			}
 			err = s.email.Send(ctx, msg)
 			switch {
@@ -363,6 +378,14 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	}
 	return s.settle(ctx, func(ctx context.Context) error {
 		return s.finish(ctx, n, failed, failedRecipients)
+	})
+}
+
+func (s *Service) abandonDeletedAccountNotice(ctx context.Context, n notification) error {
+	return s.settle(ctx, func(ctx context.Context) error {
+		_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL
+			WHERE notification_id = $1`, n.ID, s.timestamp())
+		return err
 	})
 }
 
@@ -424,27 +447,25 @@ func (s *Service) staleTopUpFailure(ctx context.Context, n notification) (bool, 
 	return completed, err
 }
 
-// checkSubscriptionFailure stops delivery after a subscription change or a
-// read error. The read holds no lock across the send, so a replacement can
-// still commit between the final check and the send.
+// The transaction ID follows this prefix, including in notices queued
+// before the details carried the subscription ID.
+const subscriptionFailureNotificationPrefix = "payment_failed/subscription/"
+
+// checkSubscriptionFailure stops delivery after a committed payment, a
+// subscription change, or a read error. Payment or replacement can still
+// commit between the final check and the send, which holds no database lock.
 func (s *Service) checkSubscriptionFailure(ctx context.Context, n notification, lastStarted *string) (stop bool, err error) {
 	if n.Kind != NotifyPaymentFailed || n.Details[notifyDetailPaymentScope] != notifyScopeSubscription {
 		return false, nil
 	}
-	subscriptionID, ok := n.Details[notifyDetailSubscriptionID]
-	if !ok {
-		// Let legacy notices drain. Their failed transaction IDs cannot
-		// reliably identify the original subscription.
-		return false, nil
-	}
-	sub, err := LoadSubscription(ctx, s.db.Pool, n.BillingAccountID, false)
+	reason, err := s.subscriptionFailureSuppressionReason(ctx, n)
 	if err != nil {
 		if ctx.Err() != nil {
 			return true, s.deferNotification(ctx, n, lastStarted)
 		}
-		return true, fmt.Errorf("read current subscription: %w", err)
+		return true, err
 	}
-	if subscriptionID != "" && sub.PaddleSubscriptionID == subscriptionID {
+	if reason == "" {
 		return false, nil
 	}
 	return true, s.settle(ctx, func(ctx context.Context) error {
@@ -456,10 +477,35 @@ func (s *Service) checkSubscriptionFailure(ctx context.Context, n notification, 
 			slog.String("billing_account_id", n.BillingAccountID),
 			slog.String("kind", string(n.Kind)),
 			slog.String("notification_id", n.ID),
-			slog.String("paddle_subscription_id", subscriptionID),
-			slog.String("reason", "subscription_not_current"))
+			slog.String("paddle_subscription_id", n.Details[notifyDetailSubscriptionID]),
+			slog.String("reason", reason))
 		return nil
 	})
+}
+
+func (s *Service) subscriptionFailureSuppressionReason(ctx context.Context, n notification) (string, error) {
+	var reason string
+	// Legacy notices lack the original subscription ID. Their transaction
+	// IDs identify a payment but cannot reliably identify its subscription.
+	if subscriptionID, ok := n.Details[notifyDetailSubscriptionID]; ok {
+		sub, err := LoadSubscription(ctx, s.db.Pool, n.BillingAccountID, false)
+		if err != nil {
+			return "", fmt.Errorf("read current subscription: %w", err)
+		}
+		if subscriptionID == "" || sub.PaddleSubscriptionID != subscriptionID {
+			reason = "subscription_not_current"
+		}
+	}
+	if transactionID, ok := strings.CutPrefix(n.DedupKey, subscriptionFailureNotificationPrefix); ok && transactionID != "" {
+		completed, err := hasSubscriptionCreditGrant(ctx, s.db.Pool, n.BillingAccountID, transactionID)
+		if err != nil {
+			return "", fmt.Errorf("read subscription credit grant: %w", err)
+		}
+		if completed {
+			return "subscription_payment_completed", nil
+		}
+	}
+	return reason, nil
 }
 
 // interruptedOr defers n when err is the effect of a pass context that ended,
@@ -702,9 +748,8 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 				return nil
 			}
 			// The lock waits above can cross the expiry. Read a fresh time
-			// under the locks: an expired grant gets no "expires in 7 days"
-			// notice and stays unmarked, because ExpireGrants removes its
-			// credit and the next run does not select it.
+			// under the locks. Leave an expired grant unmarked and queue no
+			// notice. ExpireGrants removes the expired credit.
 			fresh := s.timestamp()
 			if !expire.After(fresh) {
 				return nil
@@ -730,9 +775,9 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 
 // ExpireGrants removes the credit of expired grants with EXPIRY entries.
 func (s *Service) ExpireGrants(ctx context.Context) error {
-	now := s.timestamp()
+	candidateCutoff := s.timestamp()
 	rows, err := s.db.Pool.Query(ctx, `SELECT DISTINCT billing_account_id::text FROM credit_grants
-		WHERE remaining_usd_micros > 0 AND expire_time <= $1 LIMIT 100`, now)
+		WHERE remaining_usd_micros > 0 AND expire_time <= $1 LIMIT 100`, candidateCutoff)
 	if err != nil {
 		return err
 	}
@@ -742,11 +787,11 @@ func (s *Service) ExpireGrants(ctx context.Context) error {
 	}
 	for _, accountID := range accounts {
 		err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
-			now := s.timestamp()
 			acct, err := lockAccount(ctx, tx, accountID)
 			if err != nil {
 				return err
 			}
+			now := s.timestamp()
 			before := acct.Balance
 			if err := s.expireDue(ctx, tx, acct, now); err != nil {
 				return err

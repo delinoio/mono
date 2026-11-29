@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   createQueryOptions,
@@ -14,15 +15,19 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type Invitation,
   ListInvitationsResponseSchema,
-  type Member,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useState } from "react";
-import { invalidateServices, MAX_PAGE_SIZE } from "../api.ts";
+import {
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  resetOrganizationInfiniteList,
+} from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -34,6 +39,7 @@ import {
   PageHeader,
   QueryBoundary,
   SecretDialog,
+  showsFullError,
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
@@ -51,6 +57,7 @@ export function MembersPage() {
   const { navigate } = useRouter();
   const { signInError, reportActionError } = useActionSignInNotice();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const refresh = () =>
     invalidateServices(queryClient, MemberService, OrganizationService);
   const roster = useMembers(organizationId);
@@ -58,8 +65,22 @@ export function MembersPage() {
     onSuccess: refresh,
   });
   const removeMember = useMutation(MemberService.method.removeMember);
-  const [removing, setRemoving] = useState<Member>();
+  const [removingUserId, setRemovingUserId] = useState<string>();
   const [leaving, setLeaving] = useState(false);
+
+  const selectedMember =
+    removingUserId === undefined
+      ? undefined
+      : roster.members.find((member) => member.userId === removingUserId);
+  const removalInvalid =
+    showsFullError(roster.query) ||
+    !can(role, Permission.ManageMembers) ||
+    (selectedMember
+      ? !canManageMember(role, userId, selectedMember)
+      : roster.query.isSuccess && !roster.query.hasNextPage);
+  if (removingUserId !== undefined && removalInvalid) {
+    setRemovingUserId(undefined);
+  }
 
   return (
     <>
@@ -67,7 +88,7 @@ export function MembersPage() {
         title={t("members.title")}
         description={t("members.description")}
         action={
-          can(role, Permission.LeaveOrganization) ? (
+          userId && can(role, Permission.LeaveOrganization) ? (
             <Button
               variant={ButtonVariant.Secondary}
               onClick={() => setLeaving(true)}
@@ -126,7 +147,7 @@ export function MembersPage() {
                     <Button
                       variant={ButtonVariant.Danger}
                       size={ButtonSize.Small}
-                      onClick={() => setRemoving(m)}
+                      onClick={() => setRemovingUserId(m.userId)}
                     >
                       {t("members.remove")}
                     </Button>
@@ -143,19 +164,33 @@ export function MembersPage() {
         <Invitations reportActionError={reportActionError} />
       ) : null}
       <ConfirmDialog
-        open={removing !== undefined}
-        onOpenChange={(open) => !open && setRemoving(undefined)}
+        open={removingUserId !== undefined && !removalInvalid}
+        onOpenChange={(open) => {
+          if (!open) setRemovingUserId(undefined);
+        }}
         title={t("members.removeDialog.title", {
-          name: removing ? displayName(removing) : "",
+          name: selectedMember
+            ? displayName(selectedMember)
+            : (removingUserId ?? ""),
         })}
         description={t("members.removeDialog.description")}
         confirmLabel={t("members.removeDialog.confirm")}
+        confirmDisabled={selectedMember === undefined}
         onConfirm={async () => {
+          if (!selectedMember || removalInvalid) return;
           await removeMember.mutateAsync({
             organizationId,
-            userId: removing!.userId,
+            userId: selectedMember.userId,
           });
-          await refresh();
+          await Promise.all([
+            resetOrganizationInfiniteList(
+              queryClient,
+              DevSessionService.method.listDevSessions,
+              organizationId,
+              transport,
+            ),
+            refresh(),
+          ]);
         }}
       />
       <ConfirmDialog
@@ -165,10 +200,11 @@ export function MembersPage() {
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}
         onConfirm={async (opening) => {
-          await removeMember.mutateAsync({
-            organizationId,
-            userId: userId ?? "",
-          });
+          if (!userId) {
+            setLeaving(false);
+            return;
+          }
+          await removeMember.mutateAsync({ organizationId, userId });
           // Refreshing the old route can unmount the confirmation.
           if (opening.isCurrent()) navigate("/");
           await refresh();
@@ -275,6 +311,17 @@ function Invitations({
                         toast.success(t("members.invitations.revoked"));
                       } catch (error) {
                         reportActionError(error);
+                        if (
+                          error instanceof ConnectError &&
+                          error.code === Code.FailedPrecondition
+                        ) {
+                          const filter = {
+                            queryKey: query.queryKey,
+                            exact: true,
+                          };
+                          await queryClient.cancelQueries(filter);
+                          await queryClient.invalidateQueries(filter);
+                        }
                       }
                     }}
                   >

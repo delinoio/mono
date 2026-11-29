@@ -181,6 +181,9 @@ type Manager struct {
 	// source determines whether cleanup must also clear a durable marker.
 	cleanupPending  map[string]cleanupSource
 	cleanupInFlight map[string]*cleanupAttempt
+	// recordRemovals holds acknowledged terminal IDs whose record files
+	// could not be removed. A successful save for the ID cancels the retry.
+	recordRemovals map[string]struct{}
 	// runningAttempts and runningBackoff bound the retries of the first
 	// RUNNING commit of a create; see publishRunning. Tests override them.
 	runningAttempts int
@@ -194,11 +197,13 @@ type Manager struct {
 	// beforeSnapshotCapture is a test hook called before the manager marks
 	// a capture as started, while the source sandbox command lock is held.
 	beforeSnapshotCapture func()
-	// Snapshot tests can pause admission or publication, or fail removal.
+	// Snapshot tests can pause admission or publication, fail removal, or
+	// observe import lock contention.
 	hookMu                sync.Mutex
 	afterSnapshotLookup   func(id string)
 	beforeSnapshotPublish func(id string)
 	removalHook           func(id string) error
+	importWaiterHook      func(id string)
 	// bg tracks the background sandbox ends (TTL expiries and unexpected
 	// VM exits). Add is called only under mu while closed is false, so
 	// that Close can wait for them.
@@ -234,6 +239,7 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 		st: opts.Store, rt: opts.Runtime, logger: opts.Logger, now: opts.Now, freeDisk: opts.FreeDisk,
 		runningAttempts: DefaultRunningAttempts, runningBackoff: DefaultRunningBackoff,
 		sandboxes: map[string]*sandbox{}, snapshots: map[string]*snapshot{}, pending: map[string]*pendingSnapshot{}, cleanupPending: map[string]cleanupSource{}, cleanupInFlight: map[string]*cleanupAttempt{}, importLocks: map[string]*importLock{}, reports: map[uint64]map[string]uint64{},
+		recordRemovals: make(map[string]struct{}),
 	}
 	agentState, err := m.st.UpdateAgent(func(a *store.AgentState) error {
 		if a.StateEpoch == "" {
@@ -425,10 +431,18 @@ func (m *Manager) commitRecordLocked(rec *Record, change func(*Record)) (recordC
 	change(rec)
 	rec.Revision = rev
 	rec.Acked = false
-	if err := m.st.SaveSandbox(rec.SandboxID, rec); err != nil {
-		return recordCommitSave, fmt.Errorf("sandboxes: save record: %w", err)
+	if err := m.saveRecordLocked(rec); err != nil {
+		return recordCommitSave, err
 	}
 	return "", nil
+}
+
+func (m *Manager) saveRecordLocked(rec *Record) error {
+	if err := m.st.SaveSandbox(rec.SandboxID, rec); err != nil {
+		return fmt.Errorf("sandboxes: save record: %w", err)
+	}
+	delete(m.recordRemovals, rec.SandboxID)
+	return nil
 }
 
 // errSandboxGone reports that updateIf skipped a stale sandbox: its guard
@@ -860,10 +874,11 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 // A delete or a TTL end that took over (sb.ending, or a record that left
 // CREATING) keeps control of the teardown: publishRunning commits
 // nothing more and returns ABORTED, and that end stops the VM after the create
-// released sb.cmdMu. When the attempts are used up and the create can claim
-// teardown, it ends the sandbox as CREATE_FAILED, which stops the VM. When
-// that end fails too, the sandbox stays tracked with its VM, ending cleared,
-// so that a TTL tick, a delete or the VM exit ends it later.
+// released sb.cmdMu. When the attempts run out or the context ends before
+// a retry, the create claims teardown if it still owns the sandbox and ends
+// it as CREATE_FAILED, which stops the VM. If teardown fails, the manager
+// clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
+// tick, a delete or the VM exit can end it later.
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
 	id := sb.rec.SandboxID
 	attempts := max(m.runningAttempts, 1)
@@ -876,6 +891,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 		if !live() {
 			m.mu.Unlock()
 			lastErr = errSandboxGone
+			break
+		}
+		if attempt > 1 && ctx.Err() != nil {
+			m.mu.Unlock()
 			break
 		}
 		rec := sb.rec
@@ -1207,8 +1226,8 @@ func (m *Manager) canRetryPauseResumeSaveLocked(sb *sandbox, now time.Time) bool
 // saveCurrentRecordLocked saves the record as it exists under m.mu, with
 // its current revision and acknowledgement.
 func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
-	if err := m.st.SaveSandbox(sb.rec.SandboxID, sb.rec); err != nil {
-		return fmt.Errorf("sandboxes: save record: %w", err)
+	if err := m.saveRecordLocked(&sb.rec); err != nil {
+		return err
 	}
 	sb.pauseResumeSavePending = false
 	return nil
@@ -1276,8 +1295,9 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 }
 
 // Tick enforces the TTLs, retries failed creates, cleanup of exited VMs and
-// unsaved pause or resume records, reports moved idle deadlines at most once
-// per minute and resends unacknowledged updates when resend is true.
+// unsaved pause or resume records, and removes acknowledged terminal records
+// from disk. It reports moved idle deadlines at most once per minute and
+// resends unacknowledged updates when resend is true.
 func (m *Manager) Tick(ctx context.Context, resend bool) {
 	now := m.now()
 	type expiry struct {
@@ -1300,6 +1320,9 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	if m.closed {
 		m.mu.Unlock()
 		return
+	}
+	for id := range m.recordRemovals {
+		m.removeRecordLocked(id)
 	}
 	execs := m.execs
 	for _, sb := range m.sandboxes {
@@ -1632,13 +1655,20 @@ func (m *Manager) dropLocked(id string) {
 		// Keep the delete marker so that a late create is still rejected;
 		// the record stays acknowledged.
 		sb.rec.Acked = true
-		_ = m.st.SaveSandbox(id, sb.rec)
+		_ = m.saveRecordLocked(&sb.rec)
 		return
 	}
 	delete(m.sandboxes, id)
+	m.removeRecordLocked(id)
+}
+
+func (m *Manager) removeRecordLocked(id string) {
 	if err := m.st.DeleteSandbox(id); err != nil {
+		m.recordRemovals[id] = struct{}{}
 		m.logger.Warn("delete sandbox record failed", "sandbox_id", id, "error", err)
+		return
 	}
+	delete(m.recordRemovals, id)
 }
 
 // Entries returns the entries of every sandbox, for status output.

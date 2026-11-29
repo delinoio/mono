@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clone } from "@bufbuild/protobuf";
+import { clone, type MessageInitShape } from "@bufbuild/protobuf";
 import { type Timestamp, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
@@ -30,6 +30,7 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import {
+  PlacementSchema,
   SandboxSchema,
   type SandboxSource,
   SandboxService,
@@ -39,6 +40,7 @@ import { uuidV7 } from "../uuid.ts";
 import {
   createMockTransport,
   MOCK_IDS,
+  MOCK_INVITATION_SECRET,
   MOCK_USER,
   MockBillingState,
   type MockBillingAccount,
@@ -121,6 +123,51 @@ describe("mock agent version policy", () => {
   afterEach(() => {
     rs.useRealTimers();
   });
+
+  test.each([
+    ["ASCII", "v".repeat(64), "v".repeat(65)],
+    ["multibyte", "a" + "界".repeat(21), "界".repeat(22)],
+  ])(
+    "saves a 64-byte %s pin and preserves it after rejecting a longer pin",
+    async (_, pinnedVersion, oversizedVersion) => {
+      rs.useFakeTimers();
+      const savedAt = Date.UTC(2026, 0, 1);
+      rs.setSystemTime(savedAt);
+      const client = createClient(
+        DeviceService,
+        createMockTransport({ userId: "user-admin-jun" }),
+      );
+      const request = { organizationId: MOCK_IDS.acme };
+      const pin = { ...request, mode: AgentVersionPolicyMode.PIN };
+      const { policy } = await client.updateAgentVersionPolicy({
+        ...pin,
+        pinnedVersion,
+      });
+      expect(policy).toMatchObject({
+        ...pin,
+        pinnedVersion,
+        updateTime: timestampFromMs(savedAt),
+        updatedBy: { id: "user-admin-jun" },
+      });
+      expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+        policy,
+      );
+
+      rs.setSystemTime(savedAt + 1000);
+      await expect(
+        client.updateAgentVersionPolicy({
+          ...pin,
+          pinnedVersion: oversizedVersion,
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "invalid pinned_version: a version is required for PIN",
+      });
+      expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+        policy,
+      );
+    },
+  );
 
   test.each([
     ["space", " "],
@@ -344,6 +391,48 @@ describe("mock device list", () => {
     }
   });
 
+  test("clears the last known state when removing an unreachable sandbox's device", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(removalTime);
+    const transport = createMockTransport({ userId: "user-admin-jun" });
+    const devices = createClient(DeviceService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+    const sandboxId = MOCK_IDS.unreachableSandbox;
+    const request = { organizationId, sandboxId };
+    const { sandbox: before } = await sandboxes.getSandbox(request);
+    expect(before?.state).toBe(SandboxState.UNREACHABLE);
+    expect(before?.lastKnownState).toBe(SandboxState.RUNNING);
+
+    await devices.removeDevice({
+      organizationId,
+      deviceId: MOCK_IDS.studioMac,
+    });
+
+    const { sandbox } = await sandboxes.getSandbox(request);
+    const { sandboxes: includeEnded } = await sandboxes.listSandboxes({
+      organizationId,
+      includeEnded: true,
+    });
+    const { sandboxes: onlyDeleted } = await sandboxes.listSandboxes({
+      organizationId,
+      state: SandboxState.DELETED,
+    });
+    for (const ended of [
+      sandbox,
+      includeEnded.find((s) => s.sandboxId === sandboxId),
+      onlyDeleted.find((s) => s.sandboxId === sandboxId),
+    ]) {
+      expect(ended?.state).toBe(SandboxState.DELETED);
+      expect(ended?.endReason).toBe(SandboxEndReason.DEVICE_REMOVED);
+      expect(ended?.endTime).toEqual(timestampFromMs(removalTime));
+      expect(ended?.lastKnownState).toBeUndefined();
+    }
+    const defaults = await sandboxes.listSandboxes({ organizationId });
+    expect(defaults.sandboxes.some((s) => s.sandboxId === sandboxId)).toBe(
+      false,
+    );
+  });
+
   test("preserves an already deleted sandbox and a sandbox on another device", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(removalTime - 1000);
@@ -365,7 +454,10 @@ describe("mock device list", () => {
     expect(sandbox?.state).toBe(SandboxState.DELETED);
     expect(sandbox?.endReason).toBe(SandboxEndReason.DELETED_BY_CALLER);
     expect(sandbox?.endTime).toEqual(timestampFromMs(removalTime - 1000));
-    expect(await sandboxes.getSandbox(other)).toEqual(unaffected);
+    const otherAfter = await sandboxes.getSandbox(other);
+    expect(otherAfter.sandbox?.state).toBe(SandboxState.UNREACHABLE);
+    expect(otherAfter.sandbox?.lastKnownState).toBe(SandboxState.RUNNING);
+    expect(otherAfter).toEqual(unaffected);
   });
 });
 
@@ -713,7 +805,7 @@ describe("mock idempotent createSandbox", () => {
 
 describe("mock createSandbox placement", () => {
   const organizationId = MOCK_IDS.acme;
-  const request = (deviceId?: string) => ({
+  const request = (placement?: MessageInitShape<typeof PlacementSchema>) => ({
     organizationId,
     idempotencyKey: uuidV7(),
     source: {
@@ -722,12 +814,14 @@ describe("mock createSandbox placement", () => {
     resources: { vcpuCount: 1, memoryMib: 1024n, diskGib: 10n },
     idleTtl: { seconds: 600n },
     maxTtl: { seconds: 3600n },
-    placement: deviceId === undefined ? undefined : { deviceId },
+    placement,
   });
 
   test("an explicit online device runs the sandbox", async () => {
     const client = createClient(SandboxService, createMockTransport());
-    const { sandbox } = await client.createSandbox(request(MOCK_IDS.buildBox));
+    const { sandbox } = await client.createSandbox(
+      request({ deviceId: MOCK_IDS.buildBox }),
+    );
     expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
   });
 
@@ -737,11 +831,63 @@ describe("mock createSandbox placement", () => {
     expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
   });
 
+  test.each([
+    { placement: { hostOs: HostOs.WINDOWS }, code: Code.FailedPrecondition },
+    { placement: { arch: Arch.ARM64 }, code: Code.Unavailable },
+    {
+      placement: { hostOs: HostOs.LINUX, arch: Arch.ARM64 },
+      code: Code.FailedPrecondition,
+    },
+  ])(
+    "automatic placement checks filters and device availability %j",
+    async ({ placement, code }) => {
+      const client = createClient(SandboxService, createMockTransport());
+      const before = await client.listSandboxes({ organizationId });
+      const rejected = request(placement);
+      await expect(client.createSandbox(rejected)).rejects.toMatchObject({
+        code,
+      });
+      expect(await client.listSandboxes({ organizationId })).toEqual(before);
+
+      const retry = {
+        ...rejected,
+        placement: { hostOs: HostOs.LINUX, arch: Arch.AMD64 },
+      };
+      const created = await client.createSandbox(retry);
+      expect(created.sandbox).toMatchObject({
+        deviceId: MOCK_IDS.buildBox,
+        hostOs: HostOs.LINUX,
+        arch: Arch.AMD64,
+      });
+      expect(await client.createSandbox(retry)).toEqual(created);
+    },
+  );
+
+  test.each([
+    { deviceId: MOCK_IDS.buildBox, arch: Arch.ARM64 },
+    { deviceId: MOCK_IDS.studioMac, hostOs: HostOs.LINUX },
+  ])("explicit placement rejects a platform mismatch %j", async (placement) => {
+    const client = createClient(SandboxService, createMockTransport());
+    const before = await client.listSandboxes({ organizationId });
+    await expect(
+      client.createSandbox(request(placement)),
+    ).rejects.toMatchObject({
+      code: Code.FailedPrecondition,
+    });
+    expect(await client.listSandboxes({ organizationId })).toEqual(before);
+  });
+
   test("an explicit offline device fails with Unavailable and creates nothing", async () => {
     const client = createClient(SandboxService, createMockTransport());
     const before = await client.listSandboxes({ organizationId });
     const error = await client
-      .createSandbox(request(MOCK_IDS.studioMac))
+      .createSandbox(
+        request({
+          deviceId: MOCK_IDS.studioMac,
+          hostOs: HostOs.MACOS,
+          arch: Arch.ARM64,
+        }),
+      )
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect((error as ConnectError).code).toBe(Code.Unavailable);
@@ -753,7 +899,7 @@ describe("mock createSandbox placement", () => {
     const client = createClient(SandboxService, createMockTransport());
     const before = await client.listSandboxes({ organizationId });
     const error = await client
-      .createSandbox(request(uuidV7()))
+      .createSandbox(request({ deviceId: uuidV7(), hostOs: HostOs.LINUX }))
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect((error as ConnectError).code).toBe(Code.NotFound);
@@ -768,7 +914,9 @@ describe("mock createSandbox placement", () => {
     await devices.removeDevice({ organizationId, deviceId: MOCK_IDS.buildBox });
     const before = await client.listSandboxes({ organizationId });
     await expect(
-      client.createSandbox(request(MOCK_IDS.buildBox)),
+      client.createSandbox(
+        request({ deviceId: MOCK_IDS.buildBox, arch: Arch.ARM64 }),
+      ),
     ).rejects.toMatchObject({ code: Code.NotFound });
     const after = await client.listSandboxes({ organizationId });
     expect(after.sandboxes).toHaveLength(before.sandboxes.length);
@@ -779,13 +927,17 @@ describe("mock createSandbox placement", () => {
     const key = uuidV7();
     await expect(
       client.createSandbox({
-        ...request(MOCK_IDS.studioMac),
+        ...request({
+          deviceId: MOCK_IDS.studioMac,
+          hostOs: HostOs.MACOS,
+          arch: Arch.ARM64,
+        }),
         idempotencyKey: key,
       }),
     ).rejects.toMatchObject({ code: Code.Unavailable });
     // The same key with another placement is a new request, not a replay.
     const { sandbox } = await client.createSandbox({
-      ...request(MOCK_IDS.buildBox),
+      ...request({ deviceId: MOCK_IDS.buildBox }),
       idempotencyKey: key,
     });
     expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
@@ -803,7 +955,7 @@ describe("mock createSandbox base image placement", () => {
     maxTtl: { seconds: 3600n },
     placement: deviceId === undefined ? undefined : { deviceId },
   });
-  // Another build box that runs every guest, next to the Linux-only seeded one.
+  // The offline device can advertise every guest for placement tests.
   const allGuests = {
     [MOCK_IDS.studioMac]: {
       guestOses: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
@@ -811,38 +963,48 @@ describe("mock createSandbox base image placement", () => {
     },
   };
 
-  test.each([BaseImage.MACOS, BaseImage.WINDOWS])(
-    "the default fixture has no online device for base image %s",
-    async (image) => {
+  test.each([
+    [BaseImage.MACOS, Code.Unavailable],
+    [BaseImage.WINDOWS, Code.FailedPrecondition],
+  ])(
+    "the default fixture rejects automatic placement for base image %s with code %s",
+    async (image, code) => {
       const client = createClient(SandboxService, createMockTransport());
-      const before = await client.listSandboxes({ organizationId });
       await expect(client.createSandbox(request(image))).rejects.toMatchObject({
-        code: Code.FailedPrecondition,
+        code,
       });
       await expect(
         client.createSandbox(request(image, MOCK_IDS.buildBox)),
       ).rejects.toMatchObject({ code: Code.FailedPrecondition });
-      const after = await client.listSandboxes({ organizationId });
-      expect(after.sandboxes).toHaveLength(before.sandboxes.length);
     },
   );
 
-  test("a rejected create stores no idempotency key", async () => {
-    const client = createClient(SandboxService, createMockTransport());
-    const key = uuidV7();
-    await expect(
-      client.createSandbox({
-        ...request(BaseImage.WINDOWS),
-        idempotencyKey: key,
-      }),
-    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
-    // The same key with another request is a new request, not a conflict.
-    const { sandbox } = await client.createSandbox({
-      ...request(BaseImage.LINUX),
-      idempotencyKey: key,
-    });
-    expect(sandbox?.guestOs).toBe(GuestOs.LINUX);
-  });
+  test.each([
+    [Code.FailedPrecondition, undefined],
+    [Code.Unavailable, allGuests],
+  ])(
+    "automatic rejection with code %s changes no sandboxes and leaves the key reusable",
+    async (code, deviceCapabilities) => {
+      const client = createClient(
+        SandboxService,
+        createMockTransport({ deviceCapabilities }),
+      );
+      const listRequest = { organizationId, includeEnded: true };
+      const before = await client.listSandboxes(listRequest);
+      const windows = request(BaseImage.WINDOWS);
+
+      await expect(client.createSandbox(windows)).rejects.toMatchObject({
+        code,
+      });
+      expect(await client.listSandboxes(listRequest)).toEqual(before);
+
+      const { sandbox } = await client.createSandbox({
+        ...request(BaseImage.LINUX),
+        idempotencyKey: windows.idempotencyKey,
+      });
+      expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+    },
+  );
 
   test("a Linux create is unchanged", async () => {
     const client = createClient(SandboxService, createMockTransport());
@@ -854,6 +1016,7 @@ describe("mock createSandbox base image placement", () => {
   test("a device needs both the guest and the built image", async () => {
     // The online build box advertises the Windows guest but has not built the
     // image, then the other way round; neither can run a Windows sandbox.
+    const platform = { hostOs: HostOs.LINUX, arch: Arch.AMD64 };
     for (const caps of [
       { guestOses: [GuestOs.LINUX, GuestOs.WINDOWS] },
       { builtBaseImages: [BaseImage.LINUX, BaseImage.WINDOWS] },
@@ -861,40 +1024,61 @@ describe("mock createSandbox base image placement", () => {
       const client = createClient(
         SandboxService,
         createMockTransport({
-          deviceCapabilities: { [MOCK_IDS.buildBox]: caps },
+          deviceCapabilities: {
+            [MOCK_IDS.buildBox]: caps,
+            [MOCK_IDS.studioMac]: caps,
+          },
         }),
       );
       await expect(
-        client.createSandbox(request(BaseImage.WINDOWS)),
+        client.createSandbox({
+          ...request(BaseImage.WINDOWS),
+          placement: platform,
+        }),
       ).rejects.toMatchObject({ code: Code.FailedPrecondition });
       await expect(
-        client.createSandbox(request(BaseImage.WINDOWS, MOCK_IDS.buildBox)),
+        client.createSandbox({
+          ...request(BaseImage.WINDOWS),
+          placement: { deviceId: MOCK_IDS.buildBox, ...platform },
+        }),
       ).rejects.toMatchObject({ code: Code.FailedPrecondition });
     }
+  });
+
+  test("automatic placement prefers a compatible online device to an offline one", async () => {
+    const platform = { hostOs: HostOs.LINUX, arch: Arch.AMD64 };
     const client = createClient(
       SandboxService,
       createMockTransport({
         deviceCapabilities: {
-          [MOCK_IDS.buildBox]: {
-            guestOses: [GuestOs.LINUX, GuestOs.WINDOWS],
-            builtBaseImages: [BaseImage.LINUX, BaseImage.WINDOWS],
-          },
+          ...allGuests,
+          [MOCK_IDS.buildBox]: allGuests[MOCK_IDS.studioMac],
         },
       }),
     );
-    const { sandbox } = await client.createSandbox(request(BaseImage.WINDOWS));
+    const { sandbox } = await client.createSandbox({
+      ...request(BaseImage.WINDOWS),
+      placement: platform,
+    });
     expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
   });
 
-  test("automatic placement ignores an offline device that can run the image", async () => {
-    // Only the offline studio-mac advertises Windows; it must not host it.
-    const client = createClient(
-      SandboxService,
-      createMockTransport({ deviceCapabilities: allGuests }),
-    );
-    await expect(
-      client.createSandbox(request(BaseImage.WINDOWS)),
-    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  test("removal turns an offline-only rejection into a permanent rejection", async () => {
+    const transport = createMockTransport({ deviceCapabilities: allGuests });
+    const devices = createClient(DeviceService, transport);
+    const client = createClient(SandboxService, transport);
+    const windows = request(BaseImage.WINDOWS);
+
+    await expect(client.createSandbox(windows)).rejects.toMatchObject({
+      code: Code.Unavailable,
+    });
+    await devices.removeDevice({
+      organizationId,
+      deviceId: MOCK_IDS.studioMac,
+    });
+    await expect(client.createSandbox(windows)).rejects.toMatchObject({
+      code: Code.FailedPrecondition,
+    });
   });
 
   test("an explicit incompatible device fails even when another device could run it", async () => {
@@ -1845,6 +2029,62 @@ describe("mock member pagination", () => {
         pageToken: "not-a-token",
       }),
     ).rejects.toMatchObject({ code: Code.NotFound });
+  });
+});
+
+describe("mock membership join times", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  test("records request times for new members and keeps seeded members backdated", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.UTC(2026, 10, 20);
+    rs.setSystemTime(start);
+    const transport = createMockTransport({ extraMembers: 1 });
+    const organizations = createClient(OrganizationService, transport);
+    const members = createClient(MemberService, transport);
+
+    const { organization } = await organizations.createOrganization({
+      name: "Fabrikam",
+    });
+    const created = await members.listMembers({
+      organizationId: organization!.organizationId,
+    });
+    expect(created.members).toMatchObject([
+      { userId: MOCK_USER, role: Role.OWNER, joinTime: timestampFromMs(start) },
+    ]);
+
+    const acceptedAt = start + 60 * 60 * 1000;
+    rs.setSystemTime(acceptedAt);
+    const { member } = await members.acceptInvitation({
+      invitationSecret: MOCK_INVITATION_SECRET,
+    });
+    expect(member).toMatchObject({
+      userId: MOCK_USER,
+      role: Role.MEMBER,
+      joinTime: timestampFromMs(acceptedAt),
+    });
+    const contoso = await members.listMembers({
+      organizationId: MOCK_IDS.contoso,
+    });
+    expect(contoso.members.find((row) => row.userId === MOCK_USER)).toEqual(
+      member,
+    );
+
+    const acme = await members.listMembers({ organizationId: MOCK_IDS.acme });
+    const northwind = await members.listMembers({
+      organizationId: MOCK_IDS.northwind,
+    });
+    expect(acme.members.at(-1)?.userId).toBe("user-extra-001");
+    const seeded = [
+      ...acme.members,
+      ...northwind.members,
+      ...contoso.members.filter((row) => row.userId !== MOCK_USER),
+    ];
+    for (const row of seeded) {
+      expect(row.joinTime).toEqual(timestampFromMs(Date.UTC(2026, 9, 21)));
+    }
   });
 });
 

@@ -5,19 +5,25 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/lease"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -32,6 +38,170 @@ func unlinkOwnSand(ctx context.Context, env *testenv.Env, org testenv.Org) error
 func deleteSandRunOrg(ctx context.Context, env *testenv.Env, org testenv.Org) error {
 	_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
 	return err
+}
+
+type ownSandWarmDispatchGate struct {
+	dispatchLock                 string
+	beforeDispatch               chan int32
+	resumeDispatch               chan struct{}
+	beforeCleanup, resumeCleanup chan struct{}
+}
+
+func (g *ownSandWarmDispatchGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	const openRunners = "FROM runners WHERE organization_id = $1 AND state = ANY($2) ORDER BY create_time, runner_id"
+	switch {
+	case ctx.Value(manualDispatchKey{}) != nil && strings.HasSuffix(q.SQL, g.dispatchLock):
+		g.beforeDispatch <- int32(conn.PgConn().PID())
+		select {
+		case <-g.resumeDispatch:
+		case <-ctx.Done():
+		}
+	case g.beforeCleanup != nil && strings.HasSuffix(q.SQL, openRunners):
+		close(g.beforeCleanup)
+		select {
+		case <-g.resumeCleanup:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*ownSandWarmDispatchGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, dispatchLock string
+		dispatchFirst      bool
+	}{
+		{"unlink claims first", "FROM organizations WHERE organization_id = $1 FOR KEY SHARE", false},
+		{"dispatch locks first", "FROM requests WHERE request_id = $1 FOR UPDATE", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			tracedPool := func(gate *ownSandWarmDispatchGate) testenv.Option {
+				return func(o *app.Options) {
+					cfg := o.DB.Pool.Config()
+					cfg.ConnConfig.Tracer = gate
+					pool, err := pgxpool.NewWithConfig(ctx, cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(pool.Close)
+					o.DB = &db.DB{Pool: pool}
+				}
+			}
+			dispatchGate := &ownSandWarmDispatchGate{
+				dispatchLock: tc.dispatchLock, beforeDispatch: make(chan int32, 1), resumeDispatch: make(chan struct{}),
+			}
+			fake := ownsandfake.New()
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake}, tracedPool(dispatchGate))
+			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			var runnerID string
+			eventually(t, "warm runner", func() bool {
+				err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 AND state = $2",
+					profileID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM)).Scan(&runnerID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatal(err)
+				}
+				return err == nil
+			})
+			sandboxID := w.runner(t, runnerID).GetOwnsandSandboxId()
+			if sandboxID == "" {
+				t.Fatal("warm runner has no sandbox")
+			}
+			createCalls := w.fake.Calls("CreateSandbox")
+
+			w.env.StopBackground()
+			parked := lease.Lease{DB: w.env.DB, InstanceID: "parked"}
+			if held, err := parked.TryAcquire(ctx); err != nil || !held {
+				t.Fatalf("park lease: held=%v, err=%v", held, err)
+			}
+			defer parked.Release()
+			requestID := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+
+			cleanupGate := &ownSandWarmDispatchGate{
+				beforeCleanup: make(chan struct{}), resumeCleanup: make(chan struct{}),
+			}
+			replica := w.env.NewReplica(t, testenv.WithLayers(w.fake, &layers.Layers{}), tracedPool(cleanupGate))
+			replica.StopBackground()
+
+			dispatched := make(chan struct{})
+			go func() {
+				defer close(dispatched)
+				w.l.Engine.Pass(context.WithValue(ctx, manualDispatchKey{}, true), w.org.ID)
+			}()
+			var dispatcherPID int32
+			select {
+			case dispatcherPID = <-dispatchGate.beforeDispatch:
+			case <-dispatched:
+				t.Fatal("dispatch ended before the expected warm binding lock")
+			case <-ctx.Done():
+				t.Fatal("dispatch did not reach the expected warm binding lock")
+			}
+			removed := make(chan error, 1)
+			go func() { removed <- unlinkOwnSand(ctx, replica, w.org) }()
+
+			if tc.dispatchFirst {
+				waitForLockWaiter(t, w.env, lockWait{
+					blockerPID: dispatcherPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE",
+				})
+				close(dispatchGate.resumeDispatch)
+			}
+			select {
+			case <-cleanupGate.beforeCleanup:
+			case err := <-removed:
+				t.Fatalf("unlink returned before runner cleanup: %v", err)
+			case <-ctx.Done():
+				t.Fatal("unlink did not reach runner cleanup")
+			}
+			if id, removing := teardownLink(t, w); id == "" || !removing {
+				t.Fatalf("link at cleanup: id=%q, removing=%v", id, removing)
+			}
+			if !tc.dispatchFirst {
+				close(dispatchGate.resumeDispatch)
+			}
+			select {
+			case <-dispatched:
+			case <-ctx.Done():
+				t.Fatal("dispatch did not finish")
+			}
+
+			req, runner := workRequest(t, w, requestID), w.runner(t, runnerID)
+			if tc.dispatchFirst {
+				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || req.GetStartAttempts() != 1 ||
+					req.GetRunnerId() != runnerID || runner.GetRequestId() != requestID {
+					t.Fatalf("warm binding before cleanup: request=%v runner=%v", req, runner)
+				}
+			} else if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || req.GetStartAttempts() != 0 ||
+				req.GetRunnerId() != "" || runner.GetRequestId() != "" || runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				t.Fatalf("dispatch changed queued work after unlink claim: request=%v runner=%v", req, runner)
+			}
+
+			close(cleanupGate.resumeCleanup)
+			if err := <-removed; err != nil {
+				t.Fatal(err)
+			}
+			if !tc.dispatchFirst {
+				req = workRequest(t, w, requestID)
+				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+					req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED ||
+					req.GetStartAttempts() != 0 || req.GetRunnerId() != "" {
+					t.Fatalf("queued request after unlink: %v", req)
+				}
+			}
+			sandboxes := w.fake.Sandboxes(w.osOrg)
+			if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != sandboxID ||
+				sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
+				w.runner(t, runnerID).GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED {
+				t.Fatalf("unlink did not delete original warm runner and sandbox: %v", sandboxes)
+			}
+			if got := w.fake.Calls("CreateSandbox"); got != createCalls {
+				t.Fatalf("CreateSandbox calls = %d, want %d", got, createCalls)
+			}
+		})
+	}
 }
 
 func TestOwnSandTeardownContention(t *testing.T) {

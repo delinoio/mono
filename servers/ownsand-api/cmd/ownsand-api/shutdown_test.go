@@ -394,7 +394,10 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 			requestStarted := make(chan struct{})
 			releaseRequest := make(chan struct{})
 			requestFinished := make(chan struct{})
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			metricsOpenAtFlushEntry := make(chan bool, 1)
+			releaseFlush := make(chan struct{})
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
 			public := shutdownTestListener(t)
 			srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/healthz" {
@@ -424,13 +427,14 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 					_, _ = io.WriteString(w, "metric 1\n")
 				})}
 			}
+			healthyMetrics := tc.metricsEnabled && tc.order == signalOnly
 			usage := &fakeUsage{drain: func(context.Context) error {
 				select {
 				case <-requestFinished:
 				default:
 					t.Error("usage drain started while a public request was still open")
 				}
-				if tc.metricsEnabled && tc.order == signalOnly {
+				if healthyMetrics {
 					select {
 					case <-failingMetrics.closed:
 						t.Error("healthy metrics listener closed before usage drain")
@@ -439,6 +443,32 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 				}
 				return nil
 			}}
+			if healthyMetrics {
+				usage.flush = func(flushCtx context.Context) error {
+					select {
+					case <-failingMetrics.closed:
+						metricsOpenAtFlushEntry <- false
+						return nil
+					default:
+						metricsOpenAtFlushEntry <- true
+					}
+					select {
+					case <-releaseFlush:
+					case <-failingMetrics.closed:
+					case <-flushCtx.Done():
+						return fmt.Errorf("waiting to release final usage flush: %w", flushCtx.Err())
+					case <-t.Context().Done():
+						return t.Context().Err()
+					}
+					// Release and listener closure can both be ready.
+					select {
+					case <-failingMetrics.closed:
+						return errors.New("healthy metrics listener closed during final usage flush")
+					default:
+						return nil
+					}
+				}
+			}
 			if tc.order == metricsOnly {
 				usage.flushErr = errors.New("final usage flush failed")
 			}
@@ -483,19 +513,145 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 			requireShutdownPending(t, done)
 			close(releaseRequest)
 			requireShutdownResponse(t, resp, "finished")
+			if healthyMetrics {
+				if !waitForShutdownTest(t, metricsOpenAtFlushEntry) {
+					t.Error("healthy metrics listener closed before final usage flush")
+				}
+				close(releaseFlush)
+			}
 			err := waitForShutdownTest(t, done)
 			if tc.order == signalOnly {
 				if err != nil {
 					t.Fatalf("clean shutdown: %v", err)
 				}
-			} else if !errors.Is(err, failingMetrics.err) || (usage.flushErr != nil && !errors.Is(err, usage.flushErr)) {
-				t.Fatalf("runServers = %v, want metrics error %v and usage error %v", err, failingMetrics.err, usage.flushErr)
+			} else {
+				if !errors.Is(err, failingMetrics.err) || (usage.flushErr != nil && !errors.Is(err, usage.flushErr)) {
+					t.Fatalf("runServers = %v, want metrics error %v and usage error %v", err, failingMetrics.err, usage.flushErr)
+				}
+				if strings.Count(err.Error(), failingMetrics.err.Error()) != 1 ||
+					strings.Count(logs.String(), `"msg":"metrics_server_failed"`) != 1 {
+					t.Errorf("want one metrics error in the result and one failure log, got %v and %s", err, &logs)
+				}
 			}
 			if !slices.Equal(usage.calls, []string{"drain", "flush"}) {
 				t.Errorf("usage calls = %v, want drain then flush", usage.calls)
 			}
 			if tc.metricsEnabled {
 				waitForShutdownTest(t, failingMetrics.closed)
+			}
+		})
+	}
+}
+
+func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
+	acceptErr := errors.New("permanent metrics accept error")
+	publicCloseErr := errors.New("public listener close failed")
+	metricsCloseErr := errors.New("metrics listener close failed")
+	flushErr := errors.New("final usage flush failed")
+	closed := fmt.Errorf("metrics listener: %w", net.ErrClosed)
+	for _, tc := range []struct {
+		name            string
+		acceptErr       error
+		temporaryErr    error
+		publicCloseErr  error
+		metricsCloseErr error
+		flushErr        error
+		wantErrors      []error
+	}{
+		{name: "permanent failure", acceptErr: acceptErr, wantErrors: []error{acceptErr}},
+		{
+			name: "combined failures", acceptErr: acceptErr,
+			publicCloseErr: publicCloseErr, metricsCloseErr: metricsCloseErr, flushErr: flushErr,
+			wantErrors: []error{acceptErr, publicCloseErr, metricsCloseErr, flushErr},
+		},
+		{name: "wrapped listener closure", acceptErr: closed},
+		{
+			name: "temporary failure before healthy cancellation", acceptErr: closed,
+			temporaryErr: shutdownTemporaryAcceptError{errors.New("retry metrics accept")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := &acceptOnShutdownListener{
+				Listener: shutdownTestListener(t), waiting: make(chan struct{}), closed: make(chan struct{}),
+				temporaryErr: tc.temporaryErr, acceptErr: tc.acceptErr, closeErr: tc.metricsCloseErr,
+			}
+			public := shutdownTestListener(t)
+			if tc.publicCloseErr != nil {
+				public = closeErrorListener{Listener: public, err: tc.publicCloseErr}
+			}
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "ok")
+			})
+			srv := newServer(handler, logger)
+			metricsSrv := &http.Server{Handler: handler}
+			checkMetricsOpen := func(context.Context) error {
+				select {
+				case <-metrics.closed:
+					t.Error("metrics listener closed before usage processing finished")
+				default:
+				}
+				return nil
+			}
+			usage := &fakeUsage{drain: checkMetricsOpen, flush: checkMetricsOpen, flushErr: tc.flushErr}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- runServers(ctx, func() {}, srv, public, logger, 3*time.Second, func() {}, usage, metricsSrv, metrics)
+			}()
+
+			client := &http.Client{Transport: &http.Transport{}}
+			t.Cleanup(client.CloseIdleConnections)
+			requireShutdownResponse(t, fetchForShutdownTest(t, client, public, "/healthz"), "ok")
+			requireShutdownResponse(t, fetchForShutdownTest(t, client, metrics, "/metrics"), "ok")
+			waitForShutdownTest(t, metrics.waiting)
+			cancel()
+
+			err := waitForShutdownTest(t, done)
+			if !slices.Equal(usage.calls, []string{"drain", "flush"}) {
+				t.Errorf("usage calls = %v, want drain then flush", usage.calls)
+			}
+			finalizeRun(logger, err, nil)
+			if len(tc.wantErrors) == 0 {
+				if err != nil || strings.Contains(logs.String(), "metrics_server_failed") {
+					t.Fatalf("clean shutdown = %v, logs = %s", err, &logs)
+				}
+				return
+			}
+			for _, want := range tc.wantErrors {
+				if !errors.Is(err, want) {
+					t.Errorf("runServers = %v, want cause %v", err, want)
+				}
+			}
+			var failed, exited int
+			records := json.NewDecoder(&logs)
+			for records.More() {
+				var record struct {
+					Message string `json:"msg"`
+					Error   string `json:"error"`
+				}
+				if err := records.Decode(&record); err != nil {
+					t.Fatal(err)
+				}
+				switch record.Message {
+				case "metrics_server_failed":
+					failed++
+					if record.Error != acceptErr.Error() {
+						t.Errorf("metrics_server_failed error = %q, want %q", record.Error, acceptErr)
+					}
+				case "server_exited":
+					exited++
+					for _, want := range tc.wantErrors {
+						if strings.Count(record.Error, want.Error()) != 1 {
+							t.Errorf("server_exited error = %q, want cause %q exactly once", record.Error, want)
+						}
+					}
+				}
+			}
+			if failed != 1 || exited != 1 {
+				t.Errorf("got %d metrics_server_failed and %d server_exited events, want one each", failed, exited)
 			}
 		})
 	}

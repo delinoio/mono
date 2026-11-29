@@ -17,12 +17,11 @@
 # - a planned changeset is no longer on `main` (another run released it); or
 # - a planned changeset changed on `main` after planning (different blob).
 #
-# Only HTTP 404 means "not on main". Other API errors are retried and then
-# reported as errors, not as a stale plan.
+# A missing changeset entry is stale only if a complete tree proves it.
+# The tree lookups report HTTP 404 as an error. Other API errors are retried.
 #
 # Environment:
-#   CHANGESET_BLOBS     JSON object that maps each planned changeset id to the
-#                       Git blob SHA of `.changeset/<id>.md` at the plan.
+#   CHANGESET_PLAN_FILE Path to the revision-bound changeset plan JSON.
 #   REPOSITORY          owner/name of the GitHub repository.
 #   WORKFLOW            file name of the deploy workflow, e.g. deploy.yml.
 #   GITHUB_RUN_NUMBER   run number of this run (kept by reruns).
@@ -75,16 +74,10 @@ stale() {
   exit 1
 }
 
-# A missing or malformed map would skip every changeset check below.
-if ! jq -es 'length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "string" and test("^[0-9a-f]{40}$")))' \
-  <<< "${CHANGESET_BLOBS:-}" > /dev/null 2>&1; then
-  echo "::error::CHANGESET_BLOBS is not a nonempty map of changeset blob SHAs: ${CHANGESET_BLOBS:-<empty>}"
-  exit 1
-fi
-if [[ ! "${SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "::error::SHA is not a full commit SHA: ${SHA:-}"
-  exit 1
-fi
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+source "$script_dir/changeset-plan.sh"
+validate_changeset_plan
+
 if [[ ! "${GITHUB_RUN_NUMBER:-}" =~ ^[0-9]+$ ]]; then
   echo "::error::GITHUB_RUN_NUMBER is not a number: ${GITHUB_RUN_NUMBER:-}"
   exit 1
@@ -93,10 +86,13 @@ fi
 api_stderr_file="$(mktemp -t deploy-guard-gh.XXXXXXXX)"
 trap 'rm -f -- "$api_stderr_file"' EXIT
 
-# Collect the started runs on `main` that are newer than this run. The API
-# lists runs newest first, so read pages until a page reaches this run or
-# runs out; a page of queue-cancelled runs must not hide a newer started run.
+# Collect newer runs on `main` that may have started. The API lists runs
+# newest first and caps branch-filtered results at 1,000. If the scan
+# reaches the cap, only a result at or below this run proves coverage.
 newer_runs=""
+run_history_limit=1000
+run_count=0
+reached=false
 # Each newer run gets a kind (no empty TSV fields, because a tab is an IFS
 # whitespace character and empty fields would collapse):
 # - started: in progress, or completed without being cancelled;
@@ -116,15 +112,15 @@ for (( page = 1; ; page++ )); do
     exit 1
   fi
   [[ -n "$api_output" ]] || break
-  reached=false
   while IFS=$'\t' read -r run_id run_number kind; do
+    (( run_count += 1 ))
     if (( run_number <= GITHUB_RUN_NUMBER )); then
       reached=true
     elif [[ "$kind" != "queued" ]]; then
       newer_runs+="$run_id"$'\t'"$run_number"$'\t'"$kind"$'\n'
     fi
   done <<< "$api_output"
-  if [[ "$reached" == true ]]; then
+  if [[ "$reached" == true ]] || (( run_count >= run_history_limit )); then
     break
   fi
 done
@@ -157,6 +153,11 @@ while IFS=$'\t' read -r run_id run_number kind; do
   fi
   stale "run #$run_number of $WORKFLOW started after this run #$GITHUB_RUN_NUMBER."
 done <<< "$newer_runs"
+
+if (( run_count >= run_history_limit )) && [[ "$reached" == false ]]; then
+  echo "::error::Could not verify the plan: GitHub's workflow run history limit of 1,000 results was reached before finding run #$GITHUB_RUN_NUMBER of $WORKFLOW or an older run. Start a new deployment instead of rerunning this one."
+  exit 1
+fi
 
 if [[ "${RUNS_ONLY:-}" == true ]]; then
   echo "No newer run of $WORKFLOW started after this run #$GITHUB_RUN_NUMBER."
@@ -198,47 +199,62 @@ if (( $(jq '.total' <<< "$compare") >= 300 )); then
   stale "main changed too many files since the plan to check its package manifests."
 fi
 
-# Read the `.changeset` directory of `main` once and compare every planned
-# file locally: one request per check, whatever the number of changesets.
-status=0
-api "repos/$REPOSITORY/contents/.changeset?ref=main&per_page=1000" \
-  --jq '[.[] | {key: .name, value: .sha}] | from_entries' || status=$?
-case "$status" in
-  0) current="$api_output" ;;
-  4) current='{}' ;;
-  *)
-    echo "::error::Could not list .changeset on main: $api_error"
+# Validate the full nonrecursive tree before using any entry. Each path
+# must name exactly one direct child.
+tree_filter='
+  def git_sha: type == "string" and test("\\A[0-9a-f]{40}\\z");
+  if length != 1 or (.[0] | type != "object") then
+    error("expected one Git tree object")
+  else .[0] end
+  | if .truncated == true then error("Git tree is truncated")
+    elif .truncated != false or (.sha | git_sha | not) or (.tree | type != "array") then
+      error("invalid Git tree response")
+    elif $ref != "main" and .sha != $ref then error("Git tree SHA does not match the requested SHA")
+    elif any(.tree[];
+      type != "object"
+      or (.path | (type == "string" and length > 0 and index("/") == null) | not)
+      or (.type | IN("blob", "tree", "commit") | not)
+      or (.sha | git_sha | not)) then error("invalid Git tree entry")
+    elif (.tree | length) != (.tree | unique_by(.path) | length) then
+      error("duplicate Git tree paths")
+    else .tree end'
+
+read_tree() {
+  local ref="$1" lookup="$2" filter="$3"
+  shift 3
+  if ! api "repos/$REPOSITORY/git/trees/$ref"; then
+    echo "::error::Could not read $lookup: $api_error"
     exit 1
-    ;;
-esac
-# The contents API lists at most 1,000 entries of any type (the map keeps
-# subdirectories too, so its size is the listing size); a planned file that
-# is missing from a full listing may only be beyond the limit.
-listing_full=false
-if (( $(jq 'length' <<< "$current") >= 1000 )); then
-  listing_full=true
-fi
-mapfile -t ids < <(jq -r 'keys[]' <<< "$CHANGESET_BLOBS")
-for id in "${ids[@]}"; do
-  expected="$(jq -r --arg id "$id" '.[$id]' <<< "$CHANGESET_BLOBS")"
-  actual="$(jq -r --arg file "$id.md" '.[$file] // ""' <<< "$current")"
-  if [[ -z "$actual" && "$listing_full" == true ]]; then
-    status=0
-    api "repos/$REPOSITORY/contents/.changeset/$id.md?ref=main" --jq '.sha' || status=$?
-    case "$status" in
-      0) actual="$api_output" ;;
-      4) ;;
-      *)
-        echo "::error::Could not read .changeset/$id.md on main: $api_error"
-        exit 1
-        ;;
-    esac
   fi
+  if ! tree_output="$(jq -ers --arg ref "$ref" "$@" "$tree_filter | $filter" \
+      2>"$api_stderr_file" <<< "$api_output")"; then
+    echo "::error::Could not read $lookup: $(<"$api_stderr_file")"
+    exit 1
+  fi
+}
+
+# Resolve main on every check, then read the immutable subtree it names.
+# Both requests omit the recursive parameter so paths are direct children.
+read_tree main "the root tree on main" \
+  'first(.[] | select(.path == ".changeset" and .type == "tree") | .sha) // ""'
+if [[ -z "$tree_output" ]]; then
+  stale "the .changeset directory is no longer on main."
+fi
+
+# Match planned blobs against the directory listing in one jq call.
+read_tree "$tree_output" "the .changeset tree on main ($tree_output)" '
+  (map(select(.type == "blob") | {key: .path, value: .sha}) | from_entries) as $current
+  | $plan[0].blobs | to_entries[]
+  | [.key, .value, ($current[.key + ".md"] // "")] | @tsv
+' --slurpfile plan "$CHANGESET_PLAN_FILE"
+checked=0
+while IFS=$'\t' read -r id expected actual; do
   if [[ -z "$actual" ]]; then
     stale ".changeset/$id.md is no longer on main; another run already released it."
   fi
   if [[ "$actual" != "$expected" ]]; then
     stale ".changeset/$id.md changed on main after planning."
   fi
-done
-echo "The plan is current: no newer run, and all ${#ids[@]} planned changesets are unchanged on main."
+  (( checked += 1 ))
+done <<< "$tree_output"
+echo "The plan is current: no newer run, and all $checked planned changesets are unchanged on main."

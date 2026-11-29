@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
 import { describe, test, type Browser } from "@e2e-dev/web";
-import { expect, type Screen } from "e2e";
+import { expect, type Locator, type Screen } from "e2e";
 
 // The suite runs the development server with PUBLIC_OWNSAND_MOCK_API=true
 // (see e2e.config.ts): an in-browser fake control plane and a fake signed-in
@@ -14,6 +14,18 @@ const INVITATION_SECRET = "osi_mock_contoso_invitation";
 // A seeded Acme invitation. The mock user already belongs to Acme, so
 // accepting it fails and leaves the invitation unused.
 const ACME_INVITATION_SECRET = "osi_7f3a_unused";
+const MEMBERSHIP_TEST_TIME = Date.UTC(2026, 10, 20, 12);
+const SEED_MEMBERSHIP_TIME = Date.UTC(2026, 9, 21, 12);
+
+async function joinedLabel(browser: Browser, time: number): Promise<string> {
+  return browser.evaluate((ms) => {
+    const label = new Date(ms).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    return `Joined ${label}`;
+  }, time);
+}
 
 type ResourceWrite = {
   resources?: { vcpuCount: number; memoryMib: string; diskGib: string };
@@ -118,6 +130,9 @@ describe("organizations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await screen.getByRole("button", "Create organization").tap();
@@ -129,6 +144,12 @@ describe("organizations", () => {
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
     await expect(
       screen.getByText("Fabrikam", { exact: false }).first(),
+    ).toBeVisible();
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    await expect(
+      screen.getByText(await joinedLabel(browser, MEMBERSHIP_TEST_TIME), {
+        exact: true,
+      }),
     ).toBeVisible();
   });
 
@@ -1049,6 +1070,38 @@ describe("billing", () => {
 });
 
 describe("agent version policy", () => {
+  test("preserves the saved pin when a new pin exceeds 64 UTF-8 bytes", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/settings`);
+
+    const version = screen.getByRole("textbox", "Pinned version");
+    const save = screen.getByRole("button", "Save policy");
+    const notifications = screen.getByRole("region", "Notifications");
+    const saved = notifications.getByText("The agent version policy is saved.");
+    const acceptedVersion = "a" + "界".repeat(21);
+    await screen.getByRole("radio", "Pin a version").tap();
+    await version.fill(acceptedVersion);
+    await save.tap();
+    await expect(saved).toBeVisible();
+    await expect(saved).toBeHidden();
+
+    const oversizedVersion = "界".repeat(22);
+    await version.fill(oversizedVersion);
+    await save.tap();
+    await expect(notifications).toContainText(
+      "invalid pinned_version: a version is required for PIN",
+    );
+    await expect(version).toHaveValue(oversizedVersion);
+
+    await screen.getByRole("link", "Devices", { exact: true }).tap();
+    await screen.getByRole("link", "Settings", { exact: true }).tap();
+    await expect(version).toHaveValue(acceptedVersion);
+  });
+
   test("keeps a rejected pin as a draft and lets the admin save a correction", async ({
     app,
     screen,
@@ -1281,6 +1334,9 @@ describe("invitations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open(`/invitations/accept#secret=${INVITATION_SECRET}`);
     await expect(browser).toHaveURL("/invitations/accept");
 
@@ -1291,6 +1347,12 @@ describe("invitations", () => {
     await expect(screen.getByRole("navigation", "Organization")).toContainText(
       "Contoso Research",
     );
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    for (const time of [MEMBERSHIP_TEST_TIME, SEED_MEMBERSHIP_TIME]) {
+      await expect(
+        screen.getByText(await joinedLabel(browser, time), { exact: true }),
+      ).toBeVisible();
+    }
   });
 
   for (const response of ["missing-organization", "empty-id"]) {
@@ -1424,13 +1486,15 @@ interface LayoutMetrics {
   navListClientWidth: number;
   navListLinksReachable: boolean;
   navColumnWidth: number;
-  navListFlexDirection: string;
+  navListLinksInSeparateRows: boolean;
   offscreen: string[];
 }
 
-async function measureLayout(browser: {
+type LayoutBrowser = {
   evaluate<T extends import("e2e").JsonValue>(fn: () => T): Promise<T>;
-}): Promise<LayoutMetrics> {
+};
+
+async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
   return browser.evaluate(() => {
     const doc = document.documentElement;
     const nav = document.querySelector(".sidenav");
@@ -1452,6 +1516,8 @@ async function measureLayout(browser: {
     // Every section link must be reachable: either inside the viewport or
     // inside the scrollable list, so scrolling the list to its end shows it.
     let reachable = true;
+    let linksInSeparateRows = links.length >= 2;
+    let previousLinkBottom = -Infinity;
     if (list) {
       const listBox = list.getBoundingClientRect();
       for (const a of links) {
@@ -1460,6 +1526,15 @@ async function measureLayout(browser: {
         if (start < -0.5 || start + box.width > list.scrollWidth + 0.5) {
           reachable = false;
         }
+        linksInSeparateRows &&=
+          box.width > 0 &&
+          box.height > 0 &&
+          a.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }) &&
+          box.top >= previousLinkBottom - 0.5;
+        previousLinkBottom = box.bottom;
       }
       if (listBox.left < -0.5 || listBox.right > doc.clientWidth + 0.5) {
         reachable = false;
@@ -1474,25 +1549,56 @@ async function measureLayout(browser: {
       navListClientWidth: list ? list.clientWidth : 0,
       navListLinksReachable: reachable,
       navColumnWidth: nav ? Math.round(nav.getBoundingClientRect().width) : 0,
-      navListFlexDirection: list ? getComputedStyle(list).display : "",
+      navListLinksInSeparateRows: linksInSeparateRows,
       offscreen,
     };
   });
 }
 
-// Widths of the narrow layout (`max-width: 760px`) and the pages that the
-// console shows to each role. A page counts as loaded when its heading or button is visible.
+// Widths of the narrow layout (`max-width: 760px`).
 const NARROW_WIDTHS = [320, 360, 390, 430, 600, 760];
 interface PageUnderTest {
   path: string;
   // Heading of a section page, or button of a detail page.
   heading?: string;
   button?: string;
+  // Expected content inside the list boundaries for this role.
+  listContent?: (screen: Screen) => Locator[];
 }
+
+const ownerSnapshot = (screen: Screen) =>
+  screen
+    .getByRole("list", "Snapshots", { exact: true })
+    .getByRole("button", "Export snapshot 0193a000…00b1", { exact: true });
+const ownerTemplate = (screen: Screen) =>
+  screen
+    .getByRole("list", "Templates", { exact: true })
+    .getByText("node-24-toolchain", { exact: true });
+const OWNER_SNAPSHOTS_PAGE: PageUnderTest = {
+  path: "snapshots",
+  heading: "Snapshots",
+  listContent: (screen) => [ownerSnapshot(screen), ownerTemplate(screen)],
+};
 const OWNER_PAGES: PageUnderTest[] = [
-  { path: "sandboxes", heading: "Sandboxes" },
-  { path: "snapshots", heading: "Snapshots" },
-  { path: "devices", heading: "Devices" },
+  {
+    path: "sandboxes",
+    heading: "Sandboxes",
+    listContent: (screen) => [
+      screen
+        .getByRole("region", "Sandbox list")
+        .getByRole("link", "0193a000…00a1", { exact: true }),
+    ],
+  },
+  OWNER_SNAPSHOTS_PAGE,
+  {
+    path: "devices",
+    heading: "Devices",
+    listContent: (screen) => [
+      screen
+        .getByRole("region", "Device list")
+        .getByRole("link", "build-box-1", { exact: true }),
+    ],
+  },
   { path: "members", heading: "Members" },
   { path: "enrollment-tokens", heading: "Enrollment tokens" },
   { path: "api-keys", heading: "API keys" },
@@ -1502,9 +1608,30 @@ const OWNER_PAGES: PageUnderTest[] = [
   { path: `devices/${BUILD_BOX}`, button: "Remove device" },
 ];
 const MEMBER_PAGES: PageUnderTest[] = [
-  { path: "sandboxes", heading: "Sandboxes" },
-  { path: "snapshots", heading: "Snapshots" },
-  { path: "devices", heading: "Devices" },
+  {
+    path: "sandboxes",
+    heading: "Sandboxes",
+    listContent: (screen) => [
+      screen.getByText("No sandboxes match", { exact: true }),
+    ],
+  },
+  {
+    path: "snapshots",
+    heading: "Snapshots",
+    listContent: (screen) => [
+      screen.getByText("No snapshots", { exact: true }),
+      screen
+        .getByRole("region", "Templates")
+        .getByText("No templates", { exact: true }),
+    ],
+  },
+  {
+    path: "devices",
+    heading: "Devices",
+    listContent: (screen) => [
+      screen.getByText("No devices yet", { exact: true }),
+    ],
+  },
   { path: "members", heading: "Members" },
   { path: "settings", heading: "Settings" },
 ];
@@ -1520,6 +1647,28 @@ async function expectLoaded(
   } else if (page.button !== undefined) {
     await expect(screen.getByRole("button", page.button)).toBeVisible();
   }
+  for (const content of page.listContent?.(screen) ?? []) {
+    await expect(content).toBeVisible();
+  }
+}
+
+async function expectNarrowLayout(
+  browser: LayoutBrowser,
+  screen: Screen,
+  page: PageUnderTest,
+  width: number,
+): Promise<void> {
+  await expectLoaded(screen, page);
+  const m = await measureLayout(browser);
+  const where = `${width}px ${page.path}`;
+  expect(
+    m.scrollWidth,
+    `${where}: document scrolls sideways`,
+  ).toBeLessThanOrEqual(m.clientWidth);
+  expect(m.offscreen, `${where}: controls outside the viewport`).toEqual([]);
+  expect(m.navListPresent, `${where}: section list exists`).toBe(true);
+  expect(m.navListLinkCount, `${where}: section link count`).toBeGreaterThan(0);
+  expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
 }
 
 describe("narrow screens", () => {
@@ -1535,22 +1684,7 @@ describe("narrow screens", () => {
       await browser.setViewport({ width, height: 844 });
       for (const page of OWNER_PAGES) {
         await app.open(`/orgs/${ACME}/${page.path}`);
-        await expectLoaded(screen, page);
-        const m = await measureLayout(browser);
-        const where = `${width}px ${page.path}`;
-        expect(
-          m.scrollWidth,
-          `${where}: document scrolls sideways`,
-        ).toBeLessThanOrEqual(m.clientWidth);
-        expect(m.offscreen, `${where}: controls outside the viewport`).toEqual(
-          [],
-        );
-        expect(m.navListPresent, `${where}: section list exists`).toBe(true);
-        expect(
-          m.navListLinkCount,
-          `${where}: section link count`,
-        ).toBeGreaterThan(0);
-        expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
+        await expectNarrowLayout(browser, screen, page, width);
       }
     }
   });
@@ -1567,7 +1701,6 @@ describe("narrow screens", () => {
       await browser.setViewport({ width, height: 844 });
       for (const page of MEMBER_PAGES) {
         await app.open(`/orgs/${NORTHWIND}/${page.path}`);
-        await expectLoaded(screen, page);
         if (page.path === "members") {
           const roster = screen.getByRole("list", "Members");
           await expect(roster.getByText("Seo-yeon Lee")).toBeVisible();
@@ -1581,24 +1714,74 @@ describe("narrow screens", () => {
           await expect(updateMode).toBeVisible();
           await expect(updateMode).toBeDisabled();
         }
-        const m = await measureLayout(browser);
-        const where = `${width}px ${page.path}`;
-        expect(
-          m.scrollWidth,
-          `${where}: document scrolls sideways`,
-        ).toBeLessThanOrEqual(m.clientWidth);
-        expect(m.offscreen, `${where}: controls outside the viewport`).toEqual(
-          [],
-        );
-        expect(m.navListPresent, `${where}: section list exists`).toBe(true);
-        expect(
-          m.navListLinkCount,
-          `${where}: section link count`,
-        ).toBeGreaterThan(0);
-        expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
+        await expectNarrowLayout(browser, screen, page, width);
       }
     }
   });
+
+  for (const { method, loading, sibling } of [
+    {
+      method: "ListSnapshots",
+      loading: "Loading snapshots",
+      sibling: ownerTemplate,
+    },
+    {
+      method: "ListTemplates",
+      loading: "Loading templates",
+      sibling: ownerSnapshot,
+    },
+  ]) {
+    test(`waits for initial ${method} before measuring Snapshots at 320 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 320, height: 844 });
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      const key = `ownsand-e2e-hold-initial-${method}`;
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "hold");
+        return null;
+      }, key);
+      await app.open(`/orgs/${ACME}/snapshots`);
+
+      let releasing = false;
+      const measurement: LayoutBrowser = {
+        evaluate(fn) {
+          expect(releasing, `layout measured while ${method} was held`).toBe(
+            true,
+          );
+          return browser.evaluate(fn);
+        },
+      };
+      await Promise.all([
+        expectNarrowLayout(measurement, screen, OWNER_SNAPSHOTS_PAGE, 320),
+        (async () => {
+          try {
+            await expect(
+              screen.getByRole("heading", "Snapshots", { level: 1 }),
+            ).toBeVisible();
+            await expect(sibling(screen)).toBeVisible();
+            await expect(screen.getByRole("status", loading)).toBeVisible();
+            await expect
+              .poll(() =>
+                browser.evaluate((key) => sessionStorage.getItem(key), key),
+              )
+              .toBe("held");
+            await app.screenshot(`narrow-${method}-held`);
+          } finally {
+            releasing = true;
+            await browser.evaluate((key) => {
+              window.dispatchEvent(new Event(`${key}-release`));
+              return null;
+            }, key);
+          }
+        })(),
+      ]);
+      await app.screenshot(`narrow-${method}-released`);
+    });
+  }
 
   test("scrolls the section list inside itself at 390 px", async ({
     app,
@@ -1689,9 +1872,8 @@ describe("narrow screens", () => {
       const m = await measureLayout(browser);
       expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
       expect(m.navColumnWidth).toBe(220);
-      // The list is vertical: it does not scroll sideways.
       expect(m.navListScrollWidth).toBeLessThanOrEqual(m.navListClientWidth);
-      expect(m.navListFlexDirection).not.toBe("flex");
+      expect(m.navListLinksInSeparateRows).toBe(true);
     }
   });
 
@@ -1997,17 +2179,17 @@ async function measureDialog(browser: {
   evaluate<T extends import("e2e").JsonValue>(fn: () => T): Promise<T>;
 }): Promise<DialogMetrics> {
   return browser.evaluate(() => {
-    const panel = document.querySelector(".dui-dialog-content[data-open]");
-    const title = panel?.querySelector(".dui-dialog-title");
-    if (!panel || !title) {
-      return {
-        panelScrollWidth: -1,
-        panelClientWidth: -1,
-        titleScrollWidth: -1,
-        titleClientWidth: -1,
-        titleHeight: -1,
-        titleLineHeight: -1,
-      };
+    const panelSelector = ".dui-dialog-content[data-open]";
+    const panel = document.querySelector(panelSelector);
+    if (!panel) {
+      throw new Error(`Open dialog panel not found: ${panelSelector}`);
+    }
+    const titleSelector = ".dui-dialog-title";
+    const title = panel.querySelector(titleSelector);
+    if (!title) {
+      throw new Error(
+        `Dialog title not found inside the open panel: ${titleSelector}`,
+      );
     }
     const style = getComputedStyle(title);
     return {

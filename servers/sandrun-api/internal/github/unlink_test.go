@@ -149,6 +149,7 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	eventually(t, "one registered waiting runner", func() bool {
 		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
 	})
+	firstID := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0].GetRunnerId()
 
 	prepareEntered, prepareRelease := make(chan struct{}, 1), make(chan struct{})
 	releasePrepare := sync.OnceFunc(func() { close(prepareRelease) })
@@ -169,6 +170,15 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	}, w.progs.attach)
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
 	awaitUnlinkStep(t, "second runner preparation", prepareEntered)
+	var secondID string
+	for _, r := range w.runners(t) {
+		if r.GetRunnerId() != firstID {
+			secondID = r.GetRunnerId()
+		}
+	}
+	if secondID == "" {
+		t.Fatal("the second runner was not stored before its preparation")
+	}
 
 	deleteEntered, deleteRelease := make(chan struct{}), make(chan struct{})
 	signalDelete := sync.OnceFunc(func() { close(deleteEntered) })
@@ -195,8 +205,26 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	if err := awaitUnlinkStep(t, "unlink result", done); err != nil {
 		t.Fatal(err)
 	}
+	// Unlink commits the retirement of the first runner before its final
+	// transaction. Job 1 is still queued in that window, so dispatch can
+	// create a replacement runner, as the contract allows. If the replacement
+	// commits before the final unlink transaction, unlink deletes it with the
+	// second runner. If it commits after, its JIT start finds no active link,
+	// and the runner fails with START_FAILED and its sandbox is deleted. So
+	// the test cannot expect exactly two runners. It requires that the first
+	// two runners are deleted, that any replacement has ended and that no
+	// sandbox remains.
+	deleted := sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	eventually(t, "both sandboxes deleted", func() bool {
-		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_DELETED)) == 2 && w.os.Active(w.osOrg) == 0
+		if w.os.Active(w.osOrg) != 0 {
+			return false
+		}
+		for _, r := range w.runners(t) {
+			if state := r.GetState(); state != deleted && state != sandrunv1.RunnerState_RUNNER_STATE_FAILED {
+				return false
+			}
+		}
+		return w.runner(t, firstID).GetState() == deleted && w.runner(t, secondID).GetState() == deleted
 	})
 	if calls := w.gh.Calls("generate_jitconfig"); calls != 1 || len(w.gh.Runners()) != 0 {
 		t.Fatalf("JIT generation calls = %d, remaining registrations = %d", calls, len(w.gh.Runners()))

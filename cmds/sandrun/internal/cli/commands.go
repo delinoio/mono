@@ -44,6 +44,14 @@ func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]st
 	return rest, nil
 }
 
+func (a *app) version(_ context.Context, name string, args []string) error {
+	if _, err := a.positional(a.newFlags(name), args); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(a.env.Stdout, Version)
+	return err
+}
+
 // int32Flag is a flag.Value for an int32 option that rejects values that
 // do not fit instead of wrapping them.
 type int32Flag struct {

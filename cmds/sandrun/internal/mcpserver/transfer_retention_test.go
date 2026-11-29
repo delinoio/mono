@@ -8,11 +8,87 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"connectrpc.com/connect"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/delinoio/mono/go/sandrun"
 )
+
+func TestTransferStatusMissingIDToolDeadline(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"omitted wait", "zero wait"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			started, release := make(chan struct{}), make(chan struct{})
+			h := newHarness(t, Config{maxWait: 200 * time.Millisecond, Client: func(context.Context) (*sandrun.Client, error) {
+				close(started)
+				<-release // Simulate a credential read that ignores cancellation.
+				return nil, nil
+			}})
+			defer close(release)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			args := map[string]any{"transfer_id": "missing"}
+			if name == "zero wait" {
+				args["wait_seconds"] = 0
+			}
+			result, err := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "transfer_status", Arguments: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.IsError || len(result.Content) != 1 {
+				t.Fatalf("tool result = %+v, want one error message", result)
+			}
+			if msg, ok := result.Content[0].(*mcp.TextContent); !ok || !strings.HasPrefix(msg.Text, "deadline_exceeded:") {
+				t.Errorf("tool error = %v, want deadline_exceeded", result.Content[0])
+			}
+			select {
+			case <-started:
+			default:
+				t.Error("client setup did not start")
+			}
+		})
+	}
+}
+
+func TestTransferStatusMissingIDCallerContext(t *testing.T) {
+	t.Parallel()
+	for _, code := range []connect.Code{connect.CodeDeadlineExceeded, connect.CodeCanceled} {
+		t.Run(code.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started, release := make(chan struct{}), make(chan struct{})
+				s := New(Config{maxWait: time.Minute, Client: func(context.Context) (*sandrun.Client, error) {
+					close(started)
+					<-release
+					return nil, nil
+				}})
+				defer s.Close()
+				defer close(release)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				returned := make(chan error, 1)
+				go func() {
+					_, _, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: "missing", WaitSeconds: new(0)})
+					returned <- err
+				}()
+				<-started
+				if code == connect.CodeCanceled {
+					cancel()
+				}
+				select {
+				case err := <-returned:
+					if err == nil || !strings.HasPrefix(err.Error(), code.String()+":") {
+						t.Errorf("transfer_status = %v, want %v", err, code)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("transfer_status did not return while client setup was blocked")
+				}
+			})
+		})
+	}
+}
 
 func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 	client, err := sandrun.New(sandrun.Options{BaseURL: "http://127.0.0.1:1", APIKey: "test"})

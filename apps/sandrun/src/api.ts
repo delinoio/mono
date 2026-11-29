@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { DescService } from "@bufbuild/protobuf";
+import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
@@ -15,6 +15,8 @@ import {
   type AgentIntegration,
   AgentIntegrationService,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 
@@ -144,4 +146,53 @@ export function invalidateServices(
       }),
     ),
   ).then(() => undefined);
+}
+
+/** Clears every filter and loaded page of an organization's list. */
+export function resetOrganizationInfiniteList(
+  queryClient: QueryClient,
+  schema: DescMethodUnary,
+  organizationId: string,
+  transport: Transport,
+): Promise<void> {
+  return queryClient.resetQueries({
+    queryKey: createConnectQueryKey({
+      schema,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    }),
+  });
+}
+
+/** Clears every filter and loaded page of an organization's work lists. */
+export async function resetOrganizationWorkLists(
+  queryClient: QueryClient,
+  organizationId: string,
+  transport: Transport,
+): Promise<void> {
+  await resetWorkLists(queryClient, transport, organizationId);
+}
+
+/** Clears cached work pages after a mutation ends work in an organization. */
+export async function resetWorkLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  const methods: readonly DescMethodUnary[] = [
+    WorkService.method.listRequests,
+    WorkService.method.listRunners,
+    DevSessionService.method.listDevSessions,
+  ];
+  await Promise.all(
+    methods.map((schema) =>
+      resetOrganizationInfiniteList(
+        queryClient,
+        schema,
+        organizationId,
+        transport,
+      ),
+    ),
+  );
 }

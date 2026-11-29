@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
-import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
+import {
+  BillingUsageService,
+  Meter,
+} from "@delino/accounts-protos/v1/usage_pb";
 import {
   ACCOUNT_ID,
   addInvoices,
@@ -217,6 +221,119 @@ describe("fake billing history pagination", () => {
     expect(fresh).toEqual(first);
   });
 
+  test.each([
+    { year: 1999, month: 1, message: "year must be 2000 to 9999" },
+    { year: 10000, month: 1, message: "year must be 2000 to 9999" },
+    { year: 2026, month: 0, message: "month must be 1 to 12" },
+    { year: 2026, month: 13, message: "month must be 1 to 12" },
+    { year: 1999, month: 0, message: "year must be 2000 to 9999" },
+  ])(
+    "ListUsageSummary rejects year $year and month $month",
+    async ({ year, month, message }) => {
+      const { transport } = createFakeApi({ usageMonth: DECEMBER });
+      const usage = createClient(BillingUsageService, transport);
+      const error = await rejection(
+        usage.listUsageSummary({ billingAccountId: ACCOUNT_ID, year, month }),
+      );
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe(message);
+    },
+  );
+
+  test.each([
+    { year: 2000, month: 1 },
+    { year: 9999, month: 12 },
+  ])(
+    "ListUsageSummary accepts year $year and month $month with no usage",
+    async (month) => {
+      const { transport } = createFakeApi({ usageMonth: DECEMBER });
+      const usage = createClient(BillingUsageService, transport);
+      const summary = await usage.listUsageSummary({
+        billingAccountId: ACCOUNT_ID,
+        ...month,
+      });
+      expect(summary.rows).toEqual([]);
+      expect(summary.totalAmountUsdMicros).toBe(0n);
+      expect(summary.nextPageToken).toBe("");
+    },
+  );
+
+  test("ListUsageSummary returns both seeded rows and the full-month total", async () => {
+    const { transport } = createFakeApi({ usageMonth: DECEMBER });
+    const usage = createClient(BillingUsageService, transport);
+    const summary = await usage.listUsageSummary({
+      billingAccountId: ACCOUNT_ID,
+      ...DECEMBER,
+    });
+    expect(
+      summary.rows.map(({ meter, amountUsdMicros }) => ({
+        meter,
+        amountUsdMicros,
+      })),
+    ).toEqual([
+      { meter: Meter.OWNSAND_RELAY_EGRESS, amountUsdMicros: 4_567n },
+      { meter: Meter.OWNSAND_CLASS_A_RPC, amountUsdMicros: 1_250_000n },
+    ]);
+    expect(summary.totalAmountUsdMicros).toBe(1_254_567n);
+    expect(summary.nextPageToken).toBe("");
+  });
+
+  test.each([
+    ["above", 5_000_000_000_000_000_000n, 9_223_372_036_854_775_807n],
+    ["at", 4_223_372_036_854_775_807n, 9_223_372_036_854_775_807n],
+    ["below", 2n, 5_000_000_000_000_000_002n],
+  ] as const)(
+    "ListUsageSummary returns the full-month total on every page for a sum %s the int64 limit",
+    async (_boundary, secondAmount, expectedTotal) => {
+      const usageMonth = { year: 2026, month: 11 };
+      const api = createFakeApi({ usageMonth });
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const firstAmount = 5_000_000_000_000_000_000n;
+      account.usage = [];
+      addUsageRows(account, 2, firstAmount);
+      account.usage[1].amountUsdMicros = secondAmount;
+      const usage = createClient(BillingUsageService, api.transport);
+      const request = {
+        billingAccountId: ACCOUNT_ID,
+        ...usageMonth,
+        pageSize: 1,
+      };
+
+      const first = await usage.listUsageSummary(request);
+      expect(first.rows).toMatchObject([
+        { organizationId: "usage-org-0001", amountUsdMicros: firstAmount },
+      ]);
+      expect(first.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(first.nextPageToken).toBe("p1");
+
+      const last = await usage.listUsageSummary({
+        ...request,
+        pageToken: first.nextPageToken,
+      });
+      expect(last.rows).toMatchObject([
+        { organizationId: "usage-org-0002", amountUsdMicros: secondAmount },
+      ]);
+      expect(last.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(last.nextPageToken).toBe("");
+
+      const emptyContinuation = await usage.listUsageSummary({
+        ...request,
+        pageToken: "p2",
+      });
+      expect(emptyContinuation.rows).toEqual([]);
+      expect(emptyContinuation.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(emptyContinuation.nextPageToken).toBe("");
+
+      const emptyMonth = await usage.listUsageSummary({
+        ...request,
+        month: 10,
+      });
+      expect(emptyMonth.rows).toEqual([]);
+      expect(emptyMonth.totalAmountUsdMicros).toBe(0n);
+      expect(emptyMonth.nextPageToken).toBe("");
+    },
+  );
+
   test("ListUsageSummary uses the current UTC month on each request by default", async () => {
     rs.useFakeTimers({ now: UTC_ROLLOVER - 1, toFake: ["Date"] });
     const { transport } = createFakeApi();
@@ -242,13 +359,65 @@ describe("fake billing history pagination", () => {
     expect(current).toEqual(before);
   });
 
-  test("an omitted page size is 50 and a larger one is capped at 200", async () => {
+  test("all list RPCs reject a negative page size", async () => {
+    const { transport } = createFakeApi({ usageMonth: DECEMBER });
+    const billing = createClient(BillingAccountService, transport);
+    const credit = createClient(CreditService, transport);
+    const usage = createClient(BillingUsageService, transport);
+    const pagination = { pageSize: -1, pageToken: "" };
+    const scoped = { ...pagination, billingAccountId: ACCOUNT_ID };
+
+    const errors = await Promise.all(
+      [
+        billing.listBillingAccounts(pagination),
+        billing.listMembers(scoped),
+        billing.listInvitations(scoped),
+        usage.listLinkedOrganizations(scoped),
+        credit.listLedgerEntries(scoped),
+        credit.listInvoices(scoped),
+        usage.listUsageSummary({ ...scoped, ...DECEMBER }),
+      ].map(rejection),
+    );
+
+    for (const error of errors) {
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("page_size must not be negative");
+    }
+  });
+
+  test("a negative page size is rejected before an invalid page token", async () => {
     const { credit } = seeded();
-    const byDefault = await credit.listLedgerEntries({
-      billingAccountId: ACCOUNT_ID,
-    });
-    expect(byDefault.ledgerEntries).toHaveLength(50);
-    expect(byDefault.nextPageToken).not.toBe("");
+    const error = await rejection(
+      credit.listLedgerEntries({
+        billingAccountId: ACCOUNT_ID,
+        pageSize: -1,
+        pageToken: "bogus",
+      }),
+    );
+    expect(error.code).toBe(Code.InvalidArgument);
+    expect(error.rawMessage).toBe("page_size must not be negative");
+  });
+
+  test.each([
+    { size: "omitted", pagination: {}, length: 50 },
+    { size: "0", pagination: { pageSize: 0 }, length: 50 },
+    { size: "1", pagination: { pageSize: 1 }, length: 1 },
+    { size: "1000", pagination: { pageSize: 1000 }, length: 200 },
+  ])(
+    "ListLedgerEntries returns $length rows when the page size is $size",
+    async ({ pagination, length }) => {
+      const { credit } = seeded();
+      const response = await credit.listLedgerEntries({
+        billingAccountId: ACCOUNT_ID,
+        ...pagination,
+      });
+      expect(response.ledgerEntries).toHaveLength(length);
+      expect(response.nextPageToken).not.toBe("");
+    },
+  );
+
+  test("ListInvoices caps the page size at 200", async () => {
+    const { credit } = seeded();
     const capped = await credit.listInvoices({
       billingAccountId: ACCOUNT_ID,
       pageSize: 1000,

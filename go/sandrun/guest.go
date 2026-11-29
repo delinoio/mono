@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 
@@ -168,34 +169,7 @@ if ($env:SANDRUN_SYNC_DELETE_LIST) {
     if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
   }
 }
-if ($env:SANDRUN_SYNC_REPLACE_FILE_LIST) {
-  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_FILE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
-    $t = Join-Path $ws $p
-    try {
-      $item = Get-Item -LiteralPath $t -Force
-    } catch [System.Management.Automation.ItemNotFoundException] {
-      continue
-    }
-    if ($item.Attributes -band [System.IO.FileAttributes]::Directory) {
-      # Keep a directory from an earlier apply. Unlink directory reparse points
-      # without recursing into their targets.
-      if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-        [System.IO.Directory]::Delete($t)
-      }
-    } else {
-      Remove-Item -LiteralPath $t -Force
-    }
-  }
-}
-if ($env:SANDRUN_SYNC_PRUNE_LIST) {
-  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
-    $t = Join-Path $ws $p
-    if (Test-Path -LiteralPath $t -PathType Container) { [System.IO.Directory]::Delete($t) }
-  }
-}
-if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
+if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST -or $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -225,7 +199,7 @@ public static class SandRunDirectoryIdentity {
     public static string Read(string workspace, string relativePath) {
         string[] parts = relativePath.Split('\\');
         string path = workspace;
-        // Check each parent before descending so alias pruning cannot traverse a junction.
+        // Check each parent before descending so identity lookup cannot traverse a junction.
         try {
             for (int i = 0; i < parts.Length - 1; i++) {
                 path = Path.Combine(path, parts[i]);
@@ -255,6 +229,50 @@ public static class SandRunDirectoryIdentity {
     }
 }
 '@
+}
+function Remove-ReplacedFile($p, $incoming) {
+  $t = Join-Path $ws $p
+  try {
+    $item = Get-Item -LiteralPath $t -Force
+  } catch [System.Management.Automation.ItemNotFoundException] {
+    return
+  }
+  if ($item.Attributes -band [System.IO.FileAttributes]::Directory) {
+    # Unlink directory reparse points without recursing into their targets.
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      [System.IO.Directory]::Delete($t)
+    } elseif ($incoming) {
+      $old = [SandRunDirectoryIdentity]::Read($ws, $p)
+      if ($null -eq $old -or $old -ne [SandRunDirectoryIdentity]::Read($ws, $incoming)) {
+        # Distinct directories still use strict, nonrecursive deletion.
+        [System.IO.Directory]::Delete($t)
+      }
+    }
+  } else {
+    Remove-Item -LiteralPath $t -Force
+  }
+}
+if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST) {
+  $paths = [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, [System.Text.Encoding]::UTF8)
+  if ($paths.Length % 2 -ne 0 -or $paths -contains '') { throw 'Incomplete sync alias replacement record' }
+  for ($i = 0; $i -lt $paths.Length; $i += 2) {
+    Remove-ReplacedFile $paths[$i] $paths[$i+1]
+  }
+}
+if ($env:SANDRUN_SYNC_REPLACE_FILE_LIST) {
+  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_REPLACE_FILE_LIST, [System.Text.Encoding]::UTF8)) {
+    if ($p -eq '') { continue }
+    Remove-ReplacedFile $p
+  }
+}
+if ($env:SANDRUN_SYNC_PRUNE_LIST) {
+  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_LIST, [System.Text.Encoding]::UTF8)) {
+    if ($p -eq '') { continue }
+    $t = Join-Path $ws $p
+    if (Test-Path -LiteralPath $t -PathType Container) { [System.IO.Directory]::Delete($t) }
+  }
+}
+if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   $paths = [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, [System.Text.Encoding]::UTF8)
   if ($paths.Length % 3 -ne 0) { throw 'Incomplete sync alias prune record' }
   for ($i = 0; $i -lt $paths.Length; $i += 3) {
@@ -287,7 +305,7 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
 exit 0`,
 	opCleanup: `$ProgressPreference = 'SilentlyContinue'
 $status = 0
-foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
+foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
   try {
     if ($f -and (Test-Path -LiteralPath $f -ErrorAction Stop)) {
       Remove-Item -LiteralPath $f -Force -ErrorAction Stop
@@ -479,9 +497,8 @@ func guestRoot(s *sandrunv1.DevSession) string {
 	return ""
 }
 
-// runGuest runs one guest command through Exec and captures its output. A
-// command that cannot start, that a signal ends or whose sandbox ends is an
-// error.
+// runGuest runs one guest command through Exec and captures its output.
+// It returns a result only when the command reports an explicit exit code.
 func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guestOp, env map[string]string) (*guestResult, error) {
 	cmd, err := guestCommand(s.GetGuestOs(), op)
 	if err != nil {
@@ -526,12 +543,17 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 	if res.Signal != nil {
 		return nil, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command ended with signal %d", op, *res.Signal))
 	}
-	scan.end()
-	r := &guestResult{stdout: out.Bytes(), stderr: stderr, linkFailures: scan.paths, outputLost: scan.lost || res.Incomplete}
-	if res.ExitCode != nil {
-		r.exitCode = *res.ExitCode
+	if res.ExitCode == nil {
+		return nil, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command exited without an exit status", op))
 	}
-	return r, nil
+	scan.end()
+	return &guestResult{
+		exitCode:     *res.ExitCode,
+		stdout:       out.Bytes(),
+		stderr:       stderr,
+		linkFailures: scan.paths,
+		outputLost:   scan.lost || res.Incomplete,
+	}, nil
 }
 
 func (c *Client) recoverGuestExec(ctx context.Context, s *sandrunv1.DevSession, streamErr *ExecStreamError) (*ExecResult, error) {
@@ -550,12 +572,28 @@ func (c *Client) recoverGuestExec(ctx context.Context, s *sandrunv1.DevSession, 
 // code. The message carries the end of its standard error, which describes
 // guest paths only, never file contents.
 func (r *guestResult) failure(op guestOp) error {
-	msg := strings.TrimSpace(string(r.stderr))
-	if len(msg) > 2000 {
-		msg = "..." + msg[len(msg)-2000:]
+	const excerptLimit = 2000
+	stderr := r.stderr
+	if len(stderr) == guestOutputLimit {
+		// A full raw tail can start inside a UTF-8 character.
+		for len(stderr) > 0 && !utf8.RuneStart(stderr[0]) {
+			stderr = stderr[1:]
+		}
+	}
+	truncated := len(stderr) < len(r.stderr)
+	msg := strings.TrimSpace(string(stderr))
+	if len(msg) > excerptLimit {
+		msg = msg[len(msg)-excerptLimit:]
+		for len(msg) > 0 && !utf8.RuneStart(msg[0]) {
+			msg = msg[1:]
+		}
+		truncated = true
 	}
 	if msg == "" {
 		return localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command exited with code %d", op, r.exitCode))
+	}
+	if truncated {
+		msg = "..." + msg
 	}
 	return localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest %s command exited with code %d: %s", op, r.exitCode, msg))
 }

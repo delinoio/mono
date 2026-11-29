@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { describe, expect, test } from "@rstest/core";
+import { describe, expect, rs, test } from "@rstest/core";
+import { getEventListeners } from "node:events";
 import { DataPathError, OwnSandError } from "./errors.ts";
 import { ExecResultKind } from "./operations/exec.ts";
 
@@ -18,7 +20,10 @@ import {
   SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  GetSandboxResponseSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 
 const MIN = 60_000;
 
@@ -32,6 +37,54 @@ function runExec(h: Harness, signal?: AbortSignal) {
     .sandbox(SANDBOX)
     .exec({ command: ["x"], signal })
     .wait();
+}
+
+/** Holds the selected lookup at the fetch boundary, even after abort. */
+function observeStateLookups(holdLookup?: number) {
+  const reply = Promise.withResolvers<Response>();
+  const lookups: {
+    fetchSignal: AbortSignal | null | undefined;
+    lookupSignal: AbortSignal | undefined;
+    timerSignal: AbortSignal | undefined;
+    otherRequests: number;
+  }[] = [];
+  const h = setup({
+    fetch(input, init) {
+      if (String(input).endsWith("/GetSandbox")) {
+        lookups.push({
+          fetchSignal: init?.signal,
+          lookupSignal: getSandbox.mock.calls.at(-1)?.[1]?.signal,
+          timerSignal: sleep.mock.calls.at(-1)?.[1],
+          otherRequests: h.api.fetchedUrls.length,
+        });
+        if (lookups.length === holdLookup) return reply.promise;
+      }
+      return h.api.fetch(input, init);
+    },
+  });
+  const getSandbox = rs.spyOn(h.client.sandboxes, "getSandbox");
+  const sleep = rs.spyOn(h.clock, "sleep");
+  return { h, lookups, reply };
+}
+
+function expectLookupCleanedUp(
+  lookup: ReturnType<typeof observeStateLookups>["lookups"][number],
+): void {
+  expect(lookup.timerSignal?.aborted).toBe(true);
+  expect(lookup.lookupSignal).toBeDefined();
+  expect(getEventListeners(lookup.lookupSignal!, "abort")).toHaveLength(0);
+}
+
+function pausedReply(): Response {
+  return new Response(
+    toBinary(
+      GetSandboxResponseSchema,
+      create(GetSandboxResponseSchema, {
+        sandbox: { sandboxId: SANDBOX, state: SandboxState.PAUSED },
+      }),
+    ),
+    { headers: { "content-type": "application/proto" } },
+  );
 }
 
 /** An exec whose first send disconnects and whose AttachExec has no record. */
@@ -50,8 +103,12 @@ function disconnectThenNoRecord(h: Harness): void {
   });
 }
 
-/** Lets a state reply cross the deadline before the virtual timer runs. */
-function latePausedLookup(replyAt: number, lookupIndex = 0): Harness {
+/** Lets a state lookup settle after the deadline but before the timer runs. */
+function lateLookup(
+  replyAt: number,
+  lookupIndex = 0,
+  error?: ConnectError,
+): Harness {
   let monotonicOffset = 0;
   const h = setup((clock) => ({
     clock: {
@@ -65,6 +122,7 @@ function latePausedLookup(replyAt: number, lookupIndex = 0): Harness {
     if (late) {
       expect(call.signal.aborted).toBe(false);
       monotonicOffset = replyAt - h.clock.now();
+      if (error !== undefined) throw error;
     }
     return {
       sandbox: {
@@ -93,10 +151,40 @@ describe("the pre-start state lookup after AttachExec not_found", () => {
     expect(h.api.callsOf("Exec")).toHaveLength(1);
   });
 
+  test.each(["late PAUSED reply", "late rejection"])(
+    "a fetch that ignores abort ends at the deadline and discards a %s",
+    async (lateOutcome) => {
+      const { h, lookups, reply } = observeStateLookups(1);
+      disconnectThenNoRecord(h);
+      const caller = new AbortController();
+      const error = await h.clock
+        .run(runExec(h, caller.signal))
+        .catch((e) => e);
+      expectTransportInterruption(error);
+      expect(h.clock.now()).toBe(MIN);
+      expect(lookups).toHaveLength(1);
+      expect(lookups[0]!.fetchSignal?.aborted).toBe(true);
+      expectLookupCleanedUp(lookups[0]!);
+      expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+      expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+      expect(h.api.fetchedUrls).toHaveLength(lookups[0]!.otherRequests);
+
+      if (lateOutcome === "late rejection") {
+        reply.reject(new TypeError("lookup transport failed"));
+      } else {
+        reply.resolve(pausedReply());
+      }
+      await h.clock.advance(MIN);
+      expect(lookups).toHaveLength(1);
+      expect(h.api.fetchedUrls).toHaveLength(lookups[0]!.otherRequests);
+    },
+  );
+
   test.each([MIN, MIN + 1])(
     "a PAUSED reply at %i ms returns the last relay failure",
     async (replyAt) => {
-      const h = latePausedLookup(replyAt);
+      const h = lateLookup(replyAt);
       disconnectThenNoRecord(h);
       const error = await h.clock.run(runExec(h)).catch((e) => e);
       expectTransportInterruption(error);
@@ -105,6 +193,20 @@ describe("the pre-start state lookup after AttachExec not_found", () => {
       expect(h.api.callsOf("Exec")).toHaveLength(1);
     },
   );
+
+  test("a lookup error at expiry keeps the last relay failure before the timer runs", async () => {
+    const h = lateLookup(
+      MIN,
+      0,
+      new ConnectError("lookup failed", Code.Unavailable),
+    );
+    disconnectThenNoRecord(h);
+    const error = await h.clock.run(runExec(h)).catch((e) => e);
+    expectTransportInterruption(error);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+  });
 
   test("a caller abort before the deadline cancels the lookup and returns the caller's reason exactly", async () => {
     const h = setup();
@@ -126,11 +228,40 @@ describe("the pre-start state lookup after AttachExec not_found", () => {
     expect(h.api.callsOf("Exec")).toHaveLength(1);
   });
 
-  test("a prompt RUNNING result resends the original request with the same exec ID", async () => {
-    const h = setup();
+  test("caller cancellation ends a fetch that ignores abort with the caller's exact reason", async () => {
+    const { h, lookups, reply } = observeStateLookups(1);
     disconnectThenNoRecord(h);
-    const result = await h.clock.run(runExec(h));
+    const caller = new AbortController();
+    const reason = new Error("caller gave up");
+    const outcome = runExec(h, caller.signal).catch((error) => error);
+    await h.clock.advance(30_000);
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0]!.fetchSignal?.aborted).toBe(false);
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    caller.abort(reason);
+
+    expect(await h.clock.run(outcome)).toBe(reason);
+    expect(h.clock.now()).toBe(30_000);
+    expect(lookups[0]!.fetchSignal?.reason).toBe(reason);
+    expectLookupCleanedUp(lookups[0]!);
+    expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
+    expect(h.api.fetchedUrls).toHaveLength(lookups[0]!.otherRequests);
+    reply.resolve(pausedReply());
+    await h.clock.advance(MIN);
+    expect(lookups).toHaveLength(1);
+    expect(h.api.fetchedUrls).toHaveLength(lookups[0]!.otherRequests);
+  });
+
+  test("a prompt RUNNING result resends the original request with the same exec ID", async () => {
+    const { h, lookups } = observeStateLookups();
+    disconnectThenNoRecord(h);
+    const caller = new AbortController();
+    const result = await h.clock.run(runExec(h, caller.signal));
     expect(result.kind).toBe(ExecResultKind.Exited);
+    expect(lookups).toHaveLength(1);
+    expectLookupCleanedUp(lookups[0]!);
+    expect(getEventListeners(caller.signal, "abort")).toHaveLength(0);
     const execs = h.api.callsOf("Exec").map((c) => c.request as any);
     expect(execs).toHaveLength(2);
     expect(execs[1]).toEqual(execs[0]);
@@ -226,10 +357,35 @@ describe("a resent ExecRequest that the agent rejects with failed_precondition",
     });
   }
 
+  test("a second lookup whose fetch ignores abort returns the original failed_precondition at the deadline", async () => {
+    const { h, lookups, reply } = observeStateLookups(2);
+    rejectedResend(h, () => {});
+    const error = await h.clock.run(runExec(h)).catch((e) => e);
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(error).toMatchObject({
+      code: Code.FailedPrecondition,
+      rawMessage: "sandbox is paused",
+    });
+    expect(h.clock.now()).toBe(MIN);
+    expect(lookups).toHaveLength(2);
+    expect(lookups[1]!.fetchSignal?.aborted).toBe(true);
+    expectLookupCleanedUp(lookups[1]!);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    const execs = h.api.callsOf("Exec");
+    expect(execs).toHaveLength(2);
+    expect(execs[1]?.request).toEqual(execs[0]?.request);
+    expect(h.api.fetchedUrls).toHaveLength(lookups[1]!.otherRequests);
+
+    reply.resolve(pausedReply());
+    await h.clock.advance(MIN);
+    expect(lookups).toHaveLength(2);
+    expect(h.api.fetchedUrls).toHaveLength(lookups[1]!.otherRequests);
+  });
+
   test.each([MIN, MIN + 1])(
     "a PAUSED reply at %i ms returns the original failed_precondition",
     async (replyAt) => {
-      const h = latePausedLookup(replyAt, 1);
+      const h = lateLookup(replyAt, 1);
       rejectedResend(h, () => {});
       const error = await h.clock.run(runExec(h)).catch((e) => e);
       expect(error).toBeInstanceOf(ConnectError);

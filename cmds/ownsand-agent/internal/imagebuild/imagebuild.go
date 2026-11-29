@@ -112,10 +112,13 @@ func Build(ctx context.Context, opts Options) error {
 type PreparedBuild struct {
 	opts     Options
 	imageDir string
-	build    func(context.Context, string, Options) error
+	build    imageBuilder
 }
 
-// Prepare checks the build inputs without opening agent state or taking a lock.
+type imageBuilder func(context.Context, string, Options) error
+
+// Prepare checks the build inputs and host support before opening agent state
+// or taking a lock.
 // The images directory and logger are supplied when the prepared build runs.
 func Prepare(opts Options) (*PreparedBuild, error) {
 	if err := ValidateResources(opts.DiskGiB, int64(opts.CPUCount), opts.MemoryMiB); err != nil {
@@ -125,25 +128,28 @@ func Prepare(opts Options) (*PreparedBuild, error) {
 	if err != nil {
 		return nil, err
 	}
-	prepared := &PreparedBuild{imageDir: imageDir}
+	var selectBuilder func() (imageBuilder, error)
 	switch opts.GuestOS {
 	case ownsandv1.GuestOs_GUEST_OS_MACOS:
 		opts.GuestBinary, err = guestBinary(opts.GuestBinary, "ownsand-guest", checkDarwinARM64)
-		prepared.build = buildMacOS
+		selectBuilder = macOSBuilder
 	case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
 		if opts.ISO == "" {
 			return nil, &UsageError{errors.New("imagebuild: a Windows image build needs --iso <path to a Windows ISO>")}
 		}
 		opts.GuestBinary, err = guestBinary(opts.GuestBinary, "ownsand-guest.exe", checkWindowsAMD64)
-		prepared.build = buildWindows
+		selectBuilder = windowsBuilder
 	default:
 		return nil, fmt.Errorf("%w: guest OS %v", ErrUnsupported, opts.GuestOS)
 	}
 	if err != nil {
 		return nil, err
 	}
-	prepared.opts = opts
-	return prepared, nil
+	build, err := selectBuilder()
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedBuild{opts: opts, imageDir: imageDir, build: build}, nil
 }
 
 // Build takes the destination lock and runs the prepared build.

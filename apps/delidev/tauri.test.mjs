@@ -181,6 +181,31 @@ test(
   },
 );
 
+test("passes subcommand version queries directly to the stock CLI", (t) => {
+  for (const [platform, format] of [
+    ["linux", "deb"],
+    ["darwin", "app"],
+  ]) {
+    const { run, staging } = fixture(t, platform);
+    for (const command of ["build", "bundle"]) {
+      for (const version of ["--version", "-V"]) {
+        const args = [
+          command,
+          "--config",
+          embedCef,
+          "--bundles",
+          format,
+          version,
+        ];
+        assert.deepEqual(run(...args), { cli: "stock", args });
+        assert.deepEqual(readdirSync(staging), []);
+      }
+    }
+    const args = ["build", "--config", "missing-config.json", "--version"];
+    assert.deepEqual(run(...args), { cli: "stock", args });
+  }
+});
+
 test(
   "uses the backport without staging notices for shared CEF Debian and RPM",
   linuxOnly,
@@ -546,6 +571,91 @@ const debianArgs = (command) => [
   "--bundles",
   "deb",
 ];
+
+test(
+  "forwards -V after -- when building an embedded Debian bundle",
+  linuxOnly,
+  (t) => {
+    const { run, staging } = fixture(t);
+    const args = [...debianArgs("build"), "--", "-V"];
+    const result = run(...args);
+    assert.equal(result.cli, "patched");
+    assert.deepEqual(result.args.slice(-2), ["--", "-V"]);
+    const patch = JSON.parse(
+      result.args[result.args.lastIndexOf("--config") + 1],
+    );
+    assert.match(patch.build.beforeBundleCommand, /cef-notices\.mjs/);
+    const deb = JSON.parse(result.args[2]).bundle.linux.deb;
+    assert.deepEqual(Object.keys(deb.files), [
+      "/usr/share/doc/delidev/cef/LICENSE.txt",
+      "/usr/share/doc/delidev/cef/CREDITS.html",
+    ]);
+    assert.deepEqual(readdirSync(staging), []);
+  },
+);
+
+test(
+  "restores Debian notices after a caller clears the file map",
+  linuxOnly,
+  (t) => {
+    const { root, run } = fixture(t);
+    const configDir = join(root, "src-tauri");
+    const baseFile = "/usr/share/delidev/base.txt";
+    const platformFile = "/usr/share/delidev/platform.txt";
+    const customFile = "/usr/share/delidev/custom.txt";
+    const licenseFile = "/usr/share/doc/delidev/cef/LICENSE.txt";
+    const creditsFile = "/usr/share/doc/delidev/cef/CREDITS.html";
+    const debConfig = (deb) => JSON.stringify({ bundle: { linux: { deb } } });
+    writeFileSync(
+      join(configDir, "tauri.conf.json"),
+      debConfig({ files: { [baseFile]: "base.txt" }, depends: ["libexample"] }),
+    );
+    writeFileSync(
+      join(configDir, "tauri.linux.conf.json"),
+      debConfig({ files: { [platformFile]: "platform.txt" } }),
+    );
+    const clear = debConfig({ files: null });
+    const custom = debConfig({
+      files: {
+        [customFile]: "custom.txt",
+        [licenseFile]: "custom-license.txt",
+      },
+    });
+
+    for (const command of ["build", "bundle"]) {
+      for (const [callerPatches, deletedFiles] of [
+        [[clear], { [baseFile]: null, [platformFile]: null }],
+        [[clear, custom], {}],
+      ]) {
+        const args = [
+          ...debianArgs(command),
+          ...callerPatches.flatMap((patch) => ["--config", patch]),
+        ];
+        const result = run(...args);
+        assert.equal(result.cli, "patched");
+        assert.deepEqual(result.args.slice(0, -2), args);
+        const patch = JSON.parse(result.args.at(-1));
+        assert.match(patch.build.beforeBundleCommand, /cef-notices\.mjs/);
+        const { files } = patch.bundle.linux.deb;
+        assert.match(files[licenseFile], /delidev-cef-.*\/LICENSE\.txt$/);
+        assert.match(files[creditsFile], /delidev-cef-.*\/CREDITS\.html$/);
+        assert.deepEqual(patch.bundle.linux.deb, {
+          files: {
+            ...deletedFiles,
+            [licenseFile]: files[licenseFile],
+            [creditsFile]: files[creditsFile],
+          },
+        });
+      }
+
+      const ordinary = run(...debianArgs(command), "--config", custom);
+      const defaults = JSON.parse(ordinary.args[2]).bundle.linux.deb.files;
+      assert.deepEqual(Object.keys(defaults), [licenseFile, creditsFile]);
+      assert.equal(ordinary.args.at(-3), custom);
+      assert.equal(JSON.parse(ordinary.args.at(-1)).bundle, undefined);
+    }
+  },
+);
 
 test(
   "cleans Debian notice staging on CLI exit and spawn failure",

@@ -20,7 +20,7 @@ import { RequestSchema, RunnerSchema } from "@delino/sandrun-protos/v1/work_pb";
 import { WatchQueueEventKind } from "sandrun-sdk";
 import { nextSetupStep, SetupStep } from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
-import { formatSpan, queueWaitMs } from "./format.ts";
+import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
@@ -73,6 +73,28 @@ describe("configuration", () => {
   const authorityError = "must use an authority without @, tabs or line breaks";
 
   describe.each([false, true])("production=%s", (production) => {
+    test.each([
+      ["\u00a0https://api.example.test/\u00a0", "https://api.example.test"],
+      ["\u00a0", DEFAULT_API_ORIGIN],
+    ])("resolves API origin %j to %s", (value, origin) => {
+      expect(
+        readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production })
+          .apiOrigin,
+      ).toBe(origin);
+    });
+
+    test.each([
+      [
+        "\u00a0https://api.example.test/path\u00a0",
+        "must be an origin without a path, query or fragment",
+      ],
+      ["https://api.exa\u00a0mple.test", "is not a valid URL"],
+    ])("rejects API origin %j", (value, error) => {
+      expect(() =>
+        readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production }),
+      ).toThrow(new Error(`PUBLIC_API_ORIGIN ${error}`));
+    });
+
     test("normalizes a complete Logto registration and requests sandrun:use", () => {
       const config = readConsoleConfig(
         {
@@ -877,6 +899,11 @@ describe("queue view", () => {
     expect(order).toEqual(["c-before-epoch", "a-missing", "b-epoch"]);
   });
 
+  test("rounds elapsed queue waits to whole seconds", () => {
+    expect(formatSpan(300, sourceLocalizer)).toBe("0 s");
+    expect(formatSpan(500, sourceLocalizer)).toBe("1 s");
+  });
+
   test("measures the queue wait until start, end or now", () => {
     expect(queueWaitMs({ queuedAt: timestampFromMs(1000) }, 61_000)).toBe(
       60_000,
@@ -887,7 +914,30 @@ describe("queue view", () => {
         99_999,
       ),
     ).toBe(5000);
+    expect(
+      queueWaitMs(
+        { queuedAt: timestampFromMs(1000), endedAt: timestampFromMs(5000) },
+        61_000,
+      ),
+    ).toBe(4000);
     expect(formatSpan(3_900_000, sourceLocalizer)).toBe("1 h 5 min");
+  });
+});
+
+describe("configured durations", () => {
+  test.each([
+    [undefined, "—"],
+    [0, "0 s"],
+    [1, "1 ms"],
+    [300, "300 ms"],
+    [499, "499 ms"],
+    [500, "500 ms"],
+    [999, "999 ms"],
+    [1000, "1 s"],
+    [300_000, "5 min"],
+  ] as const)("formats %s milliseconds as %s", (ms, expected) => {
+    const duration = ms === undefined ? undefined : durationFromMs(ms);
+    expect(formatDuration(duration, sourceLocalizer)).toBe(expected);
   });
 });
 

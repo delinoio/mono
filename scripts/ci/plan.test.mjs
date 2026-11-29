@@ -179,8 +179,8 @@ test("every shared fixture input selects tests", async (t) => {
     "rstack.config.ts",
     "lefthook.yml",
     "scripts/install-git-hooks.mjs",
-    "scripts/droplet/start-caddy.sh",
-    "scripts/droplet/configure-docker-logs.sh",
+    "scripts/vps/start-caddy.sh",
+    "scripts/vps/configure-docker-logs.sh",
     "scripts/protos.sh",
     "skills-lock.json",
     ".agents/skills/postgres/SKILL.md",
@@ -205,11 +205,11 @@ test("every shared fixture input selects tests", async (t) => {
   }
 });
 
-test("Droplet validation selects fixtures for provisioning inputs", async (t) => {
+test("VPS validation selects fixtures for provisioning inputs", async (t) => {
   for (const [path, selected] of [
-    ["scripts/droplet/provision.sh", true],
-    ["scripts/droplet/configure-docker-logs.sh", true],
-    ["scripts/droplet/start-caddy.sh", true],
+    ["scripts/vps/provision.sh", true],
+    ["scripts/vps/configure-docker-logs.sh", true],
+    ["scripts/vps/start-caddy.sh", true],
     ["assets/image.svg", false],
   ]) {
     await t.test(path, (t) => {
@@ -545,6 +545,82 @@ test("entitlements symlink discovery stops at cycles and repository escapes", (t
   assert.deepEqual(declaredReleaseInputs(f.cwd), new Set([link, middle]));
 });
 
+test("license inputs include parent links and the physical license path", async (t) => {
+  const f = fixture(t);
+  const declared = "license-alias/NOTICE";
+  const destination = "licenses/NOTICE";
+  const intermediate = "license-directory";
+  writeReleasePackage(f, { licenseFiles: [declared] });
+  f.write(destination);
+  try {
+    symlinkSync(intermediate, join(f.cwd, "license-alias"), "dir");
+    symlinkSync("licenses", join(f.cwd, intermediate), "dir");
+  } catch (error) {
+    if (error?.code !== "EPERM") throw error;
+    t.skip("cannot create a symlink on this system");
+    return;
+  }
+  f.git("config", "core.symlinks", "true");
+  const base = f.commit();
+  assert.deepEqual(
+    declaredReleaseInputs(f.cwd),
+    new Set([
+      "cmds/ownsand-agent/entitlements.plist",
+      declared,
+      "license-alias",
+      intermediate,
+      destination,
+    ]),
+  );
+
+  for (const [name, change] of [
+    ["edit the physical license", () => f.write(destination, "updated\n")],
+    ["delete the physical license", () => f.git("rm", "--quiet", destination)],
+    ["rename the physical license", () => f.git("mv", destination, "NOTICE")],
+    [
+      "retarget the intermediate link",
+      () => {
+        rmSync(join(f.cwd, intermediate));
+        symlinkSync("missing-licenses", join(f.cwd, intermediate), "dir");
+      },
+    ],
+    [
+      "remove the intermediate link",
+      () => f.git("rm", "--quiet", intermediate),
+    ],
+    [
+      "replace the intermediate link",
+      () => {
+        rmSync(join(f.cwd, intermediate));
+        f.write(intermediate);
+      },
+    ],
+  ]) {
+    await t.test(name, () => {
+      change();
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.fixtures, true);
+      assert.equal(result.quality, true);
+      f.git("reset", "--hard", base);
+    });
+  }
+
+  await t.test("stop at a license leaf symlink", () => {
+    f.git("mv", destination, "real-notice");
+    mkdirSync(join(f.cwd, "licenses"), { recursive: true });
+    symlinkSync("../real-notice", join(f.cwd, destination), "file");
+    const leafBase = f.commit();
+    const inputs = declaredReleaseInputs(f.cwd);
+    assert.ok(inputs.has(destination));
+    assert.equal(inputs.has("real-notice"), false);
+
+    f.write("real-notice", "updated\n");
+    const result = plan(f.cwd, leafBase, f.commit());
+    assert.equal(result.fixtures, false);
+    assert.equal(result.quality, false);
+  });
+});
+
 test("release file selection ignores files that no release declares", async (t) => {
   await t.test("an unreferenced asset beside the declared files", (t) => {
     const f = fixture(t);
@@ -558,7 +634,7 @@ test("release file selection ignores files that no release declares", async (t) 
   });
   await t.test("a file that only a non-release package declares", (t) => {
     const f = fixture(t);
-    writeReleasePackage(f, { target: "droplet" });
+    writeReleasePackage(f, { target: "vps" });
     const base = f.commit();
     f.write("cmds/ownsand-agent/entitlements.plist", "changed\n");
     assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
@@ -607,19 +683,14 @@ const WORKSPACE_GLOB_PATTERN =
 // lists these directories in `workspacePackageDirs`.
 const WORKSPACE_DIR_PATTERN = /^([^*/\s!.][^*/\s!]*(?:\/[^*/\s!.][^*/\s!]*)*)$/;
 
-// Returns the workspace roots listed in the `packages:` block of a
-// pnpm-workspace.yaml text. Accepts the valid YAML spellings of a list entry
-// (single or double quotes, trailing comments). Fails closed: an entry that is
-// not a "<root>/*" glob throws instead of being skipped, so the cross-check
-// below cannot pass while the manifest and `workspaceRoots` differ.
 function workspaceGlobRoots(manifest) {
   return workspaceEntries(manifest).roots;
 }
 
-// Returns the "<root>/*" roots and the single package directories of the
-// `packages:` block.
+// Reads the supported "<root>/*" globs and single package directories from the
+// `packages:` block. Entries can use quotes, trailing comments, or a split line.
 function workspaceEntries(manifest) {
-  const lines = manifest.split("\n");
+  const lines = manifest.split(/\r?\n/);
   const start = lines.findIndex(
     (line) => line.trimEnd() === WORKSPACE_PACKAGES_KEY,
   );
@@ -630,33 +701,54 @@ function workspaceEntries(manifest) {
   );
   const roots = [];
   const dirs = [];
-  for (const line of lines.slice(start + 1)) {
+  const blankOrComment = /^\s*(#.*)?$/;
+  for (let index = start + 1; index < lines.length; index++) {
+    const line = lines[index];
     // Blank and comment-only lines, at any indentation, do not end the block.
-    if (/^\s*(#.*)?$/.test(line)) {
+    if (blankOrComment.test(line)) {
       continue;
     }
     if (/^\S/.test(line)) {
       break;
     }
-    const entryMatch = line.match(/^\s*-\s+(.+)$/);
+    const entryMatch = line.match(/^(\s*)-(?=\s|$)(.*)$/);
     if (!entryMatch) {
       continue;
     }
-    let entry = entryMatch[1].replace(/\s+#.*$/, "").trim();
+    const [, indent, inlineValue] = entryMatch;
+    const split = blankOrComment.test(inlineValue);
+    let value = inlineValue;
+    if (split) {
+      const markerLine = index + 1;
+      do {
+        index++;
+      } while (index < lines.length && blankOrComment.test(lines[index]));
+      value = lines[index] ?? "";
+      if (value.search(/\S/) <= indent.length) {
+        throw new Error(
+          `${WORKSPACE_MANIFEST_NAME}:${markerLine} workspace entry has no scalar after -`,
+        );
+      }
+    }
+    let entry = value.replace(/\s+#.*$/, "").trim();
     const quoted = entry.match(/^(['"])(.*)\1$/);
     if (quoted) {
       entry = quoted[2];
     }
     const globMatch = entry.match(WORKSPACE_GLOB_PATTERN);
     const dirMatch = entry.match(WORKSPACE_DIR_PATTERN);
-    if (globMatch) {
-      roots.push(globMatch[1]);
-    } else if (dirMatch) {
-      dirs.push(dirMatch[1]);
-    } else {
+    // Reject YAML structure that the path patterns could accept as a string.
+    const unsupportedSplitValue =
+      split && !quoted && /^[-?:](?:\s|$)|^[\[\]{}&|>]|:(?:\s|$)/.test(entry);
+    if ((!globMatch && !dirMatch) || unsupportedSplitValue) {
       throw new Error(
         `unsupported ${WORKSPACE_MANIFEST_NAME} workspace entry: ${entry}`,
       );
+    }
+    if (globMatch) {
+      roots.push(globMatch[1]);
+    } else {
+      dirs.push(dirMatch[1]);
     }
   }
   if (roots.length === 0) {
@@ -766,6 +858,53 @@ test("workspace cross-check detects an extra single package directory", () => {
     () => sortedWorkspaceRootsMatch(`${packages}${WORKSPACE_TRAILING_SETTING}`),
     assert.AssertionError,
   );
+});
+
+test("workspace cross-check accepts split roots and single package directories", () => {
+  const inline = workspaceCrossCheckPackages();
+  const split = inline
+    .replace(
+      "  - apps/*",
+      "  - # root\n\n# column-zero comment\n    # indented comment\n    'apps/*' # note",
+    )
+    .replace("  - cmds/ownsand\n", '  -\n    "cmds/ownsand"\n');
+  const manifest = `${split}${WORKSPACE_TRAILING_SETTING}`;
+  assert.deepEqual(workspaceEntries(manifest), workspaceEntries(inline));
+  sortedWorkspaceRootsMatch(manifest);
+  sortedWorkspaceRootsMatch(manifest.replaceAll("\n", "\r\n"));
+});
+
+test("workspace cross-check detects extra split entries", () => {
+  for (const entry of ["tools/*", "cmds/other"]) {
+    const packages = workspaceCrossCheckPackages("  -", `    ${entry}`);
+    assert.throws(
+      () =>
+        sortedWorkspaceRootsMatch(`${packages}${WORKSPACE_TRAILING_SETTING}`),
+      assert.AssertionError,
+    );
+  }
+});
+
+test("workspace cross-check rejects unsupported split entries", () => {
+  for (const entry of ["tools/**", "tools:", "-"]) {
+    const packages = workspaceCrossCheckPackages("  -", `    ${entry}`);
+    assert.throws(
+      () =>
+        sortedWorkspaceRootsMatch(`${packages}${WORKSPACE_TRAILING_SETTING}`),
+      {
+        message: `unsupported ${WORKSPACE_MANIFEST_NAME} workspace entry: ${entry}`,
+      },
+    );
+  }
+});
+
+test("workspace cross-check rejects split entries without an indented scalar", () => {
+  const packages = workspaceCrossCheckPackages("  -", "# no scalar", "");
+  for (const following of ["", WORKSPACE_TRAILING_SETTING, "  - tools/*\n"]) {
+    assert.throws(() => sortedWorkspaceRootsMatch(`${packages}${following}`), {
+      message: /pnpm-workspace\.yaml:\d+ workspace entry has no scalar after -/,
+    });
+  }
 });
 
 test("release-only single workspace packages declare no package tasks", () => {

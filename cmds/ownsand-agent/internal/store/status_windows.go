@@ -58,10 +58,13 @@ func writeStatusFile(ctx context.Context, path string, data []byte) error {
 }
 
 func readStatusFile(path string) ([]byte, error) {
-	return readWindowsStatus(path, os.ReadFile)
+	return readWindowsStatus(path, statusWait, os.ReadFile)
 }
 
-func readWindowsStatus(path string, read func(string) ([]byte, error)) ([]byte, error) {
+// readWindowsStatus reads the report and waits at most wait for a
+// publication in progress. Production passes statusWait; tests that check the
+// wait order, not its bound, pass a longer wait.
+func readWindowsStatus(path string, wait time.Duration, read func(string) ([]byte, error)) ([]byte, error) {
 	data, err := read(path)
 	if !errors.Is(err, fs.ErrNotExist) && !isSharingError(err) {
 		return data, err
@@ -71,7 +74,7 @@ func readWindowsStatus(path string, read func(string) ([]byte, error)) ([]byte, 
 	// needs no lock, but a failed open must recheck under a shared lock before
 	// reporting absence. Keep this workaround while Windows can expose the
 	// rename gap. Readers never create the lock file.
-	ctx, cancel := context.WithTimeout(context.Background(), statusWait)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	lock, lockErr := openStatusLock(ctx, path, windows.GENERIC_READ, windows.OPEN_EXISTING)
 	if errors.Is(lockErr, fs.ErrNotExist) {

@@ -7,7 +7,7 @@
 // - the SDK runs in browsers too, so runtime sources do not import `node:`
 //   modules (tests and the test helpers under `testing/` may).
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -15,6 +15,9 @@ import ts from "typescript";
 // Windows drive letter), not a filesystem path, so convert the file URL.
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const root = process.argv[2] ? resolve(process.argv[2]) : sourceRoot;
+const serversRoot = fileURLToPath(
+  new URL("../../../servers/", import.meta.url),
+);
 const spdxHeader = /^\/\/ SPDX-License-Identifier: Apache-2\.0\r?\n/;
 const failures = [];
 
@@ -47,7 +50,23 @@ function check(path) {
   ) {
     failures.push(`${name}: runtime sources must not import node: modules`);
   }
-  if (specifiers.some((specifier) => specifier.includes("servers/"))) {
+  // Resolve paths as if the fixture tree were under the SDK source root.
+  const sourceDir = dirname(resolve(sourceRoot, name));
+  if (
+    specifiers.some((specifier) => {
+      if (
+        !specifier.startsWith("./") &&
+        !specifier.startsWith("../") &&
+        !isAbsolute(specifier)
+      ) {
+        return false;
+      }
+      const target = relative(serversRoot, resolve(sourceDir, specifier));
+      return (
+        target !== ".." && !target.startsWith(`..${sep}`) && !isAbsolute(target)
+      );
+    })
+  ) {
     failures.push(`${name}: the SDK must not import from servers/`);
   }
 }

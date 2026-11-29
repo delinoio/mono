@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -75,10 +76,14 @@ export function MembersSection() {
   const [removingId, setRemovingId] = useState<string>();
   const [transferringId, setTransferringId] = useState<string>();
   const [leaving, setLeaving] = useState(false);
-  const canLeave = can(role, Permission.Leave);
+  const leaveUserId = can(role, Permission.Leave) ? userId : undefined;
+  const canLeave = Boolean(leaveUserId);
   const canTransfer = can(role, Permission.TransferOwnership);
+  const hasCallerId = Boolean(userId);
   const manageable = (member: BillingAccountMember) =>
-    member.userId !== userId && canManageMember(role, member.role);
+    hasCallerId &&
+    member.userId !== userId &&
+    canManageMember(role, member.role);
   const removing = members.items.find(
     (member) => member.userId === removingId && manageable(member),
   );
@@ -123,7 +128,7 @@ export function MembersSection() {
           <>
             <ul className="list" aria-label={t("members.title")}>
               {members.items.map((m) => {
-                const self = m.userId === userId;
+                const self = hasCallerId && m.userId === userId;
                 return (
                   <li key={m.userId} className="list-row">
                     <div className="list-main">
@@ -241,11 +246,8 @@ export function MembersSection() {
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}
         onConfirm={async () => {
-          if (!canLeave) return;
-          await leave.mutateAsync({
-            billingAccountId,
-            userId: userId ?? "",
-          });
+          if (!leaveUserId) return;
+          await leave.mutateAsync({ billingAccountId, userId: leaveUserId });
           // Read the live route after the RPC. Move off this account before
           // refreshing because the caller can no longer read it.
           const route = parseRoute(window.location.pathname);
@@ -342,6 +344,12 @@ function Invitations() {
                       toast.success(t("invitations.revoked"));
                     } catch (error) {
                       revokeFailure.report(error);
+                      if (
+                        error instanceof ConnectError &&
+                        error.code === Code.FailedPrecondition
+                      ) {
+                        list.refetch();
+                      }
                     }
                   }}
                 >

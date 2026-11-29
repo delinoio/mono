@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { runInNewContext } from "node:vm";
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
 import { encodeMessages, FrameCodecError, FrameDecoder } from "./codec.ts";
@@ -30,10 +31,15 @@ import {
   DataFrameKind,
   DataFrameSchema,
   ExecRequestSchema,
+  FileReadEventSchema,
   type ReadFileRequest,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  type DeleteSandboxResponse,
+  DeleteSandboxResponseSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { ExecEventType, ExecResultKind } from "./operations/exec.ts";
 import {
   PeerSession,
@@ -46,6 +52,7 @@ import { Sandbox } from "./sandbox.ts";
 import {
   type FakeAgent,
   type FakeAgentPeer,
+  type FakeChannelControl,
   type FakeWebRtc,
   type FakeWebRtcOptions,
   fakeWebRtc,
@@ -301,18 +308,37 @@ describe("peer-to-peer data path", () => {
       }
     });
     const sandbox = h.client.sandbox(SANDBOX);
-    const controller = new AbortController();
-    const results = await h.clock.run(
-      Promise.all([
-        sandbox.run({ command: ["a"] }),
-        sandbox.run({ command: ["b"], signal: controller.signal }),
-      ]),
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = sandbox.run({
+      command: ["a"],
+      signal: firstController.signal,
+    });
+    const second = sandbox.run({
+      command: ["b"],
+      signal: secondController.signal,
+    });
+    const results = await h.clock.run(Promise.all([first, second]));
+
+    for (const { result } of results) {
+      expect(result).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+      });
+    }
+    expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+    expect(rtc.connections).toHaveLength(1);
+
+    const requests = rtc.frames.filter(
+      (frame) => frame.kind === DataFrameKind.EXEC_REQUEST,
     );
-    expect(results.map((r) => r.result.kind)).toEqual([
-      ExecResultKind.Exited,
-      ExecResultKind.Exited,
-    ]);
-    expect(rtc.frames).toHaveLength(2);
+    expect(requests).toHaveLength(2);
+    expect(
+      requests.map(({ payload }) =>
+        payload.case === "execRequest" ? payload.value.command : undefined,
+      ),
+    ).toEqual(expect.arrayContaining([["a"], ["b"]]));
+    expect(new Set(requests.map(({ streamId }) => streamId)).size).toBe(2);
   });
 
   test("falls back to the relay when the data channel does not open within 10 seconds", async () => {
@@ -1518,6 +1544,69 @@ describe("peer-to-peer data path", () => {
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
   });
 
+  test.each([
+    ["an Error", new Error("consumer stopped")],
+    [
+      "an Unavailable error",
+      new ConnectError("consumer stopped", Code.Unavailable),
+    ],
+  ])(
+    "closes the peer stream when the caller throws %s",
+    async (_label, error) => {
+      const { h, rtc } = p2pSetup((frame, peer) => {
+        if (frame.payload.case !== "fileReadRequest") return;
+        const { offset } = frame.payload.value;
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_READ_EVENT,
+          payload: {
+            case: "fileReadEvent",
+            value: {
+              event: {
+                case: "chunk",
+                value: { offset, data: Uint8Array.of(offset === 0n ? 65 : 66) },
+              },
+            },
+          },
+        });
+      });
+      const { signal } = new AbortController();
+      const iterator = h.client
+        .sandbox(SANDBOX)
+        .readFile("/f", { signal })
+        [Symbol.asyncIterator]();
+      const combine = rs.spyOn(AbortSignal, "any");
+      let attemptSignal: AbortSignal;
+      try {
+        expect(await h.clock.run(iterator.next())).toEqual({
+          done: false,
+          value: Uint8Array.of(65),
+        });
+        const call = combine.mock.calls.findIndex(([signals]) =>
+          signals.includes(signal),
+        );
+        const result = combine.mock.results[call];
+        assert(result?.type === "return");
+        attemptSignal = result.value;
+      } finally {
+        combine.mockRestore();
+      }
+      expect(getEventListeners(attemptSignal, "abort")).toHaveLength(1);
+      const beforeThrow = h.clock.now();
+      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      expect(await iterator.next()).toEqual({ done: true, value: undefined });
+      expect(getEventListeners(attemptSignal, "abort")).toHaveLength(0);
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      expect(
+        rtc.frames.filter((frame) => frame.payload.case === "fileReadRequest"),
+      ).toHaveLength(1);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      expect(h.clock.now()).toBe(beforeThrow);
+    },
+  );
+
   test("checks the final size on the data channel without retrying or falling back", async () => {
     const writes: bigint[] = [];
     const { h } = p2pSetup((frame, peer) => {
@@ -1612,6 +1701,39 @@ describe("peer-to-peer data path", () => {
       expect(error.message).toBe(expected);
       expect(error.cause).toBeInstanceOf(ConnectError);
       expect(error.cause.rawMessage).toBe(message);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("rejects a mismatched write ID on the data channel without retrying or falling back", async () => {
+      const writes: bigint[] = [];
+      const { h } = p2pSetup((frame, peer) => {
+        if (frame.payload.case !== "fileWriteChunk") return;
+        const req = frame.payload.value;
+        writes.push(req.offset);
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_WRITE_RESULT,
+          payload: {
+            case: "fileWriteResult",
+            value: {
+              writeId: "",
+              offset: req.offset,
+              length: BigInt(req.data.length),
+              finished: req.finish !== undefined,
+              sizeBytes: req.finish?.sizeBytes ?? 0n,
+            },
+          },
+        });
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      const failure = await h.clock
+        .run(sandbox.writeFile("/bad-id", "hello"))
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(DataPathError);
+      expect(failure).toMatchObject({ code: Code.Internal });
+      expect(writes).toEqual([0n]);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
   }
@@ -1998,9 +2120,11 @@ describe("peer-to-peer data path", () => {
 
     test("logs the invalid frame without frame content", async () => {
       const records: LogRecord[] = [];
+      let streamId: bigint | undefined;
       const { h } = p2pSetup(
         (frame, peer) => {
           if (frame.kind === DataFrameKind.EXEC_REQUEST) {
+            streamId = frame.streamId;
             peer.send(execFrame(frame.streamId, UNKNOWN_KIND));
           }
         },
@@ -2015,9 +2139,13 @@ describe("peer-to-peer data path", () => {
         )
         .catch(() => {});
       const logged = records.filter((r) => r.event === LogEvent.InvalidFrame);
-      expect(logged).toHaveLength(1);
-      expect(logged[0]!.sandboxId).toBe(SANDBOX);
-      expect(logged[0]!.reason).toContain("unknown frame kind 99");
+      expect(logged).toStrictEqual([
+        {
+          event: LogEvent.InvalidFrame,
+          sandboxId: SANDBOX,
+          reason: `unknown frame kind 99 on stream ${streamId}`,
+        },
+      ]);
     });
   });
 
@@ -2655,6 +2783,7 @@ describe("peer-to-peer data path", () => {
   describe("send back-pressure", () => {
     /** Above the 1 MiB high-water mark of the session. */
     const FULL = 2 << 20;
+    const STALL_MS = 90_000;
 
     function writeAgent(): FakeAgent {
       return (frame, peer) => {
@@ -2691,6 +2820,14 @@ describe("peer-to-peer data path", () => {
       return { sandbox, channel: p.rtc.channels[0]! };
     }
 
+    function refillAfterSend(channel: FakeChannelControl) {
+      const sent = rs.fn(() => {
+        channel.bufferedAmount = FULL;
+      });
+      channel.afterSend = sent;
+      return sent;
+    }
+
     test("concurrent multi-fragment writes never interleave their frames", async () => {
       const p = p2pSetup(writeAgent());
       const { h, rtc } = p;
@@ -2713,15 +2850,16 @@ describe("peer-to-peer data path", () => {
       expect(messages).toBe(0);
       expect(rtc.frames).toHaveLength(1);
       const done = Promise.all([a, b]);
-      let finished = false;
-      done.then(
-        () => (finished = true),
-        () => (finished = true),
-      );
-      for (let i = 0; i < 40 && !finished; i++) {
-        // The buffer drains one message at a time and refills on the send.
+      // The first fragment may wait beyond the partial-frame limit.
+      await h.clock.advance(STALL_MS + 1);
+      expect(messages).toBe(0);
+      for (let i = 0; i < 6; i++) {
+        // Each fragment progresses in time, but the whole frame takes more
+        // than 90 seconds to send.
         channel.drain();
         await h.clock.settle();
+        expect(messages).toBe(i + 1);
+        await h.clock.advance(60_000);
       }
       const [writtenA, writtenB] = await h.clock.run(done);
       expect(writtenA.sizeBytes).toBe(BigInt(dataA.length));
@@ -2890,6 +3028,139 @@ describe("peer-to-peer data path", () => {
       expect(messages).toBe(3);
       expect(rtc.frames).toHaveLength(2);
       await write;
+    });
+
+    for (const forced of [false, true]) {
+      test(`a stalled partial frame outlives its caller and releases a queued ${forced ? "forced peer" : "automatic"} write`, async () => {
+        const { h, rtc } = p2pSetup(writeAgent(), {
+          transport: forced ? DataPathTransport.PEER_TO_PEER : undefined,
+        });
+        const { sandbox, channel } = await warmUp({ h, rtc });
+        const sent = refillAfterSend(channel);
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        const first = sandbox
+          .writeFile("/a", new Uint8Array(40 << 10), {
+            signal: controller.signal,
+          })
+          .catch((error: unknown) => error);
+        await h.clock.settle();
+        expect(sent).toHaveBeenCalledTimes(1);
+        controller.abort(reason);
+        expect(await h.clock.run(first, 0)).toBe(reason);
+
+        h.api.unary(RelayService, "WriteFile", (req) => ({
+          writeId: req.writeId,
+          offset: req.offset,
+          length: BigInt(req.data.length),
+          finished: req.finish !== undefined,
+          sizeBytes: req.finish?.sizeBytes ?? 0n,
+        }));
+        const second = sandbox
+          .writeFile("/b", "queued")
+          .catch((error: unknown) => error);
+        await h.clock.advance(STALL_MS - 1);
+        expect(channel.readyState).toBe("open");
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        await h.clock.advance(1);
+
+        expect(channel.readyState).toBe("closed");
+        const result = await h.clock.run(second);
+        expect(rtc.frames).toHaveLength(1);
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        if (forced) {
+          expect(result).toBeInstanceOf(DataPathError);
+          expect(result).toHaveProperty("code", Code.Unavailable);
+          await h.clock.run(sandbox.writeFile("/c", "new peer"));
+          expect(rtc.channels).toHaveLength(2);
+          expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        } else {
+          expect(result).toHaveProperty("sizeBytes", 6n);
+          expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+          expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+        }
+      });
+    }
+
+    test("a stalled partial frame fails both live forced peer writes", async () => {
+      const p = p2pSetup(writeAgent(), {
+        transport: DataPathTransport.PEER_TO_PEER,
+      });
+      const { h } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = refillAfterSend(channel);
+      const first = sandbox
+        .writeFile("/a", new Uint8Array(40 << 10))
+        .catch((error: unknown) => error);
+      const queued = sandbox
+        .writeFile("/b", "queued")
+        .catch((error: unknown) => error);
+      await h.clock.advance(STALL_MS);
+      expect(channel.readyState).toBe("closed");
+      for (const result of await h.clock.run(Promise.all([first, queued]))) {
+        expect(result).toBeInstanceOf(DataPathError);
+        expect(result).toHaveProperty("code", Code.Unavailable);
+      }
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("an expired partial frame with no live caller permits a fresh automatic peer", async () => {
+      const p = p2pSetup(writeAgent());
+      const { h, rtc } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = refillAfterSend(channel);
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const first = sandbox
+        .writeFile("/a", new Uint8Array(40 << 10), {
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => error);
+      await h.clock.settle();
+      expect(sent).toHaveBeenCalledTimes(1);
+      controller.abort(reason);
+      expect(await h.clock.run(first, 0)).toBe(reason);
+      await h.clock.advance(STALL_MS);
+
+      expect(channel.readyState).toBe("closed");
+      const result = await h.clock.run(sandbox.writeFile("/b", "new peer"));
+      expect(result.sizeBytes).toBe(8n);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      expect(rtc.channels).toHaveLength(2);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("the deadline lets a drained buffer proceed before its low event arrives", async () => {
+      const p = p2pSetup(writeAgent());
+      const { h, rtc } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = rs.fn();
+      channel.afterSend = sent;
+      sent.mockImplementationOnce(() => {
+        channel.bufferedAmount = FULL;
+      });
+      const first = sandbox.writeFile("/a", new Uint8Array(40 << 10));
+      const queued = sandbox.writeFile("/b", "queued");
+      await h.clock.advance(STALL_MS - 1);
+      expect(sent).toHaveBeenCalledTimes(1);
+      channel.bufferedAmount = 0;
+      await h.clock.advance(1);
+
+      const results = await h.clock.run(Promise.all([first, queued]), 0);
+      expect(results.map(({ sizeBytes }) => sizeBytes)).toEqual([
+        40n << 10n,
+        6n,
+      ]);
+      expect(sent).toHaveBeenCalledTimes(4);
+      expect(rtc.channels).toHaveLength(1);
+      expect(channel.readyState).toBe("open");
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
 
     test("a send that throws in the middle of a frame retires the session and no later frame follows", async () => {
@@ -3133,9 +3404,10 @@ describe("peer-to-peer data path", () => {
       await h.clock.settle();
       expect(messages).toBe(1);
       rtc.peers[0]!.endSession(SessionEndReason.UNSPECIFIED);
-      // No timer is pending and the channel never signals again: only the
-      // session end can release the senders.
+      // The session end releases the senders without waiting for the timer.
+      const endedAt = h.clock.now();
       const results = await h.clock.run(Promise.all([waiting, queued]));
+      expect(h.clock.now() - endedAt).toBeLessThan(STALL_MS);
       for (const result of results) {
         expect(result).not.toBeInstanceOf(Error);
       }
@@ -3153,7 +3425,8 @@ describe("peer-to-peer data path", () => {
       const { h } = p;
       const { sandbox, channel } = await warmUp(p);
       channel.suppressCloseEvent = true;
-      channel.bufferedAmount = FULL;
+      const sent = refillAfterSend(channel);
+      const sleep = rs.spyOn(h.clock, "sleep");
       const waiting = sandbox
         .writeFile("/a", new Uint8Array(40 << 10))
         .catch((e) => e);
@@ -3161,11 +3434,19 @@ describe("peer-to-peer data path", () => {
         .writeFile("/b", new Uint8Array(40 << 10))
         .catch((e) => e);
       await h.clock.settle();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      const timerSignal = sleep.mock.calls[0]![1];
+      expect(timerSignal?.aborted).toBe(false);
       sandbox.close();
-      const results = await h.clock.run(Promise.all([waiting, queued]));
+      const results = await h.clock.run(Promise.all([waiting, queued]), 0);
       for (const result of results) {
         expect(result).toBeInstanceOf(OwnSandHandleClosedError);
       }
+      expect(timerSignal?.aborted).toBe(true);
+      await h.clock.advance(STALL_MS);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
   });
 
@@ -3211,29 +3492,29 @@ describe("peer-to-peer data path", () => {
     ] as const)(
       "while %s of the peer connection is pending",
       (method, opens) => {
-        /** Starts two waiters, one without a signal, and holds `method`. */
-        async function start() {
+        /** Starts two waiters and holds `method`. */
+        async function start(secondSignal?: AbortSignal) {
           const { h, rtc } = p2pSetup(exiting, { hold: [method] });
           const sandbox = h.client.sandbox(SANDBOX);
-          const controller = new AbortController();
-          const withSignal = sandbox
-            .run({ command: ["a"], signal: controller.signal })
+          const firstController = new AbortController();
+          const first = sandbox
+            .run({ command: ["a"], signal: firstController.signal })
             .catch((e) => e);
-          const withoutSignal = sandbox.run({ command: ["b"] }).catch((e) => e);
+          const second = sandbox
+            .run({ command: ["b"], signal: secondSignal })
+            .catch((e) => e);
           // Gathering takes 100 virtual ms and the fake OpenSession is instant.
           await h.clock.advance(1_000);
           expect(rtc.held(method)).toBe(1);
           expect(rtc.connections).toHaveLength(1);
           expect(h.api.callsOf("OpenSession")).toHaveLength(opens);
-          return { h, rtc, sandbox, controller, withSignal, withoutSignal };
+          return { h, rtc, sandbox, firstController, first, second };
         }
 
         test("a close ends every waiter, closes the peer connection and starts no relay", async () => {
-          const { h, rtc, sandbox, withSignal, withoutSignal } = await start();
+          const { h, rtc, sandbox, first, second } = await start();
           sandbox.close();
-          const errors = await h.clock.run(
-            Promise.all([withSignal, withoutSignal]),
-          );
+          const errors = await h.clock.run(Promise.all([first, second]));
           expect(errors[0]).toBeInstanceOf(OwnSandHandleClosedError);
           expect(errors[1]).toBeInstanceOf(OwnSandHandleClosedError);
           expect(rtc.closedConnections).toBe(1);
@@ -3243,9 +3524,9 @@ describe("peer-to-peer data path", () => {
         });
 
         test("a late completion after the close installs no peer", async () => {
-          const { h, rtc, sandbox, withSignal, withoutSignal } = await start();
+          const { h, rtc, sandbox, first, second } = await start();
           sandbox.close();
-          await h.clock.run(Promise.all([withSignal, withoutSignal]));
+          await h.clock.run(Promise.all([first, second]));
           rtc.release(method);
           await h.clock.settle();
           // The late completion starts no further signaling or channel work.
@@ -3262,20 +3543,28 @@ describe("peer-to-peer data path", () => {
         });
 
         test("the last caller that aborts ends with its reason and closes the peer connection", async () => {
-          const { h, rtc, sandbox, controller, withSignal, withoutSignal } =
-            await start();
-          const reason = new Error("caller cancelled");
-          // The caller without a signal still waits, so the abort keeps the
-          // shared setup.
-          controller.abort(reason);
-          expect(await h.clock.run(withSignal)).toBe(reason);
-          expect(rtc.closedConnections).toBe(0);
-          // The close then ends the remaining waiter.
-          sandbox.close();
-          expect(await h.clock.run(withoutSignal)).toBeInstanceOf(
-            OwnSandHandleClosedError,
+          const secondController = new AbortController();
+          const { h, rtc, firstController, first, second } = await start(
+            secondController.signal,
           );
+          let secondSettled = false;
+          void second.then(() => {
+            secondSettled = true;
+          });
+
+          const firstReason = new Error("first caller cancelled");
+          firstController.abort(firstReason);
+          expect(await h.clock.run(first)).toBe(firstReason);
+          expect(secondSettled).toBe(false);
+          expect(rtc.closedConnections).toBe(0);
+
+          const secondReason = new Error("second caller cancelled");
+          secondController.abort(secondReason);
+          expect(await h.clock.run(second)).toBe(secondReason);
+          expect(rtc.held(method)).toBe(1);
           expect(rtc.closedConnections).toBe(1);
+          expect(rtc.channels[0]!.readyState).toBe("closed");
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
         });
       },
     );
@@ -3291,9 +3580,21 @@ describe("peer-to-peer data path", () => {
       await h.clock.advance(1_000);
       expect(rtc.held("createOffer")).toBe(1);
       controller.abort(reason);
+      const second = sandbox.run({ command: ["b"] }).catch((e: unknown) => e);
+
+      await h.clock.advance(1_000);
       expect(await h.clock.run(first)).toBe(reason);
-      // The sole waiter left: the setup was cancelled and its peer closed.
       expect(rtc.closedConnections).toBe(1);
+      expect(rtc.connections).toHaveLength(2);
+      expect(rtc.held("createOffer")).toBe(2);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(0);
+
+      rtc.release("createOffer");
+      expect(await h.clock.run(second)).toMatchObject({
+        result: { kind: ExecResultKind.Exited },
+      });
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(rtc.channels[0]!.readyState).toBe("closed");
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
       expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
     });
@@ -3799,6 +4100,183 @@ describe("peer-to-peer data path", () => {
         expect(h.api.callsOf("WriteFile")).toHaveLength(0);
       }
 
+      describe("queued peer file results", () => {
+        function readEvent(
+          peer: FakeAgentPeer,
+          streamId: bigint,
+          event: MessageInitShape<typeof FileReadEventSchema>["event"],
+        ) {
+          peer.send({
+            streamId,
+            sandboxId: SANDBOX,
+            kind: DataFrameKind.FILE_READ_EVENT,
+            payload: { case: "fileReadEvent", value: { event } },
+          });
+        }
+
+        for (const close of ["close", "delete"] as const) {
+          for (const queueChunk of [false, true]) {
+            test(`read rejects a queued ${queueChunk ? "chunk" : "end"} after ${close}`, async () => {
+              const { h } = p2pSetup(
+                (frame, peer) => {
+                  if (frame.payload.case !== "fileReadRequest") return;
+                  readEvent(peer, frame.streamId, {
+                    case: "chunk",
+                    value: { offset: 0n, data: Uint8Array.of(1) },
+                  });
+                  if (queueChunk) {
+                    readEvent(peer, frame.streamId, {
+                      case: "chunk",
+                      value: { offset: 1n, data: Uint8Array.of(2) },
+                    });
+                  }
+                  readEvent(peer, frame.streamId, {
+                    case: "end",
+                    value: { sizeBytes: queueChunk ? 2n : 1n },
+                  });
+                },
+                {
+                  transport:
+                    close === "delete"
+                      ? DataPathTransport.PEER_TO_PEER
+                      : undefined,
+                },
+              );
+              h.api.unary(SandboxService, "DeleteSandbox", (req) => ({
+                sandbox: { sandboxId: req.sandboxId },
+              }));
+              const sandbox = h.client.sandbox(SANDBOX);
+              const read = sandbox.readFile("/a")[Symbol.asyncIterator]();
+              expect(await h.clock.run(read.next())).toEqual({
+                value: Uint8Array.of(1),
+                done: false,
+              });
+              await h.clock.settle();
+
+              if (close === "close") {
+                sandbox.close();
+              } else {
+                await h.clock.run(sandbox.delete());
+              }
+
+              await expect(read.next()).rejects.toBeInstanceOf(
+                OwnSandHandleClosedError,
+              );
+              expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+              expectNoRelay(h);
+            });
+          }
+        }
+
+        for (const cancel of [false, true]) {
+          test(`readFileBytes discards a queued end on ${cancel ? "caller abort and close" : "close"}`, async () => {
+            const caller = new AbortController();
+            const reason = new Error("caller cancelled");
+            const { h } = p2pSetup((frame, peer) => {
+              if (frame.payload.case !== "fileReadRequest") return;
+              readEvent(peer, frame.streamId, {
+                case: "chunk",
+                value: { offset: 0n, data: Uint8Array.of(1) },
+              });
+              readEvent(peer, frame.streamId, {
+                case: "end",
+                value: { sizeBytes: 1n },
+              });
+              // The fake delivers the frames in microtasks before this close.
+              queueMicrotask(() => {
+                sandbox.close();
+                if (cancel) caller.abort(reason);
+              });
+            });
+            const sandbox = h.client.sandbox(SANDBOX);
+            const observed = expect(
+              h.clock.run(
+                sandbox.readFileBytes("/a", { signal: caller.signal }),
+              ),
+            ).rejects;
+            if (cancel) {
+              await observed.toBe(reason);
+            } else {
+              await observed.toBeInstanceOf(OwnSandHandleClosedError);
+            }
+            expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+            expectNoRelay(h);
+          });
+        }
+
+        for (const action of ["close", "delete", "cancel", "open"] as const) {
+          test(`write sees a queued final acknowledgement with action ${action}`, async () => {
+            const caller = new AbortController();
+            const reason = new Error("caller cancelled");
+            const deletion = Promise.withResolvers<DeleteSandboxResponse>();
+            const { h } = p2pSetup(
+              (frame, peer) => {
+                if (frame.payload.case !== "fileWriteChunk") return;
+                const req = frame.payload.value;
+                peer.send({
+                  streamId: frame.streamId,
+                  sandboxId: SANDBOX,
+                  kind: DataFrameKind.FILE_WRITE_RESULT,
+                  payload: {
+                    case: "fileWriteResult",
+                    value: {
+                      writeId: req.writeId,
+                      offset: req.offset,
+                      length: BigInt(req.data.length),
+                      finished: true,
+                      sizeBytes: req.finish!.sizeBytes,
+                    },
+                  },
+                });
+                if (action === "delete") {
+                  deletion.resolve(
+                    create(DeleteSandboxResponseSchema, {
+                      sandbox: { sandboxId: SANDBOX },
+                    }),
+                  );
+                } else if (action !== "open") {
+                  queueMicrotask(() => {
+                    sandbox.close();
+                    if (action === "cancel") caller.abort(reason);
+                  });
+                }
+              },
+              {
+                transport:
+                  action === "delete"
+                    ? DataPathTransport.PEER_TO_PEER
+                    : undefined,
+              },
+            );
+            const sandbox = h.client.sandbox(SANDBOX);
+            let deleted: Promise<unknown> | undefined;
+            if (action === "delete") {
+              rs.spyOn(h.client.sandboxes, "deleteSandbox").mockReturnValue(
+                deletion.promise,
+              );
+              // Make the successful RPC continuation ready just after the
+              // fake data channel has delivered the acknowledgement.
+              deleted = sandbox.delete();
+            }
+            const write = h.clock.run(
+              sandbox.writeFile("/a", "x", { signal: caller.signal }),
+            );
+            if (action === "open") {
+              expect(await write).toMatchObject({ sizeBytes: 1n });
+            } else if (action === "cancel") {
+              await expect(write).rejects.toBe(reason);
+            } else {
+              await expect(write).rejects.toBeInstanceOf(
+                OwnSandHandleClosedError,
+              );
+            }
+            await deleted;
+            expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+            expectNoRelay(h);
+          });
+        }
+      });
+
       async function expectLaterOperationsRejected(sandbox: Sandbox) {
         const { h } = current!;
         await expect(
@@ -3816,6 +4294,155 @@ describe("peer-to-peer data path", () => {
         expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
         expect(h.api.callsOf("OpenSession")).toHaveLength(1);
         expectNoRelay(h);
+      }
+
+      test("a closed peer handle rejects before acquiring the write source", async () => {
+        const { h, rtc } = p2pSetup(hanging, {
+          transport: DataPathTransport.PEER_TO_PEER,
+        });
+        const sandbox = h.client.sandbox(SANDBOX);
+        let acquisitions = 0;
+        const source = {
+          [Symbol.asyncIterator]() {
+            acquisitions++;
+            return {
+              next: () => new Promise<IteratorResult<Uint8Array>>(() => {}),
+            };
+          },
+        };
+        sandbox.close();
+        const reason = new Error("caller aborted");
+        await expect(
+          sandbox.writeFile("/a", source, {
+            signal: AbortSignal.abort(reason),
+          }),
+        ).rejects.toBe(reason);
+        await expect(
+          h.clock.run(sandbox.writeFile("/a", source), 0),
+        ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
+        expect(acquisitions).toBe(0);
+        expect(rtc.connections).toHaveLength(0);
+        expect(h.api.calls).toHaveLength(0);
+      });
+
+      test("close cancels a pending stream read and releases the reader lock", async () => {
+        const { h, rtc } = p2pSetup(hanging);
+        const sandbox = h.client.sandbox(SANDBOX);
+        const reading = Promise.withResolvers<void>();
+        let cancellation: unknown;
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            pull() {
+              reading.resolve();
+              return new Promise(() => {});
+            },
+            cancel(reason) {
+              cancellation = reason;
+              return new Promise(() => {});
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const write = sandbox.writeFile("/a", stream).catch((error) => error);
+        await h.clock.run(reading.promise, 0);
+        expect(stream.locked).toBe(true);
+        sandbox.close();
+        const error = await h.clock.run(write, 0);
+        expect(error).toBeInstanceOf(OwnSandHandleClosedError);
+        expect(cancellation).toBe(error);
+        expect(stream.locked).toBe(false);
+        expect(rtc.connections).toHaveLength(0);
+        expect(h.api.calls).toHaveLength(0);
+      });
+
+      for (const close of ["close", "delete"] as const) {
+        test(`${close} releases a pending iterator after a peer write acknowledgement`, async () => {
+          const { h, rtc } = p2pSetup(hanging);
+          h.api.unary(SandboxService, "DeleteSandbox", (request) => ({
+            sandbox: { sandboxId: request.sandboxId },
+          }));
+          const sandbox = h.client.sandbox(SANDBOX);
+          const reading = Promise.withResolvers<void>();
+          let reads = 0;
+          let returns = 0;
+          const source: AsyncIterable<Uint8Array> = {
+            [Symbol.asyncIterator]() {
+              return {
+                async next() {
+                  if (++reads === 1) {
+                    // Lookahead allows the first chunk to be sent without finish.
+                    return { done: false, value: new Uint8Array(2 << 20) };
+                  }
+                  reading.resolve();
+                  return new Promise<IteratorResult<Uint8Array>>(() => {});
+                },
+                return() {
+                  returns++;
+                  return new Promise<IteratorResult<Uint8Array>>(() => {});
+                },
+              };
+            },
+          };
+          const write = sandbox.writeFile("/a", source).catch((error) => error);
+          await h.clock.run(reading.promise);
+          if (close === "close") {
+            sandbox.close();
+          } else {
+            await h.clock.run(sandbox.delete());
+          }
+          expect(await h.clock.run(write, 0)).toBeInstanceOf(
+            OwnSandHandleClosedError,
+          );
+          expect(returns).toBe(1);
+          const writes = rtc.frames.flatMap(({ payload }) =>
+            payload.case === "fileWriteChunk" ? [payload.value] : [],
+          );
+          expect(writes.map((chunk) => chunk.offset)).toEqual([0n]);
+          expect(writes[0]?.finish).toBeUndefined();
+          expectNoRelay(h);
+        });
+      }
+
+      for (const forced of [true, false]) {
+        test(`a pending source completes after close with ${forced ? "forced" : "automatic"} relay`, async () => {
+          const { h } = p2pSetup((_frame, peer) => peer.fail(), {
+            transport: forced ? DataPathTransport.RELAY : undefined,
+          });
+          h.api.unary(RelayService, "WriteFile", (request) => ({
+            writeId: request.writeId,
+            offset: request.offset,
+            length: BigInt(request.data.length),
+            finished: request.finish !== undefined,
+            sizeBytes: request.finish?.sizeBytes ?? 0n,
+          }));
+          const sandbox = h.client.sandbox(SANDBOX);
+          const reading = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          const stream = new ReadableStream<Uint8Array>(
+            {
+              async pull(controller) {
+                reading.resolve();
+                await release.promise;
+                controller.enqueue(Uint8Array.of(7));
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 },
+          );
+          const write = sandbox.writeFile("/a", stream).catch((error) => error);
+          await h.clock.run(reading.promise, 0);
+          if (!forced) {
+            expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+            await h.clock.run(sandbox.writeFile("/other", "fallback"));
+          }
+          expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+          sandbox.close();
+          release.resolve();
+          expect(await h.clock.run(write)).toMatchObject({ sizeBytes: 1n });
+          expect(stream.locked).toBe(false);
+          expect(h.api.callsOf("OpenSession")).toHaveLength(forced ? 0 : 1);
+          expect(h.api.callsOf("WriteFile")).toHaveLength(forced ? 1 : 2);
+        });
       }
 
       let current: ReturnType<typeof p2pSetup> | undefined;

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,10 +60,24 @@ func frameFor(t testing.TB, payload proto.Message) *ownsandv1.DataFrame {
 }
 
 func TestNewFrameCoversEveryKind(t *testing.T) {
+	unspecified := ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED
+	values := unspecified.Descriptor().Values()
+	wantKinds := make([]ownsandv1.DataFrameKind, 0, values.Len())
+	for i := range values.Len() {
+		kind := ownsandv1.DataFrameKind(values.Get(i).Number())
+		if kind != unspecified {
+			wantKinds = append(wantKinds, kind)
+		}
+	}
+	slices.Sort(wantKinds)
+	if got := AllKinds(); !slices.Equal(got, wantKinds) {
+		t.Errorf("AllKinds() = %v, want %v", got, wantKinds)
+	}
+
 	seen := map[ownsandv1.DataFrameKind]bool{}
 	for _, payload := range samplePayloads() {
 		f := frameFor(t, payload)
-		if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED {
+		if f.GetKind() == unspecified {
 			t.Fatalf("%T gave no kind", payload)
 		}
 		if err := ValidateFrame(f); err != nil {
@@ -70,14 +85,10 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 		}
 		seen[f.GetKind()] = true
 	}
-	for _, kind := range AllKinds() {
+	for _, kind := range wantKinds {
 		if !seen[kind] {
 			t.Errorf("kind %s not produced", kind)
 		}
-	}
-	// AllKinds matches the enum descriptor.
-	if got, want := len(AllKinds()), ownsandv1.DataFrameKind(0).Descriptor().Values().Len()-1; got != want {
-		t.Fatalf("AllKinds has %d kinds, enum has %d", got, want)
 	}
 	if _, err := NewFrame(1, sandboxID, &ownsandv1.Sandbox{}); !errors.Is(err, ErrMalformedFrame) {
 		t.Fatalf("non-payload type: %v", err)
@@ -609,6 +620,7 @@ func TestCheckOperationID(t *testing.T) {
 		}
 		return id.String()
 	}
+	// Use the documented limits so changes to the admission constants fail this test.
 	cases := []struct {
 		name   string
 		id     string
@@ -616,11 +628,11 @@ func TestCheckOperationID(t *testing.T) {
 		reason AdmissionReason
 	}{
 		{"now", idAt(now), 0, 0},
-		{"just under 15 minutes", idAt(now.Add(-OperationIDMaxAge + time.Millisecond)), 0, 0},
-		{"exactly 15 minutes", idAt(now.Add(-OperationIDMaxAge)), ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, AdmissionReasonExpired},
+		{"just under 15 minutes", idAt(now.Add(-15*time.Minute + time.Millisecond)), 0, 0},
+		{"exactly 15 minutes", idAt(now.Add(-15 * time.Minute)), ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, AdmissionReasonExpired},
 		{"an hour old", idAt(now.Add(-time.Hour)), ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, AdmissionReasonExpired},
-		{"exactly 5 minutes ahead", idAt(now.Add(OperationIDMaxFuture)), 0, 0},
-		{"over 5 minutes ahead", idAt(now.Add(OperationIDMaxFuture + time.Millisecond)), ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, AdmissionReasonFuture},
+		{"exactly 5 minutes ahead", idAt(now.Add(5 * time.Minute)), 0, 0},
+		{"over 5 minutes ahead", idAt(now.Add(5*time.Minute + time.Millisecond)), ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, AdmissionReasonFuture},
 		{"far future saturates the age", idAt(time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)), ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, AdmissionReasonFuture},
 		{"not a UUID", "exec-1", ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, AdmissionReasonInvalid},
 		{"UUID v4", "0192f4b6-7c3a-4def-8abc-0123456789ab", ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, AdmissionReasonInvalid},

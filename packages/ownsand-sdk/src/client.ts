@@ -64,6 +64,7 @@ import {
   durationFromMs,
   validateLabels,
   validateResources,
+  validateSandboxSource,
   validateTtl,
 } from "./validate.ts";
 
@@ -93,9 +94,11 @@ export interface OwnSandClientOptions {
   env?: Env;
 }
 
-/** Exactly one sandbox source. */
+/** Exactly one defined sandbox source. */
 export type SandboxSourceInput =
-  { baseImage: BaseImage } | { snapshotId: string } | { templateId: string };
+  | { baseImage: BaseImage; snapshotId?: never; templateId?: never }
+  | { baseImage?: never; snapshotId: string; templateId?: never }
+  | { baseImage?: never; snapshotId?: never; templateId: string };
 
 export interface CreateSandboxInput {
   source: SandboxSourceInput;
@@ -237,7 +240,7 @@ export class OwnSandClient {
   }
 
   /**
-   * Creates a sandbox. It validates the TTLs and resources before the
+   * Creates a sandbox. It validates the source, TTLs and resources before the
    * request, generates one idempotency key for this create and reuses it for
    * every retry after a lost response. The sandbox starts in `CREATING`;
    * use `waitUntilStable` on the handle. A forced `PEER_TO_PEER` transport
@@ -249,19 +252,12 @@ export class OwnSandClient {
     validateTtl(input.idleTtl, input.maxTtl);
     validateResources(input.resources);
     validateLabels(input.labels);
+    const source = validateSandboxSource(input.source);
     const organizationId = this.#org(input.organizationId);
-    const source = input.source;
     const request = create(CreateSandboxRequestSchema, {
       organizationId,
       idempotencyKey: this.#ids.next(),
-      source: {
-        source:
-          "baseImage" in source
-            ? { case: "baseImage", value: source.baseImage }
-            : "snapshotId" in source
-              ? { case: "snapshotId", value: source.snapshotId }
-              : { case: "templateId", value: source.templateId },
-      },
+      source: { source },
       resources: {
         vcpuCount: input.resources.vcpuCount,
         memoryMib: BigInt(input.resources.memoryMib),

@@ -54,21 +54,17 @@ func (e *Engine) RunReconciler(ctx context.Context) error {
 }
 
 func (e *Engine) reconcile(ctx context.Context) {
-	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT runner_id::text FROM runners WHERE state = ANY($1) OR sandbox_cleanup", openRunnerStates)
+	rows, err := e.queryWorkIDs(ctx, "SELECT runner_id::text FROM runners WHERE state = ANY($1) OR sandbox_cleanup", openRunnerStates)
+	var ids []string
+	if err == nil {
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "reconcile_list_failed", slog.Any("error", err))
 		}
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	for _, id := range ids {
 		registered := e.ensureDriver(id)
 		if e.observeReconcileDriverDecision != nil {
@@ -214,8 +210,8 @@ func (e *Engine) orphaned(ctx context.Context, r *Runner) bool {
 	return true
 }
 
-// stepCreating creates the sandbox (again with the stored request and key
-// when the response was lost) and waits for RUNNING.
+// stepCreating creates the sandbox with the stored request and key and
+// waits for RUNNING. A retry can recover a lost response or a failed ID write.
 func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
 	if r.SandboxID == "" {
 		// The stored request, not the profile as it is now: OwnSand rejects
@@ -227,12 +223,10 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 			return e.timing.SandboxPoll
 		}
 		sb, err := e.createSandbox(ctx, client, req)
-		switch e.applyCreate(ctx, r, sb, err) {
-		case createOK:
+		if e.applyCreate(ctx, r, sb, err) == createOK {
 			return 0
-		default:
-			return e.timing.SandboxPoll
 		}
+		return e.timing.SandboxPoll
 	}
 	sb, err := client.GetSandbox(ctx, r.SandboxID)
 	switch {
@@ -422,6 +416,7 @@ func ownsandReasonLabel(reason ownsandv1.SandboxEndReason) string {
 // (lifecycle step 6).
 func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsandv1.SandboxEndReason) {
 	var ended *Request
+	var release bool
 	var orgID string
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := e.lockRunner(ctx, tx, runnerID)
@@ -443,7 +438,9 @@ func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsa
 			return err
 		}
 		if req != nil && !out.KeepRequest {
-			ended, _, err = e.endRequestTx(ctx, tx, req.ID, out.Request)
+			var previousState sandrunv1.RequestState
+			ended, previousState, err = e.endRequestTx(ctx, tx, req.ID, out.Request)
+			release = r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION && r.State == runWaiting && previousState == reqStarting
 		}
 		return err
 	})
@@ -454,6 +451,9 @@ func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsa
 	if ended != nil {
 		e.svc.Logger.InfoContext(ctx, "runner_sandbox_ended", slog.String("runner_id", runnerID), slog.String("request_id", ended.ID),
 			slog.String("ownsand_end_reason", ownsandReasonLabel(reason)))
+		if release {
+			e.releaseClaim(ctx, ended)
+		}
 	}
 	if orgID != "" {
 		e.Kick(orgID)
@@ -828,7 +828,8 @@ type Deletion struct {
 // transaction, as DeleteRunner, DeleteDevSession and the clean-up hooks
 // require: the runner is DELETING with reason and its request ends as the
 // adapter says for cause, in one transaction. It returns nil when the runner
-// is already ended or being deleted. After the commit, call FinishDeletion.
+// is already ended or being deleted. After the commit, call FinishDeletion
+// or, for a cause-zero deletion left to the reconciler, RunnerChanged.
 func (e *Engine) DeleteRunnerTx(ctx context.Context, tx pgx.Tx, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause) (*Deletion, error) {
 	cur, err := e.LockOrganizationRunner(ctx, tx, orgID, runnerID)
 	if err != nil {

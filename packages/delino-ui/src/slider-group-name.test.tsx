@@ -63,6 +63,67 @@ describe("Slider range group name in static markup", () => {
     }
   });
 
+  test.each([
+    {
+      scenario: "a lower space",
+      thumbLabels: [" ", " Maximum price "],
+      fallbackIndex: 0,
+    },
+    {
+      scenario: "an upper tab and newline",
+      thumbLabels: [" Minimum price ", "\t\n"],
+      fallbackIndex: 1,
+    },
+    {
+      scenario: "an empty upper label",
+      thumbLabels: [" Minimum price ", ""],
+      fallbackIndex: 1,
+    },
+    {
+      scenario: "an omitted upper label",
+      thumbLabels: [" Minimum price "],
+      fallbackIndex: 1,
+    },
+  ])(
+    "references the range thumb fallback for $scenario",
+    ({ thumbLabels, fallbackIndex }) => {
+      const markup = renderToStaticMarkup(
+        <Slider
+          label={<span>Price</span>}
+          defaultValue={[20, 80]}
+          thumbLabels={thumbLabels}
+        />,
+      );
+
+      const label = openingTag(markup, "field-label");
+      const labelId = attribute(label, "id");
+      expect(labelId).toBeTruthy();
+      expect(markup).toContain(`${label}<span>Price</span></label>`);
+      expect(attribute(openingTag(markup, "slider"), "aria-labelledby")).toBe(
+        labelId,
+      );
+      const thumbs = [...markup.matchAll(/<input[^>]*>/g)]
+        .map((match) => match[0])
+        .filter((tag) => tag.includes('type="range"'));
+      expect(thumbs).toHaveLength(2);
+      const fallback = thumbs[fallbackIndex];
+      expect(attribute(fallback, "aria-label")).toBeUndefined();
+      const tokens = (attribute(fallback, "aria-labelledby") ?? "").split(" ");
+      expect(tokens).toHaveLength(2);
+      expect(tokens[0]).toBe(labelId);
+      expect(textOfId(markup, tokens[1])).toBe(`${fallbackIndex + 1} of 2`);
+      expect(danglingIds(markup, "aria-labelledby")).toEqual([]);
+
+      const explicitIndex = 1 - fallbackIndex;
+      expect(attribute(thumbs[explicitIndex], "aria-label")).toBe(
+        thumbLabels[explicitIndex],
+      );
+      expect(
+        attribute(thumbs[explicitIndex], "aria-labelledby"),
+      ).toBeUndefined();
+    },
+  );
+
   test("gives a caller aria-labelledby precedence", () => {
     const markup = renderToStaticMarkup(
       <>

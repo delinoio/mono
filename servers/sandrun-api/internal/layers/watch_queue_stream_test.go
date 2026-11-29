@@ -8,10 +8,12 @@ import (
 	"encoding/binary"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -179,4 +181,145 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	expectQueueWatchState(t, delta, deltaID, watchRequestOpen, watchRunnerOpen)
 	readToRotation(watch)
 	readToRotation(readSnapshot(requestID, runnerID, deltaID))
+}
+
+func TestWatchQueueRotationDuringRead(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{
+		Lifetime: time.Second, WriteGrace: 250 * time.Millisecond,
+		Poll: 35 * time.Millisecond, Keepalive: time.Hour,
+	}
+	for _, tc := range []struct {
+		name          string
+		afterSnapshot bool
+		callerTimeout time.Duration
+		missingTable  bool
+		wantCode      connect.Code
+	}{
+		{name: "initial snapshot"},
+		{name: "later poll", afterSnapshot: true},
+		{name: "earlier caller deadline", callerTimeout: 400 * time.Millisecond, wantCode: connect.CodeDeadlineExceeded},
+		{name: "earlier database error", missingTable: true, wantCode: connect.CodeInternal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Keep background work off this replica so only the watch reads runners.
+			primary := testenv.New(t)
+			eventually(t, "core instance holds lease", primary.App.Lease.Held)
+			env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+				OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+			}, &layers.Layers{}))
+			org := env.NewOrg("alice")
+			client := env.User(org.Member)
+			client.HTTP.Timeout = 4 * time.Second
+			start := func(timeout time.Duration) (*connect.ServerStreamForClient[sandrunv1.WatchQueueResponse], error) {
+				req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+				if timeout > 0 {
+					// Send the caller's deadline without closing the HTTP request at that
+					// instant so we can observe the server's final Connect status.
+					req.Header().Set("Connect-Timeout-Ms", strconv.FormatInt(timeout.Milliseconds(), 10))
+				}
+				return client.Work.WatchQueue(t.Context(), req)
+			}
+			openWatch := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse], err error) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = watch.Close() })
+				return watch
+			}
+			readSnapshot := func(watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]) {
+				t.Helper()
+				if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+					t.Fatalf("expected snapshot_complete, got %v", event)
+				}
+			}
+
+			setupCtx, cancelSetup := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancelSetup()
+			var watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+			if tc.afterSnapshot {
+				watch = openWatch(start(0))
+				readSnapshot(watch)
+			}
+			var writer pgx.Tx
+			if tc.missingTable {
+				if _, err := env.DB.Pool.Exec(setupCtx, "ALTER TABLE runners RENAME TO unavailable_runners"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writer = beginQueueWatchWriter(t, setupCtx, env)
+				if _, err := writer.Exec(setupCtx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			type watchResult struct {
+				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+				err    error
+			}
+			opened := make(chan watchResult, 1)
+			if !tc.afterSnapshot {
+				// The initial call can wait for response headers while the read is blocked.
+				go func() {
+					stream, err := start(tc.callerTimeout)
+					opened <- watchResult{stream, err}
+				}()
+			}
+			if writer != nil {
+				waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+			}
+			if !tc.afterSnapshot {
+				result := <-opened
+				watch = openWatch(result.stream, result.err)
+			}
+			if watch.Receive() {
+				t.Fatalf("unexpected event before final status: %v", watch.Msg())
+			}
+			err := watch.Err()
+			if got := testenv.Code(err); got != tc.wantCode || (err != nil && !connect.IsWireError(err)) {
+				t.Fatalf("final status = %v, want on-wire code %v", err, tc.wantCode)
+			}
+			if tc.afterSnapshot {
+				if err := writer.Rollback(setupCtx); err != nil {
+					t.Fatal(err)
+				}
+				readSnapshot(openWatch(start(0)))
+			}
+		})
+	}
+}
+
+func waitForWatchQueueRead(t *testing.T, env *testenv.Env, writerPID uint32) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	// Observe the lock from a separate connection, even when the watch occupies
+	// the only connection in the application pool.
+	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close(context.WithoutCancel(ctx))
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var blocked bool
+		err := observer.QueryRow(ctx, `SELECT EXISTS (
+			SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND strpos(query, 'FROM runners WHERE organization_id = $1 AND') > 0
+			  AND $1 = ANY(pg_blocking_pids(pid)))`, writerPID).Scan(&blocked)
+		if err != nil {
+			t.Fatalf("observe blocked WatchQueue read: %v", err)
+		}
+		if blocked {
+			t.Logf("WatchQueue was blocked on the runners lock held by PID %d", writerPID)
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			t.Fatal("WatchQueue did not block on the runners lock")
+		}
+	}
 }

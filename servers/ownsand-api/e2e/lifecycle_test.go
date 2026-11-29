@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -240,7 +241,9 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 		t.Fatalf("guest size %q (%+v)", out, res)
 	}
 
-	testAttachExec(ctx, t, sb)
+	if err := checkExecReattach(ctx, sb.Exec, sb.AttachExec); err != nil {
+		t.Fatal(err)
+	}
 
 	if p, err := sb.Pause(ctx); err != nil || p.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("Pause = (%v, %v)", p.GetState(), err)
@@ -303,44 +306,129 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 	}
 }
 
-// testAttachExec starts an exec, drops its stream after the first output and
-// attaches again with AttachExec from the received offset.
-func testAttachExec(ctx context.Context, t *testing.T, sb *ownsand.Sandbox) {
-	t.Helper()
+// checkExecReattach detaches after the first stdout marker and resumes at the
+// byte offset immediately after it.
+func checkExecReattach(
+	ctx context.Context,
+	exec func(context.Context, ownsand.ExecParams) (*ownsand.ExecResult, error),
+	attach func(context.Context, string, ownsand.AttachParams) (*ownsand.ExecResult, error),
+) error {
+	const firstMarker = "one\n"
 	errDetach := errors.New("detach")
-	var first bytes.Buffer
+	var first []byte
 	var execID string
-	_, err := sb.Exec(ctx, ownsand.ExecParams{
+	_, err := exec(ctx, ownsand.ExecParams{
 		Command: []string{"/bin/sh", "-c", "echo one; sleep 2; echo two; exit 3"},
 		OnEvent: func(e ownsand.ExecEvent) error {
-			if e.ExecID != "" {
+			if e.Kind == ownsand.ExecEventStarted {
 				execID = e.ExecID
 			}
-			if e.Kind == ownsand.ExecEventStdout {
-				first.Write(e.Data)
+			if e.Kind != ownsand.ExecEventStdout {
+				return nil
+			}
+			if e.Offset != int64(len(first)) {
+				return fmt.Errorf("stdout offset %d before detach, want %d", e.Offset, len(first))
+			}
+			// Bytes after the marker must come from the reattached stream.
+			first = append(first, e.Data[:min(len(e.Data), len(firstMarker)-len(first))]...)
+			if !strings.HasPrefix(firstMarker, string(first)) {
+				return fmt.Errorf("unexpected stdout prefix %q, want %q", first, firstMarker)
+			}
+			if len(first) == len(firstMarker) {
 				return errDetach
 			}
 			return nil
 		},
 	})
+	if err == nil {
+		return fmt.Errorf("incomplete stdout prefix %q, want %q", first, firstMarker)
+	}
 	if !errors.Is(err, errDetach) {
-		t.Fatalf("Exec detach error = %v", err)
+		return fmt.Errorf("Exec before detach: %w", err)
 	}
-	if execID == "" || first.String() != "one\n" {
-		t.Fatalf("first output %q exec %q", first.String(), execID)
+	if execID == "" {
+		return errors.New("missing exec ID after detach")
 	}
+
 	var rest bytes.Buffer
-	res, err := sb.AttachExec(ctx, execID, ownsand.AttachParams{StdoutOffset: int64(first.Len()), OnEvent: func(e ownsand.ExecEvent) error {
+	res, err := attach(ctx, execID, ownsand.AttachParams{StdoutOffset: int64(len(firstMarker)), OnEvent: func(e ownsand.ExecEvent) error {
 		if e.Kind == ownsand.ExecEventStdout {
 			rest.Write(e.Data)
 		}
 		return nil
 	}})
 	if err != nil {
-		t.Fatalf("AttachExec: %v", err)
+		return fmt.Errorf("AttachExec: %w", err)
 	}
 	if rest.String() != "two\n" || exitCode(res) != 3 {
-		t.Fatalf("AttachExec = (%q, %+v), want (two, 3)", rest.String(), res)
+		return fmt.Errorf("AttachExec = (%q, %+v), want (%q, exit status 3)", rest.String(), res, "two\n")
+	}
+	return nil
+}
+
+func TestExecReattachStdoutChunks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		chunks       []string
+		wantConsumed int
+		wantError    string
+	}{
+		{name: "separate", chunks: []string{"one\n", "two\n"}, wantConsumed: 1},
+		{name: "coalesced", chunks: []string{"one\ntwo\n"}, wantConsumed: 1},
+		{name: "split", chunks: []string{"o", "ne\ntwo\n"}, wantConsumed: 2},
+		{name: "incomplete", chunks: []string{"on"}, wantConsumed: 1, wantError: "incomplete stdout prefix"},
+		{name: "incorrect", chunks: []string{"zero\n"}, wantConsumed: 1, wantError: "unexpected stdout prefix"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const execID = "fixture-exec"
+			var consumed, attachCalls int
+			exec := func(_ context.Context, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+				if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID}); err != nil {
+					return nil, err
+				}
+				var offset int64
+				for _, chunk := range tc.chunks {
+					consumed++
+					if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, Offset: offset, Data: []byte(chunk)}); err != nil {
+						return nil, err
+					}
+					offset += int64(len(chunk))
+				}
+				return nil, nil
+			}
+			attach := func(_ context.Context, id string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+				attachCalls++
+				if id != execID || p.StdoutOffset != 4 {
+					t.Errorf("AttachExec ID and stdout offset = (%q, %d), want (%q, 4)", id, p.StdoutOffset, execID)
+				}
+				if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}); err != nil {
+					return nil, err
+				}
+				code := int64(3)
+				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+			}
+
+			err := checkExecReattach(t.Context(), exec, attach)
+			if consumed != tc.wantConsumed {
+				t.Errorf("consumed %d stdout chunks, want %d", consumed, tc.wantConsumed)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("checkExecReattach error = %v, want %q", err, tc.wantError)
+				}
+				if attachCalls != 0 {
+					t.Errorf("called AttachExec %d times after a prefix failure, want 0", attachCalls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attachCalls != 1 {
+				t.Errorf("called AttachExec %d times, want 1", attachCalls)
+			}
+		})
 	}
 }
 

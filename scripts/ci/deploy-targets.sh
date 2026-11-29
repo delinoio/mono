@@ -13,16 +13,21 @@
 #
 # Environment:
 #   SHA                  deployed revision.
+#   CHANGESET_PLAN_FILE  path to the revision-bound changeset plan JSON.
 #   RUNNER_TEMP          directory with the `servers/<name>.tar.gz` images
 #                        that `build-servers` saved as `<name>:<SHA>`, and
 #                        room for scratch files.
-#   DROPLET_REGISTRY     container registry repository prefix for `servers`,
-#                        for example `registry.digitalocean.com/<registry>`.
+#   VPS_REGISTRY     container registry repository prefix for `servers`,
+#                        for example `ghcr.io/<owner>/<repository>`.
 #                        The job must be logged in to the registry.
-#   DROPLET_SSH_CONFIG   SSH client configuration file for `servers` that
-#                        defines the host alias `droplet`.
-#   DROPLET_DEPLOY       remote deploy script that runs on the Droplet
-#                        (default scripts/ci/droplet-deploy.sh).
+#   VPS_SSH_CONFIG   SSH client configuration file for `servers` that
+#                        defines the host alias `vps`.
+#   VPS_DEPLOY       remote deploy script that runs on the VPS
+#                        (default scripts/ci/vps-deploy.sh).
+#   SERVER_ENV       command that prints the env file of one server for
+#                        the Infisical folder `/<package directory>`
+#                        (default scripts/ci/infisical-env.sh), with the
+#                        environment that it needs.
 #   GITHUB_STEP_SUMMARY  optional summary file.
 #   DEPLOY_GUARD         stale-plan check command
 #                        (default scripts/ci/check-pending-changesets.sh).
@@ -42,10 +47,11 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   exit 2
 fi
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 guard="${DEPLOY_GUARD:-$here/check-pending-changesets.sh}"
 provider="${DEPLOY_PROVIDER:-$here/deploy-provider.sh}"
-remote_deploy="${DROPLET_DEPLOY:-$here/droplet-deploy.sh}"
+remote_deploy="${VPS_DEPLOY:-$here/vps-deploy.sh}"
+server_env="${SERVER_ENV:-$here/infisical-env.sh}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Requires a nonempty JSON array of objects that have every given field, so
@@ -60,31 +66,52 @@ require_targets() {
 }
 
 check_plan() {
-  "$guard" < /dev/null
+  CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
 
-# Pushes each server image to the registry and replaces its container on the
-# Droplet. `droplet-deploy.sh` waits for the health check on the Droplet, so
-# its exit code is the verdict.
+# Pushes each server image to the registry, reads the configuration of the
+# server from Infisical and replaces its container on the VPS.
+# `vps-deploy.sh` waits for the health check on the VPS, so its exit code is
+# the verdict.
+#
+# The env file reaches the VPS inside the SSH session and never as a process
+# argument or a file on the runner disk: the remote shell reads one assignment
+# of `vps_env_payload` (the base64 env file) and then the deploy script from
+# standard input. The variable is not exported. The seventh argument names the
+# SHA-256 digest of the env file, which `vps-deploy.sh` checks before it
+# stores the snapshot.
 deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" name version service hostname port upstreamProtocol udpPorts
-  if [[ ! "${DROPLET_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
-    echo "::error::DROPLET_REGISTRY is not a registry repository prefix: ${DROPLET_REGISTRY:-<empty>}" >&2
+  require_targets SERVERS "${SERVERS:-}" name dir version service hostname port upstreamProtocol udpPorts
+  if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
+    echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
     exit 1
   fi
-  if [[ ! -f "${DROPLET_SSH_CONFIG:-}" ]]; then
-    echo "::error::DROPLET_SSH_CONFIG is not an SSH client configuration file: ${DROPLET_SSH_CONFIG:-<empty>}" >&2
+  if [[ ! -f "${VPS_SSH_CONFIG:-}" ]]; then
+    echo "::error::VPS_SSH_CONFIG is not an SSH client configuration file: ${VPS_SSH_CONFIG:-<empty>}" >&2
     exit 1
   fi
+  # The registry push precedes the last stale-plan check before SSH.
+  source "$here/changeset-plan.sh"
+  validate_changeset_plan
   echo "## Servers" >> "$summary"
-  local name version service hostname port protocol udp_ports ref digest image
-  while IFS=$'\t' read -r -u 3 name version service hostname port protocol udp_ports; do
-    echo "::group::Deploy $name@$version to Droplet service $service"
+  local name dir version service hostname port protocol udp_ports ref digest image
+  local env_content env_digest env_payload
+  while IFS=$'\t' read -r -u 3 name dir version service hostname port protocol udp_ports; do
+    echo "::group::Deploy $name@$version to VPS service $service"
+    # Read the configuration first, so that a missing or invalid secret stops
+    # the run before the image push. The Infisical folder mirrors the package
+    # directory, as in development.
+    env_content="$("$server_env" "/$dir" < /dev/null)"
+    # Command substitution removes the final line feed; every line of the env
+    # file ends with one.
+    env_digest="sha256:$(printf '%s\n' "$env_content" | sha256sum | cut -d ' ' -f 1)"
+    env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
+    env_content=""
     docker load --quiet --input "$RUNNER_TEMP/servers/$name.tar.gz" < /dev/null
-    ref="$DROPLET_REGISTRY/$service:$SHA"
+    ref="$VPS_REGISTRY/$service:$SHA"
     docker tag "$name:$SHA" "$ref" < /dev/null
     docker push --quiet "$ref" < /dev/null
-    # Deploy by digest, so the Droplet runs exactly the pushed image even
+    # Deploy by digest, so the VPS runs exactly the pushed image even
     # when the tag moves.
     digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null \
       | jq -r '.digest')"
@@ -92,13 +119,16 @@ deploy_servers() {
       echo "::error::The registry returned no digest for $ref: ${digest:-<empty>}" >&2
       exit 1
     fi
-    image="$DROPLET_REGISTRY/$service@$digest"
+    image="$VPS_REGISTRY/$service@$digest"
     check_plan
-    ssh -F "$DROPLET_SSH_CONFIG" droplet bash -s -- \
-      "$service" "$image" "$port" "$hostname" "$protocol" "$udp_ports" < "$remote_deploy"
+    # Base64 has no quote, so the single-quoted assignment holds it verbatim.
+    { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
+      ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
+        "$service" "$image" "$port" "$hostname" "$protocol" "$udp_ports" "$env_digest"
+    env_payload=""
     echo "::endgroup::"
-    echo "- $name@$version: Droplet service \`$service\` at \`https://$hostname\`, image \`$image\`" >> "$summary"
-  done 3< <(jq -r '.[] | [.name, .version, .service, .hostname, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
+    echo "- $name@$version: VPS service \`$service\` at \`https://$hostname\`, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
+  done 3< <(jq -r '.[] | [.name, .dir, .version, .service, .hostname, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
 }
 
 # Prints the build environment of one site as NUL-terminated `NAME=value`

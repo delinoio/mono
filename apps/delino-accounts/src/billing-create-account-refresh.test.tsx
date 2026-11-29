@@ -11,7 +11,9 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import { createQueryClient } from "./api.ts";
 import { createFakeApi, type FakeApi } from "./testing/fake-api.ts";
+import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -40,7 +42,6 @@ function calls(api: FakeApi, method: string) {
 
 /** Opens the create dialog of the billing list and returns its name field. */
 async function openDialog() {
-  await screen.findByRole("link", { name: /Acme Robotics/ });
   await click(screen.getByRole("button", { name: "Create billing account" }));
   await settle(60);
   return screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
@@ -60,6 +61,7 @@ describe("billing account creation", () => {
     const api = createFakeApi();
     const { queryClient } = renderApp("/", { api, strict: true });
     await click(screen.getByRole("link", { name: "Manage billing" }));
+    await screen.findByRole("link", { name: /Acme Robotics/ });
     const input = await openDialog();
 
     const listQuery = queryClient.getQueryCache().find({
@@ -114,6 +116,7 @@ describe("billing account creation", () => {
   test("opens the new account while the refresh of the list is still pending", async () => {
     const api = createFakeApi();
     renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
     const input = await openDialog();
     // Hold every later read of the list until the test releases it.
     let release!: () => void;
@@ -150,9 +153,66 @@ describe("billing account creation", () => {
     expect(calls(api, "CreateBillingAccount")).toHaveLength(1);
   });
 
+  test.each([true, false])(
+    "replaces the pending first billing list read only if creation succeeds (%s)",
+    async (succeeds) => {
+      const api = createFakeApi();
+      const firstRead = holdFirstBillingAccountRead(api);
+      const held = deferNextCall(api, "CreateBillingAccount");
+      const queryClient = createQueryClient();
+      renderApp("/billing", { api, queryClient });
+
+      try {
+        await firstRead.captured;
+        expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+        const input = await openDialog();
+        const dialog = screen.getByRole("dialog");
+        await type(input, "Northwind");
+        await click(within(dialog).getByRole("button", { name: "Create" }));
+        expect(queryClient.isMutating()).toBe(1);
+        const historyLength = window.history.length;
+        const created = { name: /Northwind.*Owner/ };
+
+        if (succeeds) {
+          await act(async () => {
+            fireEvent.keyDown(input, { key: "Escape" });
+          });
+          await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+          held.release();
+          await screen.findByRole("link", created);
+        } else {
+          held.fail(new ConnectError("busy", Code.Unavailable));
+          await within(dialog).findByRole("alert");
+          expect(input.value).toBe("Northwind");
+        }
+
+        firstRead.release();
+        await settle();
+        await screen.findByText("Acme Robotics");
+        if (succeeds) {
+          expect(screen.getByRole("link", created)).toBeTruthy();
+        } else {
+          expect(screen.queryByRole("link", created)).toBeNull();
+        }
+        expect(calls(api, "ListBillingAccounts")).toHaveLength(
+          succeeds ? 2 : 1,
+        );
+        expect(calls(api, "CreateBillingAccount")).toEqual([
+          expect.objectContaining({ name: "Northwind" }),
+        ]);
+        expect(window.location.pathname).toBe("/billing");
+        expect(window.history.length).toBe(historyLength);
+      } finally {
+        held.release();
+        firstRead.release();
+      }
+    },
+  );
+
   test("a failed create keeps the dialog and the name, and a retry succeeds", async () => {
     const api = createFakeApi();
     renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
     const input = await openDialog();
     api.failNext.set(
       "CreateBillingAccount",

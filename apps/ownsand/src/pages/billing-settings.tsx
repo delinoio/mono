@@ -94,6 +94,10 @@ export function BillingSection() {
     BillingService.method.getBillingUsage,
     linked === true ? { organizationId } : skipToken,
   );
+  const usageAccountMismatch =
+    Boolean(billingAccountId) &&
+    usage.data !== undefined &&
+    usage.data.billingAccountId !== billingAccountId;
   const unlink = useMutation(BillingService.method.unlinkBillingAccount, {
     onSuccess: () => invalidateServices(queryClient, BillingService),
     onError: (error) => {
@@ -109,6 +113,9 @@ export function BillingSection() {
     name: string | undefined;
   }>();
   const owner = can(role, Permission.ManageBillingLink);
+
+  // End the opening so a later unlink cannot reopen the dialog.
+  if (linking && linked === true) setLinking(false);
 
   let body;
   if (status.isPending) {
@@ -134,9 +141,13 @@ export function BillingSection() {
     // Linked: the usage portion depends on `GetBillingUsage`, but the owner's
     // unlink action must not, so a loading or failed usage request keeps it.
     let usageBody;
-    if (usage.isPending) {
+    if (usage.isPending || (usageAccountMismatch && usage.isFetching)) {
       usageBody = <Loading label={t("billing.loadingUsage")} />;
-    } else if (usage.data === undefined || showsFullError(usage)) {
+    } else if (
+      usageAccountMismatch ||
+      usage.data === undefined ||
+      showsFullError(usage)
+    ) {
       usageBody = (
         <ErrorNotice error={usage.error} onRetry={() => void usage.refetch()} />
       );
@@ -219,15 +230,19 @@ export function BillingSection() {
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
-      {[status, usage].map((query, i) =>
-        query.error && !showsFullError(query) ? (
-          <RefreshFailedNotice key={i} query={query} />
-        ) : null,
-      )}
+      {status.error && !showsFullError(status) ? (
+        <RefreshFailedNotice query={status} />
+      ) : null}
+      {usage.error && !usageAccountMismatch && !showsFullError(usage) ? (
+        <RefreshFailedNotice query={usage} />
+      ) : null}
       {body}
       {owner ? (
         <>
-          <LinkBillingDialog open={linking} onOpenChange={setLinking} />
+          <LinkBillingDialog
+            open={linking && linked !== true}
+            onOpenChange={setLinking}
+          />
           <ConfirmDialog
             open={unlinkTarget !== undefined}
             onOpenChange={(open) => {
@@ -298,10 +313,14 @@ function LinkBillingDialog({
   const selectedId = list?.find(
     (account) => account.billingAccountId === selected,
   )?.billingAccountId;
-  // Keep the choice while the list is hidden. Clear it when the current list omits it.
-  if (list !== undefined && selected !== null && selectedId === undefined) {
+  // Clear the choice on dismissal or when the current list omits it.
+  if (
+    selected !== null &&
+    (!open || (list !== undefined && selectedId === undefined))
+  ) {
     setSelected(null);
   }
+  if (!open && selectionError !== undefined) setSelectionError(undefined);
 
   useEffect(() => {
     if (!open) didFocusFirst.current = false;
@@ -333,14 +352,6 @@ function LinkBillingDialog({
       fallback?.focus();
     }
   }, [open, list]);
-
-  const close = (next: boolean) => {
-    onOpenChange(next);
-    if (!next) {
-      setSelected(null);
-      setSelectionError(undefined);
-    }
-  };
 
   let content;
   if (accounts.isPending) {
@@ -416,11 +427,11 @@ function LinkBillingDialog({
   return (
     <FormDialog
       open={open}
-      onOpenChange={close}
+      onOpenChange={onOpenChange}
       title={t("billingBanner.linkAccount")}
       description={t("billing.linkDialog.description", { name })}
       submitLabel={t("billing.linkDialog.submit")}
-      submitDisabled={list === undefined || list.length === 0}
+      submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
         if (selectedId === undefined) {
           setSelectionError(t("billing.linkDialog.chooseAccount"));
@@ -432,7 +443,7 @@ function LinkBillingDialog({
         });
         // The success is real for a dismissed opening too, so its toast
         // stays; only the close of a later opening is guarded.
-        if (opening.isCurrent()) close(false);
+        if (opening.isCurrent()) onOpenChange(false);
         toast.success(
           t("billing.linkDialog.linked", { name: res.billingAccountName }),
         );

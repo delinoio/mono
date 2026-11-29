@@ -115,6 +115,57 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestUsageErrorsRespectParsedColor(t *testing.T) {
+	const (
+		unknownFlag = "org list: flag provided but not defined: -unknown"
+		badFormat   = `unknown format "yaml" (want text or json)`
+		badBoolean  = `org list: invalid boolean value "invalid" for -no-color: parse error`
+		badSandbox  = "sandbox-id: invalid sandbox-id: must be a canonical UUID v7"
+	)
+	empty, nonempty := "", "1"
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		noColor *string
+		message string
+		color   bool
+	}{
+		{"flag error after opt-out", []string{"org", "list", "--no-color", "--unknown"}, nil, unknownFlag, false},
+		{"format error after opt-out", []string{"org", "list", "--no-color", "--format", "yaml"}, &empty, badFormat, false},
+		{"root opt-out", []string{"--no-color", "org", "list", "--unknown"}, nil, unknownFlag, false},
+		{"nonempty environment", []string{"org", "list", "--no-color=false", "--unknown"}, &nonempty, unknownFlag, false},
+		{"unset environment", []string{"org", "list", "--unknown"}, nil, unknownFlag, true},
+		{"empty environment", []string{"org", "list", "--unknown"}, &empty, unknownFlag, true},
+		{"stop at first flag error", []string{"org", "list", "--unknown", "--no-color"}, nil, unknownFlag, true},
+		{"flag error before format validation", []string{"org", "list", "--no-color", "--format", "yaml", "--unknown"}, nil, unknownFlag, false},
+		{"subcommand overrides root", []string{"--no-color", "org", "list", "--no-color=false", "--unknown"}, nil, unknownFlag, true},
+		{"invalid value keeps prior opt-out", []string{"org", "list", "--no-color", "--no-color=invalid"}, nil, badBoolean, false},
+		{"option terminator", []string{"org", "list", "--", "--no-color"}, nil, "usage: ownsand org list [flags]", true},
+		{"guest argument", []string{"sandbox", "exec", "not-an-id", "echo", "--no-color"}, nil, badSandbox, true},
+		{"root parse error", []string{"--unknown"}, nil, "ownsand: flag provided but not defined: -unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			if tc.noColor != nil {
+				r.env[EnvNoColor] = *tc.noColor
+			}
+			prefix := "error:"
+			if tc.color {
+				prefix = "\x1b[31merror:\x1b[0m"
+			}
+			wantStderr := prefix + " " + tc.message + "\nRun 'ownsand help' for usage.\n"
+			res := r.run(tc.args...)
+			if res.code != ExitUsage || res.stdout != "" || res.stderr != wantStderr {
+				t.Errorf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q",
+					res.code, res.stdout, res.stderr, ExitUsage, wantStderr)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("sent RPCs for a usage error: %v", calls)
+			}
+		})
+	}
+}
+
 // TestFileWriteMode checks that file write rejects a zero mode before any RPC
 // and names --mode in the error. It also checks that the relay receives the
 // default and explicit modes.
@@ -159,7 +210,7 @@ func TestFileWriteMode(t *testing.T) {
 // help flag comes before the command (the root flag set reads it there).
 func TestRootHelpPrintsUsage(t *testing.T) {
 	r := newRunner(t)
-	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}} {
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"}} {
 		res := r.run(args...)
 		if res.code != ExitOK {
 			t.Errorf("%v: exit %d, want %d (stderr %q)", args, res.code, ExitOK, res.stderr)
@@ -169,6 +220,12 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 		}
 		if strings.Contains(res.stdout, "ownsand ownsand") {
 			t.Errorf("%v: stdout repeats the program name: %q", args, res.stdout)
+		}
+	}
+	for _, arg := range []string{"-h", "--help"} {
+		res := r.run("--", arg)
+		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, "unknown command") {
+			t.Errorf("-- %s: %+v, want an unknown command error", arg, res)
 		}
 	}
 	// A subcommand help still lists the subcommand flags.
@@ -442,6 +499,45 @@ func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 	if got := lines(res.stdout, &[2]int{3, 5}); res.code != 255 || !slices.Equal(got, want) {
 		t.Fatalf("splitgap: exit %d and events %q, want exit 255 and %q", res.code, got, want)
 	}
+	for _, tt := range []struct {
+		command string
+		want    []string
+	}{
+		{"invalidutf8", []string{"started", "stdout@0:�z�", "stderr@0:�", "output_truncated", "stdout@8:�", "stderr@3:s", "stderr@4:é", "stderr@6:�", "exited"}},
+		{"invalidutf8split", []string{"started", "stdout@0:�", "stderr@0:�", "stdout@2:z", "stdout@3:�", "output_truncated", "stdout@8:�", "stderr@3:s", "stderr@4:é", "stderr@6:�", "exited"}},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			res := r.run("--format", "json", "sandbox", "exec", r.f.sb, "--", tt.command)
+			if got := lines(res.stdout, &[2]int{5, 8}); res.code != 255 || !slices.Equal(got, tt.want) {
+				t.Fatalf("exit %d and events %q, want exit 255 and %q", res.code, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExecJSONUTF8Partitions(t *testing.T) {
+	t.Parallel()
+	// Include an encoded U+FFFD and a valid four-byte rune alongside malformed bytes.
+	data := []byte("\xff\xfez\xff�😀\xff\xc3")
+	want := strings.ToValidUTF8(string(data), "�")
+	for breaks := 0; breaks < 1<<(len(data)-1); breaks++ {
+		var decoder utf8Stream
+		var output strings.Builder
+		start := 0
+		for end := 1; end <= len(data); end++ {
+			if end < len(data) && breaks&(1<<(end-1)) == 0 {
+				continue
+			}
+			_, text := decoder.decode(int64(start), data[start:end])
+			output.WriteString(text)
+			start = end
+		}
+		_, tail, _ := decoder.flush()
+		output.WriteString(tail)
+		if got := output.String(); got != want {
+			t.Fatalf("partition %b: got %q, want %q", breaks, got, want)
+		}
+	}
 }
 
 func TestSecretsPrintedOnceOnStdout(t *testing.T) {
@@ -496,6 +592,7 @@ type fakeLogto struct {
 	polls                   int
 	refreshes               []string
 	deviceAuthorizationBody string
+	resourceTokenBody       string
 }
 
 func (l *fakeLogto) handler(t *testing.T) http.Handler {
@@ -527,12 +624,55 @@ func (l *fakeLogto) handler(t *testing.T) http.Handler {
 			if r.Form.Get("resource") != DefaultLogtoResource {
 				t.Errorf("refresh without the resource: %v", r.Form)
 			}
+			if l.resourceTokenBody != "" {
+				fmt.Fprint(w, l.resourceTokenBody)
+				return
+			}
 			n := len(l.refreshes)
 			fmt.Fprintf(w, `{"access_token":"jwt-%d","refresh_token":"refresh-%d","expires_in":1}`, n, n+1)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
+}
+
+func TestLoginRejectsInvalidTokenLifetime(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing credentials=%t", existing), func(t *testing.T) {
+			r := newRunner(t)
+			delete(r.env, ownsand.EnvAPIKey)
+			lg := &fakeLogto{resourceTokenBody: `{"access_token":"bad-access","refresh_token":"bad-rotation","expires_in":9223372037}`}
+			ls := httptest.NewServer(lg.handler(t))
+			t.Cleanup(ls.Close)
+			r.env[EnvLogtoEndpoint] = ls.URL
+			r.env[EnvLogtoAppID] = "app"
+			store := credstore.Store{Dir: r.env[EnvConfigDir]}
+			if existing {
+				if err := store.Save(&credstore.Credentials{RefreshToken: "existing"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(store.Path())
+			if existing && err != nil {
+				t.Fatal(err)
+			}
+
+			res := r.run("login", "--no-color")
+			const want = "Open https://login.example/device in a browser and enter the code ABCD-EFGH to sign in.\n" +
+				"error: logto: invalid token response: expires_in must be an integer in the supported duration range\n"
+			if res != (result{code: ExitError, stderr: want}) {
+				t.Errorf("login = %+v, want exit %d and stderr %q", res, ExitError, want)
+			}
+			after, err := os.ReadFile(store.Path())
+			if existing {
+				if err != nil || !bytes.Equal(after, before) {
+					t.Errorf("login changed the existing credential file: %v", err)
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("credential file after rejected login: %v, want no file", err)
+			}
+		})
+	}
 }
 
 func TestLoginStoresUserOnlyCredentialsAndLogout(t *testing.T) {
@@ -617,9 +757,16 @@ func TestLoginAndLogoutRejectOperands(t *testing.T) {
 		{"logout", "--", "extra"},
 		{"login", "extra"},
 		{"login", "--", "extra"},
+		{"--", "logout", "--format", "json"},
+		{"--", "login", "--help"},
+		{"--", "logout", "--"},
 	} {
 		res := r.run(args...)
-		if res.code != ExitUsage || !strings.Contains(res.stderr, "usage: ownsand "+args[0]) {
+		cmd := args[0]
+		if cmd == "--" {
+			cmd = args[1]
+		}
+		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, "usage: ownsand "+cmd) {
 			t.Errorf("%v = %+v, want a usage error", args, res)
 		}
 		after, err := os.ReadFile(path)
@@ -783,18 +930,47 @@ func TestLoginWithoutConfiguration(t *testing.T) {
 }
 
 func TestMemberAcceptReadsSecretFromStdinOrFile(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		contents string
+		fromFile bool
+	}{
+		{name: "stdin", contents: "osi_from_stdin\n"},
+		{name: "file without newline", contents: " osi_from_stdin ", fromFile: true},
+		{name: "file with newline", contents: " osi_from_stdin \nignored second line\n", fromFile: true},
+		{name: "file at read limit", contents: strings.Repeat(" ", 4096-len("osi_from_stdin")) + "osi_from_stdinignored", fromFile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			args := []string{"--no-color", "member", "accept"}
+			if tc.fromFile {
+				file := filepath.Join(t.TempDir(), "secret")
+				if err := os.WriteFile(file, []byte(tc.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--secret-file", file)
+			} else {
+				r.stdin = tc.contents
+			}
+			if res := r.run(args...); res.code != ExitOK {
+				t.Fatalf("member accept: %+v", res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
+				t.Errorf("want one AcceptInvitation request, got %v", calls)
+			}
+		})
+	}
+}
+
+func TestMemberAcceptMissingSecretFile(t *testing.T) {
 	r := newRunner(t)
-	r.stdin = "osi_from_stdin\n"
-	if res := r.run("member", "accept"); res.code != 0 {
-		t.Fatalf("stdin: %+v", res)
+	missing := filepath.Join(t.TempDir(), "missing")
+	res := r.run("--no-color", "member", "accept", "--secret-file", missing)
+	if res.code != ExitError || res.stdout != "" || !strings.HasPrefix(res.stderr, "error: open the secret file: ") {
+		t.Errorf("want the secret-file open error, got %+v", res)
 	}
-	file := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(file, []byte("osi_from_stdin"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.stdin = ""
-	if res := r.run("member", "accept", "--secret-file", file); res.code != 0 {
-		t.Fatalf("file: %+v", res)
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Errorf("API received calls for a missing secret file: %v", calls)
 	}
 }
 
@@ -850,45 +1026,35 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 	}
 }
 
-func TestDeviceSetLimitsRejectsInvalidStoredOvercommit(t *testing.T) {
-	r := newRunner(t)
-	r.f.mu.Lock()
-	r.f.deviceOvercommitPercent = 0
-	r.f.mu.Unlock()
-	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
-	if res.code != ExitUsage || !strings.Contains(res.stderr, "--vcpu-overcommit: invalid limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25") {
-		t.Errorf("expected a usage error for the stored overcommit: %+v", res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"GetDevice"}) {
-		t.Errorf("calls %v, want only GetDevice", calls)
-	}
-}
-
-func TestDeviceSetLimitsKeepsCurrentOvercommit(t *testing.T) {
-	r := newRunner(t)
-	if res := r.run("device", "set-limits", r.f.dev, "--vcpu", "8", "--memory", "16384", "--disk", "200"); res.code != 0 {
-		t.Fatalf("%+v", res)
-	}
-	r.f.mu.Lock()
-	l := r.f.limit
-	r.f.mu.Unlock()
-	if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || l.GetVcpuOvercommitPercent() != 150 {
-		t.Fatalf("limits %v", l)
-	}
-	for _, c := range r.f.callNames() {
-		if c == "UpdateDeviceLimits" {
-			t.Fatal("device set-limits called the legacy UpdateDeviceLimits")
-		}
-	}
-	if res := r.run("device", "set-limits", r.f.dev, "--vcpu", "8", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "110"); res.code != ExitUsage {
-		t.Fatalf("overcommit not in steps of 25 accepted: %+v", res)
+func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		legacy  bool
+		percent int32
+		want    string
+	}{
+		{"invalid stored percentage", false, 0, "limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"},
+		{"older API", true, 150, "limits.vcpu_overcommit_percent: is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			r.f.mu.Lock()
+			r.f.deviceOvercommitPercent = tc.percent
+			r.f.legacyLimitsAPI = tc.legacy
+			r.f.mu.Unlock()
+			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
+			if res.code != ExitError || !strings.Contains(res.stderr, tc.want) {
+				t.Errorf("expected an API error containing %q: %+v", tc.want, res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+				t.Errorf("calls %v, want only ReplaceDeviceLimits", calls)
+			}
+		})
 	}
 }
 
-// TestDeviceSetLimitsOvercommitFlag checks that only an absent
-// --vcpu-overcommit falls back to the device's current value, that every
-// explicit value is validated before any RPC, and that an explicit valid value
-// is sent without a preceding GetDevice.
+// TestDeviceSetLimitsOvercommitFlag checks local validation and the two
+// request modes over Connect.
 func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 	base := []string{"--vcpu", "8", "--memory", "16384", "--disk", "200"}
 	for _, tc := range []struct {
@@ -898,8 +1064,9 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 		wantCalls []string
 		wantPct   int32
 	}{
-		{name: "absent keeps the current value", wantCalls: []string{"GetDevice", "ReplaceDeviceLimits"}, wantPct: 150},
+		{name: "absent keeps the current value", wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 150},
 		{name: "explicit 100", flag: []string{"--vcpu-overcommit", "100"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 100},
+		{name: "explicit 200", flag: []string{"--vcpu-overcommit", "200"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 200},
 		{name: "explicit 400", flag: []string{"--vcpu-overcommit=400"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 400},
 		{name: "explicit 110", flag: []string{"--vcpu-overcommit", "110"}, wantCode: ExitUsage},
 		{name: "explicit -1", flag: []string{"--vcpu-overcommit", "-1"}, wantCode: ExitUsage},
@@ -913,53 +1080,66 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 			if res.code != tc.wantCode {
 				t.Fatalf("exit code %d, want %d: %+v", res.code, tc.wantCode, res)
 			}
-			calls := r.f.callNames()
-			if len(calls) != len(tc.wantCalls) {
+			if calls := r.f.callNames(); !slices.Equal(calls, tc.wantCalls) {
 				t.Fatalf("calls %v, want %v", calls, tc.wantCalls)
 			}
-			for i := range calls {
-				if calls[i] != tc.wantCalls[i] {
-					t.Fatalf("calls %v, want %v", calls, tc.wantCalls)
-				}
-			}
 			r.f.mu.Lock()
-			l := r.f.limit
+			req, percent := r.f.replacement, r.f.deviceOvercommitPercent
 			r.f.mu.Unlock()
 			if tc.wantCode != 0 {
 				if !strings.Contains(res.stderr, "--vcpu-overcommit") || !strings.Contains(res.stderr, "limits.vcpu_overcommit_percent") || !strings.Contains(res.stderr, "100 to 400 in steps of 25") {
 					t.Fatalf("stderr does not name the option, the field and the allowed range: %q", res.stderr)
 				}
-				if l != nil {
-					t.Fatalf("limits were sent: %v", l)
+				if req != nil {
+					t.Fatalf("limits were sent: %v", req)
 				}
 				return
 			}
-			if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || l.VcpuOvercommitPercent == nil || l.GetVcpuOvercommitPercent() != tc.wantPct {
-				t.Fatalf("limits %v, want overcommit %d", l, tc.wantPct)
+			l := req.GetLimits()
+			if l.GetVcpuCount() != 8 || l.GetMemoryMib() != 16384 || l.GetDiskGib() != 200 || percent != tc.wantPct {
+				t.Fatalf("limits %v, stored percentage %d, want %d", l, percent, tc.wantPct)
+			}
+			if len(tc.flag) == 0 {
+				if !req.GetPreserveVcpuOvercommit() || l.VcpuOvercommitPercent != nil {
+					t.Fatalf("expected a preservation request: %v", req)
+				}
+			} else if req.GetPreserveVcpuOvercommit() || l.VcpuOvercommitPercent == nil || l.GetVcpuOvercommitPercent() != tc.wantPct {
+				t.Fatalf("expected a complete replacement: %v", req)
 			}
 		})
 	}
 }
 
 // TestDeviceSetLimitsSendsExplicitZero checks that a zero flag value is sent
-// as a present zero, which the strict RPC accepts, and that every field of
-// the request is present.
+// as a present zero in both replacement modes.
 func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
-	r := newRunner(t)
-	if res := r.run("device", "set-limits", "--vcpu", "0", r.f.dev, "--memory", "0", "--disk", "0", "--vcpu-overcommit", "100"); res.code != 0 {
-		t.Fatalf("%+v", res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-		t.Fatalf("calls %v, want only ReplaceDeviceLimits", calls)
-	}
-	r.f.mu.Lock()
-	l := r.f.limit
-	r.f.mu.Unlock()
-	if l == nil || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil || l.VcpuOvercommitPercent == nil {
-		t.Fatalf("a field is missing in %v", l)
-	}
-	if l.GetVcpuCount() != 0 || l.GetMemoryMib() != 0 || l.GetDiskGib() != 0 || l.GetVcpuOvercommitPercent() != 100 {
-		t.Fatalf("limits %v", l)
+	for _, tc := range []struct {
+		name string
+		flag []string
+	}{
+		{"preserve", nil},
+		{"replace", []string{"--vcpu-overcommit", "100"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			args := []string{"device", "set-limits", "--vcpu", "0", r.f.dev, "--memory", "0", "--disk", "0"}
+			if res := r.run(append(args, tc.flag...)...); res.code != 0 {
+				t.Fatalf("%+v", res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+				t.Fatalf("calls %v, want only ReplaceDeviceLimits", calls)
+			}
+			r.f.mu.Lock()
+			req := r.f.replacement
+			r.f.mu.Unlock()
+			l := req.GetLimits()
+			if l == nil || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil {
+				t.Fatalf("a capacity is missing in %v", req)
+			}
+			if l.GetVcpuCount() != 0 || l.GetMemoryMib() != 0 || l.GetDiskGib() != 0 {
+				t.Fatalf("capacities are not zero in %v", req)
+			}
+		})
 	}
 }
 
@@ -1462,6 +1642,44 @@ func TestListOutputAndColor(t *testing.T) {
 	}
 }
 
+func TestListOutputWithOptionTerminator(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+		wantJSON bool
+	}{
+		{"root terminator before global flag", []string{"--", "org", "list", "--format", "json"}, ExitUsage, false},
+		{"root terminator before command flag", []string{"--", "org", "list", "--page-size", "1"}, ExitUsage, false},
+		{"root terminator before help flag", []string{"--", "org", "list", "--help"}, ExitUsage, false},
+		{"literal second dash dash", []string{"--", "org", "list", "--"}, ExitUsage, false},
+		{"command terminator", []string{"org", "list", "--", "--format", "json"}, ExitUsage, false},
+		{"root terminator before command words", []string{"--", "org", "list"}, ExitOK, false},
+		{"global flag before root terminator", []string{"--format", "json", "--", "org", "list"}, ExitOK, true},
+		{"global flag after command words", []string{"org", "list", "--format", "json"}, ExitOK, true},
+		{"dash dash as flag value", []string{"--org", "--", "org", "list", "--format", "json"}, ExitOK, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			res := r.run(tc.args...)
+			if res.code != tc.wantCode {
+				t.Fatalf("%v: got %+v, want exit %d", tc.args, res, tc.wantCode)
+			}
+			calls := r.f.callNames()
+			if tc.wantCode == ExitUsage {
+				if res.stdout != "" || !strings.Contains(res.stderr, "usage: ownsand org list [flags]") || len(calls) != 0 {
+					t.Fatalf("%v: got %+v and RPCs %v, want an org list usage error and no RPCs", tc.args, res, calls)
+				}
+				return
+			}
+			if !strings.Contains(res.stdout, "acme") || json.Valid([]byte(res.stdout)) != tc.wantJSON ||
+				!slices.Equal(calls, []string{"ListOrganizations"}) {
+				t.Fatalf("%v: got %+v and RPCs %v, want org list output (JSON=%t) from one ListOrganizations RPC", tc.args, res, calls, tc.wantJSON)
+			}
+		})
+	}
+}
+
 func TestVerboseLogsNeverContainSecretsOrContent(t *testing.T) {
 	r := newRunner(t)
 	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo", "topsecret-arg")
@@ -1506,6 +1724,7 @@ func TestExecArgumentForms(t *testing.T) {
 		{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
 		{"sandbox", "exec", r.f.sb, "--env", "A=B", "echo", "-n", "x"},
 		{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
+		{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"},
 	} {
 		res := r.run(args...)
 		if res.code != 0 || res.stdout != "-n x\n" {

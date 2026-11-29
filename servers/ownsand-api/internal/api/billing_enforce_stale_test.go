@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -93,7 +94,7 @@ type staleFixture struct {
 
 func newStaleFixture(t *testing.T) *staleFixture {
 	t.Helper()
-	env, _ := billingEnvWith(t, func(o *app.Options) {
+	env, fake := billingEnvWith(t, func(o *app.Options) {
 		// Keep replies pending through the 10-second Eventually window
 		// and the database update that changes the victim's phase.
 		o.Timing.CommandWait = 30 * time.Second
@@ -102,8 +103,14 @@ func newStaleFixture(t *testing.T) *staleFixture {
 	// limit leaves half the pool free for other work, including setPhase.
 	replyLimit := min(billingEnforceSlots, max(1, int(env.DB.Pool.Config().MaxConns)/2))
 	ctx := context.Background()
-	a := env.NewOrg("alice")
-	b := env.NewOrg("bob")
+	// Link through the fake delino-accounts, not with env.AllowBilling. The
+	// link presence scan of a control plane that holds the lease asks
+	// delino-accounts for every cached link and removes a link that it does
+	// not know. A link that exists only in the database is removed when a
+	// scan runs after the organizations exist, and setPhase then cannot
+	// write a phase that needs a link.
+	a := linkedOrg(t, env, fake, "alice", billingAccountA)
+	b := linkedOrg(t, env, fake, "bob", billingAccountB)
 	f := &staleFixture{env: env, hog: a, victim: b, replyLimit: replyLimit}
 	if b.ID < a.ID {
 		f.hog, f.victim = b, a
@@ -151,10 +158,32 @@ func (f *staleFixture) setPhase(t *testing.T, org *testenv.Org, phase ownsandv1.
 	}
 }
 
-// startPass starts an enforcement pass in the background.
-func (f *staleFixture) startPass() {
+type stalePassTargets struct {
+	pause, resume []string
+}
+
+// startPass starts an enforcement pass and waits for its target lists.
+func (f *staleFixture) startPass(t *testing.T, targetList string) stalePassTargets {
+	t.Helper()
+	selected := make(chan stalePassTargets, 1)
 	f.passDone = make(chan error, 1)
-	go func() { f.passDone <- f.env.App.Enforcer.Pass(context.Background()) }()
+	go func() {
+		defer close(selected)
+		f.passDone <- f.env.App.Enforcer.PassWithTargetsForTest(t.Context(), func(pause, resume []string) {
+			selected <- stalePassTargets{pause: pause, resume: resume}
+		})
+	}()
+	var targets stalePassTargets
+	select {
+	case lists, ok := <-selected:
+		if !ok {
+			t.Fatalf("did not observe the %s target list for sandbox %s: enforcement pass returned %v", targetList, f.victimSandbox, <-f.passDone)
+		}
+		targets = lists
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for the %s target list for sandbox %s", targetList, f.victimSandbox)
+	}
+	return targets
 }
 
 func (f *staleFixture) waitForHeldReplies(t *testing.T, hold *slotHolder) {
@@ -188,7 +217,10 @@ func TestBillingPauseDroppedAfterRecoveryWhileQueued(t *testing.T) {
 	f.setPhase(t, f.hog, billing.PhaseSuspended)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
 
-	f.startPass()
+	targets := f.startPass(t, "pause")
+	if !slices.Contains(targets.pause, f.victimSandbox) {
+		t.Fatalf("pause target list %v is missing sandbox %s", targets.pause, f.victimSandbox)
+	}
 	f.waitForHeldReplies(t, hold)
 	// The victim's target was selected while it was suspended; its recovery
 	// commits before the sandbox reaches a slot.
@@ -245,7 +277,10 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 	f.setPhase(t, f.hog, billing.PhaseAllowed)
 	f.setPhase(t, f.victim, billing.PhaseAllowed)
 
-	f.startPass()
+	targets := f.startPass(t, "resume")
+	if !slices.Contains(targets.resume, f.victimSandbox) {
+		t.Fatalf("resume target list %v is missing sandbox %s", targets.resume, f.victimSandbox)
+	}
 	f.waitForHeldReplies(t, hold)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
 	hold.Release()

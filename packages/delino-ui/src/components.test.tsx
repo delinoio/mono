@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,6 +12,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import {
+  findUiSdkStylesheetImports,
+  importsUiSdkStylesheet,
+} from "./__tests__/stylesheet-imports.ts";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -976,6 +981,30 @@ describe("panel autofocus boundaries", () => {
             });
           });
         }
+
+        for (const autoFocus of [true, undefined]) {
+          test(`skips a disabled ${Field.name} marker when the next field has autoFocus=${autoFocus}`, async () => {
+            render(
+              <PanelFixture panel={panel} useTrigger>
+                <Field label="Unavailable" disabled autoFocus />
+                <Field label="Critical" autoFocus={autoFocus} />
+              </PanelFixture>,
+            );
+            const opener = await openPanel();
+            expect(
+              screen
+                .getByLabelText("Unavailable")
+                .hasAttribute("data-autofocus"),
+            ).toBe(false);
+            const target = autoFocus
+              ? screen.getByLabelText("Critical")
+              : screen.getByRole("button", { name: "Cancel" });
+            await waitFor(() => expect(document.activeElement).toBe(target));
+
+            await closePanel(autoFocus ? "Escape" : "Cancel");
+            await waitFor(() => expect(document.activeElement).toBe(opener));
+          });
+        }
       }
 
       test("restores focus to the SDK trigger", async () => {
@@ -1030,30 +1059,6 @@ describe("panel autofocus boundaries", () => {
   });
 
   describe("Dialog autofocus across opens", () => {
-    for (const Field of fields) {
-      for (const autoFocus of [true, undefined]) {
-        test(`skips a disabled ${Field.name} marker when the next field has autoFocus=${autoFocus}`, async () => {
-          render(
-            <PanelFixture panel={panels[0]} useTrigger>
-              <Field label="Unavailable" disabled autoFocus />
-              <Field label="Critical" autoFocus={autoFocus} />
-            </PanelFixture>,
-          );
-          const opener = await openPanel();
-          expect(
-            screen.getByLabelText("Unavailable").hasAttribute("data-autofocus"),
-          ).toBe(false);
-          const target = autoFocus
-            ? screen.getByLabelText("Critical")
-            : screen.getByRole("button", { name: "Cancel" });
-          await waitFor(() => expect(document.activeElement).toBe(target));
-
-          await closePanel(autoFocus ? "Escape" : "Cancel");
-          await waitFor(() => expect(document.activeElement).toBe(opener));
-        });
-      }
-    }
-
     function EditDialog({
       Field,
       autoFocus,
@@ -1542,6 +1547,117 @@ describe("Select", () => {
 
     const trigger = screen.getByRole("combobox", { name: "Role" });
     expect(trigger.textContent).toContain("Editor");
+  });
+
+  test.each([
+    { mode: "controlled", selection: { value: "org-1" } },
+    { mode: "uncontrolled", selection: { defaultValue: "org-1" } },
+  ])(
+    "refreshes the closed $mode trigger when the selected option text changes",
+    async ({ selection }) => {
+      const onValueChange = rs.fn();
+      function picker(name: string) {
+        return (
+          <Select
+            label="Organization"
+            {...selection}
+            onValueChange={onValueChange}
+          >
+            <>
+              <SelectOption value="org-1">{name}</SelectOption>
+              <SelectOption value="org-2">Second organization</SelectOption>
+            </>
+          </Select>
+        );
+      }
+
+      const { rerender } = render(picker("Old name"));
+      const trigger = screen.getByRole("combobox", { name: "Organization" });
+      expect(trigger.textContent).toBe("Old name");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      rerender(picker("New name"));
+
+      expect(trigger.textContent).toBe("New name");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(onValueChange).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      const updatedOption = screen.getByRole("option", { name: "New name" });
+      expect(updatedOption.getAttribute("aria-selected")).toBe("true");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("option", { name: "Second organization" }),
+        );
+      });
+      expect(onValueChange).toHaveBeenCalledTimes(1);
+      expect(onValueChange.mock.calls[0]?.[0]).toBe("org-2");
+    },
+  );
+
+  test("refreshes a changed explicit label while the list stays closed", () => {
+    const onValueChange = rs.fn();
+    function picker(label: string) {
+      return (
+        <Select
+          label="Organization"
+          defaultValue="org-1"
+          onValueChange={onValueChange}
+        >
+          <SelectOption value="org-1" label={label}>
+            Different child text
+          </SelectOption>
+        </Select>
+      );
+    }
+
+    const { rerender } = render(picker("Old label"));
+    const trigger = screen.getByRole("combobox", { name: "Organization" });
+    expect(trigger.textContent).toBe("Old label");
+
+    rerender(picker("New label"));
+
+    expect(trigger.textContent).toBe("New label");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  test("keeps the SDK label resolver, custom option label and unmatched value", async () => {
+    function CustomOption() {
+      return <SelectOption value="custom">Custom option</SelectOption>;
+    }
+
+    render(
+      <>
+        <Select
+          label="Resolver"
+          defaultValue="org-1"
+          itemToLabel={(value) => `Resolved ${value}`}
+        >
+          <SelectOption value="org-1">Declarative label</SelectOption>
+        </Select>
+        <Select label="Custom" defaultValue="custom">
+          <CustomOption />
+        </Select>
+        <Select label="Unmatched" defaultValue="unknown">
+          <SelectOption value="org-1">Declarative label</SelectOption>
+        </Select>
+      </>,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Resolver" }).textContent).toBe(
+      "Resolved org-1",
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "Custom" }).textContent).toBe(
+        "Custom option",
+      );
+    });
+    expect(
+      screen.getByRole("combobox", { name: "Unmatched" }).textContent,
+    ).toBe("unknown");
   });
 
   describe("option text", () => {
@@ -2144,17 +2260,14 @@ describe("ToastRegion", () => {
       const exportsField = JSON.stringify(
         (JSON.parse(manifest) as { exports?: unknown }).exports ?? {},
       );
-      expect(exportsField).not.toContain("@ui-sdk");
-      expect(css).not.toMatch(/@import[^;]*ui-sdk/);
-      const sourceFiles = readdirSync(new URL("./", import.meta.url)).filter(
-        (name) => /\.(css|ts|tsx)$/.test(name) && !name.endsWith(".test.tsx"),
+      expect(exportsField, "package.json").not.toContain("@ui-sdk");
+      expect(
+        importsUiSdkStylesheet("src/styles.css", css),
+        "src/styles.css",
+      ).toBe(false);
+      expect(findUiSdkStylesheetImports(fileURLToPath(packageRoot))).toEqual(
+        [],
       );
-      for (const name of sourceFiles) {
-        const text = readFileSync(new URL(name, import.meta.url), "utf8");
-        expect(text, name).not.toMatch(
-          /(?:@import|import|export)[^;\n]*@ui-sdk\/[^"';\n]*\.css/,
-        );
-      }
     });
   });
 

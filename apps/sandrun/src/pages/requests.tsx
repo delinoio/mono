@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
@@ -9,6 +10,7 @@ import {
   RequestState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { useState } from "react";
 import { invalidateServices, PAGE_SIZE } from "../api.ts";
@@ -82,6 +84,20 @@ export function RequestsPage() {
   const [profileId, setProfileId] = useState("");
   const [includeEnded, setIncludeEnded] = useState(false);
   const [canceling, setCanceling] = useState<Request>();
+  const [showCancellationRejection, setShowCancellationRejection] =
+    useState(false);
+  // Keep rejections with the query cache so they also cover stale filtered
+  // lists and cached rows shown after navigating back to Requests.
+  const rejectedCancellationsKey = [
+    "rejectedRequestCancellations",
+    organizationId,
+  ];
+  const { data: rejectedAttempts } = useQuery<ReadonlyMap<string, number>>({
+    queryKey: rejectedCancellationsKey,
+    queryFn: skipToken,
+  });
+  const isCancellationRejected = (request: Request) =>
+    request.startAttempts <= (rejectedAttempts?.get(request.requestId) ?? -1);
   const { query: profiles, profileNames } =
     useWorkRunnerProfiles(organizationId);
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
@@ -107,10 +123,14 @@ export function RequestsPage() {
     },
   );
   const cancel = useMutation(WorkService.method.cancelRequest, {
-    onSuccess: () => invalidateServices(queryClient, WorkService),
+    onSuccess: () =>
+      invalidateServices(queryClient, WorkService, DevSessionService),
   });
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
+  if (!admin && canceling !== undefined) {
+    setCanceling(undefined);
+  }
 
   return (
     <>
@@ -158,14 +178,25 @@ export function RequestsPage() {
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
       </div>
+      {showCancellationRejection ? (
+        <div className="notice" role="alert">
+          <p>{t("requests.cancellationRejected")}</p>
+        </div>
+      ) : null}
       <RunnerProfileNotice query={profiles} />
       <QueryBoundary query={list} loading={t("requests.loading")}>
         {(data) => {
           const requests = new Map<string, Request>();
-          // A change in queue order can repeat a request at a page boundary.
+          // An ended request can move across a page boundary. Updating the
+          // existing entry keeps its position while showing the terminal data.
           for (const page of data.pages) {
             for (const request of page.requests) {
-              if (!requests.has(request.requestId)) {
+              const existing = requests.get(request.requestId);
+              if (
+                !existing ||
+                (!TERMINAL_REQUEST_STATES.has(existing.state) &&
+                  TERMINAL_REQUEST_STATES.has(request.state))
+              ) {
                 requests.set(request.requestId, request);
               }
             }
@@ -229,11 +260,15 @@ export function RequestsPage() {
                         <td>{formatTime(r.queuedAt, lang)}</td>
                         {admin ? (
                           <td>
-                            {r.state === RequestState.QUEUED ? (
+                            {r.state === RequestState.QUEUED &&
+                            !isCancellationRejected(r) ? (
                               <Button
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
-                                onClick={() => setCanceling(r)}
+                                onClick={() => {
+                                  setShowCancellationRejection(false);
+                                  setCanceling(r);
+                                }}
                               >
                                 {t("common.cancel")}
                               </Button>
@@ -251,17 +286,43 @@ export function RequestsPage() {
       </QueryBoundary>
       <ListPagination query={list} />
       <ConfirmDialog
-        open={canceling !== undefined}
+        open={admin && canceling !== undefined}
         onOpenChange={(open) => !open && setCanceling(undefined)}
         title={t("requests.cancelDialog.title")}
         description={t("requests.cancelDialog.description")}
         confirmLabel={t("requests.cancelDialog.confirm")}
-        onConfirm={() =>
-          cancel.mutateAsync({
-            organizationId,
-            requestId: canceling!.requestId,
-          })
+        confirmDisabled={
+          canceling !== undefined && isCancellationRejected(canceling)
         }
+        onConfirm={async (opening) => {
+          if (!admin || canceling === undefined) return;
+          const { requestId, startAttempts } = canceling;
+          try {
+            await cancel.mutateAsync({ organizationId, requestId });
+          } catch (error) {
+            if (
+              !(error instanceof ConnectError) ||
+              error.code !== Code.FailedPrecondition
+            ) {
+              throw error;
+            }
+            // A request can return to the queue after a failed runner start.
+            // A higher start-attempt count identifies that new queue entry.
+            queryClient.setQueryData<ReadonlyMap<string, number>>(
+              rejectedCancellationsKey,
+              (previous) =>
+                new Map(previous).set(
+                  requestId,
+                  Math.max(previous?.get(requestId) ?? -1, startAttempts),
+                ),
+            );
+            if (opening.isCurrent()) {
+              setShowCancellationRejection(true);
+              setCanceling(undefined);
+            }
+            await invalidateServices(queryClient, WorkService);
+          }
+        }}
       />
     </>
   );

@@ -161,6 +161,11 @@ func (h SnapshotHandler) CreateSnapshot(ctx context.Context, req *connect.Reques
 		return err
 	})
 	if err != nil {
+		// A returned snapshot means the INSERT callback succeeded and the
+		// error came from COMMIT. Recover before returning the original error.
+		if snap != nil && db.IsCommitOutcomeUnknown(err) {
+			h.recoverSnapshotCreateCommit(ctx, conn, orgID, sandboxID, snap.pb.GetSnapshotId(), err)
+		}
 		return nil, h.internal(ctx, "create snapshot", err)
 	}
 	if _, err := h.sendCommand(ctx, conn, commandInfo{kind: cmdCreateSnapshot, orgID: orgID, sandboxID: snap.pb.GetSourceSandboxId(), snapshotID: snap.pb.GetSnapshotId()},
@@ -194,6 +199,44 @@ func (h SnapshotHandler) CreateSnapshot(ctx context.Context, req *connect.Reques
 		return nil, errUnavailable("the agent channel closed")
 	}
 	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: snap.pb}), nil
+}
+
+// recoverSnapshotCreateCommit settles a possibly committed insert whose
+// command was never sent. A missing or already settled record is resolved.
+func (s *Service) recoverSnapshotCreateCommit(ctx context.Context, conn *hub.Conn, orgID, sandboxID, snapshotID string, commitErr error) {
+	attrs := []any{slog.String("snapshot_id", snapshotID), slog.String("channel_id", conn.ID)}
+	var applied bool
+	attempts, channelClosed, err := s.failUnsentCreate(ctx, conn, "snapshot_create_fail_transition_retry", attrs, func(dbCtx context.Context) error {
+		applied = false
+		return s.DB.InTx(dbCtx, func(tx pgx.Tx) error {
+			if err := lockOrganizationShare(dbCtx, tx, orgID); err != nil {
+				if connect.CodeOf(err) == connect.CodeNotFound {
+					return nil // Deleting the organization also deletes its snapshots.
+				}
+				return err
+			}
+			// Wait on the same source row as the INSERT transaction. A
+			// snapshot lookup could miss that transaction's uncommitted row.
+			var locked int
+			err := tx.QueryRow(dbCtx, "SELECT 1 FROM sandboxes WHERE organization_id = $1 AND sandbox_id = $2 FOR UPDATE", orgID, sandboxID).Scan(&locked)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// A snapshot can outlive its source sandbox. This statement gets
+			// a fresh read-committed view after the source lock wait.
+			tag, err := tx.Exec(dbCtx, "UPDATE snapshots SET state = $3 WHERE organization_id = $1 AND snapshot_id = $2 AND state = $4",
+				orgID, snapshotID, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED), int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING))
+			applied = tag.RowsAffected() > 0
+			return err
+		})
+	})
+	attrs = append(attrs, slog.Any("commit_error", commitErr), slog.Bool("applied", err == nil && applied),
+		slog.Int("attempts", attempts), slog.Bool("channel_closed", channelClosed))
+	if err != nil {
+		s.Logger.ErrorContext(ctx, "snapshot_create_fail_transition_failed", append(attrs, slog.Any("error", err))...)
+	} else {
+		s.Logger.WarnContext(ctx, "snapshot_create_commit_failed", attrs...)
+	}
 }
 
 // applySnapshotResult retries database errors because the agent sends the
@@ -742,6 +785,9 @@ func (h SnapshotHandler) DeleteSnapshot(ctx context.Context, req *connect.Reques
 		}
 		snapshotID, err := normalizeID("snapshot_id", req.Msg.GetSnapshotId())
 		if err != nil {
+			return err
+		}
+		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
 		sn, err := loadSnapshot(ctx, tx, orgID, snapshotID, true)

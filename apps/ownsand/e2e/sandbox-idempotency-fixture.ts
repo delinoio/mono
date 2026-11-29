@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { type Code, ConnectError, createClient } from "@connectrpc/connect";
-import { BaseImage } from "@delino/ownsand-protos/v1/common_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  type Arch,
+  BaseImage,
+  type HostOs,
+} from "@delino/ownsand-protos/v1/common_pb";
+import { GuestOs } from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  type ListSandboxesRequest,
+  type Placement,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
 const client = createClient(SandboxService, createMockTransport());
@@ -88,22 +98,133 @@ async function createSandboxWithTtls(
   }
 }
 
+async function createSandboxWithPlacement(
+  idempotencyKey: string,
+  placement?: Pick<Placement, "deviceId" | "hostOs" | "arch">,
+): Promise<
+  | { sandboxId: string; deviceId: string; hostOs: HostOs; arch: Arch }
+  | { code: Code }
+> {
+  try {
+    const { sandbox } = await client.createSandbox({
+      ...createRequest,
+      idempotencyKey,
+      idleTtl: { seconds: 600n },
+      maxTtl: { seconds: 3600n },
+      placement,
+    });
+    if (!sandbox) throw new Error("CreateSandbox returned no sandbox");
+    const { sandboxId, deviceId, hostOs, arch } = sandbox;
+    return { sandboxId, deviceId, hostOs, arch };
+  } catch (error) {
+    if (error instanceof ConnectError) return { code: error.code };
+    throw error;
+  }
+}
+
 async function listSandboxIds() {
   const { sandboxes } = await client.listSandboxes({ organizationId });
   return sandboxes.map((sandbox) => sandbox.sandboxId);
 }
 
-declare global {
-  interface Window {
-    createSandboxForIdempotencyTest: typeof createSandbox;
-    createSandboxWithTtls: typeof createSandboxWithTtls;
-    listSandboxIds: typeof listSandboxIds;
+async function listSandboxesForFilterTest(
+  filter: Partial<
+    Pick<
+      ListSandboxesRequest,
+      "state" | "includeEnded" | "deviceId" | "pageSize" | "pageToken"
+    >
+  >,
+): Promise<
+  { ids: string[]; nextPageToken: string } | { code: Code; rawMessage: string }
+> {
+  try {
+    const { sandboxes, nextPageToken } = await client.listSandboxes({
+      organizationId,
+      ...filter,
+    });
+    return {
+      ids: sandboxes.map((sandbox) => sandbox.sandboxId),
+      nextPageToken,
+    };
+  } catch (error) {
+    if (error instanceof ConnectError) {
+      return { code: error.code, rawMessage: error.rawMessage };
+    }
+    throw error;
   }
 }
 
+function sandboxPlacementFixture(windows?: "offline" | "both") {
+  const windowsCapabilities = {
+    guestOses: [GuestOs.LINUX, GuestOs.WINDOWS],
+    builtBaseImages: [BaseImage.LINUX, BaseImage.WINDOWS],
+  };
+  const transport = createMockTransport({
+    deviceCapabilities: {
+      ...(windows && { [MOCK_IDS.studioMac]: windowsCapabilities }),
+      ...(windows === "both" && { [MOCK_IDS.buildBox]: windowsCapabilities }),
+    },
+  });
+  const sandboxes = createClient(SandboxService, transport);
+  const devices = createClient(DeviceService, transport);
+
+  return {
+    buildBoxId: MOCK_IDS.buildBox,
+    studioMacId: MOCK_IDS.studioMac,
+    async create(
+      image: BaseImage,
+      idempotencyKey: string,
+      deviceId?: string,
+    ): Promise<{ deviceId: string } | { code: Code }> {
+      try {
+        const { sandbox } = await sandboxes.createSandbox({
+          ...createRequest,
+          source: { source: { case: "baseImage", value: image } },
+          idempotencyKey,
+          idleTtl: { seconds: 600n },
+          maxTtl: { seconds: 3600n },
+          placement: deviceId === undefined ? undefined : { deviceId },
+        });
+        if (!sandbox) throw new Error("CreateSandbox returned no sandbox");
+        return { deviceId: sandbox.deviceId };
+      } catch (error) {
+        if (error instanceof ConnectError) return { code: error.code };
+        throw error;
+      }
+    },
+    async listIds() {
+      const { sandboxes: listed } = await sandboxes.listSandboxes({
+        organizationId,
+        includeEnded: true,
+      });
+      return listed.map((sandbox) => sandbox.sandboxId);
+    },
+    async removeStudioMac() {
+      await devices.removeDevice({
+        organizationId,
+        deviceId: MOCK_IDS.studioMac,
+      });
+    },
+  };
+}
+
+declare global {
+  interface Window {
+    sandboxPlacementFixture: typeof sandboxPlacementFixture;
+    createSandboxForIdempotencyTest: typeof createSandbox;
+    createSandboxWithTtls: typeof createSandboxWithTtls;
+    createSandboxWithPlacement: typeof createSandboxWithPlacement;
+    listSandboxIds: typeof listSandboxIds;
+    listSandboxesForFilterTest: typeof listSandboxesForFilterTest;
+  }
+}
+
+window.sandboxPlacementFixture = sandboxPlacementFixture;
 window.createSandboxForIdempotencyTest = createSandbox;
 window.createSandboxWithTtls = createSandboxWithTtls;
+window.createSandboxWithPlacement = createSandboxWithPlacement;
 window.listSandboxIds = listSandboxIds;
+window.listSandboxesForFilterTest = listSandboxesForFilterTest;
 
 const ready = document.createElement("p");
 ready.textContent = "Sandbox RPC fixture ready";

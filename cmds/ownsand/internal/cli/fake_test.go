@@ -8,8 +8,8 @@ package cli
 // peer-to-peer path.
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"math"
 	"net/http"
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -51,9 +52,10 @@ type fakeServer struct {
 	auths  []string
 	calls  []string
 	files  map[string][]byte
-	// limit is the last limits input of ReplaceDeviceLimits; its optional
-	// fields keep the presence that the CLI sent.
-	limit *ownsandv1.DeviceLimitsInput
+	// replacement captures the request, including optional field presence.
+	replacement *ownsandv1.ReplaceDeviceLimitsRequest
+	// legacyLimitsAPI ignores the preservation flag, as an older API does.
+	legacyLimitsAPI bool
 	// deviceOvercommitPercent is the stored percentage that GetDevice returns.
 	deviceOvercommitPercent int32
 	creat                   []*ownsandv1.CreateSandboxRequest
@@ -61,12 +63,14 @@ type fakeServer struct {
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
 	writes     int
+	fileWrites map[string]*fakeRelayWrite
 	// execIDs are the exec IDs of the relay Exec requests, in order.
 	execIDs []string
 	// billing and usage are the BillingService state; usage is served only
-	// while billing.linked is true.
-	billing *ownsandv1.OrganizationBilling
-	usage   *ownsandv1.GetBillingUsageResponse
+	// while billing.linked is true. Only an owner sees billingAccountID in status.
+	billing          *ownsandv1.OrganizationBilling
+	billingAccountID string
+	usage            *ownsandv1.GetBillingUsageResponse
 	// reject, when set, is the error of CreateSandbox, AuthorizeRelay and
 	// the relay RPCs, as billing enforcement returns it.
 	reject error
@@ -76,6 +80,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 	f := &fakeServer{
 		t: t, org: newID(t), sb: newID(t), dev: newID(t),
 		files: map[string][]byte{}, deviceOvercommitPercent: 150,
+		fileWrites: make(map[string]*fakeRelayWrite),
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
@@ -187,11 +192,26 @@ func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetD
 // ReplaceDeviceLimits is the only limits RPC that the fake implements, so a
 // CLI that called the legacy UpdateDeviceLimits would fail with unimplemented.
 func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[ownsandv1.ReplaceDeviceLimitsRequest]) (*connect.Response[ownsandv1.ReplaceDeviceLimitsResponse], error) {
-	in := r.Msg.GetLimits()
 	h.f.mu.Lock()
-	h.f.limit = in
-	h.f.mu.Unlock()
-	limits := &ownsandv1.DeviceLimits{VcpuCount: in.GetVcpuCount(), MemoryMib: in.GetMemoryMib(), DiskGib: in.GetDiskGib(), VcpuOvercommitPercent: in.GetVcpuOvercommitPercent()}
+	defer h.f.mu.Unlock()
+	h.f.replacement = r.Msg
+	check := validate.ReplaceDeviceLimitsInput
+	if h.f.legacyLimitsAPI {
+		check = func(req *ownsandv1.ReplaceDeviceLimitsRequest) (*ownsandv1.DeviceLimits, error) {
+			return validate.DeviceLimitsInput(req.GetLimits())
+		}
+	}
+	limits, err := check(r.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if !h.f.legacyLimitsAPI && r.Msg.GetPreserveVcpuOvercommit() {
+		limits.VcpuOvercommitPercent = h.f.deviceOvercommitPercent
+		if err := validate.DeviceLimits(limits); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
+	h.f.deviceOvercommitPercent = limits.GetVcpuOvercommitPercent()
 	return connect.NewResponse(&ownsandv1.ReplaceDeviceLimitsResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 
@@ -261,6 +281,10 @@ func stdout(off int64, s string) *ownsandv1.ExecEvent {
 	return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: off, Data: []byte(s)}}}
 }
 
+func stderr(off int64, s string) *ownsandv1.ExecEvent {
+	return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stderr{Stderr: &ownsandv1.ExecOutput{Offset: off, Data: []byte(s)}}}
+}
+
 const (
 	execFailureDiagnostic = "program missing\nline two\t日本語"
 	execDeniedDiagnostic  = "request denied\r\nline two"
@@ -315,6 +339,15 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 		events = append(events, stdout(0, "a\xe2\x82"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: 5}}},
 			stdout(5, "\xacz"), exited(0, false))
+	case "invalidutf8":
+		events = append(events, stdout(0, "\xff\xfez\xff\xc3"), stderr(0, "\xff\xfe"),
+			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: 8}}},
+			stdout(8, "\xff\xc3"), stderr(2, "\xfds\xc3"), stderr(5, "\xa9\xc3"), exited(0, false))
+	case "invalidutf8split":
+		// The same byte spans, with more chunk boundaries and an implicit stdout gap.
+		events = append(events, stdout(0, "\xff"), stderr(0, "\xff"), stdout(1, "\xfez"), stderr(1, "\xfe"),
+			stdout(3, "\xff"), stdout(4, "\xc3"), stdout(8, "\xff"), stderr(2, "\xfds\xc3"),
+			stderr(5, "\xa9"), stdout(9, "\xc3"), stderr(6, "\xc3"), exited(0, false))
 	case "trunc":
 		events = append(events, stdout(0, "ab"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: 5}}},
@@ -361,20 +394,85 @@ func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.Rea
 	}})
 }
 
+// fakeRelayWrite holds staging and the finish result under fakeServer.mu.
+type fakeRelayWrite struct {
+	path string
+	// Map only received bytes so sparse offsets do not determine allocation size.
+	data         map[int64]byte
+	end          int64
+	result       *ownsandv1.WriteFileResponse
+	finishMode   uint32
+	finishDigest [sha256.Size]byte
+}
+
 func (h *fakeRelay) WriteFile(_ context.Context, r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	h.f.writes++
-	key := "write:" + r.Msg.GetWriteId()
-	if r.Msg.GetPath() != "" {
-		h.f.files[key+":path"] = []byte(r.Msg.GetPath())
-	}
-	h.f.files[key] = append(h.f.files[key], r.Msg.GetData()...)
-	res := &ownsandv1.WriteFileResponse{WriteId: r.Msg.GetWriteId(), Offset: r.Msg.GetOffset(), Length: int64(len(r.Msg.GetData()))}
-	if fin := r.Msg.GetFinish(); fin != nil {
+	req := r.Msg
+	fin := req.GetFinish()
+	if fin != nil {
 		h.f.writeModes = append(h.f.writeModes, fin.GetMode())
-		h.f.files[string(h.f.files[key+":path"])] = bytes.Clone(h.f.files[key])
-		res.Finished, res.SizeBytes = true, fin.GetSizeBytes()
 	}
+	id, path, offset, data := req.GetWriteId(), req.GetPath(), req.GetOffset(), req.GetData()
+	length := int64(len(data))
+	if offset < 0 || offset > math.MaxInt64-length {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid chunk offset"))
+	}
+	write := h.f.fileWrites[id]
+	if write == nil {
+		if path == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("first write request requires a path"))
+		}
+		write = &fakeRelayWrite{path: path, data: make(map[int64]byte)}
+		h.f.fileWrites[id] = write
+	} else if path != "" && path != write.path {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("write ID is bound to another path"))
+	}
+	if result := write.result; result != nil {
+		if fin == nil || fin.GetSizeBytes() != result.GetSizeBytes() || fin.GetMode() != write.finishMode ||
+			offset != result.GetOffset() || length != result.GetLength() || sha256.Sum256(data) != write.finishDigest {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("write already finished with different fields"))
+		}
+		return connect.NewResponse(proto.CloneOf(result)), nil
+	}
+	if err := write.stage(offset, data); err != nil {
+		return nil, err
+	}
+	res := &ownsandv1.WriteFileResponse{WriteId: id, Offset: offset, Length: length}
+	if fin == nil {
+		return connect.NewResponse(res), nil
+	}
+	size := fin.GetSizeBytes()
+	// Each covered offset contributes one byte. The count and largest end
+	// together rule out both gaps and bytes beyond the declared size.
+	if size != int64(len(write.data)) || size != write.end {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("written ranges do not cover exactly [0, size_bytes)"))
+	}
+	published := make([]byte, len(write.data))
+	for offset, b := range write.data {
+		published[offset] = b
+	}
+	h.f.files[write.path] = published
+	write.data = nil
+	res.Finished, res.SizeBytes = true, size
+	write.result = proto.CloneOf(res)
+	write.finishMode, write.finishDigest = fin.GetMode(), sha256.Sum256(data)
 	return connect.NewResponse(res), nil
+}
+
+func (w *fakeRelayWrite) stage(offset int64, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	for i, b := range data {
+		if existing, ok := w.data[offset+int64(i)]; ok && existing != b {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("chunk overlaps written bytes with different content"))
+		}
+	}
+	for i, b := range data {
+		w.data[offset+int64(i)] = b
+	}
+	w.end = max(w.end, offset+int64(len(data)))
+	return nil
 }

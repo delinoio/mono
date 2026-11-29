@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rstest, test } from "@rstest/core";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
@@ -67,6 +66,26 @@ describe("client configuration", () => {
       expect(fetch).not.toHaveBeenCalled();
     },
   );
+
+  test.each([
+    ["tab in the hostname", "https://ap\ti.test"],
+    ["line feed in the hostname", "https://ap\ni.test"],
+    ["carriage return in the hostname", "https://ap\ri.test"],
+    ["tab in the port", "http://api.test:80\t80/"],
+    ["line feed in an IPv6 address", "http://[::\n1]:8080/"],
+  ])("rejects an origin with a %s", (_description, origin) => {
+    const fetch = rstest.fn<typeof globalThis.fetch>();
+    const resolveOrigin = () => resolveApiOrigin(origin);
+    const createClient = () =>
+      new SandRunClient({ origin, token: "test-token", fetch });
+    const expectedMessage =
+      /^origin contains a tab, line feed or carriage return in the authority$/;
+    expect(resolveOrigin).toThrow(SandRunConfigError);
+    expect(resolveOrigin).toThrow(expectedMessage);
+    expect(createClient).toThrow(SandRunConfigError);
+    expect(createClient).toThrow(expectedMessage);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   test.each([
     "https://api.example.test\\tenant\\..",
@@ -166,22 +185,150 @@ describe("credentials", () => {
     );
   });
 
-  test("cancellation leaves no unhandled token provider rejection", () => {
-    const fixture = fileURLToPath(
-      new URL("./testing/token-provider-cancellation.ts", import.meta.url),
-    );
-    execFileSync(
-      process.execPath,
-      [
-        "--unhandled-rejections=strict",
-        "--experimental-transform-types",
-        // This fixture loads SDK source, so resolve the bindings to source too.
-        "--conditions=browser",
-        "--test",
-        fixture,
-      ],
-      { timeout: 10_000 },
-    );
+  describe("cancellation leaves no unhandled token provider rejection", () => {
+    // A canceled call ignores the token provider's late result, so a provider
+    // failure after the abort must not surface as an unhandled rejection. The
+    // body runs with an unhandledRejection listener; Node reports an unhandled
+    // rejection after a macrotask turn, so wait for two before the listener is
+    // removed.
+    async function expectNoUnhandled(body: () => Promise<void>) {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        await body();
+        await nextMacrotask();
+        await nextMacrotask();
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+      expect(unhandled).toEqual([]);
+    }
+
+    function startCall(
+      controller: AbortController,
+      token: () => string | Promise<string>,
+    ) {
+      const calls: {
+        aborted: boolean | undefined;
+        authorization: string | null;
+      }[] = [];
+      const client = new SandRunClient({
+        origin: FAKE_ORIGIN,
+        fetch: async (_input, init) => {
+          calls.push({
+            aborted: init?.signal?.aborted,
+            authorization: new Headers(init?.headers).get("Authorization"),
+          });
+          init?.signal?.throwIfAborted();
+          return new Response(null, {
+            headers: { "Content-Type": "application/proto" },
+          });
+        },
+        token,
+      });
+      const result = client.organizations.getOrganization(
+        { organizationId: ORG },
+        { signal: controller.signal },
+      );
+      return { result, calls };
+    }
+
+    function startDeferredCall(controller: AbortController) {
+      const token = Promise.withResolvers<string>();
+      const providerStarted = Promise.withResolvers<void>();
+      const call = startCall(controller, () => {
+        providerStarted.resolve();
+        return token.promise;
+      });
+      return {
+        ...call,
+        providerStarted: providerStarted.promise,
+        resolveToken: token.resolve,
+        rejectToken: token.reject,
+      };
+    }
+
+    for (const mode of ["throw", "reject"] as const) {
+      test(`token provider aborts synchronously and then fails (${mode})`, async () => {
+        await expectNoUnhandled(async () => {
+          const controller = new AbortController();
+          const { result, calls } = startCall(controller, () => {
+            controller.abort();
+            const error = new Error("provider failed after synchronous abort");
+            if (mode === "throw") {
+              throw error;
+            }
+            return Promise.reject(error);
+          });
+          await expect(result).rejects.toMatchObject({
+            name: "ConnectError",
+            code: Code.Canceled,
+          });
+          await nextMacrotask();
+          expect(calls).toEqual([]);
+        });
+      });
+    }
+
+    for (const mode of ["resolve", "reject"] as const) {
+      test(`pending token provider settles after abort (${mode})`, async () => {
+        await expectNoUnhandled(async () => {
+          const controller = new AbortController();
+          const { result, calls, providerStarted, resolveToken, rejectToken } =
+            startDeferredCall(controller);
+          await providerStarted;
+          const canceled = expect(result).rejects.toMatchObject({
+            name: "ConnectError",
+            code: Code.Canceled,
+          });
+          controller.abort();
+          await canceled;
+
+          if (mode === "resolve") {
+            resolveToken("late-token");
+          } else {
+            rejectToken(new Error("provider failed after pending abort"));
+          }
+          await nextMacrotask();
+          expect(calls).toEqual([]);
+        });
+      });
+    }
+
+    test("aborting after token resolution skips fetch", async () => {
+      await expectNoUnhandled(async () => {
+        const controller = new AbortController();
+        const { result, calls, providerStarted, resolveToken } =
+          startDeferredCall(controller);
+        await providerStarted;
+        resolveToken("fixture-token");
+        // Abort after the token wait accepts the result, before the
+        // interceptor resumes.
+        queueMicrotask(() => queueMicrotask(() => controller.abort()));
+
+        await expect(result).rejects.toMatchObject({
+          name: "ConnectError",
+          code: Code.Canceled,
+        });
+        expect(calls).toEqual([]);
+      });
+    });
+
+    test("a resolved token reaches fetch when the call is active", async () => {
+      await expectNoUnhandled(async () => {
+        const controller = new AbortController();
+        const { result, calls, providerStarted, resolveToken } =
+          startDeferredCall(controller);
+        await providerStarted;
+        resolveToken("fixture-token");
+
+        await result;
+        expect(calls).toEqual([
+          { aborted: false, authorization: "Bearer fixture-token" },
+        ]);
+      });
+    });
   });
 
   test("an already aborted call skips the token source and fetch", async () => {

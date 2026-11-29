@@ -39,12 +39,12 @@ const fixtureInputs = new Set([
   "rstack.config.ts",
   "lefthook.yml",
   "scripts/install-git-hooks.mjs",
-  // The Droplet fixtures run provisioning with stubbed host commands.
-  "scripts/droplet/provision.sh",
-  // The Droplet fixtures run this helper against a stubbed `docker`.
-  "scripts/droplet/start-caddy.sh",
-  // The Droplet fixtures run this helper against a stubbed `systemctl`.
-  "scripts/droplet/configure-docker-logs.sh",
+  // The VPS fixtures run provisioning with stubbed host commands.
+  "scripts/vps/provision.sh",
+  // The VPS fixtures run this helper against a stubbed `docker`.
+  "scripts/vps/start-caddy.sh",
+  // The VPS fixtures run this helper against a stubbed `systemctl`.
+  "scripts/vps/configure-docker-logs.sh",
   // `scripts/ci/protos-generate.test.mjs` runs this script against a fake `go`
   // in `test:tooling`. It is also a protobuf input (see `protoInputs`).
   "scripts/protos.sh",
@@ -334,7 +334,8 @@ export function plan(cwd, base, head) {
   // planner runs without installed dependencies and cannot evaluate the Rstack
   // exclusions. A formattable path with a non-UTF-8 name or a missing or
   // non-regular working-tree entry selects formatting. The `quality`
-  // job's formatter checks the exclusions and gives the verdict.
+  // job's formatter checks the exclusions and gives the verdict. Both Defer
+  // policies let this selection finish synchronously without an Rstack child.
   const format =
     changedFormatFiles(
       cwd,

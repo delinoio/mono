@@ -177,6 +177,18 @@ func LockShare(ctx context.Context, tx pgx.Tx, orgID, id string) error {
 	return err
 }
 
+// LockShareRevision locks the profile through the end of the transaction
+// if its revision matches. The caller must lock the organization first.
+func LockShareRevision(ctx context.Context, tx pgx.Tx, orgID, id, revision string) (bool, error) {
+	var locked int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM runner_profiles WHERE organization_id = $1
+		AND runner_profile_id = $2 AND warm_revision = $3 FOR SHARE`, orgID, id, revision).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ListAll returns every profile of the organization.
 func (ps *Profiles) ListAll(ctx context.Context, q db.Querier, orgID string) ([]*Profile, error) {
 	rows, err := q.Query(ctx, "SELECT "+profileColumns+" FROM runner_profiles WHERE organization_id = $1 ORDER BY runner_profile_id", orgID)

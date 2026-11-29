@@ -100,7 +100,7 @@ function write(path, content, mode) {
   if (mode) chmodSync(path, mode);
 }
 
-// Every stub writes a text log for diagnostics. These three stubs also record
+// Every stub writes a text log for diagnostics. Some stubs also record
 // a command name, argument count and arguments as NUL-delimited fields.
 const logArgv = (command) =>
   `printf '%s\\0' "${command}" "$#" "$@" >> "$STUB_ARGV_LOG"`;
@@ -193,6 +193,7 @@ fi
   // custom domain from $STUB_DIR/public/<key>.
   curl: `#!/usr/bin/env bash
 set -euo pipefail
+${logArgv("curl")}
 echo "curl $*" >> "$STUB_LOG"
 out="" write="" method=GET data="" url="" config=""
 while (( $# > 0 )); do
@@ -227,10 +228,12 @@ if [[ "$url" == https://*.r2.cloudflarestorage.com/* ]]; then
   if [[ -f "$path" ]]; then cp "$path" "$out"; printf 200; else echo NoSuchKey > "$out"; printf 404; fi
   exit 0
 fi
+[[ "$method" == GET && -z "$config" ]] || { echo "expected an unsigned public GET" >&2; exit 1; }
 path="$STUB_DIR/public/\${url#https://releases.example.com/}"
-[[ -f "$path" ]] || exit 22
-cp "$path" "$out"
-echo "public GET succeeded $url" >> "$STUB_LOG"
+status=404
+if [[ -f "$path" ]]; then cp "$path" "$out"; status=200; fi
+if [[ -f "$path.status" ]]; then status="$(cat "$path.status")"; fi
+[[ -z "$write" ]] || printf '%s' "$status"
 `,
   security: `#!/usr/bin/env bash
 echo "security $*" >> "$STUB_LOG"
@@ -399,7 +402,7 @@ function fixture(t, { parent = tmpdir(), bash = "bash" } = {}) {
         ...env,
       },
     });
-    if (args[0] === "github-releases") {
+    if (args[0] === "github-releases" || args[0] === "upload-manifests") {
       assert.deepEqual(readdirSync(childTmp), [], "release scratch remains");
     }
     return {
@@ -1541,19 +1544,35 @@ test(
     const manifests = prepared(f, [
       { version: "0.0.9", artifacts: { "ownsand-agent-linux-amd64": "old\n" } },
     ]);
-    const result = f.run(["github-releases", assembled(f), manifests], {}, [
-      agent,
-    ]);
+    const assets = assembled(f);
+    const result = f.run(["github-releases", assets, manifests], {}, [agent]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(
-      result.log,
-      /gh release upload ownsand-agent@0\.1\.0 --repo owner\/repo --clobber /,
+    assert.deepEqual(
+      loggedArgs(result, "gh", "release").filter(
+        ([, action]) => action !== "view",
+      ),
+      [
+        [
+          "release",
+          "upload",
+          "ownsand-agent@0.1.0",
+          "--repo",
+          "owner/repo",
+          "--clobber",
+          join(assets, "ownsand-agent/SHA256SUMS"),
+          join(assets, "ownsand-agent/ownsand-agent-linux-amd64"),
+        ],
+        [
+          "release",
+          "edit",
+          "ownsand-agent@0.1.0",
+          "--repo",
+          "owner/repo",
+          "--draft=false",
+          "--latest=false",
+        ],
+      ],
     );
-    assert.match(
-      result.log,
-      /gh release edit ownsand-agent@0\.1\.0 --repo owner\/repo --draft=false/,
-    );
-    assert.doesNotMatch(result.log, /gh release create/);
   },
 );
 
@@ -1597,10 +1616,17 @@ test(
         );
         assert.equal(result.status, 0, result.stderr);
         assert.doesNotMatch(result.log, /gh release (create|upload|delete)/);
-        assert.match(
-          result.log,
-          /gh release edit ownsand-agent@0\.1\.0 .*--draft=false/,
-        );
+        assert.deepEqual(loggedArgs(result, "gh", "release", "edit"), [
+          [
+            "release",
+            "edit",
+            "ownsand-agent@0.1.0",
+            "--repo",
+            "owner/repo",
+            "--draft=false",
+            "--latest=false",
+          ],
+        ]);
       },
     );
     await t.test("a missing asset is restored without overwriting", (t) => {
@@ -2040,38 +2066,107 @@ test(
 );
 
 test(
-  "upload-manifests uploads the pair and checks the public URL",
+  "upload-manifests uploads the pair and checks both public URLs",
   { skip },
   async (t) => {
-    await t.test("served", (t) => {
-      const f = fixture(t);
-      const dir = join(f.dir, "manifests");
-      write(join(dir, "ownsand-agent/manifest.json"), '{"new":true}\n');
-      write(join(dir, "ownsand-agent/manifest.json.sig"), "sig\n");
-      const result = f.run(["upload-manifests", dir], r2Env);
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(
-        readFileSync(objectPath(f, "ownsand-agent/manifest.json"), "utf8"),
-        '{"new":true}\n',
-      );
-      assert.equal(
-        readFileSync(objectPath(f, "ownsand-agent/manifest.json.sig"), "utf8"),
-        "sig\n",
-      );
-      const puts = result.log
-        .split("\n")
-        .filter((line) => line.includes("-X PUT"));
-      assert.equal(puts.length, 2);
-      assert.match(
-        puts[0],
-        /Content-Type: application\/json -H Cache-Control: no-cache .*\/ownsand-agent\/manifest\.json$/,
-      );
-      assert.match(
-        puts[1],
-        /Content-Type: text\/plain .*\/ownsand-agent\/manifest\.json\.sig$/,
-      );
-      assert.match(result.summary, /serves the new manifest/);
-    });
+    const key = agent.manifestObjectKey;
+    const url = agent.manifestPublicUrl;
+    const files = [
+      { key, url, body: '{"new":true}\n', type: "application/json" },
+      {
+        key: `${key}.sig`,
+        url: `${url}.sig`,
+        body: "sig\n",
+        type: "text/plain",
+      },
+    ];
+    const unavailable = (status) =>
+      `Public response unavailable (HTTP ${status}).`;
+    const mismatch = "Public response bytes do not match the uploaded file.";
+    const available = `\`${url}\` and \`${url}.sig\` serve the new manifest and signature`;
+
+    for (const [label, responses] of [
+      ["matching pair", [{}, {}]],
+      ["missing signature", [{}, { status: 404, reason: unavailable(404) }]],
+      ["stale signature", [{}, { body: "old sig\n", reason: mismatch }]],
+      ["stale manifest", [{ body: '{"new":false}\n', reason: mismatch }, {}]],
+      [
+        "redirect with matching signature bytes",
+        [{}, { status: 302, reason: unavailable(302) }],
+      ],
+      [
+        "both checks fail",
+        [
+          { status: 404, reason: unavailable(404) },
+          { body: "old sig\n", reason: mismatch },
+        ],
+      ],
+    ]) {
+      await t.test(label, (t) => {
+        const f = fixture(t);
+        const dir = join(f.dir, "manifests");
+        writeFileSync(join(f.dir, "public-stale"), "");
+        for (const [index, file] of files.entries()) {
+          const { body = file.body, status = 200 } = responses[index];
+          write(join(dir, file.key), file.body);
+          const publicPath = join(f.dir, "public", file.key);
+          if (status !== 404) write(publicPath, body);
+          if (status !== 200) write(`${publicPath}.status`, String(status));
+        }
+
+        const result = f.run(["upload-manifests", dir], r2Env);
+        assert.equal(result.status, 0, result.stderr);
+        const requests = loggedArgs(result, "curl");
+        assert.deepEqual(
+          requests.map((args) => args.at(-1)),
+          [
+            ...files.map(
+              ({ key }) =>
+                `https://${accountId}.r2.cloudflarestorage.com/delino-releases/${key}`,
+            ),
+            ...files.map(({ url }) => url),
+          ],
+        );
+        for (const [index, file] of files.entries()) {
+          assert.equal(
+            readFileSync(objectPath(f, file.key), "utf8"),
+            file.body,
+          );
+          assert.ok(requests[index].includes("PUT"));
+          assert.ok(requests[index].includes(`Content-Type: ${file.type}`));
+          assert.ok(requests[index].includes("Cache-Control: no-cache"));
+          const get = requests[index + files.length];
+          assert.ok(get.includes("Cache-Control: no-cache"));
+          assert.ok(!get.includes("--config"));
+        }
+
+        const failures = files.flatMap(({ url }, index) => {
+          const { reason } = responses[index];
+          return reason ? [{ url, reason }] : [];
+        });
+        const warnings = result.stdout
+          .split("\n")
+          .filter((line) => line.startsWith("::warning::"));
+        assert.equal(warnings.length, failures.length, result.stdout);
+        for (const { url, reason } of failures) {
+          assert.ok(
+            warnings.some((line) =>
+              line.startsWith(`::warning::${url}: ${reason}`),
+            ),
+            result.stdout,
+          );
+          assert.ok(
+            result.summary.includes(`\`${url}\` ${reason}`),
+            result.summary,
+          );
+        }
+        assert.equal(
+          result.summary.includes(available),
+          failures.length === 0,
+          result.summary,
+        );
+      });
+    }
     for (const file of ["manifest.json", "manifest.json.sig"]) {
       await t.test(`redirected ${file} PUT`, (t) => {
         const f = fixture(t);
@@ -2105,51 +2200,12 @@ test(
           );
         }
         assert.doesNotMatch(result.stdout, /::warning::/);
+        assert.doesNotMatch(
+          result.summary,
+          /serve the new manifest and signature/,
+        );
       });
     }
-    await t.test("stale public manifest after a successful GET", (t) => {
-      const f = fixture(t);
-      const dir = join(f.dir, "manifests");
-      const key = "ownsand-agent/manifest.json";
-      const publicManifest = join(f.dir, "public", key);
-      const oldManifest = '{"new":false}\n';
-      const newManifest = '{"new":true}\n';
-      const signature = "sig\n";
-      write(publicManifest, oldManifest);
-      writeFileSync(join(f.dir, "public-stale"), "");
-      write(join(dir, key), newManifest);
-      write(join(dir, `${key}.sig`), signature);
-
-      const result = f.run(["upload-manifests", dir], r2Env);
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(objectPath(f, key), "utf8"), newManifest);
-      assert.equal(
-        readFileSync(objectPath(f, `${key}.sig`), "utf8"),
-        signature,
-      );
-      assert.equal(readFileSync(publicManifest, "utf8"), oldManifest);
-      assert.match(
-        result.log,
-        /^public GET succeeded https:\/\/releases\.example\.com\/ownsand-agent\/manifest\.json$/m,
-      );
-      assert.match(
-        result.stdout,
-        /::warning::https:\/\/releases\.example\.com\/ownsand-agent\/manifest\.json does not serve the uploaded manifest yet/,
-      );
-    });
-    await t.test("missing public manifest", (t) => {
-      const f = fixture(t);
-      writeFileSync(join(f.dir, "public-stale"), "");
-      const dir = join(f.dir, "manifests");
-      write(join(dir, "ownsand-agent/manifest.json"), "{}\n");
-      write(join(dir, "ownsand-agent/manifest.json.sig"), "sig\n");
-      const result = f.run(["upload-manifests", dir], r2Env);
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(
-        result.stdout,
-        /::warning::https:\/\/releases\.example\.com\/ownsand-agent\/manifest\.json does not serve the uploaded manifest yet/,
-      );
-    });
     await t.test("unsigned", (t) => {
       const f = fixture(t);
       const dir = join(f.dir, "manifests");
@@ -2360,6 +2416,7 @@ test("publish-binaries stores the signed manifests before the first R2 upload", 
   const upload = index("release-binaries.sh upload-manifests");
   assert.ok(sign >= 0 && sign < saveAt);
   assert.ok(saveAt < upload);
+  assert.match(save, /^ {10}path: \$\{\{ runner\.temp \}\}\/manifests$/m);
   // Only `upload-manifests` writes to the bucket.
   assert.equal(
     steps.filter((step) => step.includes("upload-manifests")).length,
@@ -2387,22 +2444,51 @@ test(
     const f = fixture(t);
     const output = join(f.dir, "github-output");
     for (const [binaries, expected] of [
-      [[agent, cli], "has_manifests=true\n"],
-      [[cli], "has_manifests=false\n"],
+      [` \t\n${JSON.stringify([agent, cli])}\n\t `, "has_manifests=true\n"],
+      [JSON.stringify([cli]), "has_manifests=false\n"],
     ]) {
       writeFileSync(output, "");
-      const result = f.run(
-        ["has-manifests"],
-        { GITHUB_OUTPUT: output },
-        binaries,
-      );
+      const result = f.run(["has-manifests"], {
+        GITHUB_OUTPUT: output,
+        BINARIES: binaries,
+      });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(readFileSync(output, "utf8"), expected);
     }
-    // A malformed plan fails instead of reading as "no manifest".
-    const result = f.run(["has-manifests"], { GITHUB_OUTPUT: output }, []);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /BINARIES is not a nonempty list/);
+  },
+);
+
+test(
+  "has-manifests rejects invalid plans before writing step output",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const output = join(f.dir, "github-output");
+    const cliPlan = JSON.stringify([cli]);
+    for (const [scenario, binaries] of [
+      ["missing input", undefined],
+      ["invalid JSON", "["],
+      ["empty array", "[]"],
+      ["invalid release fields", JSON.stringify([{ ...cli, platforms: [] }])],
+      ["empty array followed by a valid plan", `[]\n${cliPlan}`],
+      [
+        "manifest plan followed by a CLI-only plan",
+        `${JSON.stringify([agent])}\n${cliPlan}`,
+      ],
+    ]) {
+      writeFileSync(output, "");
+      const result = f.run(["has-manifests"], {
+        GITHUB_OUTPUT: output,
+        BINARIES: binaries,
+      });
+      assert.equal(result.status, 1, scenario);
+      assert.match(
+        result.stderr,
+        /BINARIES is not a nonempty list of binary releases/,
+        scenario,
+      );
+      assert.equal(readFileSync(output, "utf8"), "", scenario);
+    }
   },
 );
 

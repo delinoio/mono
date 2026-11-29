@@ -5,7 +5,9 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"slices"
@@ -83,20 +85,34 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	w := newWorkWorld(t, devsession.Timing{})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 2 })
 	warmID := w.createProfile(t, devProfileProto("warm", 1, sandrunv1.Priority_PRIORITY_LOW))
-	countWarm := func() int {
+	listWarm := func() []*sandrunv1.Runner {
 		resp, err := w.env.User(w.org.Owner).Work.ListRunners(context.Background(), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID,
 			States: []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_WARM}}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(resp.Msg.GetRunners())
+		return resp.Msg.GetRunners()
 	}
-	eventually(t, "a warm runner", func() bool { return countWarm() == 1 })
-	stays(t, "one warm runner", func() bool { return countWarm() == 1 && w.fake.Active(w.osOrg) == 1 })
+	var originalRunnerID string
+	eventually(t, "a warm runner", func() bool {
+		runners := listWarm()
+		if len(runners) != 1 {
+			return false
+		}
+		originalRunnerID = runners[0].GetRunnerId()
+		return true
+	})
+	stays(t, "one warm runner", func() bool { return len(listWarm()) == 1 && w.fake.Active(w.osOrg) == 1 })
 	// The session takes the warm runner; a new warm runner replaces it.
 	s := w.createSession(t, w.env.User(w.org.Member), warmID)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
-	eventually(t, "a new warm runner", func() bool { return countWarm() == 1 && w.fake.Active(w.osOrg) == 2 })
+	if got := s.GetRunnerId(); got != originalRunnerID {
+		t.Fatalf("session runner ID = %q, want original warm runner ID %q", got, originalRunnerID)
+	}
+	eventually(t, "a new warm runner", func() bool {
+		runners := listWarm()
+		return len(runners) == 1 && runners[0].GetRunnerId() != originalRunnerID && w.fake.Active(w.osOrg) == 2
+	})
 
 	// The pool is full (busy session and warm runner). A HIGH priority
 	// session reclaims the LOW priority warm runner and starts.
@@ -233,6 +249,148 @@ func (f *dispatchLinkFactory) New(orgID, key string) (ownsandclient.Client, erro
 	afterNew := f.afterNew
 	f.afterNew = nil
 	return client, afterNew()
+}
+
+func TestDispatchDemandAfterProfileUpdate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		kind   sandrunv1.WorkloadKind
+		source work.Source
+		pool   string
+	}{
+		{"binding", sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, work.SourceDevSession, ""},
+		{"pool", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, work.SourceGitHub, "123"},
+	} {
+		for _, update := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/update=%t", tc.name, update), func(t *testing.T) {
+				timing := testenv.FastWorkTiming()
+				timing.CreateTimeout = 15 * time.Second
+				w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+				w.env.StopBackground()
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				first := w.createProfile(t, devProfileProto("first", 0, sandrunv1.Priority_PRIORITY_HIGH))
+				w.createSession(t, w.env.User(w.org.Owner), first)
+				target := devProfileProto("target", 0, sandrunv1.Priority_PRIORITY_NORMAL)
+				target.WorkloadKind = tc.kind
+				if tc.pool != "" {
+					target.WorkspacePath = ""
+				}
+				profileID := w.createProfile(t, target)
+				database := w.env.DB
+				p, err := w.l.Profiles.Get(ctx, database.Pool, w.org.ID, profileID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				requestID := api.NewID()
+				if err := database.InTx(ctx, func(tx pgx.Tx) error {
+					_, _, err := w.l.Engine.CreateRequest(ctx, tx, work.NewRequest{
+						Profile: p, Source: tc.source, PoolKey: tc.pool, RequestID: requestID, OwnerUserID: w.org.Owner,
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				last := w.createProfile(t, devProfileProto("last", 0, sandrunv1.Priority_PRIORITY_LOW))
+				w.createSession(t, w.env.User(w.org.Owner), last)
+
+				// The first create starts after the pass loads all profiles and
+				// commits the first reservation. Hold it during the target edit.
+				started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var calls []*ownsandv1.CreateSandboxRequest
+				w.fake.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
+					calls = append(calls, req)
+					if len(calls) == 1 {
+						close(started)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return nil
+				})
+				go func() {
+					defer close(done)
+					w.l.Engine.Pass(ctx, w.org.ID)
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+				select {
+				case <-started:
+				case <-ctx.Done():
+					t.Fatal("first create did not start")
+				}
+
+				wantVCPU, wantWorkspace := target.Resources.VcpuCount, target.WorkspacePath
+				if update {
+					wantVCPU = 4
+					in := &sandrunv1.RunnerProfile{Resources: &sandrunv1.Resources{VcpuCount: wantVCPU}}
+					paths := []string{"resources.vcpu_count"}
+					if tc.pool == "" {
+						wantWorkspace = "/home/dev/updated"
+						in.WorkspacePath = wantWorkspace
+						paths = append(paths, "workspace_path")
+					}
+					_, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+						OrganizationId: w.org.ID, RunnerProfileId: profileID, Profile: in, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+					}))
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				close(release)
+				<-done
+
+				if update {
+					var runnerCount int
+					if err := database.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE organization_id = $1 AND runner_profile_id <> $2", w.org.ID, first).Scan(&runnerCount); err != nil {
+						t.Fatal(err)
+					}
+					if runnerCount != 0 || len(calls) != 1 {
+						t.Fatalf("stale pass: %d later runner rows, %d total create calls", runnerCount, len(calls))
+					}
+					req, err := w.l.Engine.GetRequest(ctx, database.Pool, w.org.ID, requestID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED || req.RunnerID != "" || req.StartAttempts != 0 {
+						t.Fatalf("stale pass: target state %s, runner %q, attempts %d", req.State, req.RunnerID, req.StartAttempts)
+					}
+					w.l.Engine.Pass(ctx, w.org.ID)
+				}
+
+				if len(calls) != 3 || calls[0].GetLabels()[ownsandclient.LabelRunnerProfileID] != first ||
+					calls[1].GetLabels()[ownsandclient.LabelRunnerProfileID] != profileID || calls[2].GetLabels()[ownsandclient.LabelRunnerProfileID] != last {
+					t.Fatalf("expected one create per profile in queue order, got %v", calls)
+				}
+				var bound, sponsor, pool, workspace string
+				var raw []byte
+				if err := database.Pool.QueryRow(ctx, `SELECT coalesce(request_id::text, ''), coalesce(sponsor_request_id::text, ''),
+					coalesce(pool_key, ''), workspace_path, create_request FROM runners WHERE runner_id = $1`,
+					calls[1].GetLabels()[ownsandclient.LabelRunnerID]).Scan(&bound, &sponsor, &pool, &workspace, &raw); err != nil {
+					t.Fatal(err)
+				}
+				wantBound, wantSponsor := requestID, ""
+				if tc.pool != "" {
+					wantBound, wantSponsor = "", requestID
+				}
+				if bound != wantBound || sponsor != wantSponsor || pool != tc.pool || workspace != wantWorkspace {
+					t.Fatalf("target reservation: bound %q, sponsor %q, pool %q, workspace %q", bound, sponsor, pool, workspace)
+				}
+				var stored ownsandv1.CreateSandboxRequest
+				if err := proto.Unmarshal(raw, &stored); err != nil {
+					t.Fatal(err)
+				}
+				if stored.GetResources().GetVcpuCount() != wantVCPU || !proto.Equal(&stored, calls[1]) {
+					t.Fatalf("target create request: stored %v, sent %v, want %d vCPUs in both", &stored, calls[1], wantVCPU)
+				}
+			})
+		}
+	}
 }
 
 func TestWarmReservationDuringProfileDeletion(t *testing.T) {
@@ -719,7 +877,7 @@ func TestWorkService(t *testing.T) {
 
 	// Pagination with ended requests: open first, then ended.
 	all, err := owner.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true, PageSize: 2}))
-	if err != nil || len(all.Msg.GetRequests()) != 2 || all.Msg.GetNextPageToken() == "" {
+	if err != nil || len(all.Msg.GetRequests()) != 2 || all.Msg.GetNextPageToken() != requestPageToken("o1:2") {
 		t.Fatalf("page 1 %v %v", all, err)
 	}
 	page2, err := owner.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true, PageSize: 2, PageToken: all.Msg.GetNextPageToken()}))
@@ -757,6 +915,150 @@ func TestWorkService(t *testing.T) {
 	wantCode(t, "personal API key", err, connect.CodePermissionDenied)
 	_, err = w.env.User("outsider").Work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: high.GetDevSessionId()}))
 	wantCode(t, "outsider", err, connect.CodeNotFound)
+}
+
+func TestWorkServiceRequestQueueBoundary(t *testing.T) {
+	t.Parallel()
+	for _, cancelAt := range []int{0, 1} {
+		t.Run(fmt.Sprintf("cancel row %d", cancelAt+1), func(t *testing.T) {
+			t.Parallel()
+			var services layers.Layers
+			env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &services))
+			org := env.NewOrg("queue")
+			queuedAt := env.Clock.Now().Truncate(time.Second)
+			profileID := "0193b000-0000-7000-8000-000000000100"
+			rows := []struct {
+				priority sandrunv1.Priority
+				time     time.Time
+			}{
+				{sandrunv1.Priority_PRIORITY_HIGH, queuedAt.Add(time.Second)},
+				{sandrunv1.Priority_PRIORITY_NORMAL, queuedAt},
+				{sandrunv1.Priority_PRIORITY_NORMAL, queuedAt.Add(time.Microsecond)},
+				{sandrunv1.Priority_PRIORITY_LOW, queuedAt},
+			}
+			ids := make([]string, len(rows))
+			for i, row := range rows {
+				ids[i] = seedListRequest(t, env, org.ID, profileID, i+1, sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, row.priority, row.time)
+			}
+
+			first := listRequestPage(t, env, org, &sandrunv1.ListRequestsRequest{PageSize: 2}, ids[:2])
+			if first == "" {
+				t.Fatal("first page has no continuation")
+			}
+			_, err := env.User(org.Admin).Work.CancelRequest(t.Context(), connect.NewRequest(&sandrunv1.CancelRequestRequest{
+				OrganizationId: org.ID, RequestId: ids[cancelAt],
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			listRequestPage(t, env, org, &sandrunv1.ListRequestsRequest{PageSize: 2, PageToken: first}, ids[2:])
+		})
+	}
+}
+
+func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
+	t.Parallel()
+	var services layers.Layers
+	env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &services))
+	org := env.NewOrg("queue")
+	otherOrg := env.NewOrg("other")
+	profileID := "0193b000-0000-7000-8000-000000000100"
+	otherProfileID := "0193b000-0000-7000-8000-000000000101"
+	queuedAt := env.Clock.Now().Truncate(time.Microsecond)
+	const (
+		kind     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
+		priority = sandrunv1.Priority_PRIORITY_NORMAL
+		queued   = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		ended    = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+	)
+	ids := make([]string, 4)
+	for i := len(ids) - 1; i >= 0; i-- {
+		ids[i] = seedListRequest(t, env, org.ID, profileID, 2*i+2, kind, priority, queuedAt)
+	}
+	seedListRequest(t, env, otherOrg.ID, profileID, 3, kind, priority, queuedAt)
+	seedListRequest(t, env, org.ID, otherProfileID, 5, kind, priority, queuedAt)
+	seedListRequest(t, env, org.ID, profileID, 7, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, priority, queuedAt)
+
+	for _, includeEnded := range []bool{false, true} {
+		req := &sandrunv1.ListRequestsRequest{PageSize: 2, RunnerProfileId: profileID, Kind: kind, IncludeEnded: includeEnded}
+		if includeEnded {
+			req.States = []sandrunv1.RequestState{queued}
+		}
+		token := listRequestPage(t, env, org, req, ids[:2])
+		wantToken := requestPageToken(fmt.Sprintf("q1:%d,%s,%s", priority, queuedAt.UTC().Format(time.RFC3339Nano), ids[1]))
+		if token != wantToken {
+			t.Fatalf("next token = %q, want queue boundary %q", token, wantToken)
+		}
+		req.PageToken = token
+		req.PageToken = listRequestPage(t, env, org, req, ids[2:])
+		if req.PageToken != "" {
+			listRequestPage(t, env, org, req, nil)
+		}
+	}
+
+	req := &sandrunv1.ListRequestsRequest{PageSize: 1, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:2")}
+	if got := listRequestPage(t, env, org, req, ids[2:3]); got != requestPageToken("o1:3") {
+		t.Fatalf("legacy continuation returned token %q, want offset 3", got)
+	}
+	req.PageToken = ""
+	queueToken := listRequestPage(t, env, org, req, ids[:1])
+	for _, tc := range []struct {
+		name         string
+		token        string
+		includeEnded bool
+		states       []sandrunv1.RequestState
+	}{
+		{name: "malformed base64", token: "!"},
+		{name: "malformed offset", token: requestPageToken("o1:-1")},
+		{name: "unknown version", token: requestPageToken("q2:")},
+		{name: "missing tuple fields", token: requestPageToken("q1:2")},
+		{name: "out of range priority", token: requestPageToken("q1:32768,2026-11-28T00:00:00Z," + ids[0])},
+		{name: "malformed timestamp", token: requestPageToken("q1:2,yesterday," + ids[0])},
+		{name: "malformed UUID", token: requestPageToken("q1:2,2026-11-28T00:00:00Z,invalid")},
+		{name: "all states", token: queueToken, includeEnded: true},
+		{name: "explicit ended state", token: queueToken, states: []sandrunv1.RequestState{ended}},
+		{name: "active and ended states", token: queueToken, states: []sandrunv1.RequestState{queued, ended}},
+	} {
+		_, err := env.User(org.Member).Work.ListRequests(t.Context(), connect.NewRequest(&sandrunv1.ListRequestsRequest{
+			OrganizationId: org.ID, PageToken: tc.token, IncludeEnded: tc.includeEnded, States: tc.states,
+		}))
+		wantCode(t, tc.name, err, connect.CodeInvalidArgument)
+	}
+}
+
+func requestPageToken(payload string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+}
+
+func listRequestPage(t *testing.T, env *testenv.Env, org testenv.Org, req *sandrunv1.ListRequestsRequest, want []string) string {
+	t.Helper()
+	req.OrganizationId = org.ID
+	resp, err := env.User(org.Member).Work.ListRequests(t.Context(), connect.NewRequest(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, request := range resp.Msg.GetRequests() {
+		got = append(got, request.GetRequestId())
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("requests = %v, want %v", got, want)
+	}
+	return resp.Msg.GetNextPageToken()
+}
+
+func seedListRequest(t *testing.T, env *testenv.Env, orgID, profileID string, number int, kind sandrunv1.WorkloadKind, priority sandrunv1.Priority, queuedAt time.Time) string {
+	t.Helper()
+	id := fmt.Sprintf("0193b000-0000-7000-8000-%012x", number)
+	_, err := env.DB.Pool.Exec(t.Context(), `INSERT INTO requests (request_id, organization_id, runner_profile_id,
+		kind, source, source_key, state, priority, queue_time, queue_deadline, create_time, update_time)
+		VALUES ($1, $2, $3, $4, $5, $1::uuid::text, $6, $7, $8, $9, $8, $8)`,
+		id, orgID, profileID, int16(kind), int16(work.SourceDevSession), int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED),
+		int16(priority), queuedAt, queuedAt.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func TestDeleteRunnerUsesLockedState(t *testing.T) {
@@ -970,6 +1272,89 @@ func TestConcurrentCancelRequest(t *testing.T) {
 	}
 }
 
+func TestCreateRetryAfterSandboxIDStoreFailure(t *testing.T) {
+	t.Parallel()
+	const poll = 300 * time.Millisecond
+	timing := testenv.FastWorkTiming()
+	timing.SandboxPoll = poll
+	w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+	ctx := t.Context()
+	pool := w.env.DB.Pool
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION reject_sandbox_id() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected sandbox ID write failure';
+		END;
+		$$;
+		CREATE TRIGGER reject_sandbox_id BEFORE UPDATE OF ownsand_sandbox_id ON runners
+		FOR EACH ROW WHEN (OLD.ownsand_sandbox_id IS NULL AND NEW.ownsand_sandbox_id IS NOT NULL)
+		EXECUTE FUNCTION reject_sandbox_id();`); err != nil {
+		t.Fatal(err)
+	}
+
+	type createCall struct {
+		at  time.Time
+		req *ownsandv1.CreateSandboxRequest
+	}
+	calls := make(chan createCall, 8)
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		select {
+		case calls <- createCall{time.Now(), proto.CloneOf(req)}:
+		default:
+		}
+		return nil
+	})
+	nextCall := func() createCall {
+		t.Helper()
+		select {
+		case call := <-calls:
+			return call
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for CreateSandbox")
+			return createCall{}
+		}
+	}
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	s := w.createSession(t, w.env.User(w.org.Member), profileID)
+	first := nextCall()    // Dispatcher attempt.
+	previous := nextCall() // First driver attempt after handoff.
+	for i := 0; i < 2; i++ {
+		if !proto.Equal(previous.req, first.req) {
+			t.Fatal("driver did not replay the saved request")
+		}
+		next := nextCall()
+		if elapsed := next.at.Sub(previous.at); elapsed < poll {
+			t.Fatalf("driver retry after %s, want at least %s", elapsed, poll)
+		}
+		previous = next
+	}
+	if !proto.Equal(previous.req, first.req) {
+		t.Fatal("driver did not replay the saved request")
+	}
+	eventually(t, "the last sandbox ID write to fail", func() bool {
+		return strings.Count(w.env.Logs.String(), `"msg":"runner_sandbox_store_failed"`) >= 4
+	})
+	runnerID := first.req.GetLabels()[ownsandclient.LabelRunnerID]
+	if r := w.runner(t, runnerID); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_CREATING || r.GetOwnsandSandboxId() != "" {
+		t.Fatalf("runner after failed writes = %v, want CREATING with no sandbox ID", r)
+	}
+	if r := workRequest(t, w, s.GetDevSessionId()); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || r.GetStartAttempts() != 0 {
+		t.Fatalf("request after failed writes = %v, want QUEUED with no start attempts", r)
+	}
+	sandboxes := w.fake.Sandboxes(w.osOrg)
+	if len(sandboxes) != 1 {
+		t.Fatalf("OwnSand created %d sandboxes, want 1", len(sandboxes))
+	}
+
+	if _, err := pool.Exec(ctx, `DROP TRIGGER reject_sandbox_id ON runners`); err != nil {
+		t.Fatal(err)
+	}
+	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if r := w.runner(t, s.GetRunnerId()); r.GetRunnerId() != runnerID || r.GetOwnsandSandboxId() != sandboxes[0].GetSandboxId() {
+		t.Fatalf("request recovered a different runner or sandbox: %v", r)
+	}
+}
+
 // TestCreateRetryAfterProfileChange: when the CreateSandbox response is
 // lost and an admin then changes the profile, the retry sends the original
 // parameters with the key and recovers the created sandbox.
@@ -1075,7 +1460,7 @@ func TestDeleteSandboxNow(t *testing.T) {
 			}
 
 			// Give the lease to another instance so only the RPC can delete the sandbox.
-			w.env.App.Lease.Release()
+			w.env.StopBackground()
 			other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 			if held, err := other.TryAcquire(ctx); err != nil || !held {
 				t.Fatalf("could not hand off the lease: held=%v, err=%v", held, err)
@@ -1119,7 +1504,7 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	// Park the lease to isolate the inline attempt from reconciliation.
-	w.env.App.Lease.Release()
+	w.env.StopBackground()
 	other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 	if held, err := other.TryAcquire(t.Context()); err != nil || !held {
 		t.Fatalf("could not park the lease: held=%v, err=%v", held, err)
@@ -1183,8 +1568,11 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	other.Release()
-	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	assertAttemptTimedOut()
+	if !replica.App.Lease.Held() {
+		t.Fatal("replica did not hold the lease after the cleanup retry timed out")
+	}
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETING)
 
 	w.fake.SetDeleteHook(nil)
@@ -1611,16 +1999,16 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	// A warm runner fails once and stays in backoff on the fixture clock.
 	w.createProfile(t, devProfileProto("warm", 1, 0))
 	inline := nextAttempt()
-	leaseReleased := make(chan struct{})
+	backgroundStopped := make(chan struct{})
 	go func() {
-		defer close(leaseReleased)
-		w.env.App.Lease.Release()
+		defer close(backgroundStopped)
+		w.env.StopBackground()
 	}()
 	assertAttemptEnded(inline, context.Canceled)
 	select {
-	case <-leaseReleased:
+	case <-backgroundStopped:
 	case <-time.After(5 * time.Second):
-		t.Fatal("cleanup blocked lease release")
+		t.Fatal("cleanup blocked background shutdown")
 	}
 
 	pool := w.env.DB.Pool
@@ -1639,7 +2027,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("lease cancellation lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed cancellation during lease release. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed cancellation during background shutdown. The cleanup mark and sandbox remained.")
 
 	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	retry := nextAttempt()
@@ -1647,7 +2035,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !replica.App.Lease.Held() || !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("the deadline lost the lease, lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed the cleanup deadline while SandRun held the lease. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed the cleanup deadline while the replica held the lease. The cleanup mark and sandbox remained.")
 
 	close(allowDelete)
 	eventually(t, "cleanup completed", func() bool { return !checkPending() && w.fake.Active(w.osOrg) == 0 })
@@ -1979,11 +2367,7 @@ func TestWatchQueueLateCommit(t *testing.T) {
 			q := w.env.DB.Pool
 			seedWatchRequests(t, q, w.org.ID, "open", sandrunv1.RequestState_REQUEST_STATE_RUNNING, 1)
 			ctx := t.Context()
-			tx, err := q.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = tx.Rollback(ctx) }()
+			tx := beginQueueWatchWriter(t, ctx, w.env)
 			if test.beforeSnapshot {
 				endWatchRequest(t, tx, w.org.ID, "open-1")
 				seedWatchRequests(t, q, w.org.ID, "historical", sandrunv1.RequestState_REQUEST_STATE_ENDED, 1)
@@ -2001,6 +2385,29 @@ func TestWatchQueueLateCommit(t *testing.T) {
 			assertQueueWatchIdle(t, watch, cancel)
 		})
 	}
+}
+
+// Give each open fixture transaction its own session so seeding and watching
+// can use the configured application pool even when it has one connection.
+func beginQueueWatchWriter(t *testing.T, ctx context.Context, env *testenv.Env) pgx.Tx {
+	t.Helper()
+	conn, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect queue watch writer: %v", err)
+	}
+	tx, err := conn.Begin(ctx)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if tx != nil {
+			_ = tx.Rollback(ctx)
+		}
+		_ = conn.Close(ctx)
+	})
+	if err != nil {
+		t.Fatalf("begin queue watch writer transaction: %v", err)
+	}
+	return tx
 }
 
 // Running requests with no runner stay open until the test changes them.
@@ -2156,11 +2563,7 @@ func TestWatchQueueCommitOrder(t *testing.T) {
 				t.Fatalf("expected snapshot_complete, got %v", msg)
 			}
 
-			tx, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(t.Context())
+			tx := beginQueueWatchWriter(t, ctx, env)
 			// The trigger must record the top-level ID even inside a savepoint.
 			savepoint, err := tx.Begin(ctx)
 			if err != nil {
@@ -2171,11 +2574,7 @@ func TestWatchQueueCommitOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			other, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer other.Rollback(t.Context())
+			other := beginQueueWatchWriter(t, ctx, env)
 			if _, err := other.Exec(ctx, "SELECT nextval('work_change_seq') FROM generate_series(1, 1500)"); err != nil {
 				t.Fatal(err)
 			}
@@ -2239,11 +2638,7 @@ func TestWatchQueueSnapshotAcrossTables(t *testing.T) {
 		t.Fatalf("connect queue snapshot lock observer: %v", err)
 	}
 	defer observer.Close(t.Context())
-	writer, err := env.DB.Pool.Begin(setupCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Rollback(t.Context())
+	writer := beginQueueWatchWriter(t, setupCtx, env)
 	if _, err := writer.Exec(setupCtx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}

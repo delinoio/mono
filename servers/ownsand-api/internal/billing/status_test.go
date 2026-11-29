@@ -646,28 +646,80 @@ func TestRunRetriesPendingUnlinksEveryTick(t *testing.T) {
 	}
 }
 
-// pollRecorder wraps a UsageService client and records the start time of
-// every ListBillingStatusChanges call, after which it takes delay to answer.
-type pollRecorder struct {
+// blockingPolls wraps a UsageService client. Each ListBillingStatusChanges
+// call reports itself on called and answers only after the test sends on
+// release, so the test decides how long a poll takes.
+type blockingPolls struct {
 	accountsv1connect.UsageServiceClient
-	delay time.Duration
-
-	mu     sync.Mutex
-	starts []time.Time
+	called  chan struct{}
+	release chan struct{}
+	closed  <-chan struct{}
 }
 
-func (p *pollRecorder) ListBillingStatusChanges(ctx context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
-	p.mu.Lock()
-	p.starts = append(p.starts, time.Now())
-	p.mu.Unlock()
-	time.Sleep(p.delay)
+func (p *blockingPolls) ListBillingStatusChanges(ctx context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
+	select {
+	case p.called <- struct{}{}:
+	case <-p.closed:
+	}
+	select {
+	case <-p.release:
+	case <-p.closed:
+	case <-ctx.Done():
+	}
 	return p.UsageServiceClient.ListBillingStatusChanges(ctx, req)
 }
 
-func (p *pollRecorder) startTimes() []time.Time {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]time.Time(nil), p.starts...)
+// cadenceClock is the fake clock of the poll cadence.
+type cadenceClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *cadenceClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *cadenceClock) Set(now time.Time) {
+	c.mu.Lock()
+	c.now = now
+	c.mu.Unlock()
+}
+
+// cadenceTicker is a maintenance ticker that fires only when the test sends
+// a tick on c. Run calls C when it starts to wait for the next step, so C
+// also tells the test on waiting that the previous step is done.
+type cadenceTicker struct {
+	c       chan time.Time
+	waiting chan struct{}
+	closed  <-chan struct{}
+}
+
+func (k *cadenceTicker) C() <-chan time.Time {
+	select {
+	case k.waiting <- struct{}{}:
+	case <-k.closed:
+	}
+	return k.c
+}
+
+func (k *cadenceTicker) Stop() {}
+
+// receive returns the next value of ch, or fails the test after
+// statusWorkerTimeout.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	timer := time.NewTimer(statusWorkerTimeout)
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
 }
 
 // runStatuses starts the status worker and registers its shutdown with t.
@@ -686,39 +738,124 @@ func startStatusRun(t *testing.T, statuses *billing.Statuses, gate *accountstest
 }
 
 // TestRunPollCadence checks that consecutive polls start one Poll interval
-// apart when a poll takes up to one Tick: the interval runs between poll
-// starts, and the step that polls is not delayed by one more Tick when it
-// runs a few milliseconds before the interval has elapsed. The wall-clock
-// bounds are generous: the old behavior (an interval of Poll plus Tick)
-// averages 250 ms for the 200 ms interval, the expected one 200 ms.
+// apart: the interval runs from the start of the previous poll and not from
+// its end, and the step that polls is not delayed by one more Tick when the
+// previous poll read the clock a few milliseconds after its step. The test
+// controls the clock of the cadence, the maintenance ticks and the duration
+// of each poll, so the result does not depend on the scheduler: it counts
+// the ticks between the steps that start polls. Polls measured from their
+// end start 6 ticks apart in the slow case, and an interval that waits for
+// the full Poll starts them 5 ticks apart; the expected interval is 4 ticks.
 func TestRunPollCadence(t *testing.T) {
 	t.Parallel()
 	const (
 		poll = 200 * time.Millisecond
 		tick = 50 * time.Millisecond
+		// startLatency is the time between the step that starts a poll and
+		// the poll worker reading the clock for the start of the poll.
+		startLatency = 3 * time.Millisecond
+		polls        = 6
+		ticksPerPoll = int(poll / tick)
 	)
 	for _, tc := range []struct {
-		name  string
-		delay time.Duration
+		name string
+		// busyTicks is the number of ticks during which a poll stays in
+		// progress after it calls ListBillingStatusChanges.
+		busyTicks int
 	}{
-		{"fast poll", 5 * time.Millisecond},
+		{"fast poll", 0},
 		// A slow poll spans multiple maintenance ticks.
-		{"slow poll", 120 * time.Millisecond},
+		{"slow poll", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newStatusFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))
-			rec := &pollRecorder{UsageServiceClient: f.fake.Client(), delay: tc.delay}
-			f.runStatuses(t, billing.StatusTiming{Poll: poll, Tick: tick, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}, rec, nil, nil)
-			eventually(t, "ten polls", func() bool { return len(rec.startTimes()) >= 10 })
-			starts := rec.startTimes()
-			for i := 1; i < len(starts); i++ {
-				if gap := starts[i].Sub(starts[i-1]); gap < poll-tick {
-					t.Fatalf("poll %d started %v after the previous one, want about %v", i, gap, poll)
-				}
+			base := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
+			f := newStatusFixture(t, base)
+			closed := make(chan struct{})
+			client := &blockingPolls{UsageServiceClient: f.fake.Client(), called: make(chan struct{}), release: make(chan struct{}), closed: closed}
+			ticker := &cadenceTicker{c: make(chan time.Time), waiting: make(chan struct{}), closed: closed}
+			clock := &cadenceClock{now: base}
+			var mu sync.Mutex
+			var started []func()
+			takeStarted := func() []func() {
+				mu.Lock()
+				defer mu.Unlock()
+				s := started
+				started = nil
+				return s
 			}
-			avg := starts[len(starts)-1].Sub(starts[0]) / time.Duration(len(starts)-1)
-			if avg < poll-20*time.Millisecond || avg > poll+25*time.Millisecond {
-				t.Fatalf("average poll interval = %v over %d polls, want about %v (not %v)", avg, len(starts), poll, poll+tick)
+
+			timing := billing.StatusTiming{Poll: poll, Tick: tick, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}
+			statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: client, Timing: &timing})
+			billing.SetRunSeamsForTest(statuses, clock.Now, func(d time.Duration) billing.TestStatusTicker {
+				if d != tick {
+					t.Errorf("maintenance ticker interval = %v, want %v", d, tick)
+				}
+				return ticker
+			}, func(poll func()) {
+				mu.Lock()
+				started = append(started, poll)
+				mu.Unlock()
+			})
+			startStatusRun(t, statuses, nil)
+			// Cleanups run in reverse order: this one unblocks the fakes
+			// before the worker stops.
+			t.Cleanup(func() { close(closed) })
+
+			// step is the number of ticks sent. The first step of Run runs
+			// before any tick.
+			step := 0
+			advance := func() {
+				t.Helper()
+				step++
+				now := base.Add(time.Duration(step) * tick)
+				clock.Set(now)
+				timer := time.NewTimer(statusWorkerTimeout)
+				defer timer.Stop()
+				select {
+				case ticker.c <- now:
+				case <-timer.C:
+					t.Fatalf("timed out sending tick %d", step)
+				}
+				receive(t, ticker.waiting, fmt.Sprintf("the step of tick %d", step))
+			}
+			receive(t, ticker.waiting, "the first step")
+
+			var starts []int // The ticks of the steps that started a poll.
+			for len(starts) < polls {
+				if step > 2*polls*ticksPerPoll {
+					t.Fatalf("%d polls started at ticks %v in %d ticks", len(starts), starts, step)
+				}
+				s := takeStarted()
+				if len(s) == 0 {
+					advance()
+					continue
+				}
+				if len(s) > 1 {
+					t.Fatalf("the step of tick %d started %d polls, want at most 1", step, len(s))
+				}
+				starts = append(starts, step)
+				// The worker reads the clock a little after its step.
+				clock.Set(clock.Now().Add(startLatency))
+				finished := make(chan struct{})
+				go func() {
+					defer close(finished)
+					s[0]()
+				}()
+				receive(t, client.called, "the ListBillingStatusChanges call of the poll")
+				for range tc.busyTicks {
+					advance()
+					if s := takeStarted(); len(s) != 0 {
+						t.Fatalf("the step of tick %d started a poll while the previous one was in progress", step)
+					}
+				}
+				client.release <- struct{}{}
+				receive(t, finished, "the end of the poll")
+			}
+			for i := 1; i < len(starts); i++ {
+				if got := starts[i] - starts[i-1]; got != ticksPerPoll {
+					t.Fatalf("poll %d started %d ticks (%v) after the previous one, want %d ticks (%v); polls started at ticks %v",
+						i, got, time.Duration(got)*tick, ticksPerPoll, poll, starts)
+				}
 			}
 		})
 	}
@@ -945,7 +1082,7 @@ func (f *statusFixture) waitForLockWaiter(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("no session waits for the organization lock")
+	t.Fatal("no session is waiting for a database lock")
 }
 
 const statusWorkerTimeout = 10 * time.Second
@@ -1104,6 +1241,72 @@ func TestPendingUnlinkLockWait(t *testing.T) {
 		}
 	})
 
+	testConcurrentPendingUnlinks(t, t0, func(t *testing.T) *statusFixture {
+		f := newStatusFixture(t, t0)
+		f.addOrg(t, org1)
+		f.link(t, org1, accountA)
+		f.addPendingUnlink(t, org1)
+		return f
+	})
+}
+
+func TestPendingUnlinkDeletedOrganizationLockWait(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	newDeletedFixture := func(t *testing.T) *statusFixture {
+		t.Helper()
+		f := newStatusFixture(t, t0)
+		f.addOrg(t, org1)
+		f.link(t, org1, accountA)
+		f.addPendingUnlink(t, org1)
+		if _, err := f.db.Pool.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org1); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	testConcurrentPendingUnlinks(t, t0, newDeletedFixture)
+
+	t.Run("due and guard expires while waiting", func(t *testing.T) {
+		f := newDeletedFixture(t)
+		due := t0.Add(10 * time.Second)
+		if _, err := f.db.Pool.Exec(ctx, "UPDATE billing_pending_unlinks SET next_attempt_time = $2, unlink_not_before = $2 WHERE organization_id = $1", org1, due); err != nil {
+			t.Fatal(err)
+		}
+		holder, err := f.db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.Rollback(ctx) }()
+		if _, err := holder.Exec(ctx, "SELECT 1 FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE", org1); err != nil {
+			t.Fatal(err)
+		}
+		worker := startStatusWorker(t, "UnlinkPending", nil, func(ctx context.Context) error {
+			return f.statuses.UnlinkPending(ctx, org1)
+		})
+		f.waitForLockWaiter(t)
+		if got := f.fake.Calls(accountstest.MethodUnlinkOrganization); got != 0 {
+			t.Fatalf("UnlinkOrganization calls before releasing the lock = %d, want 0", got)
+		}
+		f.clock.Set(due)
+		if err := holder.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.waitForResult(t); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.fake.Calls(accountstest.MethodUnlinkOrganization); got != 1 {
+			t.Fatalf("UnlinkOrganization calls = %d, want 1", got)
+		}
+		if _, _, ok := f.pendingUnlink(t, org1); ok {
+			t.Fatal("the pending unlink stayed after a success")
+		}
+	})
+}
+
+func testConcurrentPendingUnlinks(t *testing.T, t0 time.Time, newFixture func(*testing.T) *statusFixture) {
+	t.Helper()
+	ctx := context.Background()
 	// The immediate attempt after a commit holds the lock during its call. A
 	// worker that selected the same row waits for it.
 	immediate := func(t *testing.T, f *statusFixture) (*accountstest.Gate, <-chan error, <-chan error) {
@@ -1119,10 +1322,7 @@ func TestPendingUnlinkLockWait(t *testing.T) {
 	}
 
 	t.Run("immediate attempt failed", func(t *testing.T) {
-		f := newStatusFixture(t, t0)
-		f.addOrg(t, org1)
-		f.link(t, org1, accountA)
-		f.addPendingUnlink(t, org1)
+		f := newFixture(t)
 		f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 		gate, attemptDone, workerDone := immediate(t, f)
 		gate.Release()
@@ -1154,10 +1354,7 @@ func TestPendingUnlinkLockWait(t *testing.T) {
 	})
 
 	t.Run("immediate attempt succeeded", func(t *testing.T) {
-		f := newStatusFixture(t, t0)
-		f.addOrg(t, org1)
-		f.link(t, org1, accountA)
-		f.addPendingUnlink(t, org1)
+		f := newFixture(t)
 		gate, attemptDone, workerDone := immediate(t, f)
 		gate.Release()
 		if err := gate.WaitForResult(t, attemptDone); err != nil {

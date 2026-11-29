@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -94,69 +95,8 @@ describe("languages", () => {
 });
 
 describe("brand colors", () => {
-  // Reads the resolved brand custom properties and the Rspress dark surfaces
-  // in the page, then computes WCAG 2.1 contrast ratios. Adding the `rp-dark`
-  // class to `html` is what the Rspress theme switch does.
-  const readBrandContrast = () =>
-    function () {
-      const probe = document.createElement("span");
-      document.body.append(probe);
-      const resolve = (name: string): [number, number, number] => {
-        // An undefined custom property makes `var()` invalid at computed-value
-        // time, so the probe would silently inherit the body color and could
-        // pass the contrast check. Fail on an undefined variable instead.
-        if (
-          !getComputedStyle(document.documentElement)
-            .getPropertyValue(name)
-            .trim()
-        ) {
-          throw new Error(`${name} is not defined`);
-        }
-        probe.style.color = "";
-        probe.style.color = `var(${name})`;
-        const channels = getComputedStyle(probe).color.match(/[\d.]+/g) ?? [];
-        return [Number(channels[0]), Number(channels[1]), Number(channels[2])];
-      };
-      const luminance = ([r, g, b]: [number, number, number]) => {
-        const [lr, lg, lb] = [r, g, b].map((value) => {
-          const channel = value / 255;
-          return channel <= 0.03928
-            ? channel / 12.92
-            : ((channel + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * lr! + 0.7152 * lg! + 0.0722 * lb!;
-      };
-      const ratio = (foreground: string, background: string) => {
-        const first = luminance(resolve(foreground));
-        const second = luminance(resolve(background));
-        return (
-          (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
-        );
-      };
-      const surfaces = [
-        "--rp-c-bg",
-        "--rp-c-bg-soft",
-        "--rp-c-bg-mute",
-        "--rp-c-bg-alt",
-      ];
-      const lowest = (foreground: string) =>
-        Math.min(...surfaces.map((surface) => ratio(foreground, surface)));
-      const result = {
-        brand: resolve("--rp-c-brand").join(","),
-        brandLight: resolve("--rp-c-brand-light").join(","),
-        brandLighter: resolve("--rp-c-brand-lighter").join(","),
-        brandDark: resolve("--rp-c-brand-dark").join(","),
-        brandDarker: resolve("--rp-c-brand-darker").join(","),
-        brandLowest: lowest("--rp-c-brand"),
-        brandLightLowest: lowest("--rp-c-brand-light"),
-        brandLighterLowest: lowest("--rp-c-brand-lighter"),
-      };
-      probe.remove();
-      return result;
-    };
-
-  // Installs the `ColorKit` in the page. `resolve` fails on an undefined custom
-  // property, for the reason that `readBrandContrast` gives.
+  // An undefined custom property would make the probe inherit the body color.
+  // Fail before resolving the probe so that inherited color cannot pass a check.
   const installColorKit = () =>
     function () {
       const parse = (color: string): Rgba => {
@@ -227,6 +167,78 @@ describe("brand colors", () => {
       (window as unknown as { colorKit: ColorKit }).colorKit = kit;
       return true;
     };
+
+  type BrandContrast = { token: string; surface: string; ratio: number };
+
+  const readBrandContrast = () =>
+    function (checkDarkContrast: boolean) {
+      const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+      const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
+      const brand = kit.resolve("--rp-c-brand");
+      const brandLight = kit.resolve("--rp-c-brand-light");
+      const brandLighter = kit.resolve("--rp-c-brand-lighter");
+      const palette = {
+        brand: join(brand),
+        brandLight: join(brandLight),
+        brandLighter: join(brandLighter),
+        brandDark: join(kit.resolve("--rp-c-brand-dark")),
+        brandDarker: join(kit.resolve("--rp-c-brand-darker")),
+      };
+      if (!checkDarkContrast) {
+        return { ...palette, contrasts: [] };
+      }
+
+      const surfaces = [
+        "--rp-c-bg",
+        "--rp-c-bg-soft",
+        "--rp-c-bg-mute",
+        "--rp-c-bg-alt",
+      ].map((surface) => {
+        const background = kit.resolve(surface);
+        if (background.a !== 1) {
+          throw new Error(
+            `${surface} must be opaque, got alpha ${background.a}`,
+          );
+        }
+        return { surface, background };
+      });
+      const tokens = [
+        { token: "--rp-c-brand", foreground: brand },
+        { token: "--rp-c-brand-light", foreground: brandLight },
+        { token: "--rp-c-brand-lighter", foreground: brandLighter },
+      ];
+      const contrasts: BrandContrast[] = tokens.flatMap(
+        ({ token, foreground }) =>
+          surfaces.map(({ surface, background }) => ({
+            token,
+            surface,
+            ratio: kit.ratio(kit.over(foreground, background), background),
+          })),
+      );
+      return { ...palette, contrasts };
+    };
+
+  const expectDarkBrandContrast = ({
+    token,
+    surface,
+    ratio,
+  }: BrandContrast) => {
+    expect(ratio, `${token} over ${surface}`).toBeGreaterThanOrEqual(4.5);
+  };
+
+  const setBrandMode = (browser: WebFixtures["browser"], dark: boolean) =>
+    browser.evaluate((dark) => {
+      document.documentElement.classList.toggle("rp-dark", dark);
+      return true;
+    }, dark);
+
+  const openBrandGuide = async ({
+    app,
+    browser,
+  }: Pick<WebFixtures, "app" | "browser">) => {
+    await app.open("/guide/introduction");
+    await browser.evaluate(installColorKit());
+  };
 
   const readSearchResults = () =>
     function () {
@@ -356,100 +368,130 @@ describe("brand colors", () => {
       };
     };
 
-  const readHeroButtonContrast = () =>
-    function () {
-      const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
-      const button = document.querySelector(
-        ".rp-home-hero__action.rp-button--brand",
-      );
-      if (!button) {
-        throw new Error("The hero button is missing");
-      }
-      const buttonStyle = getComputedStyle(button);
-      const label = kit.parse(buttonStyle.color);
-      return {
-        label: [label.r, label.g, label.b, label.a].join(","),
-        buttonOpacity: Number(buttonStyle.opacity),
-        buttonTransition: buttonStyle.transitionProperty,
-        buttonShadow: buttonStyle.boxShadow,
-        buttonHovered: button.matches(":hover"),
-        buttonAnimating: button.getAnimations().length > 0,
-        buttonLabelLowest: Math.min(
-          ...kit
-            .stops(buttonStyle.backgroundImage)
-            .map((stop) => kit.ratio(label, stop)),
-        ),
-      };
-    };
-
+  const heroButtonSelector = ".rp-home-hero__action.rp-button--brand";
   const wordmarkSelector = ".rp-home-hero__title-brand";
 
-  const readWordmarkContrast = async (
+  const readHeroButtonContrast = async (fixtures: WebFixtures) => {
+    const { stops, label, buttonLabelLowest, ...state } =
+      await fixtures.browser.evaluate((selector) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const button = document.querySelector(selector);
+        if (!button) {
+          throw new Error("The hero button is missing");
+        }
+
+        const style = getComputedStyle(button);
+        const label = kit.parse(style.color);
+        const stops = kit.stops(style.backgroundImage);
+        const backing = stops.some((stop) => stop.a < 1)
+          ? kit.parse(style.backgroundColor)
+          : null;
+
+        return {
+          label,
+          stops,
+          buttonOpacity: Number(style.opacity),
+          buttonTransition: style.transitionProperty,
+          buttonShadow: style.boxShadow,
+          buttonHovered: button.matches(":hover"),
+          buttonAnimating: button.getAnimations().length > 0,
+          buttonLabelLowest:
+            backing && backing.a !== 1
+              ? null
+              : Math.min(
+                  ...stops.map((stop) =>
+                    kit.ratio(label, backing ? kit.over(stop, backing) : stop),
+                  ),
+                ),
+        };
+      }, heroButtonSelector);
+
+    return {
+      ...state,
+      label: [label.r, label.g, label.b, label.a].join(","),
+      buttonLabelLowest:
+        buttonLabelLowest ??
+        (await readHeroBackdrop(
+          fixtures,
+          "hero-button-backing",
+          heroButtonSelector,
+          {
+            "background-image": "none",
+            color: "transparent",
+            "-webkit-text-fill-color": "transparent",
+            "text-shadow": "none",
+          },
+          stops,
+          label,
+        )),
+    };
+  };
+
+  const readHeroBackdrop = async (
     { app, browser }: WebFixtures,
     screenshotLabel: string,
+    selector: string,
+    hiddenStyles: Record<string, string>,
+    stops: Rgba[],
+    label?: Rgba,
   ) => {
-    const { visibility, priority, wordmarkBackgroundLowest, ...sample } =
-      await browser.evaluate(async (selector) => {
+    const { originalStyles, ...sample } = await browser.evaluate(
+      async ({ selector, hiddenStyles }) => {
         await document.fonts.ready;
         const element = document.querySelector<HTMLElement>(selector);
         if (!element) {
-          throw new Error("The hero wordmark is missing");
+          throw new Error(`Cannot find the hero backdrop target ${selector}`);
         }
-        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
-        const stops = kit.stops(getComputedStyle(element).backgroundImage);
-        const background = kit.resolve("--rp-c-bg");
+
         const text = document.createRange();
         text.selectNodeContents(element);
-        // Rspress gives the title a wider box than the wordmark text.
+        // The element can be wider than the text it paints.
         const rects = Array.from(
           text.getClientRects(),
-          ({ left, top, right, bottom }) => ({
-            left,
-            top,
-            right,
-            bottom,
-          }),
+          ({ left, top, right, bottom }) => ({ left, top, right, bottom }),
         );
-        const visibility = element.style.getPropertyValue("visibility");
-        const priority = element.style.getPropertyPriority("visibility");
-        element.style.setProperty("visibility", "hidden", "important");
+        const originalStyles = Object.entries(hiddenStyles).map(
+          ([property, value]) => {
+            const original = element.style.getPropertyValue(property);
+            const priority = element.style.getPropertyPriority(property);
+            element.style.setProperty(property, value, "important");
+            return { property, original, priority };
+          },
+        );
         return {
-          stops,
           rects,
           width: window.innerWidth,
           height: window.innerHeight,
-          visibility,
-          priority,
-          wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) => kit.ratio(stop, background)),
-          ),
+          originalStyles,
         };
-      }, wordmarkSelector);
+      },
+      { selector, hiddenStyles },
+    );
 
     let screenshot: string;
     try {
       screenshot = await app.screenshot(screenshotLabel);
     } finally {
       await browser.evaluate(
-        ({ selector, visibility, priority }) => {
+        ({ selector, originalStyles }) => {
           const element = document.querySelector<HTMLElement>(selector);
           if (!element) {
-            throw new Error("The hero wordmark is missing");
+            throw new Error(
+              `Cannot restore the hero backdrop target ${selector}`,
+            );
           }
-          element.style.setProperty("visibility", visibility, priority);
+          for (const { property, original, priority } of originalStyles) {
+            element.style.setProperty(property, original, priority);
+          }
           return true;
         },
-        {
-          selector: wordmarkSelector,
-          visibility,
-          priority,
-        },
+        { selector, originalStyles },
       );
     }
 
     const png = await readFile(screenshot, "base64");
-    const wordmarkGlowLowest = await browser.evaluate(
-      async ({ png, rects, stops, width, height }) => {
+    return browser.evaluate(
+      async ({ png, rects, stops, width, height, selector, label }) => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const image = new Image();
         image.src = `data:image/png;base64,${png}`;
@@ -459,7 +501,9 @@ describe("brand colors", () => {
         canvas.height = image.naturalHeight;
         const context = canvas.getContext("2d");
         if (!context) {
-          throw new Error("Could not create a canvas for the hero backdrop");
+          throw new Error(
+            `Cannot sample the hero backdrop for ${selector}: canvas is unavailable`,
+          );
         }
         context.drawImage(image, 0, 0);
 
@@ -486,6 +530,11 @@ describe("brand colors", () => {
             bottom - top,
           );
           for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] !== 255) {
+              throw new Error(
+                `Cannot sample the hero backdrop for ${selector}: a text backing pixel is translucent`,
+              );
+            }
             const backdrop = {
               r: data[i]!,
               g: data[i + 1]!,
@@ -493,24 +542,62 @@ describe("brand colors", () => {
               a: 1,
             };
             for (const stop of stops) {
-              lowest = Math.min(lowest, kit.ratio(stop, backdrop));
+              lowest = Math.min(
+                lowest,
+                kit.ratio(kit.over(stop, backdrop), label ?? backdrop),
+              );
             }
           }
         }
         if (!Number.isFinite(lowest)) {
           throw new Error(
-            "The screenshot has no visible wordmark pixels to sample",
+            `Cannot sample the hero backdrop for ${selector}: the screenshot has no visible text pixels`,
           );
         }
         return lowest;
       },
-      { png, ...sample },
+      { png, ...sample, stops, selector, label: label ?? null },
+    );
+  };
+
+  const readWordmarkContrast = async (
+    fixtures: WebFixtures,
+    screenshotLabel: string,
+  ) => {
+    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
+      (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) {
+          throw new Error("The hero wordmark is missing");
+        }
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        const background = kit.resolve("--rp-c-bg");
+        if (background.a !== 1) {
+          throw new Error("The hero wordmark needs an opaque --rp-c-bg");
+        }
+        return {
+          stops,
+          wordmarkBackgroundLowest: Math.min(
+            ...stops.map((stop) =>
+              kit.ratio(kit.over(stop, background), background),
+            ),
+          ),
+        };
+      },
+      wordmarkSelector,
     );
 
     return {
-      stops: sample.stops,
+      stops,
       wordmarkBackgroundLowest,
-      wordmarkGlowLowest,
+      wordmarkGlowLowest: await readHeroBackdrop(
+        fixtures,
+        screenshotLabel,
+        wordmarkSelector,
+        { visibility: "hidden" },
+        stops,
+      ),
     };
   };
 
@@ -524,110 +611,179 @@ describe("brand colors", () => {
       }
       const style = getComputedStyle(link);
       const background = kit.resolve("--rp-c-bg");
+      if (background.a !== 1) {
+        throw new Error("--rp-c-bg must be opaque");
+      }
       const text = kit.parse(style.color);
       const border = kit.parse(style.borderTopColor);
       const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
       return {
         hovered: link.matches(":hover"),
+        animating: link.getAnimations().length > 0,
         color: join(text),
         borderColor: join(border),
         brandDark: join(kit.resolve("--rp-c-brand-dark")),
-        brandLight: join(kit.resolve("--rp-c-brand-light")),
-        textRatio: kit.ratio(text, background),
-        borderRatio: kit.ratio(border, background),
+        textRatio: kit.ratio(kit.over(text, background), background),
+        borderRatio: kit.ratio(kit.over(border, background), background),
       };
     };
+
+  const readSettledNotFoundLink = async (browser: WebFixtures["browser"]) => {
+    await expect
+      .poll(async () => {
+        const { hovered, animating } =
+          await browser.evaluate(readNotFoundLink());
+        return hovered && !animating;
+      })
+      .toBe(true);
+    return browser.evaluate(readNotFoundLink());
+  };
+
+  const overrideNotFoundLink = (
+    browser: WebFixtures["browser"],
+    text: string,
+    border: string,
+  ) =>
+    browser.evaluate(
+      ({ text, border }) => {
+        const link = document.querySelector<HTMLElement>(
+          ".rp-not-found__home-link",
+        );
+        if (!link) {
+          throw new Error("The 404 home link is missing");
+        }
+        link.style.color = text;
+        link.style.borderColor = border;
+        return true;
+      },
+      { text, border },
+    );
 
   test("keeps brand text at 4.5:1 or more on every dark surface", async ({
     app,
     browser,
   }) => {
-    await app.open("/guide/introduction");
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
-    });
+    await openBrandGuide({ app, browser });
+    await setBrandMode(browser, true);
 
-    const dark = await browser.evaluate(readBrandContrast());
+    const dark = await browser.evaluate(readBrandContrast(), true);
 
     expect(dark.brand).toBe("138,160,255");
     expect(dark.brandLight).toBe("163,180,255");
     expect(dark.brandLighter).toBe("192,204,255");
-    expect(dark.brandLowest).toBeGreaterThanOrEqual(4.5);
-    expect(dark.brandLightLowest).toBeGreaterThanOrEqual(4.5);
-    expect(dark.brandLighterLowest).toBeGreaterThanOrEqual(4.5);
+    expect(dark.contrasts).toHaveLength(12);
+    for (const contrast of dark.contrasts) {
+      expectDarkBrandContrast(contrast);
+    }
   });
 
   test("keeps the light brand and the hero gradient colors unchanged", async ({
     app,
     browser,
   }) => {
-    await app.open("/guide/introduction");
-    const light = await browser.evaluate(readBrandContrast());
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
-    });
-    const dark = await browser.evaluate(readBrandContrast());
+    await openBrandGuide({ app, browser });
+    await setBrandMode(browser, false);
+    const light = await browser.evaluate(readBrandContrast(), false);
+    await setBrandMode(browser, true);
+    const dark = await browser.evaluate(readBrandContrast(), false);
 
     expect(light.brand).toBe("59,91,253");
     expect(dark.brandDark).toBe(light.brandDark);
     expect(dark.brandDarker).toBe(light.brandDarker);
   });
 
-  // Rspress paints the 404 home link hover (text and border) with
-  // `--rp-c-brand-dark`, which stays unchanged for the hero gradient. The
-  // theme overrides the hover in dark mode, so it must stay readable there.
-  test("keeps the 404 home link hover readable in dark mode", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/this-route-does-not-exist");
-    await browser.evaluate(installColorKit());
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
+  const overrideBrandProperty = (
+    browser: WebFixtures["browser"],
+    property: string,
+    value: string,
+  ) =>
+    browser.evaluate(
+      ({ property, value }) => {
+        document.documentElement.style.setProperty(property, value);
+        return true;
+      },
+      { property, value },
+    );
+
+  for (const [token, rgb] of [
+    ["--rp-c-brand", "138,160,255"],
+    ["--rp-c-brand-light", "163,180,255"],
+    ["--rp-c-brand-lighter", "192,204,255"],
+  ] as const) {
+    test(`rejects insufficient contrast for translucent ${token}`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandGuide({ app, browser });
+      await setBrandMode(browser, true);
+      await overrideBrandProperty(browser, token, `rgba(${rgb}, 0.01)`);
+
+      const dark = await browser.evaluate(readBrandContrast(), true);
+
+      const affected = dark.contrasts.filter(
+        (contrast) => contrast.token === token,
+      );
+      expect(affected).toHaveLength(4);
+      for (const contrast of affected) {
+        throws(
+          () => expectDarkBrandContrast(contrast),
+          new RegExp(`${token} over ${contrast.surface}`),
+        );
+      }
     });
+  }
 
-    // The link text is "Take me home"; its accessible name is the aria-label.
-    await screen.getByRole("link", "go to home").hover();
-    // Rspress transitions the link colors for 0.3s, so wait for the end value.
-    await expect
-      .poll(async () => {
-        const hovered = await browser.evaluate(readNotFoundLink());
-        return hovered.hovered && hovered.color === hovered.brandLight;
-      })
-      .toBe(true);
-    const hovered = await browser.evaluate(readNotFoundLink());
+  for (const [property, value, diagnostic] of [
+    ["--rp-c-bg-soft", "initial", /--rp-c-bg-soft is not defined/],
+    ["--rp-c-bg-mute", "rgb(52 58 70 / 50%)", /--rp-c-bg-mute must be opaque/],
+  ] as const) {
+    test(`rejects invalid dark surface ${property}`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandGuide({ app, browser });
+      await setBrandMode(browser, true);
+      await overrideBrandProperty(browser, property, value);
 
-    expect(hovered.color).toBe("163,180,255");
-    expect(hovered.borderColor).toBe("163,180,255");
-    expect(hovered.textRatio).toBeGreaterThanOrEqual(4.5);
-    expect(hovered.borderRatio).toBeGreaterThanOrEqual(3);
-  });
+      await rejects(browser.evaluate(readBrandContrast(), true), diagnostic);
+    });
+  }
 
-  test("keeps the 404 home link hover on the brand blue in light mode", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/this-route-does-not-exist");
-    await browser.evaluate(installColorKit());
+  // Rspress uses the dark brand blue in light mode. Our dark theme uses the
+  // light brand blue to keep the text and border visible on the dark page.
+  for (const mode of ["light", "dark"] as const) {
+    test(`keeps the 404 home link hover readable in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/this-route-does-not-exist");
+      await browser.evaluate(installColorKit());
+      await setBrandMode(browser, mode === "dark");
 
-    await screen.getByRole("link", "go to home").hover();
-    await expect
-      .poll(async () => {
-        const hovered = await browser.evaluate(readNotFoundLink());
-        return hovered.hovered && hovered.color === hovered.brandDark;
-      })
-      .toBe(true);
-    const hovered = await browser.evaluate(readNotFoundLink());
+      // The visible text is "Take me home". The aria-label names the link.
+      await screen.getByRole("link", "go to home").hover();
+      const stock = await readSettledNotFoundLink(browser);
+      const brand = mode === "dark" ? "163,180,255" : stock.brandDark;
+      expect(stock.color).toBe(brand);
+      expect(stock.borderColor).toBe(brand);
+      expect(stock.textRatio).toBeGreaterThanOrEqual(4.5);
+      expect(stock.borderRatio).toBeGreaterThanOrEqual(3);
 
-    expect(hovered.color).toBe(hovered.brandDark);
-    expect(hovered.borderColor).toBe(hovered.brandDark);
-    expect(hovered.textRatio).toBeGreaterThanOrEqual(4.5);
-  });
+      const translucentBrand = `rgba(${brand}, 0.01)`;
+      await overrideNotFoundLink(browser, translucentBrand, "");
+      const textOverride = await readSettledNotFoundLink(browser);
+      expect(textOverride.color).toBe(brand);
+      expect(textOverride.textRatio).toBeLessThan(4.5);
+      expect(textOverride.borderRatio).toBeGreaterThanOrEqual(3);
+
+      await overrideNotFoundLink(browser, "", translucentBrand);
+      const borderOverride = await readSettledNotFoundLink(browser);
+      expect(borderOverride.borderColor).toBe(brand);
+      expect(borderOverride.borderRatio).toBeLessThan(3);
+      expect(borderOverride.textRatio).toBeGreaterThanOrEqual(4.5);
+    });
+  }
 
   // Rspress mixes a translucent hover background into the overview group
   // title and paints the hovered title text with `--rp-c-brand`.
@@ -665,9 +821,7 @@ describe("brand colors", () => {
       browser,
     }) => {
       await app.open("/");
-      await expect(
-        browser.locator(".rp-home-hero__action.rp-button--brand"),
-      ).toBeVisible();
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
       await expect(browser.locator(".rp-home-hero__title-brand")).toBeVisible();
       await browser.evaluate(installColorKit());
       if (mode === "dark") {
@@ -677,7 +831,7 @@ describe("brand colors", () => {
         });
       }
 
-      const hero = await browser.evaluate(readHeroButtonContrast());
+      const hero = await readHeroButtonContrast({ app, browser });
 
       expect(hero.label).toBe("255,255,255,1");
       expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
@@ -694,7 +848,7 @@ describe("brand colors", () => {
         document.documentElement.classList.toggle("rp-dark", dark);
         return true;
       }, mode === "dark");
-      const readHero = () => browser.evaluate(readHeroButtonContrast());
+      const readHero = () => readHeroButtonContrast({ app, browser });
       const action = screen.getByRole("link", "Get started");
       await expect(action).toBeVisible();
       const rest = await readHero();
@@ -786,6 +940,98 @@ describe("brand colors", () => {
         );
       }
       await expect(browser.locator(wordmarkSelector)).toBeVisible();
+    });
+
+    test(`accounts for translucent hero gradient stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      const fixtureId = "hero-contrast-fixture";
+      await browser.evaluate(
+        ({ fixtureId, dark }) => {
+          document.documentElement.classList.toggle("rp-dark", dark);
+          const style = document.createElement("style");
+          style.id = fixtureId;
+          document.head.append(style);
+          return true;
+        },
+        { fixtureId, dark: mode === "dark" },
+      );
+
+      const setGradient = (alpha: number, buttonBacking: string) =>
+        browser.evaluate(
+          ({
+            fixtureId,
+            alpha,
+            buttonBacking,
+            heroButtonSelector,
+            wordmarkSelector,
+          }) => {
+            document.getElementById(fixtureId)!.textContent = `
+              :root { --rp-c-bg: white !important; }
+              .rp-home-hero__container { background-color: rgb(231, 232, 255); }
+              ${heroButtonSelector}, ${wordmarkSelector} {
+                background-image: linear-gradient(rgb(44, 71, 216), rgba(91, 104, 230, ${alpha})) !important;
+              }
+              ${heroButtonSelector} {
+                background-color: ${buttonBacking} !important;
+                opacity: 1 !important;
+              }
+            `;
+            return true;
+          },
+          {
+            fixtureId,
+            alpha,
+            buttonBacking,
+            heroButtonSelector,
+            wordmarkSelector,
+          },
+        );
+
+      try {
+        await setGradient(1, "rgb(231, 232, 255)");
+        const opaqueButton = await readHeroButtonContrast({ app, browser });
+        const opaqueWordmark = await readWordmarkContrast(
+          { app, browser },
+          `wordmark-${mode}-opaque-control`,
+        );
+        expect(opaqueButton.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
+        expect(opaqueWordmark.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(
+          3,
+        );
+        expect(opaqueWordmark.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+        await setGradient(0.01, "rgb(231, 232, 255)");
+        const translucentButton = await readHeroButtonContrast({
+          app,
+          browser,
+        });
+        const translucentWordmark = await readWordmarkContrast(
+          { app, browser },
+          `wordmark-${mode}-translucent-control`,
+        );
+        expect(translucentButton.buttonOpacity).toBe(1);
+        expect(translucentButton.buttonLabelLowest).toBeLessThan(4.5);
+        expect(translucentWordmark.wordmarkBackgroundLowest).toBeLessThan(3);
+        expect(translucentWordmark.wordmarkGlowLowest).toBeLessThan(3);
+
+        await setGradient(0.01, "transparent");
+        const sampledButton = await readHeroButtonContrast({ app, browser });
+        expect(sampledButton.buttonOpacity).toBe(1);
+        expect(sampledButton.buttonLabelLowest).toBe(
+          translucentButton.buttonLabelLowest,
+        );
+      } finally {
+        await browser.evaluate((id) => {
+          document.getElementById(id)?.remove();
+          return true;
+        }, fixtureId);
+      }
     });
   }
 });

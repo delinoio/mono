@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"golang.org/x/net/http/httpguts"
 )
 
 // credential produces the bearer value of a request.
@@ -21,7 +22,9 @@ type credential interface {
 
 type staticCredential string
 
-func (s staticCredential) bearer(context.Context) (string, error) { return string(s), nil }
+func (s staticCredential) bearer(context.Context) (string, error) {
+	return checkedBearer(string(s), "API key")
+}
 
 type tokenCredential TokenSource
 
@@ -36,6 +39,15 @@ func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 	}
 	if tok == "" {
 		return "", localError(connect.CodeUnauthenticated, &CredentialError{})
+	}
+	return checkedBearer(tok, "token source result")
+}
+
+func checkedBearer(tok, source string) (string, error) {
+	if !httpguts.ValidHeaderFieldValue("Bearer " + tok) {
+		return "", localError(connect.CodeUnauthenticated, &CredentialError{
+			message: source + " contains characters that are invalid in an HTTP Authorization header value",
+		})
 	}
 	return tok, nil
 }

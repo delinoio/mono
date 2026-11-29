@@ -5,6 +5,7 @@ package accountstest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,113 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 )
+
+func TestListManageableBillingAccountsRejectsNegativePageSize(t *testing.T) {
+	t.Parallel()
+	const userID = "fixture-user"
+	const accountID = "019b76da-a800-7000-8000-000000000001"
+	const owner = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER
+	f := New(t, nil)
+	f.AddAccount(accountID, "Account", map[string]accountsv1.BillingAccountRole{userID: owner})
+	client := f.Client()
+
+	for _, tc := range []struct {
+		size  int32
+		token string
+	}{
+		{size: -1},
+		{size: math.MinInt32},
+		{size: -1, token: "invalid token"},
+	} {
+		resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
+			UserId: userID, PageSize: tc.size, PageToken: tc.token,
+		}))
+		var connectErr *connect.Error
+		if resp != nil || !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+			connectErr.Message() != "page_size must not be negative" {
+			t.Errorf("size %d with token %q returned %v, %v; want no page and InvalidArgument with page_size must not be negative", tc.size, tc.token, resp, err)
+		}
+	}
+
+	resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
+		UserId: userID, PageSize: 1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := resp.Msg.GetBillingAccounts()
+	if len(accounts) != 1 || accounts[0].GetBillingAccountId() != accountID ||
+		accounts[0].GetCallerRole() != owner || resp.Msg.GetNextPageToken() != "" {
+		t.Fatalf("size 1 returned %v; want the owner's account and an empty token", resp.Msg)
+	}
+}
+
+func TestListManageableBillingAccountsPaginates(t *testing.T) {
+	t.Parallel()
+	const userID = "fixture-user"
+	const otherUserID = "other-user"
+	const (
+		owner  = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER
+		admin  = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN
+		viewer = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_VIEWER
+	)
+	f := New(t, nil)
+	type accountRow struct {
+		id   string
+		role accountsv1.BillingAccountRole
+	}
+	var want [201]accountRow
+	for i := len(want); i >= 1; i-- {
+		id := fmt.Sprintf("019b76da-a800-7000-8000-%012d", i)
+		role := owner
+		if i%2 == 0 {
+			role = admin
+		}
+		want[i-1] = accountRow{id: id, role: role}
+		f.AddAccount(id, "Manageable", map[string]accountsv1.BillingAccountRole{userID: role, otherUserID: role})
+	}
+	f.AddAccount("019b76da-a800-7000-8000-000000000202", "Viewable", map[string]accountsv1.BillingAccountRole{userID: viewer})
+	client := f.Client()
+
+	checkPage := func(size int32, token string, rows []accountRow, wantNext bool) string {
+		t.Helper()
+		resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
+			UserId: userID, PageSize: size, PageToken: token,
+		}))
+		if err != nil {
+			t.Fatalf("size %d: %v", size, err)
+		}
+		accounts := resp.Msg.GetBillingAccounts()
+		if len(accounts) != len(rows) {
+			t.Fatalf("size %d returned %d accounts; want %d", size, len(accounts), len(rows))
+		}
+		for i, row := range rows {
+			if id, role := accounts[i].GetBillingAccountId(), accounts[i].GetCallerRole(); id != row.id || role != row.role {
+				t.Errorf("size %d row %d = (%q, %v); want (%q, %v)", size, i, id, role, row.id, row.role)
+			}
+		}
+		next := resp.Msg.GetNextPageToken()
+		if (next != "") != wantNext {
+			t.Fatalf("size %d returned token %q; want a continuation token: %t", size, next, wantNext)
+		}
+		return next
+	}
+
+	checkPage(0, "", want[:50], true)
+	checkPage(1, "", want[:1], true)
+	checkPage(137, "", want[:137], true)
+	checkPage(200, "", want[:200], true)
+	next := checkPage(201, "", want[:200], true)
+	checkPage(math.MaxInt32, "", want[:200], true)
+	checkPage(201, next, want[200:], false)
+
+	resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
+		UserId: otherUserID, PageSize: 201, PageToken: next,
+	}))
+	if resp != nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("another user's token returned %v, %v; want no page and InvalidArgument", resp, err)
+	}
+}
 
 func TestGetOrganizationBillingCountsOnlyTheCurrentMonth(t *testing.T) {
 	const (
@@ -384,6 +492,234 @@ func TestReportUsageFailureInjectionPrecedesValidation(t *testing.T) {
 	}
 	if calls, clockReads := f.Calls(MethodReportUsage), reads.Load(); calls != 1 || clockReads != 0 {
 		t.Fatalf("ReportUsage calls = %d and clock reads = %d, want 1 and 0", calls, clockReads)
+	}
+}
+
+func TestListBillingStatusChangesPagination(t *testing.T) {
+	t.Parallel()
+	f := New(t, nil)
+	const (
+		account = "ba-1"
+		user    = "user-1"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+	)
+	f.AddAccount(account, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+	client := f.Client()
+	link := func(sequence int) {
+		t.Helper()
+		org := fmt.Sprintf("org-%d", sequence)
+		if _, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: service, BillingAccountId: account, OrganizationId: org, UserId: user,
+		})); err != nil {
+			t.Fatalf("link %s: %v", org, err)
+		}
+	}
+	link(1)
+	for _, size := range []int32{-1, math.MinInt32} {
+		resp, err := client.ListBillingStatusChanges(t.Context(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+			Service: service, PageSize: size,
+		}))
+		var rpcErr *connect.Error
+		if resp != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeInvalidArgument || rpcErr.Message() != "page_size must not be negative" {
+			t.Errorf("poll with page size %d returned response %v and error %v, want no response and invalid_argument: page_size must not be negative", size, resp, err)
+		}
+	}
+	for sequence := 2; sequence <= 201; sequence++ {
+		link(sequence)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		after    int64
+		size     int32
+		count    int
+		wantNext int64
+	}{
+		{name: "default", count: 50, wantNext: 50},
+		{name: "one", size: 1, count: 1, wantNext: 1},
+		{name: "maximum", size: 200, count: 200, wantNext: 200},
+		{name: "capped", size: 201, count: 200, wantNext: 200},
+		{name: "last page", after: 200, size: 200, count: 1, wantNext: 201},
+		{name: "empty page", after: 201, size: 200, wantNext: 201},
+		{name: "cursor beyond last status", after: 202, size: 200, wantNext: 202},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := client.ListBillingStatusChanges(t.Context(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+				Service: service, AfterSequence: tc.after, PageSize: tc.size,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resp.Msg.GetNextSequence(); got != tc.wantNext {
+				t.Errorf("next sequence = %d, want %d", got, tc.wantNext)
+			}
+			statuses := resp.Msg.GetStatuses()
+			if len(statuses) != tc.count {
+				t.Fatalf("status count = %d, want %d", len(statuses), tc.count)
+			}
+			for i, status := range statuses {
+				sequence := tc.after + int64(i) + 1
+				org := fmt.Sprintf("org-%d", sequence)
+				if status.GetSequence() != sequence || status.GetOrganizationId() != org {
+					t.Fatalf("status %d = %v, want sequence %d for %s", i, status, sequence, org)
+				}
+			}
+		})
+	}
+}
+
+func TestListBillingStatusChangesPersistsDueSuspensionsBeforePaging(t *testing.T) {
+	t.Parallel()
+	const (
+		account = "ba-1"
+		user    = "owner"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+	)
+	start := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	f := New(t, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+	f.AddAccount(account, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+	client := f.Client()
+	for _, org := range []string{"org-b", "org-a"} {
+		if _, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: service, BillingAccountId: account, OrganizationId: org, UserId: user,
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.SetAccountStatus(account, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	blockedA, blockedB := f.Status("org-a"), f.Status("org-b")
+	cursor := blockedB.GetSequence()
+	poll := func(after int64) *accountsv1.ListBillingStatusChangesResponse {
+		t.Helper()
+		resp, err := client.ListBillingStatusChanges(t.Context(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+			Service: service, AfterSequence: after, PageSize: 1,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+
+	elapsed.Store(int64(72*time.Hour - time.Second))
+	if page := poll(cursor); len(page.GetStatuses()) != 0 || page.GetNextSequence() != cursor {
+		t.Fatalf("poll before deadline = %v, want empty page at cursor %d", page, cursor)
+	}
+
+	elapsed.Store(int64(72 * time.Hour))
+	if _, err := client.ListBillingStatusChanges(t.Context(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+		Service: service, AfterSequence: cursor, PageSize: -1,
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("poll with negative page size error = %v, want InvalidArgument", err)
+	}
+	for _, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+		if got := f.Status(before.GetOrganizationId()); !proto.Equal(got, before) {
+			t.Fatalf("stored status after invalid poll = %v, want %v", got, before)
+		}
+	}
+
+	for _, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+		page := poll(cursor)
+		if len(page.GetStatuses()) != 1 || page.GetNextSequence() != cursor+1 {
+			t.Fatalf("poll after %d = %v, want one status at sequence %d", cursor, page, cursor+1)
+		}
+		assertSuspendedStatus(t, before, page.GetStatuses()[0], cursor+1)
+		cursor = page.GetNextSequence()
+	}
+	if page := poll(cursor); len(page.GetStatuses()) != 0 || page.GetNextSequence() != cursor {
+		t.Fatalf("poll after suspensions = %v, want empty page at cursor %d", page, cursor)
+	}
+}
+
+func TestGetOrganizationBillingPersistsDueSuspensionsForItsAccount(t *testing.T) {
+	t.Parallel()
+	const (
+		account = "ba-1"
+		other   = "ba-2"
+		user    = "owner"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+	)
+	start := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	f := New(t, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+	for _, id := range []string{account, other} {
+		f.AddAccount(id, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+		f.SetAccountStatus(id, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	}
+	client := f.Client()
+	linkOrg := func(org, accountID string) *accountsv1.OrganizationBillingStatus {
+		t.Helper()
+		resp, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: service, BillingAccountId: accountID, OrganizationId: org, UserId: user,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg.GetStatus()
+	}
+	first := linkOrg("org-a", account)
+	peer := linkOrg("org-b", account)
+	unrelated := linkOrg("org-c", other)
+	elapsed.Store(int64(time.Hour))
+	later := linkOrg("org-d", account)
+	billing := func(org string) *accountsv1.OrganizationBillingStatus {
+		t.Helper()
+		resp, err := client.GetOrganizationBilling(t.Context(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
+			Service: service, OrganizationId: org,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg.GetStatus()
+	}
+
+	elapsed.Store(int64(72*time.Hour - time.Second))
+	if got := billing(first.GetOrganizationId()); !proto.Equal(got, first) {
+		t.Fatalf("billing status before deadline = %v, want %v", got, first)
+	}
+	elapsed.Store(int64(72 * time.Hour))
+	if got := billing(later.GetOrganizationId()); !proto.Equal(got, later) {
+		t.Fatalf("billing status for later link = %v, want %v", got, later)
+	}
+	if got := f.Status(first.GetOrganizationId()); !proto.Equal(got, first) {
+		t.Fatalf("stored status after reading later link = %v, want %v", got, first)
+	}
+
+	cursor := later.GetSequence()
+	assertSuspendedStatus(t, first, billing(first.GetOrganizationId()), cursor+1)
+	assertSuspendedStatus(t, first, billing(first.GetOrganizationId()), cursor+1)
+	assertSuspendedStatus(t, peer, f.Status(peer.GetOrganizationId()), cursor+2)
+	for _, before := range []*accountsv1.OrganizationBillingStatus{unrelated, later} {
+		if got := f.Status(before.GetOrganizationId()); !proto.Equal(got, before) {
+			t.Fatalf("stored status after billing read = %v, want %v", got, before)
+		}
+	}
+
+	resp, err := client.ListBillingStatusChanges(t.Context(), connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+		Service: service, AfterSequence: cursor,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := resp.Msg.GetStatuses()
+	if len(statuses) != 3 || resp.Msg.GetNextSequence() != cursor+3 {
+		t.Fatalf("poll after billing read = %v, want three statuses ending at sequence %d", resp.Msg, cursor+3)
+	}
+	for i, before := range []*accountsv1.OrganizationBillingStatus{first, peer, unrelated} {
+		assertSuspendedStatus(t, before, statuses[i], cursor+int64(i)+1)
+	}
+
+	elapsed.Store(int64(73*time.Hour + time.Second))
+	assertSuspendedStatus(t, later, billing(later.GetOrganizationId()), cursor+4)
+}
+
+func assertSuspendedStatus(t *testing.T, before, got *accountsv1.OrganizationBillingStatus, sequence int64) {
+	t.Helper()
+	want := proto.CloneOf(before)
+	want.Status = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+	want.Sequence = sequence
+	if !proto.Equal(got, want) {
+		t.Fatalf("suspended status = %v, want %v", got, want)
 	}
 }
 

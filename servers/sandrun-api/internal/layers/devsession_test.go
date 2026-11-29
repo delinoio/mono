@@ -9,10 +9,13 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -21,6 +24,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
@@ -114,22 +118,25 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if err != nil || del.Msg.GetDevSession().GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED {
 		t.Fatalf("owner deletes: %v %v", del, err)
 	}
-	// A queued session is canceled.
-	s3 := w.createSession(t, memberByKey, profileID)
+	// Keep the third session queued even if the dispatcher picks it up immediately.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-		o.MaxSandboxes = 0
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
+	sandboxCount := len(w.fake.Sandboxes(w.osOrg))
+	s3 := w.createSession(t, memberByKey, profileID)
+	if state := w.session(t, s3.GetDevSessionId()).GetState(); state != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("third session state = %v, want QUEUED", state)
+	}
 	del, err = memberByKey.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s3.GetDevSessionId()}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := del.Msg.GetDevSession(); st.GetState() == sandrunv1.RequestState_REQUEST_STATE_CANCELED {
-		if st.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER {
-			t.Fatalf("canceled %v", st)
-		}
-	} else if st.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED {
-		t.Fatalf("deleted third session %v", st)
+	if st := del.Msg.GetDevSession(); st.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+		st.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER {
+		t.Fatalf("third session deletion = %v / %v, want CANCELED / CANCELED_BY_USER", st.GetState(), st.GetEndReason())
+	}
+	if got := len(w.fake.Sandboxes(w.osOrg)); got != sandboxCount {
+		t.Fatalf("sandbox count after canceling third session = %d, want %d", got, sandboxCount)
 	}
 	// Audit: creations and deletions name the owner and the actor key.
 	var created, deleted, byKey int
@@ -274,29 +281,64 @@ func TestDevSessionEnds(t *testing.T) {
 	}
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 
-	// Start failures: the workspace cannot be created. Each failure deletes
-	// the sandbox and returns the session to the queue; the third one fails
-	// it.
+	// Workspace preparation fails on a Windows runner. Each failure deletes
+	// the sandbox and returns the session to the queue; the third one fails it.
+	windowsProfile := devProfileProto("windows-dev", 0, 0)
+	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	windowsProfile.WorkspacePath = `C:\work`
+	windowsProfileID := w.createProfile(t, windowsProfile)
 	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 		code := int64(1)
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, nil)
-	before := len(w.fake.Sandboxes(w.osOrg))
-	s = w.createSession(t, member, profileID)
+	before := make(map[string]struct{})
+	for _, sb := range w.fake.Sandboxes(w.osOrg) {
+		before[sb.GetSandboxId()] = struct{}{}
+	}
+	s = w.createSession(t, member, windowsProfileID)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
 	req, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: s.GetDevSessionId()}))
 	if err != nil || s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.Msg.GetRequest().GetStartAttempts() != 3 ||
-		!req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
+		s.GetStartedAt() != nil || req.Msg.GetRequest().GetStartedAt() != nil || !req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
 		t.Fatalf("start failures %v %v %v", s, req, err)
 	}
-	sandboxes := w.fake.Sandboxes(w.osOrg)
-	if len(sandboxes)-before != 3 {
-		t.Fatalf("%d sandboxes for 3 attempts", len(sandboxes)-before)
-	}
-	for _, sb := range sandboxes[before:] {
-		if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
-			t.Fatal("a failed start left its sandbox")
+	pending := make(map[string]ownsandv1.SandboxState)
+	for _, sb := range w.fake.Sandboxes(w.osOrg) {
+		if _, exists := before[sb.GetSandboxId()]; !exists {
+			pending[sb.GetSandboxId()] = sb.GetState()
+			runner := w.runner(t, sb.GetLabels()["sandrun.runner-id"])
+			if runner.GetRequestId() != s.GetDevSessionId() || runner.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS ||
+				runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_FAILED || runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
+				t.Fatalf("Windows preparation failure runner: %v", runner)
+			}
 		}
+	}
+	if len(pending) != 3 {
+		t.Fatalf("%d new sandboxes for 3 attempts", len(pending))
+	}
+	defer func() {
+		if len(pending) != 0 {
+			t.Errorf("sandboxes awaiting deletion with their last observed states: %v", pending)
+		}
+	}()
+	// The driver commits FAILED before it deletes the final sandbox.
+	eventually(t, "all failed-start sandboxes to be deleted", func() bool {
+		for _, sb := range w.fake.Sandboxes(w.osOrg) {
+			id := sb.GetSandboxId()
+			if _, tracked := pending[id]; !tracked {
+				continue
+			}
+			if state := sb.GetState(); state == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+				delete(pending, id)
+			} else {
+				pending[id] = state
+			}
+		}
+		return len(pending) == 0
+	})
+	if got := strings.Count(w.env.Logs.String(), `"cause":"prepare_failed"`); got != 3 {
+		t.Fatalf("logged %d preparation failures, want 3", got)
 	}
 	w.fake.SetExec(nil, nil)
 
@@ -334,9 +376,30 @@ func collectExec(t *testing.T, stream interface {
 	return out, stream.Err()
 }
 
+func newDevSessionMetricWorld(t *testing.T, timing devsession.Timing) (*workWorld, *sdkmetric.ManualReader) {
+	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	fake := ownsandfake.New()
+	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, DevSessionTiming: timing},
+		func(o *app.Options) { o.Metrics = provider })
+	return w, reader
+}
+
+func assertExitedDevSessionExecs(t *testing.T, reader *sdkmetric.ManualReader, want uint64) {
+	t.Helper()
+	assertWorkMetric(t, reader, "sandrun_dev_session_execs", attribute.NewSet(
+		attribute.String("guest_os", "LINUX"), attribute.String("result", "exited")), want, 0)
+}
+
 func TestDevSessionExecResumeOffsets(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	w, reader := newDevSessionMetricWorld(t, devsession.Timing{})
 	s, _ := w.runningSession(t)
 	ctx := t.Context()
 	client := w.env.User(w.org.Member).DevSession
@@ -402,7 +465,7 @@ func TestDevSessionExecResumeOffsets(t *testing.T) {
 	attach := func(t *testing.T, stdout, stderr int64, count int) []*sandrunv1.DevSessionExecEvent {
 		t.Helper()
 		stream, err := client.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
-			OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: execID,
+			OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: strings.ToUpper(execID),
 			StdoutOffset: stdout, StderrOffset: stderr,
 		}))
 		if err != nil {
@@ -438,6 +501,7 @@ func TestDevSessionExecResumeOffsets(t *testing.T) {
 		events := attach(t, 100, 300, 2)
 		checkGap(t, events[0], 200, 400)
 	})
+	assertExitedDevSessionExecs(t, reader, 1)
 }
 
 func TestDevSessionExecGuestTimestamps(t *testing.T) {
@@ -526,12 +590,14 @@ func TestDevSessionExecGuestTimestamps(t *testing.T) {
 
 func TestDevSessionExec(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
+	w, reader := newDevSessionMetricWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
 	ctx := context.Background()
 	s, _ := w.runningSession(t)
 	var mu sync.Mutex
 	var got ownsand.ExecParams
 	rotatedID := api.NewID()
+	var attachments atomic.Int32
+	attachReady := make(chan struct{})
 	w.fake.SetExec(func(ctx context.Context, id string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 		mu.Lock()
 		got = p
@@ -564,7 +630,15 @@ func TestDevSessionExec(t *testing.T) {
 			return nil, err
 		}
 		sig := int32(9)
-		return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, Signal: &sig}, nil
+		if attachments.Add(1) == 2 {
+			close(attachReady)
+		}
+		select {
+		case <-attachReady:
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, Signal: &sig}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	})
 	ownerKeyID, ownerKey := w.env.NewAPIKey(w.org.ID, w.org.Member)
 	owner := w.env.Bearer(ownerKey)
@@ -578,6 +652,7 @@ func TestDevSessionExec(t *testing.T) {
 	if err != nil || len(events) != 3 || events[0].GetStarted() == nil || string(events[1].GetStdout().GetData()) != "hello" || events[2].GetExited().GetExitCode() != 3 {
 		t.Fatalf("events %v %v", events, err)
 	}
+	assertExitedDevSessionExecs(t, reader, 1)
 	firstUse := w.env.Clock.Now()
 	if got := keyLastUsed(t, w.env, ownerKeyID); got == nil || !got.Equal(firstUse) {
 		t.Fatalf("last use after exec admission = %v, want %v", got, firstUse)
@@ -620,18 +695,41 @@ func TestDevSessionExec(t *testing.T) {
 		}
 	}
 
-	// Attach continues from offsets.
-	astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
-		ExecId:       rotatedID,
-		StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
-		StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData()))}))
+	assertExitedDevSessionExecs(t, reader, 1)
+
+	// Both attachments receive the retained result at the same time.
+	var attaching sync.WaitGroup
+	for range 2 {
+		attaching.Go(func() {
+			astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+				OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: rotatedID,
+				StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
+				StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData())),
+			}))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			events, err := collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
+			if err != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
+				t.Errorf("attach %v %v", events, err)
+			}
+		})
+	}
+	attaching.Wait()
+	assertExitedDevSessionExecs(t, reader, 2)
+
+	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: api.NewID(), Command: []string{"true"},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err = collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
-	if err != nil || len(events) != 2 || events[0].GetStderr().GetOffset() != 2 || events[1].GetExited().GetSignal() != 9 {
-		t.Fatalf("attach %v %v", events, err)
+	events, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return stream.Msg().GetEvent() })
+	if err != nil || len(events) != 3 || events[2].GetExited() == nil {
+		t.Fatalf("new exec %v %v", events, err)
 	}
+	assertExitedDevSessionExecs(t, reader, 3)
 
 	// Only the owner runs commands, also an organization owner cannot.
 	otherKeyID, otherKey := w.env.NewAPIKey(w.org.ID, w.org.Owner)
@@ -1248,10 +1346,10 @@ func newWorkWorldWithProvider(t *testing.T, ds devsession.Timing, fake *ownsandf
 	return newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, DevSessionTiming: ds})
 }
 
-func newWorkWorldWithOptions(t *testing.T, fake *ownsandfake.Fake, opts layers.Options) *workWorld {
+func newWorkWorldWithOptions(t *testing.T, fake *ownsandfake.Fake, opts layers.Options, appOpts ...testenv.Option) *workWorld {
 	t.Helper()
 	w := &world{fake: fake, l: &layers.Layers{}}
-	w.env = testenv.New(t, testenv.WithLayerOptions(opts, w.l))
+	w.env = testenv.New(t, append([]testenv.Option{testenv.WithLayerOptions(opts, w.l)}, appOpts...)...)
 	w.org = w.env.NewOrg("alice")
 	ww := &workWorld{world: w, osOrg: api.NewID()}
 	w.fake.AddOrg(ww.osOrg, ownsandKey('a'))

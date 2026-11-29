@@ -151,6 +151,16 @@ func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 
 	out.Reset()
 	errb.Reset()
+	badArgs := []string{"enroll", "--api-url", cp.URL + "#"}
+	if code := run(badArgs, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitError || !strings.Contains(errb.String(), "must not include a fragment") {
+		t.Fatalf("invalid retry: exit %d, stderr %q", code, errb.String())
+	}
+	if got := cp.RequestCount(); got != 1 {
+		t.Fatalf("control plane got %d requests after the invalid retry; want one from the first attempt", got)
+	}
+
+	out.Reset()
+	errb.Reset()
 	if code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitOK || !strings.Contains(out.String(), "Enrolled device") {
 		t.Fatalf("retry enroll: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
@@ -174,23 +184,44 @@ func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 	}
 }
 
-func TestCLIEnrollRejectsHostlessFlagBeforeCreatingIdentity(t *testing.T) {
+func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
 	clearAgentEnv(t)
 	cp := testcp.New(t)
-	dir := t.TempDir()
-	t.Setenv(config.EnvAPIURL, cp.URL)
-	const hostlessURL = "https://:443"
-	var out, errb bytes.Buffer
-	code := run([]string{"enroll", "--state-dir", dir, "--api-url", hostlessURL},
-		strings.NewReader(testcp.Token+"\n"), &out, &errb)
-	if code != exitError || !strings.Contains(errb.String(), "requires a hostname") {
-		t.Fatalf("enroll exit code = %d, stderr = %q; want exit code %d and a hostname error", code, errb.String(), exitError)
-	}
-	if _, err := os.Stat(filepath.Join(dir, store.IdentityFile)); !os.IsNotExist(err) {
-		t.Fatalf("identity file stat error = %v; want file to be absent", err)
-	}
-	if got := len(cp.EnrollPublicKeys()); got != 0 {
-		t.Fatalf("control plane got %d enrollment requests; want zero", got)
+	for _, tc := range []struct {
+		name, flagURL, envURL, reason string
+	}{
+		{"hostless flag", "https://:443", cp.URL, "requires a hostname"},
+		{"query in flag", cp.URL + "?source=setup", cp.URL, "must not include a query"},
+		{"fragment in environment", "", cp.URL + "#setup", "must not include a fragment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv(config.EnvAPIURL, tc.envURL)
+			args := []string{"enroll", "--state-dir", dir}
+			invalidURL := tc.envURL
+			if tc.flagURL != "" {
+				invalidURL = tc.flagURL
+				args = append(args, "--api-url", invalidURL)
+			}
+			before := cp.RequestCount()
+			var out, errb bytes.Buffer
+			code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb)
+			if code != exitError || !strings.Contains(errb.String(), tc.reason) ||
+				strings.Contains(errb.String(), invalidURL) || strings.Contains(out.String()+errb.String(), testcp.Token) {
+				t.Fatalf("invalid enrollment: exit %d, stdout %q, stderr %q; want redacted %q error", code, out.String(), errb.String(), tc.reason)
+			}
+			if _, err := os.Stat(filepath.Join(dir, store.IdentityFile)); !os.IsNotExist(err) {
+				t.Fatalf("identity file stat error = %v; want file to be absent", err)
+			}
+			if got := cp.RequestCount() - before; got != 0 {
+				t.Fatalf("control plane got %d requests during invalid enrollment; want zero", got)
+			}
+
+			t.Setenv(config.EnvAPIURL, cp.URL)
+			if code := run([]string{"enroll", "--state-dir", dir}, strings.NewReader(testcp.Token+"\n"), io.Discard, &errb); code != exitOK {
+				t.Fatalf("retry with valid URL: exit %d, stderr %q", code, errb.String())
+			}
+		})
 	}
 }
 
@@ -349,6 +380,63 @@ func TestRunWithInvalidConfiguration(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "invalid OWNSAND_AGENT_LOG_LEVEL") {
 		t.Fatalf("stderr = %q", errb.String())
+	}
+}
+
+func TestRunWithInvalidConfigurationControlPlaneURL(t *testing.T) {
+	clearAgentEnv(t)
+	cp := testcp.New(t)
+	dir := t.TempDir()
+	t.Setenv(config.EnvStateDir, dir)
+	t.Setenv(config.EnvRuntime, "process")
+	t.Setenv(config.EnvGuestBinary, filepath.Join(dir, "missing-guest-binary"))
+	if code := run([]string{"enroll", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("fixture enrollment: exit %d", code)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, saved, override, reason string
+	}{
+		{"saved URL", cp.URL + "#setup", "", "must not include a fragment"},
+		{"environment override", cp.URL, cp.URL + "?source=setup", "must not include a query"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := st.UpdateAgent(func(a *store.AgentState) error {
+				a.APIURL = tc.saved
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(config.EnvAPIURL, tc.override)
+			log, err := os.Create(filepath.Join(t.TempDir(), "agent.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			// The service writes structured startup diagnostics to os.Stderr.
+			stderr := os.Stderr
+			os.Stderr = log
+			defer func() { os.Stderr = stderr }()
+			code := run([]string{"run"}, nil, io.Discard, log)
+			data, err := os.ReadFile(log.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := string(data)
+			if code != exitError || !strings.Contains(output, "control plane client failed") ||
+				!strings.Contains(output, tc.reason) || strings.Contains(output, cp.URL) ||
+				strings.Contains(output, testcp.Token) || strings.Contains(output, "sandbox runtime unavailable") ||
+				strings.Contains(output, config.EnvAPIURL) != (tc.override != "") {
+				t.Fatalf("invalid run: exit %d, stderr %q; want redacted %q error", code, output, tc.reason)
+			}
+			if got := cp.RequestCount(); got != 1 {
+				t.Fatalf("control plane got %d requests; want only the fixture enrollment", got)
+			}
+		})
 	}
 }
 
@@ -693,6 +781,91 @@ func TestStatusEmptyInventories(t *testing.T) {
 	}
 }
 
+func TestStatusOutputWrite(t *testing.T) {
+	const wantDiagnostic = "ownsand-agent: write status: stdout is full\n"
+	args := []string{"status", "--no-color"}
+	writeErr := errors.New("stdout is full")
+	st := statusFixture(t)
+
+	t.Run("first write", func(t *testing.T) {
+		stdout := &cliOutputErrorWriter{err: writeErr}
+		var stderr bytes.Buffer
+		code := run(args, nil, stdout, &stderr)
+		if code != exitError || stdout.output.Len() != 0 || stderr.String() != wantDiagnostic {
+			t.Fatalf("status: exit %d, stdout %q, stderr %q", code, stdout.output.String(), stderr.String())
+		}
+	})
+
+	at := time.Date(2026, 11, 22, 14, 25, 28, 0, time.UTC)
+	if err := st.SaveStatus(&agent.Status{
+		Connected:      true,
+		UpdatedAt:      at,
+		APIURL:         "https://ownsand.example.com",
+		AgentVersion:   "1.2.3",
+		Runtime:        "process",
+		UpdateState:    "available",
+		UpdateTarget:   "1.2.4",
+		GuestOSes:      []string{"GUEST_OS_LINUX"},
+		BaseImages:     []string{"BASE_IMAGE_LINUX"},
+		CapabilitiesAt: at,
+		Checks:         []agent.StatusCheck{{ID: "outbound-network", Passed: true, Detail: "available"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const wantReport = "Enrollment: enrolled (device dev-1, organization org-1)\n" +
+		"Control plane: https://ownsand.example.com\n" +
+		"Connection: connected (status of 2026-11-22 14:25:28)\n" +
+		"Agent: 1.2.3, runtime process\n" +
+		"Update: available 1.2.4\n" +
+		"Capabilities: guest OSes GUEST_OS_LINUX; base images BASE_IMAGE_LINUX (report of 2026-11-22 14:25:28)\n" +
+		"  outbound-network: passed (available)\n" +
+		"Sandboxes: 0 records\n" +
+		"Snapshots: 0\n"
+	var stdout, stderr bytes.Buffer
+	if code := run(args, nil, &stdout, &stderr); code != exitOK || stdout.String() != wantReport || stderr.Len() != 0 {
+		t.Fatalf("status: exit %d, stdout %q, stderr %q; want exit 0, stdout %q and empty stderr", code, stdout.String(), stderr.String(), wantReport)
+	}
+
+	for _, prefix := range []string{"Capabilities:", "  outbound-network:", "Snapshots:"} {
+		t.Run(strings.TrimSpace(prefix), func(t *testing.T) {
+			stdout := &statusLineErrorWriter{prefix: prefix, err: writeErr}
+			var stderr bytes.Buffer
+			code := run(args, nil, stdout, &stderr)
+			wantPrefix, _, _ := strings.Cut(wantReport, prefix)
+			if code != exitError || stdout.output.String() != wantPrefix || stderr.String() != wantDiagnostic {
+				t.Fatalf("status: exit %d, stdout %q, stderr %q; want exit 1, stdout %q and stderr %q", code, stdout.output.String(), stderr.String(), wantPrefix, wantDiagnostic)
+			}
+		})
+	}
+
+	t.Run("with an inventory read error", func(t *testing.T) {
+		if err := os.Remove(st.Path(store.SnapshotsDir)); err != nil {
+			t.Fatal(err)
+		}
+		stdout := &cliOutputErrorWriter{err: writeErr}
+		var stderr bytes.Buffer
+		code := run(args, nil, stdout, &stderr)
+		if code != exitError || !strings.Contains(stderr.String(), "ownsand-agent: read snapshots:") ||
+			strings.Count(stderr.String(), wantDiagnostic) != 1 {
+			t.Fatalf("status: exit %d, stderr %q; want exit 1 and both diagnostics", code, stderr.String())
+		}
+	})
+}
+
+type statusLineErrorWriter struct {
+	output bytes.Buffer
+	prefix string
+	err    error
+}
+
+func (w *statusLineErrorWriter) Write(p []byte) (int, error) {
+	if w.prefix != "" && bytes.HasPrefix(p, []byte(w.prefix)) {
+		w.prefix = ""
+		return 0, w.err
+	}
+	return w.output.Write(p)
+}
+
 // Readable inventories keep their counts and exit 0, and only directory
 // entries count as snapshots.
 func TestStatusInventoryCounts(t *testing.T) {
@@ -862,6 +1035,48 @@ func TestStatusUnreadableSnapshotDirectory(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "ownsand-agent: read snapshots:") {
 		t.Fatalf("stderr = %q, want a read snapshots diagnostic", errb.String())
+	}
+}
+
+func TestImageBuildArguments(t *testing.T) {
+	clearAgentEnv(t)
+	const invalidResource = "ownsand-agent: imagebuild: --disk-gib, --cpus and --memory-mib must not be negative\n"
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		stderr string
+	}{
+		{"leading operand", []string{"macos", "--disk-gib", "100"}, "ownsand-agent: image build: unexpected argument \"macos\"\n"},
+		{"trailing operand", []string{"--os", "macos", "--disk-gib", "100", "extra", "another"}, "ownsand-agent: image build: unexpected argument \"extra\"\n"},
+		{"operand after terminator", []string{"--os", "macos", "--", "extra"}, "ownsand-agent: image build: unexpected argument \"extra\"\n"},
+		{"flags only", []string{"--os", "macos", "--disk-gib", "-1"}, invalidResource},
+		{"final terminator", []string{"--os", "macos", "--disk-gib", "-1", "--"}, invalidResource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			state := filepath.Join(dir, "state")
+			const sentinel = "existing state sentinel"
+			if err := os.WriteFile(state, []byte(sentinel), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(config.EnvStateDir, state)
+
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"image", "build"}, tc.args...)
+			if code := run(args, nil, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || stderr.String() != tc.stderr {
+				t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want exit %d, empty stdout, stderr = %q", args, code, stdout.String(), stderr.String(), exitUsage, tc.stderr)
+			}
+			if data, err := os.ReadFile(state); err != nil || string(data) != sentinel {
+				t.Errorf("state sentinel = %q, %v; want %q", data, err, sentinel)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "state" {
+				t.Errorf("state parent entries = %v; want only the sentinel", entries)
+			}
+		})
 	}
 }
 

@@ -9,6 +9,7 @@ import {
 import { DataPathTransport } from "@delino/ownsand-protos/v1/common_pb";
 import { LogEvent, safeLog } from "./logger.ts";
 import {
+  PeerSendStalledError,
   PeerSession,
   PeerUnavailableError,
   SessionNotOpenError,
@@ -83,6 +84,30 @@ export class DataPathSelector {
     return this.#peerClose.signal;
   }
 
+  /** Cancels a peer attempt on caller abort or handle closure. */
+  peerAttemptSignal(signal: AbortSignal | undefined): AbortSignal {
+    return signal === undefined
+      ? this.peerCloseSignal
+      : AbortSignal.any([signal, this.peerCloseSignal]);
+  }
+
+  /** Observes handle closure while the handle still uses peer-to-peer. */
+  watchPeerClose(onClose: (reason: unknown) => void): (() => void) | undefined {
+    if (this.#onRelay) return;
+    const signal = this.peerCloseSignal;
+    if (signal.aborted) {
+      onClose(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      // Another operation may have moved the handle to relay since this watch
+      // began. The peer close signal still aborts to stop retired sessions.
+      if (!this.#onRelay) onClose(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    return () => signal.removeEventListener("abort", onAbort);
+  }
+
   /**
    * Returns the peer session to use, or undefined for the relay. Concurrent
    * callers share one session setup. The setup has its own abort signal, so
@@ -105,8 +130,11 @@ export class DataPathSelector {
       return session;
     }
     throwIfAborted(signal);
+    // A partial send can stall after every affected operation has canceled.
+    // Only live operations on that session report the stall as a peer failure.
     if (
       terminalError instanceof PeerUnavailableError &&
+      !(terminalError instanceof PeerSendStalledError) &&
       this.#forced !== DataPathTransport.PEER_TO_PEER
     ) {
       this.peerFailed(terminalError, session);

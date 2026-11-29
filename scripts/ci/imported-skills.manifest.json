@@ -34,7 +34,7 @@
         "references/replication.md": "c042b121410adb3f0bfb4cec1a5d124ce5fb283dc32ea56d277aaba9ca5fb63b",
         "references/schema-design.md": "ee1e64db6746208c19201e22237d567271d2786cc55da0b02be9d0defc7a0f2f",
         "references/storage-layout.md": "77af9a9d6afea9e4294da88dd1040098b13e5e2db826d87264627b70e0f0ae63",
-        "references/wal-operations.md": "772b2768ae649a95af5e79ba710235ff0ccc93a3ba7db44e973c2a5df6378578"
+        "references/wal-operations.md": "f344603fbcb161ed62f8d736f8d9a73c7d455c381b14834044412337a828da0e"
       }
     },
     "vercel-composition-patterns": {
@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "7326b659248d529fc1bd4fb048658e6ae75438bfea28fa1d5fecd19380b4c6f7",
+        "AGENTS.md": "6cc810f99b0c5ef9198448f9c46b27164a9360b8bc3ee3b4e5b5541a762b9a30",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8d9f8517adee6028be8ba0a9cd8869cf27d3dbc3ca56d1414c8ed4751afbe516",
         "SKILL.md": "71ed7794962fa6e803ee83030517b5b93a9f70fbfeb431ec4535c5480a8d8355",
@@ -91,7 +91,7 @@
         "rules/async-suspense-boundaries.md": "de05fedac2eb7ae563b887b5a424464ec3dfaf84e5b7797467ebe2a796ac8afc",
         "rules/bundle-analyzable-paths.md": "62090b5c815fd71bf1133dce754f51abc16a9456d0ccd025fd627de27726e92a",
         "rules/bundle-barrel-imports.md": "e648f6d54525f07a691357040ca5bff6ea3424788a91ff63812adb29622a671b",
-        "rules/bundle-conditional.md": "09c8259c3efb04fc0abb8e412ccbda217c222ae8118516283e571c995fe3a7d4",
+        "rules/bundle-conditional.md": "650089a329e49c0cece1de41c013a6ebaddd22483e28944ec5234fcd7f134c58",
         "rules/bundle-defer-third-party.md": "3dd76efed1f2d2bb0c6d37adaf3618ffc5eb9a83386bed5f8356cf7fd5dc7876",
         "rules/bundle-dynamic-imports.md": "c3a6977b7611d63d9c99516d5f83c938b77e436c17fac57ebdc3a8ca6045aa8d",
         "rules/bundle-preload.md": "ed606ad34f9e5573573a833f498e7b938fd1a445b43e16c5d437c2a071864b5f",
@@ -109,7 +109,7 @@
         "rules/js-hoist-regexp.md": "f9e9aef2f7c2307dd7310f283df85dcada45fc43e9bb941b0c3aa414dec21ec4",
         "rules/js-index-maps.md": "2d91943d22de8fc40b4ee6ca271b299f7565e9af65970e69e46892758462ba1e",
         "rules/js-length-check-first.md": "8b54a311c826b299272f29187fc58bc55772a04c4a72eeb29456ee96dc9fc624",
-        "rules/js-min-max-loop.md": "640ca5e73d1ae83db4972af37c9bc5da7eefc2b4210393c7f88ff0eb88e4ca97",
+        "rules/js-min-max-loop.md": "888af616c99a8292078ec741b5bd72f0c998a54cfecc796696e947875b8c1f14",
         "rules/js-request-idle-callback.md": "ee08f83905b4011abbc33d594033157d77561b5bbd9b36b04f0f409581ffec32",
         "rules/js-set-map-lookups.md": "a7fd781a6ba9ad49065961b6f9a90ef486bf6b648390e1a08704025f98e1642b",
         "rules/js-tosorted-immutable.md": "d0a5e1b0fec48a0a81397957e2f068e224329f7c42cb5feeed8aae6fa64025e8",
@@ -121,15 +121,15 @@
         "rules/rendering-hydration-no-flicker.md": "a5c350571ee817e564a0011c1792da8b303f1e339af59454ccd2f29fe70e4edc",
         "rules/rendering-hydration-suppress-warning.md": "915bacb934e2927d84b37a3f3d225a47b309ac8f9e494ed2bcb66ce07c5676a2",
         "rules/rendering-resource-hints.md": "351b1095d641717b930f1b2253282b7120af3023bc74e06c17675168d4286864",
-        "rules/rendering-script-defer-async.md": "f7e48df4cdf976c2b0d6f62900534fed8e743f42facc3eca03fef0f69cd767e0",
+        "rules/rendering-script-defer-async.md": "22ab8e4f5f938c065988846f39e6aaaf9782f729b88182d3b166d9f0fe4271e9",
         "rules/rendering-svg-precision.md": "ed468533f6e95f622859c884b122cf21f9f593ed6bb3d500a54de4b9f9bcb9fb",
-        "rules/rendering-usetransition-loading.md": "5903cea87bc6abe462861a74b8ae3a2e5ea344001a4bbd44d373be3b4b03c116",
+        "rules/rendering-usetransition-loading.md": "3ea8abd5911b78d49965bdac602bd12a91695bcb56d1f40df6dd427167e342e2",
         "rules/rerender-defer-reads.md": "234050a77faf50cb306be10a9e15bd4421134ab5907e75f13e6d78e2bd262dc9",
         "rules/rerender-dependencies.md": "17eb5830956fb56486fd3cfc7431f5849d39751730c05ad9e77dd4f0c27169c5",
         "rules/rerender-derived-state-no-effect.md": "cb11ec76f50aa7b6847269f02d79b120c889a30d9ecd2c1d578f75144419c77a",
         "rules/rerender-derived-state.md": "1c326bb67b01fb084eb00c8911b0a7cff54681c2315b629f88e49b64eaa6481d",
         "rules/rerender-functional-setstate.md": "5e68df6b2ae8058e67f476ff1ac67bde159f5a9d18df439e46eabcdeb7b52e58",
-        "rules/rerender-lazy-state-init.md": "4bd7dcaeee8a77dbef38f6f39614048fee715a1dada77da39644caed8a365fac",
+        "rules/rerender-lazy-state-init.md": "ddd1cc721adc40a7a7db8af51f16b778f118bb771772849c8a1b380ac5644495",
         "rules/rerender-memo-with-default-value.md": "96b72c57abc1c57a50d5c535cb0575800756ecdbe3ae376ba83c84f518d08526",
         "rules/rerender-memo.md": "1f258990c2f27ff6256b3cc5c43300631bb3f0d81f749aed08d07fcdcc131dd1",
         "rules/rerender-move-effect-to-event.md": "3d01623ed271f52faa895e05819c2b40b477335b9d1590fa4b55061da5a1236a",
@@ -137,18 +137,18 @@
         "rules/rerender-simple-expression-in-memo.md": "5bdcf2d1558ba5204e643c887b7b4060f89630969425651eb68e96427d97f800",
         "rules/rerender-split-combined-hooks.md": "6f45d703343484ef9acef9388397f3642966ae6a5a258899a0cf1f9977cfbf6c",
         "rules/rerender-transitions.md": "60f4033909a62df5e5b8c601494f9e50a562e2f8c1c2d81eac24f38142265f1c",
-        "rules/rerender-use-deferred-value.md": "8c3579576a61a949884167745dcfaf1d5426ba305cc61fd0a79602d70fda4909",
+        "rules/rerender-use-deferred-value.md": "19f482ff08a04fe8713331352878476f71b800f8ce5dd13e62bc23041015fa4e",
         "rules/rerender-use-ref-transient-values.md": "f1a649af9d1d0b5c762f6c9c4c1c70c90d7df82aa10296ee87aadb78c1b76c54",
-        "rules/server-after-nonblocking.md": "21cb035f2fc89566ba54cda38258d1337b55317f93c080469c15643277581786",
+        "rules/server-after-nonblocking.md": "c0d8264a4f06eb698074dc23561d4407f8a666a45b3d266e1484e98e3c08a274",
         "rules/server-auth-actions.md": "a2ca8aa102839251c7971ec784560fab943c20b36fe6f80365d4110c13260c23",
         "rules/server-cache-lru.md": "1924b64561841923b88a657085097a0aeba3e0ba2d5470b9f5c15cc10d6ae70f",
-        "rules/server-cache-react.md": "a6bdb9ba662f1e792245f65752f361930bd559721f046401d4fc1f91f4dc865b",
-        "rules/server-dedup-props.md": "a1f30415a43718e0ad6b1a37a562399eb9d5bd722b5a37b9960da468d5a98e41",
-        "rules/server-hoist-static-io.md": "05df30b52f67a2765b5da4ee5bd6a846476568006737a45ffdb6a33bde67f251",
+        "rules/server-cache-react.md": "375e4f5ebd7c71b935246b21834a9acd41914b265264ad58529c5577a957d7fd",
+        "rules/server-dedup-props.md": "0600c427c94fc0f2ae0dceed93bbc8a3183a7becd05c21d725afc9b881b5b0d4",
+        "rules/server-hoist-static-io.md": "68215302ab92584fc55dbc9cefb1455afc168f11be19b794554947bced9c121e",
         "rules/server-no-shared-module-state.md": "4d869bf1cd2f1632e5ca4c0e64b1cf0e71c5f5a0f940bc8a22174d205e735ed7",
-        "rules/server-parallel-fetching.md": "569a2e9fc04f9606686cd75c5894ef8781b502786a7fffe241396846c7733472",
+        "rules/server-parallel-fetching.md": "8c5d4447f40ec0ea6d6c733b4c88fbff185a1a3550930c08a80a1fe98267a04c",
         "rules/server-parallel-nested-fetching.md": "ad5d9656984d4a959997a2367bf59cc6632297b4634a1dd13a087939d83f30b3",
-        "rules/server-serialization.md": "f4c7d68b29c82381baad059c4a7f09e868e71ec9c3115a26ad3ae7d24c0dfe1f"
+        "rules/server-serialization.md": "7238c3b1c6149c6a20af02cf3b58235cbef8d828ef082a0039d296ae77a76a3b"
       }
     }
   }

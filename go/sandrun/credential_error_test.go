@@ -3,12 +3,16 @@
 package sandrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,6 +111,72 @@ func TestTerminalTokenSourceFailure(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestExecRejectsMalformedCredentialsBeforeSend(t *testing.T) {
+	const firstFragment, secondFragment = "fixture-credential-start", "fixture-credential-end"
+	bad := firstFragment + "\n" + secondFragment
+	for _, source := range []string{"API key", "token source"} {
+		t.Run(source, func(t *testing.T) {
+			var requests atomic.Int32
+			var logs bytes.Buffer
+			tokenCalls := 0
+			opts := Options{
+				HTTPClient: &http.Client{Transport: connectTestTransport(func(*http.Request) (*http.Response, error) {
+					requests.Add(1)
+					return nil, errors.New("unexpected HTTP request")
+				})},
+				Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			}
+			if source == "API key" {
+				opts.APIKey = bad
+			} else {
+				opts.TokenSource = func(context.Context) (string, error) {
+					tokenCalls++
+					if tokenCalls == 1 {
+						return bad, nil
+					}
+					return "valid-fixture-token", nil
+				}
+			}
+			c, err := New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			result, err := c.Exec(ctx, ExecParams{
+				OrganizationID: "org",
+				DevSessionID:   "session",
+				Command:        []string{"unused"},
+				OnEvent: func(ev ExecEvent) error {
+					t.Errorf("unexpected exec event %v", ev.Kind)
+					return nil
+				},
+			})
+			message := fmt.Sprint(err)
+			for _, fragment := range []string{firstFragment, secondFragment} {
+				if strings.Contains(message, fragment) || strings.Contains(logs.String(), fragment) {
+					t.Fatal("the credential appeared in the error or logs")
+				}
+			}
+			var credentialErr *CredentialError
+			var streamErr *ExecStreamError
+			if result != nil || connect.CodeOf(err) != connect.CodeUnauthenticated || connect.IsWireError(err) ||
+				!errors.As(err, &credentialErr) || errors.As(err, &streamErr) {
+				t.Fatalf("Exec = (%v, %v), want local unauthenticated CredentialError", result, err)
+			}
+			if !strings.Contains(message, source) || !strings.Contains(message, "invalid in an HTTP Authorization header value") {
+				t.Errorf("error = %v, want a header formatting error for %s", err, source)
+			}
+			if n := requests.Load(); n != 0 {
+				t.Errorf("transport called %d times, want 0", n)
+			}
+			if source == "token source" && tokenCalls != 1 {
+				t.Errorf("token source called %d times, want 1", tokenCalls)
+			}
+		})
 	}
 }
 

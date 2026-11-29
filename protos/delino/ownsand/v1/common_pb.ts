@@ -113,11 +113,9 @@ export const DeviceLimitsSchema: GenMessage<DeviceLimits> = /*@__PURE__*/
 
 /**
  * Device limits of a ReplaceDeviceLimits request. Every field has explicit
- * presence, so the server tells an omitted value from an explicit zero. The
- * server rejects a request that leaves a field unset with `invalid_argument`
- * that names the field. This message is only a request; responses and the
- * agent configuration use DeviceLimits. See the device limits section of the
- * protos contract.
+ * presence so the server can distinguish omission from an explicit zero.
+ * ReplaceDeviceLimitsRequest defines which fields the client must supply.
+ * Responses and agent configuration use DeviceLimits.
  *
  * @generated from message delino.ownsand.v1.DeviceLimitsInput
  */

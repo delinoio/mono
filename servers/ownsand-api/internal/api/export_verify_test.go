@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,9 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -37,13 +41,13 @@ type exportVerifyFixture struct {
 	exportedAt time.Time
 }
 
-func newExportVerifyFixture(t *testing.T) *exportVerifyFixture {
+func newExportVerifyFixture(t *testing.T, options ...testenv.Option) *exportVerifyFixture {
 	t.Helper()
 	ticks := make(chan time.Time)
-	env := testenv.New(t, func(opts *app.Options) {
+	env := testenv.New(t, append(options, func(opts *app.Options) {
 		opts.ExportVerifyTicks = ticks
-		opts.Timing.ExportVerifyPoll = verifyPoll
-	})
+		opts.Timing.ExportVerifyPoll = 0 // Use the default retry interval.
+	})...)
 	org := env.NewOrg("alice")
 	setupAgent(t, env, org, nil)
 	exportedAt := env.Clock.Now()
@@ -260,6 +264,9 @@ func TestExportVerificationFailsMismatchingParts(t *testing.T) {
 			}
 			waitExportState(t, f.org.OwnerClient, f.org.ID, f.snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
 			f.wantExported(t, false)
+			if _, _, after := f.verification(t); after == nil || !after.Equal(f.env.Clock.Now().Add(verifyDelay)) {
+				t.Fatalf("current writer's retry deadline = %v, want %v", after, f.env.Clock.Now().Add(verifyDelay))
+			}
 			f.run(verifyDelay)
 			f.wantExported(t, true)
 		})
@@ -358,6 +365,223 @@ func TestExportVerificationSchedulesRowsWithoutTime(t *testing.T) {
 	f.wantExported(t, true)
 	if got := f.env.Objects.ListCalls(); got != 1 {
 		t.Fatalf("list calls = %d, want 1", got)
+	}
+}
+
+// These statements use the previous release's snapshot column list. In
+// particular, the claim and completion do not write verification metadata.
+const legacySnapshotColumns = `snapshot_id::text, organization_id::text, source_sandbox_id::text, COALESCE(device_id::text, ''), state, export_state,
+	guest_os, host_os, arch, vcpu_count, memory_mib, disk_gib, network_mode, has_memory_state, size_bytes, COALESCE(macos_hardware_model, ''::bytea),
+	COALESCE(machine_lineage::text, ''), created_by_kind, created_by_id, create_time,
+	COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, '')`
+
+func claimLegacyExport(t *testing.T, database *db.DB, snapshotID, commandID, channelID string) {
+	t.Helper()
+	rows, err := database.Pool.Query(t.Context(), `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5
+		WHERE snapshot_id = $1 RETURNING `+legacySnapshotColumns,
+		snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING), int64(64<<20), commandID, channelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pgx.CollectExactlyOneRow(rows, pgx.RowToMap); err != nil {
+		t.Fatalf("claim legacy export: %v", err)
+	}
+}
+
+func completeLegacyExport(t *testing.T, database *db.DB, snapshotID string, part exportManifestPart) {
+	t.Helper()
+	err := database.InTx(t.Context(), func(tx pgx.Tx) error {
+		ctx := t.Context()
+		if _, err := tx.Exec(ctx, "DELETE FROM snapshot_parts WHERE snapshot_id = $1", snapshotID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO snapshot_parts (snapshot_id, part_number, size_bytes, sha256) VALUES ($1, $2, $3, $4)",
+			snapshotID, part.PartNumber, part.SizeBytes, part.SHA256); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1",
+			snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("complete legacy export: %v", err)
+	}
+}
+
+func TestExportVerificationWaitsForLegacyRetry(t *testing.T) {
+	t.Parallel()
+	f := newExportVerifyFixture(t)
+	firstCommand, channel := exportColumns(t, f.env, f.snapID)
+	f.env.Objects.RemoveObject(f.part2)
+	f.run(verifyDelay)
+	f.wantFailed(t, "missing_part", f.part2)
+	failedAt := f.env.Clock.Now()
+	if _, verified, after := f.verification(t); verified || after == nil || !after.Equal(failedAt.Add(verifyPoll)) {
+		t.Fatalf("failed attempt: verified %v, deadline %v, want false and %v", verified, after, failedAt.Add(verifyPoll))
+	}
+
+	f.env.Clock.Advance(time.Minute)
+	const retryCommand = "018f0000-0000-7000-8000-000000000019"
+	retryPrefix := attemptPrefixOf(f.org.ID, f.snapID, retryCommand)
+	retryPart := exportManifestPart{PartNumber: 1, SizeBytes: 23, SHA256: bytes.Repeat([]byte{1}, 32)}
+	claimLegacyExport(t, f.env.DB, f.snapID, retryCommand, channel)
+	completeLegacyExport(t, f.env.DB, f.snapID, retryPart)
+	f.env.Objects.PutSized(retryPrefix+"1", retryPart.SizeBytes)
+
+	firstSeen := failedAt.Add(2 * time.Minute)
+	deadline := firstSeen.Add(verifyDelay)
+	for _, advance := range []time.Duration{time.Minute, verifyDelay - time.Second} {
+		f.run(advance)
+		f.wantExported(t, false)
+		if _, _, after := f.verification(t); after == nil || !after.Equal(deadline) {
+			t.Fatalf("retry deadline = %v, want %v", after, deadline)
+		}
+		if got := f.env.Objects.ListCalls(); got != 1 {
+			t.Fatalf("list calls before retry deadline = %d, want only the failed attempt's call", got)
+		}
+	}
+	f.run(time.Second)
+	f.wantExported(t, true)
+	f.run(verifyPoll)
+	if got := f.env.Objects.ListCalls(); got != 2 {
+		t.Fatalf("list calls = %d, want one for each attempt", got)
+	}
+	f.wantLogCount(t, "export_verification_failed", 1, `"command_id":"`+firstCommand+`"`)
+	f.wantLogCount(t, "export_verified", 1, `"command_id":"`+retryCommand+`"`)
+	if command, _ := exportColumns(t, f.env, f.snapID); command != retryCommand {
+		t.Fatalf("export command = %s, want %s", command, retryCommand)
+	}
+	if parts := f.manifest(t); len(parts) != 1 || parts[0].PartNumber != retryPart.PartNumber ||
+		parts[0].SizeBytes != retryPart.SizeBytes || !bytes.Equal(parts[0].SHA256, retryPart.SHA256) {
+		t.Fatalf("retry manifest = %+v, want %+v", parts, retryPart)
+	}
+	if jobs := cleanupJobs(t, f.env); len(jobs) != 1 || jobs[f.prefix].IsZero() {
+		t.Fatalf("cleanup jobs = %v, want only the failed attempt's prefix %s", jobs, f.prefix)
+	}
+}
+
+func TestExportVerificationAttemptMigrationRearmsPendingRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 18))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+
+	const orgID = "018f0000-0000-7000-8000-000000000001"
+	const exportedID = "018f0000-0000-7000-8000-000000000002"
+	const exportingID = "018f0000-0000-7000-8000-000000000003"
+	const verifiedID = "018f0000-0000-7000-8000-000000000004"
+	const newID = "018f0000-0000-7000-8000-000000000005"
+	const commandID = "018f0000-0000-7000-8000-000000000006"
+	const channelID = "018f0000-0000-7000-8000-000000000007"
+	const exported = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
+	const exporting = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING
+	const notExported = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_NOT_EXPORTED
+	clock := testenv.NewClock()
+	staleDeadline := clock.Now().Add(-time.Minute)
+	part := exportManifestPart{PartNumber: 1, SizeBytes: 23, SHA256: bytes.Repeat([]byte{1}, 32)}
+	if _, err := database.Pool.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", orgID, clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	insertLegacySnapshot := func(snapshotID string) {
+		t.Helper()
+		rows, err := database.Pool.Query(ctx, `INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id, device_id, state, export_state,
+			guest_os, host_os, arch, vcpu_count, memory_mib, disk_gib, network_mode, machine_lineage, created_by_kind, created_by_id, create_time)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING `+legacySnapshotColumns,
+			snapshotID, orgID, snapshotID, nil, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_READY), int16(notExported),
+			int16(1), int16(1), int16(1), 1, int64(512), int64(8), int16(1), nil, int16(1), "test", clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pgx.CollectExactlyOneRow(rows, pgx.RowToMap); err != nil {
+			t.Fatalf("insert legacy snapshot: %v", err)
+		}
+	}
+	for _, id := range []string{exportedID, exportingID, verifiedID} {
+		insertLegacySnapshot(id)
+		claimLegacyExport(t, database, id, commandID, channelID)
+		if id != exportingID {
+			completeLegacyExport(t, database, id, part)
+		}
+		if _, err := database.Pool.Exec(ctx, "UPDATE snapshots SET export_verified = $2, export_verify_after = $3 WHERE snapshot_id = $1", id, id == verifiedID, staleDeadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatal(err)
+	}
+
+	wantVerification := func(id string, wantState ownsandv1.SnapshotExportState, wantVerified bool, wantAfter *time.Time) {
+		t.Helper()
+		var state int16
+		var verified bool
+		var after *time.Time
+		if err := database.Pool.QueryRow(ctx, "SELECT export_state, export_verified, export_verify_after FROM snapshots WHERE snapshot_id = $1", id).
+			Scan(&state, &verified, &after); err != nil {
+			t.Fatal(err)
+		}
+		sameDeadline := (after == nil && wantAfter == nil) || (after != nil && wantAfter != nil && after.Equal(*wantAfter))
+		if state != int16(wantState) || verified != wantVerified || !sameDeadline {
+			t.Fatalf("snapshot %s: state %d, verified %v, deadline %v; want %v, %v, %v", id, state, verified, after, wantState, wantVerified, wantAfter)
+		}
+	}
+	wantVerification(exportedID, exported, false, nil)
+	wantVerification(exportingID, exporting, false, nil)
+	wantVerification(verifiedID, exported, true, &staleDeadline)
+
+	// A rollback writer can finish an attempt started before the migration
+	// and can insert, claim and complete a snapshot after the migration.
+	completeLegacyExport(t, database, exportingID, part)
+	insertLegacySnapshot(newID)
+	claimLegacyExport(t, database, newID, commandID, channelID)
+	completeLegacyExport(t, database, newID, part)
+
+	objects := objectstore.NewMemory(clock.Now)
+	for _, id := range []string{exportedID, exportingID, newID} {
+		objects.PutSized(attemptPrefixOf(orgID, id, commandID)+"1", part.SizeBytes)
+	}
+	a, err := app.New(app.Options{DB: database, Logger: testenv.Discard(), Now: clock.Now, Objects: objects, ExportVerifyTicks: make(chan time.Time)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 10*time.Second)
+	defer stopWaiting()
+	if err := a.Lease.Wait(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := clock.Now().Add(verifyDelay)
+	for _, advance := range []time.Duration{0, verifyDelay - time.Second} {
+		clock.Advance(advance)
+		a.Control.RunExportVerifyOnce(ctx)
+		for _, id := range []string{exportedID, exportingID, newID} {
+			wantVerification(id, exported, false, &deadline)
+		}
+		if got := objects.ListCalls(); got != 0 {
+			t.Fatalf("list calls before first-sight deadline = %d, want 0", got)
+		}
+	}
+	clock.Advance(time.Second)
+	a.Control.RunExportVerifyOnce(ctx)
+	nextClaim := deadline.Add(verifyPoll)
+	for _, id := range []string{exportedID, exportingID, newID} {
+		wantVerification(id, exported, true, &nextClaim)
+	}
+	wantVerification(verifiedID, exported, true, &staleDeadline)
+	if got := objects.ListCalls(); got != 3 {
+		t.Fatalf("list calls = %d, want one for each unverified export", got)
 	}
 }
 
@@ -708,4 +932,331 @@ func TestExportVerificationIgnoresStaleWork(t *testing.T) {
 			f.wantLogCount(t, "export_verification_failed", 0)
 		})
 	}
+}
+
+func startExportVerifyPass(t *testing.T, f *exportVerifyFixture) <-chan struct{} {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.env.App.Control.RunExportVerifyOnce(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		waitExportVerifySignal(t, done, "verifier pass to exit during cleanup")
+	})
+	return done
+}
+
+func waitExportVerifySignal(t *testing.T, signal <-chan struct{}, event string) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", event)
+	}
+}
+
+func waitExportVerifyLock(t *testing.T, f *exportVerifyFixture, query string) int {
+	t.Helper()
+	var pid int
+	testenv.Eventually(t, "verification query to wait on a lock", func() bool {
+		err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, query).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
+	return pid
+}
+
+func TestExportVerificationHandoverCancelsListing(t *testing.T) {
+	t.Parallel()
+	f := newExportVerifyFixture(t, func(o *app.Options) {
+		o.LeaseRenewTicks = make(chan time.Time)
+	})
+	peer := f.env.StartPeer()
+	older := f.seedOlderExportVerifications(t, 1)[0]
+	before := manifestHashes(t, f.env, older.snapID)
+	started, canceled, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseListing := sync.OnceFunc(func() { close(resume) })
+	defer releaseListing()
+	var listed []string
+	f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, prefix string) ([]objectstore.Object, error) {
+		listed = append(listed, prefix)
+		if len(listed) == 1 {
+			context.AfterFunc(ctx, func() { close(canceled) })
+			close(started)
+			<-resume
+		}
+		// Simulate a successful response that arrives despite cancellation.
+		return nil, nil
+	}}
+	f.env.Clock.Advance(verifyDelay)
+	done := startExportVerifyPass(t, f)
+	waitExportVerifySignal(t, started, "the first holder to list")
+	f.env.App.Lease.Release()
+	runHandoverLease(t, peer)
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Error("takeover did not cancel the listing while the old service was running")
+	}
+	if err := t.Context().Err(); err != nil {
+		t.Fatalf("test context ended during lease handover: %v", err)
+	}
+	releaseListing()
+	waitExportVerifySignal(t, done, "the old pass to exit")
+	if len(listed) != 1 || listed[0] == f.prefix {
+		t.Errorf("old holder listings = %v, want only the older export", listed)
+	}
+	older.wantExported(t, false)
+	f.wantExported(t, false)
+	if got := manifestHashes(t, f.env, older.snapID); !slices.EqualFunc(got, before, bytes.Equal) {
+		t.Fatal("late result changed the older export's manifest")
+	}
+	if got := len(f.manifest(t)); got != 2 {
+		t.Fatalf("later export manifest has %d parts, want 2", got)
+	}
+	if got := cleanupJobs(t, f.env); len(got) != 0 {
+		t.Fatalf("old pass queued cleanup: %v", got)
+	}
+	t.Log("takeover canceled the pending listing, discarded the late mismatch and stopped before the second listing")
+
+	f.env.Clock.Advance(verifyPoll - time.Second)
+	peer.App.Control.RunExportVerifyOnce(t.Context())
+	if got := f.env.Objects.ListCalls(); got != 0 {
+		t.Fatalf("successor listed %d prefixes before their retry deadlines", got)
+	}
+	f.env.Clock.Advance(time.Second)
+	peer.App.Control.RunExportVerifyOnce(t.Context())
+	older.wantExported(t, true)
+	f.wantExported(t, true)
+	if got := f.env.Objects.ListCalls(); got != 2 {
+		t.Fatalf("successor listed %d prefixes, want 2", got)
+	}
+	t.Log("the successor verified both exports at the existing retry deadline")
+}
+
+func TestExportVerificationLeaseReacquisitionFencesApply(t *testing.T) {
+	t.Parallel()
+	ticks := make(chan time.Time, 1)
+	f := newExportVerifyFixture(t, func(o *app.Options) { o.LeaseRenewTicks = ticks })
+	oldEpoch, _ := f.env.App.Lease.Ownership()
+	before := manifestHashes(t, f.env, f.snapID)
+	// Acquire the snapshot lock during the listing, after the claim has
+	// released its locks, and keep it until after same-instance reacquisition.
+	listed := make(chan error, 1)
+	tx, err := f.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, _ string) ([]objectstore.Object, error) {
+		_, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", f.snapID)
+		listed <- err
+		return nil, err
+	}}
+	f.env.Clock.Advance(verifyDelay)
+	done := startExportVerifyPass(t, f)
+	select {
+	case err := <-listed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the verifier did not list the export")
+	}
+	pid := waitExportVerifyLock(t, f, "%SELECT export_state,%FROM snapshots%FOR UPDATE%")
+	f.env.App.Lease.Release()
+	ticks <- time.Now()
+	f.env.WaitForLease()
+	if epoch, held := f.env.App.Lease.Ownership(); !held || epoch == oldEpoch {
+		t.Fatal("original holder did not acquire a new lease period")
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitExportVerifySignal(t, done, "the old apply to exit")
+	f.wantExported(t, false)
+	if got := manifestHashes(t, f.env, f.snapID); !slices.EqualFunc(got, before, bytes.Equal) {
+		t.Fatal("outdated apply changed the manifest")
+	}
+	if jobs := cleanupJobs(t, f.env); len(jobs) != 0 {
+		t.Fatalf("outdated apply queued cleanup: %v", jobs)
+	}
+	// The canceled connection can still hold the row until PostgreSQL
+	// finishes the transaction. A claim skips locked snapshots.
+	testenv.Eventually(t, "canceled apply transaction to end", func() bool {
+		var ended bool
+		err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT NOT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND xact_start IS NOT NULL)`, pid).Scan(&ended)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ended
+	})
+	f.env.App.Service.Objects = f.env.Objects
+	f.run(verifyPoll)
+	f.wantExported(t, true)
+	t.Log("same-instance reacquisition fenced the blocked apply and allowed a matching retry")
+}
+
+func TestExportVerificationLeaseTakeoverFencesClaim(t *testing.T) {
+	t.Parallel()
+	f := newExportVerifyFixture(t, func(o *app.Options) {
+		o.LeaseRenewTicks = make(chan time.Time)
+	})
+	peer := f.env.StartPeer()
+	_, _, original := f.verification(t)
+	tx, err := f.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	// Claims skip locked rows, so use a table lock to pause the statement
+	// after the pass has captured its period and before it can lock rows.
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE snapshots IN EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	f.env.Clock.Advance(verifyDelay)
+	done := startExportVerifyPass(t, f)
+	waitExportVerifyLock(t, f, "%FROM snapshots WHERE export_state%FOR UPDATE SKIP LOCKED%")
+	f.env.App.Lease.Release()
+	runHandoverLease(t, peer)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitExportVerifySignal(t, done, "the old claim to exit")
+	f.wantExported(t, false)
+	if _, _, after := f.verification(t); after == nil || !after.Equal(*original) {
+		t.Fatalf("old claim deadline = %v, want %v", after, original)
+	}
+	if got := f.env.Objects.ListCalls(); got != 0 {
+		t.Fatalf("old claim made %d listings", got)
+	}
+
+	peer.App.Service.Objects = exportVerifyStore{Store: peer.Objects, list: func(context.Context, string) ([]objectstore.Object, error) {
+		return []objectstore.Object{{Key: f.part1, Size: 1 << 20}}, nil
+	}}
+	peer.App.Control.RunExportVerifyOnce(t.Context())
+	f.wantFailed(t, "missing_part", f.part2)
+	t.Log("the old pass left the deadline intact and the successor applied a missing-part result")
+}
+
+func TestExportVerificationLeaseDatabaseExpiryFencesWrites(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"claim", "apply"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newExportVerifyFixture(t, func(o *app.Options) {
+				o.LeaseRenewTicks = make(chan time.Time)
+			})
+			_, _, original := f.verification(t)
+			tx, err := f.env.DB.Pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(t.Context()) }()
+			lock := func(ctx context.Context) error {
+				_, err := tx.Exec(ctx, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
+				return err
+			}
+			if phase == "claim" {
+				if err := lock(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, _ string) ([]objectstore.Object, error) {
+					return nil, lock(ctx)
+				}}
+			}
+			f.env.Clock.Advance(verifyDelay)
+			done := startExportVerifyPass(t, f)
+			waitExportVerifyLock(t, f, "%FROM instance_leases%FOR SHARE%")
+			// Expire the shared row while the local period still reports held.
+			if _, err := tx.Exec(t.Context(), "UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1", lease.Name); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			waitExportVerifySignal(t, done, "the attempt with an expired database lease to exit")
+			if !f.env.App.Lease.Held() {
+				t.Fatal("local lease ended before the write guard could be observed")
+			}
+			f.wantExported(t, false)
+			if phase == "claim" {
+				if _, _, after := f.verification(t); after == nil || !after.Equal(*original) {
+					t.Fatalf("expired claim deadline = %v, want %v", after, original)
+				}
+				if got := f.env.Objects.ListCalls(); got != 0 {
+					t.Fatalf("expired claim made %d listings", got)
+				}
+			}
+			if got := len(f.manifest(t)); got != 2 {
+				t.Fatalf("manifest has %d parts after lease expiry, want 2", got)
+			}
+			if jobs := cleanupJobs(t, f.env); len(jobs) != 0 {
+				t.Fatalf("expired write queued cleanup: %v", jobs)
+			}
+			t.Log("the database clock rejected the write while the local lease still appeared current")
+		})
+	}
+}
+
+func TestExportVerificationLeaseRenewalKeepsListing(t *testing.T) {
+	t.Parallel()
+	clock := testenv.NewClock()
+	ticks := make(chan time.Time, 1)
+	f := newExportVerifyFixture(t, func(o *app.Options) {
+		o.LeaseDeadlineNow = clock.Now
+		o.LeaseRenewTicks = ticks
+	})
+	// Start the listing with only 10 seconds left in the initial period.
+	clock.Advance(20 * time.Second)
+	started := make(chan context.Context, 1)
+	resume := make(chan struct{})
+	releaseListing := sync.OnceFunc(func() { close(resume) })
+	defer releaseListing()
+	f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, prefix string) ([]objectstore.Object, error) {
+		started <- ctx
+		<-resume
+		return f.env.Objects.ListPrefix(ctx, prefix)
+	}}
+	f.env.Clock.Advance(verifyDelay)
+	done := startExportVerifyPass(t, f)
+	var listCtx context.Context
+	select {
+	case listCtx = <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the verifier did not start a listing")
+	}
+	if deadline, ok := listCtx.Deadline(); !ok || time.Until(deadline) < 45*time.Second {
+		t.Fatalf("listing deadline = %v, want the listing timeout independent of the first lease expiry", deadline)
+	}
+	owner := f.env.App.Lease
+	var period *lease.Period
+	if !owner.WhileHeld(func(p *lease.Period) { period = p }) {
+		t.Fatal("lease ended before renewal")
+	}
+	ticks <- time.Now()
+	testenv.Eventually(t, "the initial lease period to renew", func() bool {
+		ctx, cancel := period.Context(t.Context())
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		return time.Until(deadline) > 20*time.Second
+	})
+	clock.Advance(11 * time.Second)
+	if listCtx.Err() != nil || !owner.Held() {
+		t.Fatalf("renewal did not keep the original listing active: %v", listCtx.Err())
+	}
+	releaseListing()
+	waitExportVerifySignal(t, done, "the renewed pass to exit")
+	f.wantExported(t, true)
+	t.Log("the listing stayed active past the initial lease expiry and its matching result committed")
 }

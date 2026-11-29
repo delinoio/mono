@@ -80,9 +80,8 @@ func (s *Service) failUnsentCreate(ctx context.Context, conn *hub.Conn, event st
 	if err == nil {
 		return attempts, false, nil
 	}
-	if s.Hub.Get(conn.DeviceID) == conn {
-		conn.Close(errCreateClaimNotReleased)
-		channelClosed = true
+	if conn != nil {
+		channelClosed = s.Hub.CloseIfCurrent(conn, errCreateClaimNotReleased)
 	}
 	return attempts, channelClosed, err
 }

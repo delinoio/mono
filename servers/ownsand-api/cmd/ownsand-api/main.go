@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,17 +49,17 @@ const (
 )
 
 // usageFlushTimeout bounds the whole usage finish after the HTTP drain: the
-// wait for the requests that can still record usage (at most
+// wait for the producers that can still record usage (at most
 // usageDrainTimeout of it) and the last usage counter write, which gets the
 // rest.
 const usageFlushTimeout = 10 * time.Second
 
-// usageDrainTimeout bounds the wait for requests that can still record usage
-// after the HTTP drain. A handler that never exits cannot hold the shutdown
-// longer than this; the service then reports an incomplete drain.
+// usageDrainTimeout bounds the wait for producers that can still record usage
+// after the HTTP drain. The service reports an incomplete drain if a producer
+// is still running at the deadline.
 const usageDrainTimeout = 5 * time.Second
 
-// errUsageDrainIncomplete is returned by run when requests that can record
+// errUsageDrainIncomplete is returned by run when producers that can record
 // usage were still running when the usage drain ended, so the final flush
 // may miss their usage.
 var errUsageDrainIncomplete = errors.New("usage drain incomplete")
@@ -72,10 +73,10 @@ type usageFinisher interface {
 
 // finishUsage runs after the HTTP server stopped. RPCs that ended during the
 // HTTP drain recorded usage after the metering worker stopped, so it waits
-// (bounded by drainTimeout) for the requests that can still record usage,
+// (bounded by drainTimeout) for the producers that can still record usage,
 // then writes the counts and closes the recorder within the flush timeout.
 // It returns errUsageDrainIncomplete when the drain ended before those
-// requests finished: their usage may be lost and a count that arrives after
+// producers finished: their usage may be lost and a count that arrives after
 // the flush is logged by the recorder. It also returns the final flush error
 // if the write fails.
 func finishUsage(a usageFinisher, logger *slog.Logger, flushTimeout, drainTimeout time.Duration) error {
@@ -174,26 +175,69 @@ func run() (runErr error) {
 		return err
 	}
 
+	return withStartupSockets(ctx, cfg, net.Listen, net.ListenPacket,
+		func(listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
+			return serveBoundSockets(ctx, stop, cfg, tel, a, listener, udp, metricsListener)
+		})
+}
+
+// withStartupSockets owns each socket until it calls activate. From that
+// point, the serving code owns the sockets and runs the normal shutdown.
+func withStartupSockets(ctx context.Context, cfg config.Config,
+	listen func(string, string) (net.Listener, error), listenPacket func(string, string) (net.PacketConn, error),
+	activate func(net.Listener, net.PacketConn, net.Listener) error) (runErr error) {
+	activated := false
+	closeSocket := func(socket io.Closer, name string) {
+		if !activated {
+			if err := socket.Close(); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("close startup %s socket: %w", name, err))
+			}
+		}
+	}
+
+	if ctx.Err() != nil {
+		return nil
+	}
 	// Only the HTTP and STUN bind errors carry a startup failure reason: they
 	// are the addresses another process can take between the choice of a
 	// free port and the bind, which a supervisor retries on new ports.
-	listener, err := net.Listen("tcp", cfg.Addr)
+	listener, err := listen("tcp", cfg.Addr)
 	if err != nil {
 		return classifyBindError(err)
 	}
-	udp, err := net.ListenPacket("udp", cfg.STUNAddr)
+	defer closeSocket(listener, "public HTTP")
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	udp, err := listenPacket("udp", cfg.STUNAddr)
 	if err != nil {
-		_ = listener.Close()
 		return classifyBindError(err)
 	}
+	defer closeSocket(udp, "STUN")
+
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
-		if metricsListener, err = net.Listen("tcp", cfg.MetricsAddr); err != nil {
-			_ = listener.Close()
-			_ = udp.Close()
+		if ctx.Err() != nil {
+			return nil
+		}
+		metricsListener, err = listen("tcp", cfg.MetricsAddr)
+		if err != nil {
 			return err
 		}
+		defer closeSocket(metricsListener, "metrics")
 	}
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	activated = true
+	return activate(listener, udp, metricsListener)
+}
+
+func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, a *app.App,
+	listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
+	logger := tel.Logger
 	stunServer := stun.New(logger, cfg.STUNRateBytesPerSecond, cfg.STUNRateBurstBytes)
 	srv := newServer(a.Handler(), logger)
 
@@ -256,9 +300,11 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 	if metricsSrv != nil {
 		metricsDone = make(chan error, 1)
 		go func() {
-			err := metricsSrv.Serve(metricsListener)
+			metrics := &acceptErrorListener{Listener: metricsListener}
+			err := metricsSrv.Serve(metrics)
+			// Close can make Serve hide the listener's pending Accept error.
 			if errors.Is(err, http.ErrServerClosed) {
-				err = nil
+				err = metrics.terminalErr
 			}
 			if err != nil {
 				logger.Error("metrics_server_failed", slog.Any("error", err))

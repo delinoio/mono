@@ -71,11 +71,14 @@ func newGuest(t *testing.T, link netpolicy.Link, mac net.HardwareAddr, conn net.
 			if pkt == nil {
 				return
 			}
-			frame := pkt.ToView().AsSlice()
+			view := pkt.ToView()
 			pkt.DecRef()
+			payload := view.AsSlice()
 			var hdr [4]byte
-			binary.BigEndian.PutUint32(hdr[:], uint32(len(frame)))
-			if _, err := conn.Write(append(hdr[:], frame...)); err != nil {
+			binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+			frame := append(hdr[:], payload...)
+			view.Release()
+			if _, err := conn.Write(frame); err != nil {
 				return
 			}
 		}
@@ -104,10 +107,27 @@ func (g *guest) dial(ctx context.Context, addr string) (net.Conn, error) {
 	return gonet.DialContextTCP(ctx, g.stack, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(ap.Addr().As4()), Port: ap.Port()}, ipv4.ProtocolNumber)
 }
 
+func requireTCPReset(t *testing.T, scenario string, conn net.Conn, err error) {
+	t.Helper()
+	if err == nil {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("%s: TCP dial succeeded with %T, want connection refusal", scenario, conn)
+	}
+
+	// gonet keeps only the text of the gVisor error in the cause.
+	want := (&tcpip.ErrConnectionRefused{}).String()
+	opErr, ok := errors.AsType[*net.OpError](err)
+	if !ok || opErr.Op != "connect" || opErr.Net != "tcp" || opErr.Err == nil || opErr.Err.Error() != want {
+		t.Fatalf("%s: TCP dial returned %v (%T), want TCP connect error %q", scenario, err, err, want)
+	}
+}
+
 // TestNetworkForwardsAllowedAndBlocksPolicyDestinations runs a guest stack
 // against a sandbox network over the stream framing: a TCP connection to
 // an allowed public address reaches the host dialer, and connections to
-// private, loopback and host addresses are reset without a host dial.
+// blocked destinations on the guest link are reset without a host dial.
 func TestNetworkForwardsAllowedAndBlocksPolicyDestinations(t *testing.T) {
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -172,11 +192,17 @@ func TestNetworkForwardsAllowedAndBlocksPolicyDestinations(t *testing.T) {
 		t.Fatalf("host dial %q", got)
 	}
 
-	for _, blocked := range []string{"192.168.1.1:80", "127.0.0.1:80", "10.1.2.3:443", "198.51.100.7:22", "198.51.100.99:80", "169.254.169.254:80"} {
-		if c, err := g.dial(ctx, blocked); err == nil {
-			c.Close()
-			t.Fatalf("guest connected to blocked destination %s", blocked)
-		}
+	// gVisor skips the guest gateway for loopback and drops loopback packets
+	// on the agent's Ethernet interface. Check the loopback rule directly.
+	if filter.Allows(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("network policy allowed 127.0.0.1")
+	}
+
+	for _, blocked := range []string{"192.168.1.1:80", "100.64.0.1:80", "10.1.2.3:443", "198.51.100.7:22", "198.51.100.99:80", "169.254.169.254:80"} {
+		blockedCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		c, err := g.dial(blockedCtx, blocked)
+		cancel()
+		requireTCPReset(t, blocked, c, err)
 	}
 	select {
 	case got := <-dials:
@@ -816,12 +842,10 @@ func TestTCPFlowLimit(t *testing.T) {
 	hostA := <-accepted
 	t.Cleanup(func() { hostA.Close() })
 
-	cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
-	if c, err := g.dial(cctx, "203.0.113.10:80"); err == nil {
-		c.Close()
-		t.Fatal("the connection beyond the limit was admitted")
-	}
-	ccancel()
+	rejectedCtx, cancelRejected := context.WithTimeout(context.Background(), 5*time.Second)
+	c, err := g.dial(rejectedCtx, "203.0.113.10:80")
+	cancelRejected()
+	requireTCPReset(t, "connection beyond the TCP flow limit", c, err)
 	if got := rd.tcp.Load(); got != 2 {
 		t.Fatalf("host dials = %d after the rejected connection, want 2", got)
 	}
@@ -855,8 +879,19 @@ func TestTCPFlowLimit(t *testing.T) {
 func TestUDPFlowLimit(t *testing.T) {
 	sink := udpEchoSink(t)
 	rd := &routeDial{udpAddr: sink.LocalAddr().String()}
-	n, g := newLimitedNetwork(t, flowLimits{maxUDPFlows: 2, udpIdle: 600 * time.Millisecond}, nil, rd.dial)
+	logger, records := newCaptureLogger()
+	n, g := newLimitedNetwork(t, flowLimits{maxUDPFlows: 2, udpIdle: 1500 * time.Millisecond}, logger, rd.dial)
 	warmUp(t, g)
+
+	checkAdmittedFlows := func(stage string) {
+		t.Helper()
+		if got := rd.udp.Load(); got != 2 {
+			t.Fatalf("%s: UDP host dials = %d, want 2", stage, got)
+		}
+		if got := n.limiter.inUse(TransportUDP); got != 2 {
+			t.Fatalf("%s: UDP slots in use = %d, want 2", stage, got)
+		}
+	}
 
 	c1 := g.dialUDP(t, "203.0.113.10:9000")
 	c2 := g.dialUDP(t, "203.0.113.10:9000")
@@ -864,16 +899,37 @@ func TestUDPFlowLimit(t *testing.T) {
 	if !echoed(t, c1, 2*time.Second) || !echoed(t, c2, 2*time.Second) {
 		t.Fatal("an admitted UDP flow got no echo")
 	}
-	if echoed(t, c3, 500*time.Millisecond) {
+	checkAdmittedFlows("after admitting the first two UDP flows")
+
+	if _, err := c3.Write([]byte("ping")); err != nil {
+		t.Fatalf("write to the third UDP flow: %v", err)
+	}
+	waitFor(t, "the UDP rejection warning", func() bool { return len(capacityRecords(records())) == 1 })
+	record := capacityRecords(records())[0]
+	if record.level != slog.LevelWarn || record.attrs["transport"] != "udp" ||
+		record.attrs["rejected"] != int64(1) || record.attrs["limit"] != int64(2) {
+		t.Fatalf("UDP rejection record = %+v, want warning with transport=udp, rejected=1, limit=2", record)
+	}
+	if err := c3.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline for the third UDP flow: %v", err)
+	}
+	var buf [16]byte
+	_, err := c3.Read(buf[:])
+	if err == nil {
 		t.Fatal("the flow beyond the limit was relayed")
 	}
-	if got := rd.udp.Load(); got != 2 {
-		t.Fatalf("host dials = %d, want 2", got)
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("read from the third UDP flow = %v, want a timeout", err)
 	}
+	checkAdmittedFlows("after rejecting the third UDP flow")
+
 	// The first two flows keep relaying in both directions.
 	if !echoed(t, c1, 2*time.Second) || !echoed(t, c2, 2*time.Second) {
 		t.Fatal("an admitted UDP flow stopped relaying after a rejection")
 	}
+	checkAdmittedFlows("after rechecking both admitted UDP flows")
+
 	waitFor(t, "the UDP slots to return", func() bool { return n.limiter.inUse(TransportUDP) == 0 })
 	c4 := g.dialUDP(t, "203.0.113.10:9000")
 	if !echoed(t, c4, 2*time.Second) {

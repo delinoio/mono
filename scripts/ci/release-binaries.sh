@@ -32,7 +32,8 @@
 #                                 releases with the prebuilt manifest tool.
 #   sign-manifests <dir>          publish job, the signing key only.
 #   upload-manifests <dir>        publish job, RELEASES_R2_*: uploads the
-#                                 manifest and its signature.
+#                                 manifest and its signature, then checks
+#                                 both public URLs.
 #   has-manifests                 publish job, no secrets: writes
 #                                 `has_manifests=true|false` to GITHUB_OUTPUT,
 #                                 so that the workflow requires the signed
@@ -72,11 +73,10 @@ usage() {
   exit 2
 }
 
-# Requires the plan `binaries` output: a nonempty JSON list of objects with the
-# fields that these steps read, so a missing or malformed output cannot pass
-# as "nothing to release".
+# Requires one JSON document containing a nonempty list of release objects
+# with the fields that these steps read.
 require_binaries() {
-  if ! jq -e 'type == "array" and length > 0 and all(.[];
+  if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
       and (.dir | type == "string" and test("^cmds/[a-z0-9][a-z0-9-]*$"))
@@ -88,7 +88,7 @@ require_binaries() {
       and (.entitlements | type == "string")
       and (.licenseFiles | type == "array" and length > 0 and all(.[]; type == "string" and length > 0))
       and (.manifestObjectKey | type == "string")
-      and (.manifestPublicUrl | type == "string"))' <<< "${BINARIES:-}" > /dev/null 2>&1; then
+      and (.manifestPublicUrl | type == "string")))' <<< "${BINARIES:-}" > /dev/null 2>&1; then
     echo "::error::BINARIES is not a nonempty list of binary releases: ${BINARIES:-<empty>}" >&2
     exit 1
   fi
@@ -676,7 +676,7 @@ github_releases() {
         gh release upload "$tag" --repo "$REPOSITORY" --clobber "${files[@]}" < /dev/null
       fi
       if [[ "$draft" == true ]]; then
-        gh release edit "$tag" --repo "$REPOSITORY" --draft=false < /dev/null
+        gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest=false < /dev/null
       fi
     else
       notes="Release of \`$name\` $version from $SHA. See [the changelog](https://github.com/$REPOSITORY/blob/$name%40$version/$dir/CHANGELOG.md). Verify the downloads with \`SHA256SUMS\`."
@@ -824,7 +824,8 @@ upload_manifests() {
   has_manifests || return 0
   require_r2
   echo "## Release manifests" >> "$summary"
-  local name version binary key url public
+  local name version binary key url file
+  local suffix public public_url code curl_status reason public_available
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     for file in manifest.json manifest.json.sig; do
       if [[ ! -s "$dir/$name/$file" ]]; then
@@ -836,17 +837,32 @@ upload_manifests() {
     # the two uploads fails verification and retries with a later update.
     r2_put "$key" "$dir/$name/manifest.json" application/json || return 1
     r2_put "$key.sig" "$dir/$name/manifest.json.sig" text/plain || return 1
-    # The public URL is the custom domain of the bucket. A mismatch is a
-    # warning only: the objects are already published, and a CDN cache can
-    # serve the previous object for a short time.
+    # The updater needs both objects. Public failures only warn because the
+    # uploads succeeded and the CDN can still serve an older response.
     public="$(mktemp)"
-    if curl -fsS --retry 3 -H "Cache-Control: no-cache" -o "$public" "$url" < /dev/null && cmp -s "$public" "$dir/$name/manifest.json"; then
-      echo "- $name@$version: \`$url\` serves the new manifest" >> "$summary"
-    else
-      echo "::warning::$url does not serve the uploaded manifest yet. Check the custom domain of the releases bucket."
-      echo "- $name@$version: uploaded \`$key\`; \`$url\` does not serve it yet" >> "$summary"
-    fi
+    public_available=true
+    for suffix in "" .sig; do
+      public_url="$url$suffix"
+      : > "$public"
+      curl_status=0
+      code="$(curl -q -sS --retry 3 -H "Cache-Control: no-cache" -o "$public" -w '%{http_code}' "$public_url" < /dev/null)" || curl_status=$?
+      if (( curl_status != 0 )); then
+        reason="Public response unavailable (curl exit $curl_status)."
+      elif [[ "$code" != 200 ]]; then
+        reason="Public response unavailable (HTTP $code)."
+      elif ! cmp -s "$public" "$dir/$name/manifest.json$suffix"; then
+        reason="Public response bytes do not match the uploaded file."
+      else
+        continue
+      fi
+      public_available=false
+      echo "::warning::$public_url: $reason Check the custom domain of the releases bucket."
+      echo "- $name@$version: \`$public_url\` $reason" >> "$summary"
+    done
     rm -f "$public"
+    if [[ "$public_available" == true ]]; then
+      echo "- $name@$version: \`$url\` and \`$url.sig\` serve the new manifest and signature" >> "$summary"
+    fi
   done 3< <(manifest_rows)
 }
 

@@ -48,7 +48,6 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 		cmd.Err = err
 	}
 	cmd.Env = env
-	configureExecCommand(ctx, cmd)
 	return cmd
 }
 
@@ -78,14 +77,34 @@ func lookupRequestProgram(name, searchPath, pathExt string) (string, error) {
 			extensions = append(extensions, ext)
 		}
 	}
+	var relative string
 	for _, dir := range dirs {
 		candidate := filepath.Join(dir, name)
-		if path := findRequestProgram(candidate, extensions); path != "" {
-			if !filepath.IsAbs(path) {
-				return "", &exec.Error{Name: name, Err: exec.ErrDot}
+		path := findRequestProgram(candidate, extensions)
+		if path == "" {
+			continue
+		}
+		if relative != "" {
+			// An explicit PATH entry may select the same file that a
+			// relative entry already selected, as in the Windows guest.
+			relativeInfo, relativeErr := os.Lstat(relative)
+			pathInfo, pathErr := os.Lstat(path)
+			if relativeErr != nil || pathErr != nil || !os.SameFile(relativeInfo, pathInfo) {
+				break
 			}
+		}
+		if filepath.IsAbs(path) {
 			return path, nil
 		}
+		if runtime.GOOS != "windows" {
+			return "", &exec.Error{Name: name, Err: exec.ErrDot}
+		}
+		if relative == "" {
+			relative = path
+		}
+	}
+	if relative != "" {
+		return "", &exec.Error{Name: name, Err: exec.ErrDot}
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }

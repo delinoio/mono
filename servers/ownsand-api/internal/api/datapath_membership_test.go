@@ -5,15 +5,19 @@ package api_test
 import (
 	"context"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -83,14 +87,37 @@ func TestDelayedMembershipRevocation(t *testing.T) {
 		}
 		return resp.Msg.GetGrantId()
 	}
-	execWith := func(grantID string, req *ownsandv1.ExecRequest) error {
+	execWith := func(grantID string, req *ownsandv1.ExecRequest) ([]*ownsandv1.ExecEvent, error) {
 		c := env.ClientsWith(testenv.UserToken(org.Member), grantHeader(grantID))
 		stream, err := c.Relay.Exec(ctx, connect.NewRequest(req))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		_, err = collectExec(t, stream)
-		return err
+		return collectExec(t, stream)
+	}
+	requireSuccessfulExec := func(phase, grantID string, req *ownsandv1.ExecRequest) {
+		t.Helper()
+		events, err := execWith(grantID, req)
+		if err != nil {
+			t.Fatalf("%s: relay exec RPC: %v", phase, err)
+		}
+		events = slices.DeleteFunc(events, func(event *ownsandv1.ExecEvent) bool {
+			return event.GetKeepalive() != nil
+		})
+		want := []*ownsandv1.ExecEvent{
+			{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}},
+			{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: req.GetExecId()}}},
+			{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 0, Data: []byte("secret-output\n")}}},
+			{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}},
+		}
+		if len(events) != len(want) {
+			t.Fatalf("%s: got %d relay exec events %v, want %d %v", phase, len(events), events, len(want), want)
+		}
+		for i, event := range events {
+			if !proto.Equal(event, want[i]) {
+				t.Fatalf("%s: relay exec event %d = %v, want %v", phase, i+1, event, want[i])
+			}
+		}
 	}
 
 	oldSession := open(member)
@@ -99,9 +126,7 @@ func TestDelayedMembershipRevocation(t *testing.T) {
 	oldRequest := membershipGrantRequest(oldExec)
 	oldGrant := issueGrant(member, oldRequest)
 	ownerGrant := issueGrant(org.OwnerClient, membershipGrantRequest(newExec(org.ID, sandboxID)))
-	if err := execWith(oldGrant, oldExec); err != nil {
-		t.Fatalf("original membership cannot use its grant: %v", err)
-	}
+	requireSuccessfulExec("original membership", oldGrant, oldExec)
 
 	pendingRequest := membershipGrantRequest(newExec(org.ID, sandboxID))
 	agent.SetOnOffer(func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer {
@@ -141,7 +166,7 @@ func TestDelayedMembershipRevocation(t *testing.T) {
 	if cursor, ok := env.App.Control.ProcessedCursor(); !ok || cursor >= eventID {
 		t.Fatalf("membership event %d was not paused: cursor = %d, initialized = %t", eventID, cursor, ok)
 	}
-	if err := execWith(oldGrant, oldExec); testenv.Code(err) != connect.CodeUnavailable ||
+	if _, err := execWith(oldGrant, oldExec); testenv.Code(err) != connect.CodeUnavailable ||
 		errDetail(err).GetSessionEndReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
 		t.Fatalf("replacement membership used the original grant: %v", err)
 	}
@@ -205,9 +230,7 @@ func TestDelayedMembershipRevocation(t *testing.T) {
 	if err := <-grantResult; testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("pending grant returned %v, want unavailable", err)
 	}
-	if err := execWith(newGrant, oldExec); err != nil {
-		t.Fatalf("replacement membership grant failed after revocation: %v", err)
-	}
+	requireSuccessfulExec("replacement membership after revocation", newGrant, oldExec)
 	nextRequest := proto.CloneOf(newRequest)
 	nextRequest.AuthorizationId, _ = uuidv7.NewString()
 	nextRequest.ReplacesGrantId = &newGrant
@@ -223,7 +246,19 @@ func TestDelayedMembershipRevocation(t *testing.T) {
 
 func TestReauthorizeDataPathAfterMembershipReplacement(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t, func(o *app.Options) { o.Timing.EventPoll = time.Hour })
+	t.Run("ordinary", func(t *testing.T) { testDataPathMembershipReplacement(t, false) })
+	t.Run("with_billing_waiter", func(t *testing.T) { testDataPathMembershipReplacement(t, true) })
+}
+
+func testDataPathMembershipReplacement(t *testing.T, withBillingWaiter bool) {
+	t.Helper()
+	env := testenv.New(t, func(o *app.Options) {
+		o.Timing.EventPoll = time.Hour
+		if withBillingWaiter {
+			// The test starts its own pass so it can observe and join it.
+			o.BillingEnforceInterval = time.Hour
+		}
+	})
 	org, agent, sandboxID := runningSandbox(t, env)
 	peer := env.StartPeer()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -235,10 +270,40 @@ func TestReauthorizeDataPathAfterMembershipReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
+	var billingResult chan error
+	defer func() {
+		_ = tx.Rollback(context.Background())
+		if billingResult != nil {
+			if err := <-billingResult; err != nil {
+				t.Errorf("billing enforcer pass: %v", err)
+			}
+		}
+	}()
 	if _, err := tx.Exec(ctx, "LOCK TABLE sandboxes IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
+
+	var billingPID int32
+	if withBillingWaiter {
+		billingResult = make(chan error, 1)
+		go func() { billingResult <- env.App.Enforcer.Pass(ctx) }()
+		testenv.Eventually(t, "billing suspension SELECT waiting for the holder", func() bool {
+			_, billingPIDs := blockedSandboxReads(t, ctx, tx)
+			if len(billingPIDs) != 1 {
+				return false
+			}
+			billingPID = billingPIDs[0]
+			return true
+		})
+	}
+	lookupWaiters := func() []int32 {
+		lookupPIDs, billingPIDs := blockedSandboxReads(t, ctx, tx)
+		if withBillingWaiter && !slices.Contains(billingPIDs, billingPID) {
+			t.Fatalf("billing suspension SELECT on backend %d stopped waiting for the holder", billingPID)
+		}
+		return lookupPIDs
+	}
+
 	member := env.User(org.Member)
 	sessionResult := make(chan error, 1)
 	grantResult := make(chan error, 1)
@@ -248,19 +313,26 @@ func TestReauthorizeDataPathAfterMembershipReplacement(t *testing.T) {
 		}))
 		sessionResult <- err
 	}()
+	var sessionPID int32
+	testenv.Eventually(t, "OpenSession waiting for the sandbox read", func() bool {
+		pids := lookupWaiters()
+		if len(pids) != 1 {
+			return false
+		}
+		sessionPID = pids[0]
+		return true
+	})
 	go func() {
 		_, err := member.DataPath.AuthorizeRelay(ctx, connect.NewRequest(membershipGrantRequest(newExec(org.ID, sandboxID))))
 		grantResult <- err
 	}()
 	testenv.Eventually(t, "both handlers waiting for the sandbox read", func() bool {
-		var waiters int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks
-			WHERE relation = 'sandboxes'::regclass AND mode = 'AccessShareLock' AND NOT granted`).Scan(&waiters)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return waiters == 2
+		pids := lookupWaiters()
+		return len(pids) == 2 && slices.Contains(pids, sessionPID)
 	})
+	if withBillingWaiter {
+		t.Log("the billing SELECT stayed blocked while the probe observed one RPC, then both RPCs")
+	}
 	replaceMembership(t, peer, org)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -276,4 +348,47 @@ func TestReauthorizeDataPathAfterMembershipReplacement(t *testing.T) {
 		t.Fatal("a rejected handler kept pending work or sent it to the agent")
 	}
 	t.Log("both HTTP/2 calls returned not_found without leaving a grant, session, or agent message")
+}
+
+func blockedSandboxReads(t *testing.T, ctx context.Context, holder pgx.Tx) (lookupPIDs, billingPIDs []int32) {
+	t.Helper()
+	// PostgreSQL caches activity for the transaction. Refresh it before each poll.
+	if _, err := holder.Exec(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
+		t.Fatal(err)
+	}
+	// A backend waits for the holder while its lock request on sandboxes is
+	// not granted and the holder blocks it. Do not filter on
+	// pg_stat_activity.wait_event_type: PostgreSQL reads it live, and clears
+	// it each time a lock waiter wakes on its latch (for example for a
+	// signal, a configuration reload or a ProcSignalBarrier of another
+	// test's CREATE or DROP DATABASE) until the waiter sleeps again. A probe
+	// at that moment misses a backend that still waits.
+	rows, err := holder.Query(ctx, `SELECT DISTINCT a.pid, a.query
+		FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		WHERE a.datname = current_database() AND a.state = 'active'
+		  AND l.locktype = 'relation' AND l.relation = 'sandboxes'::regclass
+		  AND l.mode = 'AccessShareLock' AND NOT l.granted
+		  AND pg_backend_pid() = ANY(pg_blocking_pids(a.pid))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	const billingSuspensionSelect = "SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, false\n\t\tFROM sandboxes s JOIN organization_billing"
+	for rows.Next() {
+		var pid int32
+		var statement string
+		if err := rows.Scan(&pid, &statement); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case statement == api.SandboxPointLookupForTest:
+			lookupPIDs = append(lookupPIDs, pid)
+		case strings.HasPrefix(statement, billingSuspensionSelect):
+			billingPIDs = append(billingPIDs, pid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lookupPIDs, billingPIDs
 }

@@ -103,6 +103,15 @@ func TestRulePrecedenceAndRecording(t *testing.T) {
 
 func assertRuleResponse(t *testing.T, fake *Server, method, path, requestBody string, wantStatus int, wantBody string) {
 	t.Helper()
+	status, body := sendRequest(t, fake, method, path, requestBody)
+	if status != wantStatus || string(body) != wantBody {
+		t.Fatalf("%s %s returned status %d and body %q, want %d and %q",
+			method, path, status, body, wantStatus, wantBody)
+	}
+}
+
+func sendRequest(t *testing.T, fake *Server, method, path, requestBody string) (int, []byte) {
+	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), method, fake.URL+path, strings.NewReader(requestBody))
 	if err != nil {
 		t.Fatal(err)
@@ -118,10 +127,7 @@ func assertRuleResponse(t *testing.T, fake *Server, method, path, requestBody st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != wantStatus || string(body) != wantBody {
-		t.Fatalf("%s %s returned status %d and body %q, want %d and %q",
-			method, path, response.StatusCode, body, wantStatus, wantBody)
-	}
+	return response.StatusCode, body
 }
 
 func failureBody(code string) string {
@@ -214,4 +220,142 @@ func transactionRequest(method, path, body string) *http.Request {
 	request.Header.Set("Authorization", "Bearer "+APIKey)
 	request.Header.Set("Paddle-Version", "1")
 	return request
+}
+
+func TestTransactionSnapshotIsolation(t *testing.T) {
+	const createBody = `{"collection_mode":"automatic","custom_data":{"items":[{"marker":"original"},[42.5]],"active":true,"optional":null,"empty_object":{},"empty_array":[]}}`
+	wantCustomData := map[string]any{
+		"items":        []any{map[string]any{"marker": "original"}, []any{42.5}},
+		"active":       true,
+		"optional":     nil,
+		"empty_object": map[string]any{},
+		"empty_array":  []any{},
+	}
+
+	for _, source := range []string{"Requests", "Transaction"} {
+		t.Run(source, func(t *testing.T) {
+			fake := New(t)
+			created := transactionResponse(t, fake, http.MethodPost, "/transactions", createBody, http.StatusCreated)
+			if created.ID != "txn_00000000000000000000000001" || created.Status != paddle.TransactionStatusDraft {
+				t.Fatalf("created transaction = %q with status %q, want first transaction in draft", created.ID, created.Status)
+			}
+
+			var customData map[string]any
+			switch source {
+			case "Requests":
+				request := fake.Requests()[0]
+				request.Body["added"] = true
+				customData = request.Body["custom_data"].(map[string]any)
+			case "Transaction":
+				transaction, ok := fake.Transaction(created.ID)
+				if !ok {
+					t.Fatal("created transaction not found")
+				}
+				customData = transaction.CustomData
+			}
+			customData["added"] = true
+			items := customData["items"].([]any)
+			items[0].(map[string]any)["marker"] = "edited"
+			items[1].([]any)[0] = 0.0
+			items[0] = nil
+
+			path := "/transactions/" + created.ID
+			fetched := transactionResponse(t, fake, http.MethodGet, path, "", http.StatusOK)
+			if !reflect.DeepEqual(fetched.CustomData, wantCustomData) {
+				t.Errorf("GET custom data = %#v, want %#v", fetched.CustomData, wantCustomData)
+			}
+			stored, ok := fake.Transaction(created.ID)
+			if !ok || !reflect.DeepEqual(stored.CustomData, wantCustomData) {
+				t.Errorf("stored custom data = %#v, found = %t, want %#v", stored.CustomData, ok, wantCustomData)
+			}
+			wantRequests := []Request{
+				{Method: http.MethodPost, Path: "/transactions", Body: map[string]any{
+					"collection_mode": "automatic",
+					"custom_data":     wantCustomData,
+				}},
+				{Method: http.MethodGet, Path: path},
+			}
+			if got := fake.Requests(); !reflect.DeepEqual(got, wantRequests) {
+				t.Errorf("recorded requests = %#v, want %#v", got, wantRequests)
+			}
+		})
+	}
+
+	fake := New(t)
+	created := transactionResponse(t, fake, http.MethodPost, "/transactions", `{}`, http.StatusCreated)
+	if stored, ok := fake.Transaction(created.ID); !ok || stored.CustomData != nil {
+		t.Errorf("stored custom data = %#v, found = %t, want nil with the transaction present", stored.CustomData, ok)
+	}
+	if _, ok := fake.Transaction("missing"); ok {
+		t.Error("missing transaction reported as present")
+	}
+}
+
+func TestChargeSnapshotIsolation(t *testing.T) {
+	const path = "/subscriptions/sub_test/charge"
+	fake := New(t)
+	fake.SetSubscription(paddle.Subscription{ID: "sub_test", Status: paddle.SubscriptionStatusActive})
+	for _, topUpID := range []string{"first", "second"} {
+		body := `{"items":[{"price":{"custom_data":{"top_up_id":"` + topUpID + `"}}}]}`
+		if status, _ := sendRequest(t, fake, http.MethodPost, path, body); status != http.StatusOK {
+			t.Fatalf("POST %s returned status %d, want %d", path, status, http.StatusOK)
+		}
+	}
+	if status, _ := sendRequest(t, fake, http.MethodGet, path, ""); status != http.StatusNotFound {
+		t.Fatalf("GET %s returned status %d, want %d", path, status, http.StatusNotFound)
+	}
+
+	charges := fake.Charges()
+	if len(charges) != 2 {
+		t.Fatalf("recorded %d charges, want 2", len(charges))
+	}
+	items := charges[0].Body["items"].([]any)
+	price := items[0].(map[string]any)["price"].(map[string]any)
+	price["custom_data"].(map[string]any)[paddle.CustomDataTopUpID] = "edited-from-charges"
+
+	history := fake.Requests()
+	items = history[1].Body["items"].([]any)
+	items[0] = nil
+	history = fake.Requests()
+	charges = fake.Charges()
+	for i, wantID := range []string{"first", "second"} {
+		if got := ChargeTopUpID(history[i]); got != wantID {
+			t.Errorf("top-up ID in fresh history at index %d = %q, want %q", i, got, wantID)
+		}
+		if got := ChargeTopUpID(charges[i]); got != wantID {
+			t.Errorf("top-up ID in fresh charges at index %d = %q, want %q", i, got, wantID)
+		}
+	}
+}
+
+func TestSnapshotPreservesTypedNilJSONContainers(t *testing.T) {
+	customData := map[string]any{
+		"nil_map":   map[string]any(nil),
+		"nil_slice": []any(nil),
+	}
+	fake := &Server{
+		requests:     []Request{{Body: customData}},
+		transactions: map[string]*paddle.Transaction{"txn_test": {CustomData: customData}},
+	}
+	if got := fake.Requests()[0].Body; !reflect.DeepEqual(got, customData) {
+		t.Errorf("request body = %#v, want %#v", got, customData)
+	}
+	if got, _ := fake.Transaction("txn_test"); !reflect.DeepEqual(got.CustomData, customData) {
+		t.Errorf("stored custom data = %#v, want %#v", got.CustomData, customData)
+	}
+}
+
+func transactionResponse(t *testing.T, fake *Server, method, path, requestBody string, wantStatus int) paddle.Transaction {
+	t.Helper()
+	status, body := sendRequest(t, fake, method, path, requestBody)
+	if status != wantStatus {
+		t.Fatalf("%s %s returned status %d and body %q, want status %d", method, path, status, body, wantStatus)
+	}
+	var envelope struct {
+		Data paddle.Transaction `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Data
 }
