@@ -106,6 +106,10 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 					return err == nil && ready
 				})
 			}
+			// The fake sends the `created` event only to open streams, and the
+			// watcher lists again after an hour. Announce the request only
+			// after the watcher listed and opened its stream.
+			eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 			armed.Store(true)
 			fake.AddRequest(key, true)
 			select {
