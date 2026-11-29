@@ -9,6 +9,7 @@
 package accountstest
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -52,6 +53,7 @@ const (
 
 type account struct {
 	id, name     string
+	createTime   time.Time
 	members      map[string]accountsv1.BillingAccountRole
 	balance      int64
 	status       accountsv1.BillingStatus
@@ -231,7 +233,7 @@ func (authCheck) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect
 func (f *Server) AddAccount(id, name string, members map[string]accountsv1.BillingAccountRole) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.accounts[id] = &account{id: id, name: name, members: members, balance: 10_000_000,
+	f.accounts[id] = &account{id: id, name: name, createTime: f.now().Truncate(time.Microsecond), members: members, balance: 10_000_000,
 		status: accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, reason: accountsv1.BillingStatusReason_BILLING_STATUS_REASON_NONE}
 }
 
@@ -626,15 +628,13 @@ func (h handler) UnlinkOrganization(_ context.Context, req *connect.Request[acco
 	return connect.NewResponse(&accountsv1.UnlinkOrganizationResponse{}), nil
 }
 
-// manageablePageToken is the content of a ListManageableBillingAccounts page
-// token. Like the token of accounts-api it is opaque to clients, remembers the
-// sort position (the last account ID returned) and is bound to the RPC and to
-// the user that listed, so a raw account ID or another user's token is
-// rejected.
+// manageablePageToken binds the last returned account's sort position to the
+// RPC and user. An ID-only token retains the previous fixture's ID order.
 type manageablePageToken struct {
-	RPC   string `json:"rpc"`
-	Scope string `json:"scope"`
-	After string `json:"after"`
+	RPC       string `json:"rpc"`
+	Scope     string `json:"scope"`
+	After     string `json:"after"`
+	AfterTime *int64 `json:"after_time,omitempty"` // Unix microseconds
 }
 
 // errInvalidPageToken is the error of accounts-api for a page token that is
@@ -643,26 +643,21 @@ func errInvalidPageToken() error {
 	return connect.NewError(connect.CodeInvalidArgument, errors.New("page_token is not valid for this request"))
 }
 
-func encodeManageablePageToken(userID, after string) string {
-	raw, _ := json.Marshal(manageablePageToken{RPC: MethodListManageableBillingAccounts, Scope: userID, After: after})
+func encodeManageablePageToken(token manageablePageToken) string {
+	raw, _ := json.Marshal(token)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// decodeManageablePageToken returns the account ID after which the page of
-// userID resumes; an empty token is the first page.
-func decodeManageablePageToken(userID, token string) (string, error) {
+func decodeManageablePageToken(userID, token string) (manageablePageToken, error) {
 	if token == "" {
-		return "", nil
+		return manageablePageToken{}, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil {
-		return "", errInvalidPageToken()
-	}
 	var t manageablePageToken
-	if err := json.Unmarshal(raw, &t); err != nil || t.RPC != MethodListManageableBillingAccounts || t.Scope != userID || t.After == "" {
-		return "", errInvalidPageToken()
+	if err != nil || json.Unmarshal(raw, &t) != nil || t.RPC != MethodListManageableBillingAccounts || t.Scope != userID || t.After == "" {
+		return manageablePageToken{}, errInvalidPageToken()
 	}
-	return t.After, nil
+	return t, nil
 }
 
 func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.Request[accountsv1.ListManageableBillingAccountsRequest]) (*connect.Response[accountsv1.ListManageableBillingAccountsResponse], error) {
@@ -676,34 +671,58 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 	}
 	size := int(pageSize)
 	userID := req.Msg.GetUserId()
-	after, err := decodeManageablePageToken(userID, req.Msg.GetPageToken())
+	token, err := decodeManageablePageToken(userID, req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
+	legacy := token.After != "" && token.AfterTime == nil
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []*accountsv1.BillingAccount
+
+	var manageable []*account
 	for _, a := range f.accounts {
 		role := a.members[userID]
-		if (role == accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER || role == accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN) && a.id > after {
-			out = append(out, &accountsv1.BillingAccount{BillingAccountId: a.id, Name: a.name, CallerRole: role})
+		if role != accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER && role != accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN {
+			continue
 		}
+		if token.After != "" {
+			position := cmp.Compare(a.id, token.After)
+			if token.AfterTime != nil {
+				position = cmp.Or(cmp.Compare(a.createTime.UnixMicro(), *token.AfterTime), position)
+			}
+			if position <= 0 {
+				continue
+			}
+		}
+		manageable = append(manageable, a)
 	}
-	slices.SortFunc(out, func(a, b *accountsv1.BillingAccount) int {
-		switch {
-		case a.GetBillingAccountId() < b.GetBillingAccountId():
-			return -1
-		case a.GetBillingAccountId() > b.GetBillingAccountId():
-			return 1
+	slices.SortFunc(manageable, func(a, b *account) int {
+		if legacy {
+			return cmp.Compare(a.id, b.id)
 		}
-		return 0
+		return cmp.Or(a.createTime.Compare(b.createTime), cmp.Compare(a.id, b.id))
 	})
-	next := ""
-	if len(out) > size {
-		out = out[:size]
-		next = encodeManageablePageToken(userID, out[size-1].GetBillingAccountId())
+
+	response := &accountsv1.ListManageableBillingAccountsResponse{}
+	if len(manageable) > size {
+		manageable = manageable[:size]
+		last := manageable[size-1]
+		next := manageablePageToken{RPC: MethodListManageableBillingAccounts, Scope: userID, After: last.id}
+		if !legacy {
+			afterTime := last.createTime.UnixMicro()
+			next.AfterTime = &afterTime
+		}
+		response.NextPageToken = encodeManageablePageToken(next)
 	}
-	return connect.NewResponse(&accountsv1.ListManageableBillingAccountsResponse{BillingAccounts: out, NextPageToken: next}), nil
+	for _, a := range manageable {
+		response.BillingAccounts = append(response.BillingAccounts, &accountsv1.BillingAccount{
+			BillingAccountId: a.id,
+			Name:             a.name,
+			CallerRole:       a.members[userID],
+			CreateTime:       timestamppb.New(a.createTime),
+		})
+	}
+	return connect.NewResponse(response), nil
 }
 
 func (h handler) GetOrganizationBilling(_ context.Context, req *connect.Request[accountsv1.GetOrganizationBillingRequest]) (*connect.Response[accountsv1.GetOrganizationBillingResponse], error) {
