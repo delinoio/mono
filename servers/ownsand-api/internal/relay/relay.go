@@ -311,6 +311,15 @@ func (c *Conn) StreamCount() int {
 	return len(c.streams)
 }
 
+// LastAllocatedStreamID returns the last stream ID allocated on this
+// connection, even if the stream has already closed. It is zero before the
+// first allocation.
+func (c *Conn) LastAllocatedStreamID() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.next
+}
+
 // LastReceive returns when the connection last received a frame.
 // It returns a wall timestamp; the idle timeout does not use it (see lastRecv).
 func (c *Conn) LastReceive() time.Time { return time.Unix(0, c.lastRecvWall.Load()) }
