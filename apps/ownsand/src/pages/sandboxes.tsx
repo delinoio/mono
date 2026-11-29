@@ -307,6 +307,7 @@ export function SandboxesPage() {
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={list.isFetchingNextPage}
+                pendingAnnouncement={t("common.loading")}
                 onClick={requestNextPage}
               >
                 {t("common.showMore")}
