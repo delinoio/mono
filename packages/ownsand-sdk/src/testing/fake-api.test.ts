@@ -36,18 +36,31 @@ type Read = { at: number; flags: number | undefined };
 /** Starts the Exec stream and returns a reader plus its abort controller. */
 async function open(h: ReturnType<typeof setup>) {
   const controller = new AbortController();
-  const response = await h.api.fetch(EXEC_URL, {
-    method: "POST",
-    headers: { "content-type": "application/connect+proto" },
-    body: REQUEST_BODY,
-    signal: controller.signal,
-  });
+  const response = await openExec(h, controller.signal);
   const reader = response.body!.getReader();
   const readFrame = async (): Promise<Read> => {
     const { value, done } = await reader.read();
     return { at: h.clock.now(), flags: done ? undefined : value![0] };
   };
-  return { controller, reader, readFrame };
+  const readEndStream = async () => {
+    const { value } = await reader.read();
+    if (!value) {
+      throw new Error("Expected an end-of-stream envelope");
+    }
+    const payload = value.subarray(5);
+    expect(value[0]).toBe(2);
+    const header = new DataView(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength,
+    );
+    expect(header.getUint32(1)).toBe(payload.byteLength);
+    return {
+      at: h.clock.now(),
+      payload: JSON.parse(new TextDecoder().decode(payload)) as unknown,
+    };
+  };
+  return { controller, reader, readFrame, readEndStream };
 }
 
 describe("FakeApi stream scripts", () => {
@@ -60,15 +73,19 @@ describe("FakeApi stream scripts", () => {
       yield new Sleep(100);
       yield execMsg(ev.exited(0));
     });
-    const { readFrame } = await open(h);
+    const { readFrame, readEndStream } = await open(h);
 
     const reads: Read[] = [];
-    // accepted, started, exited, then the end-of-stream message.
-    for (let i = 0; i < 4; i++) {
+    // accepted, started, then exited.
+    for (let i = 0; i < 3; i++) {
       reads.push(await h.clock.run(readFrame()));
     }
-    expect(reads.map((r) => r.flags)).toEqual([0, 0, 0, 2]);
-    expect(reads.map((r) => r.at)).toEqual([0, 0, 200, 200]);
+    expect(reads.map((r) => r.flags)).toEqual([0, 0, 0]);
+    expect(reads.map((r) => r.at)).toEqual([0, 0, 200]);
+    expect(await h.clock.run(readEndStream())).toEqual({
+      at: 200,
+      payload: {},
+    });
     expect(await h.clock.run(readFrame())).toMatchObject({
       flags: undefined,
     });
@@ -206,9 +223,12 @@ describe("FakeApi stream scripts", () => {
       yield new Sleep(10);
       throw new Error("boom");
     });
-    const { readFrame } = await open(h);
+    const { readEndStream } = await open(h);
 
-    expect(await h.clock.run(readFrame())).toEqual({ at: 20, flags: 2 });
+    expect(await h.clock.run(readEndStream())).toEqual({
+      at: 20,
+      payload: { error: { code: "unknown", message: "boom" } },
+    });
   });
 
   test("stops the sleep loop when the call is aborted during a Sleep", async () => {
