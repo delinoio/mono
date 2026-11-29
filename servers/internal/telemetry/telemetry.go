@@ -50,6 +50,8 @@ const (
 	EnvOTLPLogsEndpoint    = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
 )
 
+const envResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
+
 // Options configure New.
 type Options struct {
 	// ServiceName is the default service.name resource attribute.
@@ -95,6 +97,22 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	level := opts.Level
 	if level == nil {
 		level = slog.LevelInfo
+	}
+
+	// The SDK retains values with invalid escapes and reports the decode error
+	// through its global error handler. Validate values before resource detection
+	// so startup can fail without logging any part of the setting. The SDK
+	// still decodes valid values and reports entries that have no assignment.
+	// Remove this check when the SDK returns decode errors without the input.
+	attrs := strings.TrimSpace(os.Getenv(envResourceAttributes))
+	for entry := range strings.SplitSeq(attrs, ",") {
+		_, value, found := strings.Cut(entry, "=")
+		if !found {
+			continue
+		}
+		if _, err := url.PathUnescape(strings.TrimSpace(value)); err != nil {
+			return nil, errors.New(envResourceAttributes + " contains invalid percent encoding")
+		}
 	}
 
 	// The service name comes first so that OTEL_SERVICE_NAME and

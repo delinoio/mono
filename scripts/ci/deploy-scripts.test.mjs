@@ -84,8 +84,8 @@ function scratch(t) {
 
 // A `gh` stub that answers `gh api <path> [--jq <filter>]` from a JSON map of
 // path prefix to a list of responses. Each response is used once, and the
-// last one repeats. A response is {body, stderr?} for success or {error}
-// for failure.
+// last one repeats. A response is {body, stderr?} for JSON, {raw} for raw
+// stdout or {error} for failure.
 function stubGh(dir, responses) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
@@ -104,7 +104,7 @@ const dir = ${JSON.stringify(dir)};
 const args = process.argv.slice(2);
 const path = args[1];
 if (process.env.GH_STUB_ARGS_LOG) fs.appendFileSync(process.env.GH_STUB_ARGS_LOG, path + "\\n");
-const jq = args.includes("--jq") ? args[args.indexOf("--jq") + 1] : ".";
+const jq = args.includes("--jq") ? args[args.indexOf("--jq") + 1] : null;
 const responses = JSON.parse(fs.readFileSync(dir + "/responses.json", "utf8"));
 const calls = JSON.parse(fs.readFileSync(dir + "/calls.json", "utf8"));
 const key = Object.keys(responses).find((prefix) => path.startsWith(prefix));
@@ -116,7 +116,8 @@ const list = responses[key];
 const response = list[Math.min(count, list.length - 1)];
 if (response.error) { process.stderr.write(response.error + "\\n"); process.exit(1); }
 if (response.stderr) process.stderr.write(response.stderr + "\\n");
-process.stdout.write(execFileSync("jq", ["-r", jq], { input: JSON.stringify(response.body) }));
+const body = response.raw ?? JSON.stringify(response.body);
+process.stdout.write(jq === null ? body : execFileSync("jq", ["-r", jq], { input: body }));
 `,
   );
   chmodSync(stub, 0o755);
@@ -133,7 +134,7 @@ function writeChangesetPlan(dir, sha, blobs, consumedBlobs = blobs) {
   return file;
 }
 
-function runGuard(
+function guardFixture(
   t,
   responses,
   blobs,
@@ -144,28 +145,29 @@ function runGuard(
     [`repos/owner/repo/compare/${sha}...main`]: [{ body: { status: "ahead" } }],
     ...responses,
   });
-  const result = spawnSync("bash", [guard], {
-    encoding: "utf8",
-    env: {
-      ...baseEnv,
-      PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-      CHANGESET_PLAN_FILE: planFile ?? writeChangesetPlan(dir, sha, blobs),
-      REPOSITORY: "owner/repo",
-      WORKFLOW: "deploy.yml",
-      GITHUB_RUN_NUMBER: "7",
-      RUNS_ONLY: String(runsOnly),
-      SHA: sha,
-      GH_TOKEN: "token",
-      CHECK_RETRY_DELAY: "0",
-      GH_STUB_ARGS_LOG: join(dir, "args.log"),
-    },
+  const env = {
+    ...baseEnv,
+    PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+    CHANGESET_PLAN_FILE: planFile ?? writeChangesetPlan(dir, sha, blobs),
+    REPOSITORY: "owner/repo",
+    WORKFLOW: "deploy.yml",
+    GITHUB_RUN_NUMBER: "7",
+    RUNS_ONLY: String(runsOnly),
+    SHA: sha,
+    GH_TOKEN: "token",
+    CHECK_RETRY_DELAY: "0",
+    GH_STUB_ARGS_LOG: join(dir, "args.log"),
+  };
+  writeFileSync(env.GH_STUB_ARGS_LOG, "");
+  return () => ({
+    ...spawnSync("bash", [guard], { encoding: "utf8", env }),
+    calls: JSON.parse(readFileSync(join(dir, "calls.json"), "utf8")),
+    args: readFileSync(env.GH_STUB_ARGS_LOG, "utf8"),
   });
-  const calls = JSON.parse(readFileSync(join(dir, "calls.json"), "utf8"));
-  const args = readFileSync(join(dir, "args.log"), {
-    encoding: "utf8",
-    flag: "a+",
-  });
-  return { ...result, calls, args };
+}
+
+function runGuard(t, responses, blobs, options) {
+  return guardFixture(t, responses, blobs, options)();
 }
 
 function requestedPages(args, endpoint) {
@@ -222,15 +224,20 @@ function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
 const runHistoryLimitError =
   /Could not verify the plan: GitHub's workflow run history limit of 1,000 results .* Start a new deployment/;
 
-const changeset = (id, ...list) => ({
-  // The guard lists the `.changeset` directory once; a {body: {sha}}
-  // response becomes a listing that contains `<id>.md` with that blob.
-  "repos/owner/repo/contents/.changeset": list.map((response) =>
-    response.body
-      ? { body: [{ name: `${id}.md`, type: "file", sha: response.body.sha }] }
-      : response,
-  ),
+const trees = "repos/owner/repo/git/trees";
+const rootTree = `${trees}/main`;
+const treeSha = "d".repeat(40);
+const changesetTree = `${trees}/${treeSha}`;
+const rootSha = "e".repeat(40);
+const treeEntry = (path, sha, type = "blob") => ({ path, sha, type });
+const treeResponse = (sha, tree) => ({ body: { sha, tree, truncated: false } });
+const mainTreeResponse = (sha = treeSha, mainSha = rootSha) =>
+  treeResponse(mainSha, [treeEntry(".changeset", sha, "tree")]);
+const changesetTrees = (entries) => ({
+  [rootTree]: [mainTreeResponse()],
+  [changesetTree]: [treeResponse(treeSha, entries)],
 });
+const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -264,7 +271,7 @@ test("guard passes a current plan", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"], [6, "completed"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -291,17 +298,9 @@ test(
         [`repos/owner/repo/compare/${plannedSha}...main`]: [
           { body: { status: "ahead" }, stderr },
         ],
-        "repos/owner/repo/contents/.changeset/a.md": [
-          { body: { sha: blobA }, stderr },
-        ],
-        "repos/owner/repo/contents/.changeset": [
-          {
-            body: Array.from({ length: 1000 }, (_, i) => ({
-              name: `other-${i}.md`,
-              sha: blobNew,
-            })),
-            stderr,
-          },
+        [rootTree]: [{ ...mainTreeResponse(), stderr }],
+        [changesetTree]: [
+          { ...treeResponse(treeSha, [treeEntry("a.md", blobA)]), stderr },
         ],
       },
       { a: blobA },
@@ -322,7 +321,7 @@ test("guard ignores a newer run that waits in the queue", { skip }, (t) => {
     t,
     {
       ...runs([8, "pending"], [7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -334,7 +333,7 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
     t,
     {
       ...runs([9, "completed"], [8, "pending"], [7, "completed"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -355,7 +354,7 @@ test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
         [7, "in_progress"],
       ),
       ...jobs(8),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -372,7 +371,7 @@ test(
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
         ...jobs(8, "2026-11-18T00:00:00Z", null),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -401,7 +400,7 @@ test("guard reads further pages until it reaches this run", { skip }, (t) => {
         [7, "in_progress"],
       ]),
       ...jobsOfCancelled,
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -428,7 +427,7 @@ test(
         t,
         {
           ...runHistoryAtLimit(),
-          ...changeset("a", { body: { sha: blobA } }),
+          ...changeset("a", blobA),
         },
         { a: blobA },
         { runsOnly },
@@ -450,7 +449,7 @@ test(
       t,
       {
         ...runHistoryAtLimit([6, "completed", "success"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -467,7 +466,7 @@ test(
       t,
       {
         ...runs([8, "pending"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -502,7 +501,7 @@ test("guard lists only runs on main", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -519,7 +518,7 @@ test(
       {
         ...runs([8, "queued", null, 2], [7, "in_progress"]),
         ...jobs(8, "2026-11-18T00:00:00Z"),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -540,7 +539,7 @@ test(
       {
         ...runs([8, "pending", null, 2], [7, "in_progress"]),
         ...jobs(8),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -558,7 +557,7 @@ test("guard reports a rewound main as stale", { skip }, (t) => {
           { body: { status: compare } },
         ],
         ...runs([7, "in_progress"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -573,7 +572,7 @@ test("guard reads every jobs page of a cancelled newer run", { skip }, (t) => {
     {
       ...runs([8, "completed", "cancelled"], [7, "in_progress"]),
       ...jobPages(8, Array(100).fill(null), ["2026-11-18T00:00:00Z"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -663,83 +662,160 @@ test("guard annotates an unset or malformed run number", { skip }, (t) => {
 });
 
 test(
-  "guard lists .changeset once for many planned changesets",
+  "guard bounds repeated reads with more than 1,000 changesets",
   { skip },
   (t) => {
-    const ids = Array.from({ length: 150 }, (_, i) => `c${i}`);
+    const ids = Array.from({ length: 1086 }, (_, i) => `c${i}`);
     const blobs = Object.fromEntries(ids.map((id) => [id, blobA]));
-    const result = runGuard(
+    const run = guardFixture(
       t,
       {
         ...runs([7, "in_progress"]),
-        "repos/owner/repo/contents/.changeset": [
-          {
-            body: ids.map((id) => ({
-              name: `${id}.md`,
-              type: "file",
-              sha: blobA,
-            })),
-          },
-        ],
+        ...changesetTrees([
+          treeEntry("README.md", blobNew),
+          treeEntry("nested", blobNew, "tree"),
+          ...ids.map((id) => treeEntry(`${id}.md`, blobA)),
+        ]),
       },
       blobs,
     );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 1);
+    const requests = [
+      "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1",
+      `repos/owner/repo/compare/${plannedSha}...main?per_page=100`,
+      rootTree,
+      changesetTree,
+    ];
+    for (let count = 1; count <= 11; count++) {
+      const result = run();
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /all 1086 planned changesets are unchanged/);
+      assert.deepEqual(
+        result.args.trim().split("\n"),
+        Array.from({ length: count }, () => requests).flat(),
+      );
+    }
   },
 );
 
-test("guard looks up a planned file beyond a full listing", { skip }, (t) => {
-  const others = Array.from({ length: 1000 }, (_, i) => ({
-    name: `other-${i}.md`,
-    type: "file",
-    sha: blobNew,
-  }));
-  for (const [file, expected] of [
-    [{ body: { sha: blobA } }, 0],
-    [{ error: "gh: Not Found (HTTP 404)" }, 1],
-  ]) {
-    const result = runGuard(
-      t,
-      {
-        ...runs([7, "in_progress"]),
-        // The specific file comes first: the stub matches by prefix.
-        "repos/owner/repo/contents/.changeset/a.md": [file],
-        "repos/owner/repo/contents/.changeset": [{ body: others }],
-      },
-      { a: blobA },
-    );
-    assert.equal(result.status, expected, result.stdout + result.stderr);
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset/a.md"], 1);
-  }
+test("guard resolves main again on the next check", { skip }, (t) => {
+  const otherTree = `${trees}/${blobNew}`;
+  const run = guardFixture(
+    t,
+    {
+      ...runs([7, "in_progress"]),
+      ...changeset("a", blobA),
+      [rootTree]: [
+        mainTreeResponse(),
+        mainTreeResponse(blobNew, "f".repeat(40)),
+      ],
+      [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blobNew)])],
+    },
+    { a: blobA },
+  );
+  const current = run();
+  assert.equal(current.status, 0, current.stdout + current.stderr);
+  const stale = run();
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.startsWith(trees)),
+    [rootTree, changesetTree, rootTree, otherTree],
+  );
 });
 
 test(
-  "guard counts subdirectories when it detects a full listing",
+  "guard rejects invalid responses from either tree lookup",
   { skip },
   (t) => {
-    const entries = [
-      { name: "nested", type: "dir", sha: blobNew },
-      ...Array.from({ length: 999 }, (_, i) => ({
-        name: `other-${i}.md`,
-        type: "file",
-        sha: blobNew,
-      })),
-    ];
+    for (const [path, sha, lookup] of [
+      [rootTree, rootSha, /root tree on main/],
+      [changesetTree, treeSha, /\.changeset tree on main/],
+    ]) {
+      const entry = treeEntry(".changeset", treeSha, "tree");
+      for (const [response, message] of [
+        [{ raw: "invalid JSON" }, /parse error/],
+        [{ raw: "{} {}" }, /expected one Git tree object/],
+        [{ body: [] }, /expected one Git tree object/],
+        [{ body: { sha, tree: [] } }, /invalid Git tree response/],
+        [
+          { body: { sha, tree: {}, truncated: false } },
+          /invalid Git tree response/,
+        ],
+        [{ body: { sha, tree: [], truncated: true } }, /Git tree is truncated/],
+        [treeResponse("invalid", []), /invalid Git tree response/],
+        [
+          treeResponse(sha, [treeEntry("nested/file.md", blobA)]),
+          /invalid Git tree entry/,
+        ],
+        [
+          treeResponse(sha, [{ ...entry, sha: null }]),
+          /invalid Git tree entry/,
+        ],
+        [
+          treeResponse(sha, [{ ...entry, type: null }]),
+          /invalid Git tree entry/,
+        ],
+        [treeResponse(sha, [entry, entry]), /duplicate Git tree paths/],
+      ]) {
+        const result = runGuard(
+          t,
+          {
+            ...runs([7, "in_progress"]),
+            ...changeset("a", blobA),
+            [path]: [response],
+          },
+          { a: blobA },
+        );
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stdout, /Could not read/);
+        assert.match(result.stdout, lookup);
+        assert.match(result.stdout, message);
+        assert.doesNotMatch(result.stdout, /plan is stale/);
+        assert.equal(result.calls[path], 1);
+      }
+    }
+  },
+);
+
+test("guard rejects a subtree that returns the wrong SHA", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([7, "in_progress"]),
+      ...changeset("a", blobA),
+      [changesetTree]: [treeResponse(blobNew, [treeEntry("a.md", blobA)])],
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /Could not read the \.changeset tree on main .*Git tree SHA does not match/,
+  );
+});
+
+test("guard reports a missing changeset directory as stale", { skip }, (t) => {
+  for (const entries of [[], [treeEntry(".changeset", blobA)]]) {
     const result = runGuard(
       t,
       {
         ...runs([7, "in_progress"]),
-        "repos/owner/repo/contents/.changeset/zzz.md": [
-          { body: { sha: blobA } },
-        ],
-        "repos/owner/repo/contents/.changeset": [{ body: entries }],
+        [rootTree]: [treeResponse(rootSha, entries)],
       },
-      { zzz: blobA },
+      { a: blobA },
     );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-  },
-);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stdout,
+      /plan is stale: the .changeset directory is no longer on main/,
+    );
+    assert.equal(result.calls[rootTree], 1);
+    assert.equal(result.calls[changesetTree], undefined);
+  }
+});
 
 test(
   "guard stops an upload after main changed package manifests",
@@ -772,7 +848,7 @@ test(
             { body: { status: "ahead", files } },
           ],
           ...runs([7, "in_progress"]),
-          ...changeset("a", { body: { sha: blobA } }),
+          ...changeset("a", blobA),
         },
         { a: blobA },
       );
@@ -790,7 +866,7 @@ test("guard allows unrelated changes on main", { skip }, (t) => {
         { body: { status: "ahead", files: [{ filename: "docs/x.md" }] } },
       ],
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -798,20 +874,19 @@ test("guard allows unrelated changes on main", { skip }, (t) => {
 });
 
 test("guard reports a released changeset as stale", { skip }, (t) => {
-  const result = runGuard(
-    t,
-    {
-      ...runs([7, "in_progress"]),
-      ...changeset("a", { error: "gh: Not Found (HTTP 404)" }),
-    },
-    { a: blobA },
-  );
-  assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md is no longer on main/,
-  );
-  assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 1);
+  for (const entries of [[], [treeEntry("a.md", blobA, "tree")]]) {
+    const result = runGuard(
+      t,
+      { ...runs([7, "in_progress"]), ...changesetTrees(entries) },
+      { a: blobA },
+    );
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stdout,
+      /plan is stale: .changeset\/a.md is no longer on main/,
+    );
+    assert.equal(result.calls[changesetTree], 1);
+  }
 });
 
 test("guard reports an edited changeset as stale", { skip }, (t) => {
@@ -819,7 +894,7 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobNew } }),
+      ...changeset("a", blobNew),
     },
     { a: blobA },
   );
@@ -830,43 +905,48 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
   );
 });
 
-test(
-  "guard reports other API errors as errors after retries",
-  { skip },
-  (t) => {
-    const result = runGuard(
-      t,
-      {
-        ...runs([7, "in_progress"]),
-        ...changeset("a", { error: "gh: Bad credentials (HTTP 401)" }),
-      },
-      { a: blobA },
-    );
-    assert.equal(result.status, 1);
-    assert.doesNotMatch(result.stdout, /plan is stale/);
-    assert.match(
-      result.stdout,
-      /Could not list .changeset on main: gh: Bad credentials \(HTTP 401\)/,
-    );
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 3);
-  },
-);
+test("guard reports lookup errors from either tree", { skip }, (t) => {
+  for (const [path, lookup] of [
+    [rootTree, /Could not read the root tree on main/],
+    [changesetTree, /Could not read the \.changeset tree on main/],
+  ]) {
+    for (const [error, attempts] of [
+      ["gh: Forbidden (HTTP 403)", 3],
+      ["gh: Not Found (HTTP 404)", 1],
+    ]) {
+      const result = runGuard(
+        t,
+        {
+          ...runs([7, "in_progress"]),
+          ...changeset("a", blobA),
+          [path]: [{ error }],
+        },
+        { a: blobA },
+      );
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(result.stdout, /plan is stale/);
+      assert.match(result.stdout, lookup);
+      assert.ok(result.stdout.includes(error));
+      assert.equal(result.calls[path], attempts);
+    }
+  }
+});
 
 test("guard retries a transient API error", { skip }, (t) => {
   const result = runGuard(
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset(
-        "a",
+      ...changeset("a", blobA),
+      [changesetTree]: [
         { error: "gh: Server Error (HTTP 502)" },
-        { body: { sha: blobA } },
-      ),
+        treeResponse(treeSha, [treeEntry("a.md", blobA)]),
+      ],
     },
     { a: blobA },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 2);
+  assert.equal(result.calls[changesetTree], 2);
 });
 
 // --- deploy-release.sh -----------------------------------------------------
@@ -2647,36 +2727,28 @@ test(
     }
     const planFile = download(1);
 
-    // Exercise the individual lookup path with a planned entry omitted from
-    // a full listing. The guard's 1,000-entry boundary has its own fixture.
+    // Exercise the real guard and upload loop with a large artifact.
     const omitted = plannedIds.at(-1);
-    const contents = "repos/owner/repo/contents/.changeset";
-    const individual = `${contents}/${omitted}.md`;
     const listing = Object.entries(pending)
       .filter(([id]) => id !== omitted)
-      .map(([id, blob]) => ({ name: `${id}.md`, type: "file", sha: blob }));
-    const responses = (file) => ({
+      .map(([id, blob]) => treeEntry(`${id}.md`, blob));
+    const responses = (entries) => ({
       ...runs([7, "in_progress"]),
       [`repos/owner/repo/compare/${sha}...main`]: [
         { body: { status: "identical" } },
       ],
-      [individual]: [file],
-      [contents]: [{ body: listing }],
+      ...changesetTrees([...listing, ...entries]),
     });
-    const verified = runGuard(
-      t,
-      responses({ body: { sha: pending[omitted] } }),
-      null,
-      { planFile, sha },
-    );
+    const unchanged = [treeEntry(`${omitted}.md`, pending[omitted])];
+    const verified = runGuard(t, responses(unchanged), null, { planFile, sha });
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /all 1686 planned changesets are unchanged/);
-    assert.equal(verified.calls[individual], 1);
+    assert.equal(verified.calls[changesetTree], 1);
 
     for (const [entry, failure] of [
-      [{ body: { sha: pending[omitted] } }, null],
-      [{ body: { sha: blobNew } }, /changed on main after planning/],
-      [{ error: "gh: Not Found (HTTP 404)" }, /is no longer on main/],
+      [unchanged, null],
+      [[treeEntry(`${omitted}.md`, blobNew)], /changed on main after planning/],
+      [[], /is no longer on main/],
     ]) {
       const result = runTargets(t, "static-sites", {
         guardResponses: responses(entry),
@@ -3126,14 +3198,14 @@ const realFlock = spawnSync("sh", ["-c", "command -v flock"], {
   encoding: "utf8",
 }).stdout?.trim();
 const hasPgrep = spawnSync("sh", ["-c", "command -v pgrep"]).status === 0;
+const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 const isProxyLoad = (call) => call.startsWith("docker exec -i ");
 const dropletDeploy = join(root, "scripts/ci/droplet-deploy.sh");
 const skipDroplet =
   skip ||
   (!realFlock && "flock is not installed") ||
-  (spawnSync("sh", ["-c", "command -v python3"]).status !== 0 &&
-    "python3 is not installed") ||
+  (!hasPython && "python3 is not installed") ||
   deadlineSkipReason();
 const dropletDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const dropletImage = `registry.digitalocean.com/delino/api@sha256:${"e".repeat(64)}`;
@@ -3292,7 +3364,17 @@ function setupDroplet(
     while [[ -d "$STUB_DIR" && ! -e "$STUB_DIR/release-docker" ]]; do sleep 0.05; done
   fi
 fi
+if [[ "$1" == --host ]]; then
+  [[ "$2" == "${systemDockerHost}" && -z "\${DOCKER_CONTEXT:-}" ]] || exit 2
+  shift 2
+fi
 case "$1" in
+  container)
+    case "$2" in
+      ls) echo caddy-id ;;
+      inspect) echo '${caddyImage}|true|local' ;;
+      *) exit 1 ;;
+    esac ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3358,6 +3440,10 @@ case "$1" in
       exit 0
     fi
     active="$STUB_DIR/active-caddy.json"
+    if [[ "$2" == -i && "\${STUB_CADDY_STALE:-}" == 1 ]]; then
+      jq '.logging = {}' "$active" > "$active.new"
+      mv "$active.new" "$active"
+    fi
     read -r checksum _ < <(cksum < "$active")
     etag="$(printf '"/config/ %s"' "$checksum")"
     if [[ "$2" == -i ]]; then
@@ -3377,10 +3463,21 @@ case "$1" in
         *) cat > "$active"; echo -n 200 ;;
       esac
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
-      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' "$DROPLET_ROOT"/caddy/sites/*.caddy |
-        jq -Rn '{apps: {http: {servers: {srv0: {routes: [inputs | split(" ") |
+      [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
+      shopt -s nullglob
+      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' /dev/null "$DROPLET_ROOT"/caddy/sites/*.caddy |
+        jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" '{apps: {
+          tls: {automation: {policies: [{issuers: [{email: $email}]}]}},
+          http: {servers: {srv0: {routes: [inputs | split(" ") |
           {match: [{host: [.[0]]}], handle: [{handler: "subroute",
             routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]}]}]}]}]}}}}}'
+    elif [[ "$*" == *'%{http_code}'*'%header{etag}'* ]]; then
+      case "\${STUB_CADDY_READ:-}" in
+        unavailable) exit 1 ;;
+        invalid-tag) etag= ;;
+      esac
+      cat "$active"
+      printf '\\n200\\n%s' "$etag"
     elif [[ "$*" == *'%header{etag}'* ]]; then
       case "\${STUB_ADMIN_SNAPSHOT:-}" in
         unavailable) exit 1 ;;
@@ -6995,7 +7092,14 @@ case "$1" in
     printf '%s true %s\\n' "\${!#}" "$driver" > "$STUB_DIR/container"
     ;;
   exec)
-    if [[ "$*" == *wget* ]]; then
+    if [[ "$2" == caddy-id && "$3" == caddy && "$4" == adapt ]]; then
+      printf '{}\\n'
+    elif [[ "$2" == caddy-id && "$3" == curl ]]; then
+      printf '{}\\n200\\n"/config/ abcd"'
+    elif [[ "$2" == -i && "$3" == caddy-id && "$4" == curl ]]; then
+      cmp -s <(printf '{}\\n') - || exit 1
+      printf '200'
+    elif [[ "$*" == *wget* ]]; then
       if [[ -n "\${STUB_WGET_IGNORES_TERM:-}" ]]; then trap '' TERM; fi
       if [[ -n "\${STUB_WGET_DELAY:-}" ]]; then sleep "$STUB_WGET_DELAY"; fi
       count="$(cat "$STUB_DIR/wget.count" 2> /dev/null || echo 0)"
@@ -7066,6 +7170,9 @@ function runCaddy(t, options) {
 }
 
 const caddyReadiness = { skip: skip || deadlineSkipReason() };
+const caddyReloadFixture = {
+  skip: caddyReadiness.skip || (!hasPython && "python3 is not installed"),
+};
 const caddyZeroDeadline = {
   skip: skip || deadlineSkipReason({ needsTimeout: false }),
 };
@@ -7079,12 +7186,18 @@ const caddyState = `${systemDocker} inspect --format {{.State.Status}} caddy`;
 const caddyProbe = `${systemDocker} exec caddy wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/`;
 const caddyImageInspect = `${systemDocker} image inspect ${caddyImage}`;
 const caddyPull = `${systemDocker} pull ${caddyImage}`;
-const caddyReload = `${systemDocker} exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyAdminOptions =
+  "curl --disable --silent --show-error --noproxy * --max-time 20";
+const caddyAdminUrl = "http://127.0.0.1:2019/config/";
+const caddyRead = `${systemDocker} exec caddy-id ${caddyAdminOptions} --fail --write-out \\n%{http_code}\\n%header{etag} ${caddyAdminUrl}`;
+const caddyLoad = `${systemDocker} exec -i caddy-id ${caddyAdminOptions} --header If-Match: "/config/ abcd" --header Content-Type: application/json --header Caddy-Config-Source-File: /etc/caddy/Caddyfile --header Caddy-Config-Source-Adapter: caddyfile --data-binary @- --output /dev/stderr --write-out %{http_code} ${caddyAdminUrl}`;
+const caddyReload = [caddyAdapt, caddyRead, caddyLoad];
 const caddyLogs = `DOCKER_CONTEXT= ${systemDocker} logs caddy`;
 
 test(
   "start-caddy uses the system daemon for create, start and reload",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const endpoint of alternateDockerSelectors) {
       for (const [inspect, operations] of [
@@ -7093,7 +7206,7 @@ test(
           `${caddyImage} false`,
           [caddyInspect, caddyStart, caddyState, caddyProbe],
         ],
-        [`${caddyImage} true`, [caddyInspect, caddyReload]],
+        [`${caddyImage} true`, [caddyInspect, ...caddyReload]],
       ]) {
         const result = runCaddy(t, { endpoint, inspect });
         assert.equal(result.status, 0, result.stderr);
@@ -7116,11 +7229,213 @@ test("start-caddy creates a missing container", caddyReadiness, (t) => {
   ]);
 });
 
-test("start-caddy reloads a running container", { skip }, (t) => {
+test("start-caddy reloads a running container", caddyReloadFixture, (t) => {
   const result = runCaddy(t, { inspect: `${caddyImage} true` });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [caddyList, caddyInspect, caddyReload]);
+  assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
 });
+
+function reloadCaddyUnderLock(setup, env = {}) {
+  writeFileSync(join(setup.dir, "calls.log"), "");
+  return spawnSync(
+    realFlock,
+    [
+      join(setup.deployRoot, "state/.proxy.lock"),
+      "bash",
+      startCaddy,
+      caddyImage,
+      setup.deployRoot,
+      "delino",
+    ],
+    { encoding: "utf8", env: setup.spawnEnv(env) },
+  );
+}
+
+test(
+  "start-caddy blocks a retained route after a lost load until deployment reconciles it",
+  { skip: skipDroplet },
+  (t) => {
+    const oldState = {
+      old: ["old1"],
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+      previous: `${oldestImage}\n`,
+    };
+    for (const existing of [true, false]) {
+      const setup = setupDroplet(t, httpArgs, existing ? oldState : {});
+      const lost = executeDroplet(setup, httpArgs, { STUB_RELOAD: "lost" });
+      assert.equal(lost.status, 1, lost.stderr);
+      assert.match(lost.stderr, /route switch for api is unresolved/);
+      const site = "caddy/sites/api.caddy";
+      const backup = `${site}.previous.${dropletDeploymentUuid.replaceAll("-", "")}`;
+      const paths = [site, backup, "state/api.current", "state/api.previous"];
+      const before = paths.map(setup.read);
+      const liveFile = join(setup.dir, "active-caddy.json");
+      const active = readFileSync(liveFile, "utf8");
+      assert.match(before[0], new RegExp(expectedApiDial));
+      assert.deepEqual(
+        before.slice(1),
+        existing
+          ? [oldState.route, oldState.state, oldState.previous]
+          : [undefined, undefined, undefined],
+      );
+
+      const blocked = reloadCaddyUnderLock(setup);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /api\.example\.com.*deployment or rollback/);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), active);
+      assert.deepEqual(paths.map(setup.read), before);
+      assert.equal(existsSync(join(setup.dir, "removed-old1")), false);
+
+      const retryUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+      writeFileSync(join(setup.dir, "id-source"), `${retryUuid}\n`);
+      const retry = executeDroplet(setup, httpArgs, {}, undefined);
+      assert.equal(retry.status, 0, retry.stderr);
+      const dial = `api-${retryUuid.replaceAll("-", "")}:8080`;
+      assert.equal(activeDial(setup.dir), dial);
+      assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+      assert.equal(
+        setup.read("state/api.previous"),
+        existing ? oldState.state : undefined,
+      );
+      const email = "updated@example.com";
+      const reload = reloadCaddyUnderLock(setup, { STUB_CADDY_EMAIL: email });
+      assert.equal(reload.status, 0, reload.stderr);
+      assert.deepEqual(setup.calls().slice(0, -1), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.match(
+        setup.calls().at(-1),
+        /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
+      );
+      assert.equal(activeDial(setup.dir), dial);
+      const live = JSON.parse(readFileSync(liveFile, "utf8"));
+      assert.equal(
+        live.apps.tls.automation.policies[0].issuers[0].email,
+        email,
+      );
+    }
+  },
+);
+
+test(
+  "start-caddy blocks removal of a live service route",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, { route: oldApiRoute });
+    rmSync(join(setup.deployRoot, "caddy/sites/api.caddy"));
+    mkdirSync(join(setup.deployRoot, "state"));
+    const result = reloadCaddyUnderLock(setup);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /api\.example\.com.*deployment or rollback/);
+    assert.deepEqual(setup.calls(), [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+    ]);
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
+
+test(
+  "start-caddy fails closed on an unusable candidate or live snapshot",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, {
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+    });
+    const liveFile = join(setup.dir, "active-caddy.json");
+    const active = readFileSync(liveFile, "utf8");
+    for (const [env, diagnostic, calls] of [
+      [{ STUB_CADDY_ADAPT_FAIL: "1" }, /could not adapt/, []],
+      [
+        { STUB_CADDY_READ: "unavailable" },
+        /could not read the live/,
+        [caddyRead],
+      ],
+      [
+        { STUB_CADDY_READ: "invalid-tag" },
+        /lacks a successful status or valid tag/,
+        [caddyRead],
+      ],
+    ]) {
+      const result = reloadCaddyUnderLock(setup, env);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, diagnostic);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        ...calls,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), active);
+    }
+
+    for (const [live, diagnostic] of [
+      [
+        "invalid JSON",
+        /cannot read service routes from the live Caddy configuration/,
+      ],
+      [
+        active.replace('"reverse_proxy"', '"static_response"'),
+        /unrecognized service route for api\.example\.com/,
+      ],
+    ]) {
+      writeFileSync(liveFile, live);
+      const result = reloadCaddyUnderLock(setup);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, diagnostic);
+      assert.deepEqual(setup.calls(), [
+        caddyList,
+        caddyInspect,
+        caddyAdapt,
+        caddyRead,
+      ]);
+      assert.equal(readFileSync(liveFile, "utf8"), live);
+    }
+  },
+);
+
+test(
+  "start-caddy rejects a stale tag without applying the candidate",
+  { skip: skipDroplet },
+  (t) => {
+    const setup = setupDroplet(t, httpArgs, {
+      route: oldApiRoute,
+      state: `${olderImage}\n`,
+    });
+    const result = reloadCaddyUnderLock(setup, {
+      STUB_CADDY_EMAIL: "updated@example.com",
+      STUB_CADDY_STALE: "1",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /live Caddy configuration changed.*HTTP 412/);
+    assert.deepEqual(setup.calls().slice(0, -1), [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+    ]);
+    assert.match(setup.calls().at(-1), /exec -i caddy-id .*If-Match:/);
+    const active = JSON.parse(
+      readFileSync(join(setup.dir, "active-caddy.json"), "utf8"),
+    );
+    assert.deepEqual(active.logging, {});
+    assert.equal(active.apps.tls, undefined);
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+  },
+);
 
 test("start-caddy starts a stopped container", caddyReadiness, (t) => {
   const result = runCaddy(t, { inspect: `${caddyImage} false` });
@@ -7189,7 +7504,7 @@ test(
 
 test(
   "start-caddy migrates same-image legacy containers and then reuses them",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const running of ["true", "false"]) {
       const run = setupCaddy(t, {
@@ -7212,7 +7527,7 @@ test(
       const second = run();
       assert.equal(second.status, 0, second.stderr);
       assert.equal(second.container, first.container);
-      assert.deepEqual(second.calls, [caddyList, caddyInspect, caddyReload]);
+      assert.deepEqual(second.calls, [caddyList, caddyInspect, ...caddyReload]);
     }
   },
 );
@@ -7284,7 +7599,7 @@ test(
 
 test(
   "start-caddy needs no pull for a same-image container",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const running of ["true", "false"]) {
       const result = runCaddy(t, {
@@ -7350,7 +7665,7 @@ test(
 
     const rerun = run();
     assert.equal(rerun.status, 0, rerun.stderr);
-    assert.deepEqual(rerun.calls, [caddyList, caddyInspect, caddyReload]);
+    assert.deepEqual(rerun.calls, [caddyList, caddyInspect, ...caddyReload]);
     assert.equal(rerun.container, result.container);
   },
 );
@@ -7389,23 +7704,27 @@ test(
   },
 );
 
-test("start-caddy fails with the Docker diagnostic", { skip }, (t) => {
-  for (const [inspect, fail] of [
-    [`${caddyImage} false`, "start"],
-    [`${caddyImage} true`, "exec"],
-    [undefined, "run"],
-    ["caddy:other true", "run"],
-  ]) {
-    const result = runCaddy(t, { inspect, fail });
-    const label = `${inspect} ${fail}`;
-    assert.notEqual(result.status, 0, label);
-    assert.match(
-      result.stderr,
-      new RegExp(`Error response from daemon: stub ${fail} failed`),
-      label,
-    );
-  }
-});
+test(
+  "start-caddy fails with the Docker diagnostic",
+  caddyReloadFixture,
+  (t) => {
+    for (const [inspect, fail] of [
+      [`${caddyImage} false`, "start"],
+      [`${caddyImage} true`, "exec"],
+      [undefined, "run"],
+      ["caddy:other true", "run"],
+    ]) {
+      const result = runCaddy(t, { inspect, fail });
+      const label = `${inspect} ${fail}`;
+      assert.notEqual(result.status, 0, label);
+      assert.match(
+        result.stderr,
+        new RegExp(`Error response from daemon: stub ${fail} failed`),
+        label,
+      );
+    }
+  },
+);
 
 test("start-caddy rejects bad usage before any change", { skip }, (t) => {
   const result = runCaddy(t, { args: [caddyImage, "/srv/delino"] });
@@ -8043,15 +8362,19 @@ test("start-caddy fails when the container disappears", caddyReadiness, (t) => {
   );
 });
 
-test("start-caddy does not wait on the reload path", { skip }, (t) => {
-  const result = runCaddy(t, {
-    inspect: `${caddyImage} true`,
-    state: "exited",
-    wgetFails: "always",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [caddyList, caddyInspect, caddyReload]);
-});
+test(
+  "start-caddy does not wait on the reload path",
+  caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, {
+      inspect: `${caddyImage} true`,
+      state: "exited",
+      wgetFails: "always",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
+  },
+);
 
 test("start-caddy rejects a bad readiness setting", { skip }, (t) => {
   for (const env of [

@@ -861,6 +861,114 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	}
 }
 
+// TestLeaseReleaseWaitsForRenewalInFlight checks that the drain lets a
+// renewal call in flight finish before it deletes the row. The stub models
+// pgx and the server: the call returns at once when its context ends, but the
+// server still writes the row afterwards, because pgx stops a statement only
+// with an asynchronous cancel request. If the drain abandoned the call, that
+// late write would follow the deletion and block the next instance until the
+// TTL ends.
+func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
+	database := dbtest.New(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", Logger: logger,
+		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
+	draining := make(chan struct{})
+	written := make(chan error, 1)
+	var calls atomic.Int32
+	a.renew = func(ctx context.Context) (bool, error) {
+		switch calls.Add(1) {
+		case 1:
+			return a.TryAcquire(ctx)
+		case 2:
+		default:
+			return false, errors.New("a renewal started after the drain")
+		}
+		// The second call is in flight when the drain starts. The server
+		// runs it a little later, whether or not the client still waits.
+		go func() {
+			<-draining
+			time.Sleep(50 * time.Millisecond)
+			_, err := a.TryAcquire(context.Background())
+			written <- err
+		}()
+		select {
+		case err := <-written:
+			written <- err
+			return err == nil, err
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if err := a.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
+	close(draining)
+	cancel()
+	<-done
+	// Wait for the server write, so that a write after the deletion is seen.
+	if err := <-written; err != nil {
+		t.Fatalf("server write of the renewal: %v", err)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("%d renewal calls, want 2", n)
+	}
+	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
+		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)
+	}
+}
+
+// TestLeaseReleaseBoundsRenewalInFlight checks that the drain abandons a
+// renewal call that does not finish within the drain grace, and still
+// releases the lease.
+func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
+	database := dbtest.New(t)
+	var lost atomic.Int32
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", Logger: logger, OnLose: func() { lost.Add(1) },
+		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond, drainGrace: 100 * time.Millisecond}
+	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
+	var calls atomic.Int32
+	a.renew = func(ctx context.Context) (bool, error) {
+		switch calls.Add(1) {
+		case 1:
+			return a.TryAcquire(ctx)
+		case 2:
+		default:
+			return false, errors.New("a renewal started after the drain")
+		}
+		// A renewal that returns only when its context ends.
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if err := a.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
+	start := time.Now()
+	cancel()
+	<-done
+	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
+		t.Fatalf("the drain abandoned the renewal after %v, before the drain grace", elapsed)
+	}
+	if a.Held() || lost.Load() != 1 || calls.Load() != 2 {
+		t.Fatalf("held %v, OnLose ran %d times and %d renewal calls after the drain", a.Held(), lost.Load(), calls.Load())
+	}
+	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
+		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)
+	}
+}
+
 // TestLeaseReleaseAfterUncertainAcquisition checks that a drain deletes the
 // row of an acquisition that the database committed but the instance never
 // confirmed (the call failed or was canceled), without OnLose, and that

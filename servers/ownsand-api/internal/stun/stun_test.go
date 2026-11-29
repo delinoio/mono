@@ -5,6 +5,7 @@ package stun
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -540,6 +541,75 @@ func TestServeCountsReservedHeaderBitsInvalid(t *testing.T) {
 			t.Fatalf("invalid = %d, want %d", s.invalid.Load(), wantInvalid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
+	for name, req := range map[string]*pionstun.Message{
+		"valid fingerprint":   pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint),
+		"omitted fingerprint": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest),
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := Respond(req.Raw, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := &pionstun.Message{Raw: raw}
+			if err := resp.Decode(); err != nil {
+				t.Fatal(err)
+			}
+			var mapped pionstun.XORMappedAddress
+			if err := mapped.GetFrom(resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Type != pionstun.BindingSuccess || resp.TransactionID != req.TransactionID ||
+				!mapped.IP.Equal(src.IP) || mapped.Port != src.Port {
+				t.Fatalf("response %v maps %v, want %v", resp, mapped, src)
+			}
+		})
+	}
+}
+
+func TestRespondRejectsInvalidFingerprints(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
+	unknown := pionstun.RawAttribute{Type: 0x0030}
+	mismatched := func(attrs ...pionstun.Setter) []byte {
+		setters := append([]pionstun.Setter{pionstun.TransactionID, pionstun.BindingRequest}, attrs...)
+		req := pionstun.MustBuild(append(setters, pionstun.Fingerprint)...)
+		req.Raw[len(req.Raw)-1] ^= 1
+		return req.Raw
+	}
+
+	// A checksum over the datagram prefix must fail if it differs from
+	// the checksum at the end of the declared STUN message.
+	txID := pionstun.NewTransactionIDSetter([pionstun.TransactionIDSize]byte{1})
+	trailing := pionstun.MustBuild(txID, pionstun.BindingRequest, pionstun.Fingerprint)
+	checksumStart := len(trailing.Raw) - 4
+	binary.BigEndian.PutUint32(trailing.Raw[checksumStart:], pionstun.FingerprintValue(trailing.Raw[:checksumStart]))
+	withTrailingBytes := append(trailing.Raw, make([]byte, 4)...)
+
+	// The checker assumes the fingerprint is last. Use a value that
+	// matches its checksum calculation even though another attribute follows.
+	misplaced := pionstun.MustBuild(txID, pionstun.BindingRequest, pionstun.Fingerprint, unknown)
+	checksumStart = len(misplaced.Raw) - 8
+	binary.BigEndian.PutUint32(misplaced.Raw[checksumStart:], pionstun.FingerprintValue(misplaced.Raw[:checksumStart]))
+
+	for name, raw := range map[string][]byte{
+		"checksum mismatch": mismatched(),
+		"checksum mismatch with unknown required attribute": mismatched(unknown),
+		"malformed": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: pionstun.AttrFingerprint, Value: []byte{1, 2, 3}}).Raw,
+		"duplicate": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.Fingerprint, pionstun.Fingerprint).Raw,
+		"misplaced":                     misplaced.Raw,
+		"checksum using trailing bytes": withTrailingBytes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if raw, err := Respond(raw, src); err == nil || raw != nil {
+				t.Fatalf("Respond returned %d bytes and error %v, want an error and no response", len(raw), err)
+			}
+		})
 	}
 }
 

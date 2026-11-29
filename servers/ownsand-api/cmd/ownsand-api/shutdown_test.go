@@ -396,7 +396,8 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 			requestFinished := make(chan struct{})
 			metricsOpenAtFlushEntry := make(chan bool, 1)
 			releaseFlush := make(chan struct{})
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
 			public := shutdownTestListener(t)
 			srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/healthz" {
@@ -523,14 +524,134 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 				if err != nil {
 					t.Fatalf("clean shutdown: %v", err)
 				}
-			} else if !errors.Is(err, failingMetrics.err) || (usage.flushErr != nil && !errors.Is(err, usage.flushErr)) {
-				t.Fatalf("runServers = %v, want metrics error %v and usage error %v", err, failingMetrics.err, usage.flushErr)
+			} else {
+				if !errors.Is(err, failingMetrics.err) || (usage.flushErr != nil && !errors.Is(err, usage.flushErr)) {
+					t.Fatalf("runServers = %v, want metrics error %v and usage error %v", err, failingMetrics.err, usage.flushErr)
+				}
+				if strings.Count(err.Error(), failingMetrics.err.Error()) != 1 ||
+					strings.Count(logs.String(), `"msg":"metrics_server_failed"`) != 1 {
+					t.Errorf("want one metrics error in the result and one failure log, got %v and %s", err, &logs)
+				}
 			}
 			if !slices.Equal(usage.calls, []string{"drain", "flush"}) {
 				t.Errorf("usage calls = %v, want drain then flush", usage.calls)
 			}
 			if tc.metricsEnabled {
 				waitForShutdownTest(t, failingMetrics.closed)
+			}
+		})
+	}
+}
+
+func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
+	acceptErr := errors.New("permanent metrics accept error")
+	publicCloseErr := errors.New("public listener close failed")
+	metricsCloseErr := errors.New("metrics listener close failed")
+	flushErr := errors.New("final usage flush failed")
+	closed := fmt.Errorf("metrics listener: %w", net.ErrClosed)
+	for _, tc := range []struct {
+		name            string
+		acceptErr       error
+		temporaryErr    error
+		publicCloseErr  error
+		metricsCloseErr error
+		flushErr        error
+		wantErrors      []error
+	}{
+		{name: "permanent failure", acceptErr: acceptErr, wantErrors: []error{acceptErr}},
+		{
+			name: "combined failures", acceptErr: acceptErr,
+			publicCloseErr: publicCloseErr, metricsCloseErr: metricsCloseErr, flushErr: flushErr,
+			wantErrors: []error{acceptErr, publicCloseErr, metricsCloseErr, flushErr},
+		},
+		{name: "wrapped listener closure", acceptErr: closed},
+		{
+			name: "temporary failure before healthy cancellation", acceptErr: closed,
+			temporaryErr: shutdownTemporaryAcceptError{errors.New("retry metrics accept")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := &acceptOnShutdownListener{
+				Listener: shutdownTestListener(t), waiting: make(chan struct{}), closed: make(chan struct{}),
+				temporaryErr: tc.temporaryErr, acceptErr: tc.acceptErr, closeErr: tc.metricsCloseErr,
+			}
+			public := shutdownTestListener(t)
+			if tc.publicCloseErr != nil {
+				public = closeErrorListener{Listener: public, err: tc.publicCloseErr}
+			}
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "ok")
+			})
+			srv := newServer(handler, logger)
+			metricsSrv := &http.Server{Handler: handler}
+			checkMetricsOpen := func(context.Context) error {
+				select {
+				case <-metrics.closed:
+					t.Error("metrics listener closed before usage processing finished")
+				default:
+				}
+				return nil
+			}
+			usage := &fakeUsage{drain: checkMetricsOpen, flush: checkMetricsOpen, flushErr: tc.flushErr}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- runServers(ctx, func() {}, srv, public, logger, 3*time.Second, func() {}, usage, metricsSrv, metrics)
+			}()
+
+			client := &http.Client{Transport: &http.Transport{}}
+			t.Cleanup(client.CloseIdleConnections)
+			requireShutdownResponse(t, fetchForShutdownTest(t, client, public, "/healthz"), "ok")
+			requireShutdownResponse(t, fetchForShutdownTest(t, client, metrics, "/metrics"), "ok")
+			waitForShutdownTest(t, metrics.waiting)
+			cancel()
+
+			err := waitForShutdownTest(t, done)
+			if !slices.Equal(usage.calls, []string{"drain", "flush"}) {
+				t.Errorf("usage calls = %v, want drain then flush", usage.calls)
+			}
+			finalizeRun(logger, err, nil)
+			if len(tc.wantErrors) == 0 {
+				if err != nil || strings.Contains(logs.String(), "metrics_server_failed") {
+					t.Fatalf("clean shutdown = %v, logs = %s", err, &logs)
+				}
+				return
+			}
+			for _, want := range tc.wantErrors {
+				if !errors.Is(err, want) {
+					t.Errorf("runServers = %v, want cause %v", err, want)
+				}
+			}
+			var failed, exited int
+			records := json.NewDecoder(&logs)
+			for records.More() {
+				var record struct {
+					Message string `json:"msg"`
+					Error   string `json:"error"`
+				}
+				if err := records.Decode(&record); err != nil {
+					t.Fatal(err)
+				}
+				switch record.Message {
+				case "metrics_server_failed":
+					failed++
+					if record.Error != acceptErr.Error() {
+						t.Errorf("metrics_server_failed error = %q, want %q", record.Error, acceptErr)
+					}
+				case "server_exited":
+					exited++
+					for _, want := range tc.wantErrors {
+						if strings.Count(record.Error, want.Error()) != 1 {
+							t.Errorf("server_exited error = %q, want cause %q exactly once", record.Error, want)
+						}
+					}
+				}
+			}
+			if failed != 1 || exited != 1 {
+				t.Errorf("got %d metrics_server_failed and %d server_exited events, want one each", failed, exited)
 			}
 		})
 	}
