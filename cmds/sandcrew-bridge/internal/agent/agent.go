@@ -64,10 +64,11 @@ type Agent interface {
 	// Start initializes the agent and creates its session with cwd as the
 	// working directory and no MCP servers.
 	Start(ctx context.Context, cwd string) (Info, error)
-	// Prompt runs one turn and returns the ACP stop reason. It calls sent
-	// once the session/prompt request is written (or cannot be), so a
-	// later Cancel reaches the agent after the prompt.
-	Prompt(ctx context.Context, text string, sent func()) (string, error)
+	// Prompt starts one turn. It calls sent once the session/prompt request
+	// is written (or cannot be), so a later Cancel follows the prompt.
+	// It then calls complete with the stop reason or error. The callbacks
+	// must return promptly.
+	Prompt(ctx context.Context, text string, sent func(), complete func(stopReason string, err error))
 	// Cancel asks the agent to end the current turn. It returns the
 	// context error when ctx ends before the request is sent.
 	Cancel(ctx context.Context) error
@@ -78,8 +79,8 @@ type Agent interface {
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
 	// InputClosed reports whether the agent can no longer handle input.
 	InputClosed() bool
-	// Done is closed after the agent process ends and callback draining
-	// finishes or times out.
+	// Done is closed after the agent process ends and draining the callbacks
+	// and active prompt finishes or times out.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
 	Exit() Exit
@@ -252,8 +253,9 @@ type ACPAgent struct {
 	// the agent offers it.
 	authMethodID string
 
-	mu        sync.Mutex
-	sessionID string
+	mu         sync.Mutex
+	sessionID  string
+	promptDone <-chan struct{}
 
 	// exited is closed when the process ended; done follows after the
 	// remaining output.
@@ -310,9 +312,15 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 				_ = closer.Close()
 			}
 		}
-		// Request handlers and the connection watcher can publish events
-		// after the reader stops. Allow them to finish before agent_exited.
-		for _, done := range []<-chan struct{}{a.conn.Drained(), watchDone} {
+		a.mu.Lock()
+		promptDone := a.promptDone
+		a.mu.Unlock()
+		// A pending prompt result, request handlers and the connection
+		// watcher can report after the reader stops.
+		for _, done := range []<-chan struct{}{promptDone, a.conn.Drained(), watchDone} {
+			if done == nil {
+				continue
+			}
 			select {
 			case <-done:
 			case <-deadline.C:
@@ -411,16 +419,25 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 }
 
 // Prompt implements Agent.
-func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func()) (string, error) {
-	var resp acp.PromptResponse
-	err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, acp.PromptRequest{
-		SessionID: a.session(),
+func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	done := make(chan struct{})
+	a.mu.Lock()
+	a.promptDone = done
+	sessionID := a.sessionID
+	a.mu.Unlock()
+	req := acp.PromptRequest{
+		SessionID: sessionID,
 		Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},
-	}, &resp, sent)
-	if err = a.wrapClosed(err); err != nil {
-		return "", err
 	}
-	return resp.StopReason, nil
+	go func() {
+		defer close(done)
+		var resp acp.PromptResponse
+		if err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, req, &resp, sent); err != nil {
+			complete("", err)
+			return
+		}
+		complete(resp.StopReason, nil)
+	}()
 }
 
 // Cancel implements Agent.

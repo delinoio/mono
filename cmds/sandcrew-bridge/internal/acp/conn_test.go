@@ -459,6 +459,63 @@ func (w *writeStarted) Write(data []byte) (int, error) {
 	return w.Writer.Write(data)
 }
 
+type heldWriteResult struct {
+	io.Writer
+	release <-chan struct{}
+}
+
+func (w heldWriteResult) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	<-w.release
+	return n, err
+}
+
+func TestCallKeepsResponseWhenEOFWinsWriteCompletion(t *testing.T) {
+	t.Parallel()
+
+	reader, agentOut := net.Pipe()
+	writer, agentIn := net.Pipe()
+	defer reader.Close()
+	defer agentOut.Close()
+	defer writer.Close()
+	defer agentIn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := agentIn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentOut.SetWriteDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	defer close(release)
+	conn := NewConn(reader, heldWriteResult{writer, release}, &recordingHandler{})
+	defer conn.Close()
+
+	var result PromptResponse
+	returned := make(chan error, 1)
+	go func() { returned <- conn.Call(t.Context(), MethodSessionPrompt, nil, &result) }()
+	request, err := bufio.NewReader(agentIn).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg message
+	if err := json.Unmarshal(request, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"result":{"stopReason":"end_turn"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	agentOut.Close()
+	select {
+	case err := <-returned:
+		if err != nil || result.StopReason != "end_turn" {
+			t.Fatalf("Call result = %+v, error = %v", result, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Call did not return after EOF")
+	}
+}
+
 func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
 	for _, method := range []string{"Call", "CallSent", "Notify"} {
 		for _, closeBy := range []string{"explicit", "EOF"} {

@@ -86,6 +86,18 @@ type response struct {
 	err    error
 }
 
+func (r response) decode(method string, result any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if result != nil {
+		if err := json.Unmarshal(r.result, result); err != nil {
+			return fmt.Errorf("acp: decode %s result: %w", method, err)
+		}
+	}
+	return nil
+}
+
 // outgoing is one message for the writer goroutine.
 type outgoing struct {
 	data   []byte
@@ -187,6 +199,16 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 	handedOff, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
 	if err != nil {
 		c.forget(id, handedOff && err == ctx.Err())
+		if errors.Is(err, ErrClosed) {
+			// The reader can receive a reply and reach EOF before the
+			// caller observes that the writer finished.
+			select {
+			case resp := <-ch:
+				markSent()
+				return resp.decode(method, result)
+			default:
+			}
+		}
 		return err
 	}
 	markSent()
@@ -195,16 +217,7 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 		c.forget(id, true)
 		return ctx.Err()
 	case resp := <-ch:
-		if resp.err != nil {
-			return resp.err
-		}
-		if result == nil {
-			return nil
-		}
-		if err := json.Unmarshal(resp.result, result); err != nil {
-			return fmt.Errorf("acp: decode %s result: %w", method, err)
-		}
-		return nil
+		return resp.decode(method, result)
 	}
 }
 
