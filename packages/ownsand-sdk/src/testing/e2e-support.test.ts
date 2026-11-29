@@ -148,6 +148,58 @@ describe("waitForSandboxStartup", () => {
 });
 
 describe("waitForSnapshotReady", () => {
+  test.each([10, 11])(
+    "retains the snapshot ID for cleanup when creation replies at %s ms before the timer callback",
+    async (replyAt) => {
+      const clock = new VirtualClock();
+      const sleep = clock.sleep.bind(clock);
+      rs.spyOn(clock, "sleep").mockImplementationOnce((_, signal) =>
+        sleep(replyAt + 1, signal),
+      );
+      const request = rs.fn(async (signal: AbortSignal) => {
+        await sleep(replyAt, signal);
+        return { snapshotId: "snapshot" };
+      });
+      const getSnapshot = rs.fn(async () => snap(SnapshotState.READY));
+      const ran: string[] = [];
+      let snapshotId = "";
+      const wait = withCleanup(
+        () =>
+          waitForSnapshotReady(getSnapshot, {
+            timeoutMs: 10,
+            pollMs: 200,
+            clock,
+            creation: {
+              request,
+              recordId: (id) => {
+                snapshotId = id;
+              },
+            },
+          }),
+        [
+          () => {
+            if (snapshotId !== "") ran.push(`deleteSnapshot:${snapshotId}`);
+          },
+          () => void ran.push("deleteSandbox"),
+          () => void ran.push("close"),
+        ],
+        { stepTimeoutMs: CLEANUP_STEP_TIMEOUT_MS, clock },
+      );
+
+      await expect(clock.run(wait)).rejects.toThrow(
+        "snapshot creation timed out after 10 ms",
+      );
+      expect(clock.now()).toBe(replyAt);
+      expect(request.mock.calls[0]?.[0].aborted).toBe(true);
+      expect(getSnapshot).not.toHaveBeenCalled();
+      expect(ran).toEqual([
+        "deleteSnapshot:snapshot",
+        "deleteSandbox",
+        "close",
+      ]);
+    },
+  );
+
   test("abandons stalled creation and cleans up without a snapshot ID", async () => {
     const clock = new VirtualClock();
     const reply = Promise.withResolvers<{ snapshotId: string }>();
@@ -190,6 +242,7 @@ describe("waitForSnapshotReady", () => {
     await clock.settle();
     expect(recordId).not.toHaveBeenCalled();
     expect(getSnapshot).not.toHaveBeenCalled();
+    expect(ran).toEqual(["deleteSandbox", "close"]);
   });
 
   test.each([
