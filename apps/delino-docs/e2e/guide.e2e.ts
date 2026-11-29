@@ -216,6 +216,57 @@ describe("compact navigation focus", () => {
   });
 });
 
+describe("mobile search", () => {
+  for (const { path, name } of [
+    { path: "/", name: "Search" },
+    { path: "/ko/", name: "검색" },
+  ]) {
+    for (const activation of [
+      "Enter",
+      "Space",
+      "pointer",
+      "shortcut",
+    ] as const) {
+      test(`opens the ${name} panel at 768px with ${activation}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width: 768, height: 800 });
+        await app.open(path);
+
+        const trigger = screen.getByRole("button", name, { exact: true });
+        const input = screen.getByRole("textbox", "SearchPanelInput");
+        await expect(trigger).toBeVisible();
+        await expect(input).not.toBeVisible();
+
+        if (activation === "pointer") {
+          await trigger.click();
+        } else if (activation === "shortcut") {
+          await browser.keyboard.press("ControlOrMeta+k");
+        } else {
+          for (let step = 0; step < 8; step++) {
+            await browser.keyboard.press("Tab");
+            if (
+              await browser.evaluate(
+                (label) =>
+                  document.activeElement?.getAttribute("aria-label") === label,
+                name,
+              )
+            ) {
+              break;
+            }
+          }
+          await expect(trigger).toBeFocused();
+          await browser.keyboard.press(activation);
+        }
+
+        await expect(input).toBeFocused();
+      });
+    }
+  }
+});
+
 describe("brand colors", () => {
   // An undefined custom property would make the probe inherit the body color.
   // Fail before resolving the probe so that inherited color cannot pass a check.

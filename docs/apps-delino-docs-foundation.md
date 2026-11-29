@@ -42,6 +42,8 @@ Each route also exists at `/<lang>` followed by its path in every other register
 - `docs/public/_headers` sets Cloudflare Pages response headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY`.
 - Rspress built-in full-text search is enabled. The index is generated at build time and is served as static assets; no AI search backend is used yet. If AI search is added, it must default to Cloudflare AI Search per repository defaults.
 
+- At widths up to 768 px, the navbar search icon is a native button. Its accessible name is the current language's `theme.searchPlaceholderText`. Tab reaches the button, and Enter, Space or a pointer opens the search panel. The Rspress search shortcut also opens the panel.
+
 ### Localization
 
 The site follows the Rspress rules of the [localization contract](repository-localization-contract.md#rspress-apps). The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format and the translation tool.
