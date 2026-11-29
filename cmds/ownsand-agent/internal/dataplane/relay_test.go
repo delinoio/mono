@@ -912,12 +912,26 @@ func TestRelayWatchdogSkipsKeepaliveOnFullQueue(t *testing.T) {
 	}
 	// The receive timeout wins over a full queue.
 	for i := 0; i < cap(c.out); i++ {
-		c.enqueue(payload)
+		if !c.tryEnqueue(payload) {
+			t.Fatal("could not refill the outbound queue")
+		}
 	}
 	c.lastSend.Store(0)
 	c.lastRecv.Store(int64(mono - 2*time.Minute))
-	if !r.watchdogTick(c) {
-		t.Fatal("watchdog did not report the receive timeout with a full queue")
+	go func() { done <- r.watchdogTick(c) }()
+	select {
+	case timedOut := <-done:
+		if !timedOut {
+			t.Fatal("watchdog did not report the receive timeout with a full queue")
+		}
+	case <-time.After(5 * time.Second):
+		// Cancel a context-aware enqueue and free a slot for a direct send.
+		c.cancel()
+		select {
+		case <-c.out:
+		default:
+		}
+		t.Fatal("watchdog waited on the full outbound queue after the receive timeout")
 	}
 }
 
