@@ -79,6 +79,9 @@ type Org struct {
 	// DeleteError, when set, is the error of the next DeleteSandbox calls
 	// (for example a transient OwnSand failure).
 	DeleteError error
+	// DeletePending makes DeleteSandbox return the current state while
+	// teardown is still pending, as OwnSand can do after its wait budget.
+	DeletePending bool
 	// FileError, when set, is returned for reads, write chunks and finalization.
 	FileError error
 	// OnFileRead observes the context and parameters before any chunks are
@@ -430,7 +433,7 @@ func (c *client) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv
 	if o.DeleteError != nil {
 		return nil, o.DeleteError
 	}
-	if !ownsand.IsTerminal(s.sb.GetState()) {
+	if !o.DeletePending && !ownsand.IsTerminal(s.sb.GetState()) {
 		reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
 		s.sb.State, s.sb.EndReason = ownsandv1.SandboxState_SANDBOX_STATE_DELETED, &reason
 	}

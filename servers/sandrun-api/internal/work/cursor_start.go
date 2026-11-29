@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package work
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/go/ownsand"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+)
+
+var errCursorStartUnconfirmed = errors.New("OwnSand has no guest start time for the Cursor exec yet")
+
+func (r *Runner) hasUnresolvedCursorStart() bool {
+	return r.pendingProgramExecID != "" || r.legacyCursorStart
+}
+
+// sameCursorStart keeps stale start and failure results from changing a
+// reservation made for another runner binding or sandbox.
+func sameCursorStart(current, observed *Runner) bool {
+	return current.pendingProgramExecID == observed.pendingProgramExecID &&
+		current.legacyCursorStart == observed.legacyCursorStart &&
+		(!current.hasUnresolvedCursorStart() ||
+			(current.RequestID == observed.RequestID && current.SandboxID == observed.SandboxID))
+}
+
+// reserveCursorStart lets only the driver that commits the reservation write
+// the credential and send the initial exec. A lost write response leaves any
+// committed reservation for the next reconciliation to recover by attaching.
+func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
+	r := g.Runner
+	execID := api.NewID()
+	tag, err := e.svc.DB.Pool.Exec(ctx, `
+		UPDATE runners SET pending_program_exec_id = $2
+		WHERE runner_id = $1 AND request_id = $3 AND ownsand_sandbox_id = $4
+			AND state IN ($5, $6) AND program_exec_id IS NULL
+			AND pending_program_exec_id IS NULL AND NOT legacy_cursor_start
+			AND EXISTS (
+				SELECT FROM requests WHERE request_id = $3 AND runner_id = $1 AND state = $7
+			)`,
+		r.ID, execID, r.RequestID, r.SandboxID, int16(runPrep), int16(runWarm), int16(reqStarting))
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "cursor_start_reservation_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return false
+	}
+	if tag.RowsAffected() == 0 {
+		return false
+	}
+	r.pendingProgramExecID = execID
+	g.ProgramExecID = execID
+	return true
+}
+
+// A data path failure or an expired start deadline can leave the exec alive.
+func cursorStartUncertain(err error) bool {
+	var dataPath *ownsand.DataPathError
+	return errors.As(err, &dataPath) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {
+	if result != nil && result.Kind == ownsand.ExecResultSandboxEnded {
+		return true
+	}
+	if !isCode(err, connect.CodeNotFound) {
+		return false
+	}
+	// OutcomeUnknown also covers an explicit not_found on the peer-to-peer
+	// data path. A proxy-generated HTTP 404 does not confirm anything.
+	var dataPath *ownsand.DataPathError
+	return connect.IsWireError(err) || (errors.As(err, &dataPath) && dataPath.OutcomeUnknown)
+}
+
+// cleanUpCursorStart keeps the failed runner's claim bound until OwnSand
+// confirms that its sandbox ended. A successful delete RPC can return the
+// last live state it observed while the delete is still in progress.
+func (e *Engine) cleanUpCursorStart(ctx context.Context, client ownsandclient.Client, r *Runner) error {
+	if err := api.CheckTeardown(ctx); err != nil {
+		return err
+	}
+	sandbox, err := client.DeleteSandbox(ctx, r.SandboxID)
+	switch {
+	case err == nil && ownsand.IsTerminal(sandbox.GetState()):
+	case err == nil:
+		return errors.New("OwnSand has not confirmed the end of the Cursor sandbox")
+	case isCode(err, connect.CodeNotFound) && connect.IsWireError(err):
+	default:
+		return fmt.Errorf("delete Cursor sandbox: %w", err)
+	}
+	if err := api.CheckTeardown(ctx); err != nil {
+		return err
+	}
+	var ended *Request
+	err = e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE runners SET sandbox_cleanup = false, pending_program_exec_id = NULL, legacy_cursor_start = false
+			WHERE runner_id = $1 AND ownsand_sandbox_id = $2 AND sandbox_cleanup`, r.ID, r.SandboxID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		ended, err = e.finishStartFailureTx(ctx, tx, r)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("finish Cursor start cleanup: %w", err)
+	}
+	if ended != nil {
+		e.releaseClaim(ctx, ended)
+	}
+	e.Kick(r.OrganizationID)
+	return nil
+}
