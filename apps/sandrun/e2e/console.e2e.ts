@@ -29,7 +29,10 @@ import {
   REMOVED_MEMBER_KEY_ID,
 } from "./member-removal-fixture.ts";
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
-import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
+import {
+  ORGANIZATION_CREATION_FIXTURE,
+  OrganizationCreationMode,
+} from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import {
   PROFILE_DELETION_CASES,
@@ -486,6 +489,8 @@ describe("leave organization with delayed caller identity", () => {
 
 describe("organization creation", () => {
   const name = "New testing org";
+  const recoveryNotice =
+    "The organization may have been created. Close this dialog and check the organization list before trying again.";
 
   test("opens the returned organization while the list continuation is held", async ({
     app,
@@ -493,10 +498,13 @@ describe("organization creation", () => {
     screen,
   }) => {
     await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "hold-list");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
+    await browser.evaluate(
+      ([key, mode]) => {
+        sessionStorage.setItem(key, mode);
+        return null;
+      },
+      [ORGANIZATION_CREATION_FIXTURE, OrganizationCreationMode.HoldList],
+    );
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();
@@ -535,51 +543,107 @@ describe("organization creation", () => {
     await app.screenshot("organization-switcher-after-list-refresh");
   });
 
-  test("keeps the current route and newer dialog after a late create succeeds", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "hold-create");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    const open = screen.getByRole("button", "Create organization");
-    const dialog = screen.getByRole("dialog", "Create an organization");
-    const input = dialog.getByLabel("Organization name");
-    const submit = dialog.getByRole("button", "Create");
-    await open.tap();
-    await input.fill(name);
-    await submit.tap();
-    await expect
-      .poll(() =>
-        browser.evaluate(
-          () => window.sandrunOrganizationCreationFixture!.state.createPending,
-        ),
-      )
-      .toBe(true);
+  for (const mode of [
+    OrganizationCreationMode.MissingOrganization,
+    OrganizationCreationMode.EmptyId,
+    OrganizationCreationMode.MalformedId,
+  ]) {
+    test(`keeps the name and refreshes the list for ${mode}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, mode]) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        [ORGANIZATION_CREATION_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await screen.getByRole("button", "Create organization").tap();
+      const dialog = screen.getByRole("dialog", "Create an organization");
+      const input = dialog.getByLabel("Organization name");
+      await input.fill(name);
+      await dialog.getByRole("button", "Create").tap();
 
-    await browser.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await waitForDialogExit(browser);
-    await open.tap();
-    await input.fill("Newer draft");
-    await browser.evaluate(() => {
-      window.sandrunOrganizationCreationFixture!.releaseCreate();
-      return null;
+      await expect(dialog.getByText(recoveryNotice)).toBeVisible();
+      await expect(input).toHaveValue(name);
+      await expect(browser).toHaveURL("/");
+      await app.screenshot(`organization-create-${mode}`);
+      await browser.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(screen.getByRole("link", `${name} Owner`)).toBeVisible();
+      expect(
+        await browser.evaluate(
+          () => window.sandrunOrganizationCreationFixture!.state.createCalls,
+        ),
+      ).toBe(1);
+      await app.screenshot(`organization-list-${mode}`);
     });
-    await expect(
-      browser.locator('ul[aria-label="Your organizations"]'),
-    ).toContainText(name);
-    await expect(browser).toHaveURL("/");
-    await expect(dialog).toBeVisible();
-    await expect(input).toHaveValue("Newer draft");
-    await expect(submit).toBeEnabled();
-    await app.screenshot("newer-dialog-after-late-organization-create");
-  });
+  }
+
+  for (const mode of [
+    OrganizationCreationMode.HoldCreate,
+    OrganizationCreationMode.HoldCreateMissingOrganization,
+  ]) {
+    test(`keeps the current route and newer dialog for ${mode}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, mode]) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        [ORGANIZATION_CREATION_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      const open = screen.getByRole("button", "Create organization");
+      const dialog = screen.getByRole("dialog", "Create an organization");
+      const input = dialog.getByLabel("Organization name");
+      const submit = dialog.getByRole("button", "Create");
+      await open.tap();
+      await input.fill(name);
+      await submit.tap();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              window.sandrunOrganizationCreationFixture!.state.createPending,
+          ),
+        )
+        .toBe(true);
+
+      await browser.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await waitForDialogExit(browser);
+      await open.tap();
+      await input.fill("Newer draft");
+      await browser.evaluate(() => {
+        window.sandrunOrganizationCreationFixture!.releaseCreate();
+        return null;
+      });
+      await expect(
+        browser.locator('ul[aria-label="Your organizations"]'),
+      ).toContainText(name);
+      await expect(browser).toHaveURL("/");
+      await expect(dialog).toBeVisible();
+      await expect(input).toHaveValue("Newer draft");
+      await expect(submit).toBeEnabled();
+      await expect(dialog.getByText(recoveryNotice)).toHaveCount(0);
+      await app.screenshot(`newer-dialog-after-${mode}`);
+    });
+  }
 
   test("shows a create error and allows retry in the same dialog", async ({
     app,
@@ -587,10 +651,13 @@ describe("organization creation", () => {
     screen,
   }) => {
     await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "fail-create");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
+    await browser.evaluate(
+      ([key, mode]) => {
+        sessionStorage.setItem(key, mode);
+        return null;
+      },
+      [ORGANIZATION_CREATION_FIXTURE, OrganizationCreationMode.FailCreate],
+    );
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();

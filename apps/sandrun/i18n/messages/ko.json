@@ -185,6 +185,7 @@
   "organizations.createDialog.submit": "만들기",
   "organizations.createDialog.nameInvalid": "조직 이름을 1~{max}자로 입력하세요.",
   "organizations.createDialog.nameLabel": "조직 이름",
+  "organizations.createDialog.unconfirmed": "조직이 이미 생성되었을 수 있습니다. 다시 시도하기 전에 이 창을 닫고 조직 목록을 확인하세요.",
   "setup.title": "SandRun 설정",
   "setup.stepDone": "완료",
   "setup.stepNumber": "{number}.",

@@ -185,6 +185,7 @@
   "organizations.createDialog.submit": "Créer",
   "organizations.createDialog.nameInvalid": "Saisissez un nom d’organisation de 1 à {max} caractères.",
   "organizations.createDialog.nameLabel": "Nom de l’organisation",
+  "organizations.createDialog.unconfirmed": "L’organisation a peut-être été créée. Fermez cette boîte de dialogue et vérifiez la liste des organisations avant de réessayer.",
   "setup.title": "Configurer SandRun",
   "setup.stepDone": "Terminé",
   "setup.stepNumber": "{number}.",
