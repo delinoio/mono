@@ -527,5 +527,6 @@
   "invitation.joinDescription": "로그인한 계정으로 조직에 가입합니다. 초대는 한 번만 사용할 수 있습니다.",
   "invitation.accept": "초대 수락",
   "invitation.notNow": "나중에",
-  "callback.signingIn": "로그인 중"
+  "callback.signingIn": "로그인 중",
+  "organizations.createDialog.nameTooLong": "{max}바이트 이하의 이름을 입력하세요."
 }

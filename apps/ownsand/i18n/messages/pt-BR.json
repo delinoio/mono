@@ -527,5 +527,6 @@
   "invitation.joinDescription": "Você entra na organização com a conta em que fez login. O convite só pode ser usado uma vez.",
   "invitation.accept": "Aceitar convite",
   "invitation.notNow": "Agora não",
-  "callback.signingIn": "Fazendo login"
+  "callback.signingIn": "Fazendo login",
+  "organizations.createDialog.nameTooLong": "Digite um nome de até {max} bytes."
 }

@@ -101,8 +101,25 @@ import {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ACCOUNTS_URL } from "../config.ts";
 import { effectiveVcpuLimit, MAX_INT32 } from "../format.ts";
-import { MAX_TTL_SECONDS } from "../forms.ts";
+import {
+  isDisplayNameTooLong,
+  MAX_DISPLAY_NAME_BYTES,
+  MAX_TTL_SECONDS,
+} from "../forms.ts";
 import { uuidV7 } from "../uuid.ts";
+
+function requireDisplayName(value: string): string {
+  const name = value.trim();
+  if (name === "")
+    throw new ConnectError("name is required", Code.InvalidArgument);
+  if (isDisplayNameTooLong(name)) {
+    throw new ConnectError(
+      `invalid name: must be at most ${MAX_DISPLAY_NAME_BYTES} bytes`,
+      Code.InvalidArgument,
+    );
+  }
+  return name;
+}
 
 /**
  * An in-browser fake of the OwnSand control plane for the development
@@ -1275,9 +1292,7 @@ export function createMockTransport(
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
-        const name = req.name.trim();
-        if (name === "")
-          throw new ConnectError("name is required", Code.InvalidArgument);
+        const name = requireDisplayName(req.name);
         const id = newMockId();
         const createTime = ts();
         const org = emptyOrg(id, name, createTime);
@@ -1727,13 +1742,12 @@ export function createMockTransport(
       createApiKey(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        if (req.name.trim() === "")
-          throw new ConnectError("name is required", Code.InvalidArgument);
+        const name = requireDisplayName(req.name);
         const value = secret("osk");
         const apiKey = create(ApiKeySchema, {
           apiKeyId: newMockId(),
           organizationId: req.organizationId,
-          name: req.name.trim(),
+          name,
           state: ApiKeyState.ACTIVE,
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime: ts(),
@@ -2026,9 +2040,7 @@ export function createMockTransport(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         findSnapshot(org, req.snapshotId);
-        const name = req.name.trim();
-        if (name === "")
-          throw new ConnectError("name is required", Code.InvalidArgument);
+        const name = requireDisplayName(req.name);
         if (org.templates.some((template) => template.name === name)) {
           throw new ConnectError(
             "a template with this name exists",

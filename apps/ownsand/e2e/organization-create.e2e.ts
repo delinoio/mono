@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
@@ -94,4 +95,86 @@ describe("incomplete organization creation replies", () => {
       await app.screenshot("organization-create-newer-draft");
     },
   );
+});
+
+describe("display name byte limits", () => {
+  const mixedBoundary = `${"한".repeat(33)}A`;
+  const overlongMultibyte = "한".repeat(34);
+
+  test("validates before creating an organization and submits the trimmed boundary", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-organization-create-reply", "record");
+      return null;
+    });
+    await screen.getByRole("button", "Create organization").tap();
+    const dialog = screen.getByRole("dialog", "Create an organization");
+    const name = dialog.getByLabel("Organization name");
+    const submit = dialog.getByRole("button", "Create", { exact: true });
+
+    await name.fill(overlongMultibyte);
+    await submit.tap();
+    await expect(
+      dialog.getByText("Enter a name of at most 100 bytes."),
+    ).toBeVisible();
+    expect(
+      await browser.evaluate(() =>
+        sessionStorage.getItem("ownsand-e2e-organization-create-count"),
+      ),
+    ).toBeNull();
+    await app.screenshot("organization-name-over-byte-limit");
+
+    await name.fill(`  ${mixedBoundary}  `);
+    await expect(
+      dialog.getByText("Enter a name of at most 100 bytes."),
+    ).toBeHidden();
+    await submit.tap();
+    await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
+    expect(
+      await browser.evaluate(() => ({
+        name: sessionStorage.getItem("ownsand-e2e-organization-create-name"),
+        count: sessionStorage.getItem("ownsand-e2e-organization-create-count"),
+      })),
+    ).toEqual({ name: mixedBoundary, count: "1" });
+  });
+
+  for (const target of ["organization", "apiKey", "template"] as const) {
+    test(`validates ${target} names and stores only valid names in the mock`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/display-name.html");
+      await expect(
+        screen.getByText("Display name RPC fixture ready"),
+      ).toBeVisible();
+      const create = (name: string) =>
+        browser.evaluate(
+          ({ target, name }) => window.displayNameFixture.create(target, name),
+          { target, name },
+        );
+      const names = () =>
+        browser.evaluate(
+          (target) => window.displayNameFixture.list(target),
+          target,
+        );
+      const initial = await names();
+      const accepted = ["a".repeat(100), mixedBoundary];
+      for (const name of accepted) {
+        expect(await create(`  ${name}  `)).toEqual({ name });
+      }
+      expect(await names()).toEqual([...initial, ...accepted]);
+
+      for (const name of [" ", "a".repeat(101), overlongMultibyte]) {
+        expect(await create(name)).toEqual({ code: Code.InvalidArgument });
+        expect(await names()).toEqual([...initial, ...accepted]);
+      }
+    });
+  }
 });

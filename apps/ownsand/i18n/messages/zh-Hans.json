@@ -527,5 +527,6 @@
   "invitation.joinDescription": "你将以当前登录的账号加入。此邀请仅可使用一次。",
   "invitation.accept": "接受邀请",
   "invitation.notNow": "暂不",
-  "callback.signingIn": "正在登录"
+  "callback.signingIn": "正在登录",
+  "organizations.createDialog.nameTooLong": "请输入不超过 {max} 字节的名称。"
 }

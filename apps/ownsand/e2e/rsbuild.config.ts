@@ -11,6 +11,7 @@ export default mergeRsbuildConfig(consoleConfig, {
   source: {
     entry: {
       index: "./src/index.tsx",
+      "display-name": "./e2e/display-name-fixture.ts",
       "enrollment-token": "./e2e/enrollment-token-fixture.ts",
       "invitation-sign-in": "./e2e/invitation-sign-in-fixture.tsx",
       "member-row-identity": "./e2e/member-row-identity-fixture.tsx",

@@ -17,6 +17,7 @@ import {
   QueryBoundary,
 } from "../components/ui.tsx";
 import { labels } from "../format.ts";
+import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
 import { refreshOrganizations, useOrganizations } from "../organizations.ts";
@@ -36,6 +37,7 @@ export function OrganizationsPage() {
   const create = useMutation(OrganizationService.method.createOrganization);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [nameTooLong, setNameTooLong] = useState(false);
   const [link, setLink] = useState("");
   const [linkError, setLinkError] = useState<string>();
 
@@ -122,10 +124,18 @@ export function OrganizationsPage() {
         submitLabel={t("common.create")}
         onOpenChange={(open) => {
           setCreating(open);
-          if (!open) setName("");
+          if (!open) {
+            setName("");
+            setNameTooLong(false);
+          }
         }}
         onSubmit={async (opening) => {
-          const res = await create.mutateAsync({ name: name.trim() });
+          const trimmedName = name.trim();
+          if (isDisplayNameTooLong(trimmedName)) {
+            setNameTooLong(true);
+            return;
+          }
+          const res = await create.mutateAsync({ name: trimmedName });
           // The list and the switcher refresh in the background. The console
           // opens the new organization from the `CreateOrganization`
           // response instead of waiting for the list refetch.
@@ -153,10 +163,19 @@ export function OrganizationsPage() {
         <TextField
           label={t("organizations.createDialog.name")}
           value={name}
-          onValueChange={setName}
+          onValueChange={(value) => {
+            setName(value);
+            setNameTooLong(false);
+          }}
+          error={
+            nameTooLong
+              ? t("organizations.createDialog.nameTooLong", {
+                  max: MAX_DISPLAY_NAME_BYTES,
+                })
+              : undefined
+          }
           required
           autoFocus
-          maxLength={100}
         />
       </FormDialog>
     </>
