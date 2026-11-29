@@ -94,6 +94,115 @@ describe("languages", () => {
   });
 });
 
+describe("compact navigation focus", () => {
+  const smallTrigger = ".rp-nav-hamburger__sm";
+  const mediumTrigger = ".rp-nav-hamburger__md";
+
+  function readOutline(selector: string) {
+    const button = document.querySelector(selector);
+    if (!button) {
+      throw new Error(`Missing navigation button: ${selector}`);
+    }
+    const style = getComputedStyle(button);
+    return {
+      style: style.outlineStyle,
+      width: parseFloat(style.outlineWidth),
+      offset: parseFloat(style.outlineOffset),
+    };
+  }
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const { width, visibleTrigger, hiddenTrigger, menu } of [
+      {
+        width: 768,
+        visibleTrigger: smallTrigger,
+        hiddenTrigger: mediumTrigger,
+        menu: ".rp-nav-screen--open",
+      },
+      {
+        width: 769,
+        visibleTrigger: mediumTrigger,
+        hiddenTrigger: smallTrigger,
+        menu: ".rp-nav-menu__others-mobile__container",
+      },
+    ]) {
+      test(`shows the keyboard focus outline at ${width}px in ${colorScheme} mode`, async ({
+        app,
+        browser,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await browser.emulateMedia({ colorScheme });
+        await app.open("/");
+        await browser.mouse.move(10, 200);
+
+        const trigger = browser.locator(visibleTrigger);
+        const panel = browser.locator(menu);
+        await expect(trigger).toBeVisible();
+        await expect(browser.locator(hiddenTrigger)).not.toBeVisible();
+        await expect(panel).not.toBeVisible();
+        expect(
+          await browser.evaluate(() =>
+            document.documentElement.classList.contains("rp-dark"),
+          ),
+        ).toBe(colorScheme === "dark");
+
+        for (let step = 0; step < 8; step++) {
+          await browser.keyboard.press("Tab");
+          if (
+            await browser.evaluate(
+              (selector) => document.activeElement?.matches(selector) ?? false,
+              visibleTrigger,
+            )
+          ) {
+            break;
+          }
+        }
+        await expect(trigger).toBeFocused();
+        const outline = await browser.evaluate(readOutline, visibleTrigger);
+        expect(outline.style).toBe("solid");
+        expect(outline.width).toBeGreaterThanOrEqual(2);
+        expect(outline.offset).toBeGreaterThan(0);
+
+        await browser.keyboard.press("Enter");
+        await expect(panel).toBeVisible();
+
+        await browser.keyboard.press("Tab");
+        await expect(trigger).not.toBeFocused();
+        expect(
+          (await browser.evaluate(readOutline, visibleTrigger)).style,
+        ).toBe("none");
+      });
+    }
+  }
+
+  test("skips the compact navigation buttons at 1281px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1281, height: 800 });
+    await app.open("/");
+
+    await expect(browser.locator(smallTrigger)).not.toBeVisible();
+    await expect(browser.locator(mediumTrigger)).not.toBeVisible();
+
+    const firstHeroLink = screen.getByRole("link", "Get started");
+    await expect(firstHeroLink).toBeVisible();
+    for (let step = 0; step < 12; step++) {
+      await browser.keyboard.press("Tab");
+      const active = await browser.evaluate(() => ({
+        compact: document.activeElement?.matches(".rp-nav-hamburger") ?? false,
+        hero: document.activeElement?.matches(".rp-home-hero__action") ?? false,
+      }));
+      expect(active.compact).toBe(false);
+      if (active.hero) {
+        break;
+      }
+    }
+    await expect(firstHeroLink).toBeFocused();
+  });
+});
+
 describe("brand colors", () => {
   // An undefined custom property would make the probe inherit the body color.
   // Fail before resolving the probe so that inherited color cannot pass a check.

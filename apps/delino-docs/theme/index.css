@@ -134,3 +134,13 @@ html.rp-dark .rp-not-found__home-link:hover {
   color: var(--rp-c-brand-light);
   border-color: var(--rp-c-brand-light);
 }
+
+/*
+ * Rspress 2.1.3 removes button focus outlines. Remove this override when
+ * Rspress gives both compact navigation buttons a visible keyboard focus ring.
+ */
+.rp-nav-hamburger__sm:focus-visible,
+.rp-nav-hamburger__md:focus-visible {
+  outline: 2px solid var(--rp-c-brand);
+  outline-offset: 2px;
+}
