@@ -1409,14 +1409,19 @@ func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsand
 	endSizeDelta := a.endSizeDelta
 	a.mu.Unlock()
 	data := snap.data
-	for off := req.GetOffset(); off < int64(len(data)); {
-		end := min(off+int64(chunk), int64(len(data)))
+	size := int64(len(data))
+	offset := req.GetOffset()
+	if offset > size {
+		return connect.NewError(connect.CodeOutOfRange, errors.New("offset is beyond the end of the file"))
+	}
+	for off := offset; off < size; {
+		end := min(off+int64(chunk), size)
 		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: off, Data: data[off:end]}}}); err != nil {
 			return err
 		}
 		off = end
 	}
-	return send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_End{End: &ownsandv1.FileReadEnd{SizeBytes: int64(len(data)) + endSizeDelta}}})
+	return send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_End{End: &ownsandv1.FileReadEnd{SizeBytes: size + endSizeDelta}}})
 }
 
 func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
