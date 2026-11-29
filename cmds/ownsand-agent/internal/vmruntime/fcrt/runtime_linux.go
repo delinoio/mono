@@ -56,6 +56,8 @@ type Runtime struct {
 	host        procHost
 	signalGroup func(pid int) error
 	stopTimeout time.Duration
+	// launchProcess submits a child to the dedicated Linux launcher thread.
+	launchProcess func(context.Context, *exec.Cmd) error
 	// waitExit observes the exit of a tracked child without reaping it, and
 	// observeRetry paces its retries after a failure (see launch).
 	waitExit     func(pid int) error
@@ -123,10 +125,11 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
 		hostCleanup: hostCleanup,
 		hasNetAdmin: hasNetAdmin, lookPath: exec.LookPath,
-		host:        newLinuxProcs(),
-		signalGroup: func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
-		stopTimeout: exitTimeout,
-		waitExit:    waitExitNoReap, observeRetry: observeRetryDelay,
+		host:          newLinuxProcs(),
+		signalGroup:   func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
+		stopTimeout:   exitTimeout,
+		launchProcess: launcher.StartContext,
+		waitExit:      waitExitNoReap, observeRetry: observeRetryDelay,
 	}
 	if opts.Network != nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -517,7 +520,7 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	// pipe open must not keep Wait (and v.exited) from returning.
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := launcher.Start(cmd); err != nil {
+	if err := r.launchProcess(ctx, cmd); err != nil {
 		logf.Close()
 		return fmt.Errorf("fcrt: start firecracker: %w", err)
 	}
