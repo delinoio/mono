@@ -667,6 +667,8 @@ func TestCancelInTheSameScanFollowsThePrompt(t *testing.T) {
 
 func TestModeAndConfigOptionChanges(t *testing.T) {
 	h := newHarness(t)
+	h.agent.incompleteReplyMode = "acceptEdits"
+	h.agent.modes = append(h.agent.modes, "acceptEdits")
 	h.run()
 	idle := h.waitIdle()
 	setMode := func(modeID string) string {
@@ -680,7 +682,18 @@ func TestModeAndConfigOptionChanges(t *testing.T) {
 		}}})
 	}
 
-	accepted := h.waitAccepted(idle, setMode("plan"))
+	accepted := h.waitAccepted(idle, setMode("acceptEdits"))
+	protocolError := h.waitFor(accepted, "ACP_PROTOCOL_ERROR", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+
+	nextAccepted := h.waitAccepted(protocolError, setMode("plan"))
+	for _, e := range h.events()[accepted:nextAccepted] {
+		if e.GetModeChanged() != nil {
+			t.Fatalf("mode_changed after an incomplete response: %v", e)
+		}
+	}
+	accepted = nextAccepted
 	changed := h.waitKind(accepted, "mode_changed")
 	if mode := h.events()[changed].GetModeChanged(); mode.GetCurrentModeId() != "plan" || mode.GetPermissionMode() != sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		t.Fatalf("mode_changed %v", mode)
@@ -716,7 +729,7 @@ func TestModeAndConfigOptionChanges(t *testing.T) {
 		t.Fatalf("fast after set %q", got)
 	}
 	_, _, setModes, setOptions, _ := h.agent.snapshot()
-	if !slices.Equal(setModes, []string{"bypassPermissions", "plan", "nope", "default"}) {
+	if !slices.Equal(setModes, []string{"bypassPermissions", "acceptEdits", "plan", "nope", "default"}) {
 		t.Fatalf("set_mode calls %v", setModes)
 	}
 	if last := setOptions[len(setOptions)-1]; last["type"] != "boolean" || last["value"] != true {

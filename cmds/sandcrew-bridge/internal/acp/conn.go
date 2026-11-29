@@ -176,7 +176,7 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 		if resp.err != nil {
 			return resp.err
 		}
-		if result == nil || len(resp.result) == 0 {
+		if result == nil {
 			return nil
 		}
 		if err := json.Unmarshal(resp.result, result); err != nil {
@@ -320,6 +320,12 @@ func (c *Conn) resolve(m message) {
 	}
 	if m.Error != nil {
 		ch <- response{err: m.Error}
+		return
+	}
+	if len(m.Result) == 0 {
+		err := fmt.Errorf("acp: response to request %s without result or error", id)
+		c.handler.HandleMalformed(err)
+		ch <- response{err: err}
 		return
 	}
 	ch <- response{result: m.Result}

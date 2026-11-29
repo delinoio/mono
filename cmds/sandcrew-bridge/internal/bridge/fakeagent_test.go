@@ -61,8 +61,10 @@ type fakeAgent struct {
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
-	rejectModes    []string
-	failSessionNew bool
+	rejectModes []string
+	// incompleteReplyMode gets a response without a result or error.
+	incompleteReplyMode string
+	failSessionNew      bool
 }
 
 func newFakeAgent(t *testing.T) *fakeAgent {
@@ -264,11 +266,16 @@ func (f *fakeAgent) handle(m rpc) {
 		_ = json.Unmarshal(m.Params, &params)
 		f.mu.Lock()
 		f.setModes = append(f.setModes, params.ModeID)
+		incomplete := f.incompleteReplyMode == params.ModeID
 		known := slices.Contains(f.modes, params.ModeID) && !slices.Contains(f.rejectModes, params.ModeID)
-		if known {
+		if known && !incomplete {
 			f.currentMode = params.ModeID
 		}
 		f.mu.Unlock()
+		if incomplete {
+			f.send(map[string]any{"jsonrpc": "2.0", "id": m.ID})
+			return
+		}
 		if !known {
 			f.replyError(m.ID, -32602, "unknown mode")
 			return
