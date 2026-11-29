@@ -303,7 +303,7 @@
   "common.column.priority": "Priority",
   "requests.title": "Requests",
   "requests.tableRegion": "Requests table",
-  "requests.description": "Each request is one GitHub Actions job, agent session or dev session. Waiting requests come first, in queue order.",
+  "requests.description": "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
   "requests.filter.allKinds": "All kinds",
   "requests.filter.showEnded": "Show ended requests",
   "requests.loading": "Loading requests",

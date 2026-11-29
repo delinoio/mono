@@ -300,7 +300,7 @@
   "common.column.request": "Solicitação",
   "common.column.priority": "Prioridade",
   "requests.title": "Solicitações",
-  "requests.description": "Cada solicitação corresponde a um job do GitHub Actions, a uma sessão de agente ou a uma sessão de desenvolvimento. As solicitações em espera aparecem primeiro, na ordem da fila.",
+  "requests.description": "Cada solicitação corresponde a um job do GitHub Actions, a uma sessão de agente ou a uma sessão de desenvolvimento. As solicitações ativas são ordenadas da maior para a menor prioridade e, em caso de empate, pela ordem de entrada na fila, com as mais antigas primeiro. Se exibidas, as solicitações encerradas aparecem depois, da mais recente para a mais antiga pelo horário de encerramento.",
   "requests.filter.allKinds": "Todos os tipos",
   "requests.filter.showEnded": "Mostrar solicitações encerradas",
   "requests.loading": "Carregando solicitações",
