@@ -5,14 +5,11 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// TestRemainingStatePaths covers the state-directory inspection of the
-// device removal case: an empty directory has no paths, a leftover is
-// reported with its path, and a directory that cannot be read is an error
-// instead of an empty result. It needs no Hyper-V host.
 func TestRemainingStatePaths(t *testing.T) {
 	t.Parallel()
 	t.Run("empty directory", func(t *testing.T) {
@@ -33,6 +30,19 @@ func TestRemainingStatePaths(t *testing.T) {
 		}
 		if len(left) != 1 || left[0] != leftover {
 			t.Fatalf("remainingStatePaths = %v, want [%s]", left, leftover)
+		}
+	})
+	t.Run("regular file as root", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "state")
+		if err := os.WriteFile(root, nil, 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		left, err := remainingStatePaths(root)
+		if err == nil || len(left) != 0 {
+			t.Fatalf("remainingStatePaths = %v, %v, want no paths and an error", left, err)
+		}
+		if !strings.Contains(err.Error(), strconv.Quote(root)) {
+			t.Fatalf("error %q does not name the path %s", err, root)
 		}
 	})
 	t.Run("missing directory", func(t *testing.T) {
