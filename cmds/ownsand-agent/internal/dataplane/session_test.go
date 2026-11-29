@@ -242,10 +242,8 @@ func TestSessionIdleAndLabel(t *testing.T) {
 	t.Parallel()
 	t.Run("idle after an operation", func(t *testing.T) {
 		w := newWorld(t)
-		dp := newPlane(w, Timing{SessionIdle: time.Second})
-		ch := newChannel(1)
-		dp.ChannelOpened(ch)
-		c, _ := w.session(t, dp, ch, time.Hour)
+		const idle = time.Hour
+		c, s := idleSession(t, w, idle)
 		c.send(datapath.MustNewFrame(5, w.sandbox, w.execReq("/bin/true")))
 		for {
 			f := c.next()
@@ -255,6 +253,12 @@ func TestSessionIdleAndLabel(t *testing.T) {
 			if f.GetExecEvent().GetExited() != nil {
 				break
 			}
+		}
+		// The session can still hold the stream after the caller receives the exit event.
+		waitFor(t, "exec stream to close", func() bool { return s.openStreams() == 0 })
+		s.setActivity(time.Now().Add(-idle))
+		if !s.endIdle() {
+			t.Fatal("the session did not end as idle after exec")
 		}
 		f := c.next()
 		if f.GetStreamId() != 1 || f.GetSandboxId() != w.sandbox || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
