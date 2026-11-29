@@ -740,6 +740,50 @@ func TestModeAndConfigOptionChanges(t *testing.T) {
 	h.checkLog()
 }
 
+func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "plan",
+		"entries":       []any{map[string]any{"content": "First step", "priority": "high", "status": "in_progress"}},
+	})
+	initial := h.waitKind(idle+1, "plan")
+
+	h.agent.update(map[string]any{"sessionUpdate": "plan"})
+	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": nil})
+	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": map[string]any{}})
+	h.agent.update(map[string]any{"sessionUpdate": "plan", "entries": []any{}})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "plan",
+		"entries":       []any{map[string]any{"content": "Next step", "priority": "medium", "status": "pending"}},
+	})
+	last := h.waitFor(initial+1, "next plan", func(e *sandcrewv1.BridgeEvent) bool {
+		entries := e.GetPlan().GetEntries()
+		return len(entries) == 1 && entries[0].GetContent() == "Next step"
+	})
+
+	events := h.events()[initial : last+1]
+	wantKinds := []string{"plan", "bridge_error", "bridge_error", "bridge_error", "plan", "plan"}
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("plan update events %v, want %v", got, wantKinds)
+	}
+	if entries := events[0].GetPlan().GetEntries(); len(entries) != 1 || entries[0].GetContent() != "First step" {
+		t.Fatalf("initial plan entries %v, want First step", entries)
+	}
+	for _, event := range events[1:4] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	if entries := events[4].GetPlan().GetEntries(); len(entries) != 0 {
+		t.Fatalf("plan entries after empty update %v, want none", entries)
+	}
+	h.checkLog()
+}
+
 func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	t.Parallel()
 
