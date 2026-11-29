@@ -181,7 +181,9 @@ type Querier interface {
 // InTx runs fn in a read-committed transaction and commits it when fn
 // returns nil.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return InTxWithContexts(ctx, ctx, d.Pool.Begin, fn)
+	return InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
+		return d.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	}, fn)
 }
 
 // InTxWithContexts begins a transaction under beginCtx and ends it under
