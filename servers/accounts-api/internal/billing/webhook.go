@@ -485,9 +485,10 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
-		if t.Kind == TopUpAuto && t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
-			// Release the cap reservation. The timeout already counted the
-			// failure and queued the notice.
+		if t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
+			// Record the verified outcome for manual replay and release the
+			// cap reservation for automatic top-ups. The timeout already
+			// counted the failure and queued the notice.
 			if _, err := tx.Exec(ctx, `UPDATE top_ups SET failure_reason = $2, update_time = $3
 				WHERE top_up_id = $1`, t.ID, FailurePaymentFailed, now); err != nil {
 				return out, err
