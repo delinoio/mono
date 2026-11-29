@@ -112,30 +112,14 @@ func scanInvitation(row pgx.Row) (invitation, error) {
 // details of the invitation_revoked audit event.
 const revokeReasonDeliveryFailed = "delivery_failed"
 
-// invitationFollowUpTimeout bounds the transaction that runs after a failed
-// send. It runs detached from the request context, so a client that
-// disconnects during the send does not leave an undelivered invitation
-// pending.
+// invitationFollowUpTimeout bounds a state check or compensation after a send,
+// even if the client has disconnected.
 const invitationFollowUpTimeout = 10 * time.Second
 
-// CreateInvitation invites an email address and sends the invitation email.
-// Owner and admin only.
-//
-// The invitation and its invitation_created audit event are stored in one
-// transaction under the account lock, so a committed invitation always has its
-// creation audit and no later step can fail the RPC for an invitation that
-// someone may already have accepted. The email is sent only after that
-// transaction has committed, so a rolled-back transaction never sends an email
-// for an invitation that does not exist. When the send fails, a second
-// transaction revokes the invitation under the account lock (the
-// invitation_revoked audit event with the reason delivery_failed) and the RPC
-// fails with unavailable. A failed send therefore leaves a revoked invitation,
-// which no longer blocks a new invitation for the address, and the audit
-// history invitation_created followed by invitation_revoked. The Resend
-// idempotency key `invitation/<invitation_id>` keeps a retried send of the same
-// invitation to one email. A crash between the commit and the send leaves a
-// pending invitation without an email; an owner or admin revokes it and invites
-// again.
+// CreateInvitation commits the invitation and its creation audit before
+// sending the email. After an unconfirmed send, it checks the committed
+// invitation and can replay the same message once while it is pending. A
+// confirmed rejection on the first attempt triggers compensating revocation.
 func (h *BillingAccountHandler) CreateInvitation(ctx context.Context, req *connect.Request[accountsv1.CreateInvitationRequest]) (*connect.Response[accountsv1.CreateInvitationResponse], error) {
 	userID, err := callerUserID(ctx)
 	if err != nil {
@@ -226,12 +210,77 @@ func (h *BillingAccountHandler) CreateInvitation(ctx context.Context, req *conne
 
 	// Send the email outside any transaction.
 	if err := h.email.Send(ctx, msg); err != nil {
-		h.logger.WarnContext(ctx, "invitation_email_failed",
-			slog.String("billing_account_id", accountID), slog.String("invitation_id", id))
-		h.revokeUndelivered(ctx, inv, userID, revokeReasonDeliveryFailed)
-		return nil, unavailable("the invitation email could not be sent; try again later")
+		if !errors.Is(err, email.ErrAcceptanceUnknown) {
+			h.logger.WarnContext(ctx, "invitation_email_failed",
+				slog.String("billing_account_id", accountID), slog.String("invitation_id", id))
+			h.revokeUndelivered(ctx, inv, userID, revokeReasonDeliveryFailed)
+			return nil, unavailable("the invitation email could not be sent; try again later")
+		}
+		inv, now, err = h.reconcileInvitationSend(ctx, inv, msg)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return connect.NewResponse(&accountsv1.CreateInvitationResponse{Invitation: inv.proto(now)}), nil
+}
+
+func (h *BillingAccountHandler) reconcileInvitationSend(ctx context.Context, inv invitation, msg email.Message) (invitation, time.Time, error) {
+	current, now, state := h.readCommittedInvitation(ctx, inv)
+	if state == accountsv1.InvitationState_INVITATION_STATE_PENDING && ctx.Err() == nil {
+		// Reuse the entire message, including the original token and key. A
+		// rejection of this replay cannot rule out acceptance of the first send.
+		confirmed := h.email.Send(ctx, msg) == nil
+		latest, checkedAt, latestState := h.readCommittedInvitation(ctx, inv)
+		if confirmed {
+			if latest.ID != "" {
+				return latest, checkedAt, nil
+			}
+			return current, now, nil
+		}
+		current, now, state = latest, checkedAt, latestState
+	}
+	if state == accountsv1.InvitationState_INVITATION_STATE_ACCEPTED {
+		return current, now, nil
+	}
+	h.logger.WarnContext(ctx, "invitation_email_unconfirmed",
+		slog.String("billing_account_id", inv.BillingAccountID), slog.String("invitation_id", inv.ID),
+		slog.String("invitation_state", state.String()))
+	const unconfirmed = "provider acceptance of the invitation email could not be confirmed"
+	if state == accountsv1.InvitationState_INVITATION_STATE_PENDING {
+		return invitation{}, time.Time{}, unavailable(unconfirmed + "; the invitation remains pending")
+	}
+	return invitation{}, time.Time{}, unavailable(unconfirmed)
+}
+
+// readCommittedInvitation takes the same account lock as invitation acceptance
+// and revocation. Account deletion also takes the lock and revokes unaccepted
+// invitations, so a deleted account cannot leave an invitation eligible for
+// replay. The provider call runs after this transaction ends.
+func (h *BillingAccountHandler) readCommittedInvitation(ctx context.Context, inv invitation) (invitation, time.Time, accountsv1.InvitationState) {
+	followUp, cancel := invitationFollowUpContext(ctx)
+	defer cancel()
+	var current invitation
+	var now time.Time
+	err := h.db.InTx(followUp, func(tx pgx.Tx) error {
+		var locked bool
+		if err := tx.QueryRow(followUp, `SELECT true FROM billing_accounts
+			WHERE billing_account_id = $1 FOR UPDATE`, inv.BillingAccountID).Scan(&locked); err != nil {
+			return err
+		}
+		var err error
+		current, err = scanInvitation(tx.QueryRow(followUp, `SELECT `+invitationColumns+`
+			FROM billing_account_invitations WHERE invitation_id = $1 AND billing_account_id = $2`, inv.ID, inv.BillingAccountID))
+		now = h.timestamp()
+		return err
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			h.logger.ErrorContext(ctx, "invitation_send_state_check_failed",
+				slog.String("billing_account_id", inv.BillingAccountID), slog.String("invitation_id", inv.ID))
+		}
+		return invitation{}, time.Time{}, accountsv1.InvitationState_INVITATION_STATE_UNSPECIFIED
+	}
+	return current, now, current.state(now)
 }
 
 // invitationFollowUpContext returns a bounded context that keeps the values of
