@@ -157,6 +157,47 @@ func TestPersonalAPIKeyExpiry(t *testing.T) {
 	}
 }
 
+func TestCreateApiKeyExpiryStoragePrecision(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		expiry     time.Duration
+		wantWrites int
+	}{
+		{name: "sub-microsecond expiry", expiry: time.Nanosecond},
+		{name: "one microsecond expiry", expiry: time.Microsecond, wantWrites: 1},
+		{name: "no expiry", wantWrites: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			org := env.NewOrg("alice")
+			req := &sandrunv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "precision"}
+			if tc.expiry != 0 {
+				req.ExpiresAt = timestamppb.New(env.Clock.Now().Add(tc.expiry))
+			}
+			resp, err := env.User(org.Member).APIKey.CreateApiKey(t.Context(), connect.NewRequest(req))
+			if tc.wantWrites == 0 {
+				wantCode(t, "expiry at storage precision", err, connect.CodeInvalidArgument)
+				if resp != nil {
+					t.Error("expected no response for rejected expiry")
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := resp.Msg.GetApiKey()
+				if key.GetState() != sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE {
+					t.Errorf("state = %v, want ACTIVE", key.GetState())
+				}
+				got := key.GetExpiresAt()
+				if (got != nil) != (req.ExpiresAt != nil) || (got != nil && !got.AsTime().Equal(req.ExpiresAt.AsTime())) {
+					t.Errorf("expiry = %v, want %v", got, req.ExpiresAt)
+				}
+			}
+			wantAPIKeyCreationWrites(t, env, org, tc.wantWrites)
+		})
+	}
+}
+
 func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 	for _, lock := range []struct {
 		name string
@@ -171,12 +212,14 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 	} {
 		for _, tc := range []struct {
 			name    string
+			expiry  time.Duration
 			elapsed time.Duration
 			accept  bool
 		}{
-			{name: "before expiry", elapsed: 30 * time.Minute, accept: true},
-			{name: "at expiry", elapsed: time.Hour},
-			{name: "after expiry", elapsed: time.Hour + time.Second},
+			{name: "before expiry", expiry: time.Hour, elapsed: 30 * time.Minute, accept: true},
+			{name: "at expiry", expiry: time.Hour, elapsed: time.Hour},
+			{name: "after expiry", expiry: time.Hour, elapsed: time.Hour + time.Second},
+			{name: "at expiry at storage precision", expiry: time.Microsecond + time.Nanosecond, elapsed: time.Microsecond},
 		} {
 			t.Run(lock.name+"/"+tc.name, func(t *testing.T) {
 				env := testenv.New(t)
@@ -184,7 +227,7 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 				defer cancel()
 				org := env.NewOrg("alice")
 				member := env.User(org.Member)
-				expires := env.Clock.Now().Add(time.Hour)
+				expires := env.Clock.Now().Add(tc.expiry)
 				release := lock.hold(t, env, org)
 				type result struct {
 					response *connect.Response[sandrunv1.CreateApiKeyResponse]
@@ -228,18 +271,23 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 					}
 				}
 
-				var keys int
-				if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND user_id = $2", org.ID, org.Member).Scan(&keys); err != nil {
-					t.Fatal(err)
-				}
-				if keys != wantWrites {
-					t.Errorf("key rows = %d, want %d", keys, wantWrites)
-				}
-				if events := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_API_KEY_CREATED); events != wantWrites {
-					t.Errorf("key creation audit events = %d, want %d", events, wantWrites)
-				}
+				wantAPIKeyCreationWrites(t, env, org, wantWrites)
 			})
 		}
+	}
+}
+
+func wantAPIKeyCreationWrites(t *testing.T, env *testenv.Env, org testenv.Org, want int) {
+	t.Helper()
+	var keys int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND user_id = $2", org.ID, org.Member).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	if keys != want {
+		t.Errorf("key rows = %d, want %d", keys, want)
+	}
+	if events := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_API_KEY_CREATED); events != want {
+		t.Errorf("key creation audit events = %d, want %d", events, want)
 	}
 }
 
