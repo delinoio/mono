@@ -511,6 +511,16 @@ func TestIdentityReadFailureIsNotNotEnrolled(t *testing.T) {
 			wantEnrol: true,
 		},
 		{
+			name: "null",
+			setup: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("null\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantRun: exitError,
+			wantLD:  exitError,
+		},
+		{
 			name: "corrupt",
 			setup: func(t *testing.T, path string) {
 				if err := os.WriteFile(path, []byte(`{"device_id": "dev`), 0o600); err != nil {
@@ -555,6 +565,29 @@ func TestIdentityReadFailureIsNotNotEnrolled(t *testing.T) {
 				t.Fatalf("launchd run: %d, want %d", code, tc.wantLD)
 			}
 		})
+	}
+}
+
+func TestCLIEnrollRejectsNullIdentity(t *testing.T) {
+	clearAgentEnv(t)
+	cp := testcp.New(t)
+	dir := t.TempDir()
+	t.Setenv(config.EnvStateDir, dir)
+	path := filepath.Join(dir, store.IdentityFile)
+	const record = "null\n"
+	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	code := run([]string{"enroll", "--api-url", cp.URL, "--no-color"}, strings.NewReader(testcp.Token+"\n"), io.Discard, &stderr)
+	if code != exitError || !strings.Contains(stderr.String(), "decode identity.json: expected an identity object, got null") {
+		t.Fatalf("enroll: %d, stderr = %q", code, stderr.String())
+	}
+	if got := cp.RequestCount(); got != 0 {
+		t.Errorf("control plane received %d requests, want 0", got)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != record {
+		t.Fatalf("identity = %q, err = %v, want %q", got, err, record)
 	}
 }
 
