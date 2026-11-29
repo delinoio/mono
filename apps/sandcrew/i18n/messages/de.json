@@ -208,6 +208,7 @@
   "newSession.addCredential": "Zugangsdaten in deinen Einstellungen hinzufügen",
   "newSession.runnerProfile": "Runner-Profil",
   "newSession.loadingOptions": "Agentenoptionen werden geladen",
+  "newSession.error.options": "Die Agentenoptionen konnten nicht geladen werden.",
   "newSession.mode": "Modus",
   "newSession.label": "Bezeichnung (optional)",
   "newSession.labelHelp": "Damit findest du die Sitzung leichter in der Liste.",

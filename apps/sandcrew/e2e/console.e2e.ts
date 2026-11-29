@@ -136,6 +136,86 @@ describe("new-session form", () => {
     ).toBeVisible();
   });
 
+  test("retries agent options and preserves the draft and selections", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem("sandcrew.mock-agent-options-fail", "true");
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/sessions/new`);
+
+    const message = screen.getByLabel("First message");
+    const label = screen.getByLabel("Label (optional)");
+    const profile = screen.getByRole("combobox", "Runner profile");
+    const secret = screen.getByRole("checkbox", "GITHUB_TOKEN");
+    await expect(message).toBeFocused();
+    await browser.keyboard.type("Keep this message");
+    await label.tap();
+    await browser.keyboard.type("Keep this label");
+    await profile.tap();
+    await screen.getByRole("option", "macOS 4 vCPU").tap();
+    await secret.tap();
+
+    const error = screen.getByText(/Could not load agent options/);
+    await expect(error).toBeVisible();
+    await app.screenshot("new-session-agent-options-error");
+    await browser.evaluate(() => {
+      window.sessionStorage.removeItem("sandcrew.mock-agent-options-fail");
+      return null;
+    });
+    await screen.getByRole("button", "Try again").tap();
+
+    await expect(error).toBeHidden();
+    const mode = screen.getByRole("combobox", "Mode");
+    const model = screen.getByRole("combobox", "Model");
+    await mode.tap();
+    await screen.getByRole("option", "Plan").tap();
+    await model.tap();
+    await screen.getByRole("option", "Opus").tap();
+    await expect(message).toHaveValue("Keep this message");
+    await expect(label).toHaveValue("Keep this label");
+    await expect(profile).toContainText("macOS 4 vCPU");
+    await expect(secret).toBeChecked();
+    await app.screenshot("new-session-agent-options-recovered");
+
+    await screen.getByRole("combobox", "Agent").tap();
+    await screen.getByRole("option", "OpenAI Codex").tap();
+    await expect(mode).toBeHidden();
+    await expect(model).toBeHidden();
+    await expect(
+      screen.getByRole("status", "Loading agent options"),
+    ).toBeHidden();
+    await expect(error).toBeHidden();
+  });
+
+  test("starts a session with agent defaults while options are unavailable", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem("sandcrew.mock-agent-options-fail", "true");
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/sessions/new`);
+
+    await expect(screen.getByLabel("First message")).toBeFocused();
+    await browser.keyboard.type("Start with agent defaults");
+    await expect(
+      screen.getByText(/Could not load agent options/),
+    ).toBeVisible();
+    await screen.getByRole("button", "Start session").tap();
+
+    await expect(
+      screen.getByText("I read your message: Start with agent defaults"),
+    ).toBeVisible();
+  });
+
   test("shows the SandRun session limit message", async ({
     app,
     browser,

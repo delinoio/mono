@@ -207,6 +207,13 @@ export function SessionNewPage() {
               {options.isPending ? (
                 <Loading label={t("newSession.loadingOptions")} />
               ) : null}
+              {options.isError ? (
+                <ErrorNotice
+                  title={t("newSession.error.options")}
+                  error={options.error}
+                  onRetry={() => void options.refetch({ cancelRefetch: false })}
+                />
+              ) : null}
               {modes.length > 0 ? (
                 <Select
                   label={t("newSession.mode")}

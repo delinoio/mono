@@ -208,6 +208,7 @@
   "newSession.addCredential": "在个人设置中添加凭据",
   "newSession.runnerProfile": "运行器配置",
   "newSession.loadingOptions": "正在加载智能体选项",
+  "newSession.error.options": "无法加载代理选项。",
   "newSession.mode": "模式",
   "newSession.label": "标签（可选）",
   "newSession.labelHelp": "方便你在列表中找到此会话。",
