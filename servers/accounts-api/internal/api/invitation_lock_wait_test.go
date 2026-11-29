@@ -5,10 +5,13 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
@@ -41,16 +44,19 @@ const acceptanceLockStatement = `%SELECT name, create_time FROM billing_accounts
 // pgBlockedAcceptanceObserver observes pg_stat_activity of the current
 // database. A match needs a backend that waits for a lock, that runs the
 // acceptance lock statement and that the holder backend blocks.
-func pgBlockedAcceptanceObserver(pool *pgxpool.Pool) blockedAcceptanceObserver {
+func pgBlockedAcceptanceObserver(conn *pgx.Conn) blockedAcceptanceObserver {
 	return func(ctx context.Context, holderPID int32) (bool, error) {
 		var blocked bool
-		err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
+		err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity a
 			WHERE a.datname = current_database()
 			AND a.pid <> pg_backend_pid()
 			AND a.wait_event_type = 'Lock'
 			AND a.query LIKE $1
 			AND $2::int = ANY (pg_blocking_pids(a.pid)))`, acceptanceLockStatement, holderPID).Scan(&blocked)
-		return blocked, err
+		if err != nil {
+			return false, fmt.Errorf("query PostgreSQL for the blocked acceptance: %w", err)
+		}
+		return blocked, nil
 	}
 }
 
@@ -67,6 +73,9 @@ func waitForBlockedAcceptance(ctx context.Context, observe blockedAcceptanceObse
 			return err
 		}
 		if blocked {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(errBlockedAcceptanceNotObserved, err)
+			}
 			return nil
 		}
 		pause(ctx)
@@ -105,12 +114,30 @@ type lockHolderResult struct {
 func releaseOnVerifiedWait(ctx context.Context, tx lockHolderTx, holderPID int32,
 	observe blockedAcceptanceObserver, pause func(context.Context), advance func()) lockHolderResult {
 	if err := waitForBlockedAcceptance(ctx, observe, holderPID, pause); err != nil {
-		// The context of the wait may have ended; the rollback must not
-		// depend on it.
-		return lockHolderResult{waitErr: err, commitErr: tx.Rollback(context.Background())}
+		return rollbackAfterFailedWait(tx, err)
 	}
 	advance()
-	return lockHolderResult{commitErr: tx.Commit(context.Background())}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancel()
+	return lockHolderResult{commitErr: tx.Commit(cleanupCtx)}
+}
+
+func rollbackAfterFailedWait(tx lockHolderTx, waitErr error) lockHolderResult {
+	// The wait may have used its entire budget.
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancel()
+	return lockHolderResult{waitErr: waitErr, commitErr: tx.Rollback(cleanupCtx)}
+}
+
+func releaseOnPostgresWait(ctx context.Context, tx lockHolderTx, holderPID int32,
+	config *pgx.ConnConfig, advance func()) lockHolderResult {
+	// The holder and acceptance can occupy every pooled connection.
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return rollbackAfterFailedWait(tx, fmt.Errorf("connect to PostgreSQL to observe the blocked acceptance: %w", err))
+	}
+	defer closeLockObserver(conn)
+	return releaseOnVerifiedWait(ctx, tx, holderPID, pgBlockedAcceptanceObserver(conn), pauseBetweenPolls, advance)
 }
 
 // holdAccountLock starts a transaction that locks the billing account and
@@ -126,7 +153,7 @@ func holdAccountLock(env *testenv.Env, accountID string, advance func()) <-chan 
 		return done
 	}
 	fail := func(err error) <-chan lockHolderResult {
-		done <- lockHolderResult{waitErr: err, commitErr: tx.Rollback(context.Background())}
+		done <- rollbackAfterFailedWait(tx, err)
 		return done
 	}
 	if _, err := tx.Exec(context.Background(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
@@ -139,7 +166,7 @@ func holdAccountLock(env *testenv.Env, accountID string, advance func()) <-chan 
 	go func() {
 		waitCtx, cancel := context.WithTimeout(context.Background(), lockWaitDeadline)
 		defer cancel()
-		done <- releaseOnVerifiedWait(waitCtx, tx, pid, pgBlockedAcceptanceObserver(env.DB.Pool), pauseBetweenPolls, advance)
+		done <- releaseOnPostgresWait(waitCtx, tx, pid, env.DB.Pool.Config().ConnConfig, advance)
 	}()
 	return done
 }
@@ -222,6 +249,28 @@ func TestReleaseOnVerifiedWaitWithoutWaiterRollsBack(t *testing.T) {
 	}
 }
 
+func TestReleaseOnVerifiedWaitLateMatchRollsBack(t *testing.T) {
+	t.Parallel()
+	var events []string
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	observe := func(context.Context, int32) (bool, error) {
+		cancel()
+		return true, nil
+	}
+	got := releaseOnVerifiedWait(ctx, fakeLockHolderTx{events: &events}, 1, observe, noPause,
+		func() { events = append(events, "advance") })
+	if !errors.Is(got.waitErr, errBlockedAcceptanceNotObserved) || !errors.Is(got.waitErr, context.Canceled) {
+		t.Fatalf("waitErr = %v, want the missing waiter with its context error", got.waitErr)
+	}
+	if got.commitErr != nil {
+		t.Fatalf("rollback error = %v", got.commitErr)
+	}
+	if len(events) != 1 || events[0] != "rollback" {
+		t.Fatalf("events = %v, want only [rollback]", events)
+	}
+}
+
 // An observation that fails must not be read as a wait.
 func TestReleaseOnVerifiedWaitObservationErrorRollsBack(t *testing.T) {
 	t.Parallel()
@@ -259,34 +308,26 @@ func TestWaitForBlockedAcceptanceEndedContext(t *testing.T) {
 // backend is released and joined by the test cleanup.
 func backendBlockedOn(t *testing.T, pool *pgxpool.Pool, statement string, args ...any) <-chan error {
 	t.Helper()
-	conn, err := pool.Acquire(context.Background())
+	setupCtx, cancel := context.WithTimeout(t.Context(), lockWaitDeadline)
+	defer cancel()
+	conn, err := pool.Acquire(setupCtx)
 	if err != nil {
 		t.Fatalf("acquire the waiter connection: %v", err)
 	}
-	var pid int32
-	if err := conn.QueryRow(context.Background(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-		conn.Release()
-		t.Fatalf("read the waiter backend pid: %v", err)
-	}
+	pid := conn.Conn().PgConn().PID()
 	done := make(chan error, 1)
 	go func() {
-		defer conn.Release()
-		_, err := conn.Exec(context.Background(), statement, args...)
+		_, err := conn.Exec(t.Context(), statement, args...)
+		conn.Release()
 		done <- err
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), lockWaitDeadline)
-	defer cancel()
-	for {
-		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE pid = $1 AND wait_event_type = 'Lock')`, pid).Scan(&waiting); err != nil {
-			t.Fatalf("read the waiter state: %v", err)
-		}
-		if waiting {
-			return done
-		}
-		pauseBetweenPolls(ctx)
+	err = observeLockWaiters(pool, lockWaitDeadline, "read the waiter state",
+		`SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`,
+		func(waiting int) (bool, error) { return waiting == 1, nil }, pid)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return done
 }
 
 // The observer matches the acceptance lock statement blocked by the holder
@@ -298,7 +339,14 @@ func TestPgBlockedAcceptanceObserverMatchesOnlyTheAcceptanceWaiter(t *testing.T)
 	owner := newPerson(env, "owner")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
 	pool := env.DB.Pool
-	observe := pgBlockedAcceptanceObserver(pool)
+	connectCtx, cancel := context.WithTimeout(t.Context(), lockWaitDeadline)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(connectCtx, pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect to PostgreSQL to observe the blocked acceptance: %v", err)
+	}
+	t.Cleanup(func() { closeLockObserver(conn) })
+	observe := pgBlockedAcceptanceObserver(conn)
 
 	holderTx := func() (pgx.Tx, int32) {
 		tx, err := pool.Begin(context.Background())
@@ -306,7 +354,7 @@ func TestPgBlockedAcceptanceObserverMatchesOnlyTheAcceptanceWaiter(t *testing.T)
 			t.Fatalf("begin a lock holder: %v", err)
 		}
 		// A no-op after the test released the holder.
-		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		t.Cleanup(func() { rollbackLockHolder(t, tx) })
 		if _, err := tx.Exec(context.Background(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
 			t.Fatalf("hold the account lock: %v", err)
 		}
@@ -318,7 +366,9 @@ func TestPgBlockedAcceptanceObserverMatchesOnlyTheAcceptanceWaiter(t *testing.T)
 	}
 	check := func(label string, pid int32, want bool) {
 		t.Helper()
-		got, err := observe(context.Background(), pid)
+		ctx, cancel := context.WithTimeout(t.Context(), lockWaitDeadline)
+		defer cancel()
+		got, err := observe(ctx, pid)
 		if err != nil {
 			t.Fatalf("%s: observe: %v", label, err)
 		}
@@ -355,4 +405,68 @@ func TestPgBlockedAcceptanceObserverMatchesOnlyTheAcceptanceWaiter(t *testing.T)
 	check("acceptance statement, other holder", pid+1000000, false)
 	release(tx, acceptance)
 	check("after the release", pid, false)
+}
+
+func TestReleaseOnPostgresWaitRollsBackOnObserverFailure(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	pool := env.DB.Pool
+	// A view earlier in the observer's search path makes the real query
+	// fail without altering pg_catalog or the pooled sessions.
+	if _, err := pool.Exec(t.Context(), "CREATE SCHEMA broken_observer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), "CREATE VIEW broken_observer.pg_stat_activity AS SELECT 1 AS pid"); err != nil {
+		t.Fatal(err)
+	}
+	const observerName = "test_invitation_lock_observer_failure"
+	for _, name := range []string{"connection timeout", "query error"} {
+		t.Run(name, func(t *testing.T) {
+			const key = 70509
+			holder, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rollbackLockHolder(t, holder)
+			if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_xact_lock($1)", key); err != nil {
+				t.Fatal(err)
+			}
+			config := pool.Config().ConnConfig
+			config.RuntimeParams["application_name"] = observerName
+			config.RuntimeParams["search_path"] = "broken_observer,pg_catalog"
+			if name == "connection timeout" {
+				config.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			}
+			waitCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			advanced := false
+			got := releaseOnPostgresWait(waitCtx, holder, 0, config, func() { advanced = true })
+			if advanced || got.commitErr != nil {
+				t.Fatalf("advanced = %t, release error = %v", advanced, got.commitErr)
+			}
+			if name == "connection timeout" {
+				if !errors.Is(got.waitErr, context.DeadlineExceeded) {
+					t.Fatalf("wait error = %v, want a connection timeout", got.waitErr)
+				}
+			} else {
+				var pgErr *pgconn.PgError
+				if !errors.As(got.waitErr, &pgErr) || pgErr.Code != "42703" {
+					t.Fatalf("wait error = %v, want an undefined column error", got.waitErr)
+				}
+			}
+			var acquired bool
+			if err := pool.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock($1)", key).Scan(&acquired); err != nil || !acquired {
+				t.Fatalf("acquire lock after observation failure = %t, %v", acquired, err)
+			}
+			err = observeLockWaiters(pool, lockObservationTimeout, "check observer cleanup",
+				`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`,
+				func(waiting int) (bool, error) { return waiting == 0, nil }, observerName)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
