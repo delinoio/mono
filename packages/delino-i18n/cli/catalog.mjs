@@ -126,7 +126,7 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-function protectedMarkdownLinks(text) {
+function markdownLinkRanges(text) {
   const links = [];
   let end = 0;
   for (const match of text.matchAll(
@@ -139,9 +139,44 @@ function protectedMarkdownLinks(text) {
       if (!link) continue;
       end = link.close + 1;
     }
-    links.push(text.slice(match.index, end));
+    links.push({ start: match.index, end });
   }
-  return links.sort();
+  return links;
+}
+
+function protectedMarkdownLinks(text) {
+  return markdownLinkRanges(text)
+    .map(({ start, end }) => text.slice(start, end))
+    .sort();
+}
+
+function bareUrls(text) {
+  const urls = [];
+  const candidates =
+    /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
+  for (const match of text.matchAll(candidates)) {
+    const candidate = match[0];
+    // Keep balanced parentheses and brackets, including IPv6 host delimiters.
+    let parentheses = 0;
+    let brackets = 0;
+    for (const char of candidate) {
+      if (char === "(") parentheses++;
+      else if (char === ")") parentheses--;
+      else if (char === "[") brackets++;
+      else if (char === "]") brackets--;
+    }
+    let end = candidate.length;
+    while (end > 0) {
+      const char = candidate[end - 1];
+      if (char === ")" && parentheses < 0) parentheses++;
+      else if (char === "]" && brackets < 0) brackets++;
+      else if (!/[.,!?;:']/u.test(char)) break;
+      end--;
+    }
+    const url = candidate.slice(0, end);
+    if (!url.endsWith("://")) urls.push(url);
+  }
+  return urls.sort();
 }
 
 // These are content fields in Rspress frontmatter. All other values are structural.
@@ -161,7 +196,12 @@ export function validateTranslation(source, target, markdown = false) {
     captures(target, /\{\{[^{}]+\}\}|\{[A-Za-z_][\w.]*\}/gu),
     "placeholders",
   );
-  if (!markdown) return;
+  const sameUrls = (left, right) =>
+    same(bareUrls(left), bareUrls(right), "bare URLs");
+  if (!markdown) {
+    sameUrls(source, target);
+    return;
+  }
   const original = frontmatter(source);
   const translated = frontmatter(target);
   const sourceFields = strings(original.data);
@@ -185,6 +225,7 @@ export function validateTranslation(source, target, markdown = false) {
       (typeof next === "string" && !next.trim())
     )
       throw new Error("Invalid translated frontmatter text.");
+    if (typeof value === "string") sameUrls(value, next);
   }
   const sourceCode = scanMarkdownCode(original.body);
   const targetCode = scanMarkdownCode(translated.body);
@@ -215,6 +256,14 @@ export function validateTranslation(source, target, markdown = false) {
     protectedMarkdownLinks(sourceProse),
     protectedMarkdownLinks(targetProse),
     "links",
+  );
+  const bareProse = (text, code) => {
+    const masked = replaceCode(text, code, () => "\u0000");
+    return replaceCode(masked, markdownLinkRanges(masked), () => "\u0000");
+  };
+  sameUrls(
+    bareProse(original.body, sourceCode),
+    bareProse(translated.body, targetCode),
   );
   same(
     [...sourceProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),

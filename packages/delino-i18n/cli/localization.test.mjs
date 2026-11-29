@@ -436,6 +436,94 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
   }
 });
 
+test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
+  const { root } = await project(t);
+  const url = "https://example.test/guide?q=1#start";
+  const otherUrl = "http://[::1]:8080/FAQ_(notes)";
+  const english = `Visit ${url} and (${otherUrl}).`;
+  const korean = `먼저 「${otherUrl}」, 다음은 (${url})!`;
+  const markdown = (description, body, route) =>
+    [
+      "---",
+      `description: "${description}"`,
+      "---",
+      "",
+      body,
+      "",
+      `[Guide](${route}) [External](https://example.test/explicit)`,
+      "",
+      "`https://example.test/code`",
+      "",
+    ].join("\n");
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const sourcePage = join(root, "docs/en/guide.md");
+  const targetPage = join(root, "docs/ko/guide.md");
+  const targetCatalog = join(root, "i18n/messages/ko.json");
+  const state = join(root, "i18n/state.json");
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const generateKorean = async (message, description, body) =>
+    generate(await loadProject(root), async (_locale, input) =>
+      "messages/greeting" in input
+        ? { "messages/greeting": message }
+        : { "docs/guide.md": markdown(description, body, "/guide/") },
+    );
+
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePage, markdown(english, english, "/guide/"));
+  await writeJson(join(root, "i18n/messages/en.json"), { greeting: english });
+  const before = await Promise.all(
+    [targetCatalog, state].map((path) => readFile(path, "utf8")),
+  );
+  const invalidTranslations = [
+    korean.replace("/guide?", "/other?"),
+    korean.replace("q=1", "q=2"),
+    korean.replace("#start", "#end"),
+    korean.replace(url, "생략"),
+    `${korean} ${url}`,
+  ];
+  for (const invalid of invalidTranslations) {
+    await assert.rejects(
+      generateKorean(invalid, invalid, korean),
+      /protected bare URLs/u,
+    );
+    await assert.rejects(
+      generateKorean(invalid, korean, invalid),
+      /protected bare URLs/u,
+    );
+  }
+  await assert.rejects(stat(targetPage), { code: "ENOENT" });
+  assert.deepEqual(
+    await Promise.all(
+      [targetCatalog, state].map((path) => readFile(path, "utf8")),
+    ),
+    before,
+  );
+
+  assert.equal(await generateKorean(korean, korean, korean), 2);
+  const currentPage = markdown(korean, korean, "/ko/guide/");
+  assert.equal(await readFile(targetPage, "utf8"), currentPage);
+  const current = check();
+  assert.equal(current.status, 0, current.stderr);
+
+  for (const invalid of invalidTranslations) {
+    for (const [message, description, body] of [
+      [invalid, korean, korean],
+      [korean, invalid, korean],
+      [korean, korean, invalid],
+    ]) {
+      await writeJson(targetCatalog, { greeting: message });
+      await writeFile(targetPage, markdown(description, body, "/ko/guide/"));
+      const failed = check();
+      assert.equal(failed.status, 1, failed.stdout);
+      assert.match(failed.stderr, /Translation changed protected bare URLs/u);
+    }
+  }
+});
+
 test("generation and the offline check protect indented and nested Markdown fences", async (t) => {
   const { root } = await project(t);
   const sourcePath = join(root, "docs/en/index.md");
