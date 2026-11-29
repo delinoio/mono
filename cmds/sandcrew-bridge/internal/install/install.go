@@ -2,9 +2,9 @@
 
 // Package install finds or installs the pinned agent components of a vendor:
 // the runtime (Node.js) from its official archive, verified by SHA-256
-// before extraction, and the ACP adapter with `npm ci --ignore-scripts` and
-// the embedded package-lock.json, which verifies the integrity of every
-// package. The owning contract is
+// before extraction, and the ACP adapter with
+// `npm ci --include=optional --ignore-scripts` and the embedded
+// package-lock.json, which verifies the integrity of every package. The owning contract is
 // docs/cmds-sandcrew-bridge-foundation.md#pinned-agent-installation.
 package install
 
@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -193,7 +194,7 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 				"pinned_adapter_version", spec.Adapter.Version, "pinned_agent_version", spec.Agent.Version)
 		}
 	}
-	pkgRoot, err := i.installAdapter(ctx, spec, result.RuntimePath, filepath.Join(runtimeRoot, filepath.FromSlash(archive.NpmCli)))
+	pkgRoot, err := i.installAdapter(ctx, spec, result.RuntimePath, filepath.Join(runtimeRoot, filepath.FromSlash(archive.NpmCli)), preinstalled)
 	if err != nil {
 		return Result{}, err
 	}
@@ -344,16 +345,37 @@ func (i *Installer) fetch(ctx context.Context, url, path string) (string, error)
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePath, npmCli string) (string, error) {
+func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePath, npmCli string, runtimePreinstalled bool) (string, error) {
 	packageJSON, packageLock, err := pins.NpmFiles(spec.PackageDir)
 	if err != nil {
 		return "", installFailed("read the embedded lockfile: %w", err)
 	}
+	libc := "glibc"
+	if runtimePreinstalled && strings.HasPrefix(string(i.Target), "linux-") {
+		// The official archive uses glibc. A preinstalled Node.js can use
+		// musl, for which the Claude SDK has a separate optional package.
+		probeCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+		defer cancel()
+		out, err := i.Runner.Run(probeCtx, "", i.Environ(), nodePath, "--print",
+			"process.report.getReport().header.glibcVersionRuntime ? 'glibc' : 'musl'")
+		libc = strings.TrimSpace(string(out))
+		if err != nil || (libc != "glibc" && libc != "musl") {
+			return "", installFailed("detect libc of the preinstalled Node.js for %s", i.Target)
+		}
+	}
+	nativePath, nativeVersion, err := lockedNativePackage(packageLock, spec.Agent.Name, i.Target, libc)
+	if err != nil {
+		return "", installFailed("select the native package for %s: %w", spec.Agent.Name, err)
+	}
 	lockSum := sha256.Sum256(packageLock)
 	lockDigest := hex.EncodeToString(lockSum[:])
 	final := filepath.Join(i.AgentsDir, spec.PackageDir, spec.Adapter.Version)
+	nativeDir := filepath.Join(final, filepath.FromSlash(nativePath))
 	if marker(final) == lockDigest {
-		return final, nil
+		if packageVersion(nativeDir) == nativeVersion {
+			return final, nil
+		}
+		i.Logger.Info("cached native package missing or invalid", "adapter", spec.Adapter.Name, "package", nativePath, "version", nativeVersion)
 	}
 	if err := fsutil.RemoveAll(final); err != nil {
 		return "", installFailed("remove stale %s: %w", final, err)
@@ -382,8 +404,9 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 				break
 			}
 		}
-		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
-		if err == nil {
+		// npm gives --include precedence over omit settings from the caller.
+		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--include=optional", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
+		if err == nil && packageVersion(nativeDir) == nativeVersion {
 			if err := writeMarker(final, lockDigest); err != nil {
 				return "", installFailed("mark %s: %w", final, err)
 			}
@@ -394,7 +417,11 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 		if strings.Contains(string(out), "EINTEGRITY") {
 			return "", checksumMismatch("npm ci of %s %s: a package does not match its lockfile integrity", spec.Adapter.Name, spec.Adapter.Version)
 		}
-		lastErr = fmt.Errorf("%w: %s", err, lastLine(out))
+		if err == nil {
+			lastErr = fmt.Errorf("missing locked native package %s at version %s", nativePath, nativeVersion)
+		} else {
+			lastErr = fmt.Errorf("%w: %s", err, lastLine(out))
+		}
 		i.Logger.Warn("npm ci failed", "adapter", spec.Adapter.Name, "attempt", attempt, "error", lastErr)
 		if ctx.Err() != nil {
 			break
@@ -404,6 +431,53 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 		lastErr = ctx.Err()
 	}
 	return "", installFailed("npm ci of %s %s: %w", spec.Adapter.Name, spec.Adapter.Version, lastErr)
+}
+
+// lockedNativePackage selects the agent's optional native package for the
+// bridge target. Read the version from the lockfile because npm aliases can
+// use a different version from the agent package.
+func lockedNativePackage(lock []byte, agent string, target pins.Target, libc string) (string, string, error) {
+	var parsed struct {
+		Packages map[string]struct {
+			Version              string            `json:"version"`
+			OS                   []string          `json:"os"`
+			CPU                  []string          `json:"cpu"`
+			Libc                 []string          `json:"libc"`
+			OptionalDependencies map[string]string `json:"optionalDependencies"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal(lock, &parsed); err != nil {
+		return "", "", err
+	}
+	osName, cpu, _ := strings.Cut(string(target), "-")
+	if osName == "windows" {
+		osName = "win32"
+	}
+	if cpu == "amd64" {
+		cpu = "x64"
+	}
+	agentPath := "node_modules/" + agent
+	var nativePath, nativeVersion string
+	for name := range parsed.Packages[agentPath].OptionalDependencies {
+		for _, path := range []string{agentPath + "/node_modules/" + name, "node_modules/" + name} {
+			pkg, ok := parsed.Packages[path]
+			if !ok {
+				continue
+			}
+			if slices.Contains(pkg.OS, osName) && slices.Contains(pkg.CPU, cpu) &&
+				(len(pkg.Libc) == 0 || slices.Contains(pkg.Libc, libc)) {
+				if nativePath != "" {
+					return "", "", fmt.Errorf("multiple locked native packages match %s (%s)", target, libc)
+				}
+				nativePath, nativeVersion = path, pkg.Version
+			}
+			break
+		}
+	}
+	if nativeVersion == "" {
+		return "", "", fmt.Errorf("no locked native package matches %s (%s)", target, libc)
+	}
+	return nativePath, nativeVersion, nil
 }
 
 func extract(ctx context.Context, format pins.ArchiveFormat, archivePath, dir string) error {

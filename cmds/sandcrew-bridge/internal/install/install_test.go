@@ -161,6 +161,8 @@ func testPins(t *testing.T, url, sha string) *pins.Pins {
 type fakeRunner struct {
 	mu          sync.Mutex
 	version     string
+	libc        string
+	skipNative  bool
 	npmOutputs  []string // per npm run: "" succeeds, other text fails
 	npmRuns     [][]string
 	npmEnv      [][]string
@@ -177,6 +179,12 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 		}
 		return []byte(r.version + "\n"), nil
 	}
+	if len(args) == 2 && args[0] == "--print" {
+		if r.libc != "" {
+			return []byte(r.libc + "\n"), nil
+		}
+		return []byte("glibc\n"), nil
+	}
 	r.npmRuns = append(r.npmRuns, append([]string{name}, args...))
 	r.npmEnv = append(r.npmEnv, env)
 	output := ""
@@ -186,11 +194,115 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 	if output != "" {
 		return []byte(output), errors.New("exit status 1")
 	}
+	if !r.skipNative && slices.Contains(args, "--include=optional") {
+		native := agentName + "-linux-x64"
+		if filepath.Base(name) == "node.exe" {
+			native = agentName + "-win32-x64"
+		} else if r.libc == "musl" {
+			native += "-musl"
+		}
+		nativeDir := filepath.Join(dir, "node_modules", filepath.FromSlash(native))
+		if err := os.MkdirAll(nativeDir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(nativeDir, "package.json"), []byte(`{"version":"0.3.331"}`), 0o600); err != nil {
+			return nil, err
+		}
+	}
 	entry := filepath.Join(dir, "node_modules", filepath.FromSlash(adapterName), "dist", "index.js")
 	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
 		return nil, err
 	}
 	return nil, os.WriteFile(entry, []byte("// adapter\n"), 0o600)
+}
+
+func TestRepairsAdapterCacheWhenNativePackageIsMissing(t *testing.T) {
+	t.Parallel()
+
+	prefix := preinstalledNode(t, "", "")
+	runner := &fakeRunner{version: "v" + testVersion, libc: "musl"}
+	installer := newInstaller(t, testPins(t, "https://example.invalid/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+	installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
+	installer.Environ = func() []string { return []string{"npm_config_omit=optional"} }
+	pkgRoot := filepath.Join(installer.AgentsDir, "claude-code", "0.113.0")
+	nativeDir := filepath.Join(pkgRoot, "node_modules", filepath.FromSlash(agentName+"-linux-x64-musl"))
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := packageVersion(nativeDir); got != "0.3.331" {
+		t.Fatalf("native package version %q", got)
+	}
+	if err := os.RemoveAll(nativeDir); err != nil {
+		t.Fatal(err)
+	}
+	// A package for the other libc cannot make this cache complete.
+	writePackage(t, strings.TrimSuffix(nativeDir, "-musl"), "0.3.331")
+	repaired, err := installer.Install(context.Background(), claude)
+	if err != nil || repaired != initial || len(runner.npmRuns) != 2 {
+		t.Fatalf("repaired install %+v, %d npm runs: %v", repaired, len(runner.npmRuns), err)
+	}
+	if got := packageVersion(nativeDir); got != "0.3.331" {
+		t.Fatalf("repaired native package version %q", got)
+	}
+	reused, err := installer.Install(context.Background(), claude)
+	if err != nil || reused != initial || len(runner.npmRuns) != 2 {
+		t.Fatalf("reused install %+v, %d npm runs: %v", reused, len(runner.npmRuns), err)
+	}
+}
+
+func TestNpmSuccessWithoutNativePackageDoesNotMarkAdapterComplete(t *testing.T) {
+	t.Parallel()
+
+	prefix := preinstalledNode(t, "", "")
+	runner := &fakeRunner{version: "v" + testVersion, skipNative: true}
+	installer := newInstaller(t, testPins(t, "https://example.invalid/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+	installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
+
+	_, err := installer.Install(context.Background(), claude)
+	if installKind(t, err) != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED ||
+		!strings.Contains(err.Error(), "missing locked native package") {
+		t.Fatalf("install error %v", err)
+	}
+	pkgRoot := filepath.Join(installer.AgentsDir, "claude-code", "0.113.0")
+	if _, err := os.Stat(filepath.Join(pkgRoot, markerName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("marker should be absent, stat returned %v", err)
+	}
+}
+
+func TestLockedNativePackageForEveryReleaseTarget(t *testing.T) {
+	t.Parallel()
+
+	p, err := pins.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffixes := map[pins.Target]string{
+		pins.TargetLinuxAMD64:   "linux-x64",
+		pins.TargetLinuxARM64:   "linux-arm64",
+		pins.TargetDarwinARM64:  "darwin-arm64",
+		pins.TargetWindowsAMD64: "win32-x64",
+		pins.TargetWindowsARM64: "win32-arm64",
+	}
+	for _, vendor := range p.Vendors {
+		_, lock, err := pins.NpmFiles(vendor.PackageDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range vendor.Targets {
+			suffix := suffixes[target]
+			wantPath := "node_modules/" + vendor.Agent.Name + "-" + suffix
+			wantVersion := vendor.Agent.Version
+			if vendor.PackageDir == "openai-codex" {
+				wantVersion += "-" + suffix
+			}
+			path, version, err := lockedNativePackage(lock, vendor.Agent.Name, target, "glibc")
+			if err != nil || path != wantPath || version != wantVersion {
+				t.Errorf("%s on %s selected %s at %s, want %s at %s: %v", vendor.Agent.Name, target, path, version, wantPath, wantVersion, err)
+			}
+		}
+	}
 }
 
 func newInstaller(t *testing.T, p *pins.Pins, target pins.Target, runner *fakeRunner) *Installer {
