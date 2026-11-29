@@ -148,11 +148,37 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
+/** Clears every filter and loaded page of an organization's list. */
+export function resetOrganizationInfiniteList(
+  queryClient: QueryClient,
+  schema: DescMethodUnary,
+  organizationId: string,
+  transport: Transport,
+): Promise<void> {
+  return queryClient.resetQueries({
+    queryKey: createConnectQueryKey({
+      schema,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    }),
+  });
+}
+
 /** Clears every filter and loaded page of an organization's work lists. */
 export async function resetOrganizationWorkLists(
   queryClient: QueryClient,
   organizationId: string,
   transport: Transport,
+): Promise<void> {
+  await resetWorkLists(queryClient, transport, organizationId);
+}
+
+/** Clears cached work pages after a mutation ends work in an organization. */
+export async function resetWorkLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
 ): Promise<void> {
   const methods: readonly DescMethodUnary[] = [
     WorkService.method.listRequests,
@@ -161,14 +187,12 @@ export async function resetOrganizationWorkLists(
   ];
   await Promise.all(
     methods.map((schema) =>
-      queryClient.resetQueries({
-        queryKey: createConnectQueryKey({
-          schema,
-          input: { organizationId },
-          transport,
-          cardinality: "infinite",
-        }),
-      }),
+      resetOrganizationInfiniteList(
+        queryClient,
+        schema,
+        organizationId,
+        transport,
+      ),
     ),
   );
 }

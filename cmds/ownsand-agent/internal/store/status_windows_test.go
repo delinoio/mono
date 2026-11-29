@@ -15,6 +15,13 @@ import (
 )
 
 func TestStatusReadWaitsForPublication(t *testing.T) {
+	// The publisher below holds the lock across a whole WriteFileAtomic
+	// (temporary file, fsync and rename), which takes longer than the product
+	// critical section and can exceed statusWait on a loaded Windows runner.
+	// This test checks that the read waits for the publisher, not the
+	// one-second bound (TestStatusReadTimesOutDuringStuckPublication checks
+	// that), so the reader gets a wait that only a hung publisher exceeds.
+	const readerWait = 30 * time.Second
 	for _, code := range []windows.Errno{windows.ERROR_FILE_NOT_FOUND, windows.ERROR_SHARING_VIOLATION, windows.ERROR_ACCESS_DENIED} {
 		t.Run(code.Error(), func(t *testing.T) {
 			s := &Store{dir: t.TempDir()}
@@ -38,7 +45,7 @@ func TestStatusReadWaitsForPublication(t *testing.T) {
 			finished := make(chan error, 1)
 			go func() {
 				first := true
-				data, err := readWindowsStatus(path, func(path string) ([]byte, error) {
+				data, err := readWindowsStatus(path, readerWait, func(path string) ([]byte, error) {
 					if first {
 						first = false
 						close(initialRead)
@@ -81,7 +88,7 @@ func TestStatusReadTimesOutDuringStuckPublication(t *testing.T) {
 	}
 	defer unlockStatus(publisher)
 	reads := 0
-	data, err := readWindowsStatus(path, func(path string) ([]byte, error) {
+	data, err := readWindowsStatus(path, statusWait, func(path string) ([]byte, error) {
 		reads++
 		return os.ReadFile(path)
 	})

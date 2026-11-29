@@ -181,6 +181,31 @@ test(
   },
 );
 
+test("passes subcommand version queries directly to the stock CLI", (t) => {
+  for (const [platform, format] of [
+    ["linux", "deb"],
+    ["darwin", "app"],
+  ]) {
+    const { run, staging } = fixture(t, platform);
+    for (const command of ["build", "bundle"]) {
+      for (const version of ["--version", "-V"]) {
+        const args = [
+          command,
+          "--config",
+          embedCef,
+          "--bundles",
+          format,
+          version,
+        ];
+        assert.deepEqual(run(...args), { cli: "stock", args });
+        assert.deepEqual(readdirSync(staging), []);
+      }
+    }
+    const args = ["build", "--config", "missing-config.json", "--version"];
+    assert.deepEqual(run(...args), { cli: "stock", args });
+  }
+});
+
 test(
   "uses the backport without staging notices for shared CEF Debian and RPM",
   linuxOnly,
@@ -546,6 +571,28 @@ const debianArgs = (command) => [
   "--bundles",
   "deb",
 ];
+
+test(
+  "forwards -V after -- when building an embedded Debian bundle",
+  linuxOnly,
+  (t) => {
+    const { run, staging } = fixture(t);
+    const args = [...debianArgs("build"), "--", "-V"];
+    const result = run(...args);
+    assert.equal(result.cli, "patched");
+    assert.deepEqual(result.args.slice(-2), ["--", "-V"]);
+    const patch = JSON.parse(
+      result.args[result.args.lastIndexOf("--config") + 1],
+    );
+    assert.match(patch.build.beforeBundleCommand, /cef-notices\.mjs/);
+    const deb = JSON.parse(result.args[2]).bundle.linux.deb;
+    assert.deepEqual(Object.keys(deb.files), [
+      "/usr/share/doc/delidev/cef/LICENSE.txt",
+      "/usr/share/doc/delidev/cef/CREDITS.html",
+    ]);
+    assert.deepEqual(readdirSync(staging), []);
+  },
+);
 
 test(
   "restores Debian notices after a caller clears the file map",

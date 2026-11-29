@@ -310,16 +310,22 @@ func (c *apiKeyOrganizationConn) Receive(msg any) error {
 	return checkAPIKeyOrganization(c.organization, msg)
 }
 
-// page rejects negative sizes and returns one page of items with an opaque token.
-// A size of zero defaults to 50. The maximum size is 200.
-func page[T any](items []T, size int32, token string) ([]T, string, error) {
+func listPageSize(size int32) (int, error) {
 	switch {
 	case size < 0:
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page_size: must not be negative"))
+		return 0, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page_size: must not be negative"))
 	case size == 0:
-		size = 50
-	case size > 200:
-		size = 200
+		return 50, nil
+	default:
+		return min(int(size), 200), nil
+	}
+}
+
+// page returns one page of items with an opaque offset token.
+func page[T any](items []T, size int32, token string) ([]T, string, error) {
+	limit, err := listPageSize(size)
+	if err != nil {
+		return nil, "", err
 	}
 	start := 0
 	if token != "" {
@@ -329,7 +335,7 @@ func page[T any](items []T, size int32, token string) ([]T, string, error) {
 		}
 		start = n
 	}
-	end := min(start+int(size), len(items))
+	end := min(start+limit, len(items))
 	next := ""
 	if end < len(items) {
 		next = strconv.Itoa(end)

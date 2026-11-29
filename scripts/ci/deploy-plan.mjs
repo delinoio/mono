@@ -18,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ export { readWorkspacePackages };
 
 // Stable deployment target identifiers of the `deploy.target` manifest field.
 export const DeployTarget = Object.freeze({
-  Droplet: "droplet",
+  VPS: "vps",
   CloudflarePages: "cloudflare-pages",
   GithubRelease: "github-release",
 });
@@ -54,9 +55,9 @@ const kindOrder = [DeployKind.Server, DeployKind.StaticSite, DeployKind.Binary];
 
 // A Map, not a plain object: `Map.get` matches by SameValueZero, so inherited
 // `Object.prototype` members (`constructor`, `__proto__`, ...) and arrays that
-// coerce to a valid key (`["droplet"]`) never resolve to a rule.
+// coerce to a valid key (`["vps"]`) never resolve to a rule.
 const targetRules = new Map([
-  [DeployTarget.Droplet, { kind: DeployKind.Server, root: "servers" }],
+  [DeployTarget.VPS, { kind: DeployKind.Server, root: "servers" }],
   [DeployTarget.CloudflarePages, { kind: DeployKind.StaticSite, root: "apps" }],
   [DeployTarget.GithubRelease, { kind: DeployKind.Binary, root: "cmds" }],
 ]);
@@ -294,22 +295,22 @@ function checkReleaseTagName(name, version) {
   }
 }
 
-// The deploy workflow builds the image of a Droplet deployable with
+// The deploy workflow builds the image of a VPS deployable with
 // `docker build --tag <name>:<sha>`, so the package name is a container image
 // repository name: lowercase alphanumeric runs joined by one separator, where
 // a separator is `.`, `_`, `__` or one or more `-`. This is the repository
 // path component grammar of the OCI distribution specification. A static-site
 // deployable has no image and keeps the looser `deployableName` rule.
-const dropletImageName = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
+const vpsImageName = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
 
-// A Droplet service name is a container name, a Docker network alias that
-// the reverse proxy resolves, and a file name on the Droplet, so it allows no
+// A VPS service name is a container name, a Docker network alias that
+// the reverse proxy resolves, and a file name on the VPS, so it allows no
 // dots and no other characters that a shell, DNS or a path would interpret.
-const dropletServiceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const vpsServiceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 // A fully qualified host name of lowercase DNS labels. The reverse proxy
 // requests a certificate for it, so it must have at least two labels.
-const dropletHostname =
+const vpsHostname =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 // A Cloudflare Pages project name is passed to `wrangler pages deploy
@@ -332,8 +333,8 @@ const repositoryVariableName = /^(?!GITHUB_)[A-Z_][A-Z0-9_]*$/;
 
 // The container listens on this port inside its own network namespace. Ports
 // below 1024 need privileges that the non-root server images do not have.
-const minimumDropletPort = 1024;
-const maximumDropletPort = 65535;
+const minimumVpsPort = 1024;
+const maximumVpsPort = 65535;
 
 // Stable identifiers of the `deploy.upstreamProtocol` manifest field: the
 // protocol that the reverse proxy uses toward the container. `h2c` (HTTP/2
@@ -344,7 +345,7 @@ export const UpstreamProtocol = Object.freeze({
   H2c: "h2c",
 });
 
-// `droplet-deploy.sh` receives the UDP host ports of a server as one argument:
+// `vps-deploy.sh` receives the UDP host ports of a server as one argument:
 // a comma-separated list, or this value when the server publishes none.
 export const noUdpPorts = "none";
 
@@ -394,7 +395,7 @@ function deployable(pkg) {
   }
   const base = { name, dir: pkg.dir, kind: rule.kind, target: deploy.target };
   // Only a static site build reads `deploy.buildEnv`: a server reads its
-  // configuration from its env file on the Droplet, and a binary build takes
+  // configuration from its env file on the VPS, and a binary build takes
   // no repository variables.
   if (
     deploy.target !== DeployTarget.CloudflarePages &&
@@ -407,35 +408,35 @@ function deployable(pkg) {
   if (deploy.target === DeployTarget.GithubRelease) {
     return { ...base, ...binaryFields(name, deploy, pkg.dir) };
   }
-  if (deploy.target === DeployTarget.Droplet) {
-    if (!dropletImageName.test(name)) {
+  if (deploy.target === DeployTarget.VPS) {
+    if (!vpsImageName.test(name)) {
       throw new DeployPlanError(
-        `${name}: a droplet deployable package name must be a container image repository name matching ${dropletImageName}`,
+        `${name}: a vps deployable package name must be a container image repository name matching ${vpsImageName}`,
       );
     }
     if (typeof deploy.service !== "string" || deploy.service === "") {
       throw new DeployPlanError(`${name}: deploy.service is required`);
     }
-    if (!dropletServiceName.test(deploy.service)) {
+    if (!vpsServiceName.test(deploy.service)) {
       throw new DeployPlanError(
-        `${name}: deploy.service must match ${dropletServiceName}`,
+        `${name}: deploy.service must match ${vpsServiceName}`,
       );
     }
     if (typeof deploy.hostname !== "string" || deploy.hostname === "") {
       throw new DeployPlanError(`${name}: deploy.hostname is required`);
     }
-    if (!dropletHostname.test(deploy.hostname)) {
+    if (!vpsHostname.test(deploy.hostname)) {
       throw new DeployPlanError(
         `${name}: deploy.hostname must be a lowercase fully qualified host name`,
       );
     }
     if (
       !Number.isInteger(deploy.port) ||
-      deploy.port < minimumDropletPort ||
-      deploy.port > maximumDropletPort
+      deploy.port < minimumVpsPort ||
+      deploy.port > maximumVpsPort
     ) {
       throw new DeployPlanError(
-        `${name}: deploy.port must be an integer from ${minimumDropletPort} to ${maximumDropletPort}`,
+        `${name}: deploy.port must be an integer from ${minimumVpsPort} to ${maximumVpsPort}`,
       );
     }
     const upstreamProtocol = deploy.upstreamProtocol ?? UpstreamProtocol.Http1;
@@ -445,7 +446,7 @@ function deployable(pkg) {
       );
     }
     const udpPorts = deploy.udpPorts ?? [];
-    // The Droplet publishes each UDP port on the same host port, so ports
+    // The VPS publishes each UDP port on the same host port, so ports
     // below 1024 are excluded like the container port (UDP 443 belongs to
     // the reverse proxy).
     if (
@@ -453,14 +454,12 @@ function deployable(pkg) {
       (deploy.udpPorts !== undefined && udpPorts.length === 0) ||
       !udpPorts.every(
         (p) =>
-          Number.isInteger(p) &&
-          p >= minimumDropletPort &&
-          p <= maximumDropletPort,
+          Number.isInteger(p) && p >= minimumVpsPort && p <= maximumVpsPort,
       ) ||
       new Set(udpPorts).size !== udpPorts.length
     ) {
       throw new DeployPlanError(
-        `${name}: deploy.udpPorts must be a nonempty list of different integers from ${minimumDropletPort} to ${maximumDropletPort}`,
+        `${name}: deploy.udpPorts must be a nonempty list of different integers from ${minimumVpsPort} to ${maximumVpsPort}`,
       );
     }
     return {
@@ -720,8 +719,8 @@ export function check(repoRoot) {
   return ids;
 }
 
-// Two deployables that name the same Droplet service or Pages project would
-// overwrite each other, while both get a release tag. Two Droplet services
+// Two deployables that name the same VPS service or Pages project would
+// overwrite each other, while both get a release tag. Two VPS services
 // with the same host name would replace each other's reverse proxy route, and
 // two that publish the same UDP port could not run at the same time.
 // Checks every deployable of the workspace, selected or not.
@@ -876,7 +875,7 @@ export function main({
   env = process.env,
   repoRoot = fileURLToPath(new URL("../..", import.meta.url)),
 } = {}) {
-  const [statusPath] = argv;
+  const [statusPath, changesetIdsPath] = argv;
   if (statusPath === "--check") {
     const ids = check(argv[1] ?? repoRoot);
     console.log(
@@ -886,11 +885,20 @@ export function main({
   }
   if (!statusPath) {
     throw new DeployPlanError(
-      "usage: deploy-plan.mjs <changeset-status.json> | --check [repo-root]",
+      "usage: deploy-plan.mjs <changeset-status.json> [changeset-ids.json] | --check [repo-root]",
     );
   }
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
+  if (changesetIdsPath) {
+    writeFileSync(
+      changesetIdsPath,
+      JSON.stringify({
+        changesets: result.changesets,
+        consumedChangesets: result.consumedChangesets,
+      }) + "\n",
+    );
+  }
   console.log(
     JSON.stringify({
       event: "deploy_plan",
@@ -912,8 +920,6 @@ export function main({
         `binaries=${JSON.stringify(result.binaries)}`,
         // Run the release job for any pending changeset, including one with
         // only `none` releases.
-        `changesets=${JSON.stringify(result.changesets)}`,
-        `consumed_changesets=${JSON.stringify(result.consumedChangesets)}`,
         `has_changesets=${result.changesets.length > 0}`,
         `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,

@@ -199,6 +199,8 @@ type outFrame struct {
 	// onWritten, when set, receives the bytes that the send of the frame
 	// wrote (see Stream.SendMetered).
 	onWritten func(n int64)
+	// onDone releases the usage registration after accounting or discard.
+	onDone func()
 }
 
 // NewConn returns a connection for the device bound to an agent channel
@@ -278,7 +280,7 @@ func (c *Conn) Done() <-chan struct{} { return c.ctx.Done() }
 // Err returns why the connection closed.
 func (c *Conn) Err() error { return context.Cause(c.ctx) }
 
-// Close closes the connection and fails its streams.
+// Close closes the connection, fails its streams and discards queued frames.
 func (c *Conn) Close(cause error) {
 	c.cancel(cause)
 	c.mu.Lock()
@@ -287,6 +289,18 @@ func (c *Conn) Close(cause error) {
 	c.mu.Unlock()
 	for _, s := range streams {
 		s.fail(cause)
+	}
+	// Queue insertion checks cancellation under c.mu. After taking that
+	// lock above, no more frames can enter the queue. A frame already taken
+	// by the writer remains its responsibility until accounting completes.
+	for {
+		select {
+		case of := <-c.out:
+			c.dequeued(of)
+			c.sent(of)
+		default:
+			return
+		}
 	}
 }
 
@@ -335,11 +349,17 @@ func (c *Conn) enqueueFrame(ctx context.Context, of outFrame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	// The token and ctx.Done() can both be ready. Check the request before
-	// publishing the frame and return the token if the request ended.
 	if err := ctx.Err(); err != nil {
 		<-c.slots
 		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The connection can close while the token is available. Hold c.mu across
+	// the check and insertion so Close can discard the queue.
+	if c.ctx.Err() != nil {
+		<-c.slots
+		return ErrConnClosed
 	}
 	// The token guarantees room: ordinary frames never exceed outboundQueue,
 	// and the queue also holds the reserved places of the finals.
@@ -347,7 +367,7 @@ func (c *Conn) enqueueFrame(ctx context.Context, of outFrame) error {
 	return nil
 }
 
-// dequeued runs when the writer took of from the queue. An ordinary frame
+// dequeued runs when a frame leaves the queue. An ordinary frame
 // returns its token at once, so enqueue can proceed while the frame is sent.
 func (c *Conn) dequeued(of outFrame) {
 	if !of.final {
@@ -355,9 +375,12 @@ func (c *Conn) dequeued(of outFrame) {
 	}
 }
 
-// sent runs when the writer is done with of (sent or failed). A final frame
-// then releases the admission slots of its stream.
+// sent releases the frame's usage registration and any reserved admission
+// slots after the writer accounts for the send or Close discards the frame.
 func (c *Conn) sent(of outFrame) {
+	if of.onDone != nil {
+		of.onDone()
+	}
 	if !of.final {
 		return
 	}
@@ -494,6 +517,7 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 		}
 	}()
 	<-c.ctx.Done()
+	c.Close(c.Err()) // The parent context can also cancel the connection.
 	if c.sendInterrupt != nil && c.sendInterrupt() == nil {
 		// The interrupt makes a blocked send fail, so the writer ends soon
 		// and Run can wait for it without a limit. The caller owns the
@@ -669,6 +693,11 @@ func (s *Stream) Send(ctx context.Context, f *ownsandv1.DataFrame) error {
 // agent connection after the writer wrote it (relay egress metering). It is
 // not called when the frame is never written.
 func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(n int64)) error {
+	return s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten})
+}
+
+func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
+	f := of.frame
 	f.StreamId, f.SandboxId = s.ID, s.SandboxID
 	if datapath.ConsumesCredit(f.GetKind()) {
 		ctx, cancel := context.WithCancel(ctx)
@@ -687,13 +716,20 @@ func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWrit
 			return err
 		}
 	}
-	return s.enqueueFrame(ctx, outFrame{frame: f, onWritten: onWritten})
+	return s.enqueueFrame(ctx, of)
 }
 
 // SendWriteRequest waits for the relay to queue the unary write request or
 // for the agent or the queue limit to end the stream. The caller reads the
 // result with Next after this returns. The stream has one write request.
-func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(int64)) error {
+// SendWriteRequest takes ownership of onDone. It calls onDone on rejection,
+// or transfers it to the queue to run after accounting or discard.
+func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(int64), onDone func()) error {
+	defer func() {
+		if onDone != nil {
+			onDone()
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -705,7 +741,12 @@ func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, o
 	s.cancelWrite = cancel
 	s.mu.Unlock()
 
-	err := s.SendMetered(ctx, f, onWritten)
+	err := s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten, onDone: onDone})
+	if err == nil {
+		// Transfer ownership using the admission result, even if the agent
+		// ended the stream and this method returns its usual nil.
+		onDone = nil
+	}
 	s.mu.Lock()
 	s.cancelWrite = nil
 	ended := s.agentEnded || s.err == ErrQueueLimit
@@ -742,24 +783,31 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	c.mu.Lock()
 	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		<-c.slots
-		return ErrStreamClosed
-	}
 	// A terminal frame can cancel the write while credit or a queue slot
 	// becomes available. Check again while holding the same lock as push.
-	if err := ctx.Err(); err != nil {
-		s.mu.Unlock()
+	var err error
+	switch {
+	case s.closed:
+		err = ErrStreamClosed
+	case c.ctx.Err() != nil:
+		err = ErrConnClosed
+	default:
+		err = ctx.Err()
+		if err == nil {
+			// The token guarantees room, see Conn.enqueueFrame.
+			c.out <- of
+		}
+	}
+	s.mu.Unlock()
+	c.mu.Unlock()
+	if err != nil {
 		<-c.slots
 		return err
 	}
-	// The token guarantees room, see Conn.enqueueFrame.
-	c.out <- of
-	s.mu.Unlock()
 	if probe := c.execSend.Load(); probe.matches(of.frame) {
-		recordExecSendTime(probe.enqueued)
+		recordExecSendTime(probe.enqueued, time.Now())
 	}
 	return nil
 }

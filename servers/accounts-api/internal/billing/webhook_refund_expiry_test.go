@@ -66,11 +66,26 @@ func (f *fixture) waitForAccountLockWait() {
 	f.t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx(), 20*time.Second)
 	defer cancel()
+
+	// The lock holder and waiter can occupy every pooled connection.
+	conn, err := pgx.ConnectConfig(waitCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		f.t.Fatalf("connect PostgreSQL lock observer: %v", err)
+	}
+	defer func() {
+		// The observation may have exhausted waitCtx.
+		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			f.t.Errorf("close PostgreSQL lock observer: %v", err)
+		}
+	}()
+
 	for {
 		var waiting int
-		if err := f.db.Pool.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity
+		if err := conn.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			f.t.Fatalf("wait for the lock wait: %v", err)
+			f.t.Fatalf("query PostgreSQL lock waits: %v", err)
 		}
 		if waiting > 0 {
 			return

@@ -101,7 +101,36 @@ type Statuses struct {
 
 	staleMu     sync.Mutex
 	staleLogged map[string]time.Time
+
+	// run holds the clock of the poll cadence, the maintenance ticker and
+	// the start of the poll worker of Run. Outside tests they are always
+	// time.Now, the real ticker and a worker goroutine; tests replace them
+	// to decide when steps run and when polls finish.
+	run runSeams
 }
+
+// runSeams are the parts of Run that a test can replace.
+type runSeams struct {
+	now       func() time.Time
+	newTicker func(time.Duration) statusTicker
+	// goPoll starts one poll worker. Nil starts it in a goroutine that Run
+	// waits for on shutdown.
+	goPoll func(poll func())
+}
+
+// statusTicker is the part of time.Ticker that Run uses. It exists so that a
+// test can decide when a maintenance tick fires; production code always
+// uses the real ticker.
+type statusTicker interface {
+	C() <-chan time.Time
+	Stop()
+}
+
+type realStatusTicker struct{ *time.Ticker }
+
+func newRealStatusTicker(d time.Duration) statusTicker { return realStatusTicker{time.NewTicker(d)} }
+
+func (t realStatusTicker) C() <-chan time.Time { return t.Ticker.C }
 
 // NewStatuses returns the status cache for opts.
 func NewStatuses(opts StatusOptions) *Statuses {
@@ -119,6 +148,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
 		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld,
+		run: runSeams{now: time.Now, newTicker: newRealStatusTicker},
 	}
 }
 
@@ -606,10 +636,14 @@ func (s *Statuses) Run(ctx context.Context) {
 		s.logger.Warn("billing_status_sync_disabled",
 			slog.String("detail", "LOGTO_TOKEN_ENDPOINT, ACCOUNTS_M2M_CLIENT_ID and ACCOUNTS_M2M_CLIENT_SECRET are unset; billing statuses are not polled and billing links cannot change"))
 	}
-	t := time.NewTicker(s.timing.Tick)
+	t := s.run.newTicker(s.timing.Tick)
 	defer t.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	goPoll := s.run.goPoll
+	if goPoll == nil {
+		goPoll = workers.Go
+	}
 	if s.client != nil {
 		workers.Go(func() { s.runLinkPresence(ctx) })
 	}
@@ -643,11 +677,11 @@ func (s *Statuses) Run(ctx context.Context) {
 				// runs a few milliseconds before the interval has elapsed
 				// would otherwise wait for the next tick, which stretches
 				// every interval by one Tick.
-				if pollDone == nil && (pollRequested || lastPoll.time.IsZero() || epoch != lastPoll.epoch || time.Since(lastPoll.time) >= s.timing.Poll-s.timing.Tick/2) {
+				if pollDone == nil && (pollRequested || lastPoll.time.IsZero() || epoch != lastPoll.epoch || s.run.now().Sub(lastPoll.time) >= s.timing.Poll-s.timing.Tick/2) {
 					pollRequested = false
 					done := make(chan pollStart, 1)
 					pollDone = done
-					workers.Go(func() {
+					goPoll(func() {
 						epoch, held := s.ownership()
 						if ctx.Err() != nil || !held {
 							// The poll did not start. Keep it due on the next held step.
@@ -655,7 +689,7 @@ func (s *Statuses) Run(ctx context.Context) {
 							return
 						}
 						// A failed poll keeps the same cadence. Poll logs the failure.
-						start := pollStart{time: time.Now(), epoch: epoch}
+						start := pollStart{time: s.run.now(), epoch: epoch}
 						_ = s.Poll(ctx)
 						done <- start
 					})
@@ -680,7 +714,7 @@ func (s *Statuses) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-t.C():
 		case <-s.kick:
 			pollRequested = true
 		}

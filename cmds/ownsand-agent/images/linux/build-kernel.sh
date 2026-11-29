@@ -40,14 +40,25 @@ validate_destination() {
     return 1
   fi
 }
-out_name="$(basename "$out")"
+# The marker keeps Bash from trimming newlines in the basename or parent.
+out_name="$(basename -- "$out" && printf '.')"
+out_name="${out_name%$'\n.'}"
 lock_name=".ownsand-kernel-publish.lock"
 if [ "$out_name" = "$lock_name" ]; then
   echo "kernel output path is reserved for the kernel publication lock: $out" >&2
   exit 1
 fi
-validate_destination "$out"
-validate_destination "$out.config"
+out_parent="$(dirname -- "$out" && printf '.')"
+out_parent="${out_parent%$'\n.'}"
+# Prefix relative parents so cd uses the caller's directory, even for "-".
+case "$out_parent" in
+  /*) ;;
+  *) out_parent="./$out_parent" ;;
+esac
+out_dir="$(cd -P -- "$out_parent" && pwd -P && printf '.')"
+out_dir="${out_dir%$'\n.'}"
+validate_destination "$out_dir/$out_name"
+validate_destination "$out_dir/$out_name.config"
 
 version="6.18.64"
 # From https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc.
@@ -55,7 +66,6 @@ sha256="020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562"
 image="debian:trixie-20261104"
 
 here="$(cd "$(dirname "$0")" && pwd)"
-out_dir="$(cd "$(dirname "$out")" && pwd -P)"
 repo="$(cd "$here/../../../.." && pwd)"
 cache="${OWNSAND_KERNEL_CACHE:-$HOME/.cache/ownsand-kernel}"
 mkdir -p "$cache"

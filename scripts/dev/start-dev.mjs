@@ -7,8 +7,28 @@ import { startPortlessProxy } from "./start-portless-proxy.mjs";
 
 const require = createRequire(import.meta.url);
 
+async function runPreflight() {
+  if (process.platform === "win32") return startPortlessProxy();
+
+  const cancellation = new AbortController();
+  const signals = ["SIGINT", "SIGTERM"];
+  const onSignal = (signal) => {
+    console.error(JSON.stringify({ event: "root_dev_signal", signal }));
+    cancellation.abort(signal);
+  };
+  for (const signal of signals) process.on(signal, onSignal);
+  try {
+    const status = await startPortlessProxy({ signal: cancellation.signal });
+    return cancellation.signal.aborted
+      ? 128 + constants.signals[cancellation.signal.reason]
+      : status;
+  } finally {
+    for (const signal of signals) process.off(signal, onSignal);
+  }
+}
+
 async function main() {
-  const status = await startPortlessProxy();
+  const status = await runPreflight();
   if (status !== 0) return status;
 
   // Run the installed CLI with Node because shell-free spawn cannot run a

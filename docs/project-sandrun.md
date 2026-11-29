@@ -24,14 +24,14 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandrun-api/`: Go control plane on the shared DigitalOcean Droplet, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
+- `servers/sandrun-api/`: Go control plane on the shared VPS, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
 - `apps/sandrun/`: Rsbuild React web console (workspace package `sandrun-console`) served at `https://sandrun.delino.io`.
 - `cmds/sandrun/`: Go command-line interface. The same binary serves the `sandrun mcp` MCP server for coding agents. Both use `cmds/sandrun/internal/syncpath` for local sync sources.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).
 - `go/sandrun/`: Go SDK, with the test fake `go/sandrun/sandruntest`. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
 
-The project has one hosted server deployable (the control plane on the shared DigitalOcean Droplet), one static site (the web console) and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
+The project has one hosted server deployable (the control plane on the shared VPS), one static site (the web console) and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
 
 ## Domain Contract Documents
 
@@ -47,7 +47,7 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 | Component ID      | Path                        | Kind                  | Production origin or distribution    |
 | ----------------- | --------------------------- | --------------------- | ------------------------------------ |
-| `sandrun-api`     | `servers/sandrun-api/`      | Droplet server        | `https://sandrun.api.delino.io`      |
+| `sandrun-api`     | `servers/sandrun-api/`      | VPS server            | `https://sandrun.api.delino.io`      |
 | `sandrun-console` | `apps/sandrun/`             | Cloudflare Pages site | `https://sandrun.delino.io`          |
 | `sandrun-cli`     | `cmds/sandrun/`             | CLI binary            | Release artifact                     |
 | `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package    | npm package                          |
@@ -121,7 +121,7 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 - Inbound webhooks from GitHub and OpenAI use plain HTTP endpoints, as described in [Protocol and API](#protocol-and-api).
 - The personal API key and webhook signature exceptions, as described in [Identity and access](#identity-and-access).
-- Dev session file transfers pass through `sandrun-api` on the shared Droplet and then through the OwnSand data path, so they use Droplet bandwidth. This is accepted in this version, because SandRun callers must not get OwnSand credentials. The transfer limits in the [control plane contract](servers-sandrun-api-foundation.md#dev-session-file-transfer) bound one transfer.
+- Dev session file transfers pass through `sandrun-api` on the shared VPS and then through the OwnSand data path, so they use VPS bandwidth. This is accepted in this version, because SandRun callers must not get OwnSand credentials. The transfer limits in the [control plane contract](servers-sandrun-api-foundation.md#dev-session-file-transfer) bound one transfer.
 
 ### Platform and vendor constraints
 
