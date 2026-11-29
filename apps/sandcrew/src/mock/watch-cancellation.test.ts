@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import {
+  Code,
   createClient,
   createHandlerContext,
   createRouterTransport,
@@ -9,7 +10,11 @@ import {
 import * as actualConnect from "@connectrpc/connect" with {
   rstest: "importActual",
 };
-import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  AgentVendor,
+  PermissionMode,
+  SessionState,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import {
   SessionService,
   WatchSessionRequestSchema,
@@ -27,8 +32,11 @@ const organization = { organizationId: MOCK_IDS.acme };
 const session = { ...organization, sessionId: MOCK_IDS.activeSession };
 type WatchMethod = "watchSession" | "watchSessions";
 
-function openWatch(method: WatchMethod, afterSequence = 0n) {
-  const client = createClient(SessionService, createMockTransport());
+function createSessionFixture(agentStepMs?: number) {
+  const client = createClient(
+    SessionService,
+    createMockTransport({ agentStepMs }),
+  );
   const register = rs.mocked(createRouterTransport).mock.lastCall?.[0];
   if (!register) throw new Error("Expected mock route registration");
   const router = actualConnect.createConnectRouter();
@@ -38,7 +46,15 @@ function openWatch(method: WatchMethod, afterSequence = 0n) {
     ([desc]) => desc === SessionService,
   )?.[1] as ServiceImpl<typeof SessionService> | undefined;
   if (!service) throw new Error("Expected the mock session service");
+  return { client, service };
+}
 
+function openWatch(
+  method: WatchMethod,
+  afterSequence = 0n,
+  { client, service } = createSessionFixture(),
+  target = session,
+) {
   // Read the handler directly so transport shutdown cannot mask a leak.
   const context = createHandlerContext({
     service: SessionService,
@@ -52,7 +68,7 @@ function openWatch(method: WatchMethod, afterSequence = 0n) {
   const stream = (
     method === "watchSession"
       ? service.watchSession(
-          create(WatchSessionRequestSchema, { ...session, afterSequence }),
+          create(WatchSessionRequestSchema, { ...target, afterSequence }),
           context,
         )
       : service.watchSessions(
@@ -213,4 +229,142 @@ test("watchSession stops during transcript replay", async () => {
 
   context.abort();
   await expect(stream.next()).resolves.toMatchObject({ done: true });
+});
+
+const agentStepMs = 400;
+const startupRequest = {
+  ...organization,
+  runnerProfileId: MOCK_IDS.linuxProfile,
+  vendor: AgentVendor.CLAUDE_CODE,
+  firstMessage: "Check startup",
+};
+
+test.each(["queued", "starting", "explicit resume", "message resume"] as const)(
+  "stops mock activity when deleting during %s",
+  async (phase) => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fixture = createSessionFixture(agentStepMs);
+    const { client } = fixture;
+    const list = openWatch("watchSessions", 0n, fixture);
+    let chat: ReturnType<typeof openWatch> | undefined;
+    try {
+      expect((await list.stream.next()).value?.event.case).toBe("keepalive");
+      let target = { ...organization, sessionId: MOCK_IDS.pausedSession };
+      let state = SessionState.RESUMING;
+      if (phase === "queued" || phase === "starting") {
+        const { session: created } = await client.createSession(startupRequest);
+        if (!created) throw new Error("Expected a created session");
+        target = { ...organization, sessionId: created.sessionId };
+        state = SessionState.QUEUED;
+        expect((await list.stream.next()).value?.event).toMatchObject({
+          case: "session",
+          value: { sessionId: target.sessionId, state },
+        });
+        if (phase === "starting") {
+          await rs.advanceTimersByTimeAsync(agentStepMs);
+          state = SessionState.STARTING;
+        }
+      } else if (phase === "explicit resume") {
+        await client.resumeSession(target);
+      } else {
+        await client.sendMessage({ ...target, text: "Check resume" });
+      }
+
+      if (phase !== "queued") {
+        expect((await list.stream.next()).value?.event).toMatchObject({
+          case: "session",
+          value: { sessionId: target.sessionId, state },
+        });
+      }
+      const { events } = await client.listSessionEvents(target);
+      chat = openWatch(
+        "watchSession",
+        events.at(-1)?.sequence ?? 0n,
+        fixture,
+        target,
+      );
+      expect((await chat.stream.next()).value?.event.case).toBe("caughtUp");
+
+      await client.deleteSession(target);
+      expect((await list.stream.next()).value?.event).toEqual({
+        case: "sessionDeleted",
+        value: expect.objectContaining({ sessionId: target.sessionId }),
+      });
+      const nextList = list.stream.next();
+      const nextChat = chat.stream.next();
+      await rs.runAllTimersAsync();
+      list.context.abort();
+      chat.context.abort();
+      await expect(nextList).resolves.toMatchObject({ done: true });
+      await expect(nextChat).resolves.toMatchObject({ done: true });
+
+      await expect(client.getSession(target)).rejects.toMatchObject({
+        code: Code.NotFound,
+      });
+      await expect(client.listSessionEvents(target)).rejects.toMatchObject({
+        code: Code.NotFound,
+      });
+      await expect(client.deleteSession(target)).rejects.toMatchObject({
+        code: Code.NotFound,
+      });
+      const result = await client.listSessions(organization);
+      expect(result.sessions.map(({ sessionId }) => sessionId)).not.toContain(
+        target.sessionId,
+      );
+    } finally {
+      list.context.abort();
+      chat?.context.abort();
+      rs.useRealTimers();
+    }
+  },
+);
+
+test("completes mock startup and both resume paths for retained sessions", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { client } = createSessionFixture(agentStepMs);
+    const paused = { ...organization, sessionId: MOCK_IDS.pausedSession };
+    const { session: created } = await client.createSession(startupRequest);
+    if (!created) throw new Error("Expected a created session");
+    const started = { ...organization, sessionId: created.sessionId };
+    await client.resumeSession(paused);
+    await rs.runAllTimersAsync();
+
+    for (const target of [paused, started]) {
+      expect((await client.getSession(target)).session?.state).toBe(
+        SessionState.WAITING_FOR_INPUT,
+      );
+    }
+    const startup = await client.listSessionEvents(started);
+    expect(startup.events.map(({ event }) => event.case)).toEqual(
+      expect.arrayContaining([
+        "hello",
+        "userMessageChunk",
+        "agentMessageChunk",
+        "turnEnded",
+      ]),
+    );
+
+    const { client: promptClient } = createSessionFixture(agentStepMs);
+    const { session: resuming } = await promptClient.sendMessage({
+      ...paused,
+      text: "Check resume",
+    });
+    expect(resuming?.state).toBe(SessionState.RESUMING);
+    await rs.runAllTimersAsync();
+    expect((await promptClient.getSession(paused)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    const transcript = await promptClient.listSessionEvents(paused);
+    expect(transcript.events.at(-3)?.event).toMatchObject({
+      case: "agentMessageChunk",
+      value: {
+        content: {
+          block: { case: "text", value: "I read your message: Check resume" },
+        },
+      },
+    });
+  } finally {
+    rs.useRealTimers();
+  }
 });
