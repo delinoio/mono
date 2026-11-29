@@ -3,7 +3,10 @@
 package testenv
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -16,8 +19,72 @@ import (
 func newObserveRelay() *FakeRelay {
 	return &FakeRelay{
 		changed:  make(chan struct{}),
+		closed:   make(chan struct{}),
 		streams:  map[uint64]*RelayStream{},
 		received: map[uint64]bool{},
+	}
+}
+
+func TestFakeRelayWaitFrameFindsFinalFrameAfterClosure(t *testing.T) {
+	t.Parallel()
+
+	r := newObserveRelay()
+	feed(r, 1, &ownsandv1.RelayStreamOpen{GrantId: "grant"})
+	want := datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamClose{})
+	cause := errors.New("receive failed")
+	ready := make(chan struct{})
+	sent := false
+	go r.read(func() (*ownsandv1.ConnectResponse, error) {
+		if sent {
+			return nil, cause
+		}
+		<-ready
+		sent = true
+		return &ownsandv1.ConnectResponse{Frame: want}, nil
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	match := func(f *ownsandv1.DataFrame) bool { return f.GetRelayStreamClose() != nil }
+	frame, err := r.waitFrame(ctx, "stream close", func(f *ownsandv1.DataFrame) bool {
+		if f.GetRelayStreamOpen() != nil {
+			close(ready)
+			select {
+			case <-r.Closed():
+			case <-ctx.Done():
+			}
+		}
+		return match(f)
+	})
+	if err != nil || frame != want {
+		t.Fatalf("wait racing with closure returned %v, %v, want stream close", frame, err)
+	}
+	buffered, err := r.waitFrame(ctx, "buffered stream close", match)
+	if err != nil || buffered != frame {
+		t.Fatalf("wait after closure returned %v, %v, want the buffered frame", buffered, err)
+	}
+}
+
+func TestFakeRelayWaitFrameReportsReceiveError(t *testing.T) {
+	t.Parallel()
+
+	r := newObserveRelay()
+	feed(r, 1, &ownsandv1.RelayStreamOpen{GrantId: "grant"})
+	cause := errors.New("receive failed")
+	ready := make(chan struct{})
+	go r.read(func() (*ownsandv1.ConnectResponse, error) {
+		<-ready
+		return nil, cause
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	frame, err := r.waitFrame(ctx, "stream close", func(f *ownsandv1.DataFrame) bool {
+		close(ready)
+		return f.GetRelayStreamClose() != nil
+	})
+	if frame != nil || !errors.Is(err, cause) {
+		t.Fatalf("wait for a missing frame returned %v, %v, want receive error %v", frame, err, cause)
 	}
 }
 
