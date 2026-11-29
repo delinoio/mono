@@ -369,9 +369,18 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 				e.clk.Advance(11 * time.Minute)
 				switch recovery {
 				case "exit":
-					e.rt.mu.Lock()
-					e.rt.vms[id].stop()
-					e.rt.mu.Unlock()
+					e.stopVM(id)
+					// Wait for the failed write before restoring storage. The
+					// revision read must close agent.json before removal on
+					// Windows. The record write can also sleep between rename
+					// retries, so this test needs a real clock.
+					deadline := time.Now().Add(5 * time.Second)
+					for !strings.Contains(logs.String(), "record lost sandbox failed") {
+						if time.Now().After(deadline) {
+							t.Fatalf("timed out waiting for the VM exit storage failure:\n%s", logs.String())
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
 				case "max TTL":
 					e.clk.Advance(2 * time.Hour)
 				}
@@ -382,7 +391,6 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 					want := ownsandv1.SandboxState_SANDBOX_STATE_DELETED
 					if recovery == "exit" {
 						want = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
-						waitState(t, e.m, id, want)
 					}
 					if got := e.sandboxState(id); got != want {
 						t.Fatalf("after %s, state %v, want %v", recovery, got, want)

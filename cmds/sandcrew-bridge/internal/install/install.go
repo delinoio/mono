@@ -183,12 +183,15 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 		adapterVersion := packageVersion(pkgDir)
 		agentVersion := resolvedVersion(pkgDir, globalModules, spec.Agent.Name)
 		if adapterVersion == spec.Adapter.Version && agentVersion == spec.Agent.Version {
-			result.AdapterPreinstalled = true
-			result.AdapterEntry = filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry))
-			i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "agent", spec.Agent.Name, "agent_version", agentVersion)
-			return result, nil
-		}
-		if adapterVersion != "" {
+			entry := filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry))
+			if info, err := os.Stat(entry); err == nil && info.Mode().IsRegular() {
+				result.AdapterPreinstalled = true
+				result.AdapterEntry = entry
+				i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "agent", spec.Agent.Name, "agent_version", agentVersion)
+				return result, nil
+			}
+			i.Logger.Info("preinstalled adapter has no regular entry file", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry)
+		} else if adapterVersion != "" {
 			i.Logger.Info("preinstalled adapter does not match the pins", "adapter_version", adapterVersion, "agent_version", agentVersion,
 				"pinned_adapter_version", spec.Adapter.Version, "pinned_agent_version", spec.Agent.Version)
 		}

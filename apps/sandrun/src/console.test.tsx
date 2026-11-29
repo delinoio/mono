@@ -727,10 +727,29 @@ describe("leave organization confirmation", () => {
     // These tests check the Leave action, not roster pagination. The full
     // Acme roster renders 200 rows with a role select each for the owner,
     // which took more than 5 seconds on loaded CI runners.
-    const { transport, calls } = gatedTransport(
-      "RemoveMember",
-      createMockTransport({ fillAcmeRoster: false }),
-    );
+    const mock = createMockTransport({ fillAcmeRoster: false });
+    const organizations = createClient(OrganizationService, mock);
+    let role: Role | undefined;
+    const organizationTransport = createRouterTransport((router) => {
+      router.rpc(
+        OrganizationService.method.getOrganization,
+        async (request) => {
+          const response = await organizations.getOrganization(request);
+          if (response.organization && role !== undefined) {
+            response.organization.callerRole = role;
+          }
+          return response;
+        },
+      );
+    });
+    const { transport, calls } = gatedTransport("RemoveMember", {
+      ...mock,
+      unary: (method, ...args) =>
+        (method.name === "GetOrganization"
+          ? organizationTransport
+          : mock
+        ).unary(method, ...args),
+    });
     const queryClient = trackQueryClient(
       new QueryClient({
         defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -761,6 +780,18 @@ describe("leave organization confirmation", () => {
       invalidate,
       path,
       setUserId: (userId: Auth["userId"]) => rerender(view(userId)),
+      async refreshRole(nextRole: Role) {
+        role = nextRole;
+        const queryKey = createConnectQueryKey({
+          schema: OrganizationService.method.getOrganization,
+          input: { organizationId },
+          transport,
+          cardinality: "finite",
+        });
+        await act(async () => {
+          await queryClient.refetchQueries({ queryKey, exact: true });
+        });
+      },
     };
   }
 
@@ -807,10 +838,13 @@ describe("leave organization confirmation", () => {
     );
     await click(await screen.findByRole("button", { name: leaveLabel }));
     const first = await screen.findByRole("alertdialog");
+    const staleConfirm = within(first).getByRole("button", {
+      name: leaveLabel,
+    });
     const historyLength = window.history.length;
 
     setUserId(undefined);
-    await click(within(first).getByRole("button", { name: leaveLabel }));
+    await click(staleConfirm);
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(calls).toHaveLength(0);
@@ -845,6 +879,50 @@ describe("leave organization confirmation", () => {
     await act(async () => calls[1].settle());
     await waitFor(() => expect(window.location.pathname).toBe("/"));
   });
+
+  test.each([
+    { role: Role.ADMIN, organizationId: MOCK_IDS.globex },
+    { role: Role.MEMBER, organizationId: MOCK_IDS.northwind },
+  ])(
+    "requires a fresh Leave confirmation after an owner role refresh from $role",
+    async ({ role, organizationId }) => {
+      const { calls, invalidate, path, refreshRole } = renderMembers(
+        organizationId,
+        MOCK_USER,
+      );
+      await click(await screen.findByRole("button", { name: leaveLabel }));
+      const dialog = await screen.findByRole("alertdialog");
+      const staleConfirm = within(dialog).getByRole("button", {
+        name: leaveLabel,
+      });
+
+      await refreshRole(Role.OWNER);
+      const navigation = screen.getByRole("navigation", {
+        name: "Organization",
+      });
+      await within(navigation).findByText("· Owner");
+      await click(staleConfirm);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
+      expect(calls).toHaveLength(0);
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe(path);
+
+      await refreshRole(role);
+      const opener = await screen.findByRole("button", { name: leaveLabel });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await click(opener);
+      const fresh = await screen.findByRole("alertdialog");
+      await refreshRole(role);
+      expect(screen.getByRole("alertdialog")).toBe(fresh);
+      await click(within(fresh).getByRole("button", { name: leaveLabel }));
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ organizationId, userId: MOCK_USER }),
+      ]);
+      await act(async () => calls[0].settle());
+      await waitFor(() => expect(window.location.pathname).toBe("/"));
+    },
+  );
 });
 
 describe("member removal confirmation", () => {

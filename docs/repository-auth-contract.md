@@ -30,7 +30,7 @@ Backend services must validate every Logto access token before they trust it. Fo
 
 - Read the issuer and JWKS URI from the tenant's OpenID Connect discovery document (`<tenant endpoint>/oidc/.well-known/openid-configuration`), or configure the issuer `<tenant endpoint>/oidc` and JWKS URI `<tenant endpoint>/oidc/jwks`.
 - Verify the signature with the tenant's JWKS keys, and verify the issuer and expiration.
-- Accounts and SandRun require a JSON `keys` array when they refresh the JWKS cache. A missing or null `keys` member preserves the cached keys and the last successful fetch time. The refresh attempt still starts the cooldown. An empty array replaces the cache with an empty key set and updates the successful fetch time.
+- Accounts, OwnSand and SandRun require a JSON `keys` array when they refresh the JWKS cache. A missing or null `keys` member preserves the cached keys and the last successful fetch time. The refresh attempt still starts the cooldown. An empty array replaces the cache with an empty key set and updates the successful fetch time.
 - Verify that the `aud` claim matches the service's own API resource indicator. For organization permissions without an API resource, `aud` is `urn:logto:organization:<id>`.
 - Split the space-separated `scope` claim and check the scopes the operation requires.
 - For organization-level API resources, check that the `organization_id` claim matches the organization in the request.
