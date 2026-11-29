@@ -534,7 +534,7 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
 	defer stop()
 	defer op.grant.streamEnded()
 	var stream serverStream
@@ -556,12 +556,12 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
-		// A response body read can finish successfully after the caller cancels.
-		if err := ctx.Err(); err != nil {
+		event := next()
+		if err := op.rec.checkStreamFrame(ctx, event.GetAccepted() != nil); err != nil {
 			at.err = err
 			return at
 		}
-		done := op.handleEvent(ctx, next(), &at, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
+		done := op.handleEvent(ctx, event, &at, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 		if at.accepted || !op.rec.inRecovery() {
 			// The agent accepted the continuation, or progress ended the
 			// window: the recovery budget no longer bounds the stream.
