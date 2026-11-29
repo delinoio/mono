@@ -1392,7 +1392,8 @@ describe("exec over the relay", () => {
         clock: h.clock,
         ids,
         dataPath: h.client.dataPath,
-        relay: h.client.relay,
+        apiOrigin: h.client.origin,
+        relayFor: () => h.client.relay,
         sandboxes: h.client.sandboxes,
         activity: new ActivityRegistry(),
         logger: undefined,
@@ -1406,10 +1407,10 @@ describe("exec over the relay", () => {
     const acquire = () =>
       h.clock.run(keeper.acquire(RelayCallKind.ServerStream, undefined));
 
-    const previousId = await acquire();
+    const { id: previousId } = await acquire();
     keeper.discard();
     await expect(acquire()).rejects.toMatchObject({ code: Code.Internal });
-    await expect(acquire()).resolves.toBe("grant-2");
+    await expect(acquire()).resolves.toMatchObject({ id: "grant-2" });
 
     const auths = h.api.callsOf("AuthorizeRelay");
     expect(auths).toHaveLength(3);

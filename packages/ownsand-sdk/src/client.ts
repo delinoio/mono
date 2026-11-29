@@ -56,6 +56,7 @@ import {
   type PeerConnectionConstructor,
   runtimePeerConnection,
 } from "./p2p/webrtc.ts";
+import { RelayClients } from "./relay/clients.ts";
 import { type OperationContext } from "./relay/context.ts";
 import { backoffMs, FixedBudget } from "./relay/recovery.ts";
 import { Sandbox } from "./sandbox.ts";
@@ -150,6 +151,8 @@ export class OwnSandClient {
   readonly #logger: Logger | undefined;
   readonly #Peer: PeerConnectionConstructor | undefined;
   readonly #forced: DataPathTransport | undefined;
+  /** `RelayService` clients by canonical relay origin. */
+  readonly #relays: RelayClients;
 
   constructor(options: OwnSandClientOptions = {}) {
     const env = options.env ?? processEnv();
@@ -174,15 +177,21 @@ export class OwnSandClient {
       options.webrtc === false
         ? undefined
         : (options.webrtc?.RTCPeerConnection ?? runtimePeerConnection());
-    const transport: Transport = createApiTransport({
-      origin: this.origin,
-      credential,
-      organizationId: this.organizationId,
-      fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
-      logger: options.logger,
-      activity: this.#activity,
-      now: () => this.#clock.now(),
-    });
+    const fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    // Every transport shares the credential, fetch, logger, activity
+    // registry and clock; only the origin differs. Each transport sends the
+    // credential only to its own origin.
+    const transportFor = (origin: string): Transport =>
+      createApiTransport({
+        origin,
+        credential,
+        organizationId: this.organizationId,
+        fetch,
+        logger: options.logger,
+        activity: this.#activity,
+        now: () => this.#clock.now(),
+      });
+    const transport = transportFor(this.origin);
     this.organizations = createClient(OrganizationService, transport);
     this.members = createClient(MemberService, transport);
     this.devices = createClient(DeviceService, transport);
@@ -192,6 +201,7 @@ export class OwnSandClient {
     this.dataPath = createClient(DataPathService, transport);
     this.relay = createClient(RelayService, transport);
     this.billing = createClient(BillingService, transport);
+    this.#relays = new RelayClients(this.origin, this.relay, transportFor);
   }
 
   #org(override: string | undefined): string {
@@ -226,7 +236,8 @@ export class OwnSandClient {
       clock: this.#clock,
       ids: this.#ids,
       dataPath: this.dataPath,
-      relay: this.relay,
+      apiOrigin: this.origin,
+      relayFor: (origin) => this.#relays.get(origin),
       sandboxes: this.sandboxes,
       activity: this.#activity,
       logger: this.#logger,

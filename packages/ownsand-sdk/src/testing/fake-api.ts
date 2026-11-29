@@ -42,6 +42,8 @@ export class Hang {}
 export type StreamStep = Message | Sleep | Disconnect | Eof | Trickle | Hang;
 
 export interface CallRecord {
+  /** The origin that the call went to. */
+  origin: string;
   path: string;
   method: string;
   headers: Headers;
@@ -231,7 +233,13 @@ export class FakeApi {
     const call: CallContext = { headers, signal, index };
     if (method.methodKind === "unary") {
       const request = fromBinary(method.input, body);
-      this.calls.push({ path, method: method.name, headers, request });
+      this.calls.push({
+        origin: url.origin,
+        path,
+        method: method.name,
+        headers,
+        request,
+      });
       const handler = this.#unary.get(path);
       if (handler === undefined) {
         return this.#unaryError(
@@ -276,7 +284,13 @@ export class FakeApi {
     }
     // Server streaming: one enveloped request message.
     const request = fromBinary(method.input, body.subarray(5));
-    this.calls.push({ path, method: method.name, headers, request });
+    this.calls.push({
+      origin: url.origin,
+      path,
+      method: method.name,
+      headers,
+      request,
+    });
     const handler = this.#stream.get(path);
     const clock = this.#clock;
     const output = method.output;

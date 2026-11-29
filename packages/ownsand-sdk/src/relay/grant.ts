@@ -9,6 +9,7 @@ import {
 } from "../errors.ts";
 import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
 import type { AuthorizeRelayResponse } from "@delino/ownsand-protos/v1/data_path_pb";
+import { resolveRelayOrigin } from "../connection.ts";
 import { LogEvent, safeLog } from "../logger.ts";
 import { type OperationContext, Timing, throwIfAborted } from "./context.ts";
 import { backoffMs, FixedBudget, type RetryBudget } from "./recovery.ts";
@@ -31,8 +32,21 @@ export enum RelayCallKind {
   WriteChunk = "write_chunk",
 }
 
+/** A relay grant that a new relay call may use. */
+export interface AcquiredGrant {
+  /** The relay grant ID. */
+  readonly id: string;
+  /**
+   * The canonical relay origin of the grant: the `relay_origin` of its own
+   * `AuthorizeRelayResponse`, or the API origin when that field is empty.
+   * The relay calls of the grant go to this origin.
+   */
+  readonly origin: string;
+}
+
 interface Grant {
   readonly id: string;
+  readonly origin: string;
   /** Monotonic expiry, measured from receipt with `expires_in`. */
   readonly expiresAt: number;
   /** True until the first stream of the grant starts. */
@@ -69,16 +83,16 @@ export class GrantKeeper {
   }
 
   /**
-   * Returns a grant ID that is valid for a new call of `callKind`. It
-   * authorizes or renews when needed. Outside recovery each authorization
-   * gets its own 60-second retry window; in recovery the window's budget
-   * applies.
+   * Returns a grant that is valid for a new call of `callKind`, with the
+   * relay origin of that grant. It authorizes or renews when needed.
+   * Outside recovery each authorization gets its own 60-second retry window;
+   * in recovery the window's budget applies.
    */
   async acquire(
     callKind: RelayCallKind,
     signal: AbortSignal | undefined,
     budget?: RetryBudget,
-  ): Promise<string> {
+  ): Promise<AcquiredGrant> {
     if (this.#streamOpen) {
       throw new Error("relay grant: a stream of the grant is still open");
     }
@@ -87,7 +101,7 @@ export class GrantKeeper {
       grant !== undefined &&
       (grant.fresh || !this.#needsRenewal(grant, callKind))
     ) {
-      return grant.id;
+      return { id: grant.id, origin: grant.origin };
     }
     return this.#authorize(signal, budget ?? new FixedBudget(this.#ctx.clock));
   }
@@ -143,7 +157,7 @@ export class GrantKeeper {
   async #authorize(
     signal: AbortSignal | undefined,
     budget: RetryBudget,
-  ): Promise<string> {
+  ): Promise<AcquiredGrant> {
     const authorizationId = this.#ctx.ids.next();
     const replacesGrantId = this.#lastGrantId;
     let lastError: unknown;
@@ -226,6 +240,16 @@ export class GrantKeeper {
           Code.Internal,
         );
       }
+      // An unacceptable relay origin ends the operation like a missing grant
+      // ID: the last valid grant stays the one to replace, and no relay call
+      // goes to that origin. The error does not quote the value.
+      const origin = resolveRelayOrigin(res.relayOrigin, this.#ctx.apiOrigin);
+      if (origin === undefined) {
+        throw new ConnectError(
+          "AuthorizeRelay response has an invalid relay origin",
+          Code.Internal,
+        );
+      }
       const receivedAt = this.#ctx.clock.now();
       const expiresInMs =
         res.expiresIn === undefined
@@ -234,6 +258,7 @@ export class GrantKeeper {
             Math.floor(res.expiresIn.nanos / 1e6);
       this.#grant = {
         id: res.grantId,
+        origin,
         expiresAt: receivedAt + expiresInMs,
         fresh: true,
       };
@@ -243,7 +268,7 @@ export class GrantKeeper {
         sandboxId: this.#ctx.sandboxId,
         reason: replacesGrantId === undefined ? "authorized" : "renewed",
       });
-      return res.grantId;
+      return { id: res.grantId, origin };
     }
   }
 
