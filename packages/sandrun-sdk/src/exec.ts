@@ -14,6 +14,8 @@ import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError, SandRunError } from "./errors.ts";
 import { UuidV7Generator } from "./uuidv7.ts";
 
+const HEALTHY_IDLE_STREAM_MS = 120_000;
+
 /** The output stream of an exec. */
 export enum OutputStream {
   Stdout = "stdout",
@@ -121,10 +123,12 @@ export interface ExecHelperOptions {
  * - The server ends each stream before 14 minutes with an OK status and no
  *   final event. After such an end, and after a retryable failure, the
  *   helper continues with `AttachDevSessionExec` from the next stdout and
- *   stderr offsets. A clean end continues at once. Failures wait with
- *   exponential backoff from 1 second to 30 seconds. The first start event
- *   resets the backoff and yields Started. New output and truncation that
- *   advances either offset also reset the backoff.
+ *   stderr offsets. A clean end resets the backoff and continues at once
+ *   if the stream made command progress or stayed open for at least two
+ *   minutes after its first keepalive or replayed start. Other clean ends
+ *   and retryable failures wait with exponential backoff from 1 second to
+ *   30 seconds. The first start event resets the backoff and yields Started.
+ *   New output and truncation that advances either offset also reset it.
  * - It yields output in order and without duplicates, and reports output
  *   that it never received as `OutputLost`.
  * - After it delivers a terminal event, it closes the active stream. If
@@ -265,6 +269,7 @@ export async function* execDevSession(
         : undefined;
     let cause: unknown;
     let progressed = false;
+    let idleSince: number | undefined;
     try {
       const stream: AsyncIterable<
         ExecDevSessionResponse | AttachDevSessionExecResponse
@@ -286,6 +291,14 @@ export async function* execDevSession(
           return;
         }
         const event = message.event?.event;
+        if (
+          !progressed &&
+          idleSince === undefined &&
+          (event?.case === "keepalive" ||
+            (event?.case === "started" && started))
+        ) {
+          idleSince = clock.now();
+        }
         if (event?.case === undefined || event.case === "keepalive") {
           continue;
         }
@@ -339,7 +352,12 @@ export async function* execDevSession(
     if (signal?.aborted) {
       return;
     }
-    if (cause === undefined) {
+    if (
+      cause === undefined &&
+      (progressed ||
+        (idleSince !== undefined &&
+          clock.now() - idleSince >= HEALTHY_IDLE_STREAM_MS))
+    ) {
       failures = 0;
     } else {
       failures = progressed ? 1 : failures + 1;
