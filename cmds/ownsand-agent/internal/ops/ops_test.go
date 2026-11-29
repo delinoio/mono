@@ -88,9 +88,10 @@ type envOptions struct {
 	// wrap lets a test observe or pause the calls of the dispatcher into the
 	// sandbox manager; nil passes the manager itself.
 	wrap func(*sandboxes.Manager) ops.Sandboxes
-	// maxHeldExecs overrides the per-sandbox limit, and execLog captures dispatcher logs.
-	maxHeldExecs int
-	execLog      *slog.Logger
+	// The held-record limits and dispatcher logger can be overridden in tests.
+	maxHeldExecs   int
+	maxHeldFileOps int
+	execLog        *slog.Logger
 }
 
 func newEnvWith(t *testing.T, o envOptions) *env {
@@ -117,7 +118,9 @@ func newEnvWith(t *testing.T, o envOptions) *env {
 		o.execLog = logger
 	}
 	dispatcherOpts := ops.Options{Now: e.clk.Now, Logger: o.execLog}
-	e.d, err = ops.New(dispatcherSandboxes, st, ops.WithMaxHeldExecsForTest(dispatcherOpts, o.maxHeldExecs))
+	dispatcherOpts = ops.WithMaxHeldExecsForTest(dispatcherOpts, o.maxHeldExecs)
+	dispatcherOpts = ops.WithMaxHeldFileOpsForTest(dispatcherOpts, o.maxHeldFileOps)
+	e.d, err = ops.New(dispatcherSandboxes, st, dispatcherOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1424,6 +1427,216 @@ func TestReadAndWrite(t *testing.T) {
 	if out, _, _ := e.handle(r, nil); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("expired read: %+v", out)
 	}
+}
+
+func (e *env) readReq(path string) *ownsandv1.ReadFileRequest {
+	return &ownsandv1.ReadFileRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox,
+		ReadId: newID(e.t), Path: path, BindingSalt: salt(),
+	}
+}
+
+func (e *env) requireGuestNotFound(req *ownsandv1.ReadFileRequest) {
+	e.t.Helper()
+	out, _, accepted := e.handle(req, nil)
+	if !accepted || out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		e.t.Fatalf("expected the guest to report a missing file: outcome %+v, accepted %v", out, accepted)
+	}
+}
+
+func (e *env) requireFileOpError(req proto.Message, code ownsandv1.ErrorCode, message string) {
+	e.t.Helper()
+	out, frames, accepted := e.handle(req, nil)
+	if accepted || out.Error.GetCode() != code || out.Error.GetMessage() != message ||
+		len(frames) != 1 || !proto.Equal(frames[0].GetError(), out.Error) {
+		e.t.Fatalf("expected agent error %s %q: outcome %+v, frames %v, accepted %v", code, message, out, frames, accepted)
+	}
+	if code == ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED && out.Terminal {
+		e.t.Fatal("capacity rejection must allow a retry")
+	}
+}
+
+const (
+	fileOpExpiredMessage  = "operation expired, or the caller's clock may be behind"
+	fileOpCapacityMessage = "agent file operation capacity for this sandbox reached"
+)
+
+func TestFileOpHeldLimitEvictsOldestIdle(t *testing.T) {
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
+	path := filepath.Join(t.TempDir(), "missing")
+	first, second := e.readReq(path), e.readReq(path)
+	e.requireGuestNotFound(first)
+	e.clk.Advance(time.Second)
+	e.requireGuestNotFound(second)
+	e.requireGuestNotFound(e.readReq(path))
+	e.requireFileOpError(first, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
+	e.requireGuestNotFound(second)
+}
+
+type holdFileReadSink struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *holdFileReadSink) Send(ctx context.Context, _ *ownsandv1.DataFrame) error {
+	s.once.Do(func() { close(s.started) })
+	select {
+	case <-s.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// holdFileRead waits for the first response and holds the stream open until
+// the returned function releases it and waits for completion.
+func (e *env) holdFileRead(req *ownsandv1.ReadFileRequest) func() {
+	e.t.Helper()
+	s := &holdFileReadSink{started: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	done := make(chan struct{})
+	var out ops.Outcome
+	go func() {
+		defer close(done)
+		out = e.d.Handle(ctx, ops.Request{
+			Frame: datapath.MustNewFrame(7, req.GetSandboxId(), req), SandboxID: req.GetSandboxId(),
+		}, s)
+	}()
+	e.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	select {
+	case <-s.started:
+		// The request ran far enough for the guest to send a response.
+	case <-done:
+		e.t.Fatalf("read ended before the first response: %+v", out)
+	case <-ctx.Done():
+		e.t.Fatal("timed out waiting for the first read response")
+	}
+	return func() {
+		e.t.Helper()
+		close(s.release)
+		<-done
+		if !out.Finished {
+			e.t.Fatalf("released read did not finish: %+v", out)
+		}
+	}
+}
+
+func TestFileOpHeldLimitRejectsWhenAllOpen(t *testing.T) {
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := e.holdFileRead(e.readReq(path))
+	releaseSecond := e.holdFileRead(e.readReq(path))
+	third := e.readReq(path)
+	e.requireFileOpError(third, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, fileOpCapacityMessage)
+	// A second request with the same ID and a different digest must still
+	// reach the capacity check, because rejection leaves no record.
+	changed := proto.Clone(third).(*ownsandv1.ReadFileRequest)
+	changed.BindingSalt = salt()
+	e.requireFileOpError(changed, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, fileOpCapacityMessage)
+	release()
+	out, _, accepted := e.handle(third, nil)
+	if !out.Finished || !accepted {
+		t.Fatalf("retry after release: outcome %+v, accepted %v", out, accepted)
+	}
+	releaseSecond()
+}
+
+func TestFileOpHeldLimitCountsWrites(t *testing.T) {
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
+	dir := t.TempDir()
+	w := &ownsandv1.WriteFileRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox, WriteId: newID(t),
+		Path: filepath.Join(dir, "file"), BindingSalt: salt(), Data: []byte("x"),
+	}
+	if out, frames, _ := e.handle(w, nil); out.Error != nil || len(frames) != 1 ||
+		frames[0].GetFileWriteResult().GetLength() != 1 {
+		t.Fatalf("first write chunk: outcome %+v, frames %v", out, frames)
+	}
+	e.clk.Advance(time.Second)
+	path := filepath.Join(dir, "missing")
+	e.requireGuestNotFound(e.readReq(path))
+	e.requireGuestNotFound(e.readReq(path))
+	cont := &ownsandv1.WriteFileRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox, WriteId: w.GetWriteId(),
+		Offset: 1, Data: []byte("y"),
+	}
+	e.requireFileOpError(cont, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
+}
+
+func TestFileOpHeldLimitPerSandbox(t *testing.T) {
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 1})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := e.holdFileRead(e.readReq(path))
+	e.requireFileOpError(e.readReq(path), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, fileOpCapacityMessage)
+	e.sandbox = e.createSandbox()
+	otherPath := filepath.Join(dir, "other")
+	if err := os.WriteFile(otherPath, []byte("world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, frames, accepted := e.handle(e.readReq(otherPath), nil)
+	if !out.Finished || !accepted || len(frames) == 0 ||
+		last(frames).GetFileReadEvent().GetEnd().GetSizeBytes() != 5 {
+		t.Fatalf("read in other sandbox: outcome %+v, frames %v, accepted %v", out, frames, accepted)
+	}
+	release()
+}
+
+func TestFileOpHeldLimitRejectLog(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 1, execLog: logger})
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := e.holdFileRead(e.readReq(path))
+	req := e.readReq(path)
+	reject := func() {
+		e.requireFileOpError(req, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, fileOpCapacityMessage)
+	}
+	readWarning := func(count int) {
+		t.Helper()
+		var rec struct {
+			Level     string `json:"level"`
+			Message   string `json:"msg"`
+			SandboxID string `json:"sandbox_id"`
+			Limit     int    `json:"limit"`
+			Rejected  int    `json:"rejected"`
+		}
+		line, err := logs.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("warning missing: %v", err)
+		}
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Level != "WARN" || rec.Message != "file operation rejected at sandbox capacity" ||
+			rec.SandboxID != e.sandbox || rec.Limit != 1 || rec.Rejected != count {
+			t.Fatalf("warning %s, want sandbox %s limit 1 rejected %d", line, e.sandbox, count)
+		}
+		if logs.Len() != 0 {
+			t.Fatalf("unexpected extra logs: %s", &logs)
+		}
+	}
+	for range 10 {
+		reject()
+	}
+	readWarning(1)
+	e.clk.Advance(5 * time.Second)
+	reject()
+	readWarning(10)
+	release()
 }
 
 func TestExecContextCanceledWhenForwardingEnds(t *testing.T) {
