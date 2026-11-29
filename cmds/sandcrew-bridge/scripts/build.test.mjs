@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -45,4 +47,22 @@ test("arguments and environment set the version", () => {
   assert.throws(() => parseArgs(["--version", "1 -X x=y"], {}));
   assert.throws(() => parseArgs(["--unknown", "x"], {}));
   assert.throws(() => parseArgs(["--commit"], {}));
+});
+
+test("the build rejects a nonempty custom output directory before building", (t) => {
+  const out = mkdtempSync(join(tmpdir(), "sandcrew-bridge-build-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const sentinel = join(out, "unrelated.txt");
+  writeFileSync(sentinel, "keep this file");
+
+  const result = spawnSync(
+    process.execPath,
+    [join(packageDir, "scripts/build.mjs"), "--out", out, "--commit", "abc"],
+    { encoding: "utf8", env: { ...process.env, PATH: out } },
+  );
+
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`output directory is not empty: ${out}`));
+  assert.equal(result.stdout, "");
+  assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
 });
