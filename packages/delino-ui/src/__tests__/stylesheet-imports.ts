@@ -42,10 +42,37 @@ const cssToken = new RegExp(
   String.raw`${cssComment}|${cssString}|\\[\s\S]|@[-\w\u0080-\uffff]+|\s+|.`,
   "gs",
 );
+// A hex escape may consume one CSS whitespace character (CRLF counts as one).
+const cssHexEscape = String.raw`[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?`;
+const cssSimpleEscape = String.raw`[^0-9a-fA-F\r\n\f]`;
+const cssUnquotedUrl = String.raw`(?:\\(?:${cssHexEscape}|${cssSimpleEscape})|[^\s"'()\\])+`;
 const cssImportTarget = new RegExp(
-  String.raw`${cssTrivia}(?:(${cssString})|url\(${cssTrivia}(?:(${cssString})|([^\s"'()]+))${cssTrivia}\))`,
+  String.raw`${cssTrivia}(?:(${cssString})|url\(${cssTrivia}(?:(${cssString})|(${cssUnquotedUrl}))${cssTrivia}\))`,
   "iy",
 );
+
+const cssTargetEscape = new RegExp(
+  String.raw`\\(?:(${cssHexEscape})|(${cssSimpleEscape})|\r\n|[\r\n\f])`,
+  "gu",
+);
+
+function decodeCssTarget(target: string): string {
+  return target.replace(cssTargetEscape, (_, hex, character) => {
+    if (hex === undefined) {
+      // An escaped newline in a quoted target is a line continuation.
+      return character ?? "";
+    }
+    const codePoint = Number.parseInt(hex, 16);
+    if (
+      codePoint === 0 ||
+      codePoint > 0x10ffff ||
+      (codePoint >= 0xd800 && codePoint <= 0xdfff)
+    ) {
+      return "\uFFFD";
+    }
+    return String.fromCodePoint(codePoint);
+  });
+}
 
 function cssImportsUiSdkStylesheet(source: string): boolean {
   let depth = 0;
@@ -60,7 +87,9 @@ function cssImportsUiSdkStylesheet(source: string): boolean {
       const target = cssImportTarget.exec(source);
       if (target) {
         const quoted = target[1] ?? target[2];
-        if (isUiSdkStylesheet(quoted ? quoted.slice(1, -1) : target[3])) {
+        const specifier =
+          quoted === undefined ? target[3] : quoted.slice(1, -1);
+        if (isUiSdkStylesheet(decodeCssTarget(specifier))) {
           return true;
         }
       }

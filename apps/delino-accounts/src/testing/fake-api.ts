@@ -715,8 +715,9 @@ export function createFakeApi({
         account.subscription.cancelAtPeriodEnd = true;
         return { subscription: subscription(account) };
       },
-      resumeSubscription(req) {
+      async resumeSubscription(req) {
         record("ResumeSubscription", req);
+        await awaitDeferredCall(api, "ResumeSubscription");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         account.subscription.cancelAtPeriodEnd = false;
         return { subscription: subscription(account) };

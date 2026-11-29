@@ -127,7 +127,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
         />
         {configured ? (
           <>
-            <Button onClick={() => signIn(token)}>
+            <Button
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => signIn(token)}
+            >
               {t("invitation.signIn.action")}
             </Button>
             <SignInFailureNotice />
@@ -151,6 +154,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       <div className="actions">
         <Button
           key={attempt}
+          pendingAnnouncement={t("common.loading")}
           onClick={async () => {
             const clicked = currentAttempt.current;
             const response = await accept

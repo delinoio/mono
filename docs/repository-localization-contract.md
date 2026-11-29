@@ -16,6 +16,8 @@ Keep every user-visible text in the source catalog, not in components: headings,
 
 `delino-site` and `delino-docs` keep English routes at their existing paths. Other languages use `/<lang>/`, for example `/ko/` and `/zh-Hans/`. Rspress owns the language menu, navigation, search and the HTML `lang` attribute, and does not redirect by browser language. Pages live in `docs/<lang>/`; navigation, sidebar and theme texts come from the app catalog. Links between Delino Site and Delino Docs keep the selected language.
 
+The desktop language button names the current language and its purpose. Enter, Space, and pointer activation open the locale links. Escape closes the list and returns focus to the button when focus is inside the control. Both apps use the same patch to the pinned Rspress desktop control. Remove the patch when Rspress provides equivalent keyboard behavior.
+
 The `theme.*` catalog entries originate from the pinned Rspress theme and keep its MIT license. Keep `i18n/NOTICE` and `i18n/RSPRESS-LICENSE` in each Rspress app.
 
 ### React apps
