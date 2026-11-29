@@ -930,18 +930,47 @@ func TestLoginWithoutConfiguration(t *testing.T) {
 }
 
 func TestMemberAcceptReadsSecretFromStdinOrFile(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		contents string
+		fromFile bool
+	}{
+		{name: "stdin", contents: "osi_from_stdin\n"},
+		{name: "file without newline", contents: " osi_from_stdin ", fromFile: true},
+		{name: "file with newline", contents: " osi_from_stdin \nignored second line\n", fromFile: true},
+		{name: "file at read limit", contents: strings.Repeat(" ", 4096-len("osi_from_stdin")) + "osi_from_stdinignored", fromFile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			args := []string{"--no-color", "member", "accept"}
+			if tc.fromFile {
+				file := filepath.Join(t.TempDir(), "secret")
+				if err := os.WriteFile(file, []byte(tc.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--secret-file", file)
+			} else {
+				r.stdin = tc.contents
+			}
+			if res := r.run(args...); res.code != ExitOK {
+				t.Fatalf("member accept: %+v", res)
+			}
+			if calls := r.f.callNames(); !slices.Equal(calls, []string{"AcceptInvitation"}) {
+				t.Errorf("want one AcceptInvitation request, got %v", calls)
+			}
+		})
+	}
+}
+
+func TestMemberAcceptMissingSecretFile(t *testing.T) {
 	r := newRunner(t)
-	r.stdin = "osi_from_stdin\n"
-	if res := r.run("member", "accept"); res.code != 0 {
-		t.Fatalf("stdin: %+v", res)
+	missing := filepath.Join(t.TempDir(), "missing")
+	res := r.run("--no-color", "member", "accept", "--secret-file", missing)
+	if res.code != ExitError || res.stdout != "" || !strings.HasPrefix(res.stderr, "error: open the secret file: ") {
+		t.Errorf("want the secret-file open error, got %+v", res)
 	}
-	file := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(file, []byte("osi_from_stdin"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.stdin = ""
-	if res := r.run("member", "accept", "--secret-file", file); res.code != 0 {
-		t.Fatalf("file: %+v", res)
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Errorf("API received calls for a missing secret file: %v", calls)
 	}
 }
 

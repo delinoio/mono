@@ -205,35 +205,45 @@ func TestFileReadFIFOWithoutReaderEndsOnCancel(t *testing.T) {
 	}
 }
 
-// A FIFO with a reader receives the bytes, as before.
+// A FIFO with a reader receives the complete download and reaches EOF.
 func TestFileReadFIFOWithReaderReceivesBytes(t *testing.T) {
 	r := newRunner(t)
-	r.stdin = "fifo contents"
-	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
+	const want = "fifo contents"
+	r.stdin = want
+	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != ExitOK {
 		t.Fatalf("write: %+v", res)
 	}
 	fifo := makeFIFO(t)
-	got := make(chan []byte, 1)
-	go func() {
-		f, err := os.Open(fifo)
-		if err != nil {
-			got <- nil
-			return
-		}
-		defer f.Close()
-		b, _ := io.ReadAll(f)
-		got <- b
-	}()
-	if res := r.run("file", "read", "--to", fifo, r.f.sb, "/tmp/x"); res.code != 0 {
-		t.Fatalf("read --to FIFO: %+v", res)
+	fd, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatalf("open FIFO reader: %v", err)
 	}
+	defer syscall.Close(fd)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan result, 1)
+	go func() {
+		done <- r.runCtx(ctx, "file", "read", "--to", fifo, r.f.sb, "/tmp/x")
+	}()
+
+	// The payload fits in the FIFO buffer. Wait for the command to close
+	// the writer so the test cannot see EOF before the writer opens.
 	select {
-	case b := <-got:
-		if string(b) != "fifo contents" {
-			t.Fatalf("FIFO received %q", b)
+	case res := <-done:
+		if res.code != ExitOK {
+			t.Fatalf("read --to FIFO: %+v", res)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the reader received nothing")
+	case <-ctx.Done():
+		t.Fatalf("wait for FIFO download: %v", ctx.Err())
+	}
+
+	got, err := io.ReadAll(testFIFOReader{ctx: ctx, fd: fd})
+	if err != nil {
+		t.Fatalf("read FIFO through EOF: %v", err)
+	}
+	if string(got) != want {
+		t.Fatalf("FIFO received %q, want %q", got, want)
 	}
 }
 

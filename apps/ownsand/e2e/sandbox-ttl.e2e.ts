@@ -6,6 +6,31 @@ import { CreateSandboxRequestSchema } from "@delino/ownsand-protos/v1/sandbox_pb
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+const SANDBOXES = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
+const IDLE_TTL = "Idle TTL (minutes)";
+const MAX_TTL = "Maximum TTL (hours)";
+
+const testCreateForm = test.extend<{
+  creates: () => Promise<{ request: string; sandboxId: string }[]>;
+}>({
+  creates: async ({ app, browser, screen }, use) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-create-response", "valid");
+      return true;
+    });
+    await app.open(SANDBOXES);
+    await screen.getByRole("button", "Create sandbox").tap();
+    await use(() =>
+      browser.evaluate(() =>
+        JSON.parse(sessionStorage.getItem("ownsand-e2e-creates") ?? "[]"),
+      ),
+    );
+  },
+});
+
 describe("sandbox create TTLs", () => {
   test("rejects an over-limit TTL and replays a corrected subsecond create", async ({
     app,
@@ -57,57 +82,126 @@ describe("sandbox create TTLs", () => {
     expect(result.maxOffset).toBe(sevenDaysNanos);
   });
 
-  test("creates a sandbox with the console form defaults", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const sandboxesPath =
-      "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await browser.evaluate(() => {
-      sessionStorage.setItem("ownsand-e2e-create-response", "valid");
-      return true;
-    });
-    await app.open(sandboxesPath);
-    await screen.getByRole("button", "Create sandbox").tap();
-    const dialog = screen.getByRole("dialog", "Create a sandbox");
-    await dialog.getByRole("button", "Create").tap();
+  testCreateForm(
+    "creates a sandbox with the console form defaults",
+    async ({ app, browser, screen, creates }) => {
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      await dialog.getByRole("button", "Create").tap();
 
-    await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
-    const [recordedCreate] = await browser.evaluate(
-      () =>
-        JSON.parse(sessionStorage.getItem("ownsand-e2e-creates") ?? "[]") as {
-          request: string;
-          sandboxId: string;
-        }[],
-    );
-    assert(recordedCreate, "The fixture did not record CreateSandbox");
-    await expect(browser).toHaveURL(
-      `${sandboxesPath}/${recordedCreate.sandboxId}`,
-    );
+      await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+      const [recordedCreate] = await creates();
+      assert(recordedCreate, "The fixture did not record CreateSandbox");
+      await expect(browser).toHaveURL(
+        `${SANDBOXES}/${recordedCreate.sandboxId}`,
+      );
 
-    const { idleTtl, maxTtl } = fromJsonString(
-      CreateSandboxRequestSchema,
-      recordedCreate.request,
-    );
-    expect(idleTtl?.seconds, "Idle TTL seconds").toBe(3_600n);
-    expect(idleTtl?.nanos, "Idle TTL nanoseconds").toBe(0);
-    expect(maxTtl?.seconds, "Maximum TTL seconds").toBe(86_400n);
-    expect(maxTtl?.nanos, "Maximum TTL nanoseconds").toBe(0);
+      const { idleTtl, maxTtl } = fromJsonString(
+        CreateSandboxRequestSchema,
+        recordedCreate.request,
+      );
+      expect(idleTtl?.seconds, "Idle TTL seconds").toBe(3_600n);
+      expect(idleTtl?.nanos, "Idle TTL nanoseconds").toBe(0);
+      expect(maxTtl?.seconds, "Maximum TTL seconds").toBe(86_400n);
+      expect(maxTtl?.nanos, "Maximum TTL nanoseconds").toBe(0);
 
-    const detail = (term: string) =>
-      browser.locator(`dt:text-is("${term}") + dd`);
-    await expect(detail("Idle TTL")).toHaveText("1 h");
-    await expect(detail("Maximum TTL")).toHaveText("1 d");
-    for (const term of ["Idle deadline", "Maximum deadline"]) {
-      const deadline = detail(term);
-      await expect(deadline).toBeVisible();
-      await expect(deadline).toHaveText(/\S/);
-      await expect(deadline).not.toHaveText("—");
+      const detail = (term: string) =>
+        browser.locator(`dt:text-is("${term}") + dd`);
+      await expect(detail("Idle TTL")).toHaveText("1 h");
+      await expect(detail("Maximum TTL")).toHaveText("1 d");
+      for (const term of ["Idle deadline", "Maximum deadline"]) {
+        const deadline = detail(term);
+        await expect(deadline).toBeVisible();
+        await expect(deadline).toHaveText(/\S/);
+        await expect(deadline).not.toHaveText("—");
+      }
+      await app.screenshot("sandbox-created-with-default-ttls");
+    },
+  );
+
+  const invalidTtls = [
+    {
+      label: IDLE_TTL,
+      draft: "0",
+      correction: "1",
+      error: "Enter an idle TTL greater than zero.",
+      idleSeconds: 60n,
+      maxSeconds: 86_400n,
+    },
+    {
+      label: MAX_TTL,
+      draft: "0",
+      correction: "1",
+      error: "Enter a maximum TTL greater than zero.",
+      idleSeconds: 3_600n,
+      maxSeconds: 3_600n,
+    },
+    {
+      label: MAX_TTL,
+      draft: "169",
+      correction: "168",
+      error: "The maximum TTL is at most 7 days (168 hours).",
+      idleSeconds: 3_600n,
+      maxSeconds: 604_800n,
+    },
+  ];
+  for (const ttl of invalidTtls) {
+    for (const action of ["Enter", "Tab then Create"]) {
+      testCreateForm(
+        `validates ${ttl.label} of ${ttl.draft} on ${action}`,
+        async ({ browser, screen, creates }) => {
+          const dialog = screen.getByRole("dialog", "Create a sandbox");
+          const field = dialog.getByLabel(ttl.label);
+          const submit = async () => {
+            if (action === "Enter") {
+              await browser.keyboard.press("Enter");
+            } else {
+              await browser.keyboard.press("Tab");
+              await dialog.getByRole("button", "Create").tap();
+            }
+          };
+
+          await field.fill(ttl.draft);
+          await submit();
+          await expect(dialog.getByText(ttl.error)).toBeVisible();
+          await expect(field).toHaveAttribute("aria-invalid", "true");
+          await expect(field).toHaveValue(ttl.draft);
+          await expect(dialog).toBeVisible();
+          expect(await creates()).toEqual([]);
+
+          await field.fill(ttl.correction);
+          await submit();
+          await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+          const recorded = await creates();
+          expect(recorded).toHaveLength(1);
+          const { idleTtl, maxTtl } = fromJsonString(
+            CreateSandboxRequestSchema,
+            recorded[0]!.request,
+          );
+          expect(idleTtl?.seconds).toBe(ttl.idleSeconds);
+          expect(idleTtl?.nanos).toBe(0);
+          expect(maxTtl?.seconds).toBe(ttl.maxSeconds);
+          expect(maxTtl?.nanos).toBe(0);
+        },
+      );
     }
-    await app.screenshot("sandbox-created-with-default-ttls");
-  });
+  }
+
+  testCreateForm(
+    "rejects an idle TTL longer than the maximum TTL",
+    async ({ browser, screen, creates }) => {
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const idle = dialog.getByLabel(IDLE_TTL);
+      await idle.fill("61");
+      await dialog.getByLabel(MAX_TTL).fill("1");
+      await browser.keyboard.press("Enter");
+
+      await expect(
+        dialog.getByText(
+          "The idle TTL must not be longer than the maximum TTL.",
+        ),
+      ).toBeVisible();
+      await expect(idle).toHaveAttribute("aria-invalid", "true");
+      expect(await creates()).toEqual([]);
+    },
+  );
 });

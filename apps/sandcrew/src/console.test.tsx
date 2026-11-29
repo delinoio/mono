@@ -717,8 +717,10 @@ describe("chat view", () => {
   });
 
   test("sends a message, shows the reply and stops a running turn", async () => {
+    // The held turn stays running until Stop, so the Stop button cannot
+    // disappear before the test finds and clicks it on a slow machine.
     const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 200 }),
+      createMockTransport({ agentStepMs: 5, holdTurns: true }),
     );
     renderConsole(chatPath, { transport });
     const message = await screen.findByRole("textbox", { name: "Message" });
@@ -727,6 +729,9 @@ describe("chat view", () => {
     expect(calls.find((c) => c.method === "SendMessage")?.input).toMatchObject({
       text: "Explain the fix",
     });
+    expect(
+      await screen.findByText("I read your message: Explain the fix"),
+    ).toBeTruthy();
     const stop = await screen.findByRole("button", { name: "Stop" });
     await click(stop);
     expect(calls.some((c) => c.method === "CancelTurn")).toBe(true);

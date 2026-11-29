@@ -315,6 +315,133 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	}
 }
 
+type watchedLease struct {
+	lease   *Lease
+	confirm chan struct{}
+	started chan context.Context
+	losses  *atomic.Int32
+}
+
+func newWatchedLease(t *testing.T) watchedLease {
+	t.Helper()
+	l, losses := newTestLease()
+	w := watchedLease{
+		lease:   l,
+		confirm: make(chan struct{}),
+		started: make(chan context.Context, 2),
+		losses:  losses,
+	}
+	s := &Supervisor{Logger: l.Logger}
+	s.Add(ComponentFunc{ComponentName: "test", RunFunc: func(ctx context.Context) error {
+		w.started <- ctx
+		<-ctx.Done()
+		return nil
+	}})
+	l.OnAcquire = func(context.Context) { s.Start() }
+	l.OnLose = func() {
+		s.Stop()
+		losses.Add(1)
+	}
+	l.renew = func(context.Context) (bool, error) {
+		// Let the reply arrive after the attempt's deadline when the test asks.
+		select {
+		case <-w.confirm:
+			return true, nil
+		case <-t.Context().Done():
+			return false, t.Context().Err()
+		}
+	}
+	l.init()
+	go l.watch(t.Context())
+	t.Cleanup(s.Stop)
+	synctest.Wait()
+	return w
+}
+
+func (w watchedLease) componentContext(t *testing.T) context.Context {
+	t.Helper()
+	select {
+	case ctx := <-w.started:
+		return ctx
+	default:
+		t.Fatal("supervisor did not start the component")
+		return nil
+	}
+}
+
+func TestWatcherReschedulesForConfirmedAcquisition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWatchedLease(t)
+		for period := int32(1); period <= 2; period++ {
+			// The first attempt starts at 0.010 s and succeeds at 30.005 s.
+			// Both periods confirm while the watcher is waiting on an unheld poll.
+			time.Sleep(10 * time.Millisecond)
+			go w.lease.renewOnce(t.Context())
+			synctest.Wait()
+			time.Sleep(TTL - 5*time.Millisecond)
+			w.confirm <- struct{}{}
+			synctest.Wait()
+
+			ctx := w.componentContext(t)
+			go w.lease.renewOnce(t.Context())
+			synctest.Wait()
+			if !w.lease.Held() || ctx.Err() != nil || w.losses.Load() != period-1 {
+				t.Fatalf("period %d ended before its deadline", period)
+			}
+
+			time.Sleep(5 * time.Millisecond)
+			synctest.Wait()
+			if w.lease.Held() || ctx.Err() != context.Canceled || w.losses.Load() != period {
+				t.Fatalf("period %d at deadline: held = %v, component error = %v, losses = %d",
+					period, w.lease.Held(), ctx.Err(), w.losses.Load())
+			}
+
+			w.confirm <- struct{}{}
+			synctest.Wait()
+			if w.lease.Held() || len(w.started) != 0 || w.losses.Load() != period {
+				t.Fatalf("late renewal changed period %d after loss", period)
+			}
+		}
+	})
+}
+
+func TestWatcherReschedulesForConfirmedRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWatchedLease(t)
+		go w.lease.renewOnce(t.Context())
+		w.confirm <- struct{}{}
+		synctest.Wait()
+		ctx := w.componentContext(t)
+
+		time.Sleep(RenewInterval)
+		go w.lease.renewOnce(t.Context())
+		w.confirm <- struct{}{}
+		synctest.Wait()
+
+		time.Sleep(RenewInterval)
+		go w.lease.renewOnce(t.Context())
+		synctest.Wait()
+		time.Sleep(RenewInterval + time.Millisecond)
+		synctest.Wait()
+		if !w.lease.Held() || ctx.Err() != nil || len(w.started) != 0 || w.losses.Load() != 0 {
+			t.Fatal("confirmed renewal did not preserve the active component past the original deadline")
+		}
+
+		time.Sleep(RenewInterval - time.Millisecond)
+		synctest.Wait()
+		if w.lease.Held() || ctx.Err() != context.Canceled || w.losses.Load() != 1 {
+			t.Fatalf("at renewed deadline: held = %v, component error = %v, losses = %d",
+				w.lease.Held(), ctx.Err(), w.losses.Load())
+		}
+
+		w.confirm <- struct{}{}
+		synctest.Wait()
+		if w.lease.Held() || len(w.started) != 0 || w.losses.Load() != 1 {
+			t.Fatal("late renewal changed the ended ownership period")
+		}
+	})
+}
+
 func TestWaitIgnoresExpiredAcquisition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newTestClock()
@@ -728,6 +855,114 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	<-done
 	if a.Held() || lost.Load() != 1 {
 		t.Fatalf("held %v, OnLose ran %d times after the drain", a.Held(), lost.Load())
+	}
+	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
+		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)
+	}
+}
+
+// TestLeaseReleaseWaitsForRenewalInFlight checks that the drain lets a
+// renewal call in flight finish before it deletes the row. The stub models
+// pgx and the server: the call returns at once when its context ends, but the
+// server still writes the row afterwards, because pgx stops a statement only
+// with an asynchronous cancel request. If the drain abandoned the call, that
+// late write would follow the deletion and block the next instance until the
+// TTL ends.
+func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
+	database := dbtest.New(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", Logger: logger,
+		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
+	draining := make(chan struct{})
+	written := make(chan error, 1)
+	var calls atomic.Int32
+	a.renew = func(ctx context.Context) (bool, error) {
+		switch calls.Add(1) {
+		case 1:
+			return a.TryAcquire(ctx)
+		case 2:
+		default:
+			return false, errors.New("a renewal started after the drain")
+		}
+		// The second call is in flight when the drain starts. The server
+		// runs it a little later, whether or not the client still waits.
+		go func() {
+			<-draining
+			time.Sleep(50 * time.Millisecond)
+			_, err := a.TryAcquire(context.Background())
+			written <- err
+		}()
+		select {
+		case err := <-written:
+			written <- err
+			return err == nil, err
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if err := a.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
+	close(draining)
+	cancel()
+	<-done
+	// Wait for the server write, so that a write after the deletion is seen.
+	if err := <-written; err != nil {
+		t.Fatalf("server write of the renewal: %v", err)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("%d renewal calls, want 2", n)
+	}
+	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
+		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)
+	}
+}
+
+// TestLeaseReleaseBoundsRenewalInFlight checks that the drain abandons a
+// renewal call that does not finish within the drain grace, and still
+// releases the lease.
+func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
+	database := dbtest.New(t)
+	var lost atomic.Int32
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", Logger: logger, OnLose: func() { lost.Add(1) },
+		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond, drainGrace: 100 * time.Millisecond}
+	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
+	var calls atomic.Int32
+	a.renew = func(ctx context.Context) (bool, error) {
+		switch calls.Add(1) {
+		case 1:
+			return a.TryAcquire(ctx)
+		case 2:
+		default:
+			return false, errors.New("a renewal started after the drain")
+		}
+		// A renewal that returns only when its context ends.
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if err := a.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
+	start := time.Now()
+	cancel()
+	<-done
+	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
+		t.Fatalf("the drain abandoned the renewal after %v, before the drain grace", elapsed)
+	}
+	if a.Held() || lost.Load() != 1 || calls.Load() != 2 {
+		t.Fatalf("held %v, OnLose ran %d times and %d renewal calls after the drain", a.Held(), lost.Load(), calls.Load())
 	}
 	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
 		t.Fatalf("the other instance could not take the released lease: %v %v", held, err)

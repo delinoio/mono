@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,9 +65,26 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 	}
 }
 
-// TestFlattenKeepsTextFormats checks the text layout that the number fix
-// must not change: strings, bools, nested keys, key order and simple
-// repeated fields, which join their elements with a comma.
+func TestPrintFieldsSortsKeys(t *testing.T) {
+	msg := &ownsandv1.Device{
+		DeviceId: "d",
+		Limits:   &ownsandv1.DeviceLimits{VcpuCount: 1000000, VcpuOvercommitPercent: 100},
+	}
+	const want = "device_id: d\n" +
+		"limits.vcpu_count: 1000000\n" +
+		"limits.vcpu_overcommit_percent: 100\n"
+	var out bytes.Buffer
+	a := &app{color: false}
+	if err := a.printFields(&out, msg); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != want {
+		t.Fatalf("printFields() = %q, want %q", got, want)
+	}
+}
+
+// TestFlattenKeepsTextFormats checks scalar formatting, nested keys and
+// repeated fields.
 func TestFlattenKeepsTextFormats(t *testing.T) {
 	v := map[string]any{}
 	dec := json.NewDecoder(strings.NewReader(`{"b":"text","a":{"y":true,"x":1000000},"list":[1000000,2,"s"],"objs":[{"k":1},{"k":2}]}`))
@@ -74,18 +92,21 @@ func TestFlattenKeepsTextFormats(t *testing.T) {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
-	var lines [][2]string
-	flatten("", v, &lines)
-	got := map[string]string{}
-	for _, l := range lines {
-		got[l[0]] = l[1]
+	var got [][2]string
+	flatten("", v, &got)
+	slices.SortFunc(got, func(a, b [2]string) int {
+		return cmp.Compare(a[0], b[0])
+	})
+	want := [][2]string{
+		{"a.x", "1000000"},
+		{"a.y", "true"},
+		{"b", "text"},
+		{"list", "1000000, 2, s"},
+		{"objs[0].k", "1"},
+		{"objs[1].k", "2"},
 	}
-	for k, want := range map[string]string{
-		"b": "text", "a.y": "true", "a.x": "1000000", "list": "1000000, 2, s", "objs[0].k": "1", "objs[1].k": "2",
-	} {
-		if got[k] != want {
-			t.Errorf("%s = %q, want %q", k, got[k], want)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("flatten() = %q, want %q", got, want)
 	}
 }
 

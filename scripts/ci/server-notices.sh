@@ -27,7 +27,7 @@ service="$1"
 package="$2"
 out="$3"
 
-# Build settings of the server images (the Droplet runs linux/amd64
+# Build settings of the server images (the VPS runs linux/amd64
 # containers on a distroless static base). They decide which modules link.
 export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 

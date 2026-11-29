@@ -10,6 +10,6 @@ import (
 	"os"
 )
 
-func uploadFileReader(_ context.Context, f *os.File) (io.Reader, error) {
+func inputFileReader(_ context.Context, f *os.File) (io.Reader, error) {
 	return f, nil
 }

@@ -344,9 +344,6 @@ func (a *app) run(ctx context.Context, args []string) error {
 	switch group {
 	case "help", "-h", "--help":
 		return a.usage(a.env.Stdout)
-	case "version":
-		_, err := fmt.Fprintln(a.env.Stdout, Version)
-		return err
 	}
 	dispatch := func(cmd commandFunc, name string, operands []string) error {
 		if terminated {
@@ -391,10 +388,11 @@ var (
 
 func init() {
 	singleCommands = map[string]commandFunc{
-		"login":  (*app).login,
-		"logout": (*app).logout,
-		"status": (*app).status,
-		"mcp":    (*app).mcp,
+		"login":   (*app).login,
+		"logout":  (*app).logout,
+		"status":  (*app).status,
+		"mcp":     (*app).mcp,
+		"version": (*app).version,
 	}
 	commandTable = map[string]map[string]commandFunc{
 		"org": {

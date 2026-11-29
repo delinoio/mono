@@ -60,6 +60,13 @@ export async function* runReadFile(
     throwIfAborted(signal);
     const session = await selector.select(signal);
     const onRelay = session === undefined;
+    const peerClose = onRelay ? undefined : selector.peerCloseSignal;
+    const attemptSignal = onRelay ? signal : selector.peerAttemptSignal(signal);
+    const checkPeer = () => {
+      if (peerClose === undefined) return;
+      throwIfAborted(signal);
+      throwIfAborted(peerClose);
+    };
     let events: AsyncIterable<FileReadEvent | undefined>;
     if (onRelay) {
       const grantId = await grants.acquire(
@@ -87,14 +94,16 @@ export async function* runReadFile(
         }
       })();
     } else {
-      events = session.readFile(base(), signal);
+      events = session.readFile(base(), attemptSignal);
     }
 
     let accepted = false;
     let yieldingChunk = false;
+    let peerEnded = false;
     let failure: unknown;
     try {
-      for await (const event of events) {
+      eventsLoop: for await (const event of events) {
+        checkPeer();
         const e = event?.event;
         switch (e?.case) {
           case "accepted":
@@ -128,12 +137,22 @@ export async function* runReadFile(
               );
             }
             window.end();
-            if (onRelay) grants.streamEnded();
-            return next;
+            if (onRelay) {
+              grants.streamEnded();
+              return next;
+            }
+            peerEnded = true;
+            break eventsLoop;
           default:
             // `keepalive` and cases of a newer schema.
             break;
         }
+      }
+      if (peerEnded) {
+        // Leaving the event loop awaits stream cleanup. Check again before
+        // returning completion to the reader.
+        checkPeer();
+        return next;
       }
       if (onRelay) grants.streamEnded();
       if (onRelay && accepted) {
@@ -147,9 +166,9 @@ export async function* runReadFile(
       if (onRelay) grants.streamEnded();
       // An iterator.throw() at the chunk yield closes the event stream before
       // reaching this catch. Propagate the caller's value before classifying it.
-      if (yieldingChunk || error instanceof DataPathError) {
-        throw error;
-      }
+      if (yieldingChunk) throw error;
+      checkPeer();
+      if (error instanceof DataPathError) throw error;
       failure = error;
     }
 
@@ -178,6 +197,9 @@ export async function* runReadFile(
       });
     }
     if (onRelay) grants.discardFor(failure);
-    await recoverOrThrow(ctx, window, failure, signal);
+    await recoverOrThrow(ctx, window, failure, attemptSignal).catch((error) => {
+      checkPeer();
+      throw error;
+    });
   }
 }

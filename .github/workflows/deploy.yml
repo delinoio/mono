@@ -1,6 +1,6 @@
 name: Deploy
 # Deploys the packages selected by the pending changesets on `main`, in
-# dependency order: servers (the shared DigitalOcean Droplet) first, then
+# dependency order: servers (the shared VPS) first, then
 # static sites (Cloudflare Pages). After the version commit and tags, it
 # publishes the binary releases (GitHub Releases and the signed agent update
 # manifest on R2). The PlanetScale Postgres database has no migration job yet; see
@@ -152,7 +152,7 @@ jobs:
       - name: Build
         env:
           NAME: ${{ matrix.server.name }}
-          # The Droplet runs linux/amd64 containers on a distroless static base.
+          # The VPS runs linux/amd64 containers on a distroless static base.
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: amd64
@@ -214,6 +214,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: servers
+    # Job permissions replace the workflow permissions, so repeat
+    # `actions: read` for the stale-plan check. `packages: write` lets
+    # `GITHUB_TOKEN` push the server images to GitHub Container Registry.
+    permissions:
+      contents: read
+      actions: read
+      packages: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -224,7 +231,7 @@ jobs:
             scripts/ci/check-pending-changesets.sh
             scripts/ci/deploy-provider.sh
             scripts/ci/deploy-targets.sh
-            scripts/ci/droplet-deploy.sh
+            scripts/ci/vps-deploy.sh
           sparse-checkout-cone-mode: false
       - name: Download the changeset plan
         # An empty ID selects all artifacts. Skip the download in that case
@@ -251,34 +258,34 @@ jobs:
           merge-multiple: true
       - name: Log in to the registry and configure SSH
         env:
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          DIGITALOCEAN_REGISTRY: ${{ secrets.DIGITALOCEAN_REGISTRY }}
-          DROPLET_HOST: ${{ secrets.DROPLET_HOST }}
-          DROPLET_SSH_PRIVATE_KEY: ${{ secrets.DROPLET_SSH_PRIVATE_KEY }}
-          DROPLET_SSH_KNOWN_HOSTS: ${{ secrets.DROPLET_SSH_KNOWN_HOSTS }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         shell: bash
         run: |
           set -euo pipefail
-          for secret in DIGITALOCEAN_ACCESS_TOKEN DIGITALOCEAN_REGISTRY DROPLET_HOST DROPLET_SSH_PRIVATE_KEY DROPLET_SSH_KNOWN_HOSTS; do
+          for secret in VPS_HOST VPS_SSH_PRIVATE_KEY VPS_SSH_KNOWN_HOSTS; do
             if [[ -z "${!secret:-}" ]]; then
               echo "::error::The servers environment has no $secret secret."
               exit 1
             fi
           done
-          # DigitalOcean Container Registry accepts the API token as both the
-          # user name and the password.
-          docker login registry.digitalocean.com --username "$DIGITALOCEAN_ACCESS_TOKEN" \
-            --password-stdin <<< "$DIGITALOCEAN_ACCESS_TOKEN"
+          # GitHub Container Registry accepts `GITHUB_TOKEN` with
+          # `packages: write`. A package that this job pushes first is
+          # private and linked to this repository.
+          docker login ghcr.io --username "$GITHUB_ACTOR" \
+            --password-stdin <<< "$REGISTRY_TOKEN"
           ssh_dir="$RUNNER_TEMP/ssh"
           mkdir -p "$ssh_dir"
           chmod 700 "$ssh_dir"
-          ( umask 077; printf '%s\n' "$DROPLET_SSH_PRIVATE_KEY" > "$ssh_dir/id" )
-          printf '%s\n' "$DROPLET_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ( umask 077; printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$ssh_dir/id" )
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           # Only the pinned host key is accepted, and no prompt can wait for
           # input.
           cat > "$ssh_dir/config" <<EOF
-          Host droplet
-            HostName $DROPLET_HOST
+          Host vps
+            HostName $VPS_HOST
             User deploy
             IdentityFile $ssh_dir/id
             IdentitiesOnly yes
@@ -289,8 +296,10 @@ jobs:
             ServerAliveInterval 15
             ServerAliveCountMax 4
           EOF
-          echo "DROPLET_SSH_CONFIG=$ssh_dir/config" >> "$GITHUB_ENV"
-          echo "DROPLET_REGISTRY=registry.digitalocean.com/$DIGITALOCEAN_REGISTRY" >> "$GITHUB_ENV"
+          echo "VPS_SSH_CONFIG=$ssh_dir/config" >> "$GITHUB_ENV"
+          # Image references must be lowercase, and owner and repository
+          # names can contain capital letters.
+          echo "VPS_REGISTRY=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Deploy in dependency order
         env:
           SERVERS: ${{ needs.plan.outputs.servers }}

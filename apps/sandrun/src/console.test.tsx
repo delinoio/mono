@@ -50,6 +50,7 @@ import {
   GitHubInstallationState,
   GuestOs,
   OwnSandLinkState,
+  RequestEndReason,
   RequestState,
   Role,
   RunnerState,
@@ -90,7 +91,7 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient } from "@tanstack/react-query";
+import { isCancelledError, QueryClient } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
 import {
@@ -101,6 +102,11 @@ import {
   integrationOpenings,
   integrationPermissionFixture,
 } from "../e2e/integration-permission-fixture.ts";
+import {
+  MEMBER_SESSION_LABEL,
+  REMOVED_MEMBER_ID,
+  memberRemovalFixture,
+} from "../e2e/member-removal-fixture.ts";
 import { organizationCreationFixture } from "../e2e/organization-creation-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
@@ -119,7 +125,12 @@ import {
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
-import { invalidateServices, MAX_PAGE_SIZE, PAGE_SIZE } from "./api.ts";
+import {
+  createQueryClient,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+} from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -143,6 +154,35 @@ rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
     actualCodexGuestOses.getVerifiedCodexGuestOses,
   ),
 }));
+
+/**
+ * The query clients that the current test created. React Query keeps an
+ * unused query or mutation for its `gcTime` (5 minutes by default) behind a
+ * pending timer. The timer keeps the entry, its cached responses and, through
+ * the query and mutation functions, the transport and its mock state
+ * reachable after the render unmounts. This file runs in less time than that,
+ * so without `clearQueryClients` the worker heap keeps every client of every
+ * test and runs out of memory.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+function clearQueryClients() {
+  for (const queryClient of queryClients) {
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+  queryClients.clear();
+}
 
 const config = {
   apiOrigin: "https://api.test",
@@ -171,12 +211,14 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: options.staleTime },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = trackQueryClient(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: options.staleTime },
+        mutations: { retry: false },
+      },
+    }),
+  );
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -250,6 +292,14 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   return { transport, calls, mock };
 }
 
+/**
+ * Text query options that skip the UI SDK announcer. A field shows its error
+ * and the announcer repeats it 100ms later in a hidden live region that keeps
+ * the text after the field clears it. Queries for a field error use these
+ * options, so the result does not depend on how long the test takes.
+ */
+const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
+
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
@@ -262,6 +312,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearQueryClients();
 });
 
 describe("entry URLs during session restoration", () => {
@@ -276,6 +327,8 @@ describe("entry URLs during session restoration", () => {
   function openEntry(url: string, transport: Transport, isLoading = true) {
     window.history.replaceState(null, "", url);
     const historyLength = window.history.length;
+    // The app's own client defaults, created here so that the test can clear it.
+    const queryClient = trackQueryClient(createQueryClient());
     const tree = (isLoading: boolean, isAuthenticated: boolean) => (
       <StrictMode>
         <AuthContextProvider
@@ -289,7 +342,11 @@ describe("entry URLs during session restoration", () => {
             getAccessToken: async () => "token",
           }}
         >
-          <Console config={config} transport={transport} />
+          <Console
+            config={config}
+            transport={transport}
+            queryClient={queryClient}
+          />
         </AuthContextProvider>
       </StrictMode>
     );
@@ -572,11 +629,6 @@ describe("organizations", () => {
     );
     const toggle = screen.getByRole("button", { name: "Show invitation" });
     const error = "Paste the whole invitation link or the secret.";
-    // The field shows the error and the UI SDK announcer repeats it 100ms
-    // later in a hidden live region that keeps the text after the field
-    // clears it. Check only the field, so the result does not depend on how
-    // long the test takes to type.
-    const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
 
     expect(input.type).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
@@ -656,13 +708,18 @@ describe("leave organization confirmation", () => {
   function renderMembers(organizationId: string, userId: Auth["userId"]) {
     const path = `/orgs/${organizationId}/members`;
     window.history.replaceState(null, "", path);
+    // These tests check the Leave action, not roster pagination. The full
+    // Acme roster renders 200 rows with a role select each for the owner,
+    // which took more than 5 seconds on loaded CI runners.
     const { transport, calls } = gatedTransport(
       "RemoveMember",
-      createMockTransport({ failFirstAcmeMemberContinuation: false }),
+      createMockTransport({ fillAcmeRoster: false }),
     );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
+    const queryClient = trackQueryClient(
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      }),
+    );
     const invalidate = rs.spyOn(queryClient, "invalidateQueries");
     const auth: Auth = {
       isAuthenticated: true,
@@ -1061,7 +1118,10 @@ describe("organization member pagination", () => {
     "loads a 201st member once and refreshes after %s",
     async (mutation) => {
       const { transport, lists, updateRole, remove } = await rosterFixture();
-      renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/members`, {
+        transport,
+      });
+      const reset = rs.spyOn(client, "resetQueries");
       const row = (
         await screen.findByText(laterMemberId, {}, waitForRoster)
       ).closest("li")!;
@@ -1087,6 +1147,7 @@ describe("organization member pagination", () => {
         expect(updateRole).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ ...target, role: Role.ADMIN }),
         );
+        expect(reset).not.toHaveBeenCalled();
       } else {
         await click(within(row).getByRole("button", { name: "Remove" }));
         const dialog = await screen.findByRole("alertdialog", {
@@ -1609,6 +1670,121 @@ describe("OwnSand link", () => {
     });
     await settle(60);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test.each([
+    ["Replace API key", "Replace the API key", "Replace key", "SetOwnSandLink"],
+    [
+      "Remove link",
+      "Remove the OwnSand link?",
+      "Remove link",
+      "RemoveOwnSandLink",
+    ],
+  ] as const)(
+    "%s resets only this organization's capacity and discards a late response",
+    async (opener, title, submit, method) => {
+      const transport = createMockTransport();
+      const organizationId = MOCK_IDS.acme;
+      const queryClient = renderConsole(
+        `/orgs/${organizationId}/integrations`,
+        {
+          transport,
+          staleTime: 10_000,
+        },
+      );
+      const capacity = createQueryOptions(
+        WorkService.method.getCapacity,
+        { organizationId },
+        { transport },
+      );
+      const former = await queryClient.fetchQuery(capacity);
+      expect(former.devices.length).toBeGreaterThan(0);
+      const unaffected = [
+        createQueryOptions(
+          WorkService.method.getCapacity,
+          { organizationId: MOCK_IDS.northwind },
+          { transport },
+        ),
+        createQueryOptions(
+          WorkService.method.getCapacity,
+          { organizationId },
+          { transport: createMockTransport() },
+        ),
+      ];
+      for (const { queryKey } of unaffected) {
+        queryClient.setQueryData(queryKey, former);
+      }
+      const runners = createQueryOptions(
+        WorkService.method.listRunners,
+        { organizationId },
+        { transport },
+      );
+      const runnerList = await queryClient.fetchQuery(runners);
+      let releaseFormerCapacity!: () => void;
+      const formerCapacity = new Promise<typeof former>((resolve) => {
+        releaseFormerCapacity = () => resolve(former);
+      });
+      const pending = queryClient
+        .fetchQuery({
+          ...capacity,
+          staleTime: 0,
+          queryFn: () => formerCapacity,
+        })
+        .catch((error: unknown) => error);
+      expect(queryClient.getQueryState(capacity.queryKey)?.fetchStatus).toBe(
+        "fetching",
+      );
+
+      await click(await screen.findByRole("button", { name: opener }));
+      const role = method === "SetOwnSandLink" ? "dialog" : "alertdialog";
+      const dialog = within(await screen.findByRole(role, { name: title }));
+      if (method === "SetOwnSandLink") {
+        await type(dialog.getByLabelText("OwnSand API key"), "osk_fixture");
+      }
+      await click(dialog.getByRole("button", { name: submit }));
+      await waitFor(() =>
+        expect(screen.queryByRole(role, { name: title })).toBeNull(),
+      );
+
+      expect(queryClient.getQueryData(capacity.queryKey)).toBeUndefined();
+      releaseFormerCapacity();
+      expect(isCancelledError(await pending)).toBe(true);
+      expect(queryClient.getQueryData(capacity.queryKey)).toBeUndefined();
+      for (const { queryKey } of unaffected) {
+        expect(queryClient.getQueryData(queryKey)).toBe(former);
+        expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+      }
+      expect(queryClient.getQueryData(runners.queryKey)).toBe(runnerList);
+      expect(queryClient.getQueryState(runners.queryKey)?.isInvalidated).toBe(
+        false,
+      );
+    },
+  );
+
+  test("a rejected key replacement keeps the cached capacity", async () => {
+    const transport = failingTransport("SetOwnSandLink", Code.PermissionDenied);
+    const organizationId = MOCK_IDS.acme;
+    const queryClient = renderConsole(`/orgs/${organizationId}/integrations`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const { queryKey, ...options } = createQueryOptions(
+      WorkService.method.getCapacity,
+      { organizationId },
+      { transport },
+    );
+    const former = await queryClient.fetchQuery({ queryKey, ...options });
+
+    await click(await screen.findByRole("button", { name: "Replace API key" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Replace the API key" }),
+    );
+    await type(dialog.getByLabelText("OwnSand API key"), "osk_bad_fixture");
+    await click(dialog.getByRole("button", { name: "Replace key" }));
+
+    expect(await dialog.findByRole("alert")).toBeTruthy();
+    expect(queryClient.getQueryData(queryKey)).toBe(former);
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
   });
 
   function renderLinkFixture() {
@@ -6044,6 +6220,54 @@ describe("work", () => {
       },
     );
 
+    test("shows a repeated terminal request at its original position", async () => {
+      const queuedAt = Date.UTC(2026, 0, 1);
+      const { transport, calls } = requestPages((token) =>
+        token === ""
+          ? { requests: firstPage, nextPageToken: "50" }
+          : {
+              requests: [
+                {
+                  ...request(50),
+                  state: RequestState.EXPIRED,
+                  endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                  queuedAt: timestampFromMs(queuedAt),
+                  endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                },
+              ],
+            },
+      );
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await screen.findByRole("table", { name: "Requests" });
+      await click(
+        screen.getByRole("checkbox", { name: "Show ended requests" }),
+      );
+      await click(await screen.findByRole("button", { name: "Show more" }));
+
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      const boundary = within(
+        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      );
+      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(
+        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+      ).toBeTruthy();
+      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      const queued = within(
+        screen.getByRole("row", { name: /\brequest-49\b/ }),
+      );
+      expect(queued.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+      expect(
+        calls.map(({ pageToken, includeEnded }) => [pageToken, includeEnded]),
+      ).toEqual([
+        ["", false],
+        ["", true],
+        ["50", true],
+      ]);
+    });
+
     test("passes the opaque continuation to load the last two requests", async () => {
       const continuation = "cTE6MiwyMDI2LTExLTI4VDAwOjAwOjAwWiw1MA";
       const { transport, calls } = requestPages((token) => {
@@ -6070,7 +6294,8 @@ describe("work", () => {
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     });
 
-    test("keeps the next token after a duplicate-only page", async () => {
+    test("uses the next token after a duplicate-only page to load and retry", async () => {
+      let failContinuation = true;
       const { transport, calls } = requestPages((token) => {
         switch (token) {
           case "":
@@ -6078,6 +6303,13 @@ describe("work", () => {
           case "50":
             return { requests: firstPage, nextPageToken: "100" };
           case "100":
+            if (failContinuation) {
+              failContinuation = false;
+              throw new ConnectError(
+                "Temporarily unavailable",
+                Code.Unavailable,
+              );
+            }
             return { requests: [request(51)] };
           default:
             throw new ConnectError(
@@ -6092,6 +6324,8 @@ describe("work", () => {
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
 
       await click(screen.getByRole("button", { name: "Show more" }));
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      await click(await screen.findByRole("button", { name: "Try again" }));
       expect(sources()).toEqual([
         ...firstPage.map((row) => row.sourceKey),
         "request-51",
@@ -6101,8 +6335,110 @@ describe("work", () => {
         "",
         "50",
         "100",
+        "100",
       ]);
     });
+  });
+
+  test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
+    const { transport, reads, finishRemoval, finishRead } =
+      memberRemovalFixture(createMockTransport, false);
+    const organizationId = MOCK_IDS.acme;
+    const client = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const rowName = new RegExp(MEMBER_SESSION_LABEL);
+    const initial = await screen.findByRole("row", { name: rowName });
+    expect(
+      within(initial).getByRole("button", { name: "Delete" }),
+    ).toBeTruthy();
+    expect(reads).toEqual([{ organizationId, includeEnded: false }]);
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = {
+      organizationId,
+      pageSize: MAX_PAGE_SIZE,
+      includeEnded: true,
+      owner: { case: "ownedByCaller", value: true } as const,
+    };
+    const affected = createConnectQueryKey({
+      schema,
+      input,
+      transport,
+      cardinality: "infinite",
+    });
+    const preserved = [
+      createConnectQueryKey({
+        schema,
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+        transport,
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport: createRouterTransport(() => {}),
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport,
+        cardinality: "finite",
+      }),
+      createConnectQueryKey({
+        schema: WorkService.method.listRequests,
+        input: { organizationId },
+        transport,
+        cardinality: "infinite",
+      }),
+    ];
+    const data = {
+      pages: [create(schema.output), create(schema.output)],
+      pageParams: ["", "next"],
+    };
+    client.setQueryData(affected, data);
+    for (const key of preserved) client.setQueryData(key, data);
+
+    await click(screen.getByRole("link", { name: "Members" }));
+    const member = await screen.findByText(REMOVED_MEMBER_ID);
+    const memberRow = within(member.closest("li")!);
+    await click(memberRow.getByRole("button", { name: "Remove" }));
+    const dialog = within(
+      screen.getByRole("alertdialog", {
+        name: `Remove ${REMOVED_MEMBER_ID}?`,
+      }),
+    );
+    await click(dialog.getByRole("button", { name: "Remove member" }));
+    await act(async () => finishRemoval());
+    await waitFor(() =>
+      expect(screen.queryByText(REMOVED_MEMBER_ID)).toBeNull(),
+    );
+
+    expect(client.getQueryData(affected)).toBeUndefined();
+    for (const key of preserved) expect(client.getQueryData(key)).toBe(data);
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    expect(reads).toEqual([
+      { organizationId, includeEnded: false },
+      { organizationId, includeEnded: false },
+    ]);
+    expect(
+      screen.getByRole("status", { name: "Loading dev sessions" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+
+    await act(async () => finishRead(false));
+    await screen.findByRole("row", { name: /msvc build/ });
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    await click(
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" }),
+    );
+    const ended = within(await screen.findByRole("row", { name: rowName }));
+    expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
+    expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
+    expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
   describe("dev session refresh from work", () => {
@@ -7676,10 +8012,11 @@ describe("confirmation dialog requests", () => {
           return transport.unary(method, ...args);
         },
       };
-      renderConsole(path, {
+      const client = renderConsole(path, {
         transport: heldTransport,
         staleTime: Infinity,
       });
+      const reset = rs.spyOn(client, "resetQueries");
       await screen.findByRole("combobox", { name: "Organization" });
       await submitOrganizationAction(label);
 
@@ -7688,6 +8025,7 @@ describe("confirmation dialog requests", () => {
         await act(async () => calls[0].settle());
         await waitFor(() => expect(onListRefresh).toHaveBeenCalled());
         expect(window.location.pathname).toBe("/");
+        if (method === "RemoveMember") expect(reset).not.toHaveBeenCalled();
       } finally {
         await act(async () => releaseList());
       }
@@ -7776,7 +8114,11 @@ describe("invitations", () => {
     beforeList?: (signal: AbortSignal) => Promise<void> | undefined;
     revokeError?: ConnectError;
   } = {}) {
-    const mock = createMockTransport();
+    // The Members page shows invitations below the roster. These tests page
+    // invitations, not members, and the full Acme roster renders 200 rows
+    // with a role select each, which took more than 5 seconds on loaded CI
+    // runners.
+    const mock = createMockTransport({ fillAcmeRoster: false });
     const client = createClient(MemberService, mock);
     const listRequests: ListInvitationsRequest[] = [];
     const revokeRequests: RevokeInvitationRequest[] = [];
@@ -8183,12 +8525,15 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret."),
+      screen.getByText("Paste the invitation link or the secret.", visibleText),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText("Paste the invitation link or the secret."),
+      screen.queryByText(
+        "Paste the invitation link or the secret.",
+        visibleText,
+      ),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -8577,11 +8922,11 @@ describe("settings", () => {
     await act(async () => fireEvent.blur(input));
     expect(input.value).toBe(invalid);
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, String(stored));
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     expect(save.disabled).toBe(true);
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
@@ -8593,11 +8938,11 @@ describe("settings", () => {
     await refetch(1);
     expect(input.value).toBe("0");
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, "2147483647");
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     await click(save);
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toMatchObject({

@@ -16,6 +16,11 @@ import {
   INTEGRATION_PERMISSION_FIXTURE,
   integrationOpenings,
 } from "./integration-permission-fixture.ts";
+import {
+  MEMBER_REMOVAL_FIXTURE,
+  MEMBER_SESSION_LABEL,
+  REMOVED_MEMBER_ID,
+} from "./member-removal-fixture.ts";
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
 import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -27,6 +32,12 @@ import {
 } from "./profile-deletion-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
+import {
+  OWN_SAND_CAPACITY_FIXTURE,
+  REPLACEMENT_DEVICE,
+  REPLACEMENT_ORG,
+} from "./ownsand-capacity-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
   ORGANIZATION_SWITCHER_FIXTURE,
@@ -156,6 +167,178 @@ describe("sign-in", () => {
   });
 });
 
+describe("capacity after changing the OwnSand link", () => {
+  for (const result of ["device", "error"] as const) {
+    test(`loads replacement capacity with result: ${result}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, OWN_SAND_CAPACITY_FIXTURE);
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await screen.getByRole("link", "Northwind Labs Member").tap();
+      const pool = screen.getByRole("region", "Device pool");
+      await expect(pool.getByText("northwind-build-box")).toBeVisible();
+      const otherReads = await browser.evaluate(
+        () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
+      );
+
+      const switcher = screen.getByRole("combobox", "Organization");
+      await switcher.tap();
+      await screen.getByRole("option", "Acme Robotics").tap();
+      await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
+      const integrations = screen.getByRole("link", "Integrations", {
+        exact: true,
+      });
+      const overview = screen.getByRole("link", "Overview", { exact: true });
+      const runners = screen.getByRole("link", "Runners", { exact: true });
+
+      await integrations.tap();
+      await screen.getByRole("button", "Remove link").tap();
+      const confirm = screen.getByRole(
+        "alertdialog",
+        "Remove the OwnSand link?",
+      );
+      await confirm.getByRole("button", "Remove link").tap();
+      await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
+      await overview.tap();
+      await expect(pool.getByText("OwnSand link required")).toBeVisible();
+
+      await integrations.tap();
+      await screen.getByRole("button", "Link OwnSand").tap();
+      const link = screen.getByRole("dialog", "Link OwnSand");
+      await link.getByLabel("OwnSand organization ID").fill(REPLACEMENT_ORG);
+      await link.getByLabel("OwnSand API key").fill("osk_capacity_fixture");
+      await link.getByRole("button", "Link", { exact: true }).tap();
+      await expect(link).toBeHidden();
+
+      await overview.tap();
+      await expect(
+        pool.getByRole("status", "Loading the device pool"),
+      ).toBeVisible();
+      await expect(pool.getByText("build-box", { exact: true })).toHaveCount(0);
+      await app.screenshot(`relinked-overview-pending-${result}`);
+      await runners.tap();
+      const table = screen.getByRole("table", "Runners");
+      await expect(table.getByText("0193a000…00d1").first()).toBeVisible();
+      await expect(table.getByText("build-box", { exact: true })).toHaveCount(
+        0,
+      );
+      await app.screenshot(`relinked-runners-pending-${result}`);
+      await overview.tap();
+      await expect(
+        pool.getByRole("status", "Loading the device pool"),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              window.sandrunOwnSandCapacityFixture!.capacityReads.replacement,
+          ),
+        )
+        .toBeGreaterThan(0);
+      await browser.evaluate((value) => {
+        window.sandrunOwnSandCapacityFixture!.releaseCapacity(value);
+        return null;
+      }, result);
+      await expect(
+        pool.getByRole("link", "Manage devices in OwnSand"),
+      ).toHaveAttribute(
+        "href",
+        `https://ownsand.delino.io/orgs/${REPLACEMENT_ORG}/devices`,
+      );
+
+      if (result === "device") {
+        await expect(
+          pool.getByText(REPLACEMENT_DEVICE, { exact: true }),
+        ).toBeVisible();
+        await app.screenshot("relinked-overview-replacement-pool");
+        await switcher.tap();
+        await screen.getByRole("option", "Northwind Labs").tap();
+        await expect(pool.getByText("northwind-build-box")).toBeVisible();
+        expect(
+          await browser.evaluate(
+            () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
+          ),
+        ).toBe(otherReads);
+      } else {
+        const retry = pool.getByRole("button", "Try again");
+        await expect(retry).toBeVisible();
+        await expect(pool.getByText("build-box", { exact: true })).toHaveCount(
+          0,
+        );
+        await app.screenshot("relinked-overview-capacity-error");
+        await runners.tap();
+        await expect(table.getByText("0193a000…00d1").first()).toBeVisible();
+        await expect(table.getByText("build-box", { exact: true })).toHaveCount(
+          0,
+        );
+        await overview.tap();
+        const loading = pool.getByRole("status", "Loading the device pool");
+        await expect(loading).toBeVisible();
+        await browser.evaluate(() => {
+          window.sandrunOwnSandCapacityFixture!.releaseCapacity("error");
+          return null;
+        });
+        await expect(retry).toBeVisible();
+        await retry.tap();
+        await expect(loading).toBeVisible();
+        await browser.evaluate(() => {
+          window.sandrunOwnSandCapacityFixture!.releaseCapacity("empty");
+          return null;
+        });
+        await expect(
+          pool.getByText("No devices", { exact: true }),
+        ).toBeVisible();
+        await app.screenshot("relinked-overview-empty-after-retry");
+      }
+    });
+  }
+
+  test("keeps the current capacity after a rejected removal", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, OWN_SAND_CAPACITY_FIXTURE);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    const pool = screen.getByRole("region", "Device pool");
+    await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
+
+    const originalReads = await browser.evaluate(
+      () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
+    );
+    await browser.evaluate(() => {
+      window.sandrunOwnSandCapacityFixture!.rejectNextRemoval();
+      return null;
+    });
+    await screen.getByRole("link", "Integrations", { exact: true }).tap();
+    await screen.getByRole("button", "Remove link").tap();
+    const confirm = screen.getByRole("alertdialog", "Remove the OwnSand link?");
+    await confirm.getByRole("button", "Remove link").tap();
+    await expect(confirm.getByRole("alert")).toBeVisible();
+    await app.screenshot("rejected-removal");
+    await confirm.getByRole("button", "Cancel").tap();
+
+    await screen.getByRole("link", "Overview", { exact: true }).tap();
+    await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
+      ),
+    ).toBe(originalReads);
+  });
+});
+
 describe("leave organization with delayed caller identity", () => {
   const fixture = "/leave-organization-fixture.html";
   const membersPath = `/orgs/${NORTHWIND}/members`;
@@ -208,6 +391,7 @@ describe("leave organization with delayed caller identity", () => {
     });
     await expect(leave).toBeVisible();
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await leave.tap();
     await confirm.tap();
     await expect(body).toHaveAttribute("data-leave-requests", "1");
@@ -320,6 +504,7 @@ describe("organization creation", () => {
     await expect(browser).toHaveURL(`/orgs/${id}`);
     await expect(dialog).toHaveCount(0);
     await expect(screen.getByText("Set up SandRun")).toBeVisible();
+    await waitForDialogExit(browser);
 
     const switcher = screen.getByRole("combobox", "Organization");
     await switcher.tap();
@@ -363,6 +548,7 @@ describe("organization creation", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await waitForDialogExit(browser);
     await open.tap();
     await input.fill("Newer draft");
     await browser.evaluate(() => {
@@ -497,6 +683,7 @@ describe("organizations", () => {
 
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
     await expect(screen.getByText("Set up SandRun")).toBeVisible();
+    await waitForDialogExit(browser);
     await expect(screen.getByRole("combobox", "Organization")).toContainText(
       name,
     );
@@ -525,6 +712,7 @@ describe("organizations", () => {
     await browser.keyboard.type(longName);
     await screen.getByRole("button", "Create").tap();
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
+    await waitForDialogExit(browser);
     const createdPath = await browser.evaluate(() => location.pathname);
     await screen.getByRole("link", "SandRun").tap();
 
@@ -793,6 +981,7 @@ describe("organization layout", () => {
     await browser.keyboard.type(name);
     await screen.getByRole("button", "Create").tap();
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
+    await waitForDialogExit(browser);
 
     const navigation = screen.getByRole("navigation", "Organization");
     const members = navigation.getByRole("link", "Members");
@@ -1109,17 +1298,20 @@ describe("organization member pagination", () => {
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole("button", "Cancel").tap();
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
 
     await transfer.tap();
     await expect(confirmation).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(confirmation).toBeHidden();
+    await waitForDialogExit(browser);
 
     await transfer.tap();
     await confirmation.getByRole("button", "Transfer ownership").tap();
     await expect(
       screen.getByRole("heading", "Transfer ownership"),
     ).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Members").tap();
     await expect(browser).toHaveURL(`/orgs/${ACME}/members`);
@@ -1153,6 +1345,7 @@ describe("overview", () => {
     await screen.getByRole("button", "Remove link").tap();
     const confirm = screen.getByRole("alertdialog", "Remove the OwnSand link?");
     await confirm.getByRole("button", "Remove link").tap();
+    await waitForDialogExit(browser);
     await screen.getByRole("button", "Link OwnSand").tap();
     const link = screen.getByRole("dialog", "Link OwnSand");
     await expect(link.getByLabel("OwnSand organization ID")).toBeFocused();
@@ -1161,6 +1354,7 @@ describe("overview", () => {
     await browser.keyboard.type("osk_fixture");
     await link.getByRole("button", "Link", { exact: true }).tap();
     await expect(screen.getByText(ownsandOrganizationId)).toBeVisible();
+    await waitForDialogExit(browser);
 
     // Open Overview for the first capacity request in this browser session.
     await screen.getByRole("link", "Overview", { exact: true }).tap();
@@ -1236,6 +1430,7 @@ describe("overview", () => {
 
   test("opens a fresh live queue after leaving Overview", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -1256,6 +1451,7 @@ describe("overview", () => {
     await dialog.getByRole("button", "Cancel request").tap();
     await expect(dialog).toBeHidden();
     await expect(job).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Overview").tap();
     await expect(status).toContainText("Live");
@@ -1423,6 +1619,7 @@ describe("runners", () => {
     await dialog.getByRole("button", "Delete runner").tap();
 
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(warm.getByRole("cell", "Deleted by user")).toBeVisible();
     await expect(completed.getByRole("cell", "Work done")).toBeVisible();
     await screen.getByRole("link", "Audit events").tap();
@@ -1523,6 +1720,7 @@ describe("Dev session deletion", () => {
     await dialog.getByRole("button", "Delete dev session").tap();
     await expect(dialog).toBeHidden();
     await expect(session).toHaveCount(0);
+    await waitForDialogExit(browser);
 
     await runnersLink.tap();
     await expect(runner).toHaveCount(0);
@@ -1642,6 +1840,7 @@ describe("OwnSand removal and work lists", () => {
         await app.screenshot("ownsand-removal-rejected");
         await dialog.getByRole("button", "Cancel", { exact: true }).tap();
         await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
         for (const list of lists) {
           await screen.getByRole("link", list.name).tap();
           await expect(
@@ -1653,6 +1852,7 @@ describe("OwnSand removal and work lists", () => {
       }
 
       await expect(screen.getByText("OwnSand is not linked")).toBeVisible();
+      await waitForDialogExit(browser);
       await switcher.tap();
       await screen.getByRole("option", "Northwind Labs").tap();
       await requests.tap();
@@ -1708,6 +1908,179 @@ describe("OwnSand removal and work lists", () => {
           `ownsand-removal-${list.name.toLowerCase().replaceAll(" ", "-")}-history`,
         );
       }
+    });
+  }
+});
+
+describe("Dev Sessions after member removal", () => {
+  for (const outcome of ["confirmed", "dismissed", "rejected"] as const) {
+    test(`refreshes Dev Sessions after a ${outcome} member removal`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, value]) => {
+          sessionStorage.setItem(key, value);
+          return null;
+        },
+        [
+          MEMBER_REMOVAL_FIXTURE,
+          outcome === "rejected" ? "rejected" : "success",
+        ],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+      const sessions = screen.getByRole("link", "Dev sessions");
+      const switcher = screen.getByRole("combobox", "Organization");
+      const showEnded = screen.getByRole("checkbox", "Show ended dev sessions");
+      const table = screen.getByRole("table", "Dev sessions");
+      const row = table
+        .getByRole("row")
+        .filter({ hasText: MEMBER_SESSION_LABEL });
+      const member = screen
+        .getByRole("listitem")
+        .filter({ hasText: REMOVED_MEMBER_ID });
+      const loading = screen.getByRole("status", "Loading dev sessions");
+      const reads = () =>
+        browser.evaluate(() => window.sandrunMemberRemovalFixture!.reads);
+      const readPending = () =>
+        browser.evaluate(
+          () => window.sandrunMemberRemovalFixture!.state.readPending,
+        );
+      const changeOrg = async (name: string) => {
+        await switcher.tap();
+        await screen.getByRole("option", name).tap();
+      };
+
+      await sessions.tap();
+      await changeOrg("Northwind Labs");
+      await expect(
+        screen.getByText("No dev sessions", { exact: true }),
+      ).toBeVisible();
+      await changeOrg("Acme Robotics");
+      await expect(row.getByRole("cell", "Queued")).toBeVisible();
+      await expect(row.getByRole("button", "Delete")).toBeVisible();
+      const loadedAt = await browser.evaluate(() => performance.now());
+      await showEnded.tap();
+      await expect(table).toContainText("compiler check");
+      const primed = await reads();
+      expect(
+        primed
+          .filter((read) => read.organizationId === ACME)
+          .map((read) => read.includeEnded),
+      ).toContain(false);
+      expect(
+        primed
+          .filter((read) => read.organizationId === ACME)
+          .map((read) => read.includeEnded),
+      ).toContain(true);
+      expect(
+        primed
+          .filter((read) => read.organizationId === NORTHWIND)
+          .map((read) => read.includeEnded),
+      ).toContain(false);
+
+      await screen.getByRole("link", "Members").tap();
+      await member.getByRole("button", "Remove", { exact: true }).tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        `Remove ${REMOVED_MEMBER_ID}?`,
+      );
+      const confirm = dialog.getByRole("button", "Remove member");
+      await confirm.tap();
+
+      if (outcome === "rejected") {
+        await expect(
+          dialog.getByText("Fixture rejected member removal."),
+        ).toBeVisible();
+        await expect(confirm).toBeEnabled();
+        await app.screenshot("member-removal-rejected");
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await browser.back();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+        expect(await reads()).toEqual(primed);
+        return;
+      }
+
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () => window.sandrunMemberRemovalFixture!.state.removalPending,
+          ),
+        )
+        .toBe(true);
+      if (outcome === "dismissed") {
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await expect(dialog).toBeHidden();
+        await browser.back();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+        expect(await reads()).toEqual(primed);
+      }
+      await browser.evaluate(() => {
+        window.sandrunMemberRemovalFixture!.finishRemoval();
+        return null;
+      });
+      if (outcome === "confirmed") {
+        await expect(dialog).toBeHidden();
+        await expect(member).toHaveCount(0);
+        await browser.back();
+      }
+
+      await expect.poll(readPending).toBe(true);
+      expect(
+        (await browser.evaluate(() => performance.now())) - loadedAt,
+      ).toBeLessThan(10_000);
+      await expect(browser).toHaveURL(`/orgs/${ACME}/dev-sessions`);
+      await expect(loading).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await expect(
+        screen.getByRole("button", "Delete", { exact: true }),
+      ).toHaveCount(0);
+      await app.screenshot(`member-removal-${outcome}-pending`);
+      const failRead = outcome === "dismissed";
+      await browser.evaluate((fail) => {
+        window.sandrunMemberRemovalFixture!.finishRead(fail);
+        return null;
+      }, failRead);
+      if (failRead) {
+        await expect(
+          screen.getByText("Fixture rejected the session read."),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(
+          screen.getByRole("button", "Delete", { exact: true }),
+        ).toHaveCount(0);
+        await app.screenshot("member-removal-read-error");
+        await screen.getByRole("button", "Try again").tap();
+      }
+      await expect(table).toContainText("msvc build");
+      await expect(row).toHaveCount(0);
+
+      await changeOrg("Northwind Labs");
+      await expect(
+        screen.getByText("No dev sessions", { exact: true }),
+      ).toBeVisible();
+      expect(
+        (await reads()).filter((read) => read.organizationId === NORTHWIND),
+      ).toEqual(primed.filter((read) => read.organizationId === NORTHWIND));
+      await changeOrg("Acme Robotics");
+      await expect(table).toContainText("msvc build");
+      await showEnded.tap();
+      await expect(row.getByRole("cell", "Canceled")).toBeVisible();
+      await expect(row.getByRole("cell", "Member removed")).toBeVisible();
+      await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+      expect(
+        (await reads())
+          .slice(primed.length)
+          .some(
+            ({ organizationId, includeEnded }) =>
+              organizationId === ACME && includeEnded,
+          ),
+      ).toBe(true);
+      await app.screenshot(`member-removal-${outcome}-history`);
     });
   }
 });
@@ -1769,6 +2142,7 @@ describe("Dev session refresh from work", () => {
           await app.screenshot(`${scenario.screenshot}-failure`);
           await dialog.getByRole("button", "Cancel", { exact: true }).tap();
           await expect(dialog).toBeHidden();
+          await waitForDialogExit(browser);
           await expect(workRow).toBeVisible();
           await devSessions.tap();
           await expect(
@@ -1780,6 +2154,7 @@ describe("Dev session refresh from work", () => {
         }
 
         await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
         await expect(workRow).toBeHidden();
         await devSessions.tap();
         expect(
@@ -1956,6 +2331,62 @@ describe("requests", () => {
     await expect(showMore).toBeHidden();
   });
 
+  test("shows the terminal state of a repeated request in its original row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.request-pagination", "terminal-overlap");
+      return null;
+    });
+    await app.open(`/orgs/${GLOBEX}/requests`);
+
+    const table = screen.getByRole("table", "Requests");
+    const showMore = screen.getByRole("button", "Show more");
+    const queued = table.getByRole("row").filter({
+      has: screen.getByText("request-49", { exact: true }),
+    });
+    const boundary = table.getByRole("row").filter({
+      has: screen.getByText("request-50", { exact: true }),
+    });
+    const sources = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:nth-child(4)',
+          ),
+          (cell) => cell.textContent,
+        ),
+      );
+    const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
+
+    await expect(boundary.getByRole("button", "Cancel")).toBeVisible();
+    await screen.getByRole("checkbox", "Show ended requests").tap();
+    await showMore.tap();
+
+    await expect(
+      boundary.getByRole("cell", "Expired", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      boundary.getByRole("cell", "Maximum queue wait reached"),
+    ).toBeVisible();
+    await expect(
+      boundary.getByRole("cell", "2 min", { exact: true }),
+    ).toBeVisible();
+    await expect(boundary.getByRole("button", "Cancel")).toBeHidden();
+    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    expect(await sources()).toEqual(firstPage);
+
+    await showMore.tap();
+    await expect(table.getByText("request-51", { exact: true })).toBeVisible();
+    await expect(showMore).toBeHidden();
+    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    expect(await sources()).toEqual([...firstPage, "request-51"]);
+  });
+
   test("shows only requests that match the selected kind and state", async ({
     app,
     screen,
@@ -2117,6 +2548,7 @@ describe("work management dialogs and organization role refresh", () => {
       await refreshRole(Role.ADMIN);
       await expect(opener).toBeVisible();
       await expect(dialog).toHaveCount(0);
+      await waitForDialogExit(browser);
       await opener.tap();
       await expect(dialog).toBeVisible();
       if (opening.draftDefault !== undefined) {
@@ -2270,6 +2702,7 @@ describe("request cancellation", () => {
       window.sandrunRequestCancellationFixture!.completeRefresh();
       return null;
     });
+    await waitForDialogExit(browser);
     await retry.tap();
     await expect(job).toHaveCount(0);
   });
@@ -2283,6 +2716,7 @@ describe("request cancellation", () => {
       await openRequests({ app, browser, screen });
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await waitForDialogExit(browser);
     await agent.getByRole("button", "Cancel", { exact: true }).tap();
     await expect(dialog).toBeVisible();
     await browser.evaluate(() => {
@@ -2441,6 +2875,7 @@ describe("integrations", () => {
       await refreshRole(Role.ADMIN);
       await expect(opener).toBeVisible();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await opener.tap();
       await expect(dialog).toBeVisible();
       if (opening.draftField) {
@@ -2482,6 +2917,7 @@ describe("integrations", () => {
     await expect(
       screen.getByText("first-integration · Claude Code"),
     ).toBeVisible();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Runner profiles").tap();
     await screen.getByRole("button", "Create runner profile").tap();
@@ -2592,6 +3028,7 @@ describe("integrations", () => {
         .fill("fixture-key");
       await create.getByRole("button", "Create integration").tap();
       await expect(create).toBeHidden();
+      await waitForDialogExit(browser);
 
       await browser.setViewport({ width: 320, height: 844 });
       const layout = await measureTitle(longName);
@@ -2610,6 +3047,7 @@ describe("integrations", () => {
       );
       await browser.keyboard.press("Escape");
       await expect(edit).toBeHidden();
+      await waitForDialogExit(browser);
 
       const remove = screen.getByRole("alertdialog", `Delete ${longName}?`);
       await row.getByRole("button", "Delete", { exact: true }).tap();
@@ -2649,11 +3087,13 @@ describe("integrations", () => {
     await expect(dialog).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
 
     await remove.tap();
     await dialog.getByRole("button", "Remove link").tap();
     await expect(dialog).toBeHidden();
     await expect(screen.getByText("OwnSand is not linked")).toBeVisible();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Audit events", { exact: true }).tap();
     const audit = screen.getByRole("table", "Audit events");
@@ -2676,6 +3116,7 @@ describe("integrations", () => {
     await integration.getByRole("button", "Edit").tap();
     await expect(screen.getByRole("dialog", "Edit claude-team")).toBeVisible();
     await browser.keyboard.press("Escape");
+    await waitForDialogExit(browser);
 
     await integration.getByRole("button", "Delete").tap();
     await expect(
@@ -2801,6 +3242,7 @@ describe("integrations", () => {
     await screen.getByLabel("Service account API key").tap();
     await browser.keyboard.type("synthetic-cursor-before");
     await screen.getByRole("button", "Create integration").tap();
+    await waitForDialogExit(browser);
 
     const initialRow = screen
       .getByRole("listitem")
@@ -2820,6 +3262,7 @@ describe("integrations", () => {
     const row = screen.getByRole("listitem").filter({ hasText: updatedName });
     await expect(row).toContainText("Cursor self-hosted pool name: pool-after");
     await expect(row).toContainText("Service account API key: Set at");
+    await waitForDialogExit(browser);
 
     // Globex starts with no integrations, so this event belongs to the one created here.
     await screen.getByRole("link", "Audit events").tap();
@@ -2874,6 +3317,7 @@ describe("integrations", () => {
 
   test("moves the running GitHub job into request history after removing the OwnSand link", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -2888,6 +3332,7 @@ describe("integrations", () => {
     const confirm = screen.getByRole("alertdialog", "Remove the OwnSand link?");
     await confirm.getByRole("button", "Remove link").tap();
     await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Requests", { exact: true }).tap();
     await expect(screen.getByText("No requests match")).toBeVisible();
@@ -3087,6 +3532,7 @@ describe("integrations", () => {
 
   test("an owner can change the runner group and unlink an installation on the next page", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -3109,6 +3555,7 @@ describe("integrations", () => {
     await screen.getByRole("option", "sandrun-private · selected").tap();
     await runnerGroup.getByRole("button", "Save").tap();
     await expect(runnerGroup).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(later).toContainText("Runner group: sandrun-private");
 
     await later.getByRole("button", "Unlink").tap();
@@ -3336,6 +3783,50 @@ describe("integrations", () => {
   });
 });
 
+function measureProfileTitle(profileName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
+    (element) => element.textContent?.startsWith(profileName + " ·"),
+  );
+  const column = title?.closest(".list-main");
+  const actions = title?.closest("li")?.querySelector(".list-actions");
+  const name = title?.firstChild;
+  if (!list || !title || !column || !name) {
+    throw new Error("Missing runner profile title for " + profileName);
+  }
+
+  const range = document.createRange();
+  const fragments = () =>
+    Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+  range.setStart(name, 0);
+  range.setEnd(name, profileName.length);
+  const nameLines = new Set(fragments().map((rect) => rect.top)).size;
+  range.selectNodeContents(title);
+  const titleFragments = fragments();
+  const fits = (bounds: DOMRect) =>
+    titleFragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actionsBounds = actions?.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    text: title.textContent,
+    nameLines,
+    titleLines: new Set(titleFragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(list.getBoundingClientRect()),
+    clearsActions:
+      actionsBounds === undefined ||
+      titleFragments.every((rect) => rect.right <= actionsBounds.left),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
 function measureProfileWorkspace(profileName: string) {
   const list = document.querySelector('ul[aria-label="Runner profiles"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
@@ -3436,6 +3927,7 @@ describe("runner profile deletion refresh", () => {
       );
       await dialog.getByRole("button", "Delete profile").tap();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(profile).toBeHidden();
       await listLink.tap();
       await expect
@@ -3542,6 +4034,7 @@ describe("runner profile deletion refresh", () => {
     await dialog.getByRole("button", "Delete profile").tap();
     await expect(dialog.getByText(PROFILE_DELETION_WRITE_ERROR)).toBeVisible();
     await dialog.getByRole("button", "Cancel").tap();
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "Requests").tap();
     await expect(action).toBeVisible();
     const reads = await browser.evaluate(
@@ -3552,6 +4045,98 @@ describe("runner profile deletion refresh", () => {
 });
 
 describe("runner profiles", () => {
+  for (const [role, organizationId] of [
+    ["owner", ACME],
+    ["admin", GLOBEX],
+    ["member", NORTHWIND],
+  ] as const) {
+    test(`wraps a long runner profile name for an organization ${role} at 320 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const name = "w".repeat(40);
+      await browser.setViewport({ width: 320, height: 844 });
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${organizationId}/profiles`);
+
+      if (role !== "member") {
+        await screen.getByRole("button", "Create runner profile").tap();
+        const create = screen.getByRole("dialog", "Create a runner profile");
+        await create.getByLabel("Name").tap();
+        await browser.keyboard.type(name);
+        await create.getByRole("button", "Create profile").tap();
+        await expect(create).toBeHidden();
+        await waitForDialogExit(browser);
+      }
+
+      const row = screen
+        .getByRole("list", "Runner profiles")
+        .getByRole("listitem")
+        .filter({ hasText: name + " ·" });
+      await expect(row).toBeVisible();
+      const layout = await browser.evaluate(measureProfileTitle, name);
+      expect(layout.text).toBe(name + " · GitHub job · Linux");
+      expect(layout.nameLines).toBeGreaterThan(1);
+      expect(layout.fitsTextColumn).toBe(true);
+      expect(layout.fitsList).toBe(true);
+      expect(layout.clearsActions).toBe(true);
+      expect(layout.documentFits).toBe(true);
+
+      const edit = row.getByRole("button", "Edit");
+      const remove = row.getByRole("button", "Delete");
+      if (role === "member") {
+        await expect(edit).toBeHidden();
+        await expect(remove).toBeHidden();
+        return;
+      }
+
+      await edit.tap();
+      const editDialog = screen.getByRole("dialog", "Edit " + name);
+      await expect(editDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(editDialog).toBeHidden();
+      await waitForDialogExit(browser);
+
+      await remove.tap();
+      const deleteDialog = screen.getByRole(
+        "alertdialog",
+        "Delete " + name + "?",
+      );
+      await expect(deleteDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(deleteDialog).toBeHidden();
+    });
+  }
+
+  test("keeps a short runner profile title on one line at 1024 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/profiles`);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "linux-build ·" });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    expect(await browser.evaluate(measureProfileTitle, "linux-build")).toEqual({
+      text: "linux-build · GitHub job · Linux",
+      nameLines: 1,
+      titleLines: 1,
+      fitsTextColumn: true,
+      fitsList: true,
+      clearsActions: true,
+      documentFits: true,
+    });
+  });
+
   test("validates template IDs and saves a corrected Windows profile", async ({
     app,
     screen,
@@ -3575,6 +4160,7 @@ describe("runner profiles", () => {
     await expect(createTemplate).toHaveAttribute("aria-invalid", "true");
     await browser.keyboard.press("Escape");
     await expect(create).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(
       screen.getByText("template-id-check · GitHub job · Linux"),
     ).toBeHidden();
@@ -3598,6 +4184,7 @@ describe("runner profiles", () => {
     await browser.keyboard.type(" 0193A000-0000-7000-8000-0000000000C9 ");
     await save.tap();
     await expect(edit).toBeHidden();
+    await waitForDialogExit(browser);
     await openEdit.tap();
     await expect(editTemplate).toHaveValue(
       "0193a000-0000-7000-8000-0000000000c9",
@@ -3802,6 +4389,7 @@ describe("runner profiles", () => {
     await browser.keyboard.type("linux-build-renamed");
     await edit.getByRole("button", "Save changes").tap();
     await expect(laterProfile).toBeHidden();
+    await waitForDialogExit(browser);
 
     for (const page of ["Requests", "Runners"]) {
       await screen.getByRole("link", page).tap();
@@ -3841,6 +4429,7 @@ describe("runner profiles", () => {
     await expect(
       profiles.getByRole("listitem").filter({ hasText: "fixture-linux-197 ·" }),
     ).toBeVisible();
+    await waitForDialogExit(browser);
 
     for (const page of ["Requests", "Runners"]) {
       await screen.getByRole("link", page).tap();
@@ -3966,6 +4555,7 @@ describe("runner profiles", () => {
     await setDuration("Maximum queue wait (minutes)", "0.005");
     await browser.keyboard.press("Enter");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(
       screen.getByLabel("runs-on label of precise-linux"),
     ).toHaveText("sandrun-precise-linux");
@@ -4258,6 +4848,7 @@ describe("personal API keys", () => {
     const secret = screen.getByRole("dialog", "Your new personal API key");
     await secret.getByRole("button", "Done").tap();
     await expect(secret).toBeHidden();
+    await waitForDialogExit(browser);
     await browser.setViewport({ width: 320, height: 844 });
 
     const title = screen.getByText(name + " · Active", { exact: true });
@@ -4359,6 +4950,7 @@ describe("personal API keys", () => {
     });
     await dialog.getByRole("button", "Done").tap();
     await expect(browser.locator('[role="dialog"]')).toBeHidden();
+    await waitForDialogExit(browser);
 
     const row = screen
       .getByRole("listitem")
@@ -4433,7 +5025,7 @@ describe("API key revocation", () => {
     await screen.getByRole("button", "Revoke", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog", "Revoke claude-on-laptop?");
     await dialog.getByRole("button", "Revoke key").tap();
-    await expect(browser.locator(".dui-dialog-backdrop")).toBeHidden();
+    await waitForDialogExit(browser);
     await expect(screen.getByText("claude-on-laptop · Revoked")).toBeVisible();
 
     await screen.getByRole("link", "Audit events").tap();
@@ -4590,9 +5182,8 @@ describe("invitations", () => {
     );
     expect(link).toContain("/invitations/accept#secret=");
     await invitation.getByRole("button", "Done").tap();
-    // Wait for the dialog to close first. A Settings tap during the close is
-    // ignored because the page behind the dialog is still inert.
     await expect(invitation).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Settings").tap();
     await screen.getByRole("combobox", "New owner").tap();
@@ -4605,6 +5196,7 @@ describe("invitations", () => {
     await expect(
       screen.getByRole("heading", "Transfer ownership"),
     ).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Members").tap();
     await screen.getByRole("button", "Leave organization").tap();
@@ -4617,6 +5209,7 @@ describe("invitations", () => {
       screen.getByRole("link", "Northwind Labs Member"),
     ).toBeVisible();
     await expect(screen.getByRole("link", /Acme Robotics/)).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByLabel("Invitation link or secret").tap();
     await browser.keyboard.type(link);
@@ -4644,6 +5237,7 @@ describe("invitations", () => {
 
   test("creates and revokes an invitation as an admin and hides the controls from members", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -4657,6 +5251,7 @@ describe("invitations", () => {
     await expect(link).toContainText("/invitations/accept#secret=");
     await screen.getByRole("button", "Done").tap();
     await expect(link).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("button", "Revoke").tap();
     await expect(
       screen

@@ -5,7 +5,7 @@
 # `LICENSE`, the Go toolchain license as `GO-LICENSE` and the license files of
 # the linked third-party Go modules as `THIRD-PARTY-LICENSES.txt`, like
 # accounts-api.
-# The `deploy` field of package.json makes the Droplet deployment proxy h2c
+# The `deploy` field of package.json makes the VPS deployment proxy h2c
 # to the container (see docs/servers-sandrun-api-foundation.md, Runtime and
 # Language).
 #

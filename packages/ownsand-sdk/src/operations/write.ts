@@ -21,7 +21,7 @@ import {
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
-import { recoverOrThrow } from "./common.ts";
+import { abortable, recoverOrThrow } from "./common.ts";
 
 /** Contents that `writeFile` accepts. */
 export type WriteSource =
@@ -112,36 +112,6 @@ export async function* chunkSource(
     held = take(pendingLength);
   }
   yield { data: held ?? new Uint8Array(0), last: true };
-}
-
-/**
- * Settles with `promise`, or rejects with the signal's reason as soon as the
- * signal aborts, even if `promise` never settles. The late outcome of
- * `promise` is ignored (and never reported as an unhandled rejection).
- */
-function abortable<T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  if (signal === undefined) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-    if (signal.aborted) {
-      onAbort();
-    } else {
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-  });
 }
 
 function ignoreFailure(): void {}
@@ -305,7 +275,22 @@ export async function runWriteFile(
         writeId,
         requestDigest(writeFileBinding(request)),
       );
-      const response = await sendChunk(ctx, selector, grants, request, signal);
+      const { response, peerClose } = await sendChunk(
+        ctx,
+        selector,
+        grants,
+        request,
+        signal,
+      );
+      if (peerClose !== undefined) {
+        throwIfAborted(signal);
+        throwIfAborted(peerClose);
+      }
+      if (response.writeId !== request.writeId) {
+        throw new DataPathError("the agent acknowledged a different write", {
+          code: Code.Internal,
+        });
+      }
       if (
         response.offset !== request.offset ||
         response.length !== BigInt(request.data.length)
@@ -351,7 +336,7 @@ async function sendChunk(
   grants: GrantKeeper,
   request: WriteFileRequest,
   signal: AbortSignal | undefined,
-): Promise<WriteFileResponse> {
+): Promise<{ response: WriteFileResponse; peerClose?: AbortSignal }> {
   const window = new RecoveryWindow(ctx.clock);
   // The failure that started or last extended the recovery window. A retry
   // that finds the window used up after the back-off sleep, the transport
@@ -367,16 +352,22 @@ async function sendChunk(
     const session = await selector.select(signal);
     let failure: unknown;
     if (session !== undefined) {
+      const peerClose = selector.peerCloseSignal;
+      const attemptSignal = selector.peerAttemptSignal(signal);
+      throwIfAborted(signal);
+      throwIfAborted(peerClose);
       throwIfWindowUsedUp();
       try {
-        return await session.writeFile(request, signal);
+        const response = await session.writeFile(request, attemptSignal);
+        return { response, peerClose };
       } catch (error) {
         failure = error;
         lastFailure = error;
       }
       throwIfAborted(signal);
+      throwIfAborted(peerClose);
       if (failure instanceof SessionEndedError) {
-        if (session !== undefined) selector.sessionEnded(session);
+        selector.sessionEnded(session);
         continue;
       }
       if (failure instanceof PeerUnavailableError) {
@@ -384,7 +375,13 @@ async function sendChunk(
         window.fail();
         continue;
       }
-      await recoverOrThrow(ctx, window, failure, signal);
+      await recoverOrThrow(ctx, window, failure, attemptSignal).catch(
+        (error) => {
+          throwIfAborted(signal);
+          throwIfAborted(peerClose);
+          throw error;
+        },
+      );
       continue;
     }
     const grantId = await grants.acquire(
@@ -397,13 +394,14 @@ async function sendChunk(
     throwIfWindowUsedUp();
     grants.streamStarted();
     try {
-      return await relayCallWithDeadline(
+      const response = await relayCallWithDeadline(
         ctx,
         grantId,
         signal,
         Timing.writeAttemptDeadlineMs,
         (options) => ctx.relay.writeFile(request, options),
       );
+      return { response };
     } catch (error) {
       failure = error;
       lastFailure = error;
