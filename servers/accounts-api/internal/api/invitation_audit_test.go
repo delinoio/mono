@@ -5,6 +5,7 @@ package api_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -50,16 +51,14 @@ func installFailingCreationAudit(t *testing.T, env *testenv.Env) {
 }
 
 // tokenOf reads the invitation token from the acceptance link of the message.
-func tokenOf(t *testing.T, msg email.Message) string {
-	t.Helper()
+func tokenOf(msg email.Message) (string, error) {
 	linkPrefix := strings.TrimRight(testenv.WebOrigin, "/") + email.InvitationPath + "#token="
 	for _, line := range strings.Split(msg.Text, "\n") {
-		if token, ok := strings.CutPrefix(strings.TrimSpace(line), linkPrefix); ok {
-			return token
+		if token, ok := strings.CutPrefix(strings.TrimSpace(line), linkPrefix); ok && token != "" {
+			return token, nil
 		}
 	}
-	t.Fatalf("no acceptance link in the invitation email to %s", msg.To)
-	return ""
+	return "", errors.New("no acceptance link with a token in the invitation email")
 }
 
 // The invitation_created audit event is stored in the transaction that inserts
@@ -276,31 +275,40 @@ func TestInvitationAcceptedDuringSendKeepsCreationAudit(t *testing.T) {
 	type sendResult struct {
 		called        bool
 		creationCount int
-		acceptErr     error
+		err           error
 	}
 	var hookMu sync.Mutex
 	var hookResult sendResult
 	env.Email.SetOnSend(func(msg email.Message) {
-		creationCount := auditRowCount(t, env, accountID, api.AuditInvitationCreated)
-		_, acceptErr := accept(guest, tokenOf(t, msg))
+		result := sendResult{called: true}
+		result.creationCount, result.err = queryAuditRowCount(env, accountID, api.AuditInvitationCreated)
+		if result.err == nil {
+			var token string
+			token, result.err = tokenOf(msg)
+			if result.err == nil {
+				if _, err := accept(guest, token); err != nil {
+					result.err = fmt.Errorf("AcceptInvitation: %w", err)
+				}
+			}
+		}
 		hookMu.Lock()
-		hookResult = sendResult{called: true, creationCount: creationCount, acceptErr: acceptErr}
+		hookResult = result
 		hookMu.Unlock()
 	})
 	resp, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
 		BillingAccountId: accountID, Email: "guest@example.com", Role: roleViewer,
 	}))
-	if err != nil {
-		t.Fatalf("CreateInvitation with a concurrent acceptance: %v", err)
-	}
 	hookMu.Lock()
 	result := hookResult
 	hookMu.Unlock()
+	if result.err != nil {
+		t.Fatalf("send hook: %v", result.err)
+	}
+	if err != nil {
+		t.Fatalf("CreateInvitation with a concurrent acceptance: %v", err)
+	}
 	if !result.called {
 		t.Fatal("the send hook did not run during CreateInvitation")
-	}
-	if result.acceptErr != nil {
-		t.Fatalf("AcceptInvitation during the send: %v", result.acceptErr)
 	}
 	if result.creationCount != 1 {
 		t.Errorf("%d invitation_created rows at the send, want 1: the creation audit is stored before the email", result.creationCount)
