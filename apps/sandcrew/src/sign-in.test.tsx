@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { LogtoProvider } from "@logto/react";
-import { afterEach, beforeEach, expect, test } from "@rstest/core";
+import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -83,6 +83,18 @@ function open(path: string) {
   );
 }
 
+/**
+ * The Logto SDK reports each failure with `console.error` before React shows
+ * it. Rstest prints the logged error with its stack trace inside that call.
+ * For these SDK errors the call blocks for 100 to 700 ms on an idle machine,
+ * so on a busy CI runner it can use up the 1 s limit of the `findBy` query
+ * that waits for the failure message. Record the expected report instead of
+ * printing it, and check that the SDK reported this error.
+ */
+function captureSdkError() {
+  return rs.spyOn(console, "error").mockImplementation(() => {});
+}
+
 async function beginSignIn(path: string) {
   const view = open(path);
   const button = await screen.findByRole("button", {
@@ -103,7 +115,10 @@ beforeEach(() => {
   callbackCalls = 0;
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+});
 
 test("restores a notification chat after the Logto callback", async () => {
   await beginSignIn(CHAT);
@@ -163,6 +178,7 @@ test.each(["idle", "failed", "unreadable"])(
     if (scenario === "unreadable")
       window.sessionStorage.setItem(SESSION_KEY, "{");
     failCallback = scenario === "failed";
+    const logged = failCallback ? captureSdkError() : undefined;
     open(CALLBACK);
 
     if (scenario === "idle") {
@@ -172,6 +188,11 @@ test.each(["idle", "failed", "unreadable"])(
       await screen.findByText("Something went wrong. Try again.");
       expect(window.location.pathname + window.location.search).toBe(CALLBACK);
     }
+    if (logged !== undefined) {
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "Callback request failed" }),
+      );
+    }
     expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
@@ -179,6 +200,7 @@ test.each(["idle", "failed", "unreadable"])(
 
 test("discards the destination if Logto cannot start sign-in", async () => {
   failStart = true;
+  const logged = captureSdkError();
   open(CHAT);
   fireEvent.click(
     await screen.findByRole("button", { name: "Sign in with Delino" }),
@@ -187,6 +209,9 @@ test("discards the destination if Logto cannot start sign-in", async () => {
     "Sign-in did not start. Check your connection and try again.",
   );
 
+  expect(logged).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Sign-in request failed" }),
+  );
   expect(window.location.pathname).toBe(CHAT);
   expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
 });
