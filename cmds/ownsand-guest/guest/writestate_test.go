@@ -821,25 +821,64 @@ func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 
 func TestWriteRecoveryRejectsInvalidSplitTimestamp(t *testing.T) {
 	t.Parallel()
+	dir := t.TempDir()
+	const writeID = "split-timestamp"
+	stage := tempPath(filepath.Join(dir, "target"), writeID)
+	if err := os.WriteFile(stage, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := identityOfPath(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTime := time.Unix(10413792000, 123)
+	valid := writeRecord{
+		Version:        writeRecordVersionSplitTime,
+		WriteID:        writeID,
+		TmpPath:        stage,
+		Identity:       &identity,
+		LastSeconds:    new(wantTime.Unix()),
+		LastNanosecond: new(wantTime.Nanosecond()),
+	}
+	const invalidSplit = "invalid split timestamp in write record"
 	for _, tc := range []struct {
-		name   string
-		fields string
+		name    string
+		change  func(*writeRecord)
+		wantErr string
 	}{
-		{"missing seconds", `"last_chunk_nanosecond":0`},
-		{"missing nanosecond", `"last_chunk_unix_seconds":10413792000`},
-		{"negative nanosecond", `"last_chunk_unix_seconds":10413792000,"last_chunk_nanosecond":-1`},
-		{"nanosecond overflow", `"last_chunk_unix_seconds":10413792000,"last_chunk_nanosecond":1000000000`},
-		{"seconds overflow", `"last_chunk_unix_seconds":9223372036854775807,"last_chunk_nanosecond":0`},
-		{"mixed versions", `"last_chunk_unix_nano":0,"last_chunk_unix_seconds":10413792000,"last_chunk_nanosecond":0`},
+		{"valid", nil, ""},
+		{"missing seconds", func(r *writeRecord) { r.LastSeconds = nil }, invalidSplit},
+		{"missing nanosecond", func(r *writeRecord) { r.LastNanosecond = nil }, invalidSplit},
+		{"negative nanosecond", func(r *writeRecord) { r.LastNanosecond = new(-1) }, invalidSplit},
+		{"nanosecond overflow", func(r *writeRecord) { r.LastNanosecond = new(int(time.Second)) }, invalidSplit},
+		{"seconds overflow", func(r *writeRecord) { r.LastSeconds = new(int64(math.MaxInt64)) }, "split timestamp out of range in write record"},
+		{"mixed versions", func(r *writeRecord) { r.LastNano = new(int64(0)) }, invalidSplit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "write.json")
-			data := []byte(`{"version":2,` + tc.fields + `}`)
+			record := valid
+			if tc.change != nil {
+				tc.change(&record)
+			}
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), writeRecordName(writeID))
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := readWriteRecord(path); err == nil {
-				t.Fatalf("accepted invalid timestamp: %s", data)
+			got, err := readWriteRecord(path)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("readWriteRecord error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.lastChunk.Equal(wantTime) {
+				t.Fatalf("decoded timestamp = %v, want %v", got.lastChunk, wantTime)
 			}
 		})
 	}
