@@ -32,7 +32,7 @@ import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 export function InvitationPage({ configured }: { configured: boolean }) {
   const auth = useAuth();
   const { t } = useI18n();
-  const { navigate } = useRouter();
+  const { isCurrentVisit, navigate } = useRouter();
   const [invitation, setInvitation] = useState(() => ({
     secret:
       openInvitationFromAddress(window.location, window.history) ??
@@ -73,6 +73,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
 
   useEffect(() => {
     const onHash = () => {
+      if (!isCurrentVisit()) return;
       const secret = takeSecretFromAddress(window.location, window.history);
       if (secret === undefined || secret === currentInvitation.current.secret) {
         return;
@@ -91,11 +92,11 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [resetAccept]);
+  }, [isCurrentVisit, resetAccept]);
 
   function signIn() {
     const currentSecret = currentInvitation.current.secret;
-    if (currentSecret === undefined) {
+    if (!isCurrentVisit() || currentSecret === undefined) {
       return;
     }
     // The fragment does not survive the redirect. Save the current secret
@@ -180,7 +181,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
           <Button
             key={generation}
             onClick={async () => {
-              if (invitation !== currentInvitation.current) {
+              if (
+                !isCurrentVisit() ||
+                invitation !== currentInvitation.current
+              ) {
                 return;
               }
               const attempt = currentAttempt.current;
@@ -200,6 +204,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
                     window.location.hash,
                   );
                   current =
+                    isCurrentVisit() &&
                     attempt === currentAttempt.current &&
                     (addressSecret === undefined || addressSecret === secret);
                 }

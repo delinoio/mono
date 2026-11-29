@@ -434,3 +434,79 @@ describe("the current invitation acceptance", () => {
     expect(window.location.pathname).toBe("/invitations/accept");
   });
 });
+
+describe("leaving the invitation route while acceptance is pending", () => {
+  test.each(["Back", "Back and return", "Not now"] as const)(
+    "refreshes data without changing the destination after %s",
+    async (navigation) => {
+      const held = holdingTransport(["AcceptInvitation"]);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const invalidate = rs.spyOn(client, "invalidateQueries");
+      renderConsole(`/invitations/accept#secret=${SECRET_A}`, {
+        transport: held.transport,
+        queryClient: client,
+      });
+      const button = await screen.findByRole("button", {
+        name: "Accept invitation",
+      });
+      await act(async () => fireEvent.click(button));
+      expect(button.hasAttribute("data-pending")).toBe(true);
+
+      const returning = navigation === "Back and return";
+      const destination = returning ? "/invitations/accept" : "/";
+      const marker = { entry: "destination" };
+      const simulatePop = (path: string) => {
+        window.history.replaceState(marker, "", path);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: marker }));
+      };
+      await act(async () => {
+        if (navigation === "Not now") {
+          fireEvent.click(screen.getByRole("link", { name: "Not now" }));
+        } else {
+          simulatePop("/");
+        }
+        if (returning) {
+          simulatePop(destination);
+          pendingInvitation.save(SECRET_B);
+        }
+
+        // Keep the old page mounted while its request settles.
+        expect(button.isConnected).toBe(true);
+        const length = window.history.length;
+        held.calls.AcceptInvitation[0].settle();
+        await settle();
+        expect(invalidate).toHaveBeenCalledTimes(2);
+        expect(window.location.pathname).toBe(destination);
+        expect(window.history.state).toEqual(
+          navigation === "Not now" ? null : marker,
+        );
+        expect(window.history.length).toBe(length);
+      });
+
+      if (returning) {
+        expect(pendingInvitation.read()).toBe(SECRET_B);
+        const nextButton = screen.getByRole("button", {
+          name: "Accept invitation",
+        });
+        expect(nextButton).not.toBe(button);
+        expect(nextButton.hasAttribute("data-pending")).toBe(false);
+        await act(async () => fireEvent.click(nextButton));
+        expect(held.calls.AcceptInvitation[1].input).toMatchObject({
+          invitationSecret: SECRET_B,
+        });
+        await act(async () =>
+          held.calls.AcceptInvitation[1].settle(
+            new ConnectError("down", Code.Unavailable),
+          ),
+        );
+      } else {
+        expect(pendingInvitation.read()).toBeUndefined();
+        expect(
+          await screen.findByRole("heading", { name: "Organizations" }),
+        ).toBeTruthy();
+      }
+    },
+  );
+});

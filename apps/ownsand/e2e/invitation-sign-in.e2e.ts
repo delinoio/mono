@@ -125,3 +125,109 @@ describe("invitation sign-in handoff", () => {
     });
   }
 });
+
+describe("invitation acceptance route visits", () => {
+  for (const scenario of ["active", "back", "return", "not-now"] as const) {
+    test(`settles a held acceptance (${scenario})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(() => {
+        Date.now = () => Date.UTC(2026, 10, 20, 12);
+      });
+      await app.open(
+        `/invitation-sign-in.html?held-acceptance#secret=${CONTOSO_SECRET}`,
+      );
+      const accept = screen.getByRole("button", "Accept invitation");
+      await accept.tap();
+      await expect.poll(() => acceptances(browser)).toEqual([CONTOSO_SECRET]);
+      const length = await browser.evaluate(() => history.length);
+
+      if (scenario === "not-now") {
+        await screen.getByRole("link", "Not now").tap();
+        await expect(browser).toHaveURL("/");
+      }
+      await browser.evaluate(
+        async ({ scenario, key, secret, path }) => {
+          const release = () =>
+            window.dispatchEvent(new Event("ownsand-e2e-release-acceptance"));
+          if (scenario === "back") {
+            // Release the request during the Back event, after the router has
+            // received the departure.
+            await new Promise<void>((resolve) => {
+              window.addEventListener(
+                "popstate",
+                () => {
+                  release();
+                  resolve();
+                },
+                { once: true },
+              );
+              history.back();
+            });
+          } else {
+            if (scenario === "return") {
+              // Two real traversals use separate browser tasks. Deliver both
+              // destinations in one task to exercise a batched React update.
+              for (const [entry, url] of [
+                ["organizations", "/"],
+                ["later-invitation", path],
+              ]) {
+                const state = { entry };
+                history.replaceState(state, "", url);
+                window.dispatchEvent(new PopStateEvent("popstate", { state }));
+              }
+              sessionStorage.setItem(key, secret);
+            }
+            release();
+          }
+          return null;
+        },
+        {
+          scenario,
+          key: PENDING_INVITATION_KEY,
+          secret: FIRST_SECRET,
+          path: INVITATION_PATH,
+        },
+      );
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              document.documentElement.dataset.acceptanceSucceeded === "true",
+          ),
+        )
+        .toBe(true);
+
+      if (scenario === "active") {
+        await expect(browser).toHaveURL(`/orgs/${CONTOSO}/sandboxes`);
+      } else if (scenario === "return") {
+        await expect(browser).toHaveURL(INVITATION_PATH);
+        await expect(accept).toBeVisible();
+        expect(
+          await browser.evaluate(() =>
+            Boolean(document.querySelector("main button[data-pending]")),
+          ),
+        ).toBe(false);
+      } else {
+        await expect(browser).toHaveURL("/");
+        await expect(screen.getByText("Contoso Research")).toBeVisible();
+      }
+      expect(await browser.evaluate(() => history.state)).toEqual(
+        scenario === "return"
+          ? { entry: "later-invitation" }
+          : scenario === "back"
+            ? { entry: "organizations" }
+            : null,
+      );
+      expect(await browser.evaluate(() => history.length)).toBe(
+        length + (scenario === "not-now" ? 1 : 0),
+      );
+      expect(await storedInvitation(browser)).toBe(
+        scenario === "return" ? FIRST_SECRET : null,
+      );
+      await app.screenshot(`invitation-acceptance-${scenario}`);
+    });
+  }
+});
