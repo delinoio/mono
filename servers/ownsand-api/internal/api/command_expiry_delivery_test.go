@@ -40,8 +40,8 @@ func TestPauseCommandIDCapturedAfterRPCReturns(t *testing.T) {
 	agent.Heartbeat(700)
 	agent.WaitFor("stalling heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 700 })
 
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
-		t.Fatal(err)
+	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox = %v, want unavailable", err)
 	}
 	// The agent did not read since the stall, so the RPC returned before
 	// the command arrived: the snapshot that the old tests took is empty.

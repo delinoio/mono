@@ -128,8 +128,8 @@ func (f *markerFixture) suspendAll(t *testing.T, ids ...string) {
 }
 
 // TestCallerPauseAdoptsBillingPause is the sequential case: a caller's
-// PauseSandbox on a sandbox that billing already paused succeeds without a
-// command, removes the billing mark, and a later recovery resumes only the
+// PauseSandbox on a sandbox that billing already paused confirms its state
+// with the agent, removes the billing mark, and a later recovery resumes only the
 // sandbox that no caller paused.
 func TestCallerPauseAdoptsBillingPause(t *testing.T) {
 	t.Run("fixture_pool", func(t *testing.T) {
@@ -163,8 +163,7 @@ func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
 	}
 
 	// Billing stays SUSPENDED: the caller's pause is still allowed, and it
-	// answers PAUSED, clears the mark and sends no command, also when it is
-	// repeated.
+	// confirms PAUSED with the agent and clears the mark, including on retry.
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		resp, err := f.org.OwnerClient.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{
@@ -182,8 +181,8 @@ func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
 		if pausedByBilling(t, f.env, adopted) {
 			t.Fatalf("PauseSandbox %d left the billing mark", i)
 		}
-		if got := pauseCommands(f.agent, adopted); got != pauses {
-			t.Fatalf("pause commands after PauseSandbox %d = %d, want %d", i, got, pauses)
+		if got := pauseCommands(f.agent, adopted); got != pauses+i+1 {
+			t.Fatalf("pause commands after PauseSandbox %d = %d, want %d", i, got, pauses+i+1)
 		}
 	}
 	if !pausedByBilling(t, f.env, control) {
@@ -275,8 +274,8 @@ func TestCallerPauseKeepsRunningPathAndErrors(t *testing.T) {
 	if pausedByBilling(t, f.env, running) || pauseCommands(f.agent, running) != 1 {
 		t.Fatalf("running pause: marked=%v commands=%d", pausedByBilling(t, f.env, running), pauseCommands(f.agent, running))
 	}
-	// An already PAUSED, unmarked sandbox succeeds without a command.
-	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, running); err != nil || pauseCommands(f.agent, running) != 1 {
+	// An already PAUSED, unmarked sandbox confirms its state with the agent.
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, running); err != nil || pauseCommands(f.agent, running) != 2 {
 		t.Fatalf("repeated pause: %v, commands=%d", err, pauseCommands(f.agent, running))
 	}
 
@@ -316,7 +315,7 @@ func TestCallerPauseKeepsRunningPathAndErrors(t *testing.T) {
 
 // TestCallerPauseFailsWhenTheMarkCannotBeCleared installs a trigger that
 // rejects the clearing of one sandbox's mark: the pause must return
-// internal, leave the mark and send no command on the already-PAUSED path.
+// internal and leave the mark when the confirmed pause cannot be recorded.
 func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixture(t)
@@ -349,8 +348,8 @@ func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 	if !pausedByBilling(t, f.env, id) {
 		t.Fatal("PauseSandbox changed the mark")
 	}
-	if got := pauseCommands(f.agent, id); got != before {
-		t.Fatalf("PauseSandbox sent %d commands, want %d", got, before)
+	if got := pauseCommands(f.agent, id); got != before+1 {
+		t.Fatalf("PauseSandbox sent %d commands, want %d", got, before+1)
 	}
 }
 
@@ -408,20 +407,20 @@ func (h *resumeHold) sendResult(id string, res *ownsandv1.AgentCommandResult) {
 	h.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
 }
 
-// TestCallerPauseCancelsSelectedResumeAcrossInstances selects the resume
+// TestCallerPauseCancelsSelectedResume selects the resume
 // targets of a confirmed recovery, keeps every slot of the pass busy so the
 // target waits between its selection and its dispatch, and lets a caller
-// adopt the pause through a second API instance. The selected recovery must
+// adopt the pause through the instance with the channel. The selected recovery must
 // then send no resume, while the billing-only paused control sandbox
 // resumes.
-func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
+func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixtureWith(t, func(o *app.Options) {
-		// Leave time for command capture, lock observation, and the peer pause.
+		// Leave time for command capture, lock observation, and the caller pause.
 		o.Timing.CommandWait = 4 * fixtureLockTimeout
 		// The ordering semaphore reserves half the worker pool for other
 		// work. Keep the inherited pool for the observer and peer.
-		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*billingEnforceSlots)
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceSlots+1))
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
 	})
@@ -459,13 +458,16 @@ func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
 	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceSlots })
 	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceSlots)
 
-	// The caller adopts the pause through the other instance while billing
-	// stays ALLOWED and the resume of the adopted sandbox is selected.
+	// The peer cannot confirm the pause. The caller adopts it through the
+	// instance that owns the channel before the selected resume dispatches.
 	pauseCtx, cancelPause := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancelPause()
-	sb, err := pauseRPCWithContext(pauseCtx, peer.User(f.org.Owner), f.org.ID, adopted)
+	if _, err := pauseRPCWithContext(pauseCtx, peer.User(f.org.Owner), f.org.ID, adopted); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox without a live channel = %v, want unavailable", err)
+	}
+	sb, err := pauseRPCWithContext(pauseCtx, f.org.OwnerClient, f.org.ID, adopted)
 	if err != nil {
-		t.Fatalf("PauseSandbox through the second instance: %v", err)
+		t.Fatal(err)
 	}
 	if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || pausedByBilling(t, f.env, adopted) {
 		t.Fatalf("adoption: state=%v marked=%v", sb.GetState(), pausedByBilling(t, f.env, adopted))
@@ -687,7 +689,7 @@ func TestCallerPauseSurvivesControlPlaneReplacement(t *testing.T) {
 	f := newMarkerFixture(t)
 	adopted, control := f.create(t), f.create(t)
 	f.suspendAll(t, adopted, control)
-	if _, err := pauseRPC(f.env.StartPeer().User(f.org.Owner), f.org.ID, adopted); err != nil {
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, adopted); err != nil {
 		t.Fatal(err)
 	}
 
