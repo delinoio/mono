@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -939,8 +942,18 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
 		return nil, err
 	}
-	if n := len(req.Msg.GetName()); n == 0 || n > 64 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name must have 1 to 64 characters"))
+	name := req.Msg.GetName()
+	if strings.TrimSpace(name) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: is required"))
+	}
+	if !utf8.ValidString(name) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be valid UTF-8"))
+	}
+	if utf8.RuneCountInString(name) > 64 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be at most 64 characters"))
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must not contain control characters"))
 	}
 	now := time.Now()
 	expiresAt := req.Msg.GetExpiresAt()
@@ -953,7 +966,7 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		}
 	}
 	k := &sandrunv1.ApiKey{
-		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: req.Msg.GetName(),
+		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: name,
 		DisplayPrefix: "sandrun_abcd", State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
 		CreatedAt: timestamppb.New(now), ExpiresAt: expiresAt,
 	}
