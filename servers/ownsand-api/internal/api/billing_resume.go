@@ -65,13 +65,19 @@ func (s *Service) sendSandboxFence(ctx context.Context, conn *hub.Conn, t billin
 	return err
 }
 
-// settleBillingResume accepts only an entry for the sandbox and device that
-// own the command ID. It applies the revision and clears the ID in one
-// transaction, so a caller who sees no pending resume also sees its state.
-// The channel's process-local command cache is unnecessary for either a
-// matching resume result or a fence reply.
-func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry) (bool, error) {
-	if entry == nil || !uuidv7.Valid(commandID) || !uuidv7.Valid(entry.GetSandboxId()) {
+// settleBillingResume accepts only results from the device that owns the
+// command ID. A result with a valid sandbox entry applies the revision and
+// clears the ID in one transaction. A definitive result without state only
+// clears the ID, leaving the billing mark for the next eligible command.
+func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, completedWithoutState bool) (bool, error) {
+	if !uuidv7.Valid(commandID) {
+		return false, nil
+	}
+	if entry == nil && completedWithoutState {
+		tag, err := s.DB.Pool.Exec(ctx, "UPDATE sandboxes SET billing_resume_command_id = NULL WHERE billing_resume_command_id = $1 AND device_id = $2", commandID, conn.DeviceID)
+		return tag.RowsAffected() > 0, err
+	}
+	if !uuidv7.Valid(entry.GetSandboxId()) {
 		return false, nil
 	}
 	sandboxID := canonicalUUID(entry.GetSandboxId())

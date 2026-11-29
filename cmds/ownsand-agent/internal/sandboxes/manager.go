@@ -99,6 +99,8 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
+	// runtimeStateUncertain prevents a failed undo from confirming the old record.
+	runtimeStateUncertain bool
 	// snapshotPausedVM owns a runtime-confirmed pause until the new record
 	// is saved. The visible record keeps its previous state and revision.
 	snapshotPausedVM vmruntime.VM
@@ -1267,27 +1269,31 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	}
 	m.mu.Lock()
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
-	if state == to && sb.pauseResumeSavePending {
+	uncertain := sb.runtimeStateUncertain
+	switch {
+	case state != from && state != to:
+		m.mu.Unlock()
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
+	case vm == nil:
+		// A record kept live for a pending restart cleanup has no VM.
+		m.mu.Unlock()
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
+	case !m.canRetryPauseResumeSaveLocked(sb, m.now()):
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+	case state == to && !uncertain:
 		defer m.mu.Unlock()
-		if !m.canRetryPauseResumeSaveLocked(sb, m.now()) {
-			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
-		}
-		if err := m.saveCurrentRecordLocked(sb); err != nil {
-			return nil, err
+		if sb.pauseResumeSavePending {
+			if err := m.saveCurrentRecordLocked(sb); err != nil {
+				return nil, err
+			}
 		}
 		return entry, nil
 	}
 	m.mu.Unlock()
-	switch state {
-	case to:
-		return entry, nil
-	case from:
-	default:
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
-	}
-	if vm == nil {
-		// A record kept live for a pending restart cleanup has no VM.
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
+	if uncertain {
+		// The old entry cannot describe the runtime if this attempt also fails.
+		entry = nil
 	}
 	if pause {
 		if err := m.rt.Pause(ctx, vm); err != nil {
@@ -1305,16 +1311,28 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		cancel()
 	}
-	updated, err := m.update(sb, func(r *Record) {
+	updated, err := m.updateIf(sb, func() bool {
+		return !uncertain || m.canRetryPauseResumeSaveLocked(sb, m.now())
+	}, func(r *Record) {
 		r.State = to
 		if !pause {
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
 		}
+		sb.runtimeStateUncertain = false
 		// The revision is already allocated. The record write may still fail.
 		sb.pauseResumeSavePending = true
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, errSandboxGone):
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+	case err != nil && state == from:
 		err = m.undoRuntimeMove(sb, id, from, err)
+	case err != nil:
+		// The runtime reached the state already in the record. There is no
+		// state change to undo if the revision write failed.
+		m.mu.Lock()
+		sb.runtimeStateUncertain = false
+		m.mu.Unlock()
 	}
 	return updated, err
 }
@@ -1351,11 +1369,13 @@ func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
 // request context can already be canceled, and the undo must not depend on it.
 func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.SandboxState, updateErr error) error {
 	m.mu.Lock()
-	state, vm := sb.rec.State, sb.vm
-	m.mu.Unlock()
-	if state != from {
+	if sb.rec.State != from {
+		m.mu.Unlock()
 		return updateErr
 	}
+	vm := sb.vm
+	sb.runtimeStateUncertain = true
+	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var err error
@@ -1366,9 +1386,12 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 		err = m.rt.Pause(ctx, vm)
 	}
 	if err != nil {
-		m.logger.Error("undo of the runtime move after a failed record update failed; the VM no longer matches the record", "sandbox_id", id, "state", from.String(), "error", err)
+		m.logger.Error("undo of the runtime move after a failed record update failed; the VM state is unknown", "sandbox_id", id, "state", from.String(), "error", err)
 		return errors.Join(updateErr, err)
 	}
+	m.mu.Lock()
+	sb.runtimeStateUncertain = false
+	m.mu.Unlock()
 	m.logger.Warn("undid the runtime move after a failed record update", "sandbox_id", id, "state", from.String(), "error", updateErr)
 	return updateErr
 }
@@ -1707,6 +1730,21 @@ func (m *Manager) StateEntry(id string) *ownsandv1.SandboxStateEntry {
 		return sb.rec.Entry(m.epoch)
 	}
 	return nil
+}
+
+// PauseResumeFenceEntry reports the current record for a completed command.
+// A known sandbox with an uncertain live VM has no state to confirm.
+func (m *Manager) PauseResumeFenceEntry(id string) (*ownsandv1.SandboxStateEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.sandboxes[id]
+	if sb == nil {
+		return nil, false
+	}
+	if sb.runtimeStateUncertain && sb.rec.Live() {
+		return nil, true
+	}
+	return sb.rec.Entry(m.epoch), true
 }
 
 // StateReport returns the full state of the device for a new channel.
