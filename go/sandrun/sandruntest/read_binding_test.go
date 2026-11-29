@@ -114,28 +114,37 @@ func TestFakeReadBinding(t *testing.T) {
 	const retainedID = "retained-read"
 	checkRead(t, read(first, retainedID, path, 0), original, int64(len(original)))
 
-	t.Run("empty path", func(t *testing.T) {
-		id, err := uuidv7.NewString()
-		if err != nil {
-			t.Fatal(err)
-		}
-		before := len(s.ReadRequests())
-		got := read(first, id, "", 0)
-		checkRejected(t, got, connect.CodeInvalidArgument)
-		var rpcErr *connect.Error
-		if !errors.As(got.err, &rpcErr) || rpcErr.Message() != "invalid path: is required" {
-			t.Fatalf("read returned %v, want the missing path error", got.err)
-		}
-		requests := s.ReadRequests()[before:]
-		if len(requests) != 1 {
-			t.Fatalf("recorded %d requests, want one", len(requests))
-		}
-		req := requests[0]
-		if req.GetReadId() != id || req.GetPath() != "" || req.GetOffset() != 0 {
-			t.Fatalf("recorded request %v, want read ID %q, empty path and offset zero", req, id)
-		}
-		checkRead(t, read(first, id, path, 0), original, int64(len(original)))
-	})
+	for _, tc := range []struct {
+		name    string
+		path    string
+		message string
+	}{
+		{"empty path", "", "invalid path: is required"},
+		{"path contains NUL", "bad\x00path", "invalid path: must be valid UTF-8 without NUL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(s.ReadRequests())
+			got := read(first, id, tc.path, 0)
+			checkRejected(t, got, connect.CodeInvalidArgument)
+			var rpcErr *connect.Error
+			if !errors.As(got.err, &rpcErr) || rpcErr.Message() != tc.message {
+				t.Fatalf("read returned %v, want %q", got.err, tc.message)
+			}
+			requests := s.ReadRequests()[before:]
+			if len(requests) != 1 {
+				t.Fatalf("recorded %d requests, want one", len(requests))
+			}
+			req := requests[0]
+			if req.GetReadId() != id || req.GetPath() != tc.path || req.GetOffset() != 0 {
+				t.Fatalf("recorded request %v, want read ID %q, path %q and offset zero", req, id, tc.path)
+			}
+			checkRead(t, read(first, id, path, 0), original, int64(len(original)))
+		})
+	}
 	t.Run("directory", func(t *testing.T) {
 		checkRejected(t, read(first, "directory-read", ".", 0), connect.CodeFailedPrecondition)
 	})

@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -394,8 +395,12 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	if off < 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("the offset is outside the file"))
 	}
-	if req.Msg.GetPath() == "" {
+	path := req.Msg.GetPath()
+	if path == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
+	}
+	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
 	}
 	data, err := guest.readSnapshot(ds, req.Msg)
 	if err != nil {
