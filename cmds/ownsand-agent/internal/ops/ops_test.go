@@ -83,6 +83,9 @@ func newEnv(t *testing.T) *env { return newEnvWith(t, envOptions{}) }
 
 // envOptions tune the fixture of one test.
 type envOptions struct {
+	// createTime defaults to the real clock. idleTTL defaults to one hour.
+	createTime time.Time
+	idleTTL    time.Duration
 	// managerNow is the clock of the sandbox manager; nil uses the real clock.
 	managerNow func() time.Time
 	// wrap lets a test observe or pause the calls of the dispatcher into the
@@ -130,14 +133,24 @@ func newEnvWith(t *testing.T, o envOptions) *env {
 		m.Close()
 		rt.Close()
 	})
-	e.sandbox = e.createSandbox()
+	if o.createTime.IsZero() {
+		o.createTime = time.Now()
+	}
+	if o.idleTTL == 0 {
+		o.idleTTL = time.Hour
+	}
+	e.sandbox = e.createSandboxAt(o.createTime, o.idleTTL)
 	return e
 }
 
 func (e *env) createSandbox() string {
 	e.t.Helper()
+	return e.createSandboxAt(time.Now(), time.Hour)
+}
+
+func (e *env) createSandboxAt(now time.Time, idleTTL time.Duration) string {
+	e.t.Helper()
 	id := newID(e.t)
-	now := time.Now()
 	// The process runtime runs only guests of the host OS.
 	guestOS, baseImage := processrt.HostGuest()
 	if _, err := e.m.Create(context.Background(), &ownsandv1.CreateSandboxCommand{
@@ -146,7 +159,7 @@ func (e *env) createSandbox() string {
 		Resources:   &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 256, DiskGib: 1},
 		NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_NONE,
 		GuestOs:     guestOS,
-		IdleTtl:     durationpb.New(time.Hour),
+		IdleTtl:     durationpb.New(idleTTL),
 		MaxTtl:      durationpb.New(time.Hour),
 		CreateTime:  timestamppb.New(now),
 		MaxDeadline: timestamppb.New(now.Add(time.Hour)),
@@ -1287,6 +1300,115 @@ type frameSink func(context.Context, *ownsandv1.DataFrame) error
 
 func (s frameSink) Send(ctx context.Context, frame *ownsandv1.DataFrame) error {
 	return s(ctx, frame)
+}
+
+// execCompletionGate holds the guest forwarder after it publishes the final
+// event. This keeps later work in the forwarder from affecting the tick.
+type execCompletionGate struct {
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (g execCompletionGate) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"msg":"exec ended in the guest"`)) {
+		close(g.reached)
+		<-g.release
+	}
+	return len(p), nil
+}
+
+func TestExecCompletionRenewsIdleDeadlineBeforeTick(t *testing.T) {
+	t.Parallel()
+
+	truePath, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const idleTTL = 5 * time.Minute
+	for _, tc := range []struct {
+		name            string
+		completionAfter time.Duration
+		end             ownsandv1.SandboxEndReason
+	}{
+		{name: "idle expiry", completionAfter: 6 * time.Minute, end: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+		{name: "max expiry", completionAfter: 57 * time.Minute, end: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED},
+		{name: "caller delete", completionAfter: 6 * time.Minute, end: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			start := time.Now()
+			completion := start.Add(tc.completionAfter)
+			var elapsed atomic.Int64
+			gate := execCompletionGate{reached: make(chan struct{}), release: make(chan struct{})}
+			e := newEnvWith(t, envOptions{
+				createTime: start,
+				idleTTL:    idleTTL,
+				managerNow: func() time.Time { return start.Add(time.Duration(elapsed.Load())) },
+				execLog:    slog.New(slog.NewJSONHandler(gate, nil)),
+				wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+					return &faultySandboxes{Manager: m, wrap: func(real guestclient.Dialer) guestclient.Dialer {
+						return func(ctx context.Context) (net.Conn, error) {
+							elapsed.Store(int64(completion.Sub(start)))
+							return real(ctx)
+						}
+					}}
+				},
+			})
+			defer close(gate.release)
+
+			req := e.execReq(truePath)
+			out, frames, _ := e.handle(req, nil)
+			if !out.Finished {
+				t.Fatalf("exec did not finish: %+v", out)
+			}
+			requireCleanExit(t, frames)
+			select {
+			case <-gate.reached:
+			case <-time.After(waitBound):
+				t.Fatal("guest forwarder did not reach the completion barrier")
+			}
+			if e.d.HasRunningExec(e.sandbox) {
+				t.Fatal("finished exec still counts as running")
+			}
+
+			e.m.Tick(t.Context(), false)
+			entry := e.m.StateEntry(e.sandbox)
+			deadline := completion.Add(idleTTL)
+			if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
+				!entry.GetIdleDeadline().AsTime().Equal(deadline) {
+				t.Fatalf("tick after old idle deadline: state=%v idle deadline=%v, want RUNNING until %v",
+					entry.GetState(), entry.GetIdleDeadline().AsTime(), deadline)
+			}
+
+			switch tc.end {
+			case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:
+				deadline = start.Add(time.Hour)
+			case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER:
+				if _, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: e.sandbox}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			elapsed.Store(int64(deadline.Add(-time.Nanosecond).Sub(start)))
+			e.m.Tick(t.Context(), false)
+			if tc.end != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER {
+				if state, _ := e.m.State(e.sandbox); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Fatalf("state just before deadline = %v, want RUNNING", state)
+				}
+			}
+			elapsed.Store(int64(deadline.Sub(start)))
+			e.m.Tick(t.Context(), false)
+			if !waitUntil(waitBound, func() bool {
+				return e.m.StateEntry(e.sandbox).GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+			}) {
+				t.Fatal("sandbox did not become DELETED at its deadline")
+			}
+			if reason := e.m.StateEntry(e.sandbox).GetEndReason(); reason != tc.end {
+				t.Fatalf("end reason = %v, want %v", reason, tc.end)
+			}
+		})
+	}
 }
 
 func TestWriteIdleDeadlineAtResponse(t *testing.T) {
