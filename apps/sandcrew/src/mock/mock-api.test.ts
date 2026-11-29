@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
+import { StopReason } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
   SessionState,
@@ -63,6 +64,173 @@ test("lists mock sessions newest first across continuation pages", async () => {
         index + 1 === expected.length ? "" : String(index + 1),
       );
     }
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("replays a paused send with the first session snapshot after resume", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.pausedSession,
+      clientMessageId: "send-retry",
+      text: "Check the build tool version",
+    };
+    const first = await client.sendMessage(request);
+    expect(first.session?.state).toBe(SessionState.RESUMING);
+
+    await rs.advanceTimersByTimeAsync(60);
+    const latest = await client.getSession(request);
+    expect(latest.session?.state).toBe(SessionState.WAITING_FOR_INPUT);
+    expect(await client.sendMessage(request)).toEqual(first);
+
+    const userMessages = async () =>
+      (await client.listSessionEvents(request)).events.filter(
+        ({ event }) => event.case === "userMessageChunk",
+      );
+    expect(await userMessages()).toHaveLength(2); // Seed message and first send.
+    await client.sendMessage({ ...request, clientMessageId: "another-send" });
+    expect(await userMessages()).toHaveLength(3);
+
+    const anotherSession = await client.sendMessage({
+      ...request,
+      sessionId: MOCK_IDS.activeSession,
+    });
+    expect(anotherSession.session?.sessionId).toBe(MOCK_IDS.activeSession);
+    expect(anotherSession.session?.state).toBe(SessionState.RUNNING);
+
+    await client.deleteSession(request);
+    await expect(client.sendMessage(request)).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("replays control inputs without repeating their transcript events", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const session = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const mode = {
+      ...session,
+      clientMessageId: "mode",
+      mode: { case: "modeId", value: "plan" } as const,
+    };
+    const config = {
+      ...session,
+      clientMessageId: "config",
+      configOptionId: "model",
+      valueId: "opus",
+    };
+    const cancel = { ...session, clientMessageId: "cancel" };
+    const before = (await client.listSessionEvents(session)).events.length;
+
+    const firstMode = await client.setSessionMode(mode);
+    const firstConfig = await client.setSessionConfigOption(config);
+    const [firstCancel, concurrentCancel] = await Promise.all([
+      client.cancelTurn(cancel),
+      client.cancelTurn(cancel),
+    ]);
+    await rs.advanceTimersByTimeAsync(20);
+
+    expect(concurrentCancel).toEqual(firstCancel);
+    expect(await client.cancelTurn(cancel)).toEqual(firstCancel);
+    expect(await client.setSessionMode(mode)).toEqual(firstMode);
+    expect(await client.setSessionConfigOption(config)).toEqual(firstConfig);
+    expect((await client.cancelTurn(mode)).session).toEqual(firstMode.session);
+
+    await client.setSessionMode({
+      ...mode,
+      clientMessageId: "new-mode",
+      mode: { case: "modeId", value: "default" },
+    });
+    await client.setSessionConfigOption({
+      ...config,
+      clientMessageId: "new-config",
+      valueId: "sonnet",
+    });
+    await client.cancelTurn({ ...cancel, clientMessageId: "new-cancel" });
+    await rs.advanceTimersByTimeAsync(20);
+
+    const events = (await client.listSessionEvents(session)).events
+      .slice(before)
+      .map(({ event }) => event);
+    expect(events.filter((e) => e.case === "modeChanged")).toHaveLength(2);
+    expect(events.filter((e) => e.case === "configOptions")).toHaveLength(2);
+    expect(
+      events.filter(
+        (e) =>
+          e.case === "turnEnded" && e.value.stopReason === StopReason.CANCELLED,
+      ),
+    ).toHaveLength(2);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps authorization, validation, and the 24-hour replay window", async () => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const time = Date.UTC(2026, 0, 1);
+    rs.setSystemTime(time);
+    const client = createClient(SessionService, createMockTransport());
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+      clientMessageId: "mode-retry",
+      mode: { case: "modeId", value: "plan" } as const,
+    };
+    await expect(
+      client.setSessionMode({
+        ...request,
+        mode: { case: "modeId", value: "unknown" },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+    const first = await client.setSessionMode(request);
+    expect(first.session?.agent?.currentModeId).toBe("plan");
+
+    await expect(
+      client.setSessionMode({ ...request, organizationId: MOCK_IDS.globex }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+    await expect(
+      client.setSessionMode({ ...request, sessionId: MOCK_IDS.otherSession }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+    await expect(
+      client.setSessionMode({ ...request, sessionId: MOCK_IDS.pausedSession }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+
+    const changed = {
+      ...request,
+      mode: { case: "modeId", value: "default" } as const,
+    };
+    const dayMs = 24 * 3600_000;
+    rs.setSystemTime(time + dayMs - 1);
+    expect(await client.setSessionMode(changed)).toEqual(first);
+    rs.setSystemTime(time + dayMs);
+    expect(
+      (await client.setSessionMode(changed)).session?.agent?.currentModeId,
+    ).toBe("default");
+
+    await client.setSessionMode({ ...request, clientMessageId: "" });
+    expect(
+      (await client.setSessionMode({ ...changed, clientMessageId: "" })).session
+        ?.agent?.currentModeId,
+    ).toBe("default");
   } finally {
     rs.useRealTimers();
   }

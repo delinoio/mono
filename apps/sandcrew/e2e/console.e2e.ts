@@ -863,6 +863,43 @@ describe("chat view", () => {
     await expect(banner).toBeHidden();
   });
 
+  test("retries a paused send after its response is lost", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
+    );
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandcrew.mock-drop-send-response", "true");
+      return null;
+    });
+
+    const prompt = "Check the build tool version";
+    const composer = screen.getByRole("textbox", "Message");
+    const transcript = screen.getByRole("region", "Transcript");
+    await composer.fill(prompt);
+    await screen.getByRole("button", "Send and resume").tap();
+    const failure = screen.getByText(
+      "SandCrew is not available right now. Try again in a moment.",
+    );
+    await expect(failure).toBeVisible();
+    await expect(
+      transcript.getByText(`I read your message: ${prompt}`, { exact: true }),
+    ).toBeVisible();
+
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-drop-send-response");
+      return null;
+    });
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+    await expect(failure).toHaveCount(0);
+    await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
+    await app.screenshot("paused-send-after-retry");
+  });
+
   test("starts a new session from the transcript of an ended session", async ({
     app,
     browser,

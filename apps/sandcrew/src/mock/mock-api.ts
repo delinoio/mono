@@ -139,6 +139,8 @@ export interface MockTransportOptions {
   failAgentOptions?: () => boolean;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
+  /** Simulates a lost SendMessage response after the mock accepts the input. */
+  dropSendMessageResponse?: () => boolean;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
   /**
@@ -160,6 +162,7 @@ interface OrgState {
 interface SessionRecord {
   session: Session;
   events: TranscriptEvent[];
+  acceptedInputs: Map<string, { session: Session; expiresAt: number }>;
 }
 
 type Listener<T> = (value: T) => void;
@@ -443,6 +446,7 @@ export function createMockTransport(
         ...init,
       }),
       events: [],
+      acceptedInputs: new Map(),
     };
     for (const event of events) append(record, event);
     sessions.set(record.session.sessionId, record);
@@ -858,6 +862,31 @@ export function createMockTransport(
     }
     return record;
   };
+  const acceptInput = (
+    req: { organizationId: string; sessionId: string; clientMessageId: string },
+    apply: (record: SessionRecord) => void,
+  ) => {
+    const record = ownSession(req.organizationId, req.sessionId);
+    const { acceptedInputs } = record;
+    const time = now();
+    for (const [id, input] of acceptedInputs) {
+      if (input.expiresAt <= time) acceptedInputs.delete(id);
+    }
+    const previous = acceptedInputs.get(req.clientMessageId);
+    if (previous) return { session: clone(SessionSchema, previous.session) };
+
+    // Apply and record the input before another request can run.
+    apply(record);
+    const session = record.session;
+    if (req.clientMessageId !== "") {
+      acceptedInputs.set(req.clientMessageId, {
+        session: clone(SessionSchema, session),
+        expiresAt: time + DAY_MS,
+      });
+    }
+    return { session };
+  };
+
   /** Other members get the metadata fields only. */
   const visibleSession = (session: Session): Session =>
     session.ownerUserId === MOCK_USER
@@ -1495,6 +1524,7 @@ export function createMockTransport(
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         sessions.delete(req.sessionId);
+        record.acceptedInputs.clear();
         record.session = { ...record.session, state: SessionState.ENDED };
         for (const listener of sessionListeners) {
           listener({
@@ -1511,15 +1541,19 @@ export function createMockTransport(
       },
       async sendMessage(req) {
         await respond();
-        requireText(req.text, "text");
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          void resume(record, () => runTurn(record, req.text));
-        } else {
-          void runTurn(record, req.text);
+        const response = acceptInput(req, (record) => {
+          requireText(req.text, "text");
+          requireNotEnded(record);
+          if (isPaused(record)) {
+            void resume(record, () => runTurn(record, req.text));
+          } else {
+            void runTurn(record, req.text);
+          }
+        });
+        if (options.dropSendMessageResponse?.()) {
+          throw new ConnectError("send response was lost", Code.Unavailable);
         }
-        return { session: record.session };
+        return response;
       },
       async resumeSession(req) {
         await respond();
@@ -1559,96 +1593,99 @@ export function createMockTransport(
       },
       async cancelTurn(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
-          );
-        }
-        void endTurn(record, StopReason.CANCELLED);
-        return { session: record.session };
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
+            throw new ConnectError(
+              "the session is paused",
+              Code.FailedPrecondition,
+            );
+          }
+          void endTurn(record, StopReason.CANCELLED);
+        });
       },
       async setSessionMode(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
-          );
-        }
-        const agent = record.session.agent;
-        const modes = agent?.availableModes ?? [];
-        let modeId = agent?.currentModeId ?? "";
-        let permissionMode = record.session.permissionMode;
-        if (req.mode.case === "modeId") {
-          if (!modes.some((m) => m.modeId === req.mode.value)) {
-            throw new ConnectError("unknown mode", Code.InvalidArgument);
-          }
-          modeId = req.mode.value;
-        } else if (req.mode.case === "permissionMode") {
-          if (req.mode.value === PermissionMode.UNSPECIFIED) {
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
             throw new ConnectError(
-              "permission_mode is unspecified",
-              Code.InvalidArgument,
+              "the session is paused",
+              Code.FailedPrecondition,
             );
           }
-          permissionMode = req.mode.value;
-        }
-        append(record, {
-          case: "modeChanged",
-          value: {
-            currentModeId: modeId,
-            availableModes: modes,
+          const agent = record.session.agent;
+          const modes = agent?.availableModes ?? [];
+          let modeId = agent?.currentModeId ?? "";
+          let permissionMode = record.session.permissionMode;
+          if (req.mode.case === "modeId") {
+            if (!modes.some((m) => m.modeId === req.mode.value)) {
+              throw new ConnectError("unknown mode", Code.InvalidArgument);
+            }
+            modeId = req.mode.value;
+          } else if (req.mode.case === "permissionMode") {
+            if (req.mode.value === PermissionMode.UNSPECIFIED) {
+              throw new ConnectError(
+                "permission_mode is unspecified",
+                Code.InvalidArgument,
+              );
+            }
+            permissionMode = req.mode.value;
+          }
+          append(record, {
+            case: "modeChanged",
+            value: {
+              currentModeId: modeId,
+              availableModes: modes,
+              permissionMode,
+            },
+          });
+          setState(record, record.session.state, {
             permissionMode,
-          },
+            agent: withAgent(agent, (a) => {
+              a.currentModeId = modeId;
+            }),
+          });
         });
-        setState(record, record.session.state, {
-          permissionMode,
-          agent: withAgent(agent, (a) => {
-            a.currentModeId = modeId;
-          }),
-        });
-        return { session: record.session };
       },
       async setSessionConfigOption(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
+            throw new ConnectError(
+              "the session is paused",
+              Code.FailedPrecondition,
+            );
+          }
+          const current = record.session.agent?.configOptions ?? [];
+          const option = current.find(
+            (o) => o.configOptionId === req.configOptionId,
           );
-        }
-        const current = record.session.agent?.configOptions ?? [];
-        const option = current.find(
-          (o) => o.configOptionId === req.configOptionId,
-        );
-        if (
-          option === undefined ||
-          !option.values.some((v) => v.valueId === req.valueId)
-        ) {
-          throw new ConnectError(
-            "unknown option or value",
-            Code.InvalidArgument,
+          if (
+            option === undefined ||
+            !option.values.some((v) => v.valueId === req.valueId)
+          ) {
+            throw new ConnectError(
+              "unknown option or value",
+              Code.InvalidArgument,
+            );
+          }
+          const options = current.map((o) =>
+            o.configOptionId === req.configOptionId
+              ? create(ConfigOptionSchema, {
+                  ...o,
+                  currentValueId: req.valueId,
+                })
+              : o,
           );
-        }
-        const options = current.map((o) =>
-          o.configOptionId === req.configOptionId
-            ? create(ConfigOptionSchema, { ...o, currentValueId: req.valueId })
-            : o,
-        );
-        append(record, { case: "configOptions", value: { options } });
-        setState(record, record.session.state, {
-          agent: withAgent(record.session.agent, (a) => {
-            a.configOptions = options;
-          }),
+          append(record, { case: "configOptions", value: { options } });
+          setState(record, record.session.state, {
+            agent: withAgent(record.session.agent, (a) => {
+              a.configOptions = options;
+            }),
+          });
         });
-        return { session: record.session };
       },
       async getAgentOptions(req) {
         await respond();
