@@ -187,6 +187,7 @@ func TestResponsesFitMinimumBurstOverUDP(t *testing.T) {
 }
 
 func TestBindingResponseCarriesSourceAddress(t *testing.T) {
+	const shutdownTimeout = 5 * time.Second
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +196,18 @@ func TestBindingResponseCarriesSourceAddress(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, pc) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("STUN server shutdown: %v", err)
+			}
+		case <-time.After(shutdownTimeout):
+			_ = pc.Close()
+			t.Errorf("STUN server did not stop within %s of cancellation", shutdownTimeout)
+		}
+	}()
 
 	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
