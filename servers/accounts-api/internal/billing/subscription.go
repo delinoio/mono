@@ -629,14 +629,23 @@ func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, ac
 // Paddle cancels a transaction that is not completed. A transaction that
 // Paddle no longer knows counts as closed, like a missing subscription. A
 // rejection prompts a lookup. A 404 with Paddle's not_found code or a matching
-// canceled transaction confirms closure. If the lookup returns a transaction
-// without confirming closure, deletion fails with failed_precondition. If the
-// payment completed meanwhile, a retry cancels the subscription once the
-// webhook arrives. Other lookup errors return unavailable. The caller returns
-// any error before it changes local rows, so the checkout record stays.
+// canceled transaction confirms closure. An ambiguous 404 returns unavailable.
+// If the lookup returns a transaction without confirming closure, deletion fails
+// with failed_precondition. If the payment completed meanwhile, a retry
+// cancels the subscription once the webhook arrives. Other lookup errors
+// return unavailable. The caller returns any error before it changes local
+// rows, so the checkout record stays.
 func (s *Service) closePendingCheckout(ctx context.Context, accountID, transactionID string) error {
 	entity, err := s.paddle.CancelTransaction(ctx, transactionID)
 	outcome := paddle.Classify(err)
+	if code := paddle.ErrorCode(err); outcome == paddle.OutcomeNotFound && code != paddle.CodeNotFound {
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "cancel_checkout_transaction"),
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", code))
+		return unavailable("the payment provider is unavailable; try again later")
+	}
 	if outcome == paddle.OutcomeRejected {
 		current, getErr := s.paddle.GetTransaction(ctx, transactionID)
 		switch {

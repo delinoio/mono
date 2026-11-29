@@ -149,11 +149,11 @@ func (s *Server) Fail(key string, f *Failure) {
 // with `{"data":null}` as the body to exercise malformed success responses.
 // Of the response rules that match the request method, the longest matching
 // literal path prefix wins. A failure set with Fail or FailCharges takes
-// precedence. An empty body removes the override.
+// precedence. A zero status removes the override.
 func (s *Server) Respond(key string, status int, body string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if body == "" {
+	if status == 0 {
 		delete(s.raw, key)
 		return
 	}
