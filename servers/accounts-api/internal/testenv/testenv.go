@@ -301,21 +301,32 @@ func (e *Env) User(userID, primaryEmail, name string) accountsv1connect.BillingA
 // kind, such as a billing notice to the same address, are skipped, and the
 // token is read only from the line that starts with the acceptance link, so
 // text before it (the billing account name is chosen by users and may hold
-// "#token=") cannot change the result.
+// "#token=") cannot change the result. A missing link or empty token in the
+// newest invitation fails the test.
 func (e *Env) InvitationToken(addr string) string {
 	e.t.Helper()
-	linkPrefix := strings.TrimRight(WebOrigin, "/") + email.InvitationPath + "#token="
-	msgs := e.Email.Messages()
+	token, err := newestInvitationToken(e.Email.Messages(), addr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return token
+}
+
+func newestInvitationToken(msgs []email.Message, addr string) (string, error) {
+	linkPrefix := email.InvitationLink(WebOrigin, "")
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].To != addr || msgs[i].Kind != email.KindInvitation {
 			continue
 		}
 		for _, line := range strings.Split(msgs[i].Text, "\n") {
 			if token, ok := strings.CutPrefix(strings.TrimSpace(line), linkPrefix); ok {
-				return token
+				if token == "" {
+					return "", fmt.Errorf("newest invitation email to %s has an empty token", addr)
+				}
+				return token, nil
 			}
 		}
+		return "", fmt.Errorf("newest invitation email to %s has no acceptance link", addr)
 	}
-	e.t.Fatalf("no invitation email to %s", addr)
-	return ""
+	return "", fmt.Errorf("no invitation email to %s", addr)
 }
