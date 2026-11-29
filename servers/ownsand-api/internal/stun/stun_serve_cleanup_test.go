@@ -93,7 +93,7 @@ func TestServeReadErrorReleasesResources(t *testing.T) {
 
 	err := s.Serve(ctx, pc)
 	if !errors.Is(err, sentinel) {
-		t.Fatalf("Serve did not return the read error: %v", err == nil)
+		t.Fatalf("Serve returned %v, want read error %v", err, sentinel)
 	}
 	if got := pc.closes.Load(); got != 1 {
 		t.Fatalf("PacketConn closed %d times, want 1", got)
