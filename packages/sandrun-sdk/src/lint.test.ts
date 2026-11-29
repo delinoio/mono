@@ -164,14 +164,31 @@ describe("sandrun-sdk lint module specifiers", () => {
       stderr: "imports.ts: missing the Apache-2.0 SPDX header\n",
     });
   });
+});
 
-  test("still rejects console calls outside test files", () => {
-    const source = header + 'console.log("message");';
-    expect(lint(source)).toEqual({
+describe("sandrun-sdk lint console calls", () => {
+  test.each([
+    "export const value = 1;",
+    '// console.log("line comment");',
+    '/* console.log("block comment"); */',
+    `const example = 'console.log("string");';`,
+    'const example = `console.log("template");`;',
+    "const method = console.log;",
+  ])("allows %s", (source) => {
+    expect(lint(header + source)).toEqual(success);
+  });
+
+  test.each([
+    'console.log("message");',
+    'console?.log?.("message");',
+    'console["log"]("message");',
+    'const example = `${console.log("interpolation")}`;',
+  ])("rejects %s outside test files", (source) => {
+    expect(lint(header + source)).toEqual({
       status: 1,
       stdout: "",
       stderr: "imports.ts: the SDK must not log through console\n",
     });
-    expect(lint(source, "imports.test.ts")).toEqual(success);
+    expect(lint(header + source, "imports.test.ts")).toEqual(success);
   });
 });
