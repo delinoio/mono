@@ -1173,6 +1173,16 @@ describe("settings", () => {
     await app.screenshot("organization-settings");
   });
 
+  test("saves one day of paused-session retention", async ({ app, screen }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
+
+    await screen.getByLabel("Retention in days").fill("1");
+    await screen.getByRole("button", "Save settings").tap();
+
+    await expect(screen.getByText("Settings saved")).toBeVisible();
+    await expect(screen.getByLabel("Retention in days")).toHaveValue("1");
+  });
+
   test("formats pause delay validation bounds in the selected language", async ({
     app,
     screen,

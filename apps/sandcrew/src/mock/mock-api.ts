@@ -1220,7 +1220,12 @@ export function createMockTransport(
                 };
               } else {
                 const days = Number(r.value.seconds) / 86_400;
-                if (!Number.isInteger(days) || days < 1 || days > 365) {
+                if (
+                  r.value.nanos !== 0 ||
+                  !Number.isInteger(days) ||
+                  days < 1 ||
+                  days > 365
+                ) {
                   throw new ConnectError(
                     "paused_session_retention must be 1 to 365 whole days",
                     Code.InvalidArgument,
