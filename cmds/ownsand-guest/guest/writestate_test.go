@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -512,7 +513,21 @@ func TestWriteRecoveryPromotesFirstTempRecord(t *testing.T) {
 	h.clock = clock
 	target, req := startPartialWrite(t, h)
 	tmp := tempPath(target, req.GetWriteId())
-	canonical, temp := demoteRecordToTemp(t, h, req)
+	canonical := filepath.Join(h.srv.cfg.StateDir, "writes", writeRecordName(req.GetWriteId()))
+	temp := canonical + ".tmp"
+	if _, err := os.Stat(temp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat after saving record: %v, want no temporary record", err)
+	}
+	info, err := os.Stat(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("record mode = %v, want 0600", info.Mode().Perm())
+	}
+	if err := os.Rename(canonical, temp); err != nil {
+		t.Fatal(err)
+	}
 
 	h2 := restart(t, h, nil)
 	if exists(temp) || !exists(canonical) {

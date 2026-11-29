@@ -32,7 +32,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	"github.com/delinoio/mono/internal/fsutil"
 )
 
@@ -137,31 +139,7 @@ func (s *Store) Path(elem ...string) string {
 // same directory, syncs it and renames it into place. On Windows the rename
 // retries for a short time while a reader holds the destination open.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
-	return writeFileAtomic(path, data, perm, replaceFile)
-}
-
-func writeFileAtomic(path string, data []byte, perm fs.FileMode, replace func(string, string) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return replace(tmp.Name(), path)
+	return atomicfile.WriteFile(path, data, atomicfile.Options{Perm: perm, Sync: true, ReplaceRetryTimeout: time.Second})
 }
 
 func (s *Store) writeJSON(path string, v any) error {
@@ -473,7 +451,7 @@ func (s *Store) PublishSnapshot(id string) error {
 	if err != nil {
 		return err
 	}
-	return replaceFile(filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
+	return atomicfile.Replace(filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord), time.Second)
 }
 
 // DeleteSnapshot deletes a snapshot with its content.
@@ -486,7 +464,7 @@ func (s *Store) DeleteSnapshot(id string) error {
 }
 
 // transferArchivePattern matches the temporary archives that snapxfer creates
-// in snapshots/ with os.CreateTemp: ".export-<id>-<digits>.tar" and
+// in snapshots/: ".export-<id>-<digits>.tar" and
 // ".import-<id>-<digits>.tar". Keep it in step with the prefixes in snapxfer.
 var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.tar$`)
 

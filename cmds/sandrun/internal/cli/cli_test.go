@@ -1323,6 +1323,18 @@ func TestOrgUseAndSettings(t *testing.T) {
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
 	f.ok("", "org", "use", f.org)
+	config := filepath.Join(f.cfg, configFile)
+	info, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode = %v, want 0600", info.Mode().Perm())
+	}
+	matches, err := filepath.Glob(filepath.Join(f.cfg, "."+configFile+".tmp-*"))
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("temporary settings files = %v, error = %v", matches, err)
+	}
 	r := f.ok("", "org", "list")
 	if !strings.Contains(r.stdout, "* ") && !strings.Contains(r.stdout, "*  ") {
 		t.Fatalf("selected organization not marked: %s", r.stdout)

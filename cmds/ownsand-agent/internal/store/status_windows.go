@@ -15,45 +15,52 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 const (
-	statusLockFile = "status.lock"
-	statusWait     = time.Second
+	statusLockFile   = "status.lock"
+	statusWait       = time.Second
+	statusRetryDelay = 10 * time.Millisecond
 )
 
 func writeStatusFile(ctx context.Context, path string, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, data, 0o600, func(src, dst string) error {
-		ctx, cancel := context.WithTimeout(ctx, statusWait)
-		defer cancel()
-		lock, err := openStatusLock(ctx, dst, windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
-		if err != nil {
-			return err
-		}
-		defer windows.CloseHandle(lock)
-		if err := lockStatus(ctx, lock, windows.LOCKFILE_EXCLUSIVE_LOCK); err != nil {
-			return err
-		}
-		defer unlockStatus(lock)
-		from, err := statusWindowsPath(src)
-		if err != nil {
-			return err
-		}
-		to, err := statusWindowsPath(dst)
-		if err != nil {
-			return err
-		}
-		// The temporary file is complete and synced. Never take the old
-		// destination away before publishing the new one.
-		return retryStatus(ctx, isSharingError, func() error {
-			if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-				return &os.LinkError{Op: "MoveFileEx", Old: src, New: dst, Err: err}
+	return atomicfile.WriteFile(path, data, atomicfile.Options{
+		Perm: 0o600,
+		Sync: true,
+		Replace: func(src, dst string) error {
+			ctx, cancel := context.WithTimeout(ctx, statusWait)
+			defer cancel()
+			lock, err := openStatusLock(ctx, dst, windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
+			if err != nil {
+				return err
 			}
-			return nil
-		})
+			defer windows.CloseHandle(lock)
+			if err := lockStatus(ctx, lock, windows.LOCKFILE_EXCLUSIVE_LOCK); err != nil {
+				return err
+			}
+			defer unlockStatus(lock)
+			from, err := statusWindowsPath(src)
+			if err != nil {
+				return err
+			}
+			to, err := statusWindowsPath(dst)
+			if err != nil {
+				return err
+			}
+			// The temporary file is complete and synced. Never take the old
+			// destination away before publishing the new one.
+			return retryStatus(ctx, atomicfile.IsTransientReplaceError, func() error {
+				if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+					return &os.LinkError{Op: "MoveFileEx", Old: src, New: dst, Err: err}
+				}
+				return nil
+			})
+		},
 	})
 }
 
@@ -66,7 +73,7 @@ func readStatusFile(path string) ([]byte, error) {
 // wait order, not its bound, pass a longer wait.
 func readWindowsStatus(path string, wait time.Duration, read func(string) ([]byte, error)) ([]byte, error) {
 	data, err := read(path)
-	if !errors.Is(err, fs.ErrNotExist) && !isSharingError(err) {
+	if !errors.Is(err, fs.ErrNotExist) && !atomicfile.IsTransientReplaceError(err) {
 		return data, err
 	}
 	// Windows can return FILE_NOT_FOUND while a replacement is in progress.
@@ -88,7 +95,7 @@ func readWindowsStatus(path string, wait time.Duration, read func(string) ([]byt
 		return nil, err
 	}
 	defer unlockStatus(lock)
-	err = retryStatus(ctx, isSharingError, func() error {
+	err = retryStatus(ctx, atomicfile.IsTransientReplaceError, func() error {
 		data, err = read(path)
 		return err
 	})
@@ -103,7 +110,7 @@ func openStatusLock(ctx context.Context, path string, access, disposition uint32
 	}
 	// Reset can delete this file even while a status reader holds it.
 	var handle windows.Handle
-	err = retryStatus(ctx, isSharingError, func() error {
+	err = retryStatus(ctx, atomicfile.IsTransientReplaceError, func() error {
 		handle, err = windows.CreateFile(name, access,
 			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 			nil, disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
@@ -140,7 +147,7 @@ func retryStatus(ctx context.Context, retry func(error) bool, operation func() e
 		if !retry(lastErr) {
 			return lastErr
 		}
-		timer := time.NewTimer(replaceRetryDelay)
+		timer := time.NewTimer(statusRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

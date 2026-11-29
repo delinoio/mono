@@ -24,6 +24,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/go/sandrun"
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // Version is the version of the binary. Release builds set it with
@@ -544,19 +545,9 @@ func (a *app) saveSettings(s settings) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, configFile))
+	return atomicfile.WriteFile(filepath.Join(dir, configFile), b, atomicfile.Options{
+		Perm: 0o600, Sync: true, ReplaceRetryTimeout: 2 * time.Second,
+	})
 }
 
 // orgID returns the organization of --org, SANDRUN_ORG or 'sandrun org use'.

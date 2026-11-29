@@ -16,6 +16,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // holdWithoutDeleteShare opens path so that deleting it fails with a sharing
@@ -384,7 +386,7 @@ func TestDeleteReturnsLastErrorAfterTimeout(t *testing.T) {
 	if err == nil {
 		t.Fatal("delete must fail while the file stays open")
 	}
-	if !isTransientReplaceError(err) {
+	if !atomicfile.IsTransientReplaceError(err) {
 		t.Fatalf("delete must return the last removal error, got a different error type")
 	}
 	if _, err := os.Stat(s.Path()); err != nil {
@@ -413,7 +415,7 @@ func TestRemoveFileOtherErrorReturnsImmediately(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if isTransientReplaceError(err) || errors.Is(err, os.ErrNotExist) {
+	if atomicfile.IsTransientReplaceError(err) || errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the error must be neither transient nor not-exist")
 	}
 }
