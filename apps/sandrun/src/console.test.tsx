@@ -50,6 +50,7 @@ import {
   GitHubInstallationState,
   GuestOs,
   OwnSandLinkState,
+  RequestEndReason,
   RequestState,
   Role,
   RunnerState,
@@ -6095,6 +6096,54 @@ describe("work", () => {
       },
     );
 
+    test("shows a repeated terminal request at its original position", async () => {
+      const queuedAt = Date.UTC(2026, 0, 1);
+      const { transport, calls } = requestPages((token) =>
+        token === ""
+          ? { requests: firstPage, nextPageToken: "50" }
+          : {
+              requests: [
+                {
+                  ...request(50),
+                  state: RequestState.EXPIRED,
+                  endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                  queuedAt: timestampFromMs(queuedAt),
+                  endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                },
+              ],
+            },
+      );
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await screen.findByRole("table", { name: "Requests" });
+      await click(
+        screen.getByRole("checkbox", { name: "Show ended requests" }),
+      );
+      await click(await screen.findByRole("button", { name: "Show more" }));
+
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      const boundary = within(
+        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      );
+      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(
+        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+      ).toBeTruthy();
+      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      const queued = within(
+        screen.getByRole("row", { name: /\brequest-49\b/ }),
+      );
+      expect(queued.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+      expect(
+        calls.map(({ pageToken, includeEnded }) => [pageToken, includeEnded]),
+      ).toEqual([
+        ["", false],
+        ["", true],
+        ["50", true],
+      ]);
+    });
+
     test("passes the opaque continuation to load the last two requests", async () => {
       const continuation = "cTE6MiwyMDI2LTExLTI4VDAwOjAwOjAwWiw1MA";
       const { transport, calls } = requestPages((token) => {
@@ -6121,7 +6170,8 @@ describe("work", () => {
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     });
 
-    test("keeps the next token after a duplicate-only page", async () => {
+    test("uses the next token after a duplicate-only page to load and retry", async () => {
+      let failContinuation = true;
       const { transport, calls } = requestPages((token) => {
         switch (token) {
           case "":
@@ -6129,6 +6179,13 @@ describe("work", () => {
           case "50":
             return { requests: firstPage, nextPageToken: "100" };
           case "100":
+            if (failContinuation) {
+              failContinuation = false;
+              throw new ConnectError(
+                "Temporarily unavailable",
+                Code.Unavailable,
+              );
+            }
             return { requests: [request(51)] };
           default:
             throw new ConnectError(
@@ -6143,6 +6200,8 @@ describe("work", () => {
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
 
       await click(screen.getByRole("button", { name: "Show more" }));
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      await click(await screen.findByRole("button", { name: "Try again" }));
       expect(sources()).toEqual([
         ...firstPage.map((row) => row.sourceKey),
         "request-51",
@@ -6151,6 +6210,7 @@ describe("work", () => {
       expect(calls.map(({ pageToken }) => pageToken)).toEqual([
         "",
         "50",
+        "100",
         "100",
       ]);
     });

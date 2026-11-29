@@ -187,10 +187,16 @@ export function RequestsPage() {
       <QueryBoundary query={list} loading={t("requests.loading")}>
         {(data) => {
           const requests = new Map<string, Request>();
-          // A change in queue order can repeat a request at a page boundary.
+          // An ended request can move across a page boundary. Updating the
+          // existing entry keeps its position while showing the terminal data.
           for (const page of data.pages) {
             for (const request of page.requests) {
-              if (!requests.has(request.requestId)) {
+              const existing = requests.get(request.requestId);
+              if (
+                !existing ||
+                (!TERMINAL_REQUEST_STATES.has(existing.state) &&
+                  TERMINAL_REQUEST_STATES.has(request.state))
+              ) {
                 requests.set(request.requestId, request);
               }
             }
