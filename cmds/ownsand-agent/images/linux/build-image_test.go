@@ -496,12 +496,21 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 			b.installKernelBuilder()
 			b.seedImage("amd64")
 
+			// Exercise the full builder's logical path and the standalone
+			// builder's physical path even when TMPDIR has no symlinks.
+			physicalDir := realPath(t, b.out)
+			logicalDir := filepath.Join(b.dir, "linked-output")
+			if err := os.Symlink(b.out, logicalDir); err != nil {
+				t.Fatal(err)
+			}
+			b.out = logicalDir
+
 			realMV, err := exec.LookPath("mv")
 			if err != nil {
 				t.Fatal(err)
 			}
 			const pause = `#!/usr/bin/env bash
-if [[ "$3" == */out/vmlinux.config && "$4" == "$STUB_FINAL_DIR/" && "${STUB_PAUSE_CONFIG:-}" == yes ]]; then
+if [[ "$3" == */out/vmlinux.config && "$4" -ef "$STUB_FINAL_DIR" && "${STUB_PAUSE_CONFIG:-}" == yes ]]; then
   printf 'ready\n'
   read -r release && [ "$release" = go ] || exit 89
   if [ "${STUB_FAIL_CONFIG:-}" = yes ]; then
@@ -513,7 +522,7 @@ exec "$STUB_REAL_MV" "$@"
 			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(pause), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+realPath(t, b.out),
+			b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
 				"OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
 			full := b.command("arm64", "STUB_KERNEL_GENERATION=-full")
 			standalone := exec.Command("bash", filepath.Join(filepath.Dir(b.script), "build-kernel.sh"),
@@ -522,9 +531,11 @@ exec "$STUB_REAL_MV" "$@"
 
 			holder, contender := full, standalone
 			holderGeneration := "full"
+			contenderLock := filepath.Join(physicalDir, kernelLockName)
 			if tc.standaloneHolds {
 				holder, contender = standalone, full
 				holderGeneration = "standalone"
+				contenderLock = b.lockPath()
 			}
 			holder.Env = append(holder.Env, "STUB_PAUSE_CONFIG=yes")
 			if tc.failConfigRename {
@@ -537,7 +548,7 @@ exec "$STUB_REAL_MV" "$@"
 			b.requireImageContents(intermediate)
 
 			out, err := contender.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), b.lockPath()+": another publisher holds the lock") {
+			if err == nil || !strings.Contains(string(out), contenderLock+": another publisher holds the lock") {
 				t.Fatalf("want contention while the config rename is paused, got %v\n%s", err, out)
 			}
 			b.requireImageContents(intermediate)
