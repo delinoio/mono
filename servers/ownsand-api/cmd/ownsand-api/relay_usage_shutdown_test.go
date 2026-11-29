@@ -24,37 +24,55 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// relayWritePause stalls the WriteFile payload after the real response writer
-// accepts its bytes. The relay has already counted the five-byte envelope
-// prefix, but cannot finish the frame's accounting until Write returns.
+// relayWritePause stalls a WriteFile response after the real HTTP/2 writer
+// accepts its payload bytes. It can stall either the payload write or the
+// flush that follows it.
 type relayWritePause struct {
 	http.ResponseWriter
-	partial bool
-	written chan int64
-	release <-chan struct{}
+	partial       bool
+	pauseFlush    bool
+	beforePayload func()
+	flushBytes    int64
+	written       chan int64
+	release       <-chan struct{}
 }
 
-func (w relayWritePause) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func (w relayWritePause) Flush()                      { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+func (w *relayWritePause) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *relayWritePause) Flush() {
+	if w.flushBytes > 0 {
+		w.written <- w.flushBytes
+		w.flushBytes = 0
+		<-w.release
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
 
 // Keep the HTTP/2 stream open while the barrier holds the writer. The real
 // server's forced socket close ends the request before the barrier releases.
-func (w relayWritePause) SetWriteDeadline(time.Time) error { return nil }
+func (w *relayWritePause) SetWriteDeadline(time.Time) error { return nil }
 
-func (w relayWritePause) Write(p []byte) (int, error) {
+func (w *relayWritePause) Write(p []byte) (int, error) {
 	var msg ownsandv1.ConnectResponse
 	if proto.Unmarshal(p, &msg) != nil || msg.GetFrame().GetFileWriteChunk() == nil {
 		return w.ResponseWriter.Write(p)
+	}
+	if w.beforePayload != nil {
+		w.beforePayload()
 	}
 	if w.partial {
 		p = p[:len(p)/2]
 	}
 	n, err := w.ResponseWriter.Write(p)
-	w.written <- int64(n)
-	<-w.release
+	if w.pauseFlush {
+		w.flushBytes = int64(n)
+	} else {
+		w.written <- int64(n)
+		<-w.release
+	}
 	if w.partial && err == nil {
 		err = io.ErrShortWrite
 	}
@@ -94,13 +112,18 @@ func (u observedRelayUsage) FlushUsageFinal(ctx context.Context) error {
 
 func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		partial bool
-		timeout bool
-		reject  bool
+		name          string
+		partial       bool
+		timeout       bool
+		reject        bool
+		crossBoundary bool
+		splitWrites   bool
 	}{
 		{name: "full_write"},
 		{name: "partial_write", partial: true},
+		{name: "full_write_flush_in_next_window", crossBoundary: true},
+		{name: "partial_write_flush_in_next_window", partial: true, crossBoundary: true},
+		{name: "envelope_and_payload_in_different_windows", splitWrites: true},
 		{name: "drain_timeout", timeout: true},
 		{name: "terminal_before_credit", reject: true},
 	} {
@@ -108,6 +131,11 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			fakeAccounts := accountstest.New(t, time.Now)
 			env := testenv.New(t, func(o *app.Options) { o.UsageClient = fakeAccounts.Client() })
 			org, credential, write, grantID := authorizeShutdownWrite(t, env)
+			writeWindow := billing.WindowStart(env.Clock.Now())
+			nextWindow := writeWindow.Add(billing.WindowLength)
+			advanceToNextWindow := func() {
+				env.Clock.StepWall(nextWindow.Sub(env.Clock.Now()))
+			}
 			payloadWritten := make(chan int64, 1)
 			release := make(chan struct{})
 			releaseWriter := sync.OnceFunc(func() { close(release) })
@@ -123,7 +151,14 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 				case ownsandv1connect.RelayAgentServiceConnectProcedure:
 					defer close(agentDone)
 					relayContextDone <- r.Context().Done()
-					w = relayWritePause{w, tc.partial, payloadWritten, release}
+					pause := &relayWritePause{
+						ResponseWriter: w, partial: tc.partial, pauseFlush: tc.crossBoundary || tc.splitWrites,
+						written: payloadWritten, release: release,
+					}
+					if tc.splitWrites {
+						pause.beforePayload = advanceToNextWindow
+					}
+					w = pause
 				}
 				handler.ServeHTTP(w, r)
 			}), env.Logger)
@@ -226,6 +261,11 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 				default:
 				}
 			}
+			if tc.crossBoundary {
+				// All body writes have returned to the meter. Move the clock
+				// across the boundary while Connect's final flush is blocked.
+				advanceToNextWindow()
+			}
 			if !tc.timeout {
 				releaseWriter()
 			} else {
@@ -253,18 +293,26 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			if got := flush.deadline.Sub(drain.deadline); got < gap-time.Second || got > gap {
 				t.Fatalf("final flush deadline is %s after the drain deadline", got)
 			}
-			var got int64
-			if err := env.DB.Pool.QueryRow(t.Context(), `SELECT COALESCE(sum(quantity), 0)::bigint
+			wantEarlier, wantLater := want, int64(0)
+			if tc.splitWrites {
+				wantEarlier, wantLater = 5, want-5
+			}
+			var got, earlier, later int64
+			if err := env.DB.Pool.QueryRow(t.Context(), `SELECT COALESCE(sum(quantity), 0)::bigint,
+				COALESCE(sum(quantity) FILTER (WHERE window_start = $3), 0)::bigint,
+				COALESCE(sum(quantity) FILTER (WHERE window_start = $4), 0)::bigint
 				FROM usage_counters WHERE organization_id = $1 AND meter = $2`,
-				org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS)).Scan(&got); err != nil {
+				org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS), writeWindow, nextWindow).
+				Scan(&got, &earlier, &later); err != nil {
 				t.Fatal(err)
 			}
-			if got != want {
-				t.Fatalf("persisted relay egress = %d bytes, want %d", got, want)
+			if got != want || earlier != wantEarlier || later != wantLater {
+				t.Fatalf("persisted relay egress = %d bytes total, %d earlier, %d later; want %d, %d, %d",
+					got, earlier, later, want, wantEarlier, wantLater)
 			}
 			releaseWriter()
 			waitForShutdownTest(t, agentDone)
-			t.Logf("drain at HTTP close: %v, shutdown: %v, persisted relay egress: %d bytes", drain.err, shutdownErr, got)
+			t.Logf("drain at HTTP close: %v, shutdown: %v, persisted relay egress: %d bytes in %v, %d in %v", drain.err, shutdownErr, earlier, writeWindow, later, nextWindow)
 		})
 	}
 }

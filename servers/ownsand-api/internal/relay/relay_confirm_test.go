@@ -183,7 +183,7 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 				c.writeWaiters.Store(frame, w)
 				// Delay confirmation until after expiry. Metering runs after
 				// the send but before the writer publishes the result.
-				of := outFrame{frame: frame, onWritten: func(int64) {
+				of := outFrame{frame: frame, onWritten: func([]WireWrite) {
 					time.Sleep(time.Until(deadline.Add(2 * time.Nanosecond)))
 				}}
 				if err := c.sendMeasured(of, func(*ownsandv1.DataFrame) error {
