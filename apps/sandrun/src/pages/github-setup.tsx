@@ -23,7 +23,7 @@ import type { GitHubCallback } from "../github-callback.ts";
 import { useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
 import { can, Permission } from "../roles.ts";
-import { Link, orgPath, parseRoute, RouteId, useRouter } from "../router.tsx";
+import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 
 /**
  * Links the captured GitHub App installation and continues to integrations.
@@ -35,7 +35,7 @@ export function GitHubSetupPage({
   callback: GitHubCallback | undefined;
 }) {
   const { t } = useI18n();
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const link = useMutation(GitHubService.method.linkGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
@@ -72,7 +72,7 @@ export function GitHubSetupPage({
   const sent = useRef(false);
 
   const linkTo = (organizationId: string) => {
-    if (callback === undefined || sent.current) return;
+    if (callback === undefined || sent.current || !isCurrentVisit()) return;
     sent.current = true;
     link.mutate(
       {
@@ -83,6 +83,7 @@ export function GitHubSetupPage({
       },
       {
         onError: (error) => {
+          if (!isCurrentVisit()) return;
           const failure = ConnectError.from(error);
           if (
             failure.code === Code.InvalidArgument &&
@@ -97,9 +98,8 @@ export function GitHubSetupPage({
             link.reset();
           }
         },
-        // Check the address in case the router has yet to render a navigation.
         onSuccess: () => {
-          if (parseRoute(window.location.pathname).id === RouteId.GitHubSetup) {
+          if (isCurrentVisit()) {
             navigate(orgPath(RouteId.Integrations, organizationId), {
               replace: true,
             });

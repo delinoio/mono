@@ -3539,6 +3539,85 @@ describe("GitHub setup callback", () => {
     },
   );
 
+  test.each([
+    {
+      outcome: "success before render",
+      releaseInBatch: true,
+      error: undefined,
+    },
+    {
+      outcome: "success after render",
+      releaseInBatch: false,
+      error: undefined,
+    },
+    {
+      outcome: "failure after render",
+      releaseInBatch: false,
+      error: new ConnectError(
+        "Previous callback failed",
+        Code.FailedPrecondition,
+      ),
+    },
+  ])(
+    "preserves a batched setup return on $outcome",
+    async ({ releaseInBatch, error }) => {
+      const { transport, completeLink, linkRequest } = holdLinkRequest();
+      const queryClient = renderConsole(callbackPath, { transport });
+      const installations = createQueryOptions(
+        GitHubService.method.listGitHubInstallations,
+        { organizationId: MOCK_IDS.globex, pageSize: MAX_PAGE_SIZE },
+        { transport },
+      );
+      await queryClient.fetchQuery(installations);
+      await submitToGlobex();
+
+      const currentEntry = { entry: "returned setup" };
+      const returnedPath = "/github/setup#returned";
+      const historyLength = window.history.length + 2;
+      const [mutation] = queryClient.getMutationCache().getAll();
+      const settled = new Promise<void>((resolve) => {
+        const unsubscribe = queryClient.getMutationCache().subscribe(() => {
+          if (
+            mutation?.state.status ===
+            (error === undefined ? "success" : "error")
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      await act(async () => {
+        window.history.pushState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.history.pushState(currentEntry, "", returnedPath);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        if (releaseInBatch) {
+          completeLink(error);
+          await settled;
+        }
+      });
+      if (!releaseInBatch) {
+        await act(async () => {
+          completeLink(error);
+          await settled;
+        });
+      }
+
+      expect(
+        within(screen.getByRole("main")).getByRole("alert").textContent,
+      ).toMatch(/has no GitHub installation details/);
+      expect(window.location.pathname + window.location.hash).toBe(
+        returnedPath,
+      );
+      expect(window.history.state).toEqual(currentEntry);
+      expect(window.history.length).toBe(historyLength);
+      expect(linkRequest).toHaveBeenCalledTimes(1);
+      expect(
+        queryClient.getQueryState(installations.queryKey)?.isInvalidated,
+      ).toBe(error === undefined);
+    },
+  );
+
   test("checks the address before the router renders a navigation", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
     const queryClient = renderConsole(callbackPath, { transport });
