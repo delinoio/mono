@@ -2246,7 +2246,7 @@ function deploySteps(name) {
   const workflow = readFileSync(
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
-  );
+  ).replaceAll("\r\n", "\n");
   const job = workflow
     .split(/^ {2}(?=\S)/m)
     .find((section) => section.startsWith(`${name}:\n`));
