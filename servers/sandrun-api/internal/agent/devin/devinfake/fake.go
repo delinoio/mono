@@ -49,6 +49,7 @@ type Fake struct {
 }
 
 type entry struct {
+	position      int
 	SessionID     string
 	CreatedAt     int64
 	Kind          string
@@ -134,7 +135,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		var page []any
 		for i, id := range f.order {
 			e := f.entries[id]
-			if e == nil || (phase != "" && phase != e.Phase) {
+			// An ID can have older slots if the session was added again.
+			if e == nil || e.position != i || (phase != "" && phase != e.Phase) {
 				continue
 			}
 			total++
@@ -296,7 +298,7 @@ func (f *Fake) broadcastLocked(typ string, e *entry) {
 func (f *Fake) AddSession(sid string, announce bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	e := &entry{SessionID: sid, CreatedAt: time.Now().Unix(), Kind: "new", Phase: "pending", SessionStatus: "pending"}
+	e := &entry{position: len(f.order), SessionID: sid, CreatedAt: time.Now().Unix(), Kind: "new", Phase: "pending", SessionStatus: "pending"}
 	f.entries[sid] = e
 	f.order = append(f.order, sid)
 	if announce {
