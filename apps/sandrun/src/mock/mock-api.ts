@@ -1680,16 +1680,26 @@ export function createMockTransport(
         const i = findInstallation(org, req.installationId);
         org.installations = org.installations.filter((x) => x !== i);
         for (const r of org.requests) {
-          if (
-            r.state === RequestState.QUEUED &&
-            r.githubJob?.githubInstallationId === i.githubInstallationId
-          )
+          if (r.githubJob?.githubInstallationId !== i.githubInstallationId)
+            continue;
+          if (r.state === RequestState.QUEUED) {
             endRequest(
               org,
               r,
               RequestState.CANCELED,
               RequestEndReason.INTEGRATION_REMOVED,
             );
+          } else if (
+            r.state === RequestState.STARTING ||
+            r.state === RequestState.RUNNING
+          ) {
+            endRequest(
+              org,
+              r,
+              RequestState.ENDED,
+              RequestEndReason.INTEGRATION_REMOVED,
+            );
+          }
         }
         for (const r of org.runners) {
           if (
