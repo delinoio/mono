@@ -230,7 +230,7 @@ describe("the unlink action without usage", () => {
           return response;
         },
       };
-      const { transport, calls } = holdingTransport(
+      const { transport, calls, seen } = holdingTransport(
         ["GetBillingUsage"],
         () => holdUsage,
         fixture,
@@ -261,6 +261,19 @@ describe("the unlink action without usage", () => {
           }),
         );
 
+      const refreshStatus = () =>
+        act(() =>
+          queryClient.invalidateQueries({
+            queryKey: createConnectQueryKey({
+              schema: BillingService.method.getBillingStatus,
+              cardinality: undefined,
+            }),
+          }),
+        );
+      await refreshStatus();
+      expect(seen.GetBillingUsage).toBe(1);
+      expect(content.getByText("Acme Robotics billing")).toBeTruthy();
+
       await click(unlink());
       const opening = await screen.findByRole("alertdialog", {
         name: "Unlink Acme Robotics billing?",
@@ -270,15 +283,12 @@ describe("the unlink action without usage", () => {
         organizationId,
         billingAccountId: accountB,
       });
-      await act(async () => {
-        await queryClient.invalidateQueries({
-          queryKey: createConnectQueryKey({
-            schema: BillingService.method.getBillingStatus,
-            cardinality: undefined,
-          }),
-        });
+      holdUsage = true;
+      await refreshStatus();
+      await content.findByRole("status", {
+        name: "Loading the billing usage",
       });
-      await content.findByText("Something went wrong. Try again.");
+      await waitFor(() => expect(calls.GetBillingUsage).toHaveLength(1), WAIT);
       expectPreviousUsageHidden();
       expect(
         within(opening).getByRole("heading", {
@@ -286,25 +296,14 @@ describe("the unlink action without usage", () => {
         }),
       ).toBeTruthy();
 
-      holdUsage = true;
-      const usageRefresh = queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: BillingService.method.getBillingUsage,
-          cardinality: undefined,
-        }),
-      });
-      await content.findByRole("status", {
-        name: "Loading the billing usage",
-      });
-      expectPreviousUsageHidden();
       holdUsage = false;
       failUsage = true;
       await act(async () => {
         calls.GetBillingUsage![0]!.settle(
           new ConnectError("usage is unavailable", Code.Unavailable),
         );
-        await usageRefresh;
       });
+      await content.findByRole("button", retry);
       expectPreviousUsageHidden();
 
       const priorStatusCalls = statusCalls;
@@ -354,6 +353,38 @@ describe("the unlink action without usage", () => {
     },
     4 * WAIT.timeout + 8 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
+
+  test("relinking back to a cached account requests fresh usage", async () => {
+    const mock = createMockTransport();
+    const client = createClient(BillingService, mock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { transport, seen } = holdingTransport([], undefined, mock);
+    const organizationId = MOCK_IDS.acme;
+    const relink = async (billingAccountId: string) => {
+      await client.unlinkBillingAccount({ organizationId });
+      await client.linkBillingAccount({ organizationId, billingAccountId });
+      await act(() =>
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: BillingService.method.getBillingStatus,
+            cardinality: undefined,
+          }),
+        }),
+      );
+    };
+
+    renderConsole(SETTINGS, { transport, queryClient });
+    const content = within(await billing());
+    await content.findByText("Acme Robotics billing");
+    await relink(MOCK_IDS.labBillingAccount);
+    await content.findByText("Research lab credits");
+    await relink(MOCK_IDS.acmeBillingAccount);
+    await content.findByText("Acme Robotics billing");
+    await waitFor(() => expect(seen.GetBillingUsage).toBe(3), WAIT);
+    expect(content.queryByText("Research lab credits")).toBeNull();
+  });
 
   test("a transient refresh failure keeps usage for the same account", async () => {
     const { transport, state } = usageFailingTransport();
