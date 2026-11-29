@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   generateKeyPair,
   SignJWT,
@@ -82,6 +84,68 @@ test("unchanged translations make no inference requests; changed sources are inc
   assert.equal(output.greeting, "Translated {name}");
   assert.equal(output.added, "Translated New source");
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+});
+
+test("translate reports zero work for current targets without provider access", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+
+  const expectCurrent = (language) => {
+    const result = translate(...(language ? [language] : []));
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(result.stdout.trimEnd().split("\n").map(JSON.parse), [
+      {
+        event: "translations_up_to_date",
+        result: "passed",
+        ...(language ? { language } : {}),
+        units: 0,
+      },
+    ]);
+  };
+
+  expectCurrent();
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  assert.deepEqual(
+    (await inspect(await loadProject(root))).pending.map(
+      ({ locale }) => locale.lang,
+    ),
+    ["fr"],
+  );
+  expectCurrent("ko");
+  await assert.rejects(stat(join(home, ".config")), { code: "ENOENT" });
+
+  const invalid = translate("en");
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.deepEqual(JSON.parse(invalid.stderr), {
+    event: "localization_failed",
+    message: "Unknown target language.",
+  });
+
+  await writeJson(join(root, "i18n/messages/fr.json"), { obsolete: "Old" });
+  const obsolete = translate("ko");
+  assert.equal(obsolete.status, 1);
+  assert.equal(obsolete.stdout, "");
+  const failure = JSON.parse(obsolete.stderr);
+  assert.equal(failure.event, "localization_failed");
+  assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
 });
 
 test("missing, invalid and obsolete translations fail offline validation", async (t) => {

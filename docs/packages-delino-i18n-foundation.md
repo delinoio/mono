@@ -47,7 +47,7 @@ The registry can declare English-only coverage with `sourceOnly`: `pages` (exact
 The package installs the `delino-i18n` bin. Apps call it from package scripts; account commands also run from the root. Every command prints structured JSON events, and failures print one `localization_failed` event and exit with code 1.
 
 - `delino-i18n check`: validates catalog keys, document coverage, protected syntax and source fingerprints of the app in the current directory. It needs no network access and no credentials, and it never writes.
-- `delino-i18n translate [lang]`: generates missing, invalid or source-changed translations of the app in the current directory, for all target languages or for `lang`. `DELINO_TRANSLATION_MODEL` selects a model slug from the account catalog; otherwise the first listed model is used.
+- `delino-i18n translate [lang]`: generates missing, invalid or source-changed translations of the app in the current directory, for all target languages or for `lang`. If the selected targets are current, the command exits with code 0 and does not authenticate or call the provider. `DELINO_TRANSLATION_MODEL` selects a model slug from the account catalog; otherwise the first listed model is used.
 - `delino-i18n login [profile-id|--new]`: continues with ChatGPT in the system browser and authorizes ChatGPT plan usage. `--new` adds a separate registration; a profile ID reauthorizes and selects that registration.
 - `delino-i18n logout`: revokes the refresh token, clears the local credentials and keeps the host and registration identifiers.
 - `delino-i18n models`: lists the models available to the account.
@@ -86,7 +86,7 @@ The tool follows the official Sign in with ChatGPT [registration](https://develo
 
 ## Logging
 
-The tool prints one JSON object per event: `translations_updated` (`language`, `units`) after each saved batch, `translations_checked` after a passing check and `localization_failed` (`message`) on failure. Messages never contain tokens. The runtime logs `i18n_catalog_load_failed` and `i18n_missing_key` with `console.error`.
+The tool prints one JSON object per event: `translations_updated` (`language`, `units`) after each saved batch, `translations_up_to_date` (`result: "passed"`, `units: 0`, and `language` when a target language was specified) when no selected translations need work, `translations_checked` after a passing check and `localization_failed` (`message`) on failure. Messages never contain tokens. The runtime logs `i18n_catalog_load_failed` and `i18n_missing_key` with `console.error`.
 
 ## Build and Test
 
