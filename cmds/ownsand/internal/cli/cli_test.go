@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/cmds/internal/logto"
@@ -1789,16 +1793,47 @@ func TestExecExitStatusTable(t *testing.T) {
 
 func TestExecArgumentForms(t *testing.T) {
 	r := newRunner(t)
-	for _, args := range [][]string{
-		{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"},
-		{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
-		{"sandbox", "exec", r.f.sb, "--env", "A=B", "echo", "-n", "x"},
-		{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
-		{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"},
+	for i, tc := range []struct {
+		args       []string
+		timeout    *durationpb.Duration
+		env        map[string]string
+		workingDir string
+	}{
+		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
+		{
+			args:    []string{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
+			timeout: durationpb.New(time.Minute),
+		},
+		{
+			args: []string{"sandbox", "exec", r.f.sb, "--env", "A=B", "echo", "-n", "x"},
+			env:  map[string]string{"A": "B"},
+		},
+		{
+			args:       []string{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
+			workingDir: "/",
+		},
+		{args: []string{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
 	} {
-		res := r.run(args...)
+		res := r.run(tc.args...)
 		if res.code != 0 || res.stdout != "-n x\n" {
-			t.Errorf("%v: %+v", args, res)
+			t.Errorf("%v: %+v", tc.args, res)
+		}
+		r.f.mu.Lock()
+		count := len(r.f.execRequests)
+		if count != i+1 {
+			r.f.mu.Unlock()
+			t.Fatalf("%v: got %d cumulative relay exec requests, want %d", tc.args, count, i+1)
+		}
+		req := r.f.execRequests[i]
+		r.f.mu.Unlock()
+		if got := req.GetTimeout(); !proto.Equal(got, tc.timeout) {
+			t.Errorf("%v: relay timeout = %v, want %v", tc.args, got, tc.timeout)
+		}
+		if got := req.GetEnv(); !maps.Equal(got, tc.env) {
+			t.Errorf("%v: relay environment = %v, want %v", tc.args, got, tc.env)
+		}
+		if got := req.GetWorkingDirectory(); got != tc.workingDir {
+			t.Errorf("%v: relay working directory = %q, want %q", tc.args, got, tc.workingDir)
 		}
 	}
 }
