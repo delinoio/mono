@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -146,10 +147,28 @@ func TestNodeChecksums(t *testing.T) {
 
 // TestInstallScript runs the install script with stub programs.
 func TestInstallScript(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX shell test")
+	if s := InstallScript(sandrunv1.GuestOs_GUEST_OS_WINDOWS); s != "exit 18\n" {
+		t.Fatalf("Windows: %q", s)
 	}
-	run := func(t *testing.T, stubs map[string]string, systemCodex string) (int, string) {
+	if runtime.GOOS == "windows" {
+		t.Skip("installer fixture requires /bin/sh on a POSIX host")
+	}
+	if _, err := exec.LookPath("/bin/sh"); err != nil {
+		t.Skipf("installer fixture requires /bin/sh: %v", err)
+	}
+	type installCase struct {
+		stubs       map[string]string
+		systemCodex string
+		hostTools   []string
+		muslLoader  string
+		code        int
+		output      string
+	}
+	// Redirect the loader paths so the script can probe both Linux libc cases
+	// without reading the host's /lib.
+	script := strings.ReplaceAll(InstallScript(sandrunv1.GuestOs_GUEST_OS_LINUX),
+		"/lib/ld-musl-", `"$HOME"/ld-musl-`)
+	run := func(t *testing.T, tc installCase) (int, string) {
 		t.Helper()
 		home := t.TempDir()
 		bin := filepath.Join(home, ".local", "bin")
@@ -159,63 +178,87 @@ func TestInstallScript(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"uname", "cut", "mktemp", "rm", "mkdir", "mv", "tar", "chmod"} {
-			if p, err := exec.LookPath(name); err == nil {
-				_ = os.Symlink(p, filepath.Join(tools, name))
+		for _, name := range tc.hostTools {
+			p, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("installer fixture requires host tool %s: %v", name, err)
 			}
-		}
-		for name, body := range stubs {
-			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "$BIN", bin)+"\n"), 0o755); err != nil {
+			if err := os.Symlink(p, filepath.Join(tools, name)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if systemCodex != "" {
-			if err := os.WriteFile(filepath.Join(tools, "codex"), []byte("#!/bin/sh\n"+systemCodex+"\n"), 0o755); err != nil {
+		writeStub := func(dir, name, body string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command("/bin/sh", "-c", InstallScript(sandrunv1.GuestOs_GUEST_OS_LINUX))
-		cmd.Env = []string{"HOME=" + home, "PATH=" + tools}
-		out, _ := cmd.CombinedOutput()
+		writeStub(tools, "uname", `case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 1 ;; esac`)
+		for name, body := range tc.stubs {
+			writeStub(bin, name, body)
+		}
+		if tc.systemCodex != "" {
+			writeStub(tools, "codex", tc.systemCodex)
+		}
+		if tc.muslLoader != "" {
+			if err := os.WriteFile(filepath.Join(home, tc.muslLoader), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + tools, "TMPDIR=" + home}
+		out, err := cmd.CombinedOutput()
+		var exitErr *exec.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			t.Fatalf("run installer fixture: %v", err)
+		}
 		return cmd.ProcessState.ExitCode(), string(out)
 	}
 	npmChecks := `[ "$NPM_CONFIG_PREFIX" = "$HOME/.local" ] || exit 9
 [ "$3" = "@openai/codex@` + CodexVersion + `" ] || exit 8
 `
-	npm := npmChecks + `printf '#!/bin/sh\n[ "$1" = "--version" ]\n' > "$BIN/codex"; chmod +x "$BIN/codex"`
-	brokenNPM := npmChecks + `printf '#!/bin/sh\nexit 1\n' > "$BIN/codex"; chmod +x "$BIN/codex"`
-	type installCase struct {
-		stubs       map[string]string
-		systemCodex string
-		code        int
-	}
+	npm := npmChecks + `printf '#!/bin/sh\n[ "$1" = "--version" ]\n' > "$HOME/.local/bin/codex"; chmod +x "$HOME/.local/bin/codex"`
+	brokenNPM := npmChecks + `printf '#!/bin/sh\nexit 1\n' > "$HOME/.local/bin/codex"; chmod +x "$HOME/.local/bin/codex"`
+	chmod := []string{"chmod"}
+	downloadTools := []string{"mktemp", "rm"}
 	cases := map[string]installCase{
-		"codex present":        {stubs: map[string]string{"codex": `[ "$1" = "--version" ]`, "node": "echo 24", "npm": "exit 1"}},
-		"working install":      {stubs: map[string]string{"node": "echo 24", "npm": npm}},
-		"broken launcher":      {stubs: map[string]string{"node": "echo 24", "npm": brokenNPM}, code: 15},
-		"missing launcher":     {stubs: map[string]string{"node": "echo 24", "npm": npmChecks + "exit 0"}, code: 15},
-		"cached older codex":   {stubs: map[string]string{"node": "echo 24", "npm": npm}, systemCodex: "exit 1"},
-		"node 20 present":      {stubs: map[string]string{"node": "echo 20", "npm": npm}},
-		"npm fails":            {stubs: map[string]string{"node": "echo 22", "npm": "exit 1"}, code: 14},
-		"node 14, no download": {stubs: map[string]string{"node": "echo 14", "npm": npm, "curl": "exit 22"}, code: 12},
-		"no node, no tools":    {code: 10},
-	}
-	// Node.js 14 in $HOME/.local/bin and a download that succeeds: the
-	// downloaded Node.js comes first on PATH.
-	if arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]; runtime.GOOS == "linux" && arch != "" {
-		cases["node 14, download"] = installCase{stubs: map[string]string{
-			"node": "echo 14", "npm": npm, "curl": "exit 0", "sha256sum": "echo " + nodeSHA256["linux-"+arch],
-			"tar": `mkdir -p "$4/bin" && printf '#!/bin/sh\necho 24\n' > "$4/bin/node" && chmod +x "$4/bin/node"`,
-		}}
+		"codex present":      {stubs: map[string]string{"codex": `[ "$1" = "--version" ]`, "node": "echo 24", "npm": "exit 1"}},
+		"working install":    {stubs: map[string]string{"node": "echo 24", "npm": npm}, hostTools: chmod},
+		"broken launcher":    {stubs: map[string]string{"node": "echo 24", "npm": brokenNPM}, hostTools: chmod, code: 15},
+		"missing launcher":   {stubs: map[string]string{"node": "echo 24", "npm": npmChecks + "exit 0"}, code: 15},
+		"cached older codex": {stubs: map[string]string{"node": "echo 24", "npm": npm}, systemCodex: "exit 1", hostTools: chmod},
+		"node 20 present":    {stubs: map[string]string{"node": "echo 20", "npm": npm}, hostTools: chmod},
+		"npm fails":          {stubs: map[string]string{"node": "echo 22", "npm": "exit 1"}, code: 14},
+		"node 14, no download": {
+			stubs: map[string]string{
+				"node": "echo 14", "npm": npm, "curl": "echo 'stub download failed'; exit 22", "tar": "exit 1",
+			},
+			hostTools: downloadTools, code: 12, output: "stub download failed\n",
+		},
+		"no node, no tar": {code: 11},
+		"no node, no downloader": {
+			stubs: map[string]string{"tar": "exit 1"}, hostTools: downloadTools, code: 10,
+		},
+		// The downloaded Node.js comes before Node.js 14 on PATH.
+		"node 14, download": {
+			stubs: map[string]string{
+				"node": "echo 14", "npm": npm, "curl": "exit 0", "sha256sum": "echo " + nodeSHA256["linux-x64"],
+				"tar": `mkdir -p "$4/bin" && printf '#!/bin/sh\necho 24\n' > "$4/bin/node" && chmod +x "$4/bin/node"`,
+			},
+			hostTools: []string{"cut", "mktemp", "rm", "mkdir", "mv", "chmod"},
+		},
+		"musl x86_64, no node":  {muslLoader: "ld-musl-x86_64.so.1", code: 17},
+		"musl aarch64, no node": {muslLoader: "ld-musl-aarch64.so.1", code: 17},
+		"musl, node present": {
+			stubs: map[string]string{"node": "echo 24", "npm": npm}, hostTools: chmod, muslLoader: "ld-musl-x86_64.so.1",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if code, out := run(t, tc.stubs, tc.systemCodex); code != tc.code {
-				t.Errorf("exit %d, want %d: %s", code, tc.code, out)
+			code, out := run(t, tc)
+			if code != tc.code || out != tc.output {
+				t.Errorf("exit %d with output %q, want exit %d with output %q", code, out, tc.code, tc.output)
 			}
 		})
-	}
-	if s := InstallScript(sandrunv1.GuestOs_GUEST_OS_WINDOWS); s != "exit 18\n" {
-		t.Fatalf("Windows: %q", s)
 	}
 }
