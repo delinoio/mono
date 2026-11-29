@@ -462,39 +462,36 @@ describe("organizations", () => {
     ]);
     state.failPage = 2;
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
-    await act(async () => {
-      fireEvent.click(
-        await screen.findByRole("combobox", { name: "Organization" }),
-      );
+    const switcher = await screen.findByRole("combobox", {
+      name: "Organization",
     });
-    // The switcher says that it is incomplete and offers the retry.
-    const retryOption = await screen.findByRole("option", {
-      name: /Some organizations did not load/,
-    });
+    const retryName = /Some organizations did not load/;
+    await act(async () => fireEvent.click(switcher));
+    await screen.findByRole("option", { name: retryName });
     expect(screen.queryByRole("option", { name: "Northwind Labs" })).toBeNull();
     await act(async () => {
       fireEvent.keyDown(document.activeElement ?? document.body, {
         key: "Escape",
       });
     });
+    expect(switcher.getAttribute("aria-expanded")).toBe("false");
     await settle(60);
-    // A failed page is not requested again without a retry.
     expect(state.tokens).toEqual(["", "page-2"]);
+
     state.failPage = undefined;
-    await act(async () => {
-      fireEvent.click(retryOption);
-    });
-    await settle(60);
-    expect(state.tokens).toEqual(["", "page-2", "page-2"]);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
-    });
+    await act(async () => fireEvent.click(switcher));
+    const retryOption = await screen.findByRole("option", { name: retryName });
+    expect(switcher.getAttribute("aria-expanded")).toBe("true");
+    expect(state.tokens).toEqual(["", "page-2"]);
+    await act(async () => fireEvent.click(retryOption));
+    await waitFor(() => expect(state.tokens).toEqual(["", "page-2", "page-2"]));
+
+    await act(async () => fireEvent.click(switcher));
     expect(
       await screen.findByRole("option", { name: "Northwind Labs" }),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole("option", { name: /Some organizations did not load/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("option", { name: retryName })).toBeNull();
+    expect(state.tokens).toEqual(["", "page-2", "page-2"]);
   });
 
   test("hides loaded organizations in the switcher and list after a terminal continuation error", async () => {
