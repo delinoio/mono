@@ -22,8 +22,8 @@ type pauseFenceSupportKey struct{}
 func (s *Service) enqueueCallerPause(ctx context.Context, conn *pgx.Conn, orgID, sandboxID, commandID string, send func() error) error {
 	tag, err := conn.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = $3
 		WHERE organization_id = $1 AND sandbox_id = $2 AND caller_pause_command_id IS NULL
-		AND agent_state = $4 AND NOT delete_pending`, orgID, sandboxID, commandID,
-		int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING))
+		AND agent_state IN ($4, $5) AND NOT delete_pending`, orgID, sandboxID, commandID,
+		int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED))
 	if err != nil {
 		return s.internal(ctx, "record caller pause", err)
 	}
@@ -44,8 +44,9 @@ func (s *Service) enqueueCallerPause(ctx context.Context, conn *pgx.Conn, orgID,
 }
 
 // settleCallerPause applies the state and releases the attempt atomically.
-// A rejection without state releases the attempt and preserves prior billing
-// ownership. A result or fence that confirms PAUSED transfers ownership.
+// A definitive rejection or a fence without state releases the attempt
+// and preserves prior billing ownership. A result or fence that confirms
+// PAUSED transfers ownership.
 func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, rejected bool) (bool, error) {
 	if !uuidv7.Valid(commandID) || (entry == nil && !rejected) {
 		return false, nil
@@ -74,7 +75,7 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 		}
 		_, err = tx.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = NULL,
 			paused_by_billing = paused_by_billing AND NOT $2 WHERE sandbox_id = $1`, sandboxID,
-			entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+			!rejected && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 		return err
 	})
 	if err != nil {

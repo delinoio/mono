@@ -731,17 +731,20 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	switch {
 	case res.GetFenceResume() != nil && res.GetError() == nil && (outcome == takeUnknown || info.kind == cmdFenceResume):
 		fence := res.GetFenceResume()
-		handled, err = s.settleCallerPause(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox(), false)
+		entry := fence.GetSandbox()
+		// The fence can confirm completion without confirming VM state
+		// after a failed rollback. Release the attempt and keep ownership.
+		handled, err = s.settleCallerPause(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
 		if !handled && err == nil {
-			handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox())
+			handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
 		}
 	case outcome == takeUnknown || info.kind == cmdPauseSandbox:
 		handled, err = s.settleCallerPause(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
 		if outcome == takeUnknown && !handled && err == nil {
-			handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox())
+			handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
 		}
 	case info.kind == cmdResumeSandbox:
-		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox())
+		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
 	}
 	if outcome == takeUnknown {
 		switch {
@@ -806,6 +809,11 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	}
 	if err != nil {
 		log.WarnContext(ctx, "agent_command_result_apply_failed", slog.Any("error", err))
+		if res.GetError() == nil && (info.kind == cmdPauseSandbox || info.kind == cmdResumeSandbox) {
+			res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
+				Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the control plane could not record the sandbox command result",
+			}}
+		}
 	}
 	s.Hub.Commands.Deliver(res.GetCommandId(), res)
 }
