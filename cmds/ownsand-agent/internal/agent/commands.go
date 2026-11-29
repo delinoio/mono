@@ -235,8 +235,8 @@ func (a *Agent) fenceResume(ctx context.Context, cmd *ownsandv1.FenceResumeComma
 			return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "the sandbox command is still in progress"}
 		}
 	}
-	entry := a.Sandboxes.StateEntry(cmd.GetSandboxId())
-	if entry == nil {
+	entry, known := a.Sandboxes.PauseResumeFenceEntry(cmd.GetSandboxId())
+	if !known {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, Message: "sandbox is unknown on this device"}
 	}
 	return &ownsandv1.FenceResumeResult{ResumeCommandId: cmd.GetResumeCommandId(), Sandbox: entry}, nil
