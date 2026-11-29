@@ -127,6 +127,45 @@ test("registries require English before reading the source catalog", async (t) =
   }
 });
 
+test("removed locales require explicit cleanup of translation state", async (t) => {
+  const { root } = await project(t);
+  const registryPath = join(root, "i18n/locales.json");
+  const statePath = join(root, "i18n/state.json");
+  const removedCatalogPath = join(root, "i18n/messages/pt-BR.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "pt-BR", label: "Portuguese" });
+  await writeJson(registryPath, registry);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const previousProject = await loadProject(root);
+  assert.deepEqual((await inspect(previousProject)).issues, []);
+  const originalState = await readFile(statePath, "utf8");
+  const removedCatalog = await readFile(removedCatalogPath, "utf8");
+
+  registry.locales.pop();
+  await writeJson(registryPath, registry);
+  const result = await inspect(await loadProject(root));
+  assert.equal(result.issues.length, 1);
+  assert.match(
+    result.issues[0],
+    /^pt-BR: obsolete translation state in i18n\/state\.json/u,
+  );
+  assert.deepEqual(result.pending, []);
+  await assert.rejects(
+    generate(
+      previousProject,
+      () => assert.fail("must not call inference"),
+      "ko",
+    ),
+    /pt-BR: obsolete translation state/u,
+  );
+  assert.equal(await readFile(statePath, "utf8"), originalState);
+  assert.equal(await readFile(removedCatalogPath, "utf8"), removedCatalog);
+
+  const { ko } = JSON.parse(originalState);
+  await writeJson(statePath, { ko });
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("new locales use registry entries and reject traversal or duplicate languages", async (t) => {
   const data = await project(t);
   const path = join(data.root, "i18n/locales.json");
