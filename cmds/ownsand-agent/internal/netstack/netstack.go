@@ -446,18 +446,30 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 // attach a new connection (for example after the tunnel reconnected).
 func (n *Network) Serve(ctx context.Context, conn net.Conn, framing Framing) error {
 	proto, err := framing.protocol()
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		conn.Close()
+		return nil
+	}
 	if err != nil {
+		n.mu.Unlock()
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-n.ctx.Done():
-		}
-		conn.Close()
+	// Register under the shutdown lock so Close joins the frame reader
+	// before destroying the stack and detaching the link endpoint.
+	n.conns[conn] = true
+	n.wg.Add(1)
+	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		delete(n.conns, conn)
+		n.mu.Unlock()
+		n.wg.Done()
 	}()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+
 	err = n.sw.Accept(ctx, conn, proto)
 	if n.ctx.Err() != nil || ctx.Err() != nil {
 		return nil
@@ -803,7 +815,7 @@ func proxyUDPWithClock(in, out net.Conn, idle time.Duration, elapsed func() time
 	<-done
 }
 
-// Close stops the stack and closes every outbound TCP socket and registered flow.
+// Close stops the stack and closes its tunnels and outbound connections.
 func (n *Network) Close() {
 	n.mu.Lock()
 	if n.closed {
