@@ -9,12 +9,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { createI18n } from "delino-i18n/react";
+import { toast } from "delino-ui/toast";
 import registry from "../i18n/locales.json";
+import sourceCatalog from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
 import { LanguageMenu } from "./components/language-select.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN } from "./config.ts";
 import { labels } from "./format.ts";
-import sourceCatalog from "../i18n/messages/en.json";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 
 const STORAGE_KEY = "delino.language";
 
@@ -159,5 +161,70 @@ describe("source catalog", () => {
         expect(sourceCatalog).toHaveProperty([key]);
       }
     }
+  });
+});
+
+async function renderSignedOutConsole() {
+  window.history.replaceState(null, "", "/");
+  const initial = await loadInitialLanguage(["en"]);
+  render(
+    <I18nProvider initial={initial}>
+      <App
+        config={{
+          apiOrigin: "http://127.0.0.1",
+          authMode: AuthMode.Logto,
+          logto: undefined,
+        }}
+      />
+    </I18nProvider>,
+  );
+}
+
+describe("toast landmark", () => {
+  beforeEach(() => {
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    cleanup();
+    toast.dismiss();
+    localStorage.removeItem(STORAGE_KEY);
+    document.documentElement.lang = "en";
+  });
+
+  test("uses the stored language on the first toast", async () => {
+    localStorage.setItem(STORAGE_KEY, "ko");
+    toast("Fixture notice", { duration: Infinity });
+    await renderSignedOutConsole();
+
+    const region = screen.getByRole("region", { name: "알림" });
+    expect(region.contains(screen.getByText("Fixture notice"))).toBe(true);
+    expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
+  });
+
+  test("renames the existing landmark and keeps the active toast", async () => {
+    await renderSignedOutConsole();
+    expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
+
+    act(() => {
+      toast("Fixture notice", { duration: Infinity });
+    });
+    const region = screen.getByRole("region", { name: "Notifications" });
+    const notice = screen.getByText("Fixture notice");
+
+    await click(screen.getByRole("combobox", { name: "Language" }));
+    await click(await screen.findByRole("option", { name: "한국어" }));
+
+    expect(await screen.findByRole("region", { name: "알림" })).toBe(region);
+    expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
+    expect(screen.getByText("Fixture notice")).toBe(notice);
+    expect(region.contains(notice)).toBe(true);
+
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "알림" })).toBeNull();
+    });
   });
 });

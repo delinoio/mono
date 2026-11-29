@@ -201,6 +201,8 @@ describe("organizations", () => {
       .getByRole("region", "초대로 조직 가입")
       .getByText("초대 링크 전체를 붙여넣으세요.");
     await expect(koreanError).toBeVisible();
+    await expect(screen.getByRole("region", "알림")).toHaveCount(0);
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(0);
     await expect(englishError).toBeHidden();
     await expect(input).toHaveValue(invalidLink);
     await app.screenshot("invitation-link-error-ko");
