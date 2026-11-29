@@ -80,13 +80,18 @@ function moduleSpecifiers(name, source) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifier = node.moduleSpecifier;
     } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument)
+    ) {
+      specifier = node.argument.literal;
+    } else if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword
     ) {
       specifier = node.arguments[0];
     }
 
-    if (specifier && ts.isStringLiteral(specifier)) {
+    if (specifier && ts.isStringLiteralLike(specifier)) {
       specifiers.push(specifier.text);
     }
     ts.forEachChild(node, visit);
