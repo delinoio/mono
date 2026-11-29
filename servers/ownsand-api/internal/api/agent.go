@@ -119,16 +119,18 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		var tokenID, orgID, deviceID string
 		var stored, usedKey []byte
 		var expires time.Time
+		var expiresRemainder int16
 		var used, revoked *time.Time
-		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, use_time, revoke_time,
+		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, expire_time_ns_remainder, use_time, revoke_time,
 			COALESCE(device_id::text, ''), device_public_key FROM enrollment_tokens WHERE secret_sha256 = $1 FOR UPDATE`, hash).
-			Scan(&tokenID, &orgID, &stored, &expires, &used, &revoked, &deviceID, &usedKey)
+			Scan(&tokenID, &orgID, &stored, &expires, &expiresRemainder, &used, &revoked, &deviceID, &usedKey)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!auth.HashEqual(stored, hash) || orgID != preOrgID)) {
 			return errEnrollmentInvalid()
 		}
 		if err != nil {
 			return err
 		}
+		expires = expires.Add(time.Duration(expiresRemainder))
 		now := h.now()
 		if revoked != nil || !now.Before(expires) {
 			return errEnrollmentInvalid()
