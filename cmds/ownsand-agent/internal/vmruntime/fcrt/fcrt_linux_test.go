@@ -981,7 +981,8 @@ func TestDeleteRemovesFilesOfSandboxWithoutProcess(t *testing.T) {
 func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
-	if err := os.WriteFile(src, bytes.Repeat([]byte{7}, 3*diskCopyChunk+5), 0o600); err != nil {
+	content := bytes.Repeat([]byte{7}, 3*(4<<20)+5)
+	if err := os.WriteFile(src, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
@@ -993,29 +994,14 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial copy remains after a canceled copy: %v", err)
 	}
-	// A context that ends between two chunks stops the chunked read. The
-	// reader is exercised directly, because a reflink-capable file system
-	// copies without chunks.
-	mid, cancelMid := context.WithCancel(context.Background())
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
-	r := &ctxReader{ctx: mid, r: in}
-	buf := make([]byte, 2*diskCopyChunk)
-	if n, err := r.Read(buf); err != nil || n == 0 || n > diskCopyChunk {
-		t.Fatalf("first read = %d, %v; want a chunk of at most %d bytes", n, err, diskCopyChunk)
-	}
-	cancelMid()
-	if n, err := r.Read(buf); n != 0 || !errors.Is(err, context.Canceled) {
-		t.Fatalf("read after cancel = %d, %v", n, err)
-	}
 	if err := copyDisk(context.Background(), src, dst); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst)
-	if err != nil || len(got) != 3*diskCopyChunk+5 {
-		t.Fatalf("copy = %d bytes, %v", len(got), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("copy differs from the source (got %d bytes, want %d)", len(got), len(content))
 	}
 }

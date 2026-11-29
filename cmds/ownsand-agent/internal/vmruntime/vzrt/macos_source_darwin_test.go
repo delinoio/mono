@@ -34,7 +34,7 @@ func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
 			return err
 		}
 		if filepath.Base(dst) == diskFile {
-			return growFile(dst, 2<<30)
+			return vmruntime.GrowDiskImage(dst, 2<<30)
 		}
 		return nil
 	})

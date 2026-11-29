@@ -286,19 +286,6 @@ func copyFileStream(ctx context.Context, src, dst string) error {
 	return ctx.Err()
 }
 
-// growFile enlarges a disk image to size bytes; the guest grows its file
-// system at boot. A smaller size keeps the image.
-func growFile(path string, size int64) error {
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if size <= st.Size() {
-		return nil
-	}
-	return os.Truncate(path, size)
-}
-
 // Create boots a VM for the sandbox.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
 	return r.createVM(ctx, spec, r.createOps())
@@ -307,7 +294,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 func (r *Runtime) createOps() vmCreateOps {
 	return vmCreateOps{
 		cloneFile: unix.Clonefile,
-		growFile:  growFile,
+		growFile:  vmruntime.GrowDiskImage,
 		fitGPT:    gpt.Fit,
 		setClock: func(ctx context.Context, v *vm, now time.Time) error {
 			return guestclient.SetClockOnce(ctx, v.Dial, now)

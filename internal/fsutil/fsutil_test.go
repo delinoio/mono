@@ -16,6 +16,42 @@ import (
 	"testing"
 )
 
+func TestCopyContext(t *testing.T) {
+	t.Parallel()
+
+	const chunk = 32 << 10
+	content := bytes.Repeat([]byte("a"), 3*chunk+5)
+	t.Run("complete", func(t *testing.T) {
+		var dst bytes.Buffer
+		n, err := CopyContext(context.Background(), &dst, bytes.NewReader(content))
+		if err != nil || n != int64(len(content)) || !bytes.Equal(dst.Bytes(), content) {
+			t.Fatalf("copy = %d bytes, %v; want %d matching bytes", n, err, len(content))
+		}
+	})
+	t.Run("canceled before the first read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var dst bytes.Buffer
+		n, err := CopyContext(ctx, &dst, bytes.NewReader(content))
+		if !errors.Is(err, context.Canceled) || n != 0 || dst.Len() != 0 {
+			t.Fatalf("copy = %d bytes, %v, destination size %d; want cancellation and no writes", n, err, dst.Len())
+		}
+	})
+	t.Run("canceled during the first read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		src := &cancelAfterReader{r: bytes.NewReader(content), cancel: cancel, limit: 1}
+		var dst bytes.Buffer
+		n, err := CopyContext(ctx, &dst, src)
+		if !errors.Is(err, context.Canceled) || n != src.read || n == 0 || n >= int64(len(content)) {
+			t.Fatalf("copy = %d bytes, %v; want one read (%d bytes) and cancellation", n, err, src.read)
+		}
+		if !bytes.Equal(dst.Bytes(), content[:n]) {
+			t.Fatal("partial copy differs from the source")
+		}
+	})
+}
+
 func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 	requireSymlinks(t)
 	src := t.TempDir()

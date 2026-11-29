@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,6 +27,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestsync"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -1048,9 +1048,8 @@ func (r *Runtime) Close() error {
 }
 
 // copyDisk copies a disk image, with a reflink where the file system
-// supports it. A copy that is not a reflink runs in chunks and ends at the
-// next chunk boundary once ctx ends. A failed or canceled copy removes its
-// partial destination file.
+// supports it. A streamed copy stops at the next read once ctx ends.
+// A failed or canceled copy removes its partial destination file.
 func copyDisk(ctx context.Context, src, dst string) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1072,31 +1071,11 @@ func copyDisk(ctx context.Context, src, dst string) (err error) {
 	if unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) == nil {
 		return out.Close()
 	}
-	if _, err := io.Copy(out, &ctxReader{ctx: ctx, r: in}); err != nil {
+	if _, err := fsutil.CopyContext(ctx, out, in); err != nil {
 		out.Close()
 		return err
 	}
 	return out.Close()
-}
-
-// diskCopyChunk bounds the work between two cancellation checks of copyDisk.
-const diskCopyChunk = 4 << 20
-
-// ctxReader reads from r in chunks of at most diskCopyChunk bytes and fails
-// with the context error once ctx ends.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c *ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	if len(p) > diskCopyChunk {
-		p = p[:diskCopyChunk]
-	}
-	return c.r.Read(p)
 }
 
 func tool(name string) string {
@@ -1121,14 +1100,7 @@ func growDisk(ctx context.Context, path string, size int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if size <= st.Size() {
-		return nil
-	}
-	return os.Truncate(path, size)
+	return vmruntime.GrowDiskImage(path, size)
 }
 
 // NewRuntime returns the runtime as a vmruntime.Runtime.
