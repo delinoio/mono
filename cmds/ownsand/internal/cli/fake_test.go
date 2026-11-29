@@ -56,9 +56,8 @@ type fakeServer struct {
 	replacement *ownsandv1.ReplaceDeviceLimitsRequest
 	// legacyLimitsAPI ignores the preservation flag, as an older API does.
 	legacyLimitsAPI bool
-	// deviceOvercommitPercent is the stored percentage that GetDevice returns.
-	deviceOvercommitPercent int32
-	creat                   []*ownsandv1.CreateSandboxRequest
+	deviceLimits    *ownsandv1.DeviceLimits
+	creat           []*ownsandv1.CreateSandboxRequest
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -81,8 +80,9 @@ type fakeServer struct {
 func newFakeServer(t testing.TB) *fakeServer {
 	f := &fakeServer{
 		t: t, org: newID(t), sb: newID(t), dev: newID(t),
-		files: map[string][]byte{}, deviceOvercommitPercent: 150,
-		fileWrites: make(map[string]*fakeRelayWrite),
+		files:        map[string][]byte{},
+		deviceLimits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: 150},
+		fileWrites:   make(map[string]*fakeRelayWrite),
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
@@ -185,9 +185,8 @@ type fakeDevices struct {
 
 func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetDeviceRequest]) (*connect.Response[ownsandv1.GetDeviceResponse], error) {
 	h.f.mu.Lock()
-	percent := h.f.deviceOvercommitPercent
+	limits := h.f.deviceLimits
 	h.f.mu.Unlock()
-	limits := &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: percent}
 	return connect.NewResponse(&ownsandv1.GetDeviceResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 
@@ -208,12 +207,12 @@ func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if !h.f.legacyLimitsAPI && r.Msg.GetPreserveVcpuOvercommit() {
-		limits.VcpuOvercommitPercent = h.f.deviceOvercommitPercent
+		limits.VcpuOvercommitPercent = h.f.deviceLimits.GetVcpuOvercommitPercent()
 		if err := validate.DeviceLimits(limits); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 	}
-	h.f.deviceOvercommitPercent = limits.GetVcpuOvercommitPercent()
+	h.f.deviceLimits = limits
 	return connect.NewResponse(&ownsandv1.ReplaceDeviceLimitsResponse{Device: h.deviceWithLimits(limits)}), nil
 }
 
