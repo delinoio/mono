@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -345,9 +346,12 @@ func deletionStarted(state sandrunv1.RunnerState) bool {
 }
 
 func retryRegistrationRemoval(err error) bool {
-	// Only a response from the runner DELETE can settle removal.
+	// Only a response from the runner DELETE can settle removal. A 401 is an
+	// installation token error, not an answer about the runner: the token
+	// expired or was revoked after the client checked it, and the client
+	// drops it, so the next attempt uses a new token.
 	status := githubapi.RunnerDeletionStatus(err)
-	return status < 400 || status >= 500 || githubapi.IsRateLimited(err)
+	return status < 400 || status >= 500 || status == http.StatusUnauthorized || githubapi.IsRateLimited(err)
 }
 
 func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {
