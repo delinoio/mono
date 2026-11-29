@@ -79,7 +79,11 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "sandrun-pool"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: cursorKey}},
 	})
-	cw.profileID = w.createProfile(t, agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour))
+	p := agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour)
+	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		w.useFakeWindowsTemplate(p)
+	}
+	cw.profileID = w.createProfile(t, p)
 	return cw
 }
 
@@ -1786,7 +1790,9 @@ func TestCursorWindowsNeedsGitBash(t *testing.T) {
 		t.Fatalf("initial request must be queued with a timestamp and no start attempts: %v", req)
 	}
 	originalQueueTime := req.GetQueuedAt().AsTime()
-	w.env.Clock.Advance(time.Minute)
+	// Distinguish the queue time from the failure time without expiring a
+	// runner reservation that the dispatcher made before the capacity change.
+	w.env.Clock.Advance(time.Second)
 	allowCreate.Store(true)
 
 	var requeued *sandrunv1.Request
@@ -1797,9 +1803,9 @@ func TestCursorWindowsNeedsGitBash(t *testing.T) {
 	if got := requeued.GetQueuedAt().AsTime(); requeued.GetQueuedAt() == nil || !got.Equal(originalQueueTime) {
 		t.Fatalf("queue time after the failed start = %v, want %v", requeued.GetQueuedAt(), originalQueueTime)
 	}
-	if !strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image") {
-		t.Fatal("the preparation failure did not report missing Git Bash")
-	}
+	eventually(t, "the missing Git Bash diagnostic after requeue", func() bool {
+		return strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image")
+	})
 	if !strings.Contains(w.guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
 		t.Fatal("no Windows install script")
 	}
