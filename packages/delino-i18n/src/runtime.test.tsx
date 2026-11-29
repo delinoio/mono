@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
 import {
   interpolate,
@@ -73,6 +73,30 @@ describe("Translator", () => {
     );
     expect(translator.t("greeting", { name: "Ada" })).toBe("안녕 Ada");
     expect(translator.t("termsLink")).toBe("terms");
+  });
+
+  it("looks up only own catalog strings for keys such as constructor", () => {
+    using logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    const english = { constructor: "Hello {name}" };
+    const fallback = new Translator("ko", {}, english);
+    expect(fallback.t("constructor")).toBe("Hello {name}");
+    expect(fallback.t("constructor", { name: "Ada" })).toBe("Hello Ada");
+
+    const translated = new Translator(
+      "ko",
+      { constructor: "안녕 {name}", empty: "" },
+      { ...english, empty: "Source text" },
+    );
+    expect(translated.t("constructor", { name: "Ada" })).toBe("안녕 Ada");
+    expect(translated.t("empty")).toBe("");
+    expect(logged).not.toHaveBeenCalled();
+
+    const missing = new Translator("ko", {}, {});
+    expect(missing.t("constructor")).toBe("constructor");
+    expect(logged).toHaveBeenCalledExactlyOnceWith("i18n_missing_key", {
+      key: "constructor",
+      lang: "ko",
+    });
   });
 
   it("selects plural categories and falls back to other", () => {
