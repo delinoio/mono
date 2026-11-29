@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { billingReasonOf, DataPathError, isBillingError } from "./errors.ts";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   BillingReason,
+  ErrorDetailSchema,
   SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
@@ -88,6 +90,45 @@ describe("billing error helpers", () => {
 });
 
 describe("billing errors end operations without a retry", () => {
+  test("receives the unary error detail as unpadded standard base64", async () => {
+    let body: unknown;
+    const { api, client, clock } = setup({
+      async fetch(input, init): Promise<Response> {
+        const response = await api.fetch(input, init);
+        body = await response.clone().json();
+        return response;
+      },
+    });
+    const sent = ownsandError(Code.ResourceExhausted, "m", {
+      retryAfterMs: 1500,
+      billingReason: BillingReason.ACCOUNT_REQUIRED,
+    });
+    api.unary(SandboxService, "CreateSandbox", () => {
+      throw sent;
+    });
+
+    const received = await clock
+      .run(client.createSandbox(validCreate))
+      .catch((error: unknown) => error);
+    expect(received).toBeInstanceOf(ConnectError);
+    const details = sent.findDetails(ErrorDetailSchema);
+    expect(ConnectError.from(received).findDetails(ErrorDetailSchema)).toEqual(
+      details,
+    );
+    const padded = Buffer.from(
+      toBinary(ErrorDetailSchema, details[0]!),
+    ).toString("base64");
+    expect(padded).toMatch(/=+$/);
+    expect(body).toMatchObject({
+      details: [
+        {
+          type: ErrorDetailSchema.typeName,
+          value: padded.replace(/=+$/, ""),
+        },
+      ],
+    });
+  });
+
   for (const reason of REASONS) {
     test(`createSandbox with ${BillingReason[reason]}`, async () => {
       const h = setup();

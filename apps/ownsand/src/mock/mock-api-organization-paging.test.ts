@@ -79,6 +79,7 @@ describe("mock organization list order and cursor", () => {
     const [c1, c2, c3] = await createOrganizations(client, 3);
     const first = await listIds(client, { pageSize: 3 });
     expect(first.ids).toEqual([MOCK_IDS.acme, MOCK_IDS.northwind, c1]);
+    expect(first.nextPageToken).toBe(tokenOf(c1!));
     await client.deleteOrganization({ organizationId: c1! });
     const second = await listIds(client, {
       pageSize: 3,

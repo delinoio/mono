@@ -21,6 +21,7 @@ describe("member pagination", () => {
     const rows = screen.getByRole("list", "Members").getByRole("listitem");
     await expect(rows).toHaveCount(201);
     await expect(rows.last()).toHaveText(/Fixture member 198/);
+    await app.screenshot("member-list-after-pagination");
 
     await screen.getByRole("link", "Settings").tap();
     await screen.getByRole("combobox", "New owner").tap();
