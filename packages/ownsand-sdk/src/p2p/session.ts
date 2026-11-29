@@ -238,7 +238,7 @@ export class PeerSession {
       // Listens from now on, so an `open` event that fires before the answer
       // is applied still counts. It never rejects; the 10 second limit
       // starts only after the answer is applied (below).
-      const opened = channelOpened(channel);
+      const opened = channelOpened(channel, ctx.clock);
       // The WebRTC stack can leave these calls pending (no timeout applies to
       // them), so each one ends when the setup signal aborts: a handle close
       // or the abort of every waiting caller. The catch below then closes the
@@ -290,7 +290,12 @@ export class PeerSession {
         pc.setRemoteDescription({ type: "answer", sdp: answer }),
         signal,
       );
-      await waitForOpen(opened, ctx, signal);
+      await waitForSetupCompletion(
+        opened,
+        ctx,
+        signal,
+        "data channel did not open in time",
+      );
       if (channel.readyState !== "open") {
         throw new PeerUnavailableError("data channel did not open");
       }
@@ -716,39 +721,41 @@ const KIND_OF_REQUEST: Readonly<Record<string, DataFrameKind>> = {
  * A promise that resolves when the channel opens. It listens from the call on
  * and never rejects, so it needs no timer and no handler before it is awaited.
  */
-function channelOpened(channel: DataChannelLike): Promise<void> {
-  return new Promise<void>((resolve) => {
+function channelOpened(
+  channel: DataChannelLike,
+  clock: OperationContext["clock"],
+): Promise<number> {
+  return new Promise<number>((resolve) => {
     const onOpen = () => {
       channel.removeEventListener("open", onOpen);
-      resolve();
+      resolve(clock.now());
     };
     channel.addEventListener("open", onOpen);
   });
 }
 
 /**
- * Waits for `opened` for at most `Timing.dataChannelOpenMs`, counted from the
- * call. The caller calls it right after it applied the answer, so the time
- * that gathering and `OpenSession` took does not count. An abort ends the wait
- * with the abort reason.
+ * Starts a setup window. The completion timestamp also covers events that
+ * arrive before the wait begins or while the timer callback is delayed.
  */
-async function waitForOpen(
-  opened: Promise<void>,
+async function waitForSetupCompletion(
+  completed: Promise<number>,
   ctx: OperationContext,
   signal: AbortSignal | undefined,
+  timeoutMessage: string,
 ): Promise<void> {
+  const deadline = ctx.clock.now() + Timing.dataChannelOpenMs;
   const stop = new AbortController();
   try {
-    await Promise.race([
-      opened,
-      ctx.clock
-        .sleep(Timing.dataChannelOpenMs, anySignal(stop.signal, signal))
-        .then(() => {
-          throw new PeerUnavailableError("data channel did not open in time");
-        }),
+    const completedAt = await Promise.race([
+      completed,
+      ctx.clock.sleep(Timing.dataChannelOpenMs, anySignal(stop.signal, signal)),
     ]);
+    signal?.throwIfAborted();
+    if (completedAt === undefined || completedAt >= deadline) {
+      throw new PeerUnavailableError(timeoutMessage);
+    }
   } finally {
-    // Cancels the timer when the channel opened first.
     stop.abort();
   }
 }
@@ -759,33 +766,26 @@ async function waitForGathering(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (pc.iceGatheringState === "complete") {
+    signal?.throwIfAborted();
     return;
   }
-  await new Promise<void>((resolve, reject) => {
-    const stop = new AbortController();
-    const onChange = () => {
-      if (pc.iceGatheringState === "complete") {
-        stop.abort();
-        pc.removeEventListener("icegatheringstatechange", onChange);
-        resolve();
-      }
-    };
-    pc.addEventListener("icegatheringstatechange", onChange);
-    ctx.clock
-      .sleep(Timing.dataChannelOpenMs, anySignal(stop.signal, signal))
-      .then(
-        () => {
-          pc.removeEventListener("icegatheringstatechange", onChange);
-          reject(new PeerUnavailableError("ICE gathering did not complete"));
-        },
-        (error: unknown) => {
-          if (!stop.signal.aborted) {
-            pc.removeEventListener("icegatheringstatechange", onChange);
-            reject(error);
-          }
-        },
-      );
-  });
+  const gathering = Promise.withResolvers<number>();
+  const onChange = () => {
+    if (pc.iceGatheringState === "complete") {
+      gathering.resolve(ctx.clock.now());
+    }
+  };
+  pc.addEventListener("icegatheringstatechange", onChange);
+  try {
+    await waitForSetupCompletion(
+      gathering.promise,
+      ctx,
+      signal,
+      "ICE gathering did not complete",
+    );
+  } finally {
+    pc.removeEventListener("icegatheringstatechange", onChange);
+  }
 }
 
 /**
