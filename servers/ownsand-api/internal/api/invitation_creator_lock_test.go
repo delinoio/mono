@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -29,10 +28,10 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 		t.Run(change.name+"/change_first", func(t *testing.T) {
 			env := testenv.New(t)
 			org := env.NewOrg("alice")
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 			defer cancel()
 			before := orgRecordCounts(t, env, org.ID, "invitations")
-			holder := beginInvitationLockFixture(t, env, ctx)
+			holder := beginFixtureLock(t, env.DB.Pool)
 			if _, err := holder.Exec(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Admin); err != nil {
 				t.Fatal(err)
 			}
@@ -41,17 +40,14 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 			}
 
 			admin := env.User(org.Admin)
-			result := make(chan error, 1)
-			go func() {
+			result := startFixtureLockWorker(t, "CreateInvitation", func(ctx context.Context) error {
 				_, err := admin.Member.CreateInvitation(ctx, connect.NewRequest(&ownsandv1.CreateInvitationRequest{
 					OrganizationId: org.ID, Role: ownsandv1.Role_ROLE_MEMBER,
 				}))
-				result <- err
-			}()
-			awaitInvitationLock(t, ctx, env.DB.Pool, holder.Conn().PgConn().PID(), "SELECT role FROM memberships%FOR SHARE")
-			if err := holder.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+				return err
+			})
+			waitForBlockedFixtureQuery(t, env, "SELECT role FROM memberships%FOR SHARE", holder.Conn().PgConn().PID())
+			finishFixtureLock(t, "commit", holder.Commit)
 			var rpcErr *connect.Error
 			if err := <-result; !errors.As(err, &rpcErr) || rpcErr.Code() != change.rejectCode || rpcErr.Message() != change.message {
 				t.Fatalf("create invitation = %v, want %s: %s", err, change.rejectCode, change.message)
@@ -64,9 +60,9 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 		t.Run(change.name+"/create_first", func(t *testing.T) {
 			env := testenv.New(t)
 			org := env.NewOrg("alice")
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 			defer cancel()
-			holder := beginInvitationLockFixture(t, env, ctx)
+			holder := beginFixtureLock(t, env.DB.Pool)
 			// Pause the real CreateInvitation insert after it has taken both
 			// row locks. The membership RPC must then wait for creation.
 			if _, err := holder.Exec(ctx, "LOCK TABLE invitations IN SHARE MODE"); err != nil {
@@ -77,32 +73,27 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 				err      error
 			}
 			admin := env.User(org.Admin)
-			created := make(chan createResult, 1)
-			go func() {
+			created := startFixtureLockWorker(t, "CreateInvitation", func(ctx context.Context) createResult {
 				response, err := admin.Member.CreateInvitation(ctx, connect.NewRequest(&ownsandv1.CreateInvitationRequest{
 					OrganizationId: org.ID, Role: ownsandv1.Role_ROLE_ADMIN,
 				}))
-				created <- createResult{response, err}
-			}()
-			creatorPID := awaitInvitationLock(t, ctx, env.DB.Pool, holder.Conn().PgConn().PID(), "INSERT INTO invitations%")
-			changed := make(chan error, 1)
-			go func() {
+				return createResult{response, err}
+			})
+			creatorPID := waitForBlockedFixtureQuery(t, env, "INSERT INTO invitations%", holder.Conn().PgConn().PID())
+			changed := startFixtureLockWorker(t, "change membership", func(ctx context.Context) error {
 				if change.name == "removal" {
 					_, err := org.OwnerClient.Member.RemoveMember(ctx, connect.NewRequest(&ownsandv1.RemoveMemberRequest{
 						OrganizationId: org.ID, UserId: org.Admin,
 					}))
-					changed <- err
-				} else {
-					_, err := org.OwnerClient.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
-						OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
-					}))
-					changed <- err
+					return err
 				}
-			}()
-			awaitInvitationLock(t, ctx, env.DB.Pool, creatorPID, "SELECT membership_id::text, role FROM memberships%FOR UPDATE")
-			if err := holder.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+				_, err := org.OwnerClient.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+					OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
+				}))
+				return err
+			})
+			waitForBlockedFixtureQuery(t, env, "SELECT membership_id::text, role FROM memberships%FOR UPDATE", creatorPID)
+			finishFixtureLock(t, "commit", holder.Commit)
 			creation := <-created
 			if creation.err != nil {
 				t.Fatal(creation.err)
@@ -135,31 +126,27 @@ func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
 			env.Clock.Advance(time.Minute)
 			live := createMemberInvitation(t, ctx, admin, org.ID, ownsandv1.Role_ROLE_MEMBER).GetInvitation()
 
-			holder := beginInvitationLockFixture(t, env, ctx)
+			holder := beginFixtureLock(t, env.DB.Pool)
 			var expiry time.Time
 			if err := holder.QueryRow(ctx, "SELECT expire_time FROM invitations WHERE invitation_id = $1 FOR UPDATE",
 				expiring.GetInvitationId()).Scan(&expiry); err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() {
+			done := startFixtureLockWorker(t, "change membership", func(ctx context.Context) error {
 				if change == "removal" {
 					_, err := org.OwnerClient.Member.RemoveMember(ctx, connect.NewRequest(&ownsandv1.RemoveMemberRequest{
 						OrganizationId: org.ID, UserId: org.Admin,
 					}))
-					done <- err
-					return
+					return err
 				}
 				_, err := org.OwnerClient.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
 					OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
 				}))
-				done <- err
-			}()
-			awaitInvitationLock(t, ctx, env.DB.Pool, holder.Conn().PgConn().PID(), "%invitations%")
+				return err
+			})
+			waitForBlockedFixtureQuery(t, env, "%FROM invitations%ORDER BY invitations.invitation_id FOR UPDATE", holder.Conn().PgConn().PID())
 			env.Clock.StepWall(expiry.Sub(env.Clock.Now()))
-			if err := holder.Rollback(ctx); err != nil {
-				t.Fatal(err)
-			}
+			finishFixtureLock(t, "roll back", holder.Rollback)
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
@@ -185,44 +172,5 @@ func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func beginInvitationLockFixture(t *testing.T, env *testenv.Env, ctx context.Context) pgx.Tx {
-	t.Helper()
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = holder.Rollback(ctx)
-	})
-	return holder
-}
-
-// Match the query, database and blocker so this fixture ignores unrelated
-// transactions elsewhere on the PostgreSQL server.
-func awaitInvitationLock(t *testing.T, ctx context.Context, pool queryRower, blockerPID uint32, queryPattern string) uint32 {
-	t.Helper()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var pid uint32
-		err := pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-				AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE $2`, blockerPID, queryPattern).Scan(&pid)
-		if err == nil {
-			return pid
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatalf("look for %q waiting on PID %d: %v", queryPattern, blockerPID, err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("query %q never waited on PID %d: %v", queryPattern, blockerPID, ctx.Err())
-		case <-ticker.C:
-		}
 	}
 }

@@ -45,26 +45,17 @@ func readInvitationRecords(t *testing.T, env *testenv.Env, orgID, invID string) 
 func acceptWhileInvitationLocked(t *testing.T, advance time.Duration) (env *testenv.Env, orgID, invID string, acceptErr error) {
 	t.Helper()
 	env = testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	orgID = org.ID
 	invID, secret := newInvitation(t, org)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID); err != nil {
-		t.Fatal(err)
-	}
-	acceptDone := make(chan error, 1)
-	go func() { acceptDone <- acceptInvitation(env, "carol", secret) }()
-	waitLockWaiters(t, env, 1)
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID)
+	acceptDone := startFixtureLockWorker(t, "AcceptInvitation", func(ctx context.Context) error {
+		return acceptInvitationWithContext(ctx, env, "carol", secret)
+	})
+	waitForBlockedFixtureQuery(t, env, invitationAcceptLock, holder.Conn().PgConn().PID())
 	env.Clock.Advance(advance)
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "roll back", holder.Rollback)
 	return env, orgID, invID, <-acceptDone
 }
 
