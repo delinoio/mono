@@ -262,19 +262,41 @@ func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
 }
 
 func TestReadRejectsCorruptTables(t *testing.T) {
-	path := newDisk(t, 1<<14)
+	const sectors = 1 << 14
+	path := newDisk(t, sectors)
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	// Flip one byte of the first entry.
-	f.WriteAt([]byte{0xff}, 2*SectorSize+40)
-	if _, err := Read(f, 1<<14*SectorSize); err == nil {
-		t.Fatal("a table with a wrong entry checksum was accepted")
+	// Corrupt one byte of the first entry.
+	if _, err := f.WriteAt([]byte{0xff}, 2*SectorSize+40); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := Read(f, 1000); err == nil {
-		t.Fatal("a disk size that is not a whole number of sectors was accepted")
+	const want = "gpt: the entry array checksum does not match"
+	if _, err := Read(f, sectors*SectorSize); err == nil || err.Error() != want {
+		t.Fatalf("Read with a corrupt entry array = %v, want %q", err, want)
+	}
+}
+
+func TestReadRejectsUnalignedDiskSize(t *testing.T) {
+	const sectors = 1 << 14
+	const alignedSize = sectors * SectorSize
+	path := newDisk(t, sectors)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	if _, err := Read(f, alignedSize); err != nil {
+		t.Fatalf("Read with aligned size %d: %v", alignedSize, err)
+	}
+
+	const unalignedSize = alignedSize + 1
+	want := fmt.Sprintf("gpt: disk size %d is not a valid GPT disk", unalignedSize)
+	if _, err := Read(f, unalignedSize); err == nil || err.Error() != want {
+		t.Fatalf("Read with unaligned size %d = %v, want %q", unalignedSize, err, want)
 	}
 }
 
