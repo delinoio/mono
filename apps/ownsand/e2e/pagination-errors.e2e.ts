@@ -177,6 +177,63 @@ describe("sandbox pagination errors", () => {
     },
   );
 
+  for (const event of ["visibilitychange", "online"] as const) {
+    paginationTest(
+      `keeps the failed sandbox continuation through stale-query ${event}`,
+      async ({ app, browser, pagedList, screen }) => {
+        await pagedList.open("ListSandboxes", path);
+        const list = screen.getByRole("region", "Sandbox list");
+        const retry = screen.getByRole("button", "Try again");
+        const error = screen.getByText("Something went wrong. Try again.");
+        await expect(list.getByRole("link")).toHaveCount(1);
+        await screen.getByRole("button", "Show more").tap();
+        await pagedList.release(Code.Internal);
+        await expect(retry).toBeVisible();
+        const failedRequests = await pagedList.tokens();
+        const token = "e2e-next-page";
+        expect(failedRequests.at(-1)).toBe(token);
+
+        const refreshStaleQuery = () =>
+          browser.evaluate(async (event) => {
+            const now = Date.now;
+            Date.now = () => now() + 11_000;
+            try {
+              if (event === "online") {
+                window.dispatchEvent(new Event("offline"));
+              }
+              window.dispatchEvent(new Event(event));
+              // Let React Query process the event before restoring the clock.
+              await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            } finally {
+              Date.now = now;
+            }
+            return true;
+          }, event);
+
+        await refreshStaleQuery();
+        expect(await pagedList.tokens()).toEqual(failedRequests);
+        await expect(error).toBeVisible();
+        await expect(retry).toBeVisible();
+        await expect(list.getByRole("link")).toHaveCount(1);
+        await app.screenshot(`sandbox-continuation-${event}-retained`);
+
+        await pagedList.allowRetry();
+        await retry.tap();
+        await expect(list.getByRole("link")).toHaveCount(3);
+        await expect(error).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
+        expect(await pagedList.tokens()).toEqual([...failedRequests, token]);
+        await app.screenshot(`sandbox-continuation-${event}-recovered`);
+
+        await refreshStaleQuery();
+        await expect
+          .poll(() => pagedList.tokens())
+          .toEqual([...failedRequests, token, "", token]);
+        await expect(list.getByRole("link")).toHaveCount(3);
+      },
+    );
+  }
+
   paginationTest(
     "recovers the first sandbox page using an empty token",
     async ({ app, pagedList, screen }) => {

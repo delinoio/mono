@@ -65,7 +65,7 @@ import {
 } from "../format.ts";
 import { parseLabels, resourceErrors, ttlErrors } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { lastRequestFailedOnLaterPage } from "../pagination.ts";
+import { refetchUnlessRetryableLaterPageFailed } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
@@ -153,14 +153,10 @@ export function SandboxesPage() {
   );
   const list = useInfiniteQuery({
     ...listOptions,
+    refetchOnWindowFocus: refetchUnlessRetryableLaterPageFailed,
+    refetchOnReconnect: refetchUnlessRetryableLaterPageFailed,
     refetchInterval: (query) => {
-      // A poll only reloads cached pages and would clear the continuation error.
-      if (
-        lastRequestFailedOnLaterPage(query) &&
-        !isTerminalError(query.state.error)
-      ) {
-        return false;
-      }
+      if (!refetchUnlessRetryableLaterPageFailed(query)) return false;
       return query.state.data?.pages.some((p) =>
         p.sandboxes.some(sandboxSettling),
       )

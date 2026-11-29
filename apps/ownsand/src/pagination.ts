@@ -28,6 +28,18 @@ export function lastRequestFailedOnLaterPage(
 }
 
 /**
+ * Suppresses automatic refresh while a retryable continuation error is visible.
+ * A refresh reloads cached pages and can clear the error without retrying the token.
+ */
+export function refetchUnlessRetryableLaterPageFailed(
+  query: QueryRequestState & { state: { error: Error | null } },
+): boolean {
+  return (
+    !lastRequestFailedOnLaterPage(query) || isTerminalError(query.state.error)
+  );
+}
+
+/**
  * Lets React Query refetch the entry on its own trigger (window focus,
  * reconnect, mount of an observer) unless a later page failed.
  *
