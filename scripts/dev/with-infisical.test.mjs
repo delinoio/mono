@@ -365,6 +365,10 @@ test("parseArguments rejects invalid launcher arguments", async (t) => {
     ["--path=/a", "node"],
     ["--path=/a", "--"],
     ["--", "node"],
+    ["--path", "/a", "--", "node"],
+    ["--path", "--", "node"],
+    ["-p", "--", "node"],
+    ["--path=/a", "x", "--", "node"],
     ["--path=/a", "--path=/b", "--", "node"],
     ["--env=prod", "--path=/a", "--", "node"],
     ["--path=accounts-api", "--", "node"],
@@ -378,7 +382,10 @@ test("parseArguments rejects invalid launcher arguments", async (t) => {
     ["--path=/a\nb", "--", "node"],
   ]) {
     await t.test(JSON.stringify(argv), () => {
-      assert.throws(() => parseArguments(argv));
+      assert.throws(
+        () => parseArguments(argv),
+        (error) => error.constructor.name === "UsageError",
+      );
     });
   }
 });
@@ -929,12 +936,25 @@ test(
 );
 
 test("invalid launcher arguments exit with status 2", posixOnly, async (t) => {
-  const f = fixture(t);
-  const result = await startLauncher(f, ["--path=api", ...commandArgs(0)])
-    .exited;
-  assert.equal(result.code, 2, result.stderr);
-  assert.equal(existsSync(`${f.out}.start`), false);
-  assert.equal(records(result.stderr)[0]?.event, "dev_env_usage_error");
+  for (const options of [
+    ["--path=api"],
+    ["--path", "/api"],
+    ["--path=/api", "--path=/other"],
+    ["--path=/api", "extra"],
+    ["--env=prod", "--path=/api"],
+  ]) {
+    await t.test(JSON.stringify(options), async (t) => {
+      const f = fixture(t);
+      const result = await startLauncher(f, [...options, ...commandArgs(0)])
+        .exited;
+      assert.equal(result.code, 2, result.stderr);
+      assert.equal(existsSync(`${f.out}.start`), false);
+      assert.deepEqual(
+        records(result.stderr).map(({ event }) => event),
+        ["dev_env_usage_error"],
+      );
+    });
+  }
 });
 
 test(
