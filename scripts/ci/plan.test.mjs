@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
@@ -2584,9 +2584,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
   }
 });
 
-test("planner without installed dependencies defers missing and non-regular entries", (t) => {
-  // The planner cannot evaluate the shared exclusions, so it defers these
-  // paths, excluded or not, to the `quality` job's formatter.
+function dependencyFreePlannerArgs(t) {
   const bare = mkdtempSync(join(tmpdir(), "ci-plan-bare-"));
   t.after(() => rmSync(bare, { recursive: true, force: true }));
   for (const file of [
@@ -2597,6 +2595,39 @@ test("planner without installed dependencies defers missing and non-regular entr
   ]) {
     copyFileSync(join(root, "scripts/ci", file), join(bare, file));
   }
+
+  // TMPDIR can sit under a checkout with installed dependencies. Deny only
+  // the copied formatter's Rstack lookup, and verify the hook in each child.
+  const preload = join(bare, "without-rstack.mjs");
+  writeFileSync(
+    preload,
+    `import assert from "node:assert/strict";
+import { createRequire, registerHooks } from "node:module";
+
+const formatterUrl = new URL("./format-changed.mjs", import.meta.url);
+const rstackManifest = "rstack/package.json";
+const message = "Rstack is unavailable to the planner fixture";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === rstackManifest && context.parentURL === formatterUrl.href) {
+      throw Object.assign(new Error(message), { code: "MODULE_NOT_FOUND" });
+    }
+    return nextResolve(specifier, context);
+  },
+});
+assert.throws(() => createRequire(formatterUrl).resolve(rstackManifest), {
+  code: "MODULE_NOT_FOUND",
+  message,
+});
+`,
+  );
+  return ["--import", pathToFileURL(preload).href, join(bare, "plan.mjs")];
+}
+
+test("planner without installed dependencies defers missing and non-regular entries", (t) => {
+  // The planner cannot evaluate the shared exclusions, so it defers these
+  // paths, excluded or not, to the `quality` job's formatter.
+  const plannerArgs = dependencyFreePlannerArgs(t);
   for (const name of ["vendor/lib.ts", "src/lib.ts"]) {
     for (const kind of ["missing", "directory", "symbolic link"]) {
       if (kind === "symbolic link" && process.platform === "win32") continue;
@@ -2615,7 +2646,7 @@ test("planner without installed dependencies defers missing and non-regular entr
       }
       const output = join(f.cwd, "cli-output");
       const summary = join(f.cwd, "cli-summary");
-      const result = spawnSync(process.execPath, [join(bare, "plan.mjs")], {
+      const result = spawnSync(process.execPath, plannerArgs, {
         cwd: f.cwd,
         encoding: "utf8",
         env: plannerEnvironment({
@@ -2652,25 +2683,14 @@ test("planner skips index-recorded symlinks and gitlinks even when replaced by d
 });
 
 test("planner without installed dependencies publishes format=true for non-UTF-8 names", (t) => {
-  // Copy the planner next to no `node_modules` so Rstack cannot be resolved,
-  // as in the `changes` job, which installs nothing.
-  const bare = mkdtempSync(join(tmpdir(), "ci-plan-bare-"));
-  t.after(() => rmSync(bare, { recursive: true, force: true }));
-  for (const file of [
-    "plan.mjs",
-    "format-changed.mjs",
-    "workspace-packages.mjs",
-    "workspace-node.mjs",
-  ]) {
-    copyFileSync(join(root, "scripts/ci", file), join(bare, file));
-  }
+  const plannerArgs = dependencyFreePlannerArgs(t);
   for (const raw of [latin1Name(".ts", "vendor/"), latin1Name(".ts", "src_")]) {
     const f = fixture(t);
     if (!writeRawNames(f, raw)) return t.skip(unsupportedFileSystem);
     const head = f.commit();
     const output = join(f.cwd, "cli-output");
     const summary = join(f.cwd, "cli-summary");
-    const result = spawnSync(process.execPath, [join(bare, "plan.mjs")], {
+    const result = spawnSync(process.execPath, plannerArgs, {
       cwd: f.cwd,
       encoding: "utf8",
       env: plannerEnvironment({

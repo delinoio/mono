@@ -80,6 +80,70 @@ func assertCreditExpiryMessage(t *testing.T, msg email.Message, wantBody string)
 	}
 }
 
+func TestCreditExpiryNotificationDeadlineReachesLaterRecipients(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	account := f.account()
+	grantID, id := f.queueExpiryNotice(account, 5*usd, f.clock.Now().Add(4*notificationDeferDelay))
+	key := creditExpiryNotificationPrefix + grantID
+	f.execResendSQL(`DELETE FROM billing_account_members WHERE billing_account_id = $1`, account)
+	f.execResendSQL(`INSERT INTO billing_account_members (billing_account_id, user_id, role, create_time)
+		VALUES ($1, 'a', 'owner', $2), ($1, 'b', 'admin', $2), ($1, 'c', 'admin', $2), ($1, 'd', 'admin', $2)`,
+		account, f.clock.Now())
+
+	provider := &notificationProvider{}
+	f.useNotificationProvider(provider)
+	f.s.notificationDeliveryBudget = time.Second
+	var lookups []string
+	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+		lookups = append(lookups, userID)
+		if userID == "b" || userID == "c" {
+			<-ctx.Done()
+			return directory.User{}, ctx.Err()
+		}
+		return directory.User{PrimaryEmail: userID + "@example.com"}, nil
+	})
+
+	for _, pass := range []struct {
+		lookups  []string
+		boundary string
+		receipts []string
+	}{
+		{[]string{"a", "b"}, "b", []string{"a"}},
+		{[]string{"c"}, "c", []string{"a"}},
+		{[]string{"d", "b"}, "b", []string{"a", "d"}},
+	} {
+		lookups = nil
+		if err := f.s.deliverWorkerNotifications(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("delivery error = %v, want deadline exceeded", err)
+		}
+		st := f.noticeState(id)
+		if !slices.Equal(lookups, pass.lookups) || st.ResumeAfterUserID == nil ||
+			*st.ResumeAfterUserID != pass.boundary || !slices.Equal(st.Recipients, pass.receipts) ||
+			st.Attempts != 0 || st.Sent || st.Abandoned || !st.Next.Equal(f.clock.Now().Add(notificationDeferDelay)) {
+			t.Fatalf("lookups = %v, want %v; state = %+v, want boundary %q and receipts %v",
+				lookups, pass.lookups, st, pass.boundary, pass.receipts)
+		}
+		f.clock.Advance(notificationDeferDelay)
+	}
+	provider.assertKeys(t, key+"/a", key+"/d")
+	t.Log("later recipient d received its first and only email after two deadline-limited passes")
+
+	// Let the grant expire before the next claim. Prior receipts survive retirement.
+	f.clock.Advance(notificationDeferDelay)
+	lookups = nil
+	if err := f.s.deliverWorkerNotifications(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st := f.noticeState(id)
+	if !st.Abandoned || st.Sent || st.Attempts != 0 || len(lookups) != 0 ||
+		!slices.Equal(st.Recipients, []string{"a", "d"}) {
+		t.Fatalf("expired notice state = %+v, lookups = %v", st, lookups)
+	}
+	provider.assertKeys(t, key+"/a", key+"/d")
+	t.Log("expiry retired the notice with both receipts and no new lookup or send")
+}
+
 func TestCreditExpiryNotificationRetriesAcrossSubjectChange(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

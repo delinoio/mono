@@ -288,6 +288,7 @@ function PermissionView({
                 key={option.optionId}
                 size={ButtonSize.Small}
                 variant={optionVariant(option)}
+                pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   actions.answer!(item.permissionRequestId, option.optionId)
                 }

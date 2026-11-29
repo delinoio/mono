@@ -33,6 +33,7 @@ export function TopBar() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            pendingAnnouncement={t("common.loading")}
             onClick={() => auth.signOut()}
           >
             {t("nav.signOut")}

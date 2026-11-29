@@ -221,7 +221,7 @@ function SubscriptionBadge({ subscription }: { subscription: Subscription }) {
         : BadgeVariant.Neutral;
   return (
     <Badge variant={variant}>
-      {t(labels.subscriptionStatus[subscription.status])}
+      {t(labels.subscriptionStatus(subscription.status))}
     </Badge>
   );
 }
@@ -378,7 +378,10 @@ function SubscriptionCard() {
             checkout === undefined ? (
               <p role="alert">{t("subscription.checkoutNotConfigured")}</p>
             ) : (
-              <Button onClick={startCheckout}>
+              <Button
+                pendingAnnouncement={t("common.loading")}
+                onClick={startCheckout}
+              >
                 {t(
                   status === SubscriptionStatus.PENDING
                     ? "subscription.continueCheckout"
@@ -397,6 +400,7 @@ function SubscriptionCard() {
           ) : null}
           {current && sub!.cancelAtPeriodEnd ? (
             <Button
+              pendingAnnouncement={t("common.loading")}
               onClick={async () => {
                 try {
                   await resume.mutateAsync({ billingAccountId });
@@ -462,7 +466,7 @@ function CreditGrants() {
             <li key={grant.creditGrantId} className="list-row">
               <div className="list-main">
                 <span className="list-title">
-                  {t(labels.ledgerKind[grant.source])}
+                  {t(labels.ledgerKind(grant.source))}
                 </span>
                 <span className="muted">
                   {t("credit.dates", {
