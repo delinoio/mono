@@ -16,12 +16,12 @@ export async function walkFixturePages<Row>(
   let pageToken = "";
 
   for (let request = 0; request < requestLimit; request++) {
+    const page = await listPage({ pageSize, pageToken });
+    rows.push(...page.rows);
     assert.ok(
       rows.length <= expectedRows,
       "Pagination exceeded the expected row count",
     );
-    const page = await listPage({ pageSize, pageToken });
-    rows.push(...page.rows);
     pageToken = page.nextPageToken;
     if (pageToken === "") {
       return rows;
