@@ -244,6 +244,14 @@ func schedulerCode(err error) error {
 	return connect.NewError(connect.Code(se.Code), errors.New(se.Reason))
 }
 
+// lockSandboxCreateKey serializes reservations and commit recovery for one
+// organization and key. The fixed-length organization UUID makes the join
+// unambiguous. Take this lock before taking any device or sandbox row lock.
+func lockSandboxCreateKey(ctx context.Context, tx pgx.Tx, orgID, key string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))", orgID, key)
+	return err
+}
+
 func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	m := req.Msg
 	orgID := m.GetOrganizationId()
@@ -281,16 +289,11 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	var created, replayed *sandboxRow
 	var decision scheduler.Decision
 	var limits *ownsandv1.DeviceLimits
+	var reservationConn *hub.Conn
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		// A miss on the pool is not final: an identical request may be
-		// reserving the same key right now. Serialize on the key, then look
-		// it up again in this transaction before anything that can fail with
-		// a capacity error. The lock is transaction-scoped and keyed by the
-		// organization and key; orgID is a fixed-length UUID, so the joined
-		// text is unambiguous. Only this handler takes it, and it never waits
-		// for it while holding a device row lock (the device lock comes
-		// later in this transaction), so the lock order stays acyclic.
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))", orgID, m.GetIdempotencyKey()); err != nil {
+		// An identical request may be reserving the same key right now.
+		// Serialize on the key before any check that can reject placement.
+		if err := lockSandboxCreateKey(ctx, tx, orgID, m.GetIdempotencyKey()); err != nil {
 			return err
 		}
 		// Use the same now as the key upsert below: the lookup and the upsert's
@@ -342,10 +345,14 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		if err != nil {
 			return err
 		}
-		decision, err = scheduler.Place(sreq, devices, now)
+		// Measure pending-idle age after the wait for the device locks.
+		decision, err = scheduler.Place(sreq, devices, h.now())
 		if err != nil {
 			return schedulerCode(err)
 		}
+		// Capture the generation selected for this reservation before COMMIT.
+		// A replacement channel owns its own state report.
+		reservationConn = h.Hub.Live(decision.DeviceID)
 		var hostOS ownsandv1.HostOs
 		var arch ownsandv1.Arch
 		for _, d := range devices {
@@ -415,7 +422,11 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: existing.proto()}), nil
 	}
 	if err != nil {
-		return nil, h.internal(ctx, "create sandbox", err)
+		rpcErr := h.internal(ctx, "create sandbox", err)
+		if created != nil && !db.CommitRejected(err) {
+			h.recoverUnsentReservation(ctx, reservationConn, orgID, m.GetIdempotencyKey(), sandboxID, decision.DeviceID, err)
+		}
+		return nil, rpcErr
 	}
 	if replayed != nil {
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: replayed.proto()}), nil
@@ -460,6 +471,31 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		}
 	}
 	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: created.proto()}), nil
+}
+
+// recoverUnsentReservation ends the reservation after an uncertain COMMIT.
+// The idempotency key stays bound to the original sandbox until it expires.
+func (s *Service) recoverUnsentReservation(ctx context.Context, conn *hub.Conn, orgID, key, sandboxID, deviceID string, commitErr error) {
+	attrs := []any{slog.String("sandbox_id", sandboxID), slog.String("device_id", deviceID)}
+	if conn != nil {
+		attrs = append(attrs, slog.String("channel_id", conn.ID))
+	}
+	var outcome reservationRecoveryOutcome
+	attempts, channelClosed, err := s.failUnsentCreate(ctx, conn, "create_fail_transition_retry", attrs,
+		func(dbCtx context.Context) error {
+			var err error
+			outcome, err = s.failUnsentReservation(dbCtx, orgID, key, sandboxID)
+			return err
+		})
+	attrs = append(attrs, slog.Int("attempts", attempts), slog.Any("commit_error", commitErr))
+	if err != nil {
+		s.Logger.ErrorContext(ctx, "create_reservation_recovery_failed", append(attrs, slog.Bool("channel_closed", channelClosed), slog.Any("error", err))...)
+		return
+	}
+	if outcome == reservationCreateFailed {
+		s.watch.fire(sandboxID)
+	}
+	s.Logger.InfoContext(ctx, "create_reservation_recovered", append(attrs, slog.String("outcome", string(outcome)))...)
 }
 
 // failCreateSendNotQueued fails the create whose command send returned an

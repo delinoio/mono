@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
+)
+
+func sandboxCommitFault(t *testing.T, early, rollback bool) (*transactionCommitFault, func()) {
+	t.Helper()
+	var armed atomic.Bool
+	fault := newTransactionCommitFault(t, early, rollback, func(query string) bool {
+		return armed.Load() && strings.HasPrefix(query, "INSERT INTO sandboxes (")
+	})
+	return fault, func() { armed.Store(true) }
+}
+
+func createCommitEnv(t *testing.T, fault *transactionCommitFault, budget time.Duration) *testenv.Env {
+	t.Helper()
+	return testenv.New(t, func(o *app.Options) {
+		o.Timing.CreateFailTimeout = budget
+		o.Timing.ExportApplyRetryBackoff = 20 * time.Millisecond
+		fault.install(t, o)
+	})
+}
+
+func setupLastSlotAgent(t *testing.T, env *testenv.Env, org *testenv.Org) (*testenv.Device, *testenv.FakeAgent) {
+	t.Helper()
+	return setupAgent(t, env, org, &ownsandv1.DeviceLimits{
+		VcpuCount: 2, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100,
+	})
+}
+
+func startFaultedCreate(ctx context.Context, org *testenv.Org, req *ownsandv1.CreateSandboxRequest) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+		done <- err
+	}()
+	return done
+}
+
+func wantCreateError(t *testing.T, done <-chan error, code connect.Code) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if got := connect.CodeOf(err); got != code {
+			t.Fatalf("CreateSandbox = %v, want %v", err, code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("CreateSandbox did not return the reservation commit error")
+	}
+}
+
+func reservedSandboxID(t *testing.T, env *testenv.Env, req *ownsandv1.CreateSandboxRequest) string {
+	t.Helper()
+	var id string
+	if err := env.DB.Pool.QueryRow(t.Context(), `SELECT sandbox_id::text FROM sandbox_create_keys
+		WHERE organization_id = $1 AND idempotency_key = $2`, req.GetOrganizationId(), req.GetIdempotencyKey()).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func assertCreateRecoveryAudits(t *testing.T, env *testenv.Env, orgID, sandboxID string, reason ownsandv1.SandboxEndReason) {
+	t.Helper()
+	var created, ended int
+	err := env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE action = $3),
+		count(*) FILTER (WHERE action = $4 AND end_reason = $5)
+		FROM audit_events WHERE organization_id = $1 AND target_id = $2`, orgID, sandboxID,
+		int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED), int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED), int16(reason)).Scan(&created, &ended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 || ended != 1 {
+		t.Fatalf("creation and terminal audit counts = %d and %d, want one each for %s", created, ended, reason)
+	}
+}
+
+// assertNoCreateCommands checks the device's command stream through a
+// heartbeat acknowledgement sent after the faulted call stopped.
+func assertNoCreateCommands(t *testing.T, agent *testenv.FakeAgent) {
+	t.Helper()
+	const sequence = 571
+	agent.Heartbeat(sequence)
+	agent.WaitFor("heartbeat after reservation recovery", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == sequence
+	})
+	for _, cmd := range agent.Commands() {
+		if cmd.GetCreateSandbox() != nil || cmd.GetImportSnapshot() != nil {
+			t.Fatalf("unexpected command for the unsent reservation: %v", cmd)
+		}
+	}
+}
+
+func assertLastSlotReusable(t *testing.T, org *testenv.Org, deviceID string) {
+	t.Helper()
+	req := createReq(org.ID)
+	req.Placement = &ownsandv1.Placement{DeviceId: &deviceID}
+	next, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+	if err != nil {
+		t.Fatalf("create with a new key: %v", err)
+	}
+	waitState(t, org.OwnerClient, org.ID, next.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+}
+
+func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                                        string
+		cancelCaller, importSnapshot, pendingDelete bool
+	}{
+		{name: "committed"},
+		{name: "canceled caller", cancelCaller: true},
+		{name: "import placement", importSnapshot: true},
+		{name: "pending delete", pendingDelete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fault, arm := sandboxCommitFault(t, false, false)
+			env := createCommitEnv(t, fault, 8*time.Second)
+			org := env.NewOrg("alice")
+			c := org.OwnerClient
+			var dev *testenv.Device
+			var agent *testenv.FakeAgent
+			req := createReq(org.ID)
+			if tc.importSnapshot {
+				snapID, importDev, importAgent := importFixture(t, env, org)
+				dev, agent = importDev, importAgent
+				req = importCreateReq(org.ID, snapID, dev.ID)
+			} else {
+				dev, agent = setupLastSlotAgent(t, env, org)
+			}
+			original := env.App.Service.Hub.Live(dev.ID)
+			if original == nil {
+				t.Fatal("original channel is missing")
+			}
+
+			arm()
+			rpcCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := startFaultedCreate(rpcCtx, org, req)
+			fault.wantOutcome(t, "COMMIT")
+			id := reservedSandboxID(t, env, req)
+			// The direct pool and a concurrent replay see the committed row
+			// while the first request is still waiting for the reply.
+			replay, err := c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sb := replay.Msg.GetSandbox(); sb.GetSandboxId() != id || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+				t.Fatalf("overlapping replay = %v, want the original CREATING reservation %s", sb, id)
+			}
+
+			if tc.pendingDelete {
+				agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+					if cmd.GetDeleteSandbox() != nil {
+						return nil
+					}
+					return a.DefaultAnswer(cmd)
+				})
+				deleted := make(chan error, 1)
+				go func() {
+					_, err := c.Sandbox.DeleteSandbox(t.Context(), connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id}))
+					deleted <- err
+				}()
+				cmd := agent.WaitFor("delete command", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetCommand().GetDeleteSandbox().GetSandboxId() == id
+				}).GetCommand()
+				fault.release()
+				wantCreateError(t, done, connect.CodeInternal)
+				waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETING)
+				result := agent.DefaultAnswer(cmd)
+				result.CommandId = cmd.GetCommandId()
+				agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: result}})
+				select {
+				case err := <-deleted:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("DeleteSandbox did not finish")
+				}
+				const deletedByCaller = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
+				if sb := waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED); sb.GetEndReason() != deletedByCaller {
+					t.Fatalf("delete end reason = %v, want %v", sb.GetEndReason(), deletedByCaller)
+				}
+				assertCreateRecoveryAudits(t, env, org.ID, id, deletedByCaller)
+				assertNoCreateCommands(t, agent)
+				connStaysOpen(t, original)
+				return
+			}
+
+			changed, unsubscribe := env.App.Service.WatchSandboxForTest(id)
+			defer unsubscribe()
+			wantCode := connect.CodeInternal
+			if tc.cancelCaller {
+				cancel()
+				wantCode = connect.CodeCanceled
+			}
+			fault.release()
+			wantCreateError(t, done, wantCode)
+			select {
+			case <-changed:
+			case <-time.After(10 * time.Second):
+				sb, err := c.Sandbox.GetSandbox(t.Context(), connect.NewRequest(&ownsandv1.GetSandboxRequest{OrganizationId: org.ID, SandboxId: id}))
+				t.Fatalf("reservation recovery did not notify the watcher, GetSandbox = %v, %v", sb, err)
+			}
+
+			assertImportCreateFailed(t, org, id, dev.ID)
+			const createFailed = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
+			assertCreateRecoveryAudits(t, env, org.ID, id, createFailed)
+			replay, err = c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb := replay.Msg.GetSandbox()
+			if sb.GetSandboxId() != id || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || sb.GetEndReason() != createFailed {
+				t.Fatalf("replay after recovery = %v, want failed sandbox %s", sb, id)
+			}
+			connStaysOpen(t, original)
+			assertNoCreateCommands(t, agent)
+			if !tc.importSnapshot {
+				assertLastSlotReusable(t, org, dev.ID)
+			}
+		})
+	}
+}
+
+func waitForCreateKeyLock(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	testenv.Eventually(t, "recovery waiting for the create advisory lock", func() bool {
+		var waiting bool
+		err := env.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event = 'advisory'
+			AND query LIKE 'SELECT pg_advisory_xact_lock(hashtextextended%')`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waiting
+	})
+}
+
+func TestCreateSandboxReservationSettlesBeforeRecoveryRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		early, rollback bool
+	}{
+		{name: "delayed commit", early: true},
+		{name: "delayed rollback", early: true, rollback: true},
+		{name: "definite rollback", rollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fault, arm := sandboxCommitFault(t, tc.early, tc.rollback)
+			fault.deliverReply = !tc.early
+			env := createCommitEnv(t, fault, 8*time.Second)
+			org := env.NewOrg("alice")
+			dev, agent := setupLastSlotAgent(t, env, org)
+			original := env.App.Service.Hub.Live(dev.ID)
+			if original == nil {
+				t.Fatal("original channel is missing")
+			}
+
+			req := createReq(org.ID)
+			arm()
+			done := startFaultedCreate(t.Context(), org, req)
+			if tc.early {
+				waitForCreateKeyLock(t, env)
+				fault.release()
+			}
+			wantTag := "COMMIT"
+			if tc.rollback {
+				wantTag = "ROLLBACK"
+			}
+			fault.wantOutcome(t, wantTag)
+			wantCreateError(t, done, connect.CodeInternal)
+			if tc.rollback {
+				var rows, keys, audits int
+				err := env.DB.Pool.QueryRow(t.Context(), `SELECT
+					(SELECT count(*) FROM sandboxes WHERE organization_id = $1),
+					(SELECT count(*) FROM sandbox_create_keys WHERE organization_id = $1),
+					(SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2)`,
+					org.ID, int16(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED)).Scan(&rows, &keys, &audits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rows != 0 || keys != 0 || audits != 0 {
+					t.Fatalf("rollback left %d sandboxes, %d keys and %d creation audits", rows, keys, audits)
+				}
+				logs := env.Logs.String()
+				if tc.early && (!strings.Contains(logs, `"msg":"create_reservation_recovered"`) || !strings.Contains(logs, `"outcome":"absent"`)) {
+					t.Fatal("ambiguous rollback did not log the absent outcome")
+				}
+				if !tc.early && strings.Contains(logs, "create_reservation_recover") {
+					t.Fatal("definite rollback ran recovery")
+				}
+			} else {
+				id := reservedSandboxID(t, env, req)
+				assertImportCreateFailed(t, org, id, dev.ID)
+			}
+			connStaysOpen(t, original)
+			assertNoCreateCommands(t, agent)
+			assertLastSlotReusable(t, org, dev.ID)
+		})
+	}
+}
+
+func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) {
+	t.Parallel()
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement before timeout=%t", replace), func(t *testing.T) {
+			fault, arm := sandboxCommitFault(t, false, false)
+			env := createCommitEnv(t, fault, 3*time.Second)
+			org := env.NewOrg("alice")
+			dev, agent := setupLastSlotAgent(t, env, org)
+			original := env.App.Service.Hub.Live(dev.ID)
+			if original == nil {
+				t.Fatal("original channel is missing")
+			}
+
+			req := createReq(org.ID)
+			arm()
+			done := startFaultedCreate(t.Context(), org, req)
+			fault.wantOutcome(t, "COMMIT")
+			id := reservedSandboxID(t, env, req)
+			tx, err := env.DB.Pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))",
+				org.ID, req.GetIdempotencyKey()); err != nil {
+				t.Fatal(err)
+			}
+			fault.release()
+			waitForCreateKeyLock(t, env)
+
+			assertNoCreateCommands(t, agent)
+			replacement := env.NewFakeAgent(dev)
+			if replace {
+				replacement.Connect()
+			}
+			wantCreateError(t, done, connect.CodeInternal)
+			waitConnClosed(t, original)
+			if !replace {
+				replacement.Connect()
+			}
+			logs := env.Logs.String()
+			if !strings.Contains(logs, `"msg":"create_reservation_recovery_failed"`) ||
+				!strings.Contains(logs, fmt.Sprintf(`"channel_closed":%t`, !replace)) {
+				t.Fatal("the recovery fallback did not report whether it closed the original channel")
+			}
+
+			const lost = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+			sb := waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+			if sb.GetEndReason() != lost {
+				t.Fatalf("end reason = %v, want %v", sb.GetEndReason(), lost)
+			}
+			assertCreateRecoveryAudits(t, env, org.ID, id, lost)
+			assertNoCreateCommands(t, replacement)
+			assertLastSlotReusable(t, org, dev.ID)
+		})
+	}
+}

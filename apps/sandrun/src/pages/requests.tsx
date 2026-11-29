@@ -128,6 +128,9 @@ export function RequestsPage() {
   });
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
+  if (!admin && canceling !== undefined) {
+    setCanceling(undefined);
+  }
 
   return (
     <>
@@ -184,10 +187,16 @@ export function RequestsPage() {
       <QueryBoundary query={list} loading={t("requests.loading")}>
         {(data) => {
           const requests = new Map<string, Request>();
-          // A change in queue order can repeat a request at a page boundary.
+          // An ended request can move across a page boundary. Updating the
+          // existing entry keeps its position while showing the terminal data.
           for (const page of data.pages) {
             for (const request of page.requests) {
-              if (!requests.has(request.requestId)) {
+              const existing = requests.get(request.requestId);
+              if (
+                !existing ||
+                (!TERMINAL_REQUEST_STATES.has(existing.state) &&
+                  TERMINAL_REQUEST_STATES.has(request.state))
+              ) {
                 requests.set(request.requestId, request);
               }
             }
@@ -282,7 +291,7 @@ export function RequestsPage() {
       </QueryBoundary>
       <ListPagination query={list} />
       <ConfirmDialog
-        open={canceling !== undefined}
+        open={admin && canceling !== undefined}
         onOpenChange={(open) => !open && setCanceling(undefined)}
         title={t("requests.cancelDialog.title")}
         description={t("requests.cancelDialog.description")}
@@ -291,7 +300,7 @@ export function RequestsPage() {
           canceling !== undefined && isCancellationRejected(canceling)
         }
         onConfirm={async (opening) => {
-          if (canceling === undefined) return;
+          if (!admin || canceling === undefined) return;
           const { requestId, startAttempts } = canceling;
           try {
             await cancel.mutateAsync({ organizationId, requestId });

@@ -981,6 +981,30 @@ describe("panel autofocus boundaries", () => {
             });
           });
         }
+
+        for (const autoFocus of [true, undefined]) {
+          test(`skips a disabled ${Field.name} marker when the next field has autoFocus=${autoFocus}`, async () => {
+            render(
+              <PanelFixture panel={panel} useTrigger>
+                <Field label="Unavailable" disabled autoFocus />
+                <Field label="Critical" autoFocus={autoFocus} />
+              </PanelFixture>,
+            );
+            const opener = await openPanel();
+            expect(
+              screen
+                .getByLabelText("Unavailable")
+                .hasAttribute("data-autofocus"),
+            ).toBe(false);
+            const target = autoFocus
+              ? screen.getByLabelText("Critical")
+              : screen.getByRole("button", { name: "Cancel" });
+            await waitFor(() => expect(document.activeElement).toBe(target));
+
+            await closePanel(autoFocus ? "Escape" : "Cancel");
+            await waitFor(() => expect(document.activeElement).toBe(opener));
+          });
+        }
       }
 
       test("restores focus to the SDK trigger", async () => {
@@ -1035,30 +1059,6 @@ describe("panel autofocus boundaries", () => {
   });
 
   describe("Dialog autofocus across opens", () => {
-    for (const Field of fields) {
-      for (const autoFocus of [true, undefined]) {
-        test(`skips a disabled ${Field.name} marker when the next field has autoFocus=${autoFocus}`, async () => {
-          render(
-            <PanelFixture panel={panels[0]} useTrigger>
-              <Field label="Unavailable" disabled autoFocus />
-              <Field label="Critical" autoFocus={autoFocus} />
-            </PanelFixture>,
-          );
-          const opener = await openPanel();
-          expect(
-            screen.getByLabelText("Unavailable").hasAttribute("data-autofocus"),
-          ).toBe(false);
-          const target = autoFocus
-            ? screen.getByLabelText("Critical")
-            : screen.getByRole("button", { name: "Cancel" });
-          await waitFor(() => expect(document.activeElement).toBe(target));
-
-          await closePanel(autoFocus ? "Escape" : "Cancel");
-          await waitFor(() => expect(document.activeElement).toBe(opener));
-        });
-      }
-    }
-
     function EditDialog({
       Field,
       autoFocus,

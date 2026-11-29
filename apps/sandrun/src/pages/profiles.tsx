@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation } from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -17,7 +17,7 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { useAgentIntegrations } from "../api.ts";
+import { resetWorkLists, useAgentIntegrations } from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -108,11 +108,24 @@ export function ProfilesPage() {
       ),
     [integrations, integrationsUnavailable, t],
   );
+  const transport = useTransport();
   const remove = useMutation(RunnerProfileService.method.deleteRunnerProfile, {
-    onSuccess: () => refreshRunnerProfiles(queryClient),
+    transport,
+    onMutate: () => transport,
+    onSuccess: async (_, { organizationId }, issuingTransport) => {
+      if (organizationId === undefined) return;
+      await Promise.all([
+        refreshRunnerProfiles(queryClient),
+        resetWorkLists(queryClient, issuingTransport, organizationId),
+      ]);
+    },
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
   const [deleting, setDeleting] = useState<RunnerProfile>();
+  if (!admin && (editing !== undefined || deleting !== undefined)) {
+    setEditing(undefined);
+    setDeleting(undefined);
+  }
 
   return (
     <>
@@ -154,7 +167,7 @@ export function ProfilesPage() {
               {profiles.map((p) => (
                 <li key={p.runnerProfileId} className="list-row">
                   <div className="list-main">
-                    <span className="list-title">
+                    <span className="list-title profile-title">
                       {p.name} · {t(labels.workloadKind[p.workloadKind])} ·{" "}
                       {guestOsName(p.guestOs, t)}
                     </span>
@@ -236,7 +249,7 @@ export function ProfilesPage() {
           );
         }}
       </QueryBoundary>
-      {editing !== undefined ? (
+      {admin && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
           agentIntegrations={agentIntegrations}
@@ -244,7 +257,7 @@ export function ProfilesPage() {
         />
       ) : null}
       <ConfirmDialog
-        open={deleting !== undefined}
+        open={admin && deleting !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={
           deleting === undefined
@@ -253,12 +266,13 @@ export function ProfilesPage() {
         }
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async () => {
+          if (!admin || deleting === undefined) return;
+          await remove.mutateAsync({
             organizationId,
-            runnerProfileId: deleting!.runnerProfileId,
-          })
-        }
+            runnerProfileId: deleting.runnerProfileId,
+          });
+        }}
       />
     </>
   );
@@ -275,7 +289,7 @@ function ProfileDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { organizationId } = useOrg();
+  const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
     () =>
@@ -366,6 +380,7 @@ function ProfileDialog({
           guestOsUnavailable)
       }
       onSubmit={async (opening) => {
+        if (!can(role, Permission.ManageRunnerProfiles)) return;
         const submitted = warmCountDraft.current?.isInvalid()
           ? { ...values, warmCount: null }
           : values;

@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
@@ -40,11 +41,11 @@ func TestOpenRejectsMalformedURLWithoutEchoingIt(t *testing.T) {
 	}
 }
 
-func TestOpenDoesNotConnect(t *testing.T) {
+func TestOpenSucceedsWithUnreachableDatabase(t *testing.T) {
 	// Skip pgx service lookup so the fixture does not require a local service file.
 	t.Setenv("PGSERVICE", "")
 
-	// Port 1 on loopback refuses connections; Open must still succeed.
+	// Verify that Open creates the pool even when the loopback port refuses connections.
 	d, err := db.Open(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1")
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
@@ -61,7 +62,11 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	holder, err := pgx.Connect(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal("parse migration pool config: invalid database configuration")
+	}
+	holder, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		t.Fatalf("connect migration lock holder: %v", err)
 	}
@@ -70,10 +75,6 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 		t.Fatalf("hold accounts migration lock: %v", err)
 	}
 
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse migration worker pool config: %v", err)
-	}
 	// Goose polls with pg_try_advisory_lock, so there is no waiting row in
 	// pg_locks. A completed probe on a separate session with the same key
 	// must have returned false while the holder still owns the lock.
@@ -141,6 +142,77 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 		t.Fatalf("subsequent Migrate() error = %v", err)
 	}
 	assertMigrationVersions(t, "subsequent run logs", nil, loggedMigrationVersions(t, &again))
+}
+
+func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		targetVersion int64
+	}{
+		{name: "all pending migrations", targetVersion: 0},
+		{name: "up to version 4", targetVersion: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(d.Close)
+			if _, err := d.Pool.Exec(ctx, "CREATE TABLE pending_credit_adjustments (dummy integer)"); err != nil {
+				t.Fatalf("create conflicting table: %v", err)
+			}
+
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			migrate := func() error {
+				if tc.targetVersion == 0 {
+					return d.Migrate(ctx, logger)
+				}
+				return d.MigrateTo(ctx, logger, tc.targetVersion)
+			}
+
+			err = migrate()
+			var partial *goose.PartialError
+			if !errors.As(err, &partial) || errors.Unwrap(err) != partial || !strings.HasPrefix(err.Error(), "apply migrations: ") {
+				t.Fatalf("migration error = %v, want wrapped Goose partial error", err)
+			}
+			if got := partial.Failed.Source.Version; got != 4 {
+				t.Errorf("failed migration = %d, want 4", got)
+			}
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42P07" {
+				t.Errorf("migration error = %v, want PostgreSQL SQLSTATE 42P07", err)
+			}
+			var appliedVersion int64
+			if err := d.Pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&appliedVersion); err != nil {
+				t.Fatalf("read applied migration version: %v", err)
+			}
+			if appliedVersion != 3 {
+				t.Errorf("database version after failure = %d, want 3", appliedVersion)
+			}
+			assertMigrationVersions(t, "failed run logs", map[int64]bool{3: true}, loggedMigrationVersions(t, &logs))
+
+			if _, err := d.Pool.Exec(ctx, "DROP TABLE pending_credit_adjustments"); err != nil {
+				t.Fatalf("drop conflicting table: %v", err)
+			}
+			logs.Reset()
+			if err := migrate(); err != nil {
+				t.Fatalf("retry migration: %v", err)
+			}
+			want := embeddedMigrationVersions(t)
+			maps.DeleteFunc(want, func(version int64, _ bool) bool {
+				return version < 4 || (tc.targetVersion != 0 && version > tc.targetVersion)
+			})
+			assertMigrationVersions(t, "retry logs", want, loggedMigrationVersions(t, &logs))
+
+			logs.Reset()
+			if err := migrate(); err != nil {
+				t.Fatalf("rerun migrations: %v", err)
+			}
+			assertMigrationVersions(t, "subsequent run logs", nil, loggedMigrationVersions(t, &logs))
+		})
+	}
 }
 
 type migrationLockTracer struct {

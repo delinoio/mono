@@ -4,8 +4,8 @@
 # Provider helpers of `.github/workflows/deploy.yml`. The exit code of
 # `wrangler pages deploy` is not a deployment verdict: the CLI can exit 0
 # before the deployment has a final status. These helpers read the deployment
-# ID and wait for an explicit terminal status. Droplet server deployments need
-# no helper: `droplet-deploy.sh` waits for the health check itself and its
+# ID and wait for an explicit terminal status. VPS server deployments need
+# no helper: `vps-deploy.sh` waits for the health check itself and its
 # exit code is the verdict.
 #
 # Usage:
@@ -26,7 +26,6 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   exit 2
 fi
 
-interval="${DEPLOY_POLL_INTERVAL:-10}"
 # GNU coreutils `timeout` (`gtimeout` when Homebrew installs it with a prefix).
 timeout_command=""
 for candidate in timeout gtimeout; do
@@ -63,6 +62,14 @@ pages_id() {
 # Arguments: label, timeout, read command, classify function, name, id.
 poll() {
   local label="$1" timeout="$2" read_command="$3" classify="$4" name="$5" id="$6"
+  local interval="${DEPLOY_POLL_INTERVAL:-10}"
+  # Bash treats a leading zero as octal unless the base is explicit.
+  if [[ "$interval" =~ ^[0-9]+$ ]]; then
+    interval=$((10#$interval))
+  fi
+  if [[ "$timeout" =~ ^[0-9]+$ ]]; then
+    timeout=$((10#$timeout))
+  fi
   local value="" errors=0 deadline=$((SECONDS + timeout)) verdict remaining
   while (( (remaining = deadline - SECONDS) > 0 )); do
     if ! value="$("$timeout_command" "$remaining" bash "$0" "$read_command" "$name" "$id")" || (( SECONDS >= deadline )); then

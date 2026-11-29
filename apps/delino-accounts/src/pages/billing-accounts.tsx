@@ -5,7 +5,7 @@ import { Badge } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { refreshBillingAccounts } from "../api.ts";
 import { Page } from "../components/shell.tsx";
 import {
   Empty,
@@ -125,7 +125,7 @@ function CreateBillingAccountDialog({
         // disabled button although the account exists. The refetch reports its
         // failure through the query state, so the catch only keeps an
         // unexpected rejection from becoming an unhandled one.
-        void invalidateServices(queryClient, BillingAccountService).catch(
+        void refreshBillingAccounts(queryClient, BillingAccountService).catch(
           () => undefined,
         );
         // Close and navigate only when this opening is still current.

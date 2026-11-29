@@ -393,6 +393,17 @@ func (h *Hub) Get(deviceID string) *Conn {
 	}
 }
 
+// CloseIfCurrent closes c only while it is the current open channel.
+func (h *Hub) CloseIfCurrent(c *Conn, cause error) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[c.DeviceID] != c || c.ctx.Err() != nil {
+		return false
+	}
+	c.Close(cause)
+	return true
+}
+
 // TrySend queues env immediately on the current channel of the given
 // generation. A full queue returns false without waiting or closing the
 // channel. A closed or superseded generation returns ErrChannelClosed.

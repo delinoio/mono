@@ -50,6 +50,121 @@ import {
   MOCK_USER,
 } from "./mock-api.ts";
 
+test("resumes mock audit pagination after the prior event when a new event arrives", async () => {
+  const transport = createMockTransport();
+  const audit = createClient(AuditService, transport);
+  const work = createClient(WorkService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const request = { organizationId, pageSize: 1 };
+  const { events: originalEvents } = await audit.listAuditEvents({
+    organizationId,
+  });
+  const first = await audit.listAuditEvents(request);
+  expect(first.events).toEqual(originalEvents.slice(0, 1));
+
+  await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+
+  const second = await audit.listAuditEvents({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.events).toEqual(originalEvents.slice(1, 2));
+  expect(first.nextPageToken).toBe(originalEvents[0].auditEventId);
+  expect(second.nextPageToken).toBe(originalEvents[1].auditEventId);
+
+  const last = await audit.listAuditEvents({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(last.events).toEqual(originalEvents.slice(2));
+  expect(last.nextPageToken).toBe("");
+
+  const fresh = await audit.listAuditEvents(request);
+  expect(fresh.events).toEqual([
+    expect.objectContaining({
+      action: AuditAction.REQUEST_CANCELED,
+      targetId: MOCK_IDS.queuedJob,
+    }),
+  ]);
+});
+
+test("continues after the exact event ID when mock audit timestamps tie", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const audit = createClient(AuditService, transport);
+    const work = createClient(WorkService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const request = { organizationId, pageSize: 1 };
+    await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+    await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+
+    const first = await audit.listAuditEvents(request);
+    const second = await audit.listAuditEvents({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(first.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(second.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(first.events[0].createTime).toEqual(second.events[0].createTime);
+    expect(first.events[0].auditEventId > second.events[0].auditEventId).toBe(
+      true,
+    );
+    expect(second.nextPageToken).toBe(second.events[0].auditEventId);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("rejects unknown and foreign mock audit event IDs as page tokens", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const { events } = await audit.listAuditEvents({
+    organizationId: MOCK_IDS.acme,
+  });
+  await expect(
+    audit.listAuditEvents({ organizationId: MOCK_IDS.globex }),
+  ).resolves.toMatchObject({ events: [], nextPageToken: "" });
+
+  for (const request of [
+    { organizationId: MOCK_IDS.acme, pageToken: "1" },
+    { organizationId: MOCK_IDS.globex, pageToken: events[0].auditEventId },
+  ]) {
+    await expect(audit.listAuditEvents(request)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid page_token",
+    });
+  }
+});
+
+test.each([
+  { fillAcmeRoster: true, firstPage: 200, nextPageToken: "200" },
+  { fillAcmeRoster: false, firstPage: 4, nextPageToken: "" },
+])(
+  "seeds the Acme roster with fillAcmeRoster: $fillAcmeRoster",
+  async ({ fillAcmeRoster, firstPage, nextPageToken }) => {
+    const members = createClient(
+      MemberService,
+      createMockTransport({ fillAcmeRoster }),
+    );
+    const page = await members.listMembers({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 200,
+    });
+    expect(page.members).toHaveLength(firstPage);
+    expect(page.nextPageToken).toBe(nextPageToken);
+    if (fillAcmeRoster) return;
+    expect(page.members.map(({ userId, role }) => ({ userId, role }))).toEqual([
+      { userId: MOCK_USER, role: Role.OWNER },
+      { userId: "mock-user-ada", role: Role.ADMIN },
+      { userId: "mock-user-lin", role: Role.MEMBER },
+      { userId: "mock-user-nora", role: Role.MEMBER },
+    ]);
+  },
+);
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = createMockTransport();
   const organizationId = MOCK_IDS.acme;
@@ -1854,6 +1969,137 @@ async function readSnapshotRunnerIds(
   }
 }
 
+test.each([
+  { state: RequestState.STARTING, runnerState: RunnerState.PREPARING },
+  { state: RequestState.RUNNING, runnerState: RunnerState.BUSY },
+])(
+  "deleting a started dev session ends its paired runner ($runnerState)",
+  async ({ state, runnerState }) => {
+    const organizationId = MOCK_IDS.acme;
+    const devSessionId = "active-dev";
+    const runnerId = "dev-runner";
+    const ownsandDeviceId = MOCK_IDS.macDevice;
+    const transport = createMockTransport({
+      workFixtures: [
+        {
+          organizationId,
+          devSessions: [
+            {
+              devSessionId,
+              ownerUserId: MOCK_USER,
+              state,
+              runnerId: state === RequestState.RUNNING ? runnerId : "",
+            },
+          ],
+          requests: [
+            {
+              requestId: devSessionId,
+              kind: WorkloadKind.DEV_SESSION,
+              state,
+              runnerId: state === RequestState.STARTING ? runnerId : "",
+            },
+          ],
+          runners: [
+            {
+              runnerId,
+              requestId: devSessionId,
+              kind: WorkloadKind.DEV_SESSION,
+              state: runnerState,
+              ownsandDeviceId,
+            },
+          ],
+        },
+      ],
+    });
+    const work = createClient(WorkService, transport);
+    const sessions = createClient(DevSessionService, transport);
+    const org = { organizationId };
+    const capacity = async () =>
+      (await work.getCapacity(org)).devices.find(
+        (device) => device.ownsandDeviceId === ownsandDeviceId,
+      )?.runners;
+    expect(await capacity()).toMatchObject([{ state: runnerState, count: 1 }]);
+    expect((await work.listRunners(org)).runners).toContainEqual(
+      expect.objectContaining({ runnerId, state: runnerState }),
+    );
+
+    const stream = work
+      .watchQueue(org, { timeoutMs: 2000 })
+      [Symbol.asyncIterator]();
+    try {
+      expect(await readSnapshotRunnerIds(stream)).toContain(runnerId);
+      const { devSession } = await sessions.deleteDevSession({
+        ...org,
+        devSessionId,
+      });
+      const { request } = await work.getRequest({
+        ...org,
+        requestId: devSessionId,
+      });
+      const terminal = {
+        state: RequestState.ENDED,
+        endReason: RequestEndReason.SESSION_DELETED,
+        endedAt: expect.any(Object),
+      };
+      expect(devSession).toMatchObject(terminal);
+      expect(request).toMatchObject(terminal);
+      expect(devSession?.endedAt).toEqual(request?.endedAt);
+
+      const { runner } = await work.getRunner({ ...org, runnerId });
+      expect(runner).toMatchObject({
+        state: RunnerState.DELETED,
+        endReason: RunnerEndReason.DELETED_BY_USER,
+        endedAt: expect.any(Object),
+      });
+      expect(
+        (await work.listRunners(org)).runners.map((r) => r.runnerId),
+      ).not.toContain(runnerId);
+      expect(
+        (await work.listRunners({ ...org, includeEnded: true })).runners,
+      ).toContainEqual(runner);
+      expect(await capacity()).toEqual([]);
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: request } },
+      });
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "runner", value: runner } },
+      });
+    } finally {
+      await stream.return?.();
+    }
+  },
+);
+
+test("deleting a queued dev session cancels its request and leaves runners alone", async () => {
+  const transport = createMockTransport();
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  const org = { organizationId: MOCK_IDS.acme };
+  const runnerList = { ...org, includeEnded: true };
+  const runnersBefore = await work.listRunners(runnerList);
+  const capacityBefore = await work.getCapacity(org);
+
+  const { devSession } = await sessions.deleteDevSession({
+    ...org,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  const { request } = await work.getRequest({
+    ...org,
+    requestId: MOCK_IDS.queuedDev,
+  });
+  const canceled = {
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.CANCELED_BY_USER,
+    endedAt: expect.any(Object),
+  };
+  expect(devSession).toMatchObject(canceled);
+  expect(request).toMatchObject(canceled);
+  expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
+  expect(await work.getCapacity(org)).toEqual(capacityBefore);
+});
+
 test("GitHub unlink sends a terminal runner event and omits the runner from fresh queue snapshots", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
@@ -1898,6 +2144,63 @@ test("GitHub unlink sends a terminal runner event and omits the runner from fres
     await fresh.return?.();
   }
 });
+
+test.each([0x1f, 0x7f, 0x85, 0x9f])(
+  "mock display name writes reject control code point %i without changing records or audit history",
+  async (control) => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const keys = createClient(ApiKeyService, transport);
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organization = { organizationId: MOCK_IDS.acme };
+    const integration = {
+      ...organization,
+      agentIntegrationId: MOCK_IDS.claudeIntegration,
+    };
+    const snapshot = async () =>
+      structuredClone({
+        organizations: await organizations.listOrganizations({}),
+        keys: await keys.listApiKeys(organization),
+        integrations: await integrations.listAgentIntegrations(organization),
+        integration: await integrations.getAgentIntegration(integration),
+        audit: await audit.listAuditEvents(organization),
+      });
+    const before = await snapshot();
+    const name = ` Demo${String.fromCodePoint(control)}Team `;
+    const invalid = {
+      code: Code.InvalidArgument,
+      rawMessage: "invalid name: must not contain control characters",
+    };
+
+    await expect(
+      organizations.createOrganization({ name }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      keys.createApiKey({ ...organization, name }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      integrations.createAgentIntegration({
+        ...organization,
+        name,
+        vendor: AgentVendor.CLAUDE_CODE,
+        credentials: {
+          case: "claudeCodeCredentials",
+          value: { environmentKey: "synthetic-agent-key" },
+        },
+      }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      integrations.updateAgentIntegration({
+        ...integration,
+        name,
+        updateMask: { paths: ["name"] },
+      }),
+    ).rejects.toMatchObject(invalid);
+
+    expect(await snapshot()).toEqual(before);
+  },
+);
 
 test("an agent integration name conflict preserves the integration list and audit history", async () => {
   const transport = createMockTransport();
@@ -2169,6 +2472,7 @@ test("credential-only and settings-only edits add one audit event each", async (
     const { integration: replaced } = await integrations.updateAgentIntegration(
       {
         ...id,
+        name: "Ignored\u0085name",
         updateMask: { paths: ["credentials"] },
         credentials: {
           case: "cursorCredentials",

@@ -114,6 +114,9 @@ export function BillingSection() {
   }>();
   const owner = can(role, Permission.ManageBillingLink);
 
+  // End the opening so a later unlink cannot reopen the dialog.
+  if (linking && linked === true) setLinking(false);
+
   let body;
   if (status.isPending) {
     body = <Loading label={t("billing.loadingStatus")} />;
@@ -236,7 +239,10 @@ export function BillingSection() {
       {body}
       {owner ? (
         <>
-          <LinkBillingDialog open={linking} onOpenChange={setLinking} />
+          <LinkBillingDialog
+            open={linking && linked !== true}
+            onOpenChange={setLinking}
+          />
           <ConfirmDialog
             open={unlinkTarget !== undefined}
             onOpenChange={(open) => {
@@ -307,10 +313,14 @@ function LinkBillingDialog({
   const selectedId = list?.find(
     (account) => account.billingAccountId === selected,
   )?.billingAccountId;
-  // Keep the choice while the list is hidden. Clear it when the current list omits it.
-  if (list !== undefined && selected !== null && selectedId === undefined) {
+  // Clear the choice on dismissal or when the current list omits it.
+  if (
+    selected !== null &&
+    (!open || (list !== undefined && selectedId === undefined))
+  ) {
     setSelected(null);
   }
+  if (!open && selectionError !== undefined) setSelectionError(undefined);
 
   useEffect(() => {
     if (!open) didFocusFirst.current = false;
@@ -342,14 +352,6 @@ function LinkBillingDialog({
       fallback?.focus();
     }
   }, [open, list]);
-
-  const close = (next: boolean) => {
-    onOpenChange(next);
-    if (!next) {
-      setSelected(null);
-      setSelectionError(undefined);
-    }
-  };
 
   let content;
   if (accounts.isPending) {
@@ -425,11 +427,11 @@ function LinkBillingDialog({
   return (
     <FormDialog
       open={open}
-      onOpenChange={close}
+      onOpenChange={onOpenChange}
       title={t("billingBanner.linkAccount")}
       description={t("billing.linkDialog.description", { name })}
       submitLabel={t("billing.linkDialog.submit")}
-      submitDisabled={list === undefined || list.length === 0}
+      submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
         if (selectedId === undefined) {
           setSelectionError(t("billing.linkDialog.chooseAccount"));
@@ -441,7 +443,7 @@ function LinkBillingDialog({
         });
         // The success is real for a dismissed opening too, so its toast
         // stays; only the close of a later opening is guarded.
-        if (opening.isCurrent()) close(false);
+        if (opening.isCurrent()) onOpenChange(false);
         toast.success(
           t("billing.linkDialog.linked", { name: res.billingAccountName }),
         );

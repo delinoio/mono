@@ -1,7 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Transport } from "@connectrpc/connect";
-import { GitHubInstallationState } from "@delino/sandrun-protos/v1/common_pb";
-import type { MockTransportOptions } from "../src/mock/mock-api.ts";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
+import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  GitHubInstallationState,
+  RequestEndReason,
+  RequestState,
+} from "@delino/sandrun-protos/v1/common_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { PAGE_SIZE } from "../src/api.ts";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
+import {
+  DEV_SESSION_DELETION_FIXTURE,
+  devSessionDeletionFixtures,
+} from "./dev-session-deletion-fixture.ts";
 import {
   DEV_SESSION_REFRESH_FIXTURE,
   devSessionRefreshFixture,
@@ -15,10 +33,31 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  MEMBER_REMOVAL_FIXTURE,
+  memberRemovalFixture,
+} from "./member-removal-fixture.ts";
+import {
+  ownSandRemovalFixture,
+  OWNSAND_REMOVAL_FIXTURE,
+} from "./ownsand-removal-fixture.ts";
+import {
   REQUEST_CANCELLATION_FIXTURE,
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
+import { observeDisplayNameWrites } from "./display-name-fixture.ts";
+import {
+  OWN_SAND_CAPACITY_FIXTURE,
+  ownSandCapacityFixture,
+} from "./ownsand-capacity-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
+import {
+  caseInsensitiveAcmeTransport,
+  ORGANIZATION_SWITCHER_FIXTURE,
+} from "./organization-switcher-fixture.ts";
+import {
+  PROFILE_DELETION_FIXTURE,
+  profileDeletionFixture,
+} from "./profile-deletion-fixture.ts";
 import {
   pagedProfileIntegrations,
   PROFILE_INTEGRATION_FIXTURE,
@@ -29,11 +68,35 @@ import {
   setupWithGitHubInstallations,
 } from "./setup-guidance-fixture.ts";
 
+import {
+  WORK_DIALOG_PERMISSION_FIXTURE,
+  workDialogPermissionFixture,
+} from "./work-dialog-permission-fixture.ts";
+
 declare global {
   interface Window {
+    sandrunProfileDeletionFixture?: ReturnType<
+      typeof profileDeletionFixture
+    >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunMemberRemovalFixture?: Omit<
+      ReturnType<typeof memberRemovalFixture>,
+      "transport"
+    >;
+    sandrunOwnSandRemovalFixture?: Omit<
+      ReturnType<typeof ownSandRemovalFixture>,
+      "transport"
+    >;
+    sandrunWorkDialogPermissionFixture?: Omit<
+      ReturnType<typeof workDialogPermissionFixture>,
+      "transport"
+    >;
     sandrunRequestCancellationFixture?: Omit<
       ReturnType<typeof requestCancellationFixture>,
+      "transport"
+    >;
+    sandrunOwnSandCapacityFixture?: Omit<
+      ReturnType<typeof ownSandCapacityFixture>,
       "transport"
     >;
     sandrunOrganizationCreationFixture?: Omit<
@@ -52,6 +115,75 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);
+  if (memberRemovalMode === "success" || memberRemovalMode === "rejected") {
+    const { transport, ...fixture } = memberRemovalFixture(
+      createSettingsMock,
+      memberRemovalMode === "rejected",
+      options,
+    );
+    window.sandrunMemberRemovalFixture = fixture;
+    return transport;
+  }
+
+  const removalMode = sessionStorage.getItem(OWNSAND_REMOVAL_FIXTURE);
+  if (removalMode === "success" || removalMode === "rejected") {
+    const { transport, ...fixture } = ownSandRemovalFixture(
+      createSettingsMock,
+      removalMode === "rejected",
+      options,
+    );
+    window.sandrunOwnSandRemovalFixture = fixture;
+    return transport;
+  }
+
+  if (sessionStorage.getItem("sandrun.audit-pagination") === "enabled") {
+    const base = createSettingsMock(options);
+    const audit = createClient(AuditService, base);
+    const work = createClient(WorkService, base);
+    let inserted = false;
+    const pages = createRouterTransport((router) => {
+      router.service(AuditService, {
+        async listAuditEvents(request, { signal }) {
+          if (request.pageToken !== "" && !inserted) {
+            inserted = true;
+            await work.cancelRequest({
+              organizationId: request.organizationId,
+              requestId: MOCK_IDS.queuedJob,
+            });
+          }
+          return audit.listAuditEvents({ ...request, pageSize: 1 }, { signal });
+        },
+      });
+    });
+    return {
+      ...base,
+      unary: (method, ...args) =>
+        (method.name === AuditService.method.listAuditEvents.name
+          ? pages
+          : base
+        ).unary(method, ...args),
+    };
+  }
+
+  const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
+  if (profileDeletionMode === "success" || profileDeletionMode === "reject") {
+    const { transport, fixture } = profileDeletionFixture(
+      createSettingsMock(options),
+    );
+    fixture.rejectDeletion = profileDeletionMode === "reject";
+    window.sandrunProfileDeletionFixture = fixture;
+    return transport;
+  }
+
+  const deletionMode = sessionStorage.getItem(DEV_SESSION_DELETION_FIXTURE);
+  if (deletionMode === "starting" || deletionMode === "running") {
+    return createSettingsMock({
+      ...options,
+      workFixtures: devSessionDeletionFixtures(deletionMode),
+    });
+  }
+
   const refreshMode = sessionStorage.getItem(DEV_SESSION_REFRESH_FIXTURE);
   if (
     refreshMode === "success" ||
@@ -59,8 +191,9 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     refreshMode === "fail-delete"
   ) {
     const { transport, reads } = devSessionRefreshFixture(
-      createSettingsMock(options),
+      createSettingsMock,
       refreshMode,
+      options,
     );
     window.sandrunDevSessionReads = reads;
     return transport;
@@ -71,6 +204,96 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       createSettingsMock(options),
     );
     window.sandrunRequestCancellationFixture = fixture;
+    return transport;
+  }
+
+  const requestPagination = sessionStorage.getItem(
+    "sandrun.request-pagination",
+  );
+  if (
+    requestPagination === "enabled" ||
+    requestPagination === "terminal-overlap"
+  ) {
+    const base = createSettingsMock(options);
+    const continuation = "opaque-queue-boundary";
+    const afterOverlap = "opaque-after-overlap";
+    const request = (number: number) => ({
+      requestId: `fixture-${number}`,
+      sourceKey: `request-${number}`,
+      state: RequestState.QUEUED,
+    });
+    const pages = createRouterTransport((router) => {
+      router.service(WorkService, {
+        listRequests({ includeEnded, pageSize, pageToken }) {
+          if (pageSize !== PAGE_SIZE) {
+            throw new ConnectError(
+              "Unexpected request page size",
+              Code.InvalidArgument,
+            );
+          }
+          if (pageToken === "") {
+            return {
+              requests: Array.from({ length: PAGE_SIZE }, (_, i) =>
+                request(i + 1),
+              ),
+              nextPageToken: continuation,
+            };
+          }
+          if (pageToken === continuation && requestPagination === "enabled") {
+            return {
+              requests: [request(PAGE_SIZE + 1), request(PAGE_SIZE + 2)],
+            };
+          }
+          if (requestPagination === "terminal-overlap" && includeEnded) {
+            if (pageToken === continuation) {
+              const queuedAt = Date.UTC(2026, 0, 1);
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE),
+                    state: RequestState.EXPIRED,
+                    endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                    queuedAt: timestampFromMs(queuedAt),
+                    endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                  },
+                ],
+                nextPageToken: afterOverlap,
+              };
+            }
+            if (pageToken === afterOverlap) {
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE - 1),
+                    sourceKey: "changed queued source",
+                  },
+                  request(PAGE_SIZE + 1),
+                ],
+              };
+            }
+          }
+          throw new ConnectError(
+            "Unexpected request page",
+            Code.InvalidArgument,
+          );
+        },
+      });
+    });
+    return {
+      ...base,
+      unary: (method, ...args) =>
+        (method.name === WorkService.method.listRequests.name
+          ? pages
+          : base
+        ).unary(method, ...args),
+    };
+  }
+
+  if (sessionStorage.getItem(OWN_SAND_CAPACITY_FIXTURE) === "enabled") {
+    const { transport, ...fixture } = ownSandCapacityFixture(
+      createSettingsMock(options),
+    );
+    window.sandrunOwnSandCapacityFixture = fixture;
     return transport;
   }
   const createMode = sessionStorage.getItem(ORGANIZATION_CREATION_FIXTURE);
@@ -87,6 +310,9 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
+  if (sessionStorage.getItem(ORGANIZATION_SWITCHER_FIXTURE) === "true") {
+    return caseInsensitiveAcmeTransport(createSettingsMock(options));
+  }
   const setup = sessionStorage.getItem(SETUP_GUIDANCE_FIXTURE);
   if (setup === "with-work-source") {
     return linkedSetupTransport(createSettingsMock(options), [
@@ -124,6 +350,14 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       });
   }
 
+  if (sessionStorage.getItem(WORK_DIALOG_PERMISSION_FIXTURE) === "enabled") {
+    const { transport, ...fixture } = workDialogPermissionFixture(
+      createSettingsMock(options),
+    );
+    window.sandrunWorkDialogPermissionFixture = fixture;
+    return transport;
+  }
+
   const permission = sessionStorage.getItem(INTEGRATION_PERMISSION_FIXTURE);
   if (permission === "linked" || permission === "unlinked") {
     const { transport, ...fixture } = integrationPermissionFixture(
@@ -136,7 +370,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
   const mode = sessionStorage.getItem(PROFILE_INTEGRATION_FIXTURE);
   if (mode !== "codex" && mode !== "claude" && mode !== "missing") {
-    return createSettingsMock(options);
+    return observeDisplayNameWrites(createSettingsMock(options));
   }
   const { transport, ...fixture } = pagedProfileIntegrations(
     createSettingsMock({

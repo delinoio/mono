@@ -173,6 +173,12 @@ func Run(ctx context.Context, env Env) int {
 		}
 		return ee.code
 	}
+	var ce *connect.Error
+	if ctx.Err() == context.Canceled && errors.As(err, &ce) &&
+		ce.Code() == connect.CodeCanceled && !connect.IsWireError(ce) && errors.Is(ce, context.Canceled) {
+		a.errorf("interrupted")
+		return ExitInterrupted
+	}
 	a.errorf("%s", describeError(err))
 	return ExitError
 }

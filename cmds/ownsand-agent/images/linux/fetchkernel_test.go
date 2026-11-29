@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,9 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // fetchKernelBody is the content of the fixture kernel.
@@ -25,6 +29,7 @@ var fetchKernelBody = []byte("the pinned guest kernel")
 // file. With STUB_FAIL set, it writes the full body before returning a curl
 // error so that a matching checksum cannot hide an ignored exit status.
 // STUB_DESTINATION_DIRECTORY makes the destination a directory during the download.
+// STUB_RELEASE delays writing the body until the named file exists.
 const fetchKernelStubCurl = `#!/usr/bin/env bash
 set -e
 out=""
@@ -46,6 +51,7 @@ if [ -n "${STUB_BARRIER:-}" ]; then
     exit 1
   fi
 fi
+` + waitForDownloadRelease + `
 if [ -n "${STUB_DESTINATION_DIRECTORY:-}" ]; then
   mkdir "$STUB_DESTINATION_DIRECTORY"
   cp "$STUB_BODY" "$STUB_DESTINATION_DIRECTORY/sentinel"
@@ -152,10 +158,14 @@ func (k *kernelFetch) seed(data []byte) {
 	if err := os.WriteFile(k.kernel(), data, 0o644); err != nil {
 		k.t.Fatal(err)
 	}
+	// Set the fixture mode explicitly because the umask can narrow it on creation.
+	if err := os.Chmod(k.kernel(), 0o644); err != nil {
+		k.t.Fatal(err)
+	}
 }
 
-// run starts one fetch; extra holds more environment variables.
-func (k *kernelFetch) run(body string, extra ...string) (string, error) {
+// command builds one helper run; extra holds more environment variables.
+func (k *kernelFetch) command(body string, extra ...string) *exec.Cmd {
 	cmd := exec.Command("bash", k.script, k.kernel())
 	cmd.Env = append(os.Environ(),
 		"PATH="+k.stub+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -163,7 +173,11 @@ func (k *kernelFetch) run(body string, extra ...string) (string, error) {
 		"STUB_BODY="+body,
 	)
 	cmd.Env = append(cmd.Env, extra...)
-	out, err := cmd.CombinedOutput()
+	return cmd
+}
+
+func (k *kernelFetch) run(body string, extra ...string) (string, error) {
+	out, err := k.command(body, extra...).CombinedOutput()
 	return string(out), err
 }
 
@@ -264,6 +278,28 @@ func TestFetchKernelReplacesAnOlderKernelOnSuccess(t *testing.T) {
 	k.requireKernel(fetchKernelBody)
 }
 
+func TestFetchKernelReplacesAnOlderKernelWithALongName(t *testing.T) {
+	for _, length := range []int{239, 240, 255} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			k := newKernelFetch(t)
+			k.kernelName = strings.Repeat("a", length)
+			k.seed([]byte("an older kernel"))
+			body := k.body("good", fetchKernelBody)
+			if out, err := k.run(body); err != nil {
+				t.Fatalf("fetch: %v\n%s", err, out)
+			}
+			k.requireKernel(fetchKernelBody)
+			info, err := os.Stat(k.kernel())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode := info.Mode().Perm(); mode != 0o644 {
+				t.Fatalf("kernel mode = %04o, want 0644", mode)
+			}
+		})
+	}
+}
+
 func TestFetchKernelRejectsDirectoryDestination(t *testing.T) {
 	for _, test := range []struct {
 		name          string
@@ -345,13 +381,12 @@ func TestFetchKernelOverlappingFetchesUseOwnStagingFiles(t *testing.T) {
 	if len(staging) != 2 {
 		t.Fatalf("downloads = %v, want 2 (both fetches downloaded at once)", staging)
 	}
-	if staging[0] == staging[1] {
-		t.Fatalf("both fetches downloaded into the same file %q", staging[0])
+	if dir := filepath.Dir(staging[0]); dir == filepath.Dir(staging[1]) {
+		t.Fatalf("both fetches used the same staging directory %q", dir)
 	}
 	for _, path := range staging {
-		dir := filepath.Dir(path)
-		if filepath.Dir(dir) != k.outDir || !strings.HasPrefix(filepath.Base(dir), "vmlinux.download.") || filepath.Base(path) != "vmlinux" {
-			t.Fatalf("staging file %q is not named vmlinux in a temporary directory next to the output", path)
+		if filepath.Dir(filepath.Dir(path)) != k.outDir || filepath.Base(path) != k.kernelName {
+			t.Fatalf("staging file %q must be named %q in a temporary directory beside %q", path, k.kernelName, k.kernel())
 		}
 	}
 }
@@ -362,25 +397,10 @@ func TestFetchKernelFailedFetchNeverReplacesAKernelAnotherFetchPublished(t *test
 	k := newKernelFetch(t)
 	good := k.body("good", fetchKernelBody)
 	bad := k.body("bad", []byte("wrong bytes"))
-	barrier := t.TempDir()
-	var wg sync.WaitGroup
-	var goodErr, badErr error
-	var goodOut, badOut string
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		goodOut, goodErr = k.run(good, "STUB_BARRIER="+barrier)
-	}()
-	go func() {
-		defer wg.Done()
-		badOut, badErr = k.run(bad, "STUB_BARRIER="+barrier)
-	}()
-	wg.Wait()
-	if goodErr != nil {
-		t.Fatalf("the fetch with the right download: %v\n%s", goodErr, goodOut)
-	}
-	if badErr == nil {
-		t.Fatalf("the fetch with the wrong download succeeded\n%s", badOut)
+	out, err := runOverlappingKernelDownloads(t, k.run, good, bad, k.kernel(), fetchKernelBody)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(out, "could not verify the downloaded kernel against SHA-256 "+k.sum) {
+		t.Fatalf("the fetch with the wrong download: want a checksum failure, got %v\n%s", err, out)
 	}
 	k.requireKernel(fetchKernelBody)
 }
@@ -431,10 +451,136 @@ func TestFetchKernelFailedDownloadLeavesAnExistingKernel(t *testing.T) {
 	body := k.body("good", fetchKernelBody)
 	out, err := k.run(body, "STUB_FAIL=1")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("want a nonzero exit after curl fails with a complete body, got %v\n%s", err, out)
+	if !errors.As(err, &exit) || exit.ExitCode() != 56 {
+		t.Fatalf("want curl exit status 56 after it writes a complete body, got %v\n%s", err, out)
 	}
 	k.requireKernel(older)
+}
+
+func TestFetchKernelCancelsActiveDownload(t *testing.T) {
+	for _, tc := range downloadInterruptions {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			k := newKernelFetch(t)
+			older := []byte("an older kernel")
+			if tc.seeded {
+				k.seed(older)
+			}
+			requireInterruptedDownload(t, k.command(""), k.stub, tc.signal, tc.status)
+			if tc.seeded {
+				k.requireKernel(older)
+			} else {
+				if _, err := os.Lstat(k.kernel()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("kernel path after interruption: %v, want absent", err)
+				}
+				k.requireNoLeftovers()
+			}
+		})
+	}
+}
+
+var downloadInterruptions = []struct {
+	name   string
+	signal syscall.Signal
+	status int
+	seeded bool
+}{
+	{"TERM/seeded", syscall.SIGTERM, 143, true},
+	{"TERM/empty", syscall.SIGTERM, 143, false},
+	{"INT/seeded", syscall.SIGINT, 130, true},
+	{"INT/empty", syscall.SIGINT, 130, false},
+}
+
+// blockingCurl ignores TERM to model a child that receives a signal before
+// Bash resets its handlers. exec keeps the recorded PID as the only transfer.
+const blockingCurl = `#!/usr/bin/env bash
+set -eu
+trap '' TERM
+[ "$2" = "-o" ]
+printf partial > "$3"
+printf '%s\n' "$$" > "$STUB_READY"
+exec sleep 60
+`
+
+func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal syscall.Signal, status int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(stub, "curl"), []byte(blockingCurl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(stub, "ready")
+	cmd.Env = append(cmd.Env, "STUB_READY="+ready)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.WaitDelay = time.Second
+	// Start Bash directly so it can trap INT. An asynchronous shell launch
+	// can pass down an ignored INT disposition when job control is off.
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	waited := false
+	var transfer *os.Process
+	defer func() {
+		if transfer != nil {
+			_ = transfer.Kill()
+			_ = transfer.Release()
+		}
+		if !waited {
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	}()
+
+	const deadline = 5 * time.Second
+	readyTimeout := time.NewTimer(deadline)
+	defer readyTimeout.Stop()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for transfer == nil {
+		data, err := os.ReadFile(ready)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if line, ok := strings.CutSuffix(string(data), "\n"); ok {
+			pid, err := strconv.Atoi(line)
+			if err != nil || pid <= 1 {
+				t.Fatalf("invalid curl PID %q", line)
+			}
+			transfer, err = os.FindProcess(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		select {
+		case err := <-done:
+			waited = true
+			t.Fatalf("helper exited before curl was ready: %v\n%s", err, &output)
+		case <-readyTimeout.C:
+			t.Fatal("curl did not start writing the staged download")
+		case <-poll.C:
+		}
+	}
+
+	if err := cmd.Process.Signal(signal); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		waited = true
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != status {
+			t.Fatalf("helper exit = %v, want status %d\n%s", err, status, &output)
+		}
+	case <-time.After(deadline):
+		t.Fatalf("helper did not exit after %v", signal)
+	}
+	if err := transfer.Signal(syscall.Signal(0)); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("check curl PID %d after helper exits: %v, want reaped", transfer.Pid, err)
+	}
+	_ = transfer.Release()
+	transfer = nil
 }
 
 func TestFetchKernelRejectsOtherArchitecturesBeforeDownloading(t *testing.T) {

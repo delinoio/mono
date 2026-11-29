@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { pageLocale } from "@ui-sdk/core";
 import {
   Field,
   FieldDescription,
@@ -31,6 +32,11 @@ export interface NumberInputDraft {
   isInvalid: () => boolean;
 }
 
+export interface NumberInputIntegerBoundsDraft {
+  /** The typed integer outside the bounds, or `null`. */
+  valueOutsideBounds: () => number | null;
+}
+
 export type NumberInputProps = Omit<
   React.ComponentProps<typeof NumberInputRoot>,
   "children"
@@ -58,6 +64,8 @@ export type NumberInputProps = Omit<
    * When supplied, Enter and blur keep fractions for the form to validate.
    */
   draftRef?: React.Ref<NumberInputDraft>;
+  /** Keeps typed integers outside `min` or `max` on Enter and blur. */
+  integerBoundsDraftRef?: React.Ref<NumberInputIntegerBoundsDraft>;
   /** With `draftRef`, keeps typed values below `min` for form validation. */
   preserveBelowMin?: boolean;
   /**
@@ -70,10 +78,7 @@ export type NumberInputProps = Omit<
 };
 
 function draftLocale(input: HTMLInputElement, locale: string | undefined) {
-  return (
-    locale ??
-    (input.closest("[lang]")?.getAttribute("lang") || navigator.language)
-  );
+  return locale ?? pageLocale(input) ?? "en-US";
 }
 
 function hasFraction(text: string, value: number | null, locale: string) {
@@ -103,6 +108,30 @@ function valueBelowMin(
   return value !== null && value < min ? value : null;
 }
 
+function isOutsideBounds(
+  value: number,
+  min: number | undefined,
+  max: number | undefined,
+) {
+  return value < (min ?? -Infinity) || value > (max ?? Infinity);
+}
+
+function outOfRangeInteger(
+  input: HTMLInputElement,
+  locale: string | undefined,
+  min: number | undefined,
+  max: number | undefined,
+) {
+  const inputLocale = draftLocale(input, locale);
+  const value = parseNumber(input.value, inputLocale);
+  return value !== null &&
+    Number.isInteger(value) &&
+    isOutsideBounds(value, min, max) &&
+    !hasFraction(input.value, value, inputLocale)
+    ? value
+    : null;
+}
+
 /**
  * A labeled number field with minus and plus buttons, built from UI SDK
  * `Field` and `NumberInput`. Typing, arrow keys and the buttons change the
@@ -122,6 +151,7 @@ export function NumberInput({
   className,
   disabled,
   draftRef,
+  integerBoundsDraftRef,
   preserveBelowMin,
   validateDraftBounds = false,
   onDraftChange,
@@ -158,9 +188,11 @@ export function NumberInput({
   const { min, max, locale, format } = rootProps;
   const draftMin =
     draftRef && (preserveBelowMin || validateDraftBounds) ? min : undefined;
+  const negativeDraftMin = integerBoundsDraftRef ? min : draftMin;
   useEffect(() => {
     const input = inputRef.current;
-    if (!input || draftMin === undefined || draftMin < 0) return;
+    if (!input || negativeDraftMin === undefined || negativeDraftMin < 0)
+      return;
 
     // The SDK blocks a minus sign at a nonnegative minimum. Let negative
     // drafts reach its input handler so a form can report them. Remove when
@@ -189,7 +221,7 @@ export function NumberInput({
     input.addEventListener("beforeinput", allowNegativeDraft, true);
     return () =>
       input.removeEventListener("beforeinput", allowNegativeDraft, true);
-  }, [draftMin, format, locale]);
+  }, [negativeDraftMin, format, locale]);
   function checkDraft(
     input: HTMLInputElement,
     checkBounds = validateDraftBounds,
@@ -200,9 +232,7 @@ export function NumberInput({
     return (
       (checkBounds &&
         text.trim() !== "" &&
-        (value === null ||
-          value < (min ?? -Infinity) ||
-          value > (max ?? Infinity))) ||
+        (value === null || isOutsideBounds(value, min, max))) ||
       hasFraction(text, value, inputLocale)
     );
   }
@@ -222,10 +252,23 @@ export function NumberInput({
     }),
     [draftMin, locale],
   );
-  const keepDraft = (input: HTMLInputElement) =>
-    valueBelowMin(input, draftLocale(input, locale), draftMin) !== null ||
-    checkDraft(input);
+  useImperativeHandle(
+    integerBoundsDraftRef,
+    () => ({
+      valueOutsideBounds: () => {
+        const input = inputRef.current;
+        return input ? outOfRangeInteger(input, locale, min, max) : null;
+      },
+    }),
+    [locale, min, max],
+  );
   const validateDraft = draftRef || onDraftChange || validateDraftBounds;
+  const keepDraft = (input: HTMLInputElement) =>
+    (integerBoundsDraftRef &&
+      outOfRangeInteger(input, locale, min, max) !== null) ||
+    (validateDraft &&
+      (valueBelowMin(input, draftLocale(input, locale), draftMin) !== null ||
+        checkDraft(input)));
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const hasDescription =
@@ -272,9 +315,9 @@ export function NumberInput({
             // after blur. Skip those SDK handlers while the draft is invalid.
             // The browser still submits on Enter and the SDK still handles steps.
             // Remove when the UI SDK supports validating unsnapped typed values.
-            ref={draftRef ? inputRef : undefined}
+            ref={draftRef || integerBoundsDraftRef ? inputRef : undefined}
             render={
-              validateDraft
+              validateDraft || integerBoundsDraftRef
                 ? ({ onInput, onKeyDown, onBlur, ...control }) => (
                     <input
                       {...control}

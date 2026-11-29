@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -447,10 +448,12 @@ test("the resolver gives the same comparison from a subdirectory", (t) => {
   );
 });
 
-test("main() publishes the outputs and summary and logs one record", (t) => {
+test("main() appends to both destinations and logs one record", (t) => {
   const f = staleBaseFixture(t);
   const output = join(f.cwd, "output");
   const summary = join(f.cwd, "summary");
+  writeFileSync(output, "prior=kept\n");
+  writeFileSync(summary, "Prior summary\n");
   const result = spawnSync(process.execPath, [script], {
     cwd: f.cwd,
     encoding: "utf8",
@@ -464,11 +467,11 @@ test("main() publishes the outputs and summary and logs one record", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    `base=${f.mainTip}\nhead=${f.merge}\n`,
+    `prior=kept\nbase=${f.mainTip}\nhead=${f.merge}\n`,
   );
   assert.equal(
     readFileSync(summary, "utf8"),
-    `Validation revision: ${f.merge}\nComparison: ${f.mainTip}..${f.merge}\n`,
+    `Prior summary\nValidation revision: ${f.merge}\nComparison: ${f.mainTip}..${f.merge}\n`,
   );
   assert.deepEqual(JSON.parse(result.stdout), {
     event: "ci_comparison",
@@ -479,6 +482,82 @@ test("main() publishes the outputs and summary and logs one record", (t) => {
     baseSource: BaseSource.MergeParent,
   });
   assert.equal(result.stderr, "");
+});
+
+test("an unusable publication destination leaves the other untouched", (t) => {
+  const f = fixture(t);
+  const directory = join(f.cwd, "directory");
+  const existing = join(f.cwd, "existing");
+  const missing = join(f.cwd, "missing");
+  const prior = Buffer.from([0xff, 0x00, 0x0a]);
+  mkdirSync(directory);
+  writeFileSync(existing, prior);
+
+  for (const [output, summary] of [
+    [existing, directory],
+    [missing, directory],
+    [directory, existing],
+  ]) {
+    const result = spawnSync(process.execPath, [script], {
+      cwd: f.cwd,
+      encoding: "utf8",
+      env: cliEnvironment({
+        GITHUB_EVENT_NAME: ComparisonEvent.Schedule,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+      }),
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    const record = JSON.parse(result.stderr);
+    assert.equal(record.event, "ci_comparison_error");
+    assert.ok(record.message.includes(directory));
+    assert.deepEqual(readFileSync(existing), prior);
+    assert.equal(existsSync(missing), false);
+  }
+});
+
+test("a partial summary write restores both publication destinations", (t) => {
+  const f = fixture(t);
+  const output = join(f.cwd, "output");
+  const summary = join(f.cwd, "summary");
+  const priorOutput = Buffer.from([0xff, 0x00, 0x0a]);
+  const priorSummary = Buffer.from("Prior summary\n");
+  const env = {
+    GITHUB_EVENT_NAME: ComparisonEvent.Schedule,
+    GITHUB_OUTPUT: output,
+    GITHUB_STEP_SUMMARY: summary,
+  };
+
+  for (const existing of [false, true]) {
+    if (existing) {
+      writeFileSync(output, priorOutput);
+      writeFileSync(summary, priorSummary);
+    }
+    const append = fs.appendFileSync;
+    const mock = t.mock.method(fs, "appendFileSync", (fd, contents) => {
+      if (!contents.startsWith("Validation revision:")) {
+        append(fd, contents);
+        return;
+      }
+      append(fd, contents.slice(0, 8));
+      throw new Error("Simulated summary write failure");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => main(env, f.cwd), /Simulated summary write failure/u);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    if (existing) {
+      assert.deepEqual(readFileSync(output), priorOutput);
+      assert.deepEqual(readFileSync(summary), priorSummary);
+    } else {
+      assert.equal(existsSync(output), false);
+      assert.equal(existsSync(summary), false);
+    }
+  }
 });
 
 test("a failed resolution prints one error record and writes nothing", (t) => {

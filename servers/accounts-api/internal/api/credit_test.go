@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -461,6 +462,20 @@ func TestDeleteBillingAccountCancelsPendingCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	txnID := started.Msg.GetPaddleTransactionId()
+	grantID := newKey(t)
+	const remaining = 25 * usd
+	now := time.Now().UTC()
+	if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO credit_grants
+		(credit_grant_id, billing_account_id, source, original_usd_micros, remaining_usd_micros,
+			paddle_transaction_id, create_time, expire_time)
+		VALUES ($1, $2, 'manual_top_up', $3, $3, $4, $5, $6)`,
+		grantID, f.AccountID, remaining, env.Paddle.NewID("txn"), now, now.AddDate(1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`,
+		f.AccountID, remaining); err != nil {
+		t.Fatal(err)
+	}
 	del := func() error {
 		_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
 		return err
@@ -490,28 +505,71 @@ func TestDeleteBillingAccountCancelsPendingCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env.Paddle.Fail("GET /transactions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
-	wantCode(t, del(), connect.CodeUnavailable)
-	wantCancellationLookupLog(t, env, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
-	if _, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
-		t.Fatalf("billing account after the lookup failed: %v", err)
+	get := func() error {
+		_, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID}))
+		return err
 	}
-	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-	if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != txnID {
-		t.Fatalf("local subscription = %+v, %v, want pending checkout %q", sub, err, txnID)
-	}
-	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1 AND paddle_transaction_id = $2`,
-		f.AccountID, txnID).Scan(&checkouts); err != nil || checkouts != 1 {
-		t.Fatalf("checkout records after the lookup failed = %d, %v", checkouts, err)
-	}
-	if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 0 {
-		t.Fatalf("deletion audits after the lookup failed = %d, want 0", n)
+	path := "/transactions/" + txnID
+	env.Paddle.Fail("PATCH "+path, &paddletest.Failure{Status: http.StatusConflict, Code: "transaction_immutable"})
+	for _, failure := range []paddletest.Failure{
+		{Status: http.StatusServiceUnavailable, Code: paddle.CodeNotFound},
+		{Status: http.StatusNotFound, Code: "unknown"},
+	} {
+		env.Paddle.Fail("GET "+path, &failure)
+		wantCode(t, del(), connect.CodeUnavailable)
+		wantCancellationLookupLog(t, env, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
+		if err := get(); err != nil {
+			t.Fatalf("billing account after the lookup failed: %v", err)
+		}
+		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
+		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != txnID {
+			t.Fatalf("local subscription = %+v, %v, want pending checkout %q", sub, err, txnID)
+		}
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1 AND paddle_transaction_id = $2`,
+			f.AccountID, txnID).Scan(&checkouts); err != nil || checkouts != 1 {
+			t.Fatalf("checkout records after the lookup failed = %d, %v", checkouts, err)
+		}
+		balance := balanceOf(t, env, f.Owner.ID, f.AccountID)
+		grants := balance.GetCreditGrants()
+		if balance.GetBalanceUsdMicros() != remaining || len(grants) != 1 || grants[0].GetRemainingUsdMicros() != remaining {
+			t.Fatalf("balance after the lookup failed = %v, want one untouched grant", balance)
+		}
+		if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 0 {
+			t.Fatalf("deletion audits after the lookup failed = %d, want 0", n)
+		}
 	}
 
-	env.Paddle.Fail("GET /transactions/", nil)
+	before := len(env.Paddle.Requests())
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
 	wantCode(t, del(), 0)
+	wantCode(t, get(), connect.CodeNotFound)
+	wantCode(t, del(), connect.CodeNotFound)
+	requests := env.Paddle.Requests()[before:]
+	if len(requests) != 2 || requests[0].Method != http.MethodPatch || requests[0].Path != path ||
+		requests[0].Body["status"] != string(paddle.TransactionStatusCanceled) ||
+		requests[1].Method != http.MethodGet || requests[1].Path != path {
+		t.Fatalf("Paddle requests = %+v, want cancellation then lookup for %s", requests, path)
+	}
+	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
+	if err != nil || sub.Status != billing.SubscriptionCanceled || sub.CheckoutTransactionID != "" {
+		t.Fatalf("local subscription = %+v, %v, want canceled with no checkout reference", sub, err)
+	}
+	var deleted bool
+	var balance int64
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT delete_time IS NOT NULL, balance_usd_micros
+		FROM billing_accounts WHERE billing_account_id = $1`, f.AccountID).Scan(&deleted, &balance); err != nil || !deleted || balance != 0 {
+		t.Fatalf("billing account after the retry = deleted %t with balance %d, %v; want a soft delete with zero balance", deleted, balance, err)
+	}
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, "", remaining)
 	if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 1 {
 		t.Fatalf("deletion audits after the retry = %d, want 1", n)
+	}
+	var expiries int
+	var forfeited int64
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*), COALESCE(sum(amount_usd_micros), 0) FROM ledger_entries
+		WHERE billing_account_id = $1 AND credit_grant_id = $2 AND kind = 'expiry'`,
+		f.AccountID, grantID).Scan(&expiries, &forfeited); err != nil || expiries != 1 || forfeited != -remaining {
+		t.Fatalf("credit forfeiture = %d entries totaling %d, %v; want one entry for %d", expiries, forfeited, err, -remaining)
 	}
 }
 
@@ -527,6 +585,38 @@ func wantCancellationLookupLog(t *testing.T, env *testenv.Env, operation, accoun
 		}
 	}
 	t.Fatalf("no Paddle failure log for %s", operation)
+}
+
+func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID string, wantCount int, subscriptionID string, forfeited int64) {
+	t.Helper()
+	count := 0
+	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+		if line == "" {
+			continue
+		}
+		var event struct {
+			Message              string  `json:"msg"`
+			Level                string  `json:"level"`
+			BillingAccountID     string  `json:"billing_account_id"`
+			PaddleSubscriptionID *string `json:"paddle_subscription_id"`
+			ForfeitedUSDMicros   *int64  `json:"forfeited_usd_micros"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("decode log record: %v", err)
+		}
+		if event.Message != "billing_account_closed" || event.BillingAccountID != accountID {
+			continue
+		}
+		count++
+		if wantCount > 0 && (event.Level != "INFO" ||
+			event.PaddleSubscriptionID == nil || *event.PaddleSubscriptionID != subscriptionID ||
+			event.ForfeitedUSDMicros == nil || *event.ForfeitedUSDMicros != forfeited) {
+			t.Errorf("close event = %s, want INFO with subscription %q and forfeiture %d", line, subscriptionID, forfeited)
+		}
+	}
+	if count != wantCount {
+		t.Fatalf("close events for %s = %d, want %d", accountID, count, wantCount)
+	}
 }
 
 func injectMemberDeleteFailure(t *testing.T, env *testenv.Env) {
@@ -664,6 +754,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 	injectMemberDeleteFailure(t, env)
 	wantCode(t, del(), connect.CodeInternal)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
 		t.Fatalf("Paddle subscription after the failed deletion = %s, want canceled", sub.Status)
 	}
@@ -684,6 +775,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
 	wantCode(t, del(), connect.CodeUnavailable)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	wantCancellationLookupLog(t, env, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
 	if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
 		t.Fatalf("balance after the lookup failed = %d, want %d", got, 10*usd)
@@ -698,6 +790,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 
 	env.Paddle.Fail("GET /subscriptions/", nil)
 	wantCode(t, del(), 0)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, subID, 10*usd)
 	if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 1 {
 		t.Fatalf("deletion audits after the retry = %d, want 1", n)
 	}
@@ -707,6 +800,16 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM ledger_entries WHERE billing_account_id = $1 AND kind = 'expiry'`, f.AccountID).Scan(&expiries); err != nil || expiries != 1 {
 		t.Fatalf("EXPIRY entries after the retry = %d, %v; want the credit forfeited once", expiries, err)
 	}
+}
+
+func TestDeleteBillingAccountLogsClosureWithoutSubscriptionOrCredit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+
+	_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+	wantCode(t, err, 0)
+	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, "", 0)
 }
 
 // A 2xx answer of Paddle that does not confirm the cancellation (here an empty

@@ -52,7 +52,7 @@ test("deploy-static-sites budgets a serial Pages wait per workspace target", () 
 const pagesPackage = { manifest: { deploy: { target: "cloudflare-pages" } } };
 const fiveSites = [
   ...Array.from({ length: 5 }, () => pagesPackage),
-  { manifest: { deploy: { target: "droplet" } } },
+  { manifest: { deploy: { target: "vps" } } },
   { manifest: {} },
 ];
 

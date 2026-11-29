@@ -12,13 +12,18 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: publish-lock <lock-path> (with the lock file open on stdin)")
+	kind := "image"
+	switch {
+	case len(os.Args) == 2:
+	case len(os.Args) == 3 && os.Args[2] == "--kernel":
+		kind = "kernel"
+	default:
+		fmt.Fprintln(os.Stderr, "usage: publish-lock <lock-path> [--kernel] (with the lock file open on stdin)")
 		os.Exit(2)
 	}
 	path := os.Args[1]
 	if err := lockPublication(path); err != nil {
-		fmt.Fprintf(os.Stderr, "could not acquire image publication lock: %s: %v\n", path, err)
+		fmt.Fprintf(os.Stderr, "could not acquire %s publication lock: %s: %v\n", kind, path, err)
 		os.Exit(1)
 	}
 }

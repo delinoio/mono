@@ -13,11 +13,18 @@ import (
 	"connectrpc.com/connect"
 )
 
-// CredentialError reports a terminal TokenSource failure or an empty token.
-// The SDK wraps it in a *connect.Error with the code unauthenticated.
-type CredentialError struct{ err error }
+// CredentialError reports a terminal TokenSource failure, an empty token,
+// or a credential with characters that are invalid in an HTTP header value.
+// The SDK wraps it in a local *connect.Error with the code unauthenticated.
+type CredentialError struct {
+	err     error
+	message string
+}
 
 func (e *CredentialError) Error() string {
+	if e.message != "" {
+		return "sandrun: " + e.message
+	}
 	if e.err == nil {
 		return "sandrun: token source returned an empty token"
 	}

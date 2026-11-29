@@ -40,21 +40,37 @@ func TestMCPCommand(t *testing.T) {
 	}
 }
 
-func TestMCPCommandUnknownTransferWithAPIKey(t *testing.T) {
-	f := newFixture(t)
-	f.env[EnvConfigDir] = t.TempDir() // no stored tokens
-	f.env[EnvAPIKey] = "synthetic-key"
-	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		t.Errorf("unexpected HTTP request: %s %s", r.Method, r.URL.Path)
-		return nil, errors.New("unexpected HTTP request")
-	})}
-	ctx, cs := startMCPCommand(t, f)
-	got := mcpCommandToolError(t, ctx, cs, "transfer_status", map[string]any{
-		"transfer_id": unknownTransferID, "wait_seconds": 0,
-	})
-	want := "not_found: no transfer with this transfer_id is available in this server process. The process keeps only the 64 most recent sync or download outcomes, including failures"
-	if got != want {
-		t.Errorf("transfer_status with API key = %q, want %q", got, want)
+func TestMCPCommandUnknownTransferWithCredential(t *testing.T) {
+	for _, name := range []string{"API key", "expired Logto access token"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			if name == "API key" {
+				f.env[EnvConfigDir] = t.TempDir() // no stored tokens
+				f.env[EnvAPIKey] = "synthetic-key"
+			} else {
+				st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
+				creds, err := st.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				creds.AccessTokenExpiry = time.Now().Add(-time.Hour)
+				if err := st.Save(creds); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected HTTP request: %s %s", r.Method, r.URL.Path)
+				return nil, errors.New("unexpected HTTP request")
+			})}
+			ctx, cs := startMCPCommand(t, f)
+			got := mcpCommandToolError(t, ctx, cs, "transfer_status", map[string]any{
+				"transfer_id": unknownTransferID, "wait_seconds": 0,
+			})
+			want := "not_found: no transfer with this transfer_id is available in this server process. The process keeps only the 64 most recent sync or download outcomes, including failures"
+			if got != want {
+				t.Errorf("transfer_status = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

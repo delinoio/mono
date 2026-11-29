@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -25,33 +26,40 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// exportClaimCommitFault drops the reply only for the first export claim.
-// The direct test pool can observe the row while the API still waits for
-// that reply. For an early drop, the proxy instead holds COMMIT until the
-// test releases it, so the original transaction keeps its row lock after
-// the API has lost its connection.
-type exportClaimCommitFault struct {
-	ctx       context.Context
-	early     bool
-	rollback  bool
-	triggered atomic.Bool
-	outcome   chan string
-	gate      chan struct{}
-	release   func()
+// transactionCommitFault intercepts COMMIT for the first transaction with a
+// matching statement. By default, the proxy holds the reply until release.
+// An early drop closes the API connection first and holds COMMIT until release,
+// so the original transaction keeps its locks after the API sees the error.
+type transactionCommitFault struct {
+	ctx                 context.Context
+	early               bool
+	rollback            bool
+	deliverReply        bool
+	acknowledgeRollback bool
+	matches             func(string) bool
+	triggered           atomic.Bool
+	outcome             chan string
+	gate                chan struct{}
+	release             func()
 }
 
-func newExportClaimCommitFault(t *testing.T, early, rollback bool) *exportClaimCommitFault {
+func newTransactionCommitFault(t *testing.T, early, rollback bool, matches func(string) bool) *transactionCommitFault {
+	t.Helper()
 	gate := make(chan struct{})
-	return &exportClaimCommitFault{
-		ctx: t.Context(), early: early, rollback: rollback, outcome: make(chan string, 1),
+	return &transactionCommitFault{
+		ctx: t.Context(), early: early, rollback: rollback, matches: matches, outcome: make(chan string, 1),
 		gate: gate, release: sync.OnceFunc(func() { close(gate) }),
 	}
 }
 
-func (f *exportClaimCommitFault) install(t *testing.T, opts *app.Options) {
+func newCommitReplyFault(t *testing.T, matches func(string) bool, early, rollback bool) *transactionCommitFault {
+	return newTransactionCommitFault(t, early, rollback, matches)
+}
+
+func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 	t.Helper()
 	cfg := opts.DB.Pool.Config()
-	upstream := net.JoinHostPort(cfg.ConnConfig.Host, fmt.Sprint(cfg.ConnConfig.Port))
+	upstreamNetwork, upstreamAddress := pgconn.NetworkAddress(cfg.ConnConfig.Host, cfg.ConnConfig.Port)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +71,7 @@ func (f *exportClaimCommitFault) install(t *testing.T, opts *app.Options) {
 			if err != nil {
 				return
 			}
-			connections.Go(func() { f.serve(client, upstream) })
+			connections.Go(func() { f.serve(client, upstreamNetwork, upstreamAddress) })
 		}
 	})
 	t.Cleanup(func() {
@@ -84,7 +92,7 @@ func (f *exportClaimCommitFault) install(t *testing.T, opts *app.Options) {
 	opts.DB = &db.DB{Pool: pool}
 }
 
-func (f *exportClaimCommitFault) waitGate() bool {
+func (f *transactionCommitFault) waitGate() bool {
 	select {
 	case <-f.gate:
 		return true
@@ -93,15 +101,15 @@ func (f *exportClaimCommitFault) waitGate() bool {
 	}
 }
 
-func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
+func (f *transactionCommitFault) serve(client net.Conn, upstreamNetwork, upstreamAddress string) {
 	defer client.Close()
-	startup, err := exportCommitPacket(client, true)
+	startup, err := postgresPacket(client, true)
 	// Suppress CancelRequest. Losing the application connection must not
 	// cancel the independent server connection that still owns the claim.
 	if err != nil || binary.BigEndian.Uint32(startup[4:8])>>16 != pgproto3.ProtocolVersion30>>16 {
 		return
 	}
-	server, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(f.ctx, "tcp", upstream)
+	server, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(f.ctx, upstreamNetwork, upstreamAddress)
 	if err != nil {
 		return
 	}
@@ -112,23 +120,30 @@ func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
 		defer client.Close()
 		var outcome string
 		for {
-			pkt, err := exportCommitPacket(server, false)
+			pkt, err := postgresPacket(server, false)
 			if err != nil {
 				return
 			}
-			if dropping.Load() {
+			intercepted := dropping.Load()
+			if intercepted {
 				switch pkt[0] {
 				case 'C': // CommandComplete
 					outcome = string(bytes.TrimRight(pkt[5:], "\x00"))
 				case 'Z': // ReadyForQuery
 					f.outcome <- outcome
-					if !f.early {
-						f.waitGate()
+					if !f.deliverReply {
+						if !f.early {
+							f.waitGate()
+						}
+						return
 					}
+					dropping.Store(false)
+				}
+			}
+			if !intercepted || f.deliverReply {
+				if _, err := client.Write(pkt); err != nil {
 					return
 				}
-			} else if _, err := client.Write(pkt); err != nil {
-				return
 			}
 		}
 	}()
@@ -140,15 +155,22 @@ func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
 		return
 	}
 	claim := false
+	statements := make(map[string]string)
 	for {
-		pkt, err := exportCommitPacket(client, false)
+		pkt, err := postgresPacket(client, false)
 		if err != nil {
 			return
 		}
 		switch pkt[0] {
 		case 'P': // Parse
-			_, query, _ := strings.Cut(string(pkt[5:]), "\x00")
-			if strings.HasPrefix(query, "UPDATE snapshots SET export_state =") && strings.Contains(query, "export_part_size_bytes =") {
+			name, rest, _ := strings.Cut(string(pkt[5:]), "\x00")
+			query, _, _ := strings.Cut(rest, "\x00")
+			statements[name] = query
+		case 'B': // Bind
+			// pgx can execute a cached statement without another Parse.
+			_, rest, _ := strings.Cut(string(pkt[5:]), "\x00")
+			name, _, _ := strings.Cut(rest, "\x00")
+			if f.matches(statements[name]) {
 				claim = true
 			}
 		case 'Q': // Query
@@ -163,11 +185,19 @@ func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
 				}
 				if f.rollback {
 					pkt, _ = (&pgproto3.Query{String: "rollback"}).Encode(nil)
+					if f.acknowledgeRollback {
+						f.deliverReply = true
+					}
 				}
-				if _, err := server.Write(pkt); err == nil {
+				if _, err := server.Write(pkt); err != nil {
+					return
+				}
+				if !f.deliverReply {
 					<-done
+					return
 				}
-				return
+				claim = false
+				continue
 			}
 			if query == "commit" || query == "rollback" {
 				claim = false
@@ -179,7 +209,7 @@ func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
 	}
 }
 
-func exportCommitPacket(r io.Reader, startup bool) ([]byte, error) {
+func postgresPacket(r io.Reader, startup bool) ([]byte, error) {
 	headerSize, sizeOffset := 5, 1
 	if startup {
 		headerSize, sizeOffset = 8, 0
@@ -198,7 +228,7 @@ func exportCommitPacket(r io.Reader, startup bool) ([]byte, error) {
 	return pkt, err
 }
 
-func (f *exportClaimCommitFault) wantOutcome(t *testing.T, want string) {
+func (f *transactionCommitFault) wantOutcome(t *testing.T, want string) {
 	t.Helper()
 	select {
 	case got := <-f.outcome:
@@ -206,7 +236,7 @@ func (f *exportClaimCommitFault) wantOutcome(t *testing.T, want string) {
 			t.Fatalf("PostgreSQL commit outcome = %q, want %q", got, want)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the proxy did not observe the export claim's transaction outcome")
+		t.Fatal("the proxy did not observe the intercepted transaction outcome")
 	}
 }
 
@@ -221,7 +251,9 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			expires := strings.HasPrefix(name, "budget expires")
 			early := name == "still committing" || expires
-			fault := newExportClaimCommitFault(t, early, name == "rolled back")
+			fault := newTransactionCommitFault(t, early, name == "rolled back", func(query string) bool {
+				return strings.HasPrefix(query, "UPDATE snapshots SET export_state =") && strings.Contains(query, "export_part_size_bytes =")
+			})
 			budget := 8 * time.Second
 			if expires {
 				budget = 2 * time.Second

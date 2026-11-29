@@ -5,9 +5,11 @@ package sandruntest
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	"connectrpc.com/connect"
@@ -102,18 +104,16 @@ func (s *Server) AddDevice(d *sandrunv1.DeviceCapacity) {
 	s.devices = append(s.devices, proto.CloneOf(d))
 }
 
-const queueBufferSize = 64
-
-// scopedQueue is protected by Server.mu. A closed ready channel signals that
+// watchQueue is protected by Server.mu. A closed ready channel signals that
 // events are available for watches to compete for under that lock.
-type scopedQueue struct {
+type watchQueue struct {
 	events []*sandrunv1.WatchQueueResponse
 	ready  chan struct{}
 }
 
 // SendQueueEvent queues a request or runner update for one WatchQueue stream
 // of the event's organization. Updates with no organization ID are ignored.
-// Other event types can go to any one WatchQueue stream.
+// Other event types are queued for any one WatchQueue stream.
 func (s *Server) SendQueueEvent(ev *sandrunv1.WatchQueueResponse) {
 	var orgID string
 	switch event := ev.GetEvent().(type) {
@@ -126,49 +126,57 @@ func (s *Server) SendQueueEvent(ev *sandrunv1.WatchQueueResponse) {
 			orgID = event.Runner.GetOrganizationId()
 		}
 	default:
-		s.unscopedQueue <- ev
+		s.enqueueWatchEvent("", ev)
 		return
 	}
-	if orgID == "" {
-		return
+	if orgID != "" {
+		s.enqueueWatchEvent(orgID, ev)
 	}
+}
 
+func (s *Server) enqueueWatchEvent(orgID string, ev *sandrunv1.WatchQueueResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.queueByOrg == nil {
 		return // The server has shut down.
 	}
-	queue := s.scopedQueueLocked(orgID)
+	queue := s.watchQueueLocked(orgID)
 	queue.events = append(queue.events, proto.CloneOf(ev))
 	if len(queue.events) == 1 {
 		close(queue.ready)
 	}
 }
 
-func (s *Server) scopedQueueLocked(orgID string) *scopedQueue {
+func (s *Server) watchQueueLocked(orgID string) *watchQueue {
+	if orgID == "" {
+		return &s.unscopedQueue
+	}
 	queue := s.queueByOrg[orgID]
 	if queue == nil {
-		queue = &scopedQueue{ready: make(chan struct{})}
+		queue = &watchQueue{ready: make(chan struct{})}
 		s.queueByOrg[orgID] = queue
 	}
 	return queue
 }
 
-func (s *Server) scopedQueueReady(orgID string) <-chan struct{} {
+func (s *Server) watchQueuesReady(orgID string) (scoped, unscoped <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.queueByOrg == nil {
-		return nil
+		return nil, nil
 	}
-	return s.scopedQueueLocked(orgID).ready
+	return s.watchQueueLocked(orgID).ready, s.unscopedQueue.ready
 }
 
-func (s *Server) dequeueScopedEvent(ctx context.Context, orgID string) *sandrunv1.WatchQueueResponse {
+func (s *Server) dequeueWatchEvent(ctx context.Context, orgID string) (*sandrunv1.WatchQueueResponse, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	queue := s.queueByOrg[orgID]
-	if ctx.Err() != nil || queue == nil || len(queue.events) == 0 {
-		return nil
+	if ctx.Err() != nil || s.queueByOrg == nil {
+		return nil, false
+	}
+	queue := s.watchQueueLocked(orgID)
+	if len(queue.events) == 0 {
+		return nil, false
 	}
 	event := queue.events[0]
 	queue.events[0] = nil
@@ -177,7 +185,7 @@ func (s *Server) dequeueScopedEvent(ctx context.Context, orgID string) *sandrunv
 		queue.events = nil
 		queue.ready = make(chan struct{})
 	}
-	return event
+	return event, true
 }
 
 // OwnSandLink returns the stored link of an organization and the API key
@@ -230,26 +238,65 @@ func (o *orgService) GetOrganization(_ context.Context, req *connect.Request[san
 }
 
 func (o *orgService) ListOrganizations(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	items, next, err := page(o.s.orgs, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	size, err := listPageSize(req.Msg.GetPageSize())
 	if err != nil {
 		return nil, err
 	}
-	res := &sandrunv1.ListOrganizationsResponse{NextPageToken: next}
-	for _, it := range items {
-		res.Organizations = append(res.Organizations, proto.CloneOf(it))
+	after := ""
+	if token := req.Msg.GetPageToken(); token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		id, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = id.String()
+	}
+
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+	orgs := slices.Clone(o.s.orgs)
+	slices.SortFunc(orgs, func(a, b *sandrunv1.Organization) int {
+		return cmp.Compare(a.GetOrganizationId(), b.GetOrganizationId())
+	})
+	start := sort.Search(len(orgs), func(i int) bool {
+		return orgs[i].GetOrganizationId() > after
+	})
+	end := min(start+size, len(orgs))
+	res := &sandrunv1.ListOrganizationsResponse{}
+	for _, org := range orgs[start:end] {
+		res.Organizations = append(res.Organizations, proto.CloneOf(org))
+	}
+	if end < len(orgs) {
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(orgs[end-1].GetOrganizationId()))
 	}
 	return connect.NewResponse(res), nil
 }
 
 func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[sandrunv1.DeleteOrganizationRequest]) (*connect.Response[sandrunv1.DeleteOrganizationResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	if _, err := o.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+	s := o.s
+	orgID := req.Msg.GetOrganizationId()
+	s.mu.Lock()
+	if _, err := s.requireOrg(orgID); err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
-	o.s.orgs = slices.DeleteFunc(o.s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == req.Msg.GetOrganizationId() })
+	s.orgs = slices.DeleteFunc(s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == orgID })
+	execScopes := make(map[string]*sessionExecs)
+	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
+		if record.session.GetOrganizationId() != orgID {
+			return false
+		}
+		id := record.session.GetDevSessionId()
+		delete(s.sessionGets, id)
+		if execs := s.sessionExecs[id]; execs != nil {
+			execs.cancel()
+			execScopes[id] = execs
+		}
+		return true
+	})
+	s.mu.Unlock()
+
+	s.waitSessionExecs(execScopes)
 	return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
 }
 
@@ -853,22 +900,23 @@ func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandr
 		}
 	}
 	for {
-		ready := w.s.scopedQueueReady(orgID)
-		if ready == nil {
+		scopedReady, unscopedReady := w.s.watchQueuesReady(orgID)
+		if scopedReady == nil {
 			return nil
 		}
-		var m *sandrunv1.WatchQueueResponse
+		var queueOrgID string
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-w.s.watchDone:
 			return nil
-		case <-ready:
-			m = w.s.dequeueScopedEvent(ctx, orgID)
-			if m == nil {
-				continue
-			}
-		case m = <-w.s.unscopedQueue:
+		case <-scopedReady:
+			queueOrgID = orgID
+		case <-unscopedReady:
+		}
+		m, ok := w.s.dequeueWatchEvent(ctx, queueOrgID)
+		if !ok {
+			continue
 		}
 		if done, err := send(m); done || err != nil {
 			return err

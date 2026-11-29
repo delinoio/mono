@@ -230,7 +230,7 @@ func TestDeletePrefix(t *testing.T) {
 			}
 			var b strings.Builder
 			b.WriteString("<ListBucketResult>")
-			fmt.Fprintf(&b, "<Contents><Key>%s</Key></Contents>", p.key)
+			fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>1</Size></Contents>", p.key)
 			if p.next != "" {
 				fmt.Fprintf(&b, "<IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken>", p.next)
 			} else {
@@ -305,13 +305,13 @@ func TestListPrefixFollowsContinuationTokens(t *testing.T) {
 			`<IsTruncated>true</IsTruncated><NextContinuationToken>page-2</NextContinuationToken></ListBucketResult>`},
 		"page-2": {body: `<ListBucketResult><Contents><Key>` + prefix + `2</Key><Size>17</Size></Contents>` +
 			`<IsTruncated>true</IsTruncated><NextContinuationToken>page-3</NextContinuationToken></ListBucketResult>`},
-		"page-3": {body: `<ListBucketResult><Contents><Key>` + prefix + `3</Key><Size>3</Size></Contents></ListBucketResult>`},
+		"page-3": {body: `<ListBucketResult><Contents><Key>` + prefix + `3</Key><Size>0</Size></Contents></ListBucketResult>`},
 	})
 	got, err := r.ListPrefix(context.Background(), prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Object{{Key: prefix + "1", Size: 5 << 20}, {Key: prefix + "2", Size: 17}, {Key: prefix + "3", Size: 3}}
+	want := []Object{{Key: prefix + "1", Size: 5 << 20}, {Key: prefix + "2", Size: 17}, {Key: prefix + "3", Size: 0}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("objects = %v, want %v", got, want)
 	}
@@ -389,6 +389,14 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 		{
 			name: "wrong root on later page", pages: map[string]listPage{"": {body: pageWithToken("next")}, "next": {body: wrongRoot}},
 			wantTokens: []string{"", "next"}, wantError: "expected element type <ListBucketResult> but have <Error>",
+		},
+		{
+			name: "missing object size on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object missing Size",
 		},
 		{
 			name: "immediate repeat", pages: map[string]listPage{"": {body: pageWithToken("page-2")}, "page-2": {body: pageWithToken("page-2")}},

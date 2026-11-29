@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +27,14 @@ import (
 // the outcome budget (which starts when the call returns) ends.
 const (
 	outcomeTestCallBudget    = 300 * time.Millisecond
+	outcomeTestHTTPBudget    = time.Second
 	outcomeTestLockHold      = 600 * time.Millisecond
 	outcomeTestOutcomeBudget = 5 * time.Second
 	outcomeTestSetupBudget   = outcomeTestCallBudget / 2
 	outcomeTestCleanupBudget = time.Second
 )
+
+var errOutcomeTestHTTPDeadline = errors.New("charge fixture: HTTP deadline expired before the service canceled the charge")
 
 // lockOnCharge is an HTTP transport that, when a one-time charge is sent,
 // locks the billing account from another connection and releases the lock
@@ -46,6 +51,8 @@ type lockOnCharge struct {
 
 	next http.RoundTripper
 
+	fixtureTimedOut atomic.Bool
+
 	mu       sync.Mutex
 	releases []<-chan error
 }
@@ -59,8 +66,28 @@ func (l *lockOnCharge) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return nil, err
 		}
+		return l.forwardCharge(req)
 	}
 	return l.next.RoundTrip(req)
+}
+
+func (l *lockOnCharge) forwardCharge(req *http.Request) (*http.Response, error) {
+	// Give the service deadline time to fire, but bound the wait if the
+	// service stops setting it or passing it through to the request.
+	ctx, cancel := context.WithTimeoutCause(req.Context(), outcomeTestHTTPBudget, errOutcomeTestHTTPDeadline)
+	defer cancel()
+	resp, err := l.next.RoundTrip(req.Clone(ctx))
+	if context.Cause(ctx) == errOutcomeTestHTTPDeadline {
+		l.fixtureTimedOut.Store(true)
+	}
+	return resp, err
+}
+
+func (l *lockOnCharge) checkFixtureDeadline(t *testing.T) {
+	t.Helper()
+	if l.fixtureTimedOut.Load() {
+		t.Fatal(errOutcomeTestHTTPDeadline)
+	}
 }
 
 func (l *lockOnCharge) holdAccount(chargeCtx context.Context) error {
@@ -156,7 +183,7 @@ func outcomeFixture(t *testing.T, hold time.Duration, outcomeBudget time.Duratio
 	f.s.paddle = paddle.New(paddle.Config{
 		BaseURL: f.paddle.URL,
 		APIKey:  paddletest.APIKey,
-		// No client timeout: only the call deadline of the service ends the call.
+		// The service deadline should end the call before the fixture deadline.
 		Client: &http.Client{Transport: lock},
 	})
 	f.s.paddleCallTimeout = outcomeTestCallBudget
@@ -167,6 +194,59 @@ func outcomeFixture(t *testing.T, hold time.Duration, outcomeBudget time.Duratio
 		}
 	})
 	return f, acct, lock
+}
+
+func TestOutcomeChargeForwardingDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		serviceBudget time.Duration
+		wantErr       error
+	}{
+		{"missing service deadline", 0, errOutcomeTestHTTPDeadline},
+		{"shorter service deadline", outcomeTestCallBudget, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			exited := make(chan struct{})
+			fake := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+				close(exited)
+			}))
+			t.Cleanup(fake.Close)
+			next := fake.Client().Transport.(*http.Transport)
+			// Keep this control test bounded even if forwarding loses both deadlines.
+			next.ResponseHeaderTimeout = 5 * time.Second
+			lock := &lockOnCharge{next: next}
+
+			ctx := t.Context()
+			if tc.serviceBudget != 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.serviceBudget)
+				defer cancel()
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, fake.URL+"/charge", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := lock.forwardCharge(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if err != tc.wantErr {
+				t.Errorf("forwarded charge error = %v, want %v", err, tc.wantErr)
+			}
+			if got, want := lock.fixtureTimedOut.Load(), tc.wantErr == errOutcomeTestHTTPDeadline; got != want {
+				t.Errorf("fixture deadline expired = %t, want %t", got, want)
+			}
+			select {
+			case <-exited:
+				t.Logf("loopback handler exited after cancellation, forwarding error = %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("loopback handler did not observe request cancellation")
+			}
+		})
+	}
 }
 
 // topUpKey is the idempotency key of the manual top-ups in these tests.
@@ -197,9 +277,10 @@ func wantStatuses(t *testing.T, label string, got []string, want ...string) {
 // no second charge.
 func TestManualTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 	t.Parallel()
-	f, acct, _ := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "")
+	f, acct, lock := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "")
 
 	err := f.manualTopUp(acct, topUpKey)
+	lock.checkFixtureDeadline(t)
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp error = %v, want unavailable", err)
@@ -211,6 +292,7 @@ func TestManualTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 
 	// The retry finds the unknown top-up and charges nothing again.
 	err = f.manualTopUp(acct, topUpKey)
+	lock.checkFixtureDeadline(t)
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("retry error = %v, want unavailable", err)
 	}
@@ -221,14 +303,16 @@ func TestManualTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 
 func TestAutoTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 	t.Parallel()
-	f, acct, _ := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "")
+	f, acct, lock := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "")
 	f.grant(acct, LedgerManualTopUp, 30*usd)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
 	if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
 		t.Fatal("a deduction below the threshold queued no top-up")
 	}
 
-	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+	err := f.s.ProcessAutoTopUps(ctx())
+	lock.checkFixtureDeadline(t)
+	if err != nil {
 		t.Fatalf("ProcessAutoTopUps: %v", err)
 	}
 	wantStatuses(t, "after the timeout", f.topUpStatuses(acct), "unknown")
@@ -236,7 +320,9 @@ func TestAutoTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 	// The worker does not charge an unknown top-up again.
-	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+	err = f.s.ProcessAutoTopUps(ctx())
+	lock.checkFixtureDeadline(t)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if n := len(f.paddle.Charges()); n != 1 {
@@ -248,9 +334,10 @@ func TestAutoTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 // authoritative: the conditional update does not overwrite it.
 func TestTopUpOutcomeKeepsAFinalizedTopUp(t *testing.T) {
 	t.Parallel()
-	f, acct, _ := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "completed")
+	f, acct, lock := outcomeFixture(t, outcomeTestLockHold, outcomeTestOutcomeBudget, "completed")
 
 	err := f.manualTopUp(acct, topUpKey)
+	lock.checkFixtureDeadline(t)
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp error = %v, want unavailable", err)
@@ -266,6 +353,7 @@ func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 	f, acct, lock := outcomeFixture(t, 2*time.Second, 300*time.Millisecond, "")
 
 	err := f.manualTopUp(acct, topUpKey)
+	lock.checkFixtureDeadline(t)
 	var connectErr *connect.Error
 	if err == nil || errors.As(err, &connectErr) {
 		t.Fatalf("CreateTopUp error = %v, want a database error", err)
@@ -284,6 +372,7 @@ func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 
 	// A retry with the same key finds the open top-up and sends no charge.
 	err = f.manualTopUp(acct, topUpKey)
+	lock.checkFixtureDeadline(t)
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("retry error = %v, want unavailable", err)
 	}
