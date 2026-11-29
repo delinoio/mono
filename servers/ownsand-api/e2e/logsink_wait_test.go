@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -17,31 +18,33 @@ func appendLines(logs *logSink, lines ...string) {
 
 func TestWaitLogMessagesDelayedRecords(t *testing.T) {
 	t.Parallel()
-	logs := &logSink{}
-	appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_paused"}`)
-	done := make(chan []string, 1)
-	go func() {
-		done <- logs.waitForLogMessages(context.Background(), "api", 10*time.Second, "billing_sandbox_paused", "billing_sandbox_resumed")
-	}()
-	// The waiter must stay pending while the second record is missing. The
-	// bound spans several polling intervals, so the waiter scans at least once;
-	// it is not a minimum elapsed time of the wait, which scheduling delay
-	// could break.
-	select {
-	case missing := <-done:
-		t.Fatalf("the wait ended with missing = %q before the second record arrived", missing)
-	case <-time.After(8 * logWaitInterval):
-	}
-	appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_resumed"}`)
-	// The upper bound only guards against a hang.
-	select {
-	case missing := <-done:
-		if len(missing) != 0 {
-			t.Fatalf("missing = %q, want none", missing)
+	synctest.Test(t, func(t *testing.T) {
+		logs := &logSink{}
+		appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_paused"}`)
+		done := make(chan []string, 1)
+		go func() {
+			done <- logs.waitForLogMessages(t.Context(), "api", logWaitBudget, "billing_sandbox_paused", "billing_sandbox_resumed")
+		}()
+
+		// Wait for the first scan to finish without advancing the fake clock.
+		// A polling waiter blocks on its ticker after finding the second record missing.
+		synctest.Wait()
+		select {
+		case missing := <-done:
+			t.Fatalf("the wait ended with missing = %q before the second record arrived", missing)
+		default:
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the wait did not end after the second record arrived")
-	}
+
+		appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_resumed"}`)
+		select {
+		case missing := <-done:
+			if len(missing) != 0 {
+				t.Fatalf("missing = %q, want none", missing)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the wait did not end after the second record arrived")
+		}
+	})
 }
 
 func TestWaitLogMessagesReportsMissing(t *testing.T) {
