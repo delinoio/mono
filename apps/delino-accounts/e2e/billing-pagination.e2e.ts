@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
   ListBillingAccountsRequestSchema,
@@ -7,18 +7,15 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  captureFixtureRequestBytes,
+  fixtureRequestBytes,
+  seedFixtureSession,
+} from "./fixture-session.ts";
 
 const tokens = ["", "p1", "p2", "p3"];
 const names = ["Acme", "Bravo", "Cedar", "Delta"];
-const requestBodies = tokens.map((pageToken) =>
-  Buffer.from(
-    toBinary(
-      ListBillingAccountsRequestSchema,
-      create(ListBillingAccountsRequestSchema, { pageSize: 200, pageToken }),
-    ),
-  ).toString("utf8"),
-);
 
 async function serveBillingPages(
   browser: Browser,
@@ -35,6 +32,7 @@ async function serveBillingPages(
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
+  await captureFixtureRequestBytes(browser, appOrigin, ["ListBillingAccounts"]);
   const requestedTokens: string[] = [];
   const retryPage = failPage;
   let firstPageRequests = 0;
@@ -49,12 +47,35 @@ async function serveBillingPages(
       return;
     }
 
-    // The route API exposes the binary request as a UTF-8 string.
-    const page = requestBodies.indexOf(route.request.postData ?? "");
-    if (page < 0 || page >= pageCount) {
-      throw new Error("Unexpected ListBillingAccounts request");
+    let page: number;
+    let pageToken: string;
+    try {
+      const request = fromBinary(
+        ListBillingAccountsRequestSchema,
+        fixtureRequestBytes(route.request),
+      );
+      if (request.pageSize !== 200) {
+        throw new Error(`Expected page size 200, received ${request.pageSize}`);
+      }
+      pageToken = request.pageToken;
+      page = tokens.indexOf(pageToken);
+      if (page < 0 || page >= pageCount) {
+        throw new Error(`Unexpected page token ${JSON.stringify(pageToken)}`);
+      }
+    } catch (error) {
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        headers,
+        body: JSON.stringify({
+          code: "invalid_argument",
+          message: `Invalid ListBillingAccounts request: ${error}`,
+        }),
+      });
+      return;
     }
-    requestedTokens.push(tokens[page]);
+
+    requestedTokens.push(pageToken);
     if (page === 0) firstPageRequests += 1;
     const initialFailure = page === failPage;
     if (initialFailure) failPage = undefined;
@@ -98,6 +119,45 @@ async function serveBillingPages(
 }
 
 describe("billing account pagination", () => {
+  test("rejects invalid binary list requests without serving a page", async ({
+    app,
+    browser,
+  }) => {
+    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 2);
+    await app.open("/");
+
+    const url = `${API_ORIGIN}/delino.accounts.v1.BillingAccountService/ListBillingAccounts`;
+    const preflightStatus = await browser.evaluate(
+      async (url) => (await fetch(url, { method: "OPTIONS" })).status,
+      url,
+    );
+    expect(preflightStatus).toBe(204);
+
+    const list = (bytes: number[] | null) =>
+      browser.evaluate(
+        async ({ url, bytes }) => {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/proto" },
+            body: bytes === null ? null : Uint8Array.from(bytes),
+          });
+          return response.status;
+        },
+        { url, bytes },
+      );
+
+    const continuation = [0x12, 0x02, 0x70, 0x31]; // p1
+    expect(await list([0x08, 0x96, 0x01, ...continuation])).toBe(400); // Size 150
+    expect(await list([0x08, 0xc8])).toBe(400); // Truncated page size
+    expect(await list(null)).toBe(400);
+    expect(await list([0x08, 0xc8, 0x01, 0x12, 0x01, 0x78])).toBe(400); // x
+    expect(await list([0x08, 0xc8, 0x01, 0x12, 0x02, 0x70, 0x32])).toBe(400); // p2
+    expect(requestedTokens).toEqual([]);
+
+    expect(await list([0x08, 0xc8, 0x01, ...continuation])).toBe(200);
+    expect(requestedTokens).toEqual(["p1"]);
+  });
+
   test("reads four immediate pages in order", async ({
     app,
     browser,
