@@ -246,6 +246,7 @@ func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 		"PID_FILE":        pidFile,
 		helperModeEnv:     "sleep",
 		helperPidFileEnv:  "",
+		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
 	}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
@@ -276,6 +277,7 @@ func TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit(t *testing.T) {
 		"PID_FILE":        pidFile,
 		helperModeEnv:     "sleep",
 		helperPidFileEnv:  "",
+		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
 	}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
