@@ -305,6 +305,17 @@ test("replays control inputs without repeating their transcript events", async (
       clientMessageId: "new-config",
       valueId: "sonnet",
     });
+    await client.cancelTurn({ ...cancel, clientMessageId: "idle-cancel" });
+    await client.sendMessage({
+      ...session,
+      clientMessageId: "new-send",
+      text: "Check the build tool version",
+    });
+    expect(await client.cancelTurn(cancel)).toEqual(firstCancel);
+    expect((await client.getSession(session)).session?.state).toBe(
+      SessionState.RUNNING,
+    );
+
     await client.cancelTurn({ ...cancel, clientMessageId: "new-cancel" });
     await rs.advanceTimersByTimeAsync(20);
 
