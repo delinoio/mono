@@ -2,7 +2,7 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import { create } from "@bufbuild/protobuf";
-import { createRouterTransport } from "@connectrpc/connect";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createInfiniteQueryOptions } from "@connectrpc/connect-query";
 import {
   BillingAccountRole,
@@ -17,7 +17,9 @@ import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 
-const offline = new URLSearchParams(location.search).has("offline");
+const params = new URLSearchParams(location.search);
+const offline = params.has("offline");
+const failedRefresh = params.has("failed-refresh");
 if (offline) onlineManager.setOnline(false);
 
 const firstAccount = {
@@ -27,17 +29,30 @@ const firstAccount = {
 };
 const cachedPage = create(ListBillingAccountsResponseSchema, {
   billingAccounts: [firstAccount],
-  nextPageToken: "cached",
+  nextPageToken: failedRefresh ? "" : "cached",
 });
 let releaseRefresh!: () => void;
 const refresh = new Promise<void>((resolve) => {
   releaseRefresh = resolve;
 });
 const requests: string[] = [];
+const retrySignals: AbortSignal[] = [];
+let settleRetry: ((succeed: boolean) => void) | undefined;
 const transport = createRouterTransport(({ service }) => {
   service(BillingAccountService, {
-    async listBillingAccounts({ pageToken }) {
+    async listBillingAccounts({ pageToken }, { signal }) {
       requests.push(pageToken);
+      if (failedRefresh) {
+        if (requests.length === 1) {
+          throw new ConnectError("busy", Code.ResourceExhausted);
+        }
+        retrySignals.push(signal);
+        const succeed = await new Promise<boolean>((resolve) => {
+          settleRetry = resolve;
+        });
+        if (!succeed) throw new ConnectError("busy", Code.ResourceExhausted);
+        return { billingAccounts: [{ ...firstAccount, name: "Refreshed" }] };
+      }
       if (pageToken === "") {
         await refresh;
         return {
@@ -95,6 +110,11 @@ const fixture = {
   requests: () => [...requests],
   fetchStatus: () => queryClient.getQueryState(queryKey)?.fetchStatus ?? null,
   reusedCachedData: () => reusedCachedData,
+  retryAborts: () => retrySignals.map((signal) => signal.aborted),
+  settleRetry: (succeed: boolean) => {
+    settleRetry?.(succeed);
+    return null;
+  },
   releaseRefresh: () => {
     releaseRefresh();
     return null;

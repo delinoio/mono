@@ -3458,8 +3458,27 @@ describe("continuation of the billing history lists", () => {
         await click(moreButton(entry));
         expect(pageTokens(api, entry.method)).toEqual(["", ""]);
 
+        const retry = screen.getByRole("button", { name: "Try again" });
+        let releaseRetry!: () => void;
+        api.gates.set(
+          entry.method,
+          new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          }),
+        );
+        try {
+          await click(retry);
+          expect(retry.getAttribute("aria-busy")).toBe("true");
+          await click(retry);
+          expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);
+          expect(rowCount(entry.list)).toBe(entry.firstPage);
+          expect(moreButton(entry).disabled).toBe(true);
+        } finally {
+          api.gates.delete(entry.method);
+          releaseRetry();
+        }
+
         // A successful retry supplies the token again.
-        await click(screen.getByRole("button", { name: "Try again" }));
         await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
         expect(screen.queryByText(BUSY)).toBeNull();
         expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);

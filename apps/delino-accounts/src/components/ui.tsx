@@ -83,7 +83,7 @@ export function ErrorNotice({
   onSignIn,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: () => Promise<unknown> | void;
   onSignIn?: () => Promise<void> | void;
 }) {
   const i18n = useI18n();
@@ -125,7 +125,7 @@ export function RefetchNotice({
   onRetry,
 }: {
   error: unknown;
-  onRetry: () => void;
+  onRetry: () => Promise<unknown> | void;
 }) {
   return error === undefined || error === null ? null : (
     <ErrorNotice error={error} onRetry={onRetry} />
@@ -140,8 +140,8 @@ export interface InfiniteListState {
   error: unknown;
   isRefetchError: boolean;
   isFetchNextPageError: boolean;
-  refetch: () => unknown;
-  fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
+  refetch: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
 }
 
 /**
@@ -165,14 +165,14 @@ export function InfiniteListNotice({ list }: { list: InfiniteListState }) {
     return (
       <RefetchNotice
         error={list.error}
-        onRetry={() => void list.fetchNextPage({ cancelRefetch: false })}
+        onRetry={() => list.fetchNextPage({ cancelRefetch: false })}
       />
     );
   }
   return (
     <RefetchNotice
       error={list.isRefetchError ? list.error : undefined}
-      onRetry={() => void list.refetch()}
+      onRetry={() => list.refetch({ cancelRefetch: false })}
     />
   );
 }

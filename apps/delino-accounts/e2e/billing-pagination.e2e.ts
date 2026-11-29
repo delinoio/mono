@@ -178,6 +178,61 @@ describe("billing account pagination", () => {
     });
   }
 
+  test("keeps one refresh retry active until it settles", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-pagination.html?failed-refresh");
+
+    const cachedRow = screen.getByRole("link", "Acme Owner");
+    const notice = screen.getByText(
+      "Too many requests. Wait a moment and try again.",
+    );
+    const retry = screen.getByRole("button", "Try again");
+    const requests = () =>
+      browser.evaluate(() => window.billingPaginationFixture.requests());
+    const retryAborts = () =>
+      browser.evaluate(() => window.billingPaginationFixture.retryAborts());
+    const settle = (succeed: boolean) =>
+      browser.evaluate(
+        (ok) => window.billingPaginationFixture.settleRetry(ok),
+        succeed,
+      );
+
+    await expect(retry).toBeEnabled();
+    await expect(cachedRow).toBeVisible();
+    expect(await requests()).toEqual([""]);
+
+    for (const succeed of [false, true]) {
+      const expectedRequests = succeed ? ["", "", ""] : ["", ""];
+      await retry.click();
+      await expect.poll(requests).toEqual(expectedRequests);
+      const bounds = await retry.boundingBox();
+      if (bounds === null) throw new Error("Retry button has no bounds");
+      await screen.doubleTapAt({
+        x: bounds.x + bounds.width / 2,
+        y: bounds.y + bounds.height / 2,
+      });
+
+      await expect(cachedRow).toBeVisible();
+      expect((await retryAborts())[expectedRequests.length - 2]).toBe(false);
+      expect(await requests()).toEqual(expectedRequests);
+      await expect(retry).toHaveAttribute("aria-busy", "true");
+      if (!succeed) await app.screenshot("billing-refresh-retry-pending");
+      await settle(succeed);
+
+      if (!succeed) {
+        await expect(retry).toBeEnabled();
+        await expect(cachedRow).toBeVisible();
+      }
+    }
+
+    await expect(notice).toBeHidden();
+    await expect(screen.getByRole("link", "Refreshed Owner")).toBeVisible();
+    expect(await requests()).toEqual(["", "", ""]);
+  });
+
   test("keeps loaded rows and retries the failed token", async ({
     app,
     browser,

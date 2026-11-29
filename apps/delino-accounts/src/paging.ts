@@ -45,7 +45,7 @@ export interface AllPages<Item> {
    * and `retryContinuation` resumes at the failed page.
    */
   continuationError: unknown;
-  refetch: () => void;
+  refetch: () => Promise<unknown>;
   retryContinuation: () => Promise<unknown>;
 }
 
@@ -168,7 +168,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // is loading.
     isLoadingMore: hasNextPage && !isFetchNextPageError && !isRefetchError,
     continuationError: isFetchNextPageError ? query.error : undefined,
-    refetch: () => void refetch(),
+    refetch: () => refetch({ cancelRefetch: false }),
     retryContinuation: () => fetchNextPage({ cancelRefetch: false }),
   };
 }
