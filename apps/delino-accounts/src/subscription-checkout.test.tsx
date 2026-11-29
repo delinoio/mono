@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import {
   ACCOUNT_ID,
@@ -68,6 +74,28 @@ describe("subscription checkout", () => {
       expect(checkout.signals[0]?.aborted).toBe(false);
     });
   }
+
+  test("opens the returned transaction while the post-start balance read is pending", async () => {
+    const { api } = startableApi();
+    const checkout = fakeCheckout();
+    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await screen.findByText("$12.35");
+    const balanceReads = () =>
+      api.calls.filter(({ method }) => method === "GetBalance").length;
+    const initialReads = balanceReads();
+    const held = deferNextCall(api, "GetBalance");
+
+    try {
+      await startSubscription();
+      await waitFor(() => {
+        expect(balanceReads()).toBeGreaterThan(initialReads);
+        expect(checkout.opened).toEqual(["txn_checkout1"]);
+        expect(checkout.signals[0]?.aborted).toBe(false);
+      });
+    } finally {
+      await act(async () => held.release());
+    }
+  });
 
   test("does not open a checkout when the response arrives after the user left the account", async () => {
     const { api, secondId } = startableApi();

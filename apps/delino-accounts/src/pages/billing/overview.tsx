@@ -296,8 +296,9 @@ function SubscriptionCard() {
     const signal = viewAbort.current?.signal;
     try {
       const res = await start.mutateAsync({ billingAccountId });
-      // A stale request still refreshes the reads of its own account.
-      await refresh();
+      // A stale request still refreshes credit reads. Checkout can open
+      // with the returned transaction while those reads are in progress.
+      void refresh();
       if (signal?.aborted) return;
       // Read the stored subscription status again when checkout closes.
       await checkout.open(

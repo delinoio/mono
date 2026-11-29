@@ -25,6 +25,8 @@ describe("e2e app command", () => {
         PUBLIC_API_ORIGIN: "http://127.0.0.1:28100/",
         PUBLIC_LOGTO_ENDPOINT: "https://logto.test/",
         PUBLIC_LOGTO_APP_ID: "accounts-e2e",
+        PUBLIC_PADDLE_CLIENT_TOKEN: "test_fixture",
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
       },
     },
     {
