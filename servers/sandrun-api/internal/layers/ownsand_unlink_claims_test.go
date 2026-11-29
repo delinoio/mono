@@ -17,9 +17,11 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -157,7 +159,12 @@ func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour // Keep automatic retries out of the ordering checks.
-	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, fake, opts...)
+	workTiming := testenv.FastWorkTiming()
+	// Only work changes start dispatcher passes. See queueUnlinkClaim.
+	workTiming.PassInterval = time.Hour
+	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, layers.Options{
+		Cursor: cursor.Options{RelistInterval: time.Hour}, AgentTiming: timing, WorkTiming: &workTiming,
+	}, fake, opts...)
 	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
@@ -167,8 +174,24 @@ func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 
 func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
 	t.Helper()
+	creates := w.fake.Calls("CreateSandbox")
 	w.cursor.AddRequest(vendorID, true)
 	id := w.requestBySource(t, vendorID).GetRequestId()
+	// The new request starts a dispatcher pass. The pass stores a runner for
+	// the request before it calls CreateSandbox, and it deletes that runner
+	// when OwnSand reports no capacity. An unlink that starts before the
+	// deletion deletes the runner itself, and the request then ends with
+	// FAILED and RUNNER_LOST, not CANCELED. So wait until the pass deleted
+	// its runner. No later pass starts before the unlink, because the world
+	// has no periodic passes and the tests make no other work change
+	// before they unlink.
+	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
+		var runners int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {
+			t.Fatal(err)
+		}
+		return w.fake.Calls("CreateSandbox") > creates && runners == 0
+	})
 	w.assertUnlinkClaim(t, id, vendorID, queuedRequest, agent.ClaimHeld, 0)
 	return id
 }
