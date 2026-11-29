@@ -398,6 +398,31 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	return proto.Clone(sb).(*ownsandv1.Sandbox), nil
 }
 
+func (c *client) ListSandboxPage(_ context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error) {
+	o, err := c.begin("ListSandboxes")
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+
+	ids := make([]string, 0, len(o.sandboxes))
+	for id, sandbox := range o.sandboxes {
+		if id > pageToken && !ownsand.IsTerminal(sandbox.sb.GetState()) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	page := &ownsandv1.ListSandboxesResponse{}
+	if len(ids) >= 200 {
+		ids = ids[:200]
+		page.NextPageToken = ids[len(ids)-1]
+	}
+	for _, id := range ids {
+		page.Sandboxes = append(page.Sandboxes, proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox))
+	}
+	return page, nil
+}
+
 func (c *client) sandbox(rpc, id string) (*Org, *fakeSandbox, error) {
 	o, err := c.begin(rpc)
 	if err != nil {

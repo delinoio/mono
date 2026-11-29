@@ -654,6 +654,10 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		return createSkipped
 	}
 	stored = true
+	if !e.canReplayCreate(r) {
+		// The driver reconciles the reservation if the initial call was delayed.
+		return createFailed
+	}
 	sb, err := e.createSandbox(ctx, client, sreq)
 	res := e.applyCreate(ctx, r, sb, err)
 	if res == createFailed && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || isCode(err, connect.CodeDeadlineExceeded)) {
@@ -712,8 +716,7 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 			return err
 		})
 		if uerr != nil {
-			// The driver repeats CreateSandbox with the same key and gets
-			// the same sandbox.
+			// The driver will recover the sandbox from OwnSand.
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_store_failed", slog.String("runner_id", r.ID), slog.Any("error", uerr))
 			return createStoreFailed
 		}
@@ -738,8 +741,8 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 		e.startFailed(ctx, r, createSandboxRejected)
 		return createFailed
 	default:
-		// The response may be lost: the runner stays CREATING with its key,
-		// and its driver repeats the call.
+		// The response may be lost: the runner stays CREATING while its
+		// driver resolves the original create.
 		e.ensureDriver(r.ID)
 		return createFailed
 	}
