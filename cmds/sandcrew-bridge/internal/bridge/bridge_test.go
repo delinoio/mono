@@ -1062,7 +1062,19 @@ func TestStartFailures(t *testing.T) {
 			if tc.option != nil {
 				options = append(options, tc.option)
 			}
-			h := newHarness(t, options...)
+			var h *harness
+			// Register this check first so it runs after the fixture cleanup.
+			t.Cleanup(func() {
+				if h == nil {
+					return
+				}
+				select {
+				case <-h.agent.scannerDone:
+				case <-time.After(5 * time.Second):
+					t.Error("the fake agent scanner did not stop after cleanup")
+				}
+			})
+			h = newHarness(t, options...)
 			if tc.option == nil {
 				if err := os.WriteFile(filepath.Join(h.stateDir, StartFileName), []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
