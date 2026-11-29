@@ -298,6 +298,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := validateURL(EnvLogtoIssuer, cfg.LogtoIssuer); err != nil {
 		return Config{}, err
 	}
+	// Check the original value because url.Parse drops an empty fragment.
+	if strings.ContainsAny(cfg.LogtoIssuer, "?#") {
+		return Config{}, fmt.Errorf("%s must not contain a query or fragment", EnvLogtoIssuer)
+	}
 	cfg.LogtoJWKSFile = get(EnvLogtoJWKSFile)
 	cfg.LogtoJWKSURL = get(EnvLogtoJWKSURL)
 	if cfg.LogtoJWKSURL == "" && cfg.LogtoJWKSFile == "" {
