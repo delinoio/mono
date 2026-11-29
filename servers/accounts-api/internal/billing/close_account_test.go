@@ -19,8 +19,8 @@ import (
 // DeleteBillingAccount does, and returns the error that rolled it back.
 func (f *fixture) closeAccount(acct string) error {
 	f.t.Helper()
-	return f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		_, err := f.s.CloseAccount(ctx(), tx, acct)
+	return f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		_, err := f.s.CloseAccount(ctx(), tx, observations, acct)
 		return err
 	})
 }
@@ -280,8 +280,8 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPaddle(t *testing.T) {
 	subID := f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
 
-	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		if _, err := f.s.CloseAccount(ctx(), tx, observations, acct); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -343,8 +343,8 @@ func TestCloseAccountRetryAfterRollbackNeedsPaddleConfirmation(t *testing.T) {
 	}
 	t.Run("read fails", func(t *testing.T) {
 		f, acct, subID := setup(t)
-		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+		err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+			if _, err := f.s.CloseAccount(ctx(), tx, observations, acct); err != nil {
 				return err
 			}
 			return errLaterWrite

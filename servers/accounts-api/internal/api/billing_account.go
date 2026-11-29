@@ -292,7 +292,7 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 	}
 	audit := &auditLog{}
 	var closure billing.AccountClosure
-	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
+	err = h.billing.InObservedTx(ctx, func(tx pgx.Tx, observations *billing.TxObservations) error {
 		account, err := loadAccess(ctx, tx, accountID, userID, lockAccount)
 		if err != nil {
 			return err
@@ -316,7 +316,7 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 		// so nothing changes. The deletion is a soft delete: the row, the
 		// ledger, the grants, the organization link history and the audit
 		// events stay for the retention period.
-		closure, err = h.billing.CloseAccount(ctx, tx, accountID)
+		closure, err = h.billing.CloseAccount(ctx, tx, observations, accountID)
 		if err != nil {
 			return err
 		}
