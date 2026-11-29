@@ -433,7 +433,8 @@ func (x *CreditGrant) GetExpireTime() *timestamppb.Timestamp {
 type Subscription struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status SubscriptionStatus     `protobuf:"varint,1,opt,name=status,proto3,enum=delino.accounts.v1.SubscriptionStatus" json:"status,omitempty"`
-	// True when the subscription ends at current_period_end.
+	// True when cancellation is scheduled for current_period_end.
+	// The current status can still be PAST_DUE.
 	CancelAtPeriodEnd bool `protobuf:"varint,2,opt,name=cancel_at_period_end,json=cancelAtPeriodEnd,proto3" json:"cancel_at_period_end,omitempty"`
 	// End of the paid period. Unset for NONE and PENDING.
 	CurrentPeriodEnd *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=current_period_end,json=currentPeriodEnd,proto3" json:"current_period_end,omitempty"`

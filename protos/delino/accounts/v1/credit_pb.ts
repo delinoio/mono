@@ -202,7 +202,8 @@ export type Subscription = Message<"delino.accounts.v1.Subscription"> & {
   status: SubscriptionStatus;
 
   /**
-   * True when the subscription ends at current_period_end.
+   * True when cancellation is scheduled for current_period_end.
+   * The current status can still be PAST_DUE.
    *
    * @generated from field: bool cancel_at_period_end = 2;
    */
@@ -1092,10 +1093,11 @@ export const CreditService: GenService<{
     output: typeof StartSubscriptionResponseSchema;
   },
   /**
-   * Cancel the subscription at the end of the paid period. Owner and admin
-   * only. The subscription stays ACTIVE until current_period_end. Calling it
-   * again while a cancellation is scheduled changes nothing. Fails with
-   * `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+   * Schedule cancellation at the end of the paid period. Owner and admin only.
+   * The response reports the cancellation schedule and current status separately.
+   * The status can remain PAST_DUE. A repeated call changes nothing while
+   * cancellation is scheduled. Fails with `failed_precondition` unless the
+   * status is ACTIVE or PAST_DUE.
    *
    * @generated from rpc delino.accounts.v1.CreditService.CancelSubscription
    */
