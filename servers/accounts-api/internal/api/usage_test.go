@@ -277,33 +277,48 @@ func TestReportUsageIdempotency(t *testing.T) {
 	if len(first.GetStatuses()) != 1 || first.GetStatuses()[0].GetStatus() != allowed {
 		t.Fatalf("statuses = %v", first.GetStatuses())
 	}
-	// The same key again, also twice in one request and with other values,
-	// returns the first result and deducts nothing again.
+	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != 7*usd {
+		t.Fatalf("balance %d after the first report, want %d", b, 7*usd)
+	}
+	// Within one new request, the second report of a key is a duplicate.
+	second := report(org, meterEgress, w.Add(-billing.WindowLength), 1, usd)
+	both := reportUsage(t, env.Service(), second, second).GetResults()
+	if len(both) != 2 {
+		t.Fatalf("repeated key in one request returned %d results, want 2", len(both))
+	}
+	secondResult := both[0]
+	if secondResult.GetDuplicate() || secondResult.GetUnattributed() || secondResult.GetBillingAccountId() != f.AccountID ||
+		secondResult.GetLedgerEntryId() == "" || secondResult.GetLedgerEntryId() == res.GetLedgerEntryId() ||
+		!both[1].GetDuplicate() || both[1].GetLedgerEntryId() != secondResult.GetLedgerEntryId() {
+		t.Fatalf("results = %v", both)
+	}
+
+	// Replay distinct keys in reverse submission order so a swapped result
+	// fails the test. A replay with different values keeps the first charge.
 	other := report(org, meterEgress, w, 99, 9*usd)
-	again := reportUsage(t, env.Service(), r, other)
-	for i, dup := range again.GetResults() {
-		if !dup.GetDuplicate() || dup.GetBillingAccountId() != f.AccountID || dup.GetLedgerEntryId() != res.GetLedgerEntryId() {
-			t.Fatalf("result %d = %v, want the first result as duplicate", i, dup)
+	replayReports := []*accountsv1.UsageReport{second, other}
+	originalResults := []*accountsv1.UsageReportResult{secondResult, res}
+	replayResults := reportUsage(t, env.Service(), replayReports...).GetResults()
+	if len(replayResults) != len(replayReports) {
+		t.Fatalf("replay returned %d results, want %d", len(replayResults), len(replayReports))
+	}
+	for i, dup := range replayResults {
+		submitted, original := replayReports[i], originalResults[i]
+		if !dup.GetDuplicate() || dup.GetUnattributed() || dup.GetBillingAccountId() != original.GetBillingAccountId() ||
+			dup.GetLedgerEntryId() != original.GetLedgerEntryId() || dup.GetService() != submitted.GetService() ||
+			dup.GetOrganizationId() != submitted.GetOrganizationId() || dup.GetMeter() != submitted.GetMeter() ||
+			!dup.GetWindowStart().AsTime().Equal(submitted.GetWindowStart().AsTime()) {
+			t.Fatalf("replay result %d = %v, want the result for %v as a duplicate of %v", i, dup, submitted, original)
 		}
 	}
-	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != 7*usd {
-		t.Fatalf("balance %d, want one deduction", b)
+	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != 6*usd {
+		t.Fatalf("balance %d after replay, want %d", b, 6*usd)
 	}
-	if kinds := ledgerKinds(t, env, f.Owner.ID, f.AccountID); strings.Join(kinds, " ") != "USAGE SUBSCRIPTION_CREDIT" {
+	if kinds := ledgerKinds(t, env, f.Owner.ID, f.AccountID); strings.Join(kinds, " ") != "USAGE USAGE SUBSCRIPTION_CREDIT" {
 		t.Fatalf("ledger = %v", kinds)
 	}
 	if !strings.Contains(env.Logs.String(), `"msg":"billing_usage_report_mismatch"`) {
 		t.Error("no mismatch record for the repeated key with other values")
-	}
-	// Within one new request, the second report of a key is a duplicate.
-	w2 := w.Add(-billing.WindowLength)
-	both := reportUsage(t, env.Service(), report(org, meterEgress, w2, 1, usd), report(org, meterEgress, w2, 1, usd))
-	if both.GetResults()[0].GetDuplicate() || !both.GetResults()[1].GetDuplicate() ||
-		both.GetResults()[0].GetLedgerEntryId() != both.GetResults()[1].GetLedgerEntryId() {
-		t.Fatalf("results = %v", both.GetResults())
-	}
-	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != 6*usd {
-		t.Fatalf("balance %d", b)
 	}
 	// The USAGE ledger entry carries the usage fields.
 	entries, err := env.Credit(f.Owner.ID).ListLedgerEntries(ctx(), connect.NewRequest(&accountsv1.ListLedgerEntriesRequest{BillingAccountId: f.AccountID}))
