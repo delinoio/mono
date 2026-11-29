@@ -96,4 +96,104 @@ describe("GitHub setup visit", () => {
       }
     });
   }
+
+  for (const scenario of [
+    "issuer ineligible",
+    "issuer selected",
+    "no selection",
+  ] as const) {
+    test(`requires confirmation after eligibility shrinks with ${scenario}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const picker = screen.getByRole("combobox", "SandRun organization");
+      const submit = screen.getByRole("button", "Link installation");
+      const issuer = screen.getByRole("option", "Globex (admin)");
+      const other = screen.getByRole("option", "Acme Robotics (owner)");
+      const issuerLostEligibility = scenario === "issuer ineligible";
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+      await app.open("/github-setup-visit-fixture.html");
+      await expect(screen.getByRole("button", "Connect GitHub")).toBeVisible();
+      await browser.evaluate(async () => {
+        await window.githubSetupVisit.openIssuedCallback();
+        return null;
+      });
+      await picker.tap();
+      await expect(issuer).toBeVisible();
+      await expect(other).toBeVisible();
+      if (scenario === "no selection") {
+        await browser.keyboard.press("Escape");
+      } else {
+        await issuer.tap();
+      }
+
+      async function refreshEligibility(ineligibleId: string | null) {
+        await browser.evaluate(async (id) => {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "hidden",
+          });
+          window.dispatchEvent(new Event("visibilitychange"));
+          await window.githubSetupVisit.changeEligibility(id);
+          Reflect.deleteProperty(document, "visibilityState");
+          window.dispatchEvent(new Event("visibilitychange"));
+          return null;
+        }, ineligibleId);
+      }
+
+      await refreshEligibility(
+        issuerLostEligibility ? MOCK_IDS.globex : MOCK_IDS.acme,
+      );
+      await picker.tap();
+      await expect(issuerLostEligibility ? issuer : other).toBeHidden();
+      await expect(issuerLostEligibility ? other : issuer).toBeVisible();
+      expect(
+        await browser.evaluate(() => window.githubSetupVisit.linkCalls),
+      ).toBe(0);
+      await expect(
+        screen.getByText("The installation link is single-use", {
+          exact: false,
+        }),
+      ).toBeHidden();
+      await app.screenshot(
+        `github-setup-shrunk-${scenario.replaceAll(" ", "-")}`,
+      );
+      await browser.keyboard.press("Escape");
+
+      if (scenario === "issuer selected") {
+        await expect(picker).toContainText("Globex (admin)");
+        await expect(submit).toBeEnabled();
+      } else {
+        await expect(submit).toBeDisabled();
+        if (issuerLostEligibility) {
+          await refreshEligibility(null);
+          await picker.tap();
+          await expect(issuer).toBeVisible();
+          expect(
+            await browser.evaluate(() => window.githubSetupVisit.linkCalls),
+          ).toBe(0);
+          await app.screenshot("github-setup-issuer-returned");
+        } else {
+          await picker.tap();
+        }
+        await issuer.tap();
+      }
+
+      await browser.evaluate(() => {
+        window.githubSetupVisit.release(false);
+        return null;
+      });
+      await submit.tap();
+      await expect(browser).toHaveURL(`/orgs/${MOCK_IDS.globex}/integrations`);
+      await expect(
+        screen.getByText("github-org-51000001", { exact: false }),
+      ).toBeVisible();
+      expect(
+        await browser.evaluate(() => window.githubSetupVisit.linkCalls),
+      ).toBe(1);
+    });
+  }
 });
