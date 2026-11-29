@@ -111,6 +111,8 @@ export const MOCK_IDS = {
   otherSession: "0194c200-0000-7000-8000-000000000005",
   /** The device of this session is offline. */
   disconnectedSession: "0194c200-0000-7000-8000-000000000006",
+  /** Another member's session with a label at the length limit. */
+  otherLongLabelSession: "0194c200-0000-7000-8000-000000000007",
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
@@ -733,6 +735,16 @@ export function createMockTransport(
     organizationId: MOCK_IDS.acme,
     ownerUserId: MOCK_OTHER_USER,
     label: "Refactor the billing module",
+    vendor: AgentVendor.OPENAI_CODEX,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    state: SessionState.RUNNING,
+  });
+
+  addSession({
+    sessionId: MOCK_IDS.otherLongLabelSession,
+    organizationId: MOCK_IDS.acme,
+    ownerUserId: MOCK_OTHER_USER,
+    label: "W".repeat(100),
     vendor: AgentVendor.OPENAI_CODEX,
     runnerProfileId: MOCK_IDS.linuxProfile,
     state: SessionState.RUNNING,
