@@ -52,6 +52,12 @@ func (p *pendingSession) checkChannel(ch agent.Channel) {
 	}
 }
 
+type sessionDataChannel interface {
+	Send([]byte) error
+	BufferedAmount() uint64
+	Close() error
+}
+
 type session struct {
 	d         *DataPlane
 	id        string
@@ -62,7 +68,7 @@ type session struct {
 	cancel    context.CancelFunc
 
 	mu       sync.Mutex
-	dc       *webrtc.DataChannel
+	dc       sessionDataChannel
 	streams  map[uint64]context.CancelFunc
 	activity time.Time
 	ended    bool
@@ -74,8 +80,8 @@ type session struct {
 	remainingAtAnswer time.Duration
 
 	// stop closes when the session starts to end. It interrupts operation
-	// sends that wait for the buffer to drain, so the bounded session-end
-	// flush can take sendMu.
+	// sends between fragments and while waiting for the buffer to drain,
+	// so the bounded session-end flush can take sendMu.
 	stop chan struct{}
 
 	sendMu sync.Mutex
@@ -511,6 +517,13 @@ func (s *session) write(ctx context.Context, f *ownsandv1.DataFrame, stop <-chan
 				return err
 			}
 		}
+		// The buffer may have drained at the same time teardown started.
+		select {
+		case <-stop:
+			s.torn = s.torn || i > 0
+			return errSessionEnding
+		default:
+		}
 		if err := dc.Send(m); err != nil {
 			s.torn = s.torn || i > 0
 			return err
@@ -589,7 +602,7 @@ func (s *session) beginEnd(reason ownsandv1.SessionEndReason) (sessionEnd, bool)
 type sessionEnd struct {
 	reason            ownsandv1.SessionEndReason
 	open              []uint64
-	dc                *webrtc.DataChannel
+	dc                sessionDataChannel
 	remainingAtAnswer time.Duration
 }
 
