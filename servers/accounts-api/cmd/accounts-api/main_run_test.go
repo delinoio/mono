@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -25,6 +26,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/config"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	collectorpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -200,6 +203,126 @@ func assertRunMetricsBindError(t *testing.T) {
 	}
 	if dispatches != 0 {
 		t.Errorf("billing worker dispatches = %d; want 0 after a metrics listen error", dispatches)
+	}
+}
+
+func TestMainExitDuringStartupMigration(t *testing.T) {
+	const childEnv = "ACCOUNTS_API_TEST_STARTUP_MIGRATION"
+	if os.Getenv(childEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		sendSignal bool
+	}{
+		{name: "shutdown during lock wait", sendSignal: true},
+		{name: "migration failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.sendSignal && runtime.GOOS == "windows" {
+				t.Skip("sending SIGTERM to a subprocess requires POSIX signals")
+			}
+			url := dbtest.NewEmptyURL(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			database, err := db.Open(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			fixture, err := database.Pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fixture.Release()
+			if tc.sendSignal {
+				// Keep the lock on this session until the child exits.
+				const migrationLockID int64 = 0x6163636f756e7473
+				_, err = fixture.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockID)
+			} else {
+				_, err = fixture.Exec(ctx, "CREATE TABLE billing_accounts (id integer)")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMainExitDuringStartupMigration$")
+			env := runEnv("127.0.0.1:0")
+			env["DATABASE_URL"] = url
+			env["RUN_MIGRATIONS"] = "true"
+			env[config.EnvLogLevel] = "info"
+			env[childEnv] = "1"
+			cmd.Env = make([]string, 0, len(env))
+			for name, value := range env {
+				cmd.Env = append(cmd.Env, name+"="+value)
+			}
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+
+			wantStatus := 1
+			if tc.sendSignal {
+				// Goose polls with pg_try_advisory_lock. An idle session's last
+				// query shows that its probe completed while we held the lock.
+				ticker := time.NewTicker(25 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					var waiting bool
+					err := fixture.QueryRow(ctx, `SELECT EXISTS (
+						SELECT FROM pg_stat_activity
+						WHERE datname = current_database() AND state = 'idle'
+						AND query LIKE 'SELECT pg_try_advisory_lock(%'
+					)`).Scan(&waiting)
+					if err != nil {
+						t.Fatalf("observe migration lock probe: %v", err)
+					}
+					if waiting {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("child did not probe the migration lock")
+					case <-ticker.C:
+					}
+				}
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatal(err)
+				}
+				wantStatus = 0
+			}
+			err = cmd.Wait()
+			logs := output.String()
+			if status := cmd.ProcessState.ExitCode(); status != wantStatus {
+				t.Errorf("exit status = %d, want %d (wait error: %v, output: %s)", status, wantStatus, err, logs)
+			}
+			for _, event := range []string{"server_started", "metrics_listener_started", "billing_worker_started"} {
+				if strings.Contains(logs, `"msg":"`+event+`"`) {
+					t.Errorf("child logged %s before startup completed: %s", event, logs)
+				}
+			}
+			if tc.sendSignal {
+				if strings.Contains(logs, `"msg":"server_exited"`) {
+					t.Errorf("child logged a startup error after shutdown: %s", logs)
+				}
+			} else if !strings.Contains(logs, `"msg":"server_exited"`) ||
+				!strings.Contains(logs, "apply migrations") || !strings.Contains(logs, "SQLSTATE 42P07") {
+				t.Errorf("child did not log the duplicate-table migration failure: %s", logs)
+			}
+		})
 	}
 }
 
