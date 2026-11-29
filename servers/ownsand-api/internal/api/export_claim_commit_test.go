@@ -5,6 +5,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -62,7 +63,7 @@ func newCommitReplyFault(t *testing.T, matches func(string) bool, early, rollbac
 func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 	t.Helper()
 	cfg := opts.DB.Pool.Config()
-	upstreamNetwork, upstreamAddress := pgconn.NetworkAddress(cfg.ConnConfig.Host, cfg.ConnConfig.Port)
+	upstream := cfg.ConnConfig.Config.Copy()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +75,7 @@ func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 			if err != nil {
 				return
 			}
-			connections.Go(func() { f.serve(client, upstreamNetwork, upstreamAddress) })
+			connections.Go(func() { f.serve(client, upstream) })
 		}
 	})
 	t.Cleanup(func() {
@@ -109,7 +110,7 @@ func (f *transactionCommitFault) waitGate() bool {
 	}
 }
 
-func (f *transactionCommitFault) serve(client net.Conn, upstreamNetwork, upstreamAddress string) {
+func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config) {
 	defer client.Close()
 	startup, err := postgresPacket(client, true)
 	// Suppress CancelRequest. Losing the application connection must not
@@ -117,7 +118,7 @@ func (f *transactionCommitFault) serve(client net.Conn, upstreamNetwork, upstrea
 	if err != nil || binary.BigEndian.Uint32(startup[4:8])>>16 != pgproto3.ProtocolVersion30>>16 {
 		return
 	}
-	server, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(f.ctx, upstreamNetwork, upstreamAddress)
+	server, err := dialCommitFaultUpstream(f.ctx, upstream)
 	if err != nil {
 		return
 	}
@@ -215,6 +216,80 @@ func (f *transactionCommitFault) serve(client net.Conn, upstreamNetwork, upstrea
 		if _, err := server.Write(pkt); err != nil {
 			return
 		}
+	}
+}
+
+// dialCommitFaultUpstream establishes the transport before the proxy forwards
+// startup. The application-facing connection stays plaintext for inspection.
+func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	network, address := pgconn.NetworkAddress(upstream.Host, upstream.Port)
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	if network == "unix" || upstream.TLSConfig == nil {
+		return conn, nil
+	}
+
+	server, err := negotiateCommitFaultTLS(ctx, conn, upstream)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return server, nil
+}
+
+func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgconn.Config) (net.Conn, error) {
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+
+	server := conn
+	useTLS, err := requestCommitFaultTLS(conn, upstream)
+	if err != nil {
+		return nil, err
+	}
+	if useTLS {
+		tlsConn := tls.Client(conn, upstream.TLSConfig)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, fmt.Errorf("PostgreSQL TLS handshake: %w", err)
+		}
+		server = tlsConn
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+
+func requestCommitFaultTLS(conn net.Conn, upstream *pgconn.Config) (bool, error) {
+	if upstream.SSLNegotiation == "direct" {
+		return true, nil
+	}
+	request, _ := (&pgproto3.SSLRequest{}).Encode(nil)
+	if _, err := conn.Write(request); err != nil {
+		return false, err
+	}
+	var reply [1]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return false, err
+	}
+	switch reply[0] {
+	case 'S':
+		return true, nil
+	case 'N':
+		for _, fallback := range upstream.Fallbacks {
+			if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig == nil {
+				// PostgreSQL accepts a plaintext startup on this connection after N.
+				return false, nil
+			}
+		}
+		return false, fmt.Errorf("PostgreSQL refused TLS without a plaintext fallback for this endpoint")
+	default:
+		return false, fmt.Errorf("unexpected PostgreSQL SSLRequest reply: %q", reply[0])
 	}
 }
 
