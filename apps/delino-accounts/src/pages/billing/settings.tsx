@@ -22,7 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateServices } from "../../api.ts";
+import { invalidateServices, refreshBillingAccounts } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -587,12 +587,10 @@ function DeleteSection() {
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }
-          await invalidateServices(
-            queryClient,
-            BillingAccountService,
-            CreditService,
-            BillingUsageService,
-          );
+          await Promise.all([
+            refreshBillingAccounts(queryClient, BillingAccountService),
+            invalidateServices(queryClient, CreditService, BillingUsageService),
+          ]);
         }}
       />
     </section>

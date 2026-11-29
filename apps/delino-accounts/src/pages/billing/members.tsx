@@ -7,7 +7,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useState } from "react";
-import { invalidateServices } from "../../api.ts";
+import { invalidateServices, refreshBillingAccounts } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
@@ -257,7 +257,7 @@ export function MembersSection() {
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }
-          await refresh();
+          await refreshBillingAccounts(queryClient, BillingAccountService);
         }}
       />
     </div>
