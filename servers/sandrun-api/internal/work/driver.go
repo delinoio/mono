@@ -863,6 +863,8 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 	var orgID string
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
+		// A late GitHub registration can add cleanup while sandbox deletion
+		// is in flight. Keep the mark for terminal cleanup.
 		r, err := e.setRunnerTx(ctx, tx, runnerID, []sandrunv1.RunnerState{runDeleting}, runDeleted, "")
 		if r != nil {
 			orgID = r.OrganizationID
@@ -991,24 +993,26 @@ func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner)
 	return nil, e.requeueTx(ctx, tx, req.ID)
 }
 
-// cleanUpEnded removes any registration left by a failed start and deletes
-// the pending sandbox. Read the runner with the mark because a late
-// CreateSandbox response can set the sandbox ID after the caller reads it.
+// cleanUpEnded removes any pending registration and deletes the pending
+// sandbox. Read the runner with the mark because a late provider response
+// can record cleanup work after the caller reads the runner.
 func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error {
 	ctx, cancel := context.WithTimeout(ctx, e.timing.terminalCleanupTimeout())
 	defer cancel()
 
-	r, err := scanRunner(e.svc.DB.Pool.QueryRow(ctx, "SELECT "+runnerColumns+" FROM runners WHERE runner_id = $1 AND organization_id = $2 AND sandbox_cleanup", runnerID, orgID))
+	r, err := scanRunner(e.svc.DB.Pool.QueryRow(ctx, "SELECT "+runnerColumns+" FROM runners WHERE runner_id = $1 AND organization_id = $2 AND sandbox_cleanup AND state IN ($3, $4)",
+		runnerID, orgID, int16(runDeleted), int16(runFailed)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read pending runner cleanup: %w", err)
 	}
-	if r.EndReason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
-		if err := e.removeRegistration(ctx, r); err != nil {
-			return fmt.Errorf("remove registration before sandbox cleanup: %w", err)
-		}
+	if err := api.CheckTeardown(ctx); err != nil {
+		return err
+	}
+	if err := e.removeRegistration(ctx, r); err != nil {
+		return fmt.Errorf("remove registration before sandbox cleanup: %w", err)
 	}
 
 	client, _, err := e.links.ClientForRemoval(ctx, orgID)
@@ -1035,8 +1039,22 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 	if err := api.CheckTeardown(ctx); err != nil {
 		return err
 	}
-	if _, err := api.OrganizationDeletionQuerier(ctx, e.svc.DB.Pool).Exec(ctx, "UPDATE runners SET sandbox_cleanup = false WHERE runner_id = $1 AND sandbox_cleanup", runnerID); err != nil {
+	q := api.OrganizationDeletionQuerier(ctx, e.svc.DB.Pool)
+	// Clear only the work this attempt observed. A provider response can
+	// add cleanup work even when the mark was already set.
+	tag, err := q.Exec(ctx, "UPDATE runners SET sandbox_cleanup = false WHERE runner_id = $1 AND sandbox_cleanup AND change_seq = $2",
+		r.ID, r.ChangeSeq)
+	if err != nil {
 		return fmt.Errorf("clear sandbox cleanup mark: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		var pending bool
+		if err := q.QueryRow(ctx, "SELECT EXISTS (SELECT FROM runners WHERE runner_id = $1 AND sandbox_cleanup)", r.ID).Scan(&pending); err != nil {
+			return fmt.Errorf("check sandbox cleanup mark: %w", err)
+		}
+		if pending {
+			return errors.New("runner cleanup changed during the attempt")
+		}
 	}
 	return nil
 }
