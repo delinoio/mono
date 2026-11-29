@@ -8,6 +8,7 @@ package cli
 // peer-to-peer path.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -48,10 +49,12 @@ type fakeServer struct {
 	// labels are the labels of the sandbox that GetSandbox and ListSandboxes
 	// return; a test sets them before it runs a command.
 	labels map[string]string
-	mu     sync.Mutex
-	auths  []string
-	calls  []string
-	files  map[string][]byte
+	// nextPageToken overrides the default list token when set before a command.
+	nextPageToken string
+	mu            sync.Mutex
+	auths         []string
+	calls         []string
+	files         map[string][]byte
 	// replacement captures the request, including optional field presence.
 	replacement *ownsandv1.ReplaceDeviceLimitsRequest
 	// legacyLimitsAPI ignores the preservation flag, as an older API does.
@@ -175,7 +178,7 @@ func (h *fakeKeys) CreateApiKey(_ context.Context, r *connect.Request[ownsandv1.
 }
 
 func (h *fakeKeys) ListApiKeys(context.Context, *connect.Request[ownsandv1.ListApiKeysRequest]) (*connect.Response[ownsandv1.ListApiKeysResponse], error) {
-	return connect.NewResponse(&ownsandv1.ListApiKeysResponse{ApiKeys: []*ownsandv1.ApiKey{{ApiKeyId: newID(h.f.t), Name: "ci", State: ownsandv1.ApiKeyState_API_KEY_STATE_ACTIVE}}, NextPageToken: "next"}), nil
+	return connect.NewResponse(&ownsandv1.ListApiKeysResponse{ApiKeys: []*ownsandv1.ApiKey{{ApiKeyId: newID(h.f.t), Name: "ci", State: ownsandv1.ApiKeyState_API_KEY_STATE_ACTIVE}}, NextPageToken: cmp.Or(h.f.nextPageToken, "next")}), nil
 }
 
 type fakeDevices struct {
@@ -252,7 +255,7 @@ func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1
 func (h *fakeSandbox) ListSandboxes(_ context.Context, r *connect.Request[ownsandv1.ListSandboxesRequest]) (*connect.Response[ownsandv1.ListSandboxesResponse], error) {
 	return connect.NewResponse(&ownsandv1.ListSandboxesResponse{
 		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
-		NextPageToken: "next",
+		NextPageToken: cmp.Or(h.f.nextPageToken, "next"),
 	}), nil
 }
 
