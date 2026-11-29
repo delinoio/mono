@@ -1159,7 +1159,7 @@ describe("settings", () => {
     ).toBeHidden();
   });
 
-  test("turns on notifications only after the click and registers the service worker", async ({
+  test("registers the service worker after opt-in and lists one row per browser endpoint", async ({
     app,
     browser,
     screen,
@@ -1237,6 +1237,19 @@ describe("settings", () => {
         };
       }),
     ).toEqual({ requests: 1, script: "/sw.js" });
+
+    await expect(turnOn).toBeEnabled();
+    await turnOn.tap();
+    await expect(turnOn).toBeEnabled();
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
+    await app.screenshot("mock-push-endpoint-after-two-opt-ins");
+
+    await subscriptions.getByRole("button").tap();
+    await screen.getByRole("alertdialog").getByRole("button", "Turn off").tap();
+    await expect(
+      screen.getByText("No browser gets notifications"),
+    ).toBeVisible();
+    await app.screenshot("mock-push-endpoint-after-removal");
   });
 
   test("shows members that only owners and admins change organization settings", async ({
