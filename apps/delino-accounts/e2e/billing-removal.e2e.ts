@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
+  DeleteBillingAccountRequestSchema,
   GetBillingAccountResponseSchema,
   ListBillingAccountsResponseSchema,
+  RemoveMemberRequestSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { type Browser, describe, test } from "@e2e-dev/web";
+import { type Browser, type WebRoute, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  captureFixtureRequestBytes,
+  fixtureRequestBytes,
+  FIXTURE_USER_ID,
+  seedFixtureSession,
+} from "./fixture-session.ts";
 
 const ACCOUNT_A = {
   billingAccountId: "0193a1b2-0000-7000-8000-000000000001",
@@ -47,6 +55,35 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function validateRemovalTarget(
+  method: (typeof actions)[number]["method"],
+  request: WebRoute["request"],
+) {
+  const schema =
+    method === "DeleteBillingAccount"
+      ? DeleteBillingAccountRequestSchema
+      : RemoveMemberRequestSchema;
+  let target;
+  try {
+    target = fromBinary(schema, fixtureRequestBytes(request));
+  } catch (cause) {
+    throw new Error(`${method} could not decode its binary request body`, {
+      cause,
+    });
+  }
+
+  if (target.billingAccountId !== ACCOUNT_A.billingAccountId) {
+    throw new Error(
+      `${method} expected billingAccountId ${ACCOUNT_A.billingAccountId}, received ${JSON.stringify(target.billingAccountId)}`,
+    );
+  }
+  if ("userId" in target && target.userId !== FIXTURE_USER_ID) {
+    throw new Error(
+      `${method} expected userId ${FIXTURE_USER_ID}, received ${JSON.stringify(target.userId)}`,
+    );
+  }
+}
+
 async function delayRemoval(
   browser: Browser,
   appOrigin: string,
@@ -54,7 +91,8 @@ async function delayRemoval(
   holdFirstList = false,
 ) {
   await seedFixtureSession(browser, appOrigin);
-  const started = deferred<void>();
+  await captureFixtureRequestBytes(browser, appOrigin, [action.method]);
+  const started = deferred<{ error?: unknown }>();
   const completion = deferred<"success" | "failure">();
   const account = { ...ACCOUNT_A, callerRole: action.role };
   let removed = false;
@@ -78,7 +116,13 @@ async function delayRemoval(
     let body: Uint8Array = new Uint8Array();
     let heldList = false;
     if (method === action.method) {
-      started.resolve();
+      try {
+        validateRemovalTarget(action.method, route.request);
+        started.resolve({});
+      } catch (error) {
+        started.resolve({ error });
+        throw error;
+      }
       if ((await completion.promise) === "failure") {
         await route.fulfill({
           status: 400,
@@ -130,7 +174,10 @@ async function delayRemoval(
   });
 
   return {
-    started: started.promise,
+    async waitForStart() {
+      const result = await started.promise;
+      if ("error" in result) throw result.error;
+    },
     finish: completion.resolve,
     firstListStarted: firstListStarted.promise,
     firstListReplied: firstListReplied.promise,
@@ -169,7 +216,7 @@ describe("billing account removal navigation", () => {
           await screen.getByRole("button", action.label).click();
           const dialog = screen.getByRole("alertdialog", action.title);
           await dialog.getByRole("button", action.label).click();
-          await removal.started;
+          await removal.waitForStart();
           await browser.keyboard.press("Escape");
           await expect(dialog).toBeHidden();
 
@@ -233,7 +280,7 @@ describe("billing account removal navigation", () => {
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
-        await removal.started;
+        await removal.waitForStart();
         await browser.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
 
@@ -283,7 +330,7 @@ describe("billing account removal navigation", () => {
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
-        await removal.started;
+        await removal.waitForStart();
 
         const historyLength = await browser.evaluate(() => history.length);
         removal.finish("failure");
