@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -63,6 +70,41 @@ test("the build rejects a nonempty custom output directory before building", (t)
 
   assert.equal(result.status, 1);
   assert.ok(result.stderr.includes(`output directory is not empty: ${out}`));
+  assert.equal(result.stdout, "");
+  assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
+});
+
+test("the build rejects a mismatched Node.js pin before touching managed output", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sandcrew-bridge-pins-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fixture = join(root, "cmds/sandcrew-bridge");
+  const script = join(fixture, "scripts/build.mjs");
+  const pinsDir = join(fixture, "internal/pins");
+  const out = join(fixture, "dist");
+  for (const dir of [dirname(script), pinsDir, out]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  copyFileSync(join(packageDir, "scripts/build.mjs"), script);
+  const pins = JSON.parse(
+    readFileSync(join(packageDir, "internal/pins/pins.json"), "utf8"),
+  );
+  pins.runtimes.node.version = "24.22.2";
+  writeFileSync(join(pinsDir, "pins.json"), JSON.stringify(pins));
+  writeFileSync(join(root, ".nvmrc"), "24.22.3\n");
+  const sentinel = join(out, "keep.txt");
+  writeFileSync(sentinel, "keep this file");
+
+  const result = spawnSync(process.execPath, [script, "--commit", "abc"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: out },
+  });
+
+  assert.equal(result.status, 1);
+  assert.ok(
+    result.stderr.includes(
+      "embedded Node.js version 24.22.2 in pins.json does not match repository version 24.22.3 in .nvmrc",
+    ),
+  );
   assert.equal(result.stdout, "");
   assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
 });

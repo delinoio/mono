@@ -2,6 +2,9 @@
   "$schema": "https://turborepo.com/schema.json",
   "extends": ["//"],
   "tasks": {
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.nvmrc"]
+    },
     "build:binaries": {
       "cache": false,
       "passThroughEnv": ["SANDCREW_BRIDGE_VERSION", "SANDCREW_BRIDGE_COMMIT"]

@@ -13,7 +13,7 @@
 // SANDCREW_BRIDGE_VERSION and SANDCREW_BRIDGE_COMMIT are the defaults of
 // --version and --commit.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -99,6 +99,22 @@ function headCommit() {
   }
 }
 
+function requireMatchingNodeVersion() {
+  const repositoryVersion = readFileSync(
+    resolve(packageDir, "../../.nvmrc"),
+    "utf8",
+  ).trim();
+  const pins = JSON.parse(
+    readFileSync(join(packageDir, "internal/pins/pins.json"), "utf8"),
+  );
+  const embeddedVersion = pins.runtimes.node.version;
+  if (embeddedVersion !== repositoryVersion) {
+    throw new Error(
+      `build: embedded Node.js version ${embeddedVersion} in pins.json does not match repository version ${repositoryVersion} in .nvmrc`,
+    );
+  }
+}
+
 function requireEmptyOutputDirectory(out) {
   let entries;
   try {
@@ -116,6 +132,7 @@ function requireEmptyOutputDirectory(out) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2), process.env);
+  requireMatchingNodeVersion();
   if (options.commit === "") options.commit = headCommit();
   if (options.customOut) {
     requireEmptyOutputDirectory(options.out);
