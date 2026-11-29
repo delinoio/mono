@@ -121,7 +121,7 @@ func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 // Done is closed when the reader ends.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Err returns the reason why the reader ended, after Done is closed.
+// Err returns why the reader ended, or nil while the reader is active.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

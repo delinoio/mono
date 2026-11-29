@@ -25,7 +25,8 @@ import (
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
 //   - "wait": ends the turn with end_turn after release is closed.
-//   - "exit": ends the process with exit code 7.
+//   - "close stdout": closes stdout after release and keeps running.
+//   - "exit": sends a final update and ends the process with exit code 7.
 //   - anything else: answers with one agent message.
 type fakeAgent struct {
 	t *testing.T
@@ -385,7 +386,14 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 			f.reply(id, map[string]any{"stopReason": "end_turn"})
 		case <-f.exited:
 		}
+	case "close stdout":
+		select {
+		case <-f.release:
+			f.toClient.Close()
+		case <-f.exited:
+		}
 	case "exit":
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "final update"}})
 		f.exit(7, "")
 	default:
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "echo: " + text}})

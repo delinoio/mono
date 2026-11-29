@@ -230,6 +230,7 @@ type Bridge struct {
 	turnDone chan turnResult
 	fatal    chan struct{}
 	failOnce sync.Once
+	inputMu  sync.Mutex // orders input acceptance and protocol errors
 
 	mu         sync.Mutex
 	activity   sandcrewv1.AgentActivity
@@ -583,13 +584,16 @@ func (b *Bridge) emitConfigOptionsLocked() {
 
 // processInbox applies every inbox file in input_id order.
 func (b *Bridge) processInbox() {
+	if b.agent.InputClosed() {
+		return
+	}
 	items, err := b.inbox.List()
 	if err != nil {
 		b.logger.Warn("inbox list failed", "error", err)
 		return
 	}
 	for _, item := range items {
-		if b.failed() {
+		if b.failed() || b.agent.InputClosed() {
 			return
 		}
 		if b.log.HasInput(item.InputID) {
@@ -612,6 +616,10 @@ func (b *Bridge) processInbox() {
 			b.logger.Warn("keeping the inbox file after an event log failure", "input_id", item.InputID)
 			return
 		}
+		// Keep an input when the connection closed before its acceptance.
+		if b.agent.InputClosed() && !b.log.HasInput(item.InputID) {
+			return
+		}
 		b.remove(item)
 	}
 }
@@ -623,6 +631,11 @@ func (b *Bridge) remove(item inbox.Item) {
 }
 
 func (b *Bridge) accept(id string) bool {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
+	if b.agent.InputClosed() {
+		return false
+	}
 	b.logger.Info("input accepted", "input_id", id)
 	return b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}})
 }
@@ -726,6 +739,9 @@ func (b *Bridge) finishTurn(result turnResult) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_TurnEnded{TurnEnded: &sandcrewv1.TurnEnded{StopReason: stopReason}}})
 	b.logger.Info("turn ended", "stop_reason", stopReason.String())
 	b.turnActive = false
+	if b.agent.InputClosed() {
+		return
+	}
 	if len(b.queue) > 0 {
 		next := b.queue[0]
 		b.queue = b.queue[1:]
@@ -1085,6 +1101,8 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 
 // ProtocolError implements agent.Handler.
 func (b *Bridge) ProtocolError(err error) {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
 	b.logger.Warn("ACP protocol error", "error_kind", "ACP_PROTOCOL_ERROR", "error", err)
 	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, err.Error())
 }

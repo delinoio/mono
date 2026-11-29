@@ -1077,7 +1077,52 @@ func TestRestartContinuesTheLog(t *testing.T) {
 	}
 }
 
+func TestClosedAgentStdoutStopsPromptAdmission(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.killDelay = 100 * time.Millisecond
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("close stdout"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("queued before stdout closed"))
+	accepted := h.waitAccepted(idle, queued)
+	close(h.agent.release)
+
+	// The pending prompt returns when the ACP reader observes EOF,
+	// before the agent has had time to complete its stop.
+	ended := h.waitKind(accepted, "turn_ended")
+	laterID := h.write(prompt("after stdout closed"))
+
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	failure := h.waitFor(ended, "ACP_PROTOCOL_ERROR", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+	exited := h.waitKind(failure+1, "agent_exited")
+	if exited != len(events)-1 || events[exited].GetAgentExited().GetSignal() != "killed" {
+		t.Fatalf("expected the agent to stop and agent_exited to be last: %v", kinds(events))
+	}
+	for _, e := range events {
+		if e.GetInputAccepted().GetInputId() == laterID {
+			t.Fatal("the bridge accepted a prompt after stdout closed")
+		}
+		if e.GetUserMessageChunk().GetContent().GetText() == "queued before stdout closed" {
+			t.Fatal("the bridge started a queued turn after stdout closed")
+		}
+	}
+	if !slices.Contains(inboxFiles(t, h.stateDir), laterID+".json") {
+		t.Fatal("the bridge removed the unaccepted prompt")
+	}
+	h.checkLog()
+}
+
 func TestAgentExitEndsTheBridge(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -1085,7 +1130,15 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 	if code := h.wait(); code != ExitAgentExited {
 		t.Fatalf("exit code %d", code)
 	}
-	exited := h.waitKind(idle, "agent_exited")
+	final := h.waitFor(idle, "final update", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "final update"
+	})
+	exited := h.waitKind(final+1, "agent_exited")
+	for _, event := range h.events() {
+		if event.GetBridgeError() != nil {
+			t.Fatalf("ordinary exit emitted a bridge error: %v", event.GetBridgeError())
+		}
+	}
 	if code := h.events()[exited].GetAgentExited().GetExitCode(); code != 7 {
 		t.Fatalf("agent exit code %d", code)
 	}
