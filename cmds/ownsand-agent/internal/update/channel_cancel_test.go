@@ -125,14 +125,20 @@ func TestUpdateChannelCancellationAfterPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	select {
-	case <-u.wake:
-	default:
+	if len(u.wake) == 0 {
 		t.Fatal("published update did not wake the installer")
 	}
-	if ok, err := u.TryInstall(); !ok || err != nil || inst.installed.Load() != 1 || restarts.Load() != 1 {
-		t.Fatalf("published update: installed = %v, err = %v, calls = %d, restarts = %d",
-			ok, err, inst.installed.Load(), restarts.Load())
+	serviceCtx, stopService := context.WithTimeout(t.Context(), gateTimeout)
+	defer stopService()
+	restart := u.opts.Restart
+	u.opts.Restart = func() {
+		restart()
+		stopService()
+	}
+	u.Run(serviceCtx)
+	if inst.installed.Load() != 1 || restarts.Load() != 1 {
+		t.Fatalf("published update: installer calls = %d, restarts = %d, want one of each",
+			inst.installed.Load(), restarts.Load())
 	}
 }
 

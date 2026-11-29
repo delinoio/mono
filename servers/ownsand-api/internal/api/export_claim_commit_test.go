@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -51,7 +52,7 @@ func newExportClaimCommitFault(t *testing.T, early, rollback bool) *exportClaimC
 func (f *exportClaimCommitFault) install(t *testing.T, opts *app.Options) {
 	t.Helper()
 	cfg := opts.DB.Pool.Config()
-	upstream := net.JoinHostPort(cfg.ConnConfig.Host, fmt.Sprint(cfg.ConnConfig.Port))
+	upstreamNetwork, upstreamAddress := pgconn.NetworkAddress(cfg.ConnConfig.Host, cfg.ConnConfig.Port)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +64,7 @@ func (f *exportClaimCommitFault) install(t *testing.T, opts *app.Options) {
 			if err != nil {
 				return
 			}
-			connections.Go(func() { f.serve(client, upstream) })
+			connections.Go(func() { f.serve(client, upstreamNetwork, upstreamAddress) })
 		}
 	})
 	t.Cleanup(func() {
@@ -93,7 +94,7 @@ func (f *exportClaimCommitFault) waitGate() bool {
 	}
 }
 
-func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
+func (f *exportClaimCommitFault) serve(client net.Conn, upstreamNetwork, upstreamAddress string) {
 	defer client.Close()
 	startup, err := exportCommitPacket(client, true)
 	// Suppress CancelRequest. Losing the application connection must not
@@ -101,7 +102,7 @@ func (f *exportClaimCommitFault) serve(client net.Conn, upstream string) {
 	if err != nil || binary.BigEndian.Uint32(startup[4:8])>>16 != pgproto3.ProtocolVersion30>>16 {
 		return
 	}
-	server, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(f.ctx, "tcp", upstream)
+	server, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(f.ctx, upstreamNetwork, upstreamAddress)
 	if err != nil {
 		return
 	}

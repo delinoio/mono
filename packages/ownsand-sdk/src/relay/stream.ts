@@ -225,27 +225,25 @@ export async function* watchedRelayStream<T>(
   // when the agent accepts it, the window ends (delivered data) or the stream
   // closes. The timer re-reads the window, so a clock that pauses or an
   // ended window never aborts an accepted or recovered stream.
+  const acceptanceBound = bound?.window.active === true ? bound : undefined;
   const stopDeadline = new AbortController();
-  const deadline =
-    bound?.window.active === true
-      ? (async () => {
-          for (;;) {
-            const left = bound.window.remainingMs();
-            if (!Number.isFinite(left)) {
-              return;
-            }
-            if (left <= 0) {
-              call.abort(
-                new AcceptanceDeadlineError(
-                  "relay continuation not accepted within the recovery window",
-                ),
-              );
-              return;
-            }
-            await clock.sleep(left, stopDeadline.signal);
+  const acceptanceDeadlineMessage =
+    "relay continuation not accepted within the recovery window";
+  const deadline = acceptanceBound
+    ? (async () => {
+        for (;;) {
+          const left = acceptanceBound.window.remainingMs();
+          if (!Number.isFinite(left)) {
+            return;
           }
-        })().catch(() => {})
-      : undefined;
+          if (left <= 0) {
+            call.abort(new AcceptanceDeadlineError(acceptanceDeadlineMessage));
+            return;
+          }
+          await clock.sleep(left, stopDeadline.signal);
+        }
+      })().catch(() => {})
+    : undefined;
   try {
     const iterator = open({
       signal: call.signal,
@@ -278,7 +276,22 @@ export async function* watchedRelayStream<T>(
         return;
       }
       lastActivity = clock.now();
-      if (bound?.isAccepted(result.value)) {
+      if (
+        acceptanceBound &&
+        !stopDeadline.signal.aborted &&
+        acceptanceBound.isAccepted(result.value)
+      ) {
+        throwIfAborted(callerSignal);
+        const reason = call.signal.reason;
+        if (reason instanceof AcceptanceDeadlineError) {
+          throw reason;
+        }
+        // The accepted frame can reach this handler before the deadline timer.
+        if (acceptanceBound.window.remainingMs() <= 0) {
+          const error = new AcceptanceDeadlineError(acceptanceDeadlineMessage);
+          call.abort(error);
+          throw error;
+        }
         stopDeadline.abort();
       }
       holding = true;
