@@ -114,16 +114,33 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 		}
 		return nil
 	}})
+	if err := startExecError(res, err); err != nil {
+		return work.StartResult{}, err
+	}
+	return work.StartResult{ProgramExecID: execID}, nil
+}
+
+func startExecError(res *ownsand.ExecResult, err error) error {
 	switch {
 	case errors.Is(err, errStarted):
+		return nil
 	case err != nil:
-		return work.StartResult{}, err
-	case res.Kind == ownsand.ExecResultFailed:
-		return work.StartResult{}, fmt.Errorf("the runner program did not start (%s)", res.FailureReason)
+		return err
+	case res == nil:
+		return errors.New("the runner program did not start (no exec result)")
 	}
-	// An exec that already exited is followed too: AttachExec returns its
-	// result, and the engine deletes the runner.
-	return work.StartResult{ProgramExecID: execID}, nil
+
+	switch res.Kind {
+	case ownsand.ExecResultExited:
+		// AttachExec returns the exit result so the engine can delete the runner.
+		return nil
+	case ownsand.ExecResultFailed:
+		return fmt.Errorf("the runner program did not start (%s)", res.FailureReason)
+	case ownsand.ExecResultSandboxEnded:
+		return fmt.Errorf("the sandbox ended before the runner program started (%s)", res.EndReason)
+	default:
+		return fmt.Errorf("the runner program did not start (unexpected exec result %s)", res.Kind)
+	}
 }
 
 // errDeletedWhileStarting fails a start whose runner was deleted (for

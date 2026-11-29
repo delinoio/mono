@@ -5,10 +5,12 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
@@ -123,6 +125,46 @@ func TestPrepareDeadline(t *testing.T) {
 				if after := time.Now(); deadline.Before(before.Add(contextTimeout)) || deadline.After(after.Add(contextTimeout)) {
 					t.Errorf("exec deadline = %v, want %s after Prepare starts", deadline, contextTimeout)
 				}
+			}
+		})
+	}
+}
+
+func TestStartExecError(t *testing.T) {
+	t.Parallel()
+	transportErr := errors.New("connection lost")
+	for _, tt := range []struct {
+		name        string
+		result      *ownsand.ExecResult
+		execErr     error
+		wantMessage string
+		wantErr     error
+	}{
+		{name: "started", execErr: fmt.Errorf("event callback: %w", errStarted)},
+		{name: "exited", result: &ownsand.ExecResult{Kind: ownsand.ExecResultExited}},
+		{name: "missing result", wantMessage: "the runner program did not start (no exec result)"},
+		{name: "unknown result", result: &ownsand.ExecResult{Kind: 99}, wantMessage: "the runner program did not start (unexpected exec result ExecResultKind(99))"},
+		{
+			name:        "sandbox ended",
+			result:      &ownsand.ExecResult{Kind: ownsand.ExecResultSandboxEnded, EndReason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+			wantMessage: "the sandbox ended before the runner program started (SANDBOX_END_REASON_IDLE_TTL_EXPIRED)",
+		},
+		{
+			name:        "failed",
+			result:      &ownsand.ExecResult{Kind: ownsand.ExecResultFailed, FailureReason: ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND},
+			wantMessage: "the runner program did not start (EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND)",
+		},
+		{name: "transport error", execErr: transportErr, wantErr: transportErr},
+		{name: "context error", execErr: context.Canceled, wantErr: context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := startExecError(tt.result, tt.execErr)
+			if tt.wantMessage != "" {
+				if err == nil || err.Error() != tt.wantMessage {
+					t.Fatalf("start exec error = %v, want %q", err, tt.wantMessage)
+				}
+			} else if err != tt.wantErr {
+				t.Fatalf("start exec error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
