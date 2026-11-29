@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
@@ -785,6 +786,64 @@ func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 				t.Fatal("the adopted sandbox did not stay PAUSED with its billing mark cleared")
 			}
 		})
+	}
+}
+
+func TestRemoveDeviceClearsPendingBillingResume(t *testing.T) {
+	t.Parallel()
+	f := newMarkerFixture(t)
+	ctx := t.Context()
+	client := f.org.OwnerClient
+	endedID := f.create(t)
+	if _, err := client.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{
+		OrganizationId: f.org.ID, SandboxId: endedID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	activeID := f.create(t)
+	f.suspendAll(t, activeID)
+	commandID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE sandboxes SET billing_resume_command_id = $2 WHERE sandbox_id = $1", activeID, commandID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{
+		OrganizationId: f.org.ID, DeviceId: f.dev.ID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	var pending bool
+	if err := f.env.DB.Pool.QueryRow(ctx, "SELECT billing_resume_command_id IS NOT NULL FROM sandboxes WHERE sandbox_id = $1", activeID).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending {
+		t.Fatal("device removal left a pending billing resume")
+	}
+	for _, want := range []struct {
+		id     string
+		reason ownsandv1.SandboxEndReason
+	}{
+		{activeID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DEVICE_REMOVED},
+		{endedID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
+	} {
+		sb := getSandbox(t, client, f.org.ID, want.id)
+		if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || sb.GetEndReason() != want.reason {
+			t.Fatalf("sandbox %s = %s, %s, want DELETED, %s", want.id, sb.GetState(), sb.GetEndReason(), want.reason)
+		}
+	}
+
+	// Recovery takes the terminal cleanup path without trying to resume.
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	enforceBilling(t, f.env)
+	if pausedByBilling(t, f.env, activeID) || resumeCommands(f.agent, activeID) != 0 {
+		t.Fatal("enforcement did not clear the terminal sandbox's billing mark without sending a resume")
+	}
+	if _, err := pauseRPC(client, f.org.ID, activeID); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("PauseSandbox = %v, want failed precondition for a deleted sandbox", err)
 	}
 }
 
