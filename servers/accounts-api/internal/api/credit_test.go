@@ -364,7 +364,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 				}
 				return r.Msg.GetSubscription(), nil
 			}
-			readStored := func() (string, bool) {
+			readStored := func(t *testing.T) (string, bool) {
 				t.Helper()
 				var row string
 				var cancel bool
@@ -374,7 +374,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 				}
 				return row, cancel
 			}
-			before, initialCancel := readStored()
+			before, initialCancel := readStored(t)
 			if initialCancel == tc.wantCancel {
 				t.Fatalf("initial cancel_at_period_end = %v, want %v", initialCancel, !tc.wantCancel)
 			}
@@ -409,7 +409,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 					if count := len(env.Paddle.Requests()); count != calls+1 {
 						t.Fatalf("unconfirmed change sent %d Paddle requests, want 1", count-calls)
 					}
-					if row, _ := readStored(); row != before {
+					if row, _ := readStored(t); row != before {
 						t.Fatalf("subscription row changed: %s", row)
 					}
 					if count := auditRowCount(t, env, f.AccountID, tc.auditKind); count != 0 {
@@ -428,7 +428,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if err != nil || got.GetCancelAtPeriodEnd() != tc.wantCancel || !got.GetCurrentPeriodEnd().AsTime().Equal(end) {
 				t.Fatalf("confirmed change = %v, %v, want cancel_at_period_end = %v", got, err, tc.wantCancel)
 			}
-			after, storedCancel := readStored()
+			after, storedCancel := readStored(t)
 			if storedCancel != tc.wantCancel {
 				t.Fatalf("stored cancel_at_period_end = %v, want %v", storedCancel, tc.wantCancel)
 			}
@@ -443,7 +443,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if count := len(env.Paddle.Requests()); count != calls {
 				t.Fatalf("repeated change sent %d Paddle requests, want 0", count-calls)
 			}
-			if row, _ := readStored(); row != after {
+			if row, _ := readStored(t); row != after {
 				t.Fatalf("repeated change modified subscription row: %s", row)
 			}
 			if count := auditRowCount(t, env, f.AccountID, tc.auditKind); count != 1 {
