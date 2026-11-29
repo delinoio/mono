@@ -2,7 +2,6 @@
 import { create } from "@bufbuild/protobuf";
 import { FieldMaskSchema } from "@bufbuild/protobuf/wkt";
 import {
-  createConnectQueryKey,
   createQueryOptions,
   useInfiniteQuery,
   useMutation,
@@ -42,6 +41,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
+  refreshWorkSource,
   resetOrganizationWorkLists,
   useAgentIntegrations,
 } from "../api.ts";
@@ -999,20 +999,12 @@ function IntegrationDialog({
   const createIntegration = useMutation(
     AgentIntegrationService.method.createAgentIntegration,
     {
-      onSuccess: async (_, { organizationId }) => {
-        // Invalidation alone reuses an in-flight fetch when no page is cached.
-        // That first response may contain the list from before creation.
-        await queryClient.cancelQueries({
-          queryKey: createConnectQueryKey({
-            schema: AgentIntegrationService.method.listAgentIntegrations,
-            input: { organizationId },
-            cardinality: "infinite",
-          }),
-          fetchStatus: "fetching",
-          predicate: (query) => query.state.data === undefined,
-        });
-        await refresh();
-      },
+      onSuccess: (_, { organizationId }) =>
+        refreshWorkSource(
+          queryClient,
+          AgentIntegrationService.method.listAgentIntegrations,
+          organizationId,
+        ),
     },
   );
   const updateIntegration = useMutation(

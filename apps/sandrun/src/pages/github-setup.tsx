@@ -10,7 +10,7 @@ import {
   GitHubService,
 } from "@delino/sandrun-protos/v1/github_pb";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { refreshWorkSource } from "../api.ts";
 import { TopBar } from "../components/shell.tsx";
 import {
   ErrorNotice,
@@ -38,7 +38,12 @@ export function GitHubSetupPage({
   const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const link = useMutation(GitHubService.method.linkGitHubInstallation, {
-    onSuccess: () => invalidateServices(queryClient, GitHubService),
+    onSuccess: (_, { organizationId }) =>
+      refreshWorkSource(
+        queryClient,
+        GitHubService.method.listGitHubInstallations,
+        organizationId,
+      ),
   });
   const orgs = useOrganizations(callback !== undefined && link.isIdle);
   const adminOrgs =
