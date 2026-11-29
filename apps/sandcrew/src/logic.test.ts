@@ -513,13 +513,21 @@ describe("diff", () => {
     ]);
   });
 
-  test("does not search a very large diff", () => {
-    const big = Array.from(
-      { length: Math.sqrt(MAX_DIFF_CELLS) + 1 },
-      (_, i) => `l${i}`,
-    ).join("\n");
-    const lines = diffLines(big, big);
-    expect(lines.every((l) => l.kind !== DiffLineKind.Same)).toBe(true);
+  test("preserves every line in order in the large diff fallback", () => {
+    const numberedLineCount = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
+    const oldLines = [
+      "shared line",
+      ...Array.from({ length: numberedLineCount }, (_, i) => `old line ${i}`),
+    ];
+    const newLines = [
+      "shared line",
+      ...Array.from({ length: numberedLineCount }, (_, i) => `new line ${i}`),
+    ];
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(diffLines(oldLines.join("\n"), newLines.join("\n"))).toEqual([
+      ...oldLines.map((text) => ({ kind: DiffLineKind.Removed, text })),
+      ...newLines.map((text) => ({ kind: DiffLineKind.Added, text })),
+    ]);
   });
 });
 
