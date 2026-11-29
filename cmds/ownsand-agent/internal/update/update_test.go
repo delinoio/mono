@@ -70,7 +70,11 @@ type fakeInstaller struct {
 func (f *fakeInstaller) Install(string) error { f.installed.Add(1); return f.err }
 
 func newUpdater(t *testing.T, r *release, running string, busy *atomic.Bool, keys ...ed25519.PublicKey) (*Updater, *fakeInstaller, *atomic.Int32) {
-	st, _ := store.Open(t.TempDir())
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	inst := &fakeInstaller{}
 	restarts := &atomic.Int32{}
 	if keys == nil {
