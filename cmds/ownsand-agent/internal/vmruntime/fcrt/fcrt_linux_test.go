@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,11 +351,16 @@ func TestAPIClientErrors(t *testing.T) {
 	}
 	var requestsMu sync.Mutex
 	var requests []string
+	var rejectReadiness atomic.Bool
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		requestsMu.Lock()
 		requests = append(requests, r.Method+" "+r.URL.Path+" "+string(body))
 		requestsMu.Unlock()
+		if r.URL.Path == "/" && rejectReadiness.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if r.URL.Path == "/fail" {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(apiFault{FaultMessage: "bad request"})
@@ -368,7 +374,9 @@ func TestAPIClientErrors(t *testing.T) {
 	// Close the idle keep-alive connections of the client, so no descriptor
 	// stays open until a finalizer closes it (see TestCreateFailureReleasesVM).
 	defer c.hc.CloseIdleConnections()
-	if err := c.waitReady(context.Background(), make(chan struct{})); err != nil {
+	readyCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := c.waitReady(readyCtx, make(chan struct{})); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.call(context.Background(), http.MethodPatch, "/vm", vmState{State: "Paused"}); err != nil {
@@ -383,6 +391,21 @@ func TestAPIClientErrors(t *testing.T) {
 	if len(got) < 2 || got[len(got)-2] != `PATCH /vm {"state":"Paused"}` {
 		t.Fatalf("requests %v", got)
 	}
+
+	t.Run("readiness deadline", func(t *testing.T) {
+		rejectReadiness.Store(true)
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		if err := c.waitReady(ctx, make(chan struct{})); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waitReady error = %v, want %v", err, context.DeadlineExceeded)
+		}
+		requestsMu.Lock()
+		probed := len(requests) > len(got)
+		requestsMu.Unlock()
+		if !probed {
+			t.Fatal("the server did not receive a readiness probe")
+		}
+	})
 }
 
 func TestGrowDisk(t *testing.T) {
