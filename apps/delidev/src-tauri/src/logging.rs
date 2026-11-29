@@ -2,6 +2,9 @@
 
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
+#[cfg(any(all(windows, not(debug_assertions)), test))]
+mod startup_log;
+
 /// Environment variable that holds the `tracing` filter directives.
 const LOG_FILTER_ENV: &str = "DELIDEV_LOG";
 /// Filter used when `DELIDEV_LOG` is unset, empty or invalid.
@@ -25,7 +28,8 @@ fn log_filter(value: Option<&str>) -> EnvFilter {
         .unwrap_or_else(|| EnvFilter::new(DEFAULT_LOG_FILTER))
 }
 
-/// Installs the structured stderr logger.
+/// Installs the structured logger. Windows release builds fall back to a
+/// per-user log.
 ///
 /// ANSI color is on by default. A non-empty `NO_COLOR` turns it off
 /// (<https://no-color.org>).
@@ -38,17 +42,29 @@ fn log_filter(value: Option<&str>) -> EnvFilter {
 /// visible there. Android does not show the process stderr, and a platform log
 /// sink is not part of the scaffold. The native log visibility is not verified
 /// on a device or simulator; it follows from the pinned Tauri sources.
-pub fn init() {
+pub fn init(bundle_identifier: &str) {
     let filter = log_filter(std::env::var(LOG_FILTER_ENV).ok().as_deref());
     let ansi = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
 
+    let subscriber = tracing_subscriber::fmt().with_env_filter(filter);
+    #[cfg(all(windows, not(debug_assertions)))]
+    let subscriber = {
+        let log_path = startup_log::log_path(bundle_identifier);
+        subscriber
+            .with_ansi(ansi && startup_log::stderr().is_some())
+            .with_writer(move || {
+                startup_log::FallbackWriter::new(startup_log::stderr(), log_path.clone())
+            })
+    };
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    let subscriber = {
+        let _ = bundle_identifier;
+        subscriber.with_ansi(ansi).with_writer(std::io::stderr)
+    };
+
     // `try_init` fails only when a global subscriber already exists, which is
     // harmless: the earlier subscriber keeps receiving the events.
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_ansi(ansi)
-        .with_writer(std::io::stderr)
-        .try_init();
+    let _ = subscriber.try_init();
 }
 
 #[cfg(test)]

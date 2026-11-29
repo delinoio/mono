@@ -27,7 +27,8 @@ fn app_info() -> AppInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[cfg_attr(desktop, tauri_runtime_cef::cef_entry_point)]
 pub fn run() {
-    logging::init();
+    let context = tauri::generate_context!();
+    logging::init(&context.config().identifier);
     let info = AppInfo::current();
     tracing::info!(
         version = info.version,
@@ -39,7 +40,7 @@ pub fn run() {
 
     runtime_builder()
         .invoke_handler(tauri::generate_handler![app_info])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the delidev app");
 }
 

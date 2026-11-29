@@ -71,8 +71,10 @@ The scaffold stores no app data other than the selected language tag in the webv
 ## Logging
 
 - `src/logging.rs` installs a `tracing` subscriber that writes structured events to stderr.
+- Windows release builds use the GUI subsystem and open without a console. If stderr is absent or a write fails, the subscriber tries `%LOCALAPPDATA%\io.delino.delidev\logs\startup.log`. This follows Tauri's default Windows application log directory.
+- The fallback keeps one file of up to 256 KiB. It clears the file before writing an event that would exceed the limit and skips events that exceed the limit on their own. If the fallback is unavailable or another instance holds the log file lock, the app continues to start.
 - `DELIDEV_LOG` holds `tracing` filter directives. The default is `info`, which is also used when the value is empty or not valid.
-- ANSI color is on by default. A non-empty `NO_COLOR` turns it off.
+- ANSI color is on by default. A non-empty `NO_COLOR` turns it off. Windows release builds also turn it off if there is no stderr handle at startup.
 - `run()` logs one `starting delidev` event with the version, runtime, platform and operating system.
 - iOS debug builds: the `tauri::mobile_entry_point` expansion calls `tauri::log_stdout()` before the app entry point, which redirects stdout and stderr into pipes. Tauri's Swift logger forwards each captured chunk to Apple unified logging with an `[stderr]` prefix, so the `tracing` output of `logging::init` reaches unified logging. The Swift logger is enabled only in debug builds.
 - iOS release builds: Tauri still installs the redirector, but its Swift logger is off by default, so the process stderr is not visible. Release builds emit nothing to unified logging by default.
