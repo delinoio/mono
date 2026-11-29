@@ -217,10 +217,13 @@ jobs:
     # Job permissions replace the workflow permissions, so repeat
     # `actions: read` for the stale-plan check. `packages: write` lets
     # `GITHUB_TOKEN` push the server images to GitHub Container Registry.
+    # `id-token: write` lets the job request the GitHub OIDC token that signs
+    # it in to Infisical for the server configuration.
     permissions:
       contents: read
       actions: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -231,6 +234,7 @@ jobs:
             scripts/ci/check-pending-changesets.sh
             scripts/ci/deploy-provider.sh
             scripts/ci/deploy-targets.sh
+            scripts/ci/infisical-env.sh
             scripts/ci/vps-deploy.sh
           sparse-checkout-cone-mode: false
       - name: Download the changeset plan
@@ -262,10 +266,14 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          INFISICAL_API_URL: ${{ secrets.INFISICAL_API_URL }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         shell: bash
         run: |
           set -euo pipefail
-          for secret in VPS_HOST VPS_SSH_PRIVATE_KEY VPS_SSH_KNOWN_HOSTS; do
+          for secret in VPS_HOST VPS_SSH_PRIVATE_KEY VPS_SSH_KNOWN_HOSTS \
+            INFISICAL_API_URL INFISICAL_IDENTITY_ID INFISICAL_PROJECT_ID; do
             if [[ -z "${!secret:-}" ]]; then
               echo "::error::The servers environment has no $secret secret."
               exit 1
@@ -309,6 +317,11 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
           GH_TOKEN: ${{ github.token }}
+          # `infisical-env.sh` reads the server configuration from the
+          # `prod` environment of Infisical.
+          INFISICAL_API_URL: ${{ secrets.INFISICAL_API_URL }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         shell: bash
         run: |
           scripts/ci/deploy-targets.sh servers
