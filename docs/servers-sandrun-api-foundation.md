@@ -451,7 +451,7 @@ The Go SDK implements sync for the CLI and the MCP server. Sync copies a local w
 - Linux and macOS guests keep the executable bit. Windows guests ignore modes.
 - Symbolic links are created as links. When a Windows guest cannot create a link, sync reports the path as a warning and continues.
 - The client stores pending updates next to the workspace in `<workspace_path>.sandrun-sync-pending`. A missing list counts as empty. If the client cannot read or save the list, sync stops before apply. The [Go SDK contract](packages-sandrun-sdk-foundation.md#go-sdk-sync-and-download-rules) defines the list format and limit.
-- If sync fails before publication, the previous manifest still drives deletions unless workspace recovery removed it. A failed or unconfirmed manifest write keeps the pending list. An ordinary retry resends selected regular files from that list even if their local bytes have reverted. If removal of the pending list fails after confirmed publication, sync succeeds with a warning and a later sync can reconcile the list.
+- If sync fails before publication, the previous manifest still drives deletions unless workspace recovery removed it. A failed or unconfirmed manifest write keeps the pending list. An ordinary retry resends selected files and symbolic links from that list even if their local contents or link targets have reverted. If removal of the pending list fails after confirmed publication, sync succeeds with a warning and a later sync can reconcile the list.
 
 #### Dev session download
 
