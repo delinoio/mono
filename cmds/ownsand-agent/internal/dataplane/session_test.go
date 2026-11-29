@@ -5,8 +5,10 @@
 package dataplane
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"slices"
@@ -475,6 +477,97 @@ func TestSessionEndInterruptsBackpressuredSend(t *testing.T) {
 		t.Fatal("revoked session kept")
 	}
 	release()
+}
+
+type sessionChannelFixture struct {
+	messages       [][]byte
+	afterFirstSend func()
+	closed         bool
+}
+
+func (dc *sessionChannelFixture) BufferedAmount() uint64 { return 0 }
+
+func (dc *sessionChannelFixture) Send(message []byte) error {
+	dc.messages = append(dc.messages, bytes.Clone(message))
+	if len(dc.messages) == 1 && dc.afterFirstSend != nil {
+		dc.afterFirstSend()
+	}
+	return nil
+}
+
+func (dc *sessionChannelFixture) Close() error {
+	dc.closed = true
+	return nil
+}
+
+func TestSessionMultipartSend(t *testing.T) {
+	t.Parallel()
+	frame := datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{
+			Data: make([]byte, 2*datapath.MaxDataChannelMessageSize),
+		}},
+	})
+	want, err := datapath.EncodeMessages(frame)
+	if err != nil || len(want) < 2 {
+		t.Fatalf("encode multipart frame: %d fragments, %v", len(want), err)
+	}
+
+	t.Run("active", func(t *testing.T) {
+		dc := &sessionChannelFixture{}
+		s := &session{dc: dc, stop: make(chan struct{})}
+		if err := s.send(t.Context(), frame); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(dc.messages, want, bytes.Equal) || s.torn {
+			t.Fatalf("active send wrote %d fragments, want %d intact fragments", len(dc.messages), len(want))
+		}
+	})
+
+	t.Run("ending after first fragment", func(t *testing.T) {
+		pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pc.Close() })
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		dc := &sessionChannelFixture{}
+		s := &session{
+			d:         &DataPlane{logger: logger()},
+			dc:        dc,
+			pc:        pc,
+			sandboxID: frame.GetSandboxId(),
+			ctx:       ctx,
+			cancel:    cancel,
+			stop:      make(chan struct{}),
+			streams:   map[uint64]context.CancelFunc{frame.GetStreamId(): func() {}},
+		}
+		ended := make(chan struct{})
+		dc.afterFirstSend = func() {
+			go func() {
+				s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
+				close(ended)
+			}()
+			// Hold the accepted fragment at the send boundary until teardown starts.
+			select {
+			case <-s.stop:
+			case <-time.After(5 * time.Second):
+				t.Error("teardown did not start while the first fragment was accepted")
+			}
+		}
+		sendErr := s.send(ctx, frame)
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("teardown did not finish")
+		}
+		if len(dc.messages) != 1 || !bytes.Equal(dc.messages[0], want[0]) {
+			t.Fatalf("channel accepted %d messages, want only the first fragment", len(dc.messages))
+		}
+		if !errors.Is(sendErr, errSessionEnding) || !s.torn || !dc.closed || ctx.Err() == nil {
+			t.Fatalf("send error = %v, torn = %v, closed = %v, context error = %v", sendErr, s.torn, dc.closed, ctx.Err())
+		}
+	})
 }
 
 // silentSTUN is a loopback UDP socket that never answers, so the ICE
