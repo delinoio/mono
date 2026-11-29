@@ -78,7 +78,8 @@ type Agent interface {
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
 	// InputClosed reports whether the agent can no longer handle input.
 	InputClosed() bool
-	// Done is closed when the agent process ended.
+	// Done is closed after the agent process ends and callback draining
+	// finishes or times out.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
 	Exit() Exit
@@ -235,9 +236,9 @@ func (p *execProcess) Kill() {
 	})
 }
 
-// drainTimeout bounds the reading of the remaining ACP messages after the
-// agent process ended. A child of the adapter that keeps stdout open
-// would otherwise keep the reader waiting.
+// drainTimeout is the time to read buffered ACP messages after the process
+// ends. The full shutdown drain gives callbacks up to twice this interval
+// from process exit, even when a child keeps stdout open.
 var drainTimeout = 2 * time.Second
 
 // ACPAgent is the ACP implementation of Agent.
@@ -294,27 +295,31 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		a.watchConn()
 	}()
 	go func() {
-		exit := process.Wait()
+		a.exit = process.Wait()
 		close(a.exited)
-		// Handle the messages that the agent wrote before its exit, so
-		// agent_exited is the last event.
+		defer close(a.done)
+		defer a.conn.Close()
+		deadline := time.NewTimer(2 * drainTimeout)
+		defer deadline.Stop()
 		select {
 		case <-a.conn.Done():
 		case <-time.After(drainTimeout):
 			a.logger.Warn("the agent output did not end after the agent exit")
+			a.conn.Close()
 			if closer, ok := process.Stdout().(io.Closer); ok {
 				_ = closer.Close()
 			}
+		}
+		// Request handlers and the connection watcher can publish events
+		// after the reader stops. Allow them to finish before agent_exited.
+		for _, done := range []<-chan struct{}{a.conn.Drained(), watchDone} {
 			select {
-			case <-a.conn.Done():
-			case <-time.After(drainTimeout):
+			case <-done:
+			case <-deadline.C:
+				a.logger.Warn("ACP callbacks did not finish before the shutdown deadline")
+				return
 			}
 		}
-		// A connection error must reach the bridge before agent_exited.
-		<-watchDone
-		a.exit = exit
-		a.conn.Close()
-		close(a.done)
 	}()
 	return a
 }
