@@ -34,15 +34,23 @@ func TestWatchQueueWriteDeadline(t *testing.T) {
 				t.Fatalf("write deadline %s exceeds the documented limit", writer.deadlines[0].Sub(start))
 			}
 		}
+		handlerCalls := 0
 		handler := h.withWatchQueueDeadline(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			check()
 			rotateAt, ok := req.Context().Value(watchQueueRotationKey{}).(time.Time)
 			if !ok || !rotateAt.Equal(start.Add(watchLifetime)) {
 				t.Fatalf("rotation deadline = %v, want %v", rotateAt, start.Add(watchLifetime))
 			}
-			w.WriteHeader(http.StatusOK)
+			handlerCalls++
+			w.WriteHeader(http.StatusNoContent)
 		}), nil)
 		handler.ServeHTTP(writer, httptest.NewRequest(http.MethodPost, "/", nil))
 		check()
+		if handlerCalls != 1 {
+			t.Errorf("downstream handler calls = %d, want 1", handlerCalls)
+		}
+		if writer.Code != http.StatusNoContent {
+			t.Errorf("response status = %d, want %d", writer.Code, http.StatusNoContent)
+		}
 	})
 }
