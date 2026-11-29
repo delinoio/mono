@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import { durationFromMs, FieldMaskSchema } from "@bufbuild/protobuf/wkt";
+import {
+  durationFromMs,
+  FieldMaskSchema,
+  type Timestamp,
+} from "@bufbuild/protobuf/wkt";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { CredentialScope } from "@delino/sandcrew-protos/v1/common_pb";
 import {
@@ -115,6 +119,55 @@ export function validateDraft(
   return errors;
 }
 
+function sameProfiles(saved: SettingsDraft, draft: SettingsDraft): boolean {
+  return (
+    saved.allowedRunnerProfileIds.length ===
+      draft.allowedRunnerProfileIds.length &&
+    saved.allowedRunnerProfileIds.every((id) =>
+      draft.allowedRunnerProfileIds.includes(id),
+    )
+  );
+}
+
+function sameRetention(saved: SettingsDraft, draft: SettingsDraft): boolean {
+  return (
+    saved.retention === draft.retention &&
+    (draft.retention === RetentionKind.Unlimited ||
+      saved.retentionDays === draft.retentionDays)
+  );
+}
+
+function mergeDraft(
+  saved: SettingsDraft,
+  draft: SettingsDraft,
+  incoming: SettingsDraft,
+): SettingsDraft {
+  const retention = sameRetention(saved, draft) ? incoming : draft;
+  return {
+    allowedRunnerProfileIds: sameProfiles(saved, draft)
+      ? incoming.allowedRunnerProfileIds
+      : draft.allowedRunnerProfileIds,
+    pauseDelayMinutes:
+      saved.pauseDelayMinutes === draft.pauseDelayMinutes
+        ? incoming.pauseDelayMinutes
+        : draft.pauseDelayMinutes,
+    retention: retention.retention,
+    retentionDays: retention.retentionDays,
+  };
+}
+
+function isOlder(
+  incoming: Timestamp | undefined,
+  saved: Timestamp | undefined,
+): boolean {
+  return (
+    incoming !== undefined &&
+    saved !== undefined &&
+    (incoming.seconds < saved.seconds ||
+      (incoming.seconds === saved.seconds && incoming.nanos < saved.nanos))
+  );
+}
+
 /**
  * The update of the changed fields only, so a save does not overwrite
  * newer changes of other fields. Undefined when nothing changed.
@@ -130,13 +183,7 @@ export function settingsUpdate(
   | undefined {
   const paths: string[] = [];
   const settings: MessageInitShape<typeof OrganizationSettingsSchema> = {};
-  const sameProfiles =
-    saved.allowedRunnerProfileIds.length ===
-      draft.allowedRunnerProfileIds.length &&
-    saved.allowedRunnerProfileIds.every((id) =>
-      draft.allowedRunnerProfileIds.includes(id),
-    );
-  if (!sameProfiles) {
+  if (!sameProfiles(saved, draft)) {
     paths.push("allowed_runner_profile_ids");
     settings.allowedRunnerProfileIds = draft.allowedRunnerProfileIds;
   }
@@ -144,11 +191,7 @@ export function settingsUpdate(
     paths.push("pause_delay");
     settings.pauseDelay = durationFromMs(draft.pauseDelayMinutes! * MINUTE_MS);
   }
-  if (
-    saved.retention !== draft.retention ||
-    (draft.retention === RetentionKind.Days &&
-      saved.retentionDays !== draft.retentionDays)
-  ) {
+  if (!sameRetention(saved, draft)) {
     paths.push("paused_session_retention");
     settings.pausedSessionRetention = {
       retention:
@@ -188,12 +231,7 @@ export function OrganizationSettingsPage() {
       </section>
       <QueryBoundary query={settings} loading={t("orgSettings.loading")}>
         {(data) => (
-          <SettingsForm
-            // Two saves can happen in the same second, so the key uses the
-            // complete update time.
-            key={`${data.settings?.updateTime?.seconds ?? ""}.${data.settings?.updateTime?.nanos ?? ""}`}
-            settings={data.settings!}
-          />
+          <SettingsForm key={organizationId} settings={data.settings!} />
         )}
       </QueryBoundary>
     </>
@@ -205,26 +243,65 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const profiles = useRunnerProfiles(organizationId);
-  const [saved] = useState(() => draftFromSettings(settings));
-  const [draft, setDraft] = useState(saved);
+  const [form, setForm] = useState(() => {
+    const saved = draftFromSettings(settings);
+    return {
+      read: settings,
+      updateTime: settings.updateTime,
+      saved,
+      draft: saved,
+    };
+  });
+  const { saved, draft } = form;
+  if (form.read !== settings) {
+    if (isOlder(settings.updateTime, form.updateTime)) {
+      setForm({ ...form, read: settings });
+    } else {
+      const incoming = draftFromSettings(settings);
+      setForm({
+        read: settings,
+        updateTime: settings.updateTime,
+        saved: incoming,
+        draft: mergeDraft(saved, draft, incoming),
+      });
+    }
+  }
+  const setDraft = (edit: (draft: SettingsDraft) => SettingsDraft) =>
+    setForm((current) => ({ ...current, draft: edit(current.draft) }));
   const [errors, setErrors] = useState<ReturnType<typeof validateDraft>>({});
+  const validation = validateDraft(draft, saved);
   const update = useMutation(
     OrganizationService.method.updateOrganizationSettings,
     {
-      onSuccess: () => invalidateServices(queryClient, OrganizationService),
+      onSuccess: ({ settings: confirmed }) => {
+        if (confirmed !== undefined) {
+          setForm((current) => {
+            // A read may already have confirmed a newer update.
+            if (isOlder(confirmed.updateTime, current.updateTime)) {
+              return { ...current, draft: current.saved };
+            }
+            const saved = draftFromSettings(confirmed);
+            return {
+              ...current,
+              updateTime: confirmed.updateTime,
+              saved,
+              draft: saved,
+            };
+          });
+          setErrors({});
+        }
+        return invalidateServices(queryClient, OrganizationService);
+      },
     },
   );
   const change = settingsUpdate(saved, draft);
   const formatNumber = new Intl.NumberFormat(lang).format;
-  // A successful save reloads the settings and remounts the form with the
-  // saved values, so edits made while a save is pending would be lost.
   const saving = update.isPending;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const nextErrors = validateDraft(draft, saved);
-    setErrors(nextErrors);
-    if (nextErrors.pauseDelay || nextErrors.retentionDays) return;
+    setErrors(validation);
+    if (validation.pauseDelay || validation.retentionDays) return;
     if (change === undefined || update.isPending) return;
     try {
       await update.mutateAsync({
@@ -287,7 +364,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           max={PAUSE_DELAY_MAX_MINUTES}
           disabled={saving}
           error={
-            errors.pauseDelay === undefined
+            errors.pauseDelay === undefined ||
+            validation.pauseDelay === undefined
               ? undefined
               : t(errors.pauseDelay, {
                   minMinutes: formatNumber(LIMITS.minMinutes),
@@ -333,7 +411,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             max={RETENTION_MAX_DAYS}
             disabled={saving}
             error={
-              errors.retentionDays === undefined
+              errors.retentionDays === undefined ||
+              validation.retentionDays === undefined
                 ? undefined
                 : t(errors.retentionDays, LIMITS)
             }
