@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -98,6 +99,7 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 		Devin:       devin.Options{BaseURL: fake.Server.URL, ReleaseGrace: time.Minute},
 	}
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts, proxy.option(t, &kicks))
+	replica := w.admissionReplica(t)
 	eventually(t, "the Devin stream", func() bool { return fake.Streams() == 1 })
 	kicks.Store(0)
 	const key = "devin-admission"
@@ -124,6 +126,14 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	}
 	w.assertNoRequestsOrClaims(t)
 
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("replica DeleteOrganization while release fails = %v, want failed_precondition", err)
+	}
+	if attempts := fake.ReleaseAttempts(key); attempts != 1 {
+		t.Fatalf("release attempts after replica deletion = %d, want only the holder's attempt", attempts)
+	}
+	w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_API_TOKEN, devinAPIToken)
+
 	fake.FailReleases(false)
 	w.l.Agents.Poll(t.Context())
 	w.l.Agents.Poll(t.Context())
@@ -137,7 +147,31 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 		t.Fatalf("dispatch notifications = %d, want none", got)
 	}
 	w.assertNoRequestsOrClaims(t)
-	t.Log("No release while COMMIT was unresolved. After rollback, release failed once and a poll retried it without a vendor event.")
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
+		t.Fatalf("replica DeleteOrganization after confirmed release: %v", err)
+	}
+	t.Log("The replica refused organization deletion during the Devin release failure. The original lease holder released the claim on its next poll. The replica then deleted the organization.")
+}
+
+func (w *agentWorld) admissionReplica(t *testing.T) *testenv.Env {
+	t.Helper()
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake}, &layers.Layers{}))
+	if !w.env.App.Lease.Held() || replica.App.Lease.Held() {
+		t.Fatal("the original instance must hold the watcher lease")
+	}
+	return replica
+}
+
+func (w *agentWorld) assertAdmissionCredential(t *testing.T, kind sandrunv1.AgentCredential, want string) {
+	t.Helper()
+	var integrationID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT agent_integration_id FROM pending_agent_claims
+		WHERE organization_id = $1`, w.org.ID).Scan(&integrationID); err != nil {
+		t.Fatalf("load pending admission: %v", err)
+	}
+	if got, err := w.l.Integrations.Credential(t.Context(), w.org.ID, integrationID, kind); err != nil || got != want {
+		t.Fatalf("the claim's credential was unavailable or changed: %v", err)
+	}
 }
 
 type admissionFault uint8
