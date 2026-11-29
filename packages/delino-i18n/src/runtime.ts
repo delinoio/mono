@@ -38,6 +38,7 @@ export type PluralBase<K extends string> = K extends `${infer B}.other`
   : never;
 
 const placeholder = /\{([A-Za-z_][\w.]*)\}/gu;
+const sourcePluralRules = new Intl.PluralRules("en");
 
 /**
  * Replaces each `{name}` placeholder with its value. A placeholder without a
@@ -128,13 +129,11 @@ export class Translator<K extends string = string> {
 
   /** Returns the raw catalog text of `key`. */
   text(key: K): string {
-    const value = ownText(this.messages, key) ?? ownText(this.source, key);
-    if (value === undefined) {
-      // A missing source key is a programming error; show the key.
-      console.error("i18n_missing_key", { key, lang: this.lang });
-      return key;
-    }
-    return value;
+    return (
+      ownText(this.messages, key) ??
+      ownText(this.source, key) ??
+      this.#missingText(key)
+    );
   }
 
   /** Returns the text of `key` with its placeholders replaced. */
@@ -147,17 +146,21 @@ export class Translator<K extends string = string> {
    * placeholder receives the count formatted for the language.
    */
   plural(base: PluralBase<K>, count: number, values?: FormatValues): string {
-    const category = this.#rules.select(count);
-    const key = `${base}.${category}`;
     const fallback = `${base}.${PluralCategory.Other}`;
-    const chosen = (
-      Object.hasOwn(this.messages, key) || Object.hasOwn(this.source, key)
-        ? key
-        : fallback
-    ) as K;
-    return this.t(chosen, {
+    const template =
+      ownText(this.messages, `${base}.${this.#rules.select(count)}`) ??
+      ownText(this.messages, fallback) ??
+      ownText(this.source, `${base}.${sourcePluralRules.select(count)}`) ??
+      ownText(this.source, fallback) ??
+      this.#missingText(fallback);
+    return interpolate(template, {
       count: new Intl.NumberFormat(this.lang).format(count),
       ...values,
     });
+  }
+
+  #missingText(key: string): string {
+    console.error("i18n_missing_key", { key, lang: this.lang });
+    return key;
   }
 }
