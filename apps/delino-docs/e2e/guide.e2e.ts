@@ -107,6 +107,60 @@ describe("languages", () => {
   });
 });
 
+describe("localized header navigation", () => {
+  for (const { route, headerName, sidebarName } of [
+    {
+      route: "/guide/introduction",
+      headerName: /^Navigation menu$/,
+      sidebarName: /^Menu$/,
+    },
+    {
+      route: "/ko/guide/introduction",
+      headerName: /^탐색 메뉴$/,
+      sidebarName: /^메뉴$/,
+    },
+  ]) {
+    for (const { width, panelSelector } of [
+      { width: 768, panelSelector: ".rp-nav-screen--open" },
+      { width: 769, panelSelector: ".rp-nav-menu__others-mobile__container" },
+    ]) {
+      test(`activates the named header button on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const trigger = screen.getByRole("button", headerName);
+        await expect(trigger).toBeVisible();
+        const sidebar = screen.getByRole("button", sidebarName);
+        await expect(sidebar).toBeVisible();
+        await expect(browser.locator(panelSelector)).not.toBeVisible();
+
+        for (let step = 0; step < 8; step++) {
+          await browser.keyboard.press("Tab");
+          if (
+            await browser.evaluate(
+              () =>
+                document.activeElement?.matches(".rp-nav-hamburger") ?? false,
+            )
+          ) {
+            break;
+          }
+        }
+        await expect(trigger).toBeFocused();
+        await app.screenshot("localized-header-navigation-focused");
+
+        await browser.keyboard.press("Enter");
+        await expect(browser.locator(panelSelector)).toBeVisible();
+        await app.screenshot("localized-header-navigation-open");
+      });
+    }
+  }
+});
+
 describe("compact navigation focus", () => {
   const smallTrigger = ".rp-nav-hamburger__sm";
   const mediumTrigger = ".rp-nav-hamburger__md";
