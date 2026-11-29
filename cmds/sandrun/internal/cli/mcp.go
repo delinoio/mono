@@ -4,12 +4,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"regexp"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/cmds/sandrun/internal/mcpserver"
 	"github.com/delinoio/mono/go/sandrun"
 )
@@ -52,23 +54,8 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	logger := slog.New(newLogHandler(a.env.Stderr, a.color, level))
 	// The SDK client logs through the same handler.
 	a.logger = logger
-	// Serialize SDK initialization across tool calls. If it fails, the next
-	// call tries again and can load credentials saved by sandrun login.
-	clientLock := make(chan struct{}, 1)
 	srv := mcpserver.New(mcpserver.Config{
-		Client: func(ctx context.Context) (*sandrun.Client, error) {
-			select {
-			case clientLock <- struct{}{}:
-				defer func() { <-clientLock }()
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			client, err := a.sdkWithTokenSource(a.mcpTokenSource)
-			return client, describeCredentialError(err)
-		},
+		Client:         a.mcpClientFactory(),
 		OrganizationID: org,
 		PassEnv:        passEnv,
 		LookupEnv:      a.env.LookupEnv,
@@ -84,13 +71,66 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	return err
 }
 
-// mcpTokenSource lets the caller return on cancellation while a successful
-// refresh still holds the refresh gate through conditional publication.
-func (a *app) mcpTokenSource() (sandrun.TokenSource, error) {
-	source, err := a.tokenSource()
-	if err != nil {
-		return nil, err
+// mcpClientFactory shares one client per sign-in session. Each tool keeps
+// the client it acquired, including when a later tool loads a new session.
+func (a *app) mcpClientFactory() func(context.Context) (*sandrun.Client, error) {
+	key := a.getenv(EnvAPIKey)
+	clientLock := make(chan struct{}, 1)
+	var client *sandrun.Client
+	var sessionID string
+	return func(ctx context.Context) (*sandrun.Client, error) {
+		select {
+		case clientLock <- struct{}{}:
+			defer func() { <-clientLock }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if key != "" {
+			if client == nil {
+				c, err := a.newSDK(key, nil)
+				if err != nil {
+					return nil, describeCredentialError(err)
+				}
+				client = c
+			}
+			return client, nil
+		}
+
+		st, err := a.store()
+		if err != nil {
+			return nil, err
+		}
+		deadline, _ := ctx.Deadline()
+		creds, err := st.LoadContext(ctx, deadline)
+		if errors.Is(err, credstore.ErrNotFound) {
+			client = nil
+			return nil, errNoCredential
+		}
+		if err != nil {
+			return nil, err
+		}
+		if client != nil && creds.SessionID == sessionID {
+			return client, nil
+		}
+		source, err := a.logtoTokenSource(st, creds)
+		if err != nil {
+			return nil, err
+		}
+		c, err := a.newSDK("", cancelableMCPTokenSource(source))
+		if err != nil {
+			return nil, describeCredentialError(err)
+		}
+		client, sessionID = c, creds.SessionID
+		return client, nil
 	}
+}
+
+// cancelableMCPTokenSource lets the caller return on cancellation while a
+// successful refresh still holds the gate through conditional publication.
+func cancelableMCPTokenSource(source sandrun.TokenSource) sandrun.TokenSource {
 	type result struct {
 		token string
 		err   error
@@ -115,7 +155,7 @@ func (a *app) mcpTokenSource() (sandrun.TokenSource, error) {
 			}
 			return r.token, r.err
 		}
-	}, nil
+	}
 }
 
 // describeCredentialError keeps a credential error readable for the agent.

@@ -152,6 +152,11 @@ func (a *app) tokenSource() (sandrun.TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	return a.logtoTokenSource(st, creds)
+}
+
+// logtoTokenSource binds token requests to the loaded sign-in session.
+func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials) (sandrun.TokenSource, error) {
 	// The tokens belong to the tenant, the application and the resource
 	// that issued them; a configuration that names others must not use
 	// them.
