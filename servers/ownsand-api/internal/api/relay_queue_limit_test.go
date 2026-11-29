@@ -77,6 +77,11 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			plane := env.App.Plane
+			g := plane.Grants.Get(grant.GetGrantId())
+			if g == nil {
+				t.Fatal("the grant is gone")
+			}
 			client := ownsandv1connect.NewRelayServiceClient(srv.Client(), srv.URL)
 			result := make(chan acceptanceResult, 1)
 			go func() {
@@ -149,9 +154,19 @@ func TestRelayExecQueueLimitEndsLikeRotation(t *testing.T) {
 					t.Fatalf("unaccepted Exec = %v, want the queue limit diagnostic", got.err)
 				}
 			}
-			peer.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{EchoRequested: true}))
-			peer.WaitFrame("keepalive after both Exec calls ended", func(f *ownsandv1.DataFrame) bool {
-				return f.GetRelayKeepalive() != nil
+			conn := plane.Relays.Get(g.DeviceID, g.ChannelGen)
+			if conn == nil {
+				t.Fatal("the relay connection is gone")
+			}
+			// The marker follows every close queued before the Exec calls ended.
+			// A keepalive echo can overtake frames in this FIFO queue.
+			marker, err := conn.Open(ctx, "queue-limit-marker", sandboxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer marker.Close(false)
+			peer.WaitFrame("stream-open marker after both Exec calls ended", func(f *ownsandv1.DataFrame) bool {
+				return f.GetStreamId() == marker.ID && f.GetRelayStreamOpen() != nil
 			})
 			closes := 0
 			for _, frame := range peer.Frames() {
