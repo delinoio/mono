@@ -12,10 +12,15 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import yaml from "js-yaml";
 
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
 export const fingerprint = (text) =>
-  createHash("sha256")
-    .update(text.replace(/\r\n/gu, "\n").trim())
-    .digest("hex");
+  sha256(text.replace(/\r\n/gu, "\n").trim());
+
+function unitFingerprint({ text, markdown }) {
+  return markdown ? fingerprint(text) : sha256(text);
+}
+
 export const json = async (path) => JSON.parse(await readFile(path, "utf8"));
 export async function optionalJson(path, fallback = {}) {
   try {
@@ -458,7 +463,7 @@ export async function inspect(project) {
       }
       if (
         invalid ||
-        project.state[locale.lang]?.[unit.id] !== fingerprint(unit.text)
+        project.state[locale.lang]?.[unit.id] !== unitFingerprint(unit)
       ) {
         pending.push({ locale, unit });
         issues.push(
@@ -589,7 +594,7 @@ async function generateProject(project, translate, lang, concurrency) {
             messages[unit.key] = result[unit.id];
           }
           project.state[locale.lang] ??= {};
-          project.state[locale.lang][unit.id] = fingerprint(unit.text);
+          project.state[locale.lang][unit.id] = unitFingerprint(unit);
         }
         await writeJson(
           join(project.root, `i18n/messages/${locale.lang}.json`),
