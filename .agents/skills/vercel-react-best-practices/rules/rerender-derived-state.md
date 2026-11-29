@@ -23,7 +23,7 @@ function Sidebar() {
 
 ```tsx
 function Sidebar() {
-  const isMobile = useMediaQuery('(max-width: 767px)')
+  const isMobile = useMediaQuery('(width < 768px)')
   return <nav className={isMobile ? 'mobile' : 'desktop'} />
 }
 ```
