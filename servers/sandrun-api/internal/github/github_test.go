@@ -5,6 +5,7 @@ package github_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1766,6 +1767,79 @@ func TestLinkFlow(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	const code = "test-install-state-expiry-code"
+	const invalidState = "invalid state: unknown, expired, already used or created by another user or organization; start the installation again"
+	w.gh.AddInstallation(501, "acme", "Organization", "octo")
+	w.gh.AddCode(code, "octo")
+	link := func(user, state string) error {
+		_, err := w.env.User(user).GitHub.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+			OrganizationId: w.org.ID, GithubInstallationId: 501, Code: code, State: state,
+		}))
+		return err
+	}
+	rejected := func(label string, err error, wantExchanges int) {
+		t.Helper()
+		wantCode(t, label, err, connect.CodeInvalidArgument)
+		wantLinkErrorMessage(t, err, invalidState)
+		if got := w.gh.Calls("exchange_oauth_code"); got != wantExchanges {
+			t.Fatalf("%s: OAuth exchanges = %d, want %d", label, got, wantExchanges)
+		}
+	}
+	pool := w.env.DB.Pool
+	assertStateStored := func(state string) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(state))
+		var exists bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_install_states WHERE state_hash = $1)", hash[:]).Scan(&exists); err != nil || !exists {
+			t.Fatalf("expired state still stored = %v, error = %v", exists, err)
+		}
+	}
+	beforeExpiry := w.installState(t, w.org.Admin)
+	atExpiry := w.installState(t, w.org.Admin)
+	w.env.Clock.Advance(10*time.Minute - time.Microsecond)
+	rejected("wrong user", link(w.org.Owner, beforeExpiry), 0)
+	if err := link(w.org.Admin, beforeExpiry); err != nil {
+		t.Fatalf("one microsecond before expiry: %v", err)
+	}
+	rejected("replay", link(w.org.Admin, beforeExpiry), 1)
+	w.env.Clock.Advance(time.Microsecond)
+	rejected("at expiry", link(w.org.Admin, atExpiry), 1)
+	assertStateStored(atExpiry)
+
+	waiting := w.installState(t, w.org.Admin)
+	hash := sha256.Sum256([]byte(waiting))
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var blocker int32
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM github_install_states WHERE state_hash = $1 FOR UPDATE", hash[:]).Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Clock.Advance(10*time.Minute - time.Microsecond)
+	result := make(chan error, 1)
+	go func() { result <- link(w.org.Admin, waiting) }()
+	waitForGitHubTestLockMatchingSQL(t, ctx, pool, []int32{blocker}, "%github_install_states%")
+	w.env.Clock.Advance(2 * time.Microsecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		rejected("expired while waiting for row lock", err, 1)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	assertStateStored(waiting)
 }
 
 func TestLinkGitHubInstallationContention(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -104,13 +105,12 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	// The state is single-use: it is consumed before the GitHub calls, so a
 	// failed link needs a new installation URL.
 	stateHash := hashState(m.GetState())
-	tag, err := s.DB.Pool.Exec(ctx, "DELETE FROM github_install_states WHERE state_hash = $1 AND organization_id = $2 AND user_id = $3 AND expire_time > $4",
-		stateHash, c.OrganizationID, c.UserID, s.NowUTC())
+	err = l.consumeInstallState(ctx, c, stateHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, l.installStateError(ctx, c, stateHash)
+	}
 	if err != nil {
 		return nil, s.Internal(ctx, "consume install state", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, l.installStateError(ctx, c, stateHash)
 	}
 	token, err := l.gh.ExchangeCode(ctx, m.GetCode())
 	if errors.Is(err, githubapi.ErrBadCode) {
@@ -196,6 +196,24 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		slog.Int64("github_installation_id", ghID), slog.Int64("github_runner_group_id", group.ID))
 	s.WorkChanged(c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.LinkGitHubInstallationResponse{Installation: out.proto()}), nil
+}
+
+func (l *Layer) consumeInstallState(ctx context.Context, caller api.Caller, stateHash []byte) error {
+	s := l.svc
+	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var expireTime time.Time
+		if err := tx.QueryRow(ctx, `SELECT expire_time FROM github_install_states
+			WHERE state_hash = $1 AND organization_id = $2 AND user_id = $3 FOR UPDATE`,
+			stateHash, caller.OrganizationID, caller.UserID).Scan(&expireTime); err != nil {
+			return err
+		}
+		// Sample the clock after PostgreSQL grants the row lock.
+		if !s.NowUTC().Before(expireTime) {
+			return pgx.ErrNoRows
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM github_install_states WHERE state_hash = $1", stateHash)
+		return err
+	})
 }
 
 func installationLinkConflict(existing *Installation, organizationID string) error {
