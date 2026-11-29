@@ -42,6 +42,39 @@ describe("Markdown", () => {
     );
   });
 
+  test("scopes generated footnote links to each message", () => {
+    const { container } = render(
+      <>
+        <Markdown text={"First[^note] again[^note].\n\n[^note]: First note."} />
+        <Markdown text={"Second[^note].\n\n[^note]: Second note."} />
+      </>,
+    );
+    const messages = [...container.querySelectorAll(".markdown")];
+    const ids = [...container.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(messages).toHaveLength(2);
+    for (const [index, message] of messages.entries()) {
+      const references = [...message.querySelectorAll("a[data-footnote-ref]")];
+      const returns = [...message.querySelectorAll("a[data-footnote-backref]")];
+      const note = message.querySelector(".footnotes li");
+      const label = message.querySelector(".footnotes h3");
+      expect(note?.textContent).toContain(
+        index === 0 ? "First note." : "Second note.",
+      );
+      expect(references).toHaveLength(index === 0 ? 2 : 1);
+      expect(returns).toHaveLength(references.length);
+      for (const [referenceIndex, reference] of references.entries()) {
+        expect(reference.getAttribute("href")).toBe(`#${note?.id}`);
+        expect(reference.getAttribute("aria-describedby")).toBe(label?.id);
+        expect(reference.hasAttribute("target")).toBe(false);
+        expect(returns[referenceIndex]?.getAttribute("href")).toBe(
+          `#${reference.id}`,
+        );
+        expect(returns[referenceIndex]?.hasAttribute("target")).toBe(false);
+      }
+    }
+  });
+
   test("does not render raw HTML", () => {
     const { container } = render(
       <Markdown
@@ -56,7 +89,7 @@ describe("Markdown", () => {
     const { container } = render(
       <Markdown
         text={
-          "[docs](https://example.com/docs) [bad](javascript:alert(1)) ![img](data:image/png;base64,AA)"
+          "[docs](https://example.com/docs) [bad](javascript:alert(1)) [fragment](#user-content-fn-note) ![img](data:image/png;base64,AA)"
         }
       />,
     );
@@ -65,6 +98,7 @@ describe("Markdown", () => {
     expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
     expect(links[0]?.getAttribute("target")).toBe("_blank");
     expect(links[1]?.hasAttribute("href")).toBe(false);
+    expect(links[2]?.hasAttribute("href")).toBe(false);
     expect(container.querySelector("img")?.hasAttribute("src")).toBe(false);
   });
 });

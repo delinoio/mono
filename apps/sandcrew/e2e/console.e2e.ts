@@ -1177,6 +1177,53 @@ describe("chat view", () => {
     await app.screenshot("metadata-long-title-320px");
   });
 
+  test("navigates Markdown footnotes within each message", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, path);
+    const composer = screen.getByLabel("Message");
+    const send = screen.getByRole("button", "Send", { exact: true });
+    const labels = ["First footnote", "Second footnote"];
+    for (const label of labels) {
+      await composer.fill(
+        `${label} reference[^note].\n\n[^note]: ${label} text.`,
+      );
+      await send.tap();
+      await expect(
+        browser.locator(`.chat-agent .markdown:has-text("${label} reference")`),
+      ).toBeVisible();
+    }
+
+    for (const label of labels) {
+      const message = `.chat-user .markdown:has-text("${label} reference")`;
+      const reference = browser.locator(`${message} a[data-footnote-ref]`);
+      const back = browser.locator(`${message} a[data-footnote-backref]`);
+      const noteTarget = browser.locator(`${message} .footnotes li:target`);
+      const referenceTarget = browser.locator(
+        `${message} a[data-footnote-ref]:target`,
+      );
+
+      await reference.tap();
+      await expect(noteTarget).toBeVisible();
+      await back.tap();
+      await expect(referenceTarget).toBeFocused();
+
+      await browser.keyboard.press("Enter");
+      await expect(noteTarget).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(back).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(referenceTarget).toBeFocused();
+      expect(new URL(await browser.url()).pathname).toBe(path);
+      await app.screenshot(
+        `chat-markdown-${label.toLowerCase().replace(" ", "-")}`,
+      );
+    }
+  });
+
   for (const width of [320, 1280]) {
     test(`fits a wide Markdown image at ${width} px`, async ({
       app,

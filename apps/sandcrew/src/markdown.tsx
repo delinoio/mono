@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ComponentProps } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { createContext, useContext, useId, type ComponentProps } from "react";
+import ReactMarkdown, {
+  type Components,
+  type ExtraProps,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 const SAFE_PROTOCOLS: ReadonlySet<string> = new Set([
@@ -19,11 +23,36 @@ export function safeHref(raw: string): string | undefined {
   }
 }
 
-/** Opens agent links in a new tab without access to the console window. */
-function ExternalLink({
-  node: _node,
-  ...props
-}: ComponentProps<"a"> & { node?: unknown }) {
+const FootnoteLabelIdContext = createContext("");
+
+const transformUrl: UrlTransform = (url, key, node) => {
+  // Only the Markdown processor can add these markers. Raw HTML is disabled.
+  if (
+    key === "href" &&
+    node.tagName === "a" &&
+    url.startsWith("#") &&
+    (node.properties.dataFootnoteRef === true ||
+      node.properties.dataFootnoteBackref === "")
+  ) {
+    return url;
+  }
+  return safeHref(url);
+};
+
+function MessageLink({ node, ...props }: ComponentProps<"a"> & ExtraProps) {
+  const footnoteLabelId = useContext(FootnoteLabelIdContext);
+  if (props.href?.startsWith("#")) {
+    return (
+      <a
+        {...props}
+        aria-describedby={
+          node?.properties.dataFootnoteRef === true
+            ? footnoteLabelId
+            : undefined
+        }
+      />
+    );
+  }
   return <a {...props} target="_blank" rel="noopener noreferrer" />;
 }
 
@@ -32,7 +61,14 @@ function MessageHeading({
   node: _node,
   ...props
 }: ComponentProps<"h3"> & { node?: unknown }) {
-  return <h3 {...props} />;
+  // The Markdown processor gives every footnote heading the same label ID.
+  const footnoteLabelId = useContext(FootnoteLabelIdContext);
+  return (
+    <h3
+      {...props}
+      id={props.id === "footnote-label" ? footnoteLabelId : props.id}
+    />
+  );
 }
 
 function MessageSubheading({
@@ -50,7 +86,7 @@ function CodeBlock({
 }
 
 const COMPONENTS: Components = {
-  a: ExternalLink,
+  a: MessageLink,
   h1: MessageHeading,
   h2: MessageHeading,
   h3: MessageSubheading,
@@ -63,20 +99,24 @@ const COMPONENTS: Components = {
 /**
  * Renders a user or agent message as GitHub Flavored Markdown with
  * `react-markdown` and `remark-gfm`. Agent output is untrusted content:
- * raw HTML is dropped, links and images keep only http, https and mailto
- * URLs, and links open with `rel="noopener noreferrer"`.
+ * raw HTML is dropped. Content-authored links and images keep only http,
+ * https and mailto URLs. Generated footnote links stay within this message.
  */
 export function Markdown({ text }: { text: string }) {
+  const footnotePrefix = `sandcrew-footnote-${useId()}-`;
   return (
     <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        skipHtml
-        urlTransform={(url) => safeHref(url)}
-        components={COMPONENTS}
-      >
-        {text}
-      </ReactMarkdown>
+      <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
+          skipHtml
+          urlTransform={transformUrl}
+          components={COMPONENTS}
+        >
+          {text}
+        </ReactMarkdown>
+      </FootnoteLabelIdContext.Provider>
     </div>
   );
 }
