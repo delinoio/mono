@@ -444,10 +444,10 @@ if (process.argv[2] === "--fixture") {
     },
   );
 
-  for (const [requests, code] of [
-    [["SIGINT"], 130],
-    [["SIGTERM"], 143],
-    [["SIGQUIT", "SIGINT"], 131],
+  for (const [requests, forwarded, code] of [
+    [["SIGINT"], ["SIGINT"], 130],
+    [["SIGTERM"], ["SIGTERM"], 143],
+    [["SIGQUIT", "SIGINT"], ["SIGTERM", "SIGINT"], 131],
   ]) {
     test(
       `${requests.join(" then ")} reaches the server once per request and stops its descendants after drain (status ${code})`,
@@ -468,7 +468,7 @@ if (process.argv[2] === "--fixture") {
           await waitFor(
             run,
             () => observedSignals(run).length > index,
-            `the server to receive ${signal}`,
+            `the server to receive ${forwarded[index]}`,
           );
         }
         assert.equal(run.exit, null, "the launcher exited before its phase");
@@ -484,7 +484,7 @@ if (process.argv[2] === "--fixture") {
         );
         assert.deepEqual(await run.exited, { code, signal: null });
         await run.closed;
-        assert.deepEqual(observedSignals(run), requests);
+        assert.deepEqual(observedSignals(run), forwarded);
         assert.deepEqual(observedSignals(run, "descendant_signal"), []);
         assert.equal(
           run.records.filter(({ event }) => event === "completed").length,

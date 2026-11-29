@@ -7,8 +7,9 @@
 // directory. On Windows, the launcher starts both phases directly and owns
 // the directory. The launcher waits for shutdown and cleanup before exiting.
 // It forwards SIGINT, SIGTERM and SIGQUIT toward the active phase, except for
-// SIGINT that the Windows console delivers. A stop before the server starts
-// prevents server startup.
+// SIGINT that the Windows console delivers. On POSIX, the server receives
+// SIGTERM for a SIGQUIT request. A stop before the server starts prevents
+// server startup.
 //
 // The server needs Postgres and SANDRUN_SECRET_KEYS. A value that is empty or
 // consists only of ASCII white space counts as unset for DATABASE_URL,
@@ -164,7 +165,11 @@ function supervise(phase, command, args) {
       // relays OS signals, and only before a group stop.
       if (!isBuild && !stoppingGroup) {
         serverStopRequested = true;
-        child?.kill(signal);
+        // Go treats SIGQUIT as a diagnostic exit. Use the server's graceful
+        // SIGTERM path while the launcher retains the original stop status.
+        child?.kill(
+          signal === ForwardedSignal.Quit ? ForwardedSignal.Terminate : signal,
+        );
       }
     });
   }
