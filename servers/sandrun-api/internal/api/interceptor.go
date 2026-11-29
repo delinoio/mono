@@ -259,20 +259,20 @@ func (a *Authenticator) Authenticate(ctx context.Context, header, client string)
 	return auth.Principal{Kind: auth.PrincipalUser, UserID: sub}, nil
 }
 
-// apiKey checks the client address limit before validating a personal API key.
-// A failed validation charges the client bucket, then checks and charges the
-// display prefix bucket.
+// apiKey reserves a client address token before validating a personal API key.
+// Invalid keys keep the charge and count toward the display prefix limit.
+// Valid keys and storage errors return the reserved token.
 func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.Principal, error) {
 	s := a.Service
+	refund := func() {}
 	if client != "" {
-		if ok, retry := s.Limits.PerClient.Peek(client); !ok {
+		ok, retry, release := s.Limits.PerClient.Reserve(client)
+		if !ok {
 			return auth.Principal{}, ErrRateLimited(retry)
 		}
+		refund = release
 	}
 	fail := func() (auth.Principal, error) {
-		if client != "" {
-			s.Limits.PerClient.Allow(client, 1)
-		}
 		prefix := auth.DisplayPrefix(auth.SecretAPIKey, token)
 		if ok, retry := s.Limits.PerPrefix.Allow("apikey:"+prefix, 1); !ok {
 			// Keep only the display prefix bytes in the warning state and log.
@@ -302,11 +302,13 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 		return fail()
 	}
 	if err != nil {
+		refund()
 		return auth.Principal{}, s.Internal(ctx, "load api key", err)
 	}
 	if revoked != nil || (expires != nil && !s.NowUTC().Before(*expires)) {
 		return fail()
 	}
+	refund()
 	return auth.Principal{Kind: auth.PrincipalAPIKey, UserID: userID, APIKeyID: keyID, OrganizationID: orgID}, nil
 }
 

@@ -250,21 +250,89 @@ func TestAPIKeyFailureRateLimit(t *testing.T) {
 	}
 }
 
-func TestValidAPIKeyTakesNoRateLimitToken(t *testing.T) {
+func TestAPIKeyClientLimitConcurrentFailures(t *testing.T) {
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)
-	limits.PerClient = ratelimit.New(10.0/60, 10, clock)
+	limits.PerPrefix = ratelimit.New(1000, 1000, clock)
+	limits.PerClient = ratelimit.New(0.001, 5, clock)
+	env = testenv.New(t, withFakeDevSessions(), testenv.WithLimits(limits))
+	orgID, _ := newRateLimitTestKey(t, env)
+
+	const requests = 40
+	keys := make([]string, requests)
+	for i := range keys {
+		key, err := auth.NewSecret(auth.SecretAPIKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = key.Value
+	}
+
+	start := make(chan struct{})
+	results := make(chan connect.Code, requests)
+	for _, key := range keys {
+		go func() {
+			<-start
+			results <- connect.CodeOf(listProfiles(env.Bearer(key), orgID))
+		}()
+	}
+	close(start)
+	counts := make(map[connect.Code]int)
+	for range requests {
+		counts[<-results]++
+	}
+	if counts[connect.CodeUnauthenticated] != 5 || counts[connect.CodeResourceExhausted] != 35 {
+		t.Fatalf("Connect status counts: %v, want 5 unauthenticated and 35 resource_exhausted", counts)
+	}
+	t.Log("40 requests returned 5 unauthenticated and 35 resource_exhausted")
+}
+
+func TestValidAPIKeyRefundsClientToken(t *testing.T) {
+	var env *testenv.Env
+	clock := func() time.Time { return env.Clock.Now() }
+	limits := tightLimits(clock)
+	limits.PerClient = ratelimit.New(0.001, 5, clock)
 	env = testenv.New(t, withFakeDevSessions(), testenv.WithLimits(limits))
 	orgID, secret := newRateLimitTestKey(t, env)
 
 	for i := 0; i < 20; i++ {
 		wantCode(t, "valid key", listProfiles(env.Bearer(secret), orgID), ok)
 	}
-	prefix := auth.DisplayPrefix(auth.SecretAPIKey, secret)
-	for i := 0; i < 10; i++ {
-		wantCode(t, "bad key", listProfiles(env.Bearer(prefix+"AAAA"), orgID), connect.CodeUnauthenticated)
+	// Change the hash while keeping the key format and display prefix.
+	bad := secret[:len(secret)-2] + "AA"
+	if bad == secret {
+		bad = secret[:len(secret)-2] + "BA"
 	}
+	for range 5 {
+		wantCode(t, "bad key", listProfiles(env.Bearer(bad), orgID), connect.CodeUnauthenticated)
+	}
+	wantCode(t, "sixth invalid key", listProfiles(env.Bearer(bad), orgID), connect.CodeResourceExhausted)
+	wantCode(t, "valid key with an exhausted client bucket", listProfiles(env.Bearer(secret), orgID), connect.CodeResourceExhausted)
+	t.Log("20 valid calls succeeded, 5 invalid calls returned unauthenticated, and the empty bucket rejected both keys")
+}
+
+func TestAPIKeyLookupErrorRefundsClientToken(t *testing.T) {
+	var env *testenv.Env
+	clock := func() time.Time { return env.Clock.Now() }
+	limits := tightLimits(clock)
+	limits.PerClient = ratelimit.New(0.001, 1, clock)
+	env = testenv.New(t, withFakeDevSessions(), testenv.WithLimits(limits))
+	orgID, secret := newRateLimitTestKey(t, env)
+	client := env.Bearer(secret)
+
+	// Make the key query fail while leaving the isolated fixture reachable.
+	if _, err := env.DB.Pool.Exec(t.Context(), "ALTER TABLE api_keys RENAME TO unavailable_api_keys"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		wantCode(t, "key lookup storage error", listProfiles(client, orgID), connect.CodeInternal)
+	}
+	if _, err := env.DB.Pool.Exec(t.Context(), "ALTER TABLE unavailable_api_keys RENAME TO api_keys"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "valid key after storage recovery", listProfiles(client, orgID), ok)
+	t.Log("both failed reads returned internal and the valid call succeeded after storage recovered")
 }
 
 func TestAPIKeyFailureWithExhaustedPrefixTakesClientToken(t *testing.T) {
