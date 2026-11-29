@@ -46,6 +46,8 @@ const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
 const vpsEnv = { ...baseEnv };
+delete vpsEnv.VPS_LOCK_TIMEOUT;
+delete vpsEnv.VPS_PROXY_LOCK_TIMEOUT;
 delete vpsEnv.VPS_STOP_TIMEOUT;
 const provider = join(root, "scripts/ci/deploy-provider.sh");
 // The scripts need Bash 4.4 or newer (`mapfile`, empty arrays under `set -u`);
