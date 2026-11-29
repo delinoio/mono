@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
+import de from "../i18n/messages/de.json";
+import en from "../i18n/messages/en.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
+import ptBR from "../i18n/messages/pt-BR.json";
 
 // The suite runs the development server with PUBLIC_SANDCREW_MOCK_API=true
 // (see e2e.config.ts): an in-browser fake control plane and a fake signed-in
@@ -127,6 +132,76 @@ describe("organization picker", () => {
       ),
     ).toEqual(null);
   });
+});
+
+describe("localized account navigation", () => {
+  for (const [lang, messages] of Object.entries({
+    en,
+    de,
+    fr,
+    es,
+    "pt-BR": ptBR,
+  })) {
+    test(`keeps the ${lang} account controls reachable at 320 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, "/");
+      await browser.evaluate((language) => {
+        localStorage.setItem("delino.language", language);
+        return null;
+      }, lang);
+      await browser.setViewport({ width: 320, height: 720 });
+
+      for (const [page, path] of [
+        ["picker", "/"],
+        ["organization", `/orgs/${ACME}/sessions`],
+      ]) {
+        await app.open(path);
+
+        const language = screen.getByRole(
+          "combobox",
+          messages["common.language"],
+        );
+        const settings = screen.getByRole(
+          "link",
+          messages["shell.accountSettings"],
+        );
+        const signOut = screen.getByRole("button", messages["shell.signOut"]);
+        await expect(language).toBeVisible();
+        await expect(settings).toHaveAttribute(
+          "href",
+          "https://accounts.delino.io",
+        );
+        await expect(signOut).toBeVisible();
+        if (page === "organization") {
+          await expect(
+            screen.getByRole("combobox", messages["shell.organization"]),
+          ).toBeVisible();
+        }
+
+        expect(
+          await browser.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(320);
+        await app.screenshot(`account-controls-${lang}-${page}`);
+
+        await browser.keyboard.press("Tab"); // Brand link
+        if (page === "organization") await browser.keyboard.press("Tab"); // Organization switcher
+        await browser.keyboard.press("Tab");
+        await expect(language).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(screen.getByRole("option", "English")).toBeVisible();
+        await app.screenshot(`account-language-${lang}-${page}`);
+        await browser.keyboard.press("Escape");
+        await expect(language).toBeFocused();
+        await browser.keyboard.press("Tab");
+        await expect(settings).toBeFocused();
+        await browser.keyboard.press("Tab");
+        await expect(signOut).toBeFocused();
+      }
+    });
+  }
 });
 
 describe("session list", () => {
