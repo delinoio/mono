@@ -1473,7 +1473,32 @@ func TestQueuedJobsShareProfileLock(t *testing.T) {
 func TestInstallationSuspendedAndDeleted(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
-	w.link(t, 501, "acme")
+	installationID := w.link(t, 501, "acme").GetInstallationId()
+	if installationID == "" {
+		t.Fatal("LinkGitHubInstallation returned no installation ID")
+	}
+	member := w.env.User(w.org.Member).GitHub
+	assertInstallationState := func(event string, want sandrunv1.GitHubInstallationState) {
+		t.Helper()
+		list, err := member.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
+		if err != nil {
+			t.Fatalf("ListGitHubInstallations after %s: %v", event, err)
+		}
+		if list == nil || list.Msg == nil {
+			t.Fatalf("ListGitHubInstallations after %s returned no response message", event)
+		}
+		installations := list.Msg.GetInstallations()
+		if len(installations) != 1 {
+			t.Fatalf("ListGitHubInstallations after %s returned %d installations, want 1", event, len(installations))
+		}
+		installation := installations[0]
+		if got := installation.GetInstallationId(); got != installationID {
+			t.Fatalf("ListGitHubInstallations after %s returned installation ID %q, want %q", event, got, installationID)
+		}
+		if got := installation.GetState(); got != want {
+			t.Fatalf("installation %q state after %s = %v, want %v", installationID, event, got, want)
+		}
+	}
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
@@ -1487,10 +1512,7 @@ func TestInstallationSuspendedAndDeleted(t *testing.T) {
 
 	w.gh.SetSuspended(501, true)
 	w.send(t, "installation", installationEvent("suspend", 501, "acme"))
-	list, err := w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if err != nil || list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
-		t.Fatalf("list %v %v", list, err)
-	}
+	assertInstallationState("suspend", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED)
 	if q := w.requestOfJob(t, 2); q.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED || q.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED {
 		t.Fatalf("queued request %v", q)
 	}
@@ -1515,18 +1537,12 @@ func TestInstallationSuspendedAndDeleted(t *testing.T) {
 		t.Fatal("an unsuspended installation created no request")
 	}
 	w.send(t, "installation", installationEvent("deleted", 501, "acme"))
-	list, _ = w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		t.Fatal("not deleted")
-	}
+	assertInstallationState("deleted", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED)
 	if q := w.requestOfJob(t, 4); q.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
 		t.Fatalf("request %v", q)
 	}
 	w.send(t, "installation", installationEvent("unsuspend", 501, "acme"))
-	list, _ = w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		t.Fatal("a deleted installation became active")
-	}
+	assertInstallationState("unsuspend after deletion", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED)
 	w.l.GitHub.Wait()
 }
 
