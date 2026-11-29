@@ -300,6 +300,42 @@ describe("file read", () => {
   });
 
   describe("a recovery read that the agent does not accept", () => {
+    test("rejects acceptance at expiry before timer dispatch without delivering another chunk", async () => {
+      let jump = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + jump,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+        if (call.index === 0) {
+          yield file.accepted();
+          yield file.chunk(0, "a");
+          yield new Disconnect();
+          return;
+        }
+        jump = MIN - h.clock.now();
+        yield file.accepted();
+        yield file.chunk(1, "b");
+        yield file.end(2);
+      });
+
+      const chunks: string[] = [];
+      const read = async () => {
+        for await (const chunk of h.client.sandbox(SANDBOX).readFile("/data")) {
+          chunks.push(text(chunk));
+        }
+      };
+      const error = await h.clock.run(read()).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+      expect(error).toMatchObject({ code: Code.Unavailable });
+      expect(chunks).toEqual(["a"]);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
+      expect(h.clock.now()).toBeLessThan(MIN);
+    });
+
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();
       let continuation: AbortSignal | undefined;
@@ -591,6 +627,31 @@ describe("file write", () => {
     // One grant for the whole write.
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
   });
+
+  test.each(["different", "empty"] as const)(
+    "rejects a %s response write ID without retrying or sending later chunks",
+    async (mismatch) => {
+      const h = setup();
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: mismatch === "empty" ? "" : `${req.writeId}-other`,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+      const error = await h.clock
+        .run(
+          h.client
+            .sandbox(SANDBOX)
+            .writeFile("/out", new Uint8Array((1 << 20) + 1)),
+        )
+        .catch((failure) => failure);
+      expect(error).toBeInstanceOf(DataPathError);
+      expect((error as DataPathError).code).toBe(Code.Internal);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+    },
+  );
 
   test("uploads reused fragments that cross the chunk boundary in order", async () => {
     const h = setup();

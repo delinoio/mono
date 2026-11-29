@@ -119,7 +119,12 @@ import {
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
-import { invalidateServices, MAX_PAGE_SIZE, PAGE_SIZE } from "./api.ts";
+import {
+  createQueryClient,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+} from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -143,6 +148,35 @@ rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
     actualCodexGuestOses.getVerifiedCodexGuestOses,
   ),
 }));
+
+/**
+ * The query clients that the current test created. React Query keeps an
+ * unused query or mutation for its `gcTime` (5 minutes by default) behind a
+ * pending timer. The timer keeps the entry, its cached responses and, through
+ * the query and mutation functions, the transport and its mock state
+ * reachable after the render unmounts. This file runs in less time than that,
+ * so without `clearQueryClients` the worker heap keeps every client of every
+ * test and runs out of memory.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+function clearQueryClients() {
+  for (const queryClient of queryClients) {
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+  queryClients.clear();
+}
 
 const config = {
   apiOrigin: "https://api.test",
@@ -171,12 +205,14 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: options.staleTime },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = trackQueryClient(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: options.staleTime },
+        mutations: { retry: false },
+      },
+    }),
+  );
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -250,6 +286,14 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   return { transport, calls, mock };
 }
 
+/**
+ * Text query options that skip the UI SDK announcer. A field shows its error
+ * and the announcer repeats it 100ms later in a hidden live region that keeps
+ * the text after the field clears it. Queries for a field error use these
+ * options, so the result does not depend on how long the test takes.
+ */
+const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
+
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
@@ -262,6 +306,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearQueryClients();
 });
 
 describe("entry URLs during session restoration", () => {
@@ -276,6 +321,8 @@ describe("entry URLs during session restoration", () => {
   function openEntry(url: string, transport: Transport, isLoading = true) {
     window.history.replaceState(null, "", url);
     const historyLength = window.history.length;
+    // The app's own client defaults, created here so that the test can clear it.
+    const queryClient = trackQueryClient(createQueryClient());
     const tree = (isLoading: boolean, isAuthenticated: boolean) => (
       <StrictMode>
         <AuthContextProvider
@@ -289,7 +336,11 @@ describe("entry URLs during session restoration", () => {
             getAccessToken: async () => "token",
           }}
         >
-          <Console config={config} transport={transport} />
+          <Console
+            config={config}
+            transport={transport}
+            queryClient={queryClient}
+          />
         </AuthContextProvider>
       </StrictMode>
     );
@@ -572,11 +623,6 @@ describe("organizations", () => {
     );
     const toggle = screen.getByRole("button", { name: "Show invitation" });
     const error = "Paste the whole invitation link or the secret.";
-    // The field shows the error and the UI SDK announcer repeats it 100ms
-    // later in a hidden live region that keeps the text after the field
-    // clears it. Check only the field, so the result does not depend on how
-    // long the test takes to type.
-    const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
 
     expect(input.type).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
@@ -656,13 +702,18 @@ describe("leave organization confirmation", () => {
   function renderMembers(organizationId: string, userId: Auth["userId"]) {
     const path = `/orgs/${organizationId}/members`;
     window.history.replaceState(null, "", path);
+    // These tests check the Leave action, not roster pagination. The full
+    // Acme roster renders 200 rows with a role select each for the owner,
+    // which took more than 5 seconds on loaded CI runners.
     const { transport, calls } = gatedTransport(
       "RemoveMember",
-      createMockTransport({ failFirstAcmeMemberContinuation: false }),
+      createMockTransport({ fillAcmeRoster: false }),
     );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
+    const queryClient = trackQueryClient(
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      }),
+    );
     const invalidate = rs.spyOn(queryClient, "invalidateQueries");
     const auth: Auth = {
       isAuthenticated: true,
@@ -7776,7 +7827,11 @@ describe("invitations", () => {
     beforeList?: (signal: AbortSignal) => Promise<void> | undefined;
     revokeError?: ConnectError;
   } = {}) {
-    const mock = createMockTransport();
+    // The Members page shows invitations below the roster. These tests page
+    // invitations, not members, and the full Acme roster renders 200 rows
+    // with a role select each, which took more than 5 seconds on loaded CI
+    // runners.
+    const mock = createMockTransport({ fillAcmeRoster: false });
     const client = createClient(MemberService, mock);
     const listRequests: ListInvitationsRequest[] = [];
     const revokeRequests: RevokeInvitationRequest[] = [];
@@ -8183,12 +8238,15 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret."),
+      screen.getByText("Paste the invitation link or the secret.", visibleText),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText("Paste the invitation link or the secret."),
+      screen.queryByText(
+        "Paste the invitation link or the secret.",
+        visibleText,
+      ),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -8577,11 +8635,11 @@ describe("settings", () => {
     await act(async () => fireEvent.blur(input));
     expect(input.value).toBe(invalid);
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, String(stored));
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     expect(save.disabled).toBe(true);
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
@@ -8593,11 +8651,11 @@ describe("settings", () => {
     await refetch(1);
     expect(input.value).toBe("0");
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, "2147483647");
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     await click(save);
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toMatchObject({
