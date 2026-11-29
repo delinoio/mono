@@ -103,7 +103,15 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 	if opts.Binary == "" {
 		opts.Binary = "firecracker"
 	}
-	if p, err := exec.LookPath(opts.Binary); err == nil {
+	if !filepath.IsAbs(opts.Binary) && strings.ContainsRune(opts.Binary, filepath.Separator) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("fcrt: resolve firecracker executable: %w", err)
+		}
+		// Keep the relative path segments intact so links are followed
+		// before any ".." components, as they are in the original path.
+		opts.Binary = strings.TrimSuffix(cwd, string(filepath.Separator)) + string(filepath.Separator) + opts.Binary
+	} else if p, err := exec.LookPath(opts.Binary); err == nil {
 		opts.Binary = p
 	}
 	if opts.Network != nil {
