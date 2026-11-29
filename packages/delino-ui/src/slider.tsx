@@ -24,8 +24,8 @@ export type SliderProps = Omit<
   /**
    * The accessible names of the thumbs of a range, such as
    * `["Minimum price", "Maximum price"]`. A range has more than one value.
-   * A range thumb with no entry, or an empty entry, is named by `label` and
-   * its one-based position, such as "Price 1 of 2". A single thumb is named by
+   * An omitted, empty or whitespace-only entry uses `label` and the thumb's
+   * one-based position, such as "Price 1 of 2". A single thumb is named by
    * `label`, including a one-value array.
    */
   thumbLabels?: readonly string[];
@@ -152,7 +152,7 @@ export function Slider({
   const positionIdPrefix = React.useId();
   const hasThumbLabel = (index: number) => {
     const thumbLabel = thumbLabels?.[index];
-    return typeof thumbLabel === "string" && thumbLabel !== "";
+    return typeof thumbLabel === "string" && thumbLabel.trim() !== "";
   };
   const hasDescription =
     description !== undefined &&

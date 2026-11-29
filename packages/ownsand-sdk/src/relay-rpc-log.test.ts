@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError } from "@connectrpc/connect";
-import { describe, expect, test } from "@rstest/core";
+import { type CallOptions, Code, ConnectError } from "@connectrpc/connect";
+import { describe, expect, rs, test } from "@rstest/core";
 import { LogEvent, type LogRecord } from "./logger.ts";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { ExecFailureReason } from "@delino/ownsand-protos/v1/data_frame_pb";
@@ -166,6 +166,106 @@ describe("relay stream rpc records", () => {
 });
 
 describe("direct relay stream rpc records", () => {
+  describe("ReadFile while waiting for an access token", () => {
+    async function startRead(options: CallOptions) {
+      const entered = Promise.withResolvers<void>();
+      const token = Promise.withResolvers<string>();
+      const records: LogRecord[] = [];
+      let fetches = 0;
+      const { client, clock } = setup({
+        apiKey: undefined,
+        accessToken: () => {
+          entered.resolve();
+          return token.promise;
+        },
+        logger: (record) => records.push(record),
+        fetch: async () => {
+          fetches++;
+          throw new Error("unexpected fetch");
+        },
+      });
+      const outcome = client.relay
+        .readFile({ sandboxId: SANDBOX, path: "/f" }, options)
+        [Symbol.asyncIterator]()
+        .next()
+        .catch((error: unknown) => error);
+      await entered.promise;
+      expect(records).toEqual([]);
+      const expectRecord = (code: string) => {
+        expect(records).toEqual([
+          { event: LogEvent.Rpc, rpc: READ, durationMs: 0, code },
+        ]);
+        expect(fetches).toBe(0);
+      };
+      return { outcome, token, clock, expectRecord };
+    }
+
+    test.each([
+      { name: "default abort", reason: undefined, code: Code.Canceled },
+      {
+        name: "plain Error abort",
+        reason: new Error("synthetic plain abort reason"),
+        code: Code.Canceled,
+      },
+      {
+        name: "typed Connect abort",
+        reason: new ConnectError("synthetic typed abort reason", Code.Aborted),
+        code: Code.Aborted,
+      },
+    ])("logs the caller's Connect code for $name", async ({ reason, code }) => {
+      const controller = new AbortController();
+      const { outcome, token, clock, expectRecord } = await startRead({
+        signal: controller.signal,
+      });
+      controller.abort(reason);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error).toMatchObject({ code });
+      expectRecord(Code[code]);
+
+      token.resolve("synthetic late token");
+      await clock.settle();
+      expectRecord(Code[code]);
+    });
+
+    test("logs DeadlineExceeded when the Connect deadline wins", async () => {
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const caller = new AbortController();
+        const timeoutMs = 100;
+        const { outcome, token, clock, expectRecord } = await startRead({
+          signal: caller.signal,
+          timeoutMs,
+        });
+        rs.advanceTimersByTime(timeoutMs);
+        caller.abort(new ConnectError("late caller abort", Code.Aborted));
+
+        const error = await outcome;
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error).toMatchObject({ code: Code.DeadlineExceeded });
+        expectRecord("DeadlineExceeded");
+
+        token.resolve("synthetic late token");
+        await clock.settle();
+        expectRecord("DeadlineExceeded");
+      } finally {
+        rs.useRealTimers();
+      }
+    });
+
+    test("logs unknown when the token callback rejects with an active signal", async () => {
+      const controller = new AbortController();
+      const { outcome, token, expectRecord } = await startRead({
+        signal: controller.signal,
+      });
+      token.reject(new Error("synthetic token rejection"));
+      const error = await outcome;
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error).toMatchObject({ code: Code.Unknown });
+      expectRecord("unknown");
+    });
+  });
+
   test("breaking after ReadFile end logs one ok record", async () => {
     const { h, rpcs } = loggedSetup();
     h.api.stream(RelayService, "ReadFile", function* () {

@@ -148,8 +148,8 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	if parseErr != nil {
 		return exitUsage
 	}
-	if cmd == "reset" && fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ownsand-agent: reset: unexpected argument %q\n", fs.Arg(0))
+	if (cmd == "reset" || cmd == "image build") && fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "ownsand-agent: %s: unexpected argument %q\n", cmd, fs.Arg(0))
 		return exitUsage
 	}
 	switch service.Manager(*manager) {

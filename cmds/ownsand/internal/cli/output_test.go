@@ -4,9 +4,12 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +17,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // TestPrintFieldsIntegersUseDecimalForm checks that text mode prints every
@@ -60,9 +65,26 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 	}
 }
 
-// TestFlattenKeepsTextFormats checks the text layout that the number fix
-// must not change: strings, bools, nested keys, key order and simple
-// repeated fields, which join their elements with a comma.
+func TestPrintFieldsSortsKeys(t *testing.T) {
+	msg := &ownsandv1.Device{
+		DeviceId: "d",
+		Limits:   &ownsandv1.DeviceLimits{VcpuCount: 1000000, VcpuOvercommitPercent: 100},
+	}
+	const want = "device_id: d\n" +
+		"limits.vcpu_count: 1000000\n" +
+		"limits.vcpu_overcommit_percent: 100\n"
+	var out bytes.Buffer
+	a := &app{color: false}
+	if err := a.printFields(&out, msg); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != want {
+		t.Fatalf("printFields() = %q, want %q", got, want)
+	}
+}
+
+// TestFlattenKeepsTextFormats checks scalar formatting, nested keys and
+// repeated fields.
 func TestFlattenKeepsTextFormats(t *testing.T) {
 	v := map[string]any{}
 	dec := json.NewDecoder(strings.NewReader(`{"b":"text","a":{"y":true,"x":1000000},"list":[1000000,2,"s"],"objs":[{"k":1},{"k":2}]}`))
@@ -70,18 +92,21 @@ func TestFlattenKeepsTextFormats(t *testing.T) {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
-	var lines [][2]string
-	flatten("", v, &lines)
-	got := map[string]string{}
-	for _, l := range lines {
-		got[l[0]] = l[1]
+	var got [][2]string
+	flatten("", v, &got)
+	slices.SortFunc(got, func(a, b [2]string) int {
+		return cmp.Compare(a[0], b[0])
+	})
+	want := [][2]string{
+		{"a.x", "1000000"},
+		{"a.y", "true"},
+		{"b", "text"},
+		{"list", "1000000, 2, s"},
+		{"objs[0].k", "1"},
+		{"objs[1].k", "2"},
 	}
-	for k, want := range map[string]string{
-		"b": "text", "a.y": "true", "a.x": "1000000", "list": "1000000, 2, s", "objs[0].k": "1", "objs[1].k": "2",
-	} {
-		if got[k] != want {
-			t.Errorf("%s = %q, want %q", k, got[k], want)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("flatten() = %q, want %q", got, want)
 	}
 }
 
@@ -177,6 +202,102 @@ func TestTextResultWriteErrorExitsWithError(t *testing.T) {
 				}
 				if strings.Contains(stderr.String(), "More results") {
 					t.Fatalf("the next page hint follows a failed result: %q", stderr.String())
+				}
+			})
+		}
+	}
+}
+
+type confirmationTransport func(*http.Request) (*http.Response, error)
+
+func (f confirmationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestMutationConfirmation(t *testing.T) {
+	const org = "018f8f11-2222-7333-8444-555555555555"
+	const resource = "018f8f11-2222-7333-8444-666666666666"
+
+	for _, command := range []struct {
+		args         []string
+		procedure    string
+		confirmation string
+	}{
+		{[]string{"org", "delete"}, ownsandv1connect.OrganizationServiceDeleteOrganizationProcedure, "Deleted organization " + org + ".\n"},
+		{[]string{"org", "transfer", "fixture-user"}, ownsandv1connect.OrganizationServiceTransferOwnershipProcedure, "Transferred ownership.\n"},
+		{[]string{"member", "remove", "fixture-user"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member fixture-user.\n"},
+		{[]string{"snapshot", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteSnapshotProcedure, "Deleted snapshot " + resource + ".\n"},
+		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n"},
+	} {
+		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"
+		const rpcDiagnostic = "error: permission_denied: fixture rejection\n"
+		for _, scenario := range []struct {
+			name, format          string
+			stderrFailures        int
+			failStdout, rejectRPC bool
+			wantCode              int
+			wantStdout            string
+			wantStderrWrites      []string
+		}{
+			{"text success", "text", 0, false, false, ExitOK, "", []string{command.confirmation}},
+			{"text confirmation write error", "text", 1, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text stderr unavailable", "text", 2, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"JSON success", "json", 0, false, false, ExitOK, "{}\n", nil},
+			{"JSON stdout write error", "json", 0, true, false, ExitError, "", []string{writeDiagnostic}},
+			{"RPC rejected", "text", 0, false, true, ExitError, "", []string{rpcDiagnostic}},
+		} {
+			t.Run(strings.Join(command.args[:2], " ")+"/"+scenario.name, func(t *testing.T) {
+				var requests, stderrWrites []string
+				transport := confirmationTransport(func(req *http.Request) (*http.Response, error) {
+					req.Body.Close()
+					requests = append(requests, req.Method+" "+req.URL.Path)
+					if scenario.rejectRPC {
+						return &http.Response{
+							StatusCode: http.StatusForbidden,
+							Header:     http.Header{"Content-Type": {"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(`{"code":"permission_denied","message":"fixture rejection"}`)),
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/proto"}},
+						Body:       http.NoBody,
+					}, nil
+				})
+				stderr := outputWriterFunc(func(p []byte) (int, error) {
+					stderrWrites = append(stderrWrites, string(p))
+					if len(requests) != 1 {
+						t.Errorf("stderr write followed %d RPCs, want 1", len(requests))
+					}
+					if len(stderrWrites) <= scenario.stderrFailures {
+						return 0, errDiskFull
+					}
+					return len(p), nil
+				})
+				var stdout bytes.Buffer
+				var stdoutWriter io.Writer = &stdout
+				if scenario.failStdout {
+					stdoutWriter = &failingWriter{failAfter: 0, err: errDiskFull}
+				}
+				args := append([]string{"--api-url", "https://fixture.invalid", "--org", org, "--no-color", "--format", scenario.format}, command.args...)
+				code := Run(context.Background(), Env{
+					Args:       args,
+					Stdout:     stdoutWriter,
+					Stderr:     stderr,
+					HTTPClient: &http.Client{Transport: transport},
+					LookupEnv: func(key string) (string, bool) {
+						if key == ownsand.EnvAPIKey {
+							return "osk_fixture", true
+						}
+						return "", false
+					},
+				})
+				if code != scenario.wantCode || stdout.String() != scenario.wantStdout || !slices.Equal(stderrWrites, scenario.wantStderrWrites) {
+					t.Errorf("exit %d, stdout %q, stderr writes %q, want exit %d, stdout %q, stderr writes %q",
+						code, stdout.String(), stderrWrites, scenario.wantCode, scenario.wantStdout, scenario.wantStderrWrites)
+				}
+				if want := []string{"POST " + command.procedure}; !slices.Equal(requests, want) {
+					t.Errorf("requests = %v, want %v", requests, want)
 				}
 			})
 		}

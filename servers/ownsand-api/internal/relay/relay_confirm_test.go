@@ -157,3 +157,64 @@ func TestSendConfirmedFailsWhenTheConnectionCloses(t *testing.T) {
 		})
 	})
 }
+
+func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		offset time.Duration
+		want   error
+	}{
+		{name: "before", offset: -time.Nanosecond},
+		{name: "at", want: context.DeadlineExceeded},
+		{name: "after", offset: time.Nanosecond, want: context.DeadlineExceeded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				deadline := time.Now().Add(time.Second)
+				ctx, cancel := context.WithDeadline(t.Context(), deadline)
+				defer cancel()
+				c := NewConn(t.Context(), "device", 1, testLimits)
+				s := openStream(t, c)
+				frame := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+				w := &confirmedWrite{
+					stream: s, deadline: deadline, acceptance: testAcceptanceWindow,
+					done: make(chan writeResult, 1),
+				}
+				c.writeWaiters.Store(frame, w)
+				// Delay confirmation until after expiry. Metering runs after
+				// the send but before the writer publishes the result.
+				of := outFrame{frame: frame, onWritten: func(int64) {
+					time.Sleep(time.Until(deadline.Add(2 * time.Nanosecond)))
+				}}
+				if err := c.sendMeasured(of, func(*ownsandv1.DataFrame) error {
+					time.Sleep(time.Until(deadline.Add(tt.offset)))
+					return nil
+				}); err != nil {
+					t.Fatalf("transport send = %v, want success", err)
+				}
+				if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					t.Fatalf("context error = %v, want expiry before reading the confirmation", ctx.Err())
+				}
+				result := <-w.done
+				if want := deadline.Add(tt.offset); !result.completedAt.Equal(want) {
+					t.Fatalf("transport completion = %v, want %v", result.completedAt, want)
+				}
+				if (s.acceptance.window > 0) != (tt.want == nil) {
+					t.Errorf("acceptance window = %v, forwarding result should be %v", s.acceptance.window, tt.want)
+				}
+				// First check a ready result on its own, then with expiry also
+				// ready. Either select path must give the same result.
+				w.done <- result
+				if err := w.wait(t.Context()); !errors.Is(err, tt.want) {
+					t.Errorf("wait with a ready confirmation = %v, want %v", err, tt.want)
+				}
+				for range 32 {
+					w.done <- result
+					if err := w.wait(ctx); !errors.Is(err, tt.want) {
+						t.Fatalf("wait with confirmation and expiry ready = %v, want %v", err, tt.want)
+					}
+				}
+			})
+		})
+	}
+}

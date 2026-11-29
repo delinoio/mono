@@ -19,7 +19,10 @@ import (
 // DeleteBillingAccount does, and returns the error that rolled it back.
 func (f *fixture) closeAccount(acct string) error {
 	f.t.Helper()
-	return f.db.InTx(ctx(), func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, acct) })
+	return f.db.InTx(ctx(), func(tx pgx.Tx) error {
+		_, err := f.s.CloseAccount(ctx(), tx, acct)
+		return err
+	})
 }
 
 // wantPendingCheckout asserts that the billing account still has the pending
@@ -174,19 +177,30 @@ func TestCloseAccountPendingCheckoutPaidMeanwhile(t *testing.T) {
 // already canceled, counts as closed.
 func TestCloseAccountPendingCheckoutAlreadyClosedAtPaddle(t *testing.T) {
 	t.Parallel()
-	t.Run("not found", func(t *testing.T) {
-		f := newFixture(t)
-		acct := f.account()
-		f.checkout(acct)
-		f.paddle.Fail("PATCH /transactions/", &paddletest.Failure{Status: http.StatusNotFound, Code: "not_found"})
-		if err := f.closeAccount(acct); err != nil {
-			t.Fatal(err)
-		}
-		stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-		if stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
-			t.Fatalf("stored subscription = %s with checkout %q", stored.Status, stored.CheckoutTransactionID)
-		}
-	})
+	for _, tc := range []struct {
+		name         string
+		cancelStatus int
+		cancelCode   string
+	}{
+		{"missing at cancellation", http.StatusNotFound, paddle.CodeNotFound},
+		{"missing at lookup", http.StatusConflict, "transaction_immutable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			txnID := f.checkout(acct)
+			path := "/transactions/" + txnID
+			f.paddle.Fail("PATCH "+path, &paddletest.Failure{Status: tc.cancelStatus, Code: tc.cancelCode})
+			f.paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
+			if err := f.closeAccount(acct); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+			if err != nil || stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
+				t.Fatalf("stored subscription = %+v, %v, want canceled with no checkout reference", stored, err)
+			}
+		})
+	}
 	t.Run("already canceled", func(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
@@ -267,7 +281,7 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPaddle(t *testing.T) {
 	f.grant(acct, LedgerManualTopUp, 25*usd)
 
 	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		if err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+		if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -330,7 +344,7 @@ func TestCloseAccountRetryAfterRollbackNeedsPaddleConfirmation(t *testing.T) {
 	t.Run("read fails", func(t *testing.T) {
 		f, acct, subID := setup(t)
 		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+			if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
 				return err
 			}
 			return errLaterWrite

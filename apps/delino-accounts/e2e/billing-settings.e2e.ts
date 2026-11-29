@@ -2,6 +2,26 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+describe("subscription credit", () => {
+  for (const [scenario, path] of [
+    ["an active subscription", "/billing-settings"],
+    ["no subscription", "/billing-settings?subscription=none"],
+  ]) {
+    test(`shows the monthly price and credit terms with ${scenario}`, async ({
+      app,
+      screen,
+    }) => {
+      await app.open(path);
+      const card = screen.getByRole("region", "Subscription", { exact: true });
+      await expect(
+        card.getByText(
+          "$10.00 per month. Each payment adds up to $10.00 in credit, based on the amount paid after discounts and before tax. Services need an active subscription.",
+        ),
+      ).toBeVisible();
+    });
+  }
+});
+
 describe("automatic top-up settings", () => {
   test("shows cap usage and refreshes it without discarding the amount draft", async ({
     app,

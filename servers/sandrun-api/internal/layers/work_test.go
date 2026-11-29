@@ -1318,7 +1318,7 @@ func TestDeleteSandboxNow(t *testing.T) {
 			}
 
 			// Give the lease to another instance so only the RPC can delete the sandbox.
-			w.env.App.Lease.Release()
+			w.env.StopBackground()
 			other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 			if held, err := other.TryAcquire(ctx); err != nil || !held {
 				t.Fatalf("could not hand off the lease: held=%v, err=%v", held, err)
@@ -1362,7 +1362,7 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	// Park the lease to isolate the inline attempt from reconciliation.
-	w.env.App.Lease.Release()
+	w.env.StopBackground()
 	other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 	if held, err := other.TryAcquire(t.Context()); err != nil || !held {
 		t.Fatalf("could not park the lease: held=%v, err=%v", held, err)
@@ -1426,8 +1426,11 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	other.Release()
-	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	assertAttemptTimedOut()
+	if !replica.App.Lease.Held() {
+		t.Fatal("replica did not hold the lease after the cleanup retry timed out")
+	}
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETING)
 
 	w.fake.SetDeleteHook(nil)
@@ -1854,16 +1857,16 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	// A warm runner fails once and stays in backoff on the fixture clock.
 	w.createProfile(t, devProfileProto("warm", 1, 0))
 	inline := nextAttempt()
-	leaseReleased := make(chan struct{})
+	backgroundStopped := make(chan struct{})
 	go func() {
-		defer close(leaseReleased)
-		w.env.App.Lease.Release()
+		defer close(backgroundStopped)
+		w.env.StopBackground()
 	}()
 	assertAttemptEnded(inline, context.Canceled)
 	select {
-	case <-leaseReleased:
+	case <-backgroundStopped:
 	case <-time.After(5 * time.Second):
-		t.Fatal("cleanup blocked lease release")
+		t.Fatal("cleanup blocked background shutdown")
 	}
 
 	pool := w.env.DB.Pool
@@ -1882,7 +1885,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("lease cancellation lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed cancellation during lease release. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed cancellation during background shutdown. The cleanup mark and sandbox remained.")
 
 	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	retry := nextAttempt()
@@ -1890,7 +1893,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !replica.App.Lease.Held() || !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("the deadline lost the lease, lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed the cleanup deadline while SandRun held the lease. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed the cleanup deadline while the replica held the lease. The cleanup mark and sandbox remained.")
 
 	close(allowDelete)
 	eventually(t, "cleanup completed", func() bool { return !checkPending() && w.fake.Active(w.osOrg) == 0 })
@@ -2222,11 +2225,7 @@ func TestWatchQueueLateCommit(t *testing.T) {
 			q := w.env.DB.Pool
 			seedWatchRequests(t, q, w.org.ID, "open", sandrunv1.RequestState_REQUEST_STATE_RUNNING, 1)
 			ctx := t.Context()
-			tx, err := q.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = tx.Rollback(ctx) }()
+			tx := beginQueueWatchWriter(t, ctx, w.env)
 			if test.beforeSnapshot {
 				endWatchRequest(t, tx, w.org.ID, "open-1")
 				seedWatchRequests(t, q, w.org.ID, "historical", sandrunv1.RequestState_REQUEST_STATE_ENDED, 1)
@@ -2244,6 +2243,29 @@ func TestWatchQueueLateCommit(t *testing.T) {
 			assertQueueWatchIdle(t, watch, cancel)
 		})
 	}
+}
+
+// Give each open fixture transaction its own session so seeding and watching
+// can use the configured application pool even when it has one connection.
+func beginQueueWatchWriter(t *testing.T, ctx context.Context, env *testenv.Env) pgx.Tx {
+	t.Helper()
+	conn, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect queue watch writer: %v", err)
+	}
+	tx, err := conn.Begin(ctx)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if tx != nil {
+			_ = tx.Rollback(ctx)
+		}
+		_ = conn.Close(ctx)
+	})
+	if err != nil {
+		t.Fatalf("begin queue watch writer transaction: %v", err)
+	}
+	return tx
 }
 
 // Running requests with no runner stay open until the test changes them.
@@ -2399,11 +2421,7 @@ func TestWatchQueueCommitOrder(t *testing.T) {
 				t.Fatalf("expected snapshot_complete, got %v", msg)
 			}
 
-			tx, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(t.Context())
+			tx := beginQueueWatchWriter(t, ctx, env)
 			// The trigger must record the top-level ID even inside a savepoint.
 			savepoint, err := tx.Begin(ctx)
 			if err != nil {
@@ -2414,11 +2432,7 @@ func TestWatchQueueCommitOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			other, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer other.Rollback(t.Context())
+			other := beginQueueWatchWriter(t, ctx, env)
 			if _, err := other.Exec(ctx, "SELECT nextval('work_change_seq') FROM generate_series(1, 1500)"); err != nil {
 				t.Fatal(err)
 			}
@@ -2482,11 +2496,7 @@ func TestWatchQueueSnapshotAcrossTables(t *testing.T) {
 		t.Fatalf("connect queue snapshot lock observer: %v", err)
 	}
 	defer observer.Close(t.Context())
-	writer, err := env.DB.Pool.Begin(setupCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Rollback(t.Context())
+	writer := beginQueueWatchWriter(t, setupCtx, env)
 	if _, err := writer.Exec(setupCtx, "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}

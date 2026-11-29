@@ -37,7 +37,7 @@ const (
 	// replaced. A token that lives less than twice the margin is replaced
 	// after half of its lifetime.
 	refreshMargin = time.Minute
-	// maxTokenResponse bounds the token endpoint response that is read.
+	// maxTokenResponse is the largest token response body accepted.
 	maxTokenResponse = 64 << 10
 	// tokenRequestTimeout bounds one token request, whatever the timeout of
 	// the configured HTTP client.
@@ -242,7 +242,14 @@ func (s *TokenSource) fetch(ctx context.Context) (string, time.Duration, error) 
 		return "", 0, fmt.Errorf("token request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
+	// Read one extra byte to distinguish a body at the limit from a larger one.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse+1))
+	if len(body) > maxTokenResponse {
+		if resp.StatusCode != http.StatusOK {
+			return "", 0, &TokenError{Status: resp.StatusCode}
+		}
+		return "", 0, errMalformedTokenResponse
+	}
 	if err != nil {
 		return "", 0, fmt.Errorf("read token response: %w", err)
 	}

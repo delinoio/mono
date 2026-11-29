@@ -13,6 +13,7 @@
 #
 # Environment:
 #   SHA                  deployed revision.
+#   CHANGESET_PLAN_FILE  path to the revision-bound changeset plan JSON.
 #   RUNNER_TEMP          directory with the `servers/<name>.tar.gz` images
 #                        that `build-servers` saved as `<name>:<SHA>`, and
 #                        room for scratch files.
@@ -42,7 +43,7 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   exit 2
 fi
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 guard="${DEPLOY_GUARD:-$here/check-pending-changesets.sh}"
 provider="${DEPLOY_PROVIDER:-$here/deploy-provider.sh}"
 remote_deploy="${DROPLET_DEPLOY:-$here/droplet-deploy.sh}"
@@ -60,7 +61,7 @@ require_targets() {
 }
 
 check_plan() {
-  "$guard" < /dev/null
+  CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
 
 # Pushes each server image to the registry and replaces its container on the
@@ -76,6 +77,9 @@ deploy_servers() {
     echo "::error::DROPLET_SSH_CONFIG is not an SSH client configuration file: ${DROPLET_SSH_CONFIG:-<empty>}" >&2
     exit 1
   fi
+  # The registry push precedes the last stale-plan check before SSH.
+  source "$here/changeset-plan.sh"
+  validate_changeset_plan
   echo "## Servers" >> "$summary"
   local name version service hostname port protocol udp_ports ref digest image
   while IFS=$'\t' read -r -u 3 name version service hostname port protocol udp_ports; do

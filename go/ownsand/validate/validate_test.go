@@ -411,6 +411,27 @@ func TestDeviceLimitsInput(t *testing.T) {
 	wantInvalid(t, "overcommit", err, "limits.vcpu_overcommit_percent")
 }
 
+func TestDeviceReplaceLimitsInputPreservingOvercommit(t *testing.T) {
+	t.Parallel()
+	req := &ownsandv1.ReplaceDeviceLimitsRequest{
+		PreserveVcpuOvercommit: true,
+		Limits: &ownsandv1.DeviceLimitsInput{
+			VcpuCount: proto.Int32(0), MemoryMib: proto.Int64(0), DiskGib: proto.Int64(0),
+		},
+	}
+	got, err := ReplaceDeviceLimitsInput(req)
+	if err != nil || !proto.Equal(got, &ownsandv1.DeviceLimits{}) {
+		t.Fatalf("explicit zeros: got %v, %v", got, err)
+	}
+	req.Limits.VcpuOvercommitPercent = proto.Int32(0)
+	_, err = ReplaceDeviceLimitsInput(req)
+	wantInvalid(t, "conflicting percentage", err, "limits.vcpu_overcommit_percent")
+	req.Limits.VcpuOvercommitPercent = nil
+	req.Limits.MemoryMib = proto.Int64(-1)
+	_, err = ReplaceDeviceLimitsInput(req)
+	wantInvalid(t, "negative memory", err, "limits.memory_mib")
+}
+
 func TestDeviceLimits(t *testing.T) {
 	for p := int32(100); p <= 400; p += 25 {
 		if err := DeviceLimits(&ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: p}); err != nil {
