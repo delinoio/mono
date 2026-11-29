@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -258,13 +259,26 @@ function fakeGo(t, script) {
   return dir;
 }
 
+// The kernel splits a shebang interpreter path at whitespace. Use sh to pass
+// the Node.js path as one argument, and exec so signal tests keep the child PID.
+function buildNodeFixture(program, nodePath = process.execPath) {
+  const node = `'${nodePath.replaceAll("'", "'\\''")}'`;
+  return `cat > "$out.js" <<'PROGRAM' &&
+${program}PROGRAM
+cat > "$out" <<'LAUNCHER' &&
+#!/bin/sh
+exec ${node} "$0.js" "$@"
+LAUNCHER
+chmod 755 "$out"`;
+}
+
 // A fake `go` whose "build" writes a signal-counting program to the -o path.
 // The program mirrors the server's signal contract: the first SIGINT starts a
 // drain that ends after DrainMs with server_shutdown_completed in timed mode.
 // Hold mode keeps the drain open until the second SIGINT. In either mode, a
 // second SIGINT ends the drain without a completion event.
 const DrainMs = 1500;
-const countingServer = `#!${process.execPath}
+const countingServer = `
 const mode = process.env.FAKE_MODE;
 let sigints = 0;
 process.on("SIGINT", () => {
@@ -286,8 +300,7 @@ function fakeGoBuildingCountingServer(t) {
     t,
     [
       'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      `cat > "$out" <<'PROGRAM'\n${countingServer}PROGRAM`,
-      'chmod 755 "$out"',
+      buildNodeFixture(countingServer),
     ].join("\n"),
   );
 }
@@ -375,15 +388,14 @@ test(
 // A fake `go` whose "build" writes a program that prints the origins it
 // received and exits.
 function fakeGoBuildingEnvPrinter(t) {
-  const program = `#!${process.execPath}
+  const program = `
 console.log(JSON.stringify({ event: "env", cors: process.env.CORS_ORIGINS, web: process.env.WEB_ORIGIN }));
 `;
   return fakeGo(
     t,
     [
       'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      `cat > "$out" <<'PROGRAM'\n${program}PROGRAM`,
-      'chmod 755 "$out"',
+      buildNodeFixture(program),
     ].join("\n"),
   );
 }
@@ -416,7 +428,7 @@ test(
       process.env[name] = value;
     }
 
-    const probe = `#!${process.execPath}
+    const probe = `
 const names = ${JSON.stringify(names)};
 const present = Object.fromEntries(names.map((name) => [name, Object.hasOwn(process.env, name)]));
 console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR === "" }));
@@ -425,8 +437,7 @@ console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR 
       t,
       [
         'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-        `cat > "$out" <<'PROGRAM'\n${probe}PROGRAM`,
-        'chmod 755 "$out"',
+        buildNodeFixture(probe),
         '"$out"',
       ].join("\n"),
     );
@@ -743,9 +754,9 @@ test(
   },
 );
 
-// The extensionless build output can run under either Node.js package type.
+// The build output's JavaScript can run under either Node.js package type.
 function executionMarkerProgram(marker) {
-  return `#!${process.execPath}
+  return `
 import("node:fs").then(({ writeFileSync }) => {
   writeFileSync(${JSON.stringify(marker)}, "");
 });
@@ -754,17 +765,21 @@ import("node:fs").then(({ writeFileSync }) => {
 
 for (const type of ["module", "commonjs"]) {
   test(
-    `the fake server writes its execution marker under ${type} scope`,
+    `the build-signal executable writes its marker with a spaced Node.js path under ${type} scope`,
     { skip, timeout: Timeout },
     (t) => {
       const dir = mkdtempSync(join(tmpdir(), "accounts-api-execution-"));
       t.after(() => rmSync(dir, { recursive: true, force: true }));
       const executable = join(dir, "accounts-api");
       const marker = join(dir, "executed");
+      const nodePath = join(dir, "test runner's node");
+      symlinkSync(process.execPath, nodePath);
       writeFileSync(join(dir, "package.json"), JSON.stringify({ type }));
-      writeFileSync(executable, executionMarkerProgram(marker), {
-        mode: 0o755,
-      });
+      const pathPrefix = fakeGo(
+        t,
+        `out="$2"\n${buildNodeFixture(executionMarkerProgram(marker), nodePath)}`,
+      );
+      execFileSync(join(pathPrefix, "go"), ["-o", executable]);
 
       execFileSync(executable);
       assert.ok(existsSync(marker), "the fake server did not write its marker");
@@ -798,8 +813,7 @@ function signalDuringBuildFixture(t, signal) {
     "pid=$!",
     "finish() {",
     "  kill $pid",
-    `  cat > "$out" <<'PROGRAM'\n${program}PROGRAM`,
-    '  chmod 755 "$out" && touch "$BUILD_OK"',
+    `  ${buildNodeFixture(program)} && touch "$BUILD_OK"`,
     "  exit 0",
     "}",
     `trap finish ${signal}`,
