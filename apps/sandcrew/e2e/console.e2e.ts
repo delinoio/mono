@@ -168,6 +168,56 @@ describe("new-session form", () => {
 });
 
 describe("chat view", () => {
+  test("shows and copies raw transcript payloads as supplied", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const update =
+      '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}';
+    await screen.getByRole("button", "Agent update: usage_update").tap();
+    await expect(screen.getByText(update, { exact: true })).toBeVisible();
+    await app.screenshot("raw-transcript-update");
+
+    await browser.evaluate(() => {
+      const payload = document.querySelector(".chat-unknown .raw-json code");
+      if (!payload) throw new Error("Raw update not found");
+      const range = document.createRange();
+      range.selectNodeContents(payload);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      return null;
+    });
+    await browser.keyboard.press("ControlOrMeta+C");
+    const message = screen.getByLabel("Message");
+    await message.tap();
+    await browser.keyboard.press("ControlOrMeta+V");
+    await expect(message).toHaveValue(update);
+
+    const clone = screen.getByRole(
+      "article",
+      "Tool call: git clone https://github.com/example/uploader",
+    );
+    await clone.getByRole("button", "Input and output").tap();
+    await expect(
+      clone.getByText('{"exitCode":0,"stdout":"Cloning into uploader..."}', {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    const edit = screen.getByRole("article", "Tool call: Edit upload_test.go");
+    await edit.getByRole("button", "Input and output").tap();
+    await expect(
+      edit.getByText('{"result":<em>File saved</em>}', { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("raw-transcript-malformed-tool-output");
+  });
+
   test("answers a permission request and shows the agent's reply", async ({
     app,
     screen,
