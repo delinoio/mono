@@ -136,6 +136,17 @@ const linuxOnly = { skip: process.platform !== "linux" };
 const unixOnly = { skip: !["darwin", "linux"].includes(process.platform) };
 const embedCef = '{"bundle":{"cef":{"embed":true}}}';
 
+function killFixtureGroups(...pids) {
+  for (const pid of pids) {
+    if (pid === undefined) continue;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+}
+
 test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
   const pinned = `    match self {
       Self::Wry => &[WEBKIT2GTK, GTK],
@@ -782,30 +793,27 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 process.stdin.resume();
 process.stdin.on("end", () => console.log(JSON.stringify({ deliveries })));
-console.log(JSON.stringify({ noticeDir }));
+console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
 `,
       );
       const wrapper = start(debianArgs(command));
       const exited = once(wrapper, "exit");
       const closed = once(wrapper, "close");
       let completed = false;
+      let cliPid;
       t.after(async () => {
         wrapper.stdin.destroy();
         // An early wrapper exit can leave the CLI holding the fixture pipes open.
-        if (!completed && wrapper.pid !== undefined) {
-          try {
-            process.kill(-wrapper.pid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
-        }
+        if (!completed) killFixtureGroups(cliPid, wrapper.pid);
         await closed;
       });
 
       const lines = createInterface({ input: wrapper.stdout })[
         Symbol.asyncIterator
       ]();
-      const { noticeDir } = JSON.parse((await lines.next()).value);
+      const ready = JSON.parse((await lines.next()).value);
+      cliPid = ready.cliPid;
+      const { noticeDir } = ready;
       assert.ok(existsSync(noticeDir));
       // A terminal Ctrl-C goes to the entire foreground process group.
       process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
@@ -828,3 +836,69 @@ console.log(JSON.stringify({ noticeDir }));
     },
   );
 }
+
+test(
+  "waits for active Linux hook processes after the CLI exits on SIGTERM",
+  { ...linuxOnly, timeout: 5000 },
+  async (t) => {
+    const { root, staging, start } = fixture(t);
+    const hook = join(root, "held-hook.mjs");
+    const hookExit = join(root, "hook-exit");
+    writeFileSync(
+      hook,
+      `import { existsSync, writeFileSync } from "node:fs";
+const [mode, hookExit] = process.argv.slice(2);
+const hold = setInterval(() => {}, 1000);
+process.on("SIGTERM", () => {
+  if (mode === "stubborn") return;
+  setTimeout(() => {
+    writeFileSync(hookExit, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
+    clearInterval(hold);
+  }, 100);
+});
+console.log(process.pid);`,
+    );
+    writeFileSync(
+      join(root, "cargo-tauri"),
+      `#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+
+const children = await Promise.all(["cooperative", "stubborn"].map(async (mode) => {
+  const child = spawn(process.execPath, [${JSON.stringify(hook)}, mode, ${JSON.stringify(hookExit)}], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await once(child.stdout, "data");
+  return child.pid;
+}));
+console.log(JSON.stringify({ cliPid: process.pid, children }));`,
+    );
+    const wrapper = start(debianArgs("bundle"));
+    const closed = once(wrapper, "close");
+    let cliPid;
+    let completed = false;
+    t.after(async () => {
+      if (!completed) killFixtureGroups(cliPid, wrapper.pid);
+      await closed;
+    });
+
+    const lines = createInterface({ input: wrapper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const ready = JSON.parse((await lines.next()).value);
+    cliPid = ready.cliPid;
+    wrapper.kill("SIGTERM");
+    assert.deepEqual(await closed, [143, null]);
+    assert.equal(readFileSync(hookExit, "utf8"), "true");
+    for (const pid of ready.children) {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        assert.equal(stat[stat.lastIndexOf(")") + 2], "Z");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    assert.deepEqual(readdirSync(staging), []);
+    completed = true;
+  },
+);
