@@ -9,13 +9,13 @@
 // connections than the server allows (`max_connections`), and then fail with
 // "too many clients". A test takes a slot before it creates a database and
 // keeps it until the test ends. A slot is a session-level advisory lock on
-// the admin database, so the limit applies to all test processes that use the
-// same admin database.
+// the shared `postgres` database, so all test processes on the server use
+// the same limit even when their fixtures use different admin databases.
 //
-// Each test process opens one slot connection to each admin database. That
-// connection holds the slot locks of all tests of the process, so tests that
-// wait for a slot or hold one use no other connection for it. When the
-// process ends, Postgres frees its slot locks.
+// Each test process opens one slot connection per configured admin URL. The
+// connection holds the slot locks of the tests that use that URL, so tests
+// that hold a slot or wait for one share the connection. When the process
+// ends, Postgres frees its slot locks.
 //
 // All databases of one top-level test, including those of its subtests, share
 // one slot. A test that holds a slot therefore never waits for a second slot,
@@ -35,8 +35,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// coordinationDatabase is common to all fixture admin URLs on a server.
+// Postgres advisory locks are scoped to the database of the session.
+const coordinationDatabase = "postgres"
+
 // lockNamespace is the first key of the slot advisory locks. It keeps the
-// slot locks apart from other advisory locks on the admin database.
+// slot locks apart from other advisory locks on the coordination database.
 const lockNamespace int32 = 0x64627473 // "dbts"
 
 // connectionsPerSlot is the connection budget of one running test: the admin
@@ -146,7 +150,7 @@ func (l *Limiter) unref(root string, h *hold) {
 	}
 }
 
-// server is the slot connection of this process to one admin database.
+// server is the slot connection of this process for one admin URL.
 type server struct {
 	config *pgx.ConnConfig
 	// namespace is the first key of the slot advisory locks.
@@ -236,10 +240,12 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 }
 
 func (s *server) connect(ctx context.Context) error {
-	conn, err := pgx.ConnectConfig(ctx, s.config)
+	config := s.config.Copy()
+	config.Database = coordinationDatabase
+	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		// A pgx connect error can contain the host, the user or the URL.
-		return errors.New("connect to the admin database failed")
+		return errors.New("connect to the fixture slot database " + coordinationDatabase + " failed: check server access and CONNECT permission")
 	}
 	var maxConnections int
 	if err := conn.QueryRow(ctx, "SELECT current_setting('max_connections')::int").Scan(&maxConnections); err != nil {
