@@ -2,18 +2,40 @@
 
 A structured repository for creating and maintaining React Best Practices optimized for agents and LLMs.
 
-## Structure
+## Files in Mono
 
-- `rules/` - Individual rule files (one per rule)
+- [`rules/`](rules/) - Individual rule files (one per rule)
   - `_sections.md` - Section metadata (titles, impacts, descriptions)
   - `_template.md` - Template for creating new rules
   - `area-description.md` - Individual rule files
-- `src/` - Build scripts and utilities
-- `metadata.json` - Document metadata (version, organization, abstract)
-- __`AGENTS.md`__ - Compiled output (generated)
-- __`test-cases.json`__ - Test cases for LLM evaluation (generated)
+- [`AGENTS.md`](AGENTS.md) - Compiled guide
+- [`SKILL.md`](SKILL.md) - Skill guide and quick reference
 
-## Getting Started
+## Impact Levels
+
+- `CRITICAL` - Highest priority, major performance gains
+- `HIGH` - Significant performance improvements
+- `MEDIUM-HIGH` - Moderate-high gains
+- `MEDIUM` - Moderate performance improvements
+- `LOW-MEDIUM` - Low-medium gains
+- `LOW` - Incremental improvements
+
+## Upstream Build and Maintenance
+
+The upstream checkout keeps document metadata in
+`skills/react-best-practices/metadata.json`. The build package keeps its
+manifest, scripts, and generated evaluation cases in
+`packages/react-best-practices-build/package.json`,
+`packages/react-best-practices-build/src/`, and
+`packages/react-best-practices-build/test-cases.json`. The Mono copy omits
+these files.
+[Locked upstream skill](https://github.com/vercel-labs/agent-skills/tree/5a37a6329fbad3666c3207392a6a7c0110e92efb/skills/react-best-practices)
+
+Run the commands below from `packages/react-best-practices-build/` in the
+upstream `vercel-labs/agent-skills` checkout.
+[Upstream build package](https://github.com/vercel-labs/agent-skills/tree/5a37a6329fbad3666c3207392a6a7c0110e92efb/packages/react-best-practices-build)
+
+### Getting Started
 
 1. Install dependencies:
    ```bash
@@ -35,7 +57,10 @@ A structured repository for creating and maintaining React Best Practices optimi
    pnpm extract-tests
    ```
 
-## Creating a New Rule
+### Creating a New Rule
+
+Edit rule files under `skills/react-best-practices/` in the upstream checkout.
+Run the build command from the upstream build package.
 
 1. Copy `rules/_template.md` to `rules/area-description.md`
 2. Choose the appropriate area prefix:
@@ -51,7 +76,7 @@ A structured repository for creating and maintaining React Best Practices optimi
 4. Ensure you have clear examples with explanations
 5. Run `pnpm build` to regenerate AGENTS.md and test-cases.json
 
-## Rule File Structure
+### Rule File Structure
 
 Each rule file should follow this structure:
 
@@ -84,7 +109,7 @@ Optional explanatory text after examples.
 Reference: [Link](https://example.com)
 ````
 
-## File Naming Convention
+### File Naming Convention
 
 - Files starting with `_` are special (excluded from build)
 - Rule files: `area-description.md` (e.g., `async-parallel.md`)
@@ -92,23 +117,14 @@ Reference: [Link](https://example.com)
 - Rules are sorted alphabetically by title within each section
 - IDs (e.g., 1.1, 1.2) are auto-generated during build
 
-## Impact Levels
-
-- `CRITICAL` - Highest priority, major performance gains
-- `HIGH` - Significant performance improvements
-- `MEDIUM-HIGH` - Moderate-high gains
-- `MEDIUM` - Moderate performance improvements
-- `LOW-MEDIUM` - Low-medium gains
-- `LOW` - Incremental improvements
-
-## Scripts
+### Scripts
 
 - `pnpm build` - Compile rules into AGENTS.md
 - `pnpm validate` - Validate all rule files
 - `pnpm extract-tests` - Extract test cases for LLM evaluation
 - `pnpm dev` - Build and validate
 
-## Contributing
+### Contributing
 
 When adding or modifying rules:
 
