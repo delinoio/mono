@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -40,112 +41,159 @@ func (h *recordingHandler) HandleMalformed(err error) {
 }
 
 func TestConn(t *testing.T) {
-	agentOut, connIn := io.Pipe()
-	connOut, agentIn := io.Pipe()
+	const exchangeTimeout = 5 * time.Second
+	agentOut, connIn := net.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := net.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
 	handler := &recordingHandler{}
 	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
 	fromConn := bufio.NewScanner(connOut)
-	send := func(line string) {
+	send := func(exchange, line string) {
 		t.Helper()
+		if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+			t.Fatalf("%s: set write deadline: %v", exchange, err)
+		}
 		if _, err := connIn.Write([]byte(line + "\n")); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: send message: %v", exchange, err)
 		}
 	}
-	read := func() map[string]any {
+	read := func(exchange string) map[string]any {
 		t.Helper()
+		if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+			t.Fatalf("%s: set read deadline: %v", exchange, err)
+		}
 		if !fromConn.Scan() {
-			t.Fatal("no message from the connection")
+			t.Fatalf("%s: no message from the connection (scan error: %v)", exchange, fromConn.Err())
 		}
 		var m map[string]any
 		if err := json.Unmarshal(fromConn.Bytes(), &m); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: decode message: %v", exchange, err)
+		}
+		if m["jsonrpc"] != "2.0" {
+			t.Fatalf("%s: unexpected JSON-RPC message: %v", exchange, m)
 		}
 		return m
 	}
 
-	// A call and its response, with a string ID echo.
 	result := make(chan error, 1)
-	var got struct{ OK bool }
-	go func() { result <- conn.Call(context.Background(), "session/new", map[string]any{}, &got) }()
-	request := read()
-	if request["method"] != "session/new" || request["jsonrpc"] != "2.0" {
-		t.Fatalf("request %v", request)
+	call := func(exchange, method string, params, dst any) map[string]any {
+		t.Helper()
+		go func() { result <- conn.Call(t.Context(), method, params, dst) }()
+		request := read(exchange)
+		if request["method"] != method || request["id"] == nil {
+			t.Fatalf("%s: unexpected request: %v", exchange, request)
+		}
+		return request
 	}
-	send(`{"jsonrpc":"2.0","id":"` + strings.TrimSpace(jsonText(request["id"])) + `","result":{"OK":true}}`)
-	if err := <-result; err != nil || !got.OK {
-		t.Fatalf("call: %v %v", err, got)
+	awaitCall := func(exchange string) error {
+		t.Helper()
+		select {
+		case err := <-result:
+			return err
+		case <-time.After(exchangeTimeout):
+			t.Fatalf("%s: timed out waiting for the call result", exchange)
+			return nil
+		}
+	}
+
+	// A call and its response, with a string ID echo.
+	const newSession = "session/new string ID"
+	var got struct{ OK bool }
+	request := call(newSession, "session/new", map[string]any{}, &got)
+	send(newSession, `{"jsonrpc":"2.0","id":"`+strings.TrimSpace(jsonText(request["id"]))+`","result":{"OK":true}}`)
+	if err := awaitCall(newSession); err != nil || !got.OK {
+		t.Fatalf("%s: Call error = %v, result = %v", newSession, err, got)
 	}
 
 	// A matched response without an outcome fails the call and reports a protocol error.
-	go func() { result <- conn.Call(context.Background(), "session/set_mode", nil, nil) }()
-	request = read()
-	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `}`)
-	err := <-result
+	const incompleteResponse = "session/set_mode incomplete response"
+	request = call(incompleteResponse, "session/set_mode", nil, nil)
+	send(incompleteResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`}`)
+	err := awaitCall(incompleteResponse)
 	handler.mu.Lock()
 	malformed := append([]error(nil), handler.malformed...)
 	handler.malformed = nil
 	handler.mu.Unlock()
 	if err == nil || len(malformed) != 1 || malformed[0] != err {
-		t.Fatalf("incomplete response: Call error = %v, malformed errors = %v", err, malformed)
+		t.Fatalf("%s: Call error = %v, malformed errors = %v", incompleteResponse, err, malformed)
 	}
 
 	// An explicit null is a result.
+	const nullResponse = "session/set_mode null response"
 	var nullResult json.RawMessage
-	go func() { result <- conn.Call(context.Background(), "session/set_mode", nil, &nullResult) }()
-	request = read()
-	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `,"result":null}`)
-	if err := <-result; err != nil || string(nullResult) != "null" {
-		t.Fatalf("null response: Call error = %v, result = %s", err, nullResult)
+	request = call(nullResponse, "session/set_mode", nil, &nullResult)
+	send(nullResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`,"result":null}`)
+	if err := awaitCall(nullResponse); err != nil || string(nullResult) != "null" {
+		t.Fatalf("%s: Call error = %v, result = %s", nullResponse, err, nullResult)
 	}
 
 	// An error response.
-	go func() { result <- conn.Call(context.Background(), "session/set_mode", map[string]any{}, nil) }()
-	request = read()
-	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `,"error":{"code":-32602,"message":"bad"}}`)
+	const errorResponse = "session/set_mode error response"
+	request = call(errorResponse, "session/set_mode", map[string]any{}, nil)
+	send(errorResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`,"error":{"code":-32602,"message":"bad"}}`)
 	var rpcErr *RPCError
-	if err := <-result; !errors.As(err, &rpcErr) || rpcErr.Code != CodeInvalidParams {
-		t.Fatalf("error %v", err)
+	if err := awaitCall(errorResponse); !errors.As(err, &rpcErr) || rpcErr.Code != CodeInvalidParams {
+		t.Fatalf("%s: unexpected Call error: %v", errorResponse, err)
 	}
 
 	// Requests of the agent are answered; unsupported ones with an error.
-	send(`{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}`)
-	if reply := read(); reply["error"].(map[string]any)["code"] != float64(CodeMethodNotFound) || reply["id"] != float64(7) {
-		t.Fatalf("reply %v", reply)
+	const readFile = "fs/read_text_file"
+	send(readFile, `{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}`)
+	reply := read(readFile)
+	replyError, _ := reply["error"].(map[string]any)
+	if replyError["code"] != float64(CodeMethodNotFound) || reply["id"] != float64(7) {
+		t.Fatalf("%s: unexpected reply: %v", readFile, reply)
 	}
-	send(`{"jsonrpc":"2.0","id":"x","method":"session/request_permission","params":{}}`)
-	if reply := read(); reply["result"].(map[string]any)["echo"] != "session/request_permission" {
-		t.Fatalf("reply %v", reply)
+
+	const requestPermission = "session/request_permission"
+	send(requestPermission, `{"jsonrpc":"2.0","id":"x","method":"session/request_permission","params":{}}`)
+	reply = read(requestPermission)
+	replyResult, _ := reply["result"].(map[string]any)
+	if replyResult["echo"] != requestPermission || reply["id"] != "x" {
+		t.Fatalf("%s: unexpected reply: %v", requestPermission, reply)
 	}
 
 	// Notifications, malformed lines and unknown responses.
-	send(`{"jsonrpc":"2.0","method":"session/update","params":{}}`)
-	send(`not json`)
-	send(`{"jsonrpc":"1.0","method":"x"}`)
-	send(`{"jsonrpc":"2.0","id":999,"result":{}}`)
-	deadline := time.Now().Add(5 * time.Second)
+	send("session/update", `{"jsonrpc":"2.0","method":"session/update","params":{}}`)
+	send("invalid JSON", `not json`)
+	send("unsupported JSON-RPC version", `{"jsonrpc":"1.0","method":"x"}`)
+	send("unknown response ID", `{"jsonrpc":"2.0","id":999,"result":{}}`)
+	deadline := time.Now().Add(exchangeTimeout)
 	for {
 		handler.mu.Lock()
 		done := len(handler.notifications) == 1 && len(handler.malformed) == 3
+		if !done && time.Now().After(deadline) {
+			notifications := append([]string(nil), handler.notifications...)
+			malformed := append([]error(nil), handler.malformed...)
+			handler.mu.Unlock()
+			t.Fatalf("waiting for recorded messages: notifications %v, malformed %v", notifications, malformed)
+		}
 		handler.mu.Unlock()
 		if done {
 			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("notifications %v, malformed %v", handler.notifications, handler.malformed)
 		}
 		time.Sleep(time.Millisecond)
 	}
 
 	// A closed reader fails pending and later calls.
-	go func() { result <- conn.Call(context.Background(), "session/prompt", map[string]any{}, nil) }()
-	read()
-	connIn.Close()
-	if err := <-result; !errors.Is(err, ErrClosed) {
-		t.Fatalf("pending call after close: %v", err)
+	const pendingCall = "pending session/prompt after close"
+	call(pendingCall, "session/prompt", map[string]any{}, nil)
+	_ = connIn.Close()
+	if err := awaitCall(pendingCall); !errors.Is(err, ErrClosed) {
+		t.Fatalf("%s: Call error = %v", pendingCall, err)
 	}
-	<-conn.Done()
-	if err := conn.Call(context.Background(), "x", nil, nil); !errors.Is(err, ErrClosed) {
-		t.Fatalf("call after close: %v", err)
+	select {
+	case <-conn.Done():
+	case <-time.After(exchangeTimeout):
+		t.Fatal("timed out waiting for the connection reader to stop after close")
+	}
+	go func() { result <- conn.Call(t.Context(), "x", nil, nil) }()
+	if err := awaitCall("new call after close"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("new call after close: %v", err)
 	}
 }
 
@@ -156,14 +204,15 @@ func jsonText(v any) string {
 
 func TestBlockedWritesEndWithTheContext(t *testing.T) {
 	agentOut, connIn := io.Pipe()
-	defer connIn.Close()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
 	// Nobody reads the agent stdin, so every write blocks.
 	connOut, agentIn := io.Pipe()
-	defer connOut.Close()
-	defer agentIn.Close()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
 	started := make(chan struct{})
 	conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, &recordingHandler{})
-	defer conn.Close()
+	t.Cleanup(conn.Close)
 
 	acceptedCtx, cancelAccepted := context.WithCancel(context.Background())
 	defer cancelAccepted()
@@ -248,14 +297,15 @@ func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
 		for _, closeBy := range []string{"explicit", "EOF"} {
 			t.Run(method+"/"+closeBy, func(t *testing.T) {
 				agentOut, connIn := io.Pipe()
-				defer connIn.Close()
+				t.Cleanup(func() { _ = agentOut.Close() })
+				t.Cleanup(func() { _ = connIn.Close() })
 				connOut, agentIn := io.Pipe()
-				defer connOut.Close()
-				defer agentIn.Close()
+				t.Cleanup(func() { _ = connOut.Close() })
+				t.Cleanup(func() { _ = agentIn.Close() })
 
 				started := make(chan struct{})
 				conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, &recordingHandler{})
-				defer conn.Close()
+				t.Cleanup(conn.Close)
 
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
