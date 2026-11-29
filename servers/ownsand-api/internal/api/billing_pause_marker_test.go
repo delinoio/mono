@@ -724,13 +724,15 @@ func TestCallerPauseSurvivesControlPlaneReplacement(t *testing.T) {
 func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name    string
-		restart bool
-		fence   bool
+		name         string
+		restart      bool
+		fence        bool
+		agentVersion string
 	}{
 		{name: "late result"},
 		{name: "legacy agent after API restart", restart: true},
 		{name: "lost result after API restart", restart: true, fence: true},
+		{name: "fence support with rejected agent version", restart: true, fence: true, agentVersion: "fixture\x00version"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newMarkerFixtureWith(t, func(o *app.Options) {
@@ -763,6 +765,9 @@ func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 					t.Fatal("the original channel is still open")
 				}
 				f.agent.ResumeFenceSupported = test.fence
+				if test.agentVersion != "" {
+					f.agent.AgentVersion = test.agentVersion
+				}
 				f.agent.Connect()
 				// The replacement channel's PAUSED report is not evidence
 				// that the earlier resume finished.

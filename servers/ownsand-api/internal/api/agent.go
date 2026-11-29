@@ -71,16 +71,16 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 	if err := validate.NoNUL("name", name); err != nil {
 		return nil, errInvalid(err)
 	}
-	if m.GetHostOs() == ownsandv1.HostOs_HOST_OS_UNSPECIFIED || ownsandv1.HostOs_name[int32(m.GetHostOs())] == "" {
+	if !validAgentEnum(int32(m.GetHostOs()), ownsandv1.HostOs_name) {
 		return nil, errInvalidf("invalid host_os: must be a host OS")
 	}
-	if m.GetArch() == ownsandv1.Arch_ARCH_UNSPECIFIED || ownsandv1.Arch_name[int32(m.GetArch())] == "" {
+	if !validAgentEnum(int32(m.GetArch()), ownsandv1.Arch_name) {
 		return nil, errInvalidf("invalid arch: must be an architecture")
 	}
-	if v := m.GetAgentVersion(); v == "" || len(v) > maxVersionLength {
+	if m.GetAgentVersion() == "" {
 		return nil, errInvalidf("invalid agent_version: is required")
 	}
-	if err := validate.NoNUL("agent_version", m.GetAgentVersion()); err != nil {
+	if _, err := checkAgentVersion("agent_version", m.GetAgentVersion()); err != nil {
 		return nil, errInvalid(err)
 	}
 	if !auth.WellFormed(auth.SecretEnrollmentToken, token) {

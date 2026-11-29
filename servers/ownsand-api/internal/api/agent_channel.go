@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/internal/semver"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -505,21 +506,63 @@ func (s *Service) handleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsa
 	}
 }
 
+type agentReportRejectReason string
+
+const (
+	agentReportRejectReasonTooLong       agentReportRejectReason = "too_long"
+	agentReportRejectReasonNUL           agentReportRejectReason = "nul"
+	agentReportRejectReasonUndefinedEnum agentReportRejectReason = "undefined_enum"
+)
+
+func validAgentEnum(value int32, names map[int32]string) bool {
+	return value != 0 && names[value] != ""
+}
+
+func checkAgentVersion(field, version string) (agentReportRejectReason, error) {
+	if len(version) > maxVersionLength {
+		// Keep the error message that Enroll returns for a long version.
+		return agentReportRejectReasonTooLong, &validate.Error{Field: field, Rule: "is required"}
+	}
+	if err := validate.NoNUL(field, version); err != nil {
+		return agentReportRejectReasonNUL, err
+	}
+	return "", nil
+}
+
+func (s *Service) warnAgentReportField(ctx context.Context, conn *hub.Conn, field string, reason agentReportRejectReason) {
+	s.Logger.WarnContext(ctx, "agent_report_field_rejected", slog.String("device_id", conn.DeviceID),
+		slog.String("field", field), slog.String("reason", string(reason)))
+}
+
 func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsandv1.Heartbeat) error {
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: hb.GetSequence()}}}); err != nil {
 		return err
 	}
 	now := s.now()
-	// The first PENDING_IDLE report starts pending_idle_since, which survives
-	// restarts and lease handovers; any other state clears it.
+	var updateState *int16
+	if validAgentEnum(int32(hb.GetUpdateState()), ownsandv1.AgentUpdateState_name) {
+		state := int16(hb.GetUpdateState())
+		updateState = &state
+	} else {
+		s.warnAgentReportField(ctx, conn, "update_state", agentReportRejectReasonUndefinedEnum)
+	}
+	var updateTarget *string
+	target := hb.GetUpdateTargetVersion()
+	if reason, err := checkAgentVersion("update_target_version", target); err != nil {
+		s.warnAgentReportField(ctx, conn, "update_target_version", reason)
+	} else {
+		updateTarget = &target
+	}
+
+	// A rejected state leaves the pending-idle time alone. The first valid
+	// PENDING_IDLE report starts it, and any other valid state clears it.
 	var state int16
-	// $3 is cast explicitly: Postgres deduces one type per parameter, and the
-	// column assignment (smallint) and the comparison with 2 (integer) would
-	// otherwise deduce two.
-	err := s.DB.Pool.QueryRow(ctx, `UPDATE devices SET last_seen_time = $2, update_state = $3::smallint, update_target_version = $4,
-		pending_idle_since = CASE WHEN $3::smallint = 2 THEN COALESCE(pending_idle_since, $2) ELSE NULL END
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE devices SET last_seen_time = $2,
+		update_state = COALESCE($3::smallint, update_state), update_target_version = COALESCE($4::text, update_target_version),
+		pending_idle_since = CASE WHEN $3::smallint IS NULL THEN pending_idle_since
+			WHEN $3::smallint = 2 THEN COALESCE(pending_idle_since, $2) ELSE NULL END
 		WHERE device_id = $1 RETURNING state`,
-		conn.DeviceID, now, int16(hb.GetUpdateState()), hb.GetUpdateTargetVersion()).Scan(&state)
+		conn.DeviceID, now, updateState, updateTarget).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED) {
 		conn.Close(errDeviceRemoved)
 		return nil
@@ -538,10 +581,25 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	if err != nil {
 		return err
 	}
+	hostOS := r.GetHostOs()
+	if hostOS != ownsandv1.HostOs_HOST_OS_UNSPECIFIED && !validAgentEnum(int32(hostOS), ownsandv1.HostOs_name) {
+		s.warnAgentReportField(ctx, conn, "host_os", agentReportRejectReasonUndefinedEnum)
+		hostOS = ownsandv1.HostOs_HOST_OS_UNSPECIFIED
+	}
+	arch := r.GetArch()
+	if arch != ownsandv1.Arch_ARCH_UNSPECIFIED && !validAgentEnum(int32(arch), ownsandv1.Arch_name) {
+		s.warnAgentReportField(ctx, conn, "arch", agentReportRejectReasonUndefinedEnum)
+		arch = ownsandv1.Arch_ARCH_UNSPECIFIED
+	}
+	version := r.GetAgentVersion()
+	if reason, err := checkAgentVersion("agent_version", version); err != nil {
+		s.warnAgentReportField(ctx, conn, "agent_version", reason)
+		version = ""
+	}
 	if _, err := s.DB.Pool.Exec(ctx, `UPDATE devices SET capabilities = $2,
 		host_os = CASE WHEN $3 > 0 THEN $3 ELSE host_os END, arch = CASE WHEN $4 > 0 THEN $4 ELSE arch END,
 		agent_version = CASE WHEN $5 <> '' THEN $5 ELSE agent_version END WHERE device_id = $1`,
-		conn.DeviceID, caps, int16(r.GetHostOs()), int16(r.GetArch()), r.GetAgentVersion()); err != nil {
+		conn.DeviceID, caps, int16(hostOS), int16(arch), version); err != nil {
 		return err
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
