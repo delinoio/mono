@@ -97,6 +97,43 @@ func TestFakeWriteBinding(t *testing.T) {
 		}
 	}
 
+	t.Run("empty path", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			prefix string
+			suffix string
+			final  bool
+		}{
+			{name: "first non-final chunk", suffix: "keep"},
+			{name: "first final chunk", suffix: "keep", final: true},
+			{name: "final chunk after prefix", prefix: "a", suffix: "b", final: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				session := newSession(t)
+				id, err := uuidv7.NewString()
+				if err != nil {
+					t.Fatal(err)
+				}
+				const path = "fixture.txt"
+				if tc.prefix != "" {
+					checkChunk(t, session, id, path, 0, tc.prefix, false)
+				}
+
+				offset := int64(len(tc.prefix))
+				_, err = write(t, session, id, "", offset, "discard", tc.final)
+				var connectErr *connect.Error
+				if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+					connectErr.Message() != "invalid path: is required" {
+					t.Fatalf("write with empty path returned %v, want the missing path error", err)
+				}
+				checkAbsent(t, session, path)
+
+				checkChunk(t, session, id, path, offset, tc.suffix, true)
+				checkFile(t, session, path, tc.prefix+tc.suffix)
+			})
+		}
+	})
+
 	t.Run("staged ranges", func(t *testing.T) {
 		type chunk struct {
 			offset int64
