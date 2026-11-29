@@ -125,6 +125,51 @@ describe("mock agent version policy", () => {
   });
 
   test.each([
+    ["omitted mode", {}],
+    ["unspecified mode", { mode: AgentVersionPolicyMode.UNSPECIFIED }],
+    ["unknown mode", { mode: 999 as AgentVersionPolicyMode }],
+    [
+      "a version with FOLLOW_DEFAULT",
+      { mode: AgentVersionPolicyMode.FOLLOW_DEFAULT, pinnedVersion: "1.4.3" },
+    ],
+    [
+      "a version with HOLD",
+      { mode: AgentVersionPolicyMode.HOLD, pinnedVersion: " " },
+    ],
+  ] as const)(
+    "rejects %s and preserves the saved policy",
+    async (_, invalid) => {
+      rs.useFakeTimers();
+      const savedAt = Date.UTC(2026, 0, 1);
+      rs.setSystemTime(savedAt);
+      const client = createClient(
+        DeviceService,
+        createMockTransport({ userId: "user-admin-jun" }),
+      );
+      const request = { organizationId: MOCK_IDS.acme };
+      const { policy } = await client.updateAgentVersionPolicy({
+        ...request,
+        mode: AgentVersionPolicyMode.PIN,
+        pinnedVersion: "1.4.2",
+      });
+      expect(policy).toMatchObject({
+        mode: AgentVersionPolicyMode.PIN,
+        pinnedVersion: "1.4.2",
+        updateTime: timestampFromMs(savedAt),
+        updatedBy: { id: "user-admin-jun" },
+      });
+
+      rs.setSystemTime(savedAt + 1000);
+      await expect(
+        client.updateAgentVersionPolicy({ ...request, ...invalid }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+        policy,
+      );
+    },
+  );
+
+  test.each([
     ["ASCII", "v".repeat(64), "v".repeat(65)],
     ["multibyte", "a" + "界".repeat(21), "界".repeat(22)],
   ])(
