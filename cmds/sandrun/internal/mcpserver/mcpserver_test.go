@@ -469,6 +469,72 @@ func TestSessionToolDeadlineDuringClientSetup(t *testing.T) {
 	}
 }
 
+func TestOperationToolDeadlineDuringClientSetup(t *testing.T) {
+	tests := []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "exec", args: map[string]any{"session_id": "test-session", "command": []string{"echo", "late"}}},
+		{name: "exec_output", args: map[string]any{"session_id": "test-session", "exec_id": "test-exec", "stdout_offset": 0, "stderr_offset": 0}},
+		{name: "sync", args: map[string]any{"session_id": "test-session"}},
+		{name: "download", args: map[string]any{"session_id": "test-session", "guest_path": "/file", "local_path": filepath.Join(t.TempDir(), "file")}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release, setupFinished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			releaseSetup := sync.OnceFunc(func() { close(release) })
+			var rpcCalls atomic.Int32
+			var h *harness
+			client := func(context.Context) (*sandrun.Client, error) {
+				once.Do(func() { close(entered) })
+				<-release // Simulate a credential read that ignores cancellation.
+				defer close(setupFinished)
+				return sandrun.New(sandrun.Options{
+					BaseURL: h.srv.URL, APIKey: h.srv.APIKey,
+					HTTPClient: &http.Client{Transport: toolDeadlineTransport(func(req *http.Request) (*http.Response, error) {
+						rpcCalls.Add(1)
+						return http.DefaultTransport.RoundTrip(req)
+					})},
+				})
+			}
+			h = newHarness(t, Config{maxWait: 150 * time.Millisecond, Client: client})
+			defer releaseSetup()
+			type callResult struct {
+				text  string
+				isErr bool
+			}
+			returned := make(chan callResult, 1)
+			go func() {
+				text, isErr := h.callContext(t.Context(), tc.name, tc.args, nil)
+				returned <- callResult{text: text, isErr: isErr}
+			}()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("client setup did not start")
+			}
+			select {
+			case got := <-returned:
+				if !got.isErr || !strings.HasPrefix(got.text, "deadline_exceeded:") {
+					t.Fatalf("%s during setup = %q, error %v; want deadline_exceeded", tc.name, got.text, got.isErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("%s waited for blocked client setup", tc.name)
+			}
+			releaseSetup()
+			select {
+			case <-setupFinished:
+			case <-time.After(time.Second):
+				t.Fatal("client setup did not finish after release")
+			}
+			if got := rpcCalls.Load(); got != 0 {
+				t.Errorf("%s started %d RPCs after setup returned beyond the deadline", tc.name, got)
+			}
+		})
+	}
+}
+
 func TestWaitSessionDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -971,6 +1037,38 @@ func TestRunWithWaitStopsOnCallerCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunWithWaitUsesRemainingAbsoluteBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			cap          = 800 * time.Millisecond
+			setupElapsed = 600 * time.Millisecond
+		)
+		s := New(Config{maxWait: cap})
+		defer s.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), cap)
+		defer cancel()
+
+		// Model client initialization consuming most of the absolute budget.
+		time.Sleep(setupElapsed)
+		remaining := remainingWait(ctx, MaxWait)
+		if want := cap - setupElapsed - responseMargin; remaining != want {
+			t.Fatalf("remaining wait = %v, want %v", remaining, want)
+		}
+		start := time.Now()
+		_, err := s.runWithWait(ctx, 0, newCollector(0, 0), func(ctx context.Context) (*sandrun.ExecResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, errExecUnconfirmed) {
+			t.Fatalf("unconfirmed exec result = %v, want exec confirmation deadline", err)
+		}
+		if elapsed := time.Since(start); elapsed != remaining {
+			t.Fatalf("confirmation grace took %v, want remaining budget %v", elapsed, remaining)
+		}
+	})
 }
 
 type execStreamFixture struct {

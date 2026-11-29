@@ -8,18 +8,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -327,5 +330,187 @@ func TestRelayAcceptanceTimeoutAfterWrittenRequest(t *testing.T) {
 	requireStalledExecError(t, r.err, connect.CodeUnavailable, "the agent did not accept the request")
 	if elapsed := r.completedAt.Sub(sentAt); elapsed < relayAcceptanceWindow-200*time.Millisecond || elapsed > relayAcceptanceWindow+750*time.Millisecond {
 		t.Fatalf("the acceptance timeout ended the call %v after transport send completion, want about %v", elapsed, relayAcceptanceWindow)
+	}
+}
+
+// gatedAgentWriter holds the first write after arm closes. The relay has
+// one writer, so a blocked request stays ahead of its reserved close frame.
+type gatedAgentWriter struct {
+	http.ResponseWriter
+	ctx     context.Context
+	arm     <-chan struct{}
+	entered chan<- struct{}
+	release <-chan error
+}
+
+func (w *gatedAgentWriter) Write(p []byte) (int, error) {
+	select {
+	case <-w.arm:
+		w.arm = nil
+		close(w.entered)
+		select {
+		case err := <-w.release:
+			if err != nil {
+				return 0, err
+			}
+		case <-w.ctx.Done():
+			return 0, w.ctx.Err()
+		}
+	default:
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *gatedAgentWriter) Flush() { w.ResponseWriter.(http.Flusher).Flush() }
+
+func (w *gatedAgentWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestRelayForwardingTransportCompletion(t *testing.T) {
+	t.Parallel()
+	const requestDeadline = 2 * time.Second
+	for _, scenario := range []string{"on time", "late", "caller canceled", "transport failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t, func(o *app.Options) {
+				o.RelayTiming.RequestDeadline = requestDeadline
+				limits := relay.DefaultLimits()
+				limits.Keepalive = time.Minute
+				o.RelayLimits = &limits
+			})
+			org, agent, sandboxID := runningSandbox(t, env)
+			arm, entered, release := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			handler := env.App.Handler()
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler.ServeHTTP(&gatedAgentWriter{ResponseWriter: w, ctx: r.Context(), arm: arm, entered: entered, release: release}, r)
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			defer server.Close()
+			defer server.CloseClientConnections()
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+
+			peer := ownsandv1connect.NewRelayAgentServiceClient(server.Client(), server.URL).Connect(ctx)
+			defer peer.CloseResponse()
+			defer peer.CloseRequest()
+			peer.RequestHeader().Set("Authorization", "Bearer "+env.SessionCredential(agent.Device))
+			send := func(id uint64, sandbox string, payload proto.Message) {
+				t.Helper()
+				err := peer.Send(&ownsandv1.ConnectRequest{Frame: datapath.MustNewFrame(id, sandbox, payload)})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			receive := func(match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
+				t.Helper()
+				for {
+					msg, err := peer.Receive()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if f := msg.GetFrame(); match(f) {
+						return f
+					}
+				}
+			}
+			send(0, "", &ownsandv1.RelayKeepalive{})
+			receive(func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+			startExec := func(callCtx context.Context, gateWrite bool) *acceptanceCall {
+				t.Helper()
+				req := newExec(org.ID, sandboxID)
+				grant, err := authorizeExec(t, org.OwnerClient, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := connect.NewRequest(req)
+				r.Header().Set(api.RelayGrantHeader, grant.GetGrantId())
+				c := &acceptanceCall{execID: req.GetExecId(), done: make(chan struct{})}
+				go func() {
+					defer close(c.done)
+					stream, err := org.OwnerClient.Relay.Exec(callCtx, r)
+					if err == nil {
+						c.result.events, err = collectExec(t, stream)
+					}
+					c.result.err = err
+				}()
+				open := receive(func(f *ownsandv1.DataFrame) bool {
+					return f.GetRelayStreamOpen().GetGrantId() == grant.GetGrantId()
+				})
+				c.streamID = open.GetStreamId()
+				if gateWrite {
+					close(arm)
+				}
+				send(c.streamID, sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: datapath.MaxWindowSize})
+				return c
+			}
+			finishExec := func(c *acceptanceCall) {
+				t.Helper()
+				receive(c.matchesRequest)
+				send(c.streamID, sandboxID, &ownsandv1.RequestAccepted{})
+				send(c.streamID, sandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+					Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+				}}})
+				result := c.waitResult(t)
+				if result.err != nil || !hasAccepted(result.events) || result.events[len(result.events)-1].GetExited() == nil {
+					t.Fatalf("Exec = %v, events %v; want acceptance and completion", result.err, result.events)
+				}
+			}
+
+			callCtx, cancelCall := context.WithCancel(ctx)
+			defer cancelCall()
+			c := startExec(callCtx, true)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("the Exec request did not enter the agent transport write")
+			}
+
+			switch scenario {
+			case "on time":
+				release <- nil
+				finishExec(c)
+				t.Log("an on-time transport send produced acceptance and completion")
+			case "late":
+				// The stream was allocated before the writer entered. Waiting
+				// this long holds the actual transport send past its deadline.
+				time.Sleep(requestDeadline)
+				release <- nil
+				receive(c.matchesRequest)
+				send(c.streamID, sandboxID, &ownsandv1.RequestAccepted{})
+				result := c.waitResult(t)
+				requireStalledExecError(t, result.err, connect.CodeDeadlineExceeded, "the request was not forwarded within the request deadline")
+				if hasAccepted(result.events) {
+					t.Fatal("Exec accepted a request that was sent after the forwarding deadline")
+				}
+				receive(func(f *ownsandv1.DataFrame) bool {
+					return f.GetStreamId() == c.streamID && f.GetRelayStreamClose() != nil
+				})
+				finishExec(startExec(ctx, false))
+				t.Log("the late send produced a forwarding deadline and a stream close, and the next Exec completed on the same connection")
+			case "caller canceled":
+				cancelCall()
+				result := c.waitResult(t)
+				if connect.CodeOf(result.err) != connect.CodeCanceled || hasAccepted(result.events) {
+					t.Fatalf("Exec = %v, events %v; want cancellation without acceptance", result.err, result.events)
+				}
+				release <- nil
+				receive(func(f *ownsandv1.DataFrame) bool {
+					return f.GetStreamId() == c.streamID && f.GetRelayStreamClose() != nil
+				})
+				t.Log("caller cancellation ended the RPC and closed only its relay stream")
+			case "transport failed":
+				release <- io.ErrClosedPipe
+				result := c.waitResult(t)
+				requireStalledExecError(t, result.err, connect.CodeUnavailable, "the relay connection closed")
+				if hasAccepted(result.events) {
+					t.Fatal("Exec accepted a request after a transport failure")
+				}
+				if _, err := peer.Receive(); err == nil {
+					t.Fatal("the relay connection stayed open after a transport send failed")
+				}
+				t.Log("a transport send error closed the relay connection and the RPC returned unavailable")
+			}
+		})
 	}
 }

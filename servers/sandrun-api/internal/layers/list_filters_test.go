@@ -12,12 +12,27 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestListFilterEnums(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	client := w.env.User(w.org.Member)
+	// The lease holder runs the background components, which also read
+	// requests and runners. While the tables below are locked, they wait on
+	// the locks and keep their pool connections, and the pool has only
+	// max(4, NumCPU) connections. So send the RPCs to a replica with its own
+	// pool and make sure that the first instance holds the lease: an RPC then
+	// gets a connection at once and can return the validation error before
+	// its deadline. The replica cannot take the lease while the first
+	// instance renews it, and the test ends long before the lease TTL.
+	leaseCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := w.env.App.Lease.Wait(leaseCtx); err != nil {
+		t.Fatalf("wait for the first instance to hold the lease: %v", err)
+	}
+	client := w.env.NewReplica(t, testenv.WithLayers(w.fake, &layers.Layers{})).User(w.org.Member)
 	// A list query would wait on one of these tables until its context expires.
 	holdTx(t, w.env, "LOCK TABLE runner_profiles, requests, runners IN ACCESS EXCLUSIVE MODE")
 

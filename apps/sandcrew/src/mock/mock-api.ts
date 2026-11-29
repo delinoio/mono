@@ -130,6 +130,12 @@ export interface MockTransportOptions {
   failOrganizations?: Code;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
+  /**
+   * Keeps a turn running after the agent's reply until CancelTurn ends it.
+   * Without it, a turn ends on its own after `agentStepMs`, so a test that
+   * stops a running turn races with that end.
+   */
+  holdTurns?: boolean;
 }
 
 interface OrgState {
@@ -851,6 +857,8 @@ export function createMockTransport(
       case: "agentMessageChunk",
       value: text(`I read your message: ${prompt}`),
     });
+    // A held turn stays running; CancelTurn ends it.
+    if (options.holdTurns) return;
     await endTurn(record, StopReason.END_TURN);
   };
 
