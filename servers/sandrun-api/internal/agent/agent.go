@@ -424,6 +424,18 @@ func (h *Hub) prepareOrgDeletionWithCleanup(ctx context.Context, d api.Organizat
 }
 
 func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
+	// The deletion intent prevents new pending admissions. Check before
+	// reading held claims, since an admission can promote its marker to a
+	// held claim in the meantime.
+	var pending bool
+	err := api.OrganizationDeletionQuerier(ctx, h.svc.DB.Pool).QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE organization_id = $1)", orgID).Scan(&pending)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return api.ErrPrecondition("a vendor claim is still pending for this organization; try again after it settles")
+	}
 	claims, err := h.heldClaims(ctx, strictClaimLookup, "c.organization_id = $1", orgID)
 	if err != nil {
 		return err
@@ -447,11 +459,15 @@ func (h *Hub) releaseOrgClaims(ctx context.Context, orgID string) error {
 // outlived the deletion of its profile, or a claim whose release failed.
 // The deletion would remove the credentials and the claim row, so no
 // poller could release the vendor claim. The lock of the integration row
-// (FOR UPDATE) conflicts with the foreign key lock of a new claim row, so no
-// claim appears after the check.
+// (FOR UPDATE) conflicts with the integration lock that admission takes
+// before it records a pending claim and calls the vendor.
 func (h *Hub) checkIntegrationDeletion(ctx context.Context, tx pgx.Tx, orgID, integrationID string) error {
 	var held bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM agent_claims WHERE organization_id = $1 AND agent_integration_id = $2 AND state = $3)",
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM agent_claims WHERE organization_id = $1 AND agent_integration_id = $2 AND state = $3
+		UNION ALL
+		SELECT 1 FROM pending_agent_claims WHERE organization_id = $1 AND agent_integration_id = $2
+	)`,
 		orgID, integrationID, int16(ClaimHeld)).Scan(&held); err != nil {
 		return err
 	}
