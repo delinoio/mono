@@ -56,6 +56,7 @@ func TestRestartRemovesProcessRuntimeFilesOfLostSandboxes(t *testing.T) {
 	m.SetOutbox(e.out)
 	m.SetExecTracker(e.ex)
 	e.m = m
+	t.Cleanup(m.Close)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("sandbox directory after the restart: %v; want it removed", err)
 	}
@@ -98,6 +99,7 @@ func TestRestartRemovesProcessRuntimeFilesAfterSocketRecordBecomesReadable(t *te
 			t.Fatal(err)
 		}
 		e.m = m
+		t.Cleanup(m.Close)
 	}
 	persistedPath := e.st.Path(store.SandboxesDir, id+".json")
 	before, err := os.ReadFile(persistedPath)
