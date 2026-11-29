@@ -2255,7 +2255,12 @@ func TestRelayChannelLossCancelsConnectionWithBlockedWriter(t *testing.T) {
 	})
 	req := e.execReq("/bin/sh", "-c", "head -c 3000000 /dev/zero; sleep 30")
 	g := e.execGrant(req)
-	rc := <-e.conns
+	var rc *relayConn
+	select {
+	case rc = <-e.conns:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no initial relay connection")
+	}
 	waitFor(t, "stalled relay handler", stalled.Load)
 	sendMu.Lock()
 	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamOpen{GrantId: g.GetGrantId(), InitialWindowBytes: 64 << 20}))
