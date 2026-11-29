@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,13 +159,15 @@ func (f *Fake) Runners() []Runner {
 	defer f.mu.Unlock()
 	var out []Runner
 	for _, r := range f.runners {
-		out = append(out, *r)
+		snapshot := *r
+		snapshot.Labels = slices.Clone(r.Labels)
+		out = append(out, snapshot)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-// RunnerByName returns a registered runner.
+// RunnerByName returns a copy of a registered runner.
 func (f *Fake) RunnerByName(name string) (Runner, bool) {
 	for _, r := range f.Runners() {
 		if r.Name == name {
@@ -251,6 +254,15 @@ func (f *Fake) verifyJWT(r *http.Request) bool {
 	return claims.Iss == f.ClientID && claims.Exp > now && claims.Exp-claims.Iat <= 600 && claims.Iat <= now
 }
 
+// suspendedAt projects installation state into the API response with f.mu held.
+func (f *Fake) suspendedAt(inst *Installation) *string {
+	if !inst.Suspended {
+		return nil
+	}
+	stamp := f.now().UTC().Format(time.RFC3339)
+	return &stamp
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	parts := strings.Split(strings.Trim(p, "/"), "/")
@@ -300,12 +312,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
-		var suspendedAt *time.Time
-		if inst.Suspended {
-			now := f.now().UTC()
-			suspendedAt = &now
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": suspendedAt})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": f.suspendedAt(inst)})
 	case r.Method == http.MethodPost && len(parts) == 4 && parts[0] == "app" && parts[1] == "installations" && parts[3] == "access_tokens":
 		count("create_installation_token")
 		if !f.verifyJWT(r) {
@@ -351,7 +358,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, inst := range f.installations {
 			for _, u := range inst.Users {
 				if u == user {
-					list = append(list, inst.Installation)
+					entry := inst.Installation
+					entry.SuspendedAt = f.suspendedAt(inst)
+					list = append(list, entry)
 				}
 			}
 		}
@@ -410,6 +419,8 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		op = "generate_jitconfig"
 	case r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runners":
 		op = "list_runners"
+	case r.Method == http.MethodGet && len(rest) == 2 && rest[0] == "runners":
+		op = "get_runner"
 	case r.Method == http.MethodDelete && len(rest) == 2 && rest[0] == "runners":
 		op = "delete_runner"
 	}
@@ -457,6 +468,14 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": list})
+	case "get_runner":
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		x := f.runners[id]
+		if x == nil || !strings.EqualFold(x.Org, org) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, x.Runner)
 	case "delete_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]

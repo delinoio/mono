@@ -264,6 +264,9 @@ func (l *Layer) createRequestTx(ctx context.Context, tx pgx.Tx, inst *Installati
 	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB || p.Name != name {
 		return nil, nil
 	}
+	if err := lockSurplusPool(ctx, tx, inst.ID, p.ID); err != nil {
+		return nil, err
+	}
 	req, created, err := l.engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub,
 		SourceKey: strconv.FormatInt(ev.WorkflowJob.ID, 10), PoolKey: inst.PoolKey()})
 	if err != nil {
@@ -484,7 +487,9 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 	}
 	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT r.runner_id::text FROM runners r JOIN github_runners g ON g.runner_id = r.runner_id
 		WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3 AND r.request_id IS NULL AND r.state = ANY($4)
-		AND lower(g.github_label) <> lower($5) ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
+		AND lower(g.github_label) <> lower($5)
+		AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
+		ORDER BY r.create_time, r.runner_id`, orgID, profileID, pool,
 		[]int16{int16(sandrunv1.RunnerState_RUNNER_STATE_CREATING), int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING), int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)},
 		p.GitHubLabel())
 	if err != nil {
@@ -542,16 +547,12 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 		registered := false
 		var d *work.Runner
 		err := l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			current, err := l.lockIdleRunnerInstallation(ctx, tx, orgID, inst)
-			if err != nil {
+			if _, err := l.lockIdleRunnerInstallation(ctx, tx, orgID, inst); err != nil {
 				return err
-			}
-			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS && (current == nil || !current.Active()) {
-				return nil
 			}
 			var state int16
 			var bound bool
-			err = tx.QueryRow(ctx, "SELECT state, request_id IS NOT NULL FROM runners WHERE organization_id = $1 AND runner_id = $2 FOR UPDATE", orgID, runnerID).
+			err := tx.QueryRow(ctx, "SELECT state, request_id IS NOT NULL FROM runners WHERE organization_id = $1 AND runner_id = $2 FOR UPDATE", orgID, runnerID).
 				Scan(&state, &bound)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
@@ -566,6 +567,10 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 			}
 			if bound {
 				return nil
+			}
+			var claimed bool
+			if err := tx.QueryRow(ctx, surplusClaimExistsSQL, runnerID).Scan(&claimed); err != nil || claimed {
+				return err
 			}
 			reg, err := l.registration(ctx, tx, runnerID)
 			if err != nil {
@@ -589,11 +594,7 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 				return false, nil
 			}
 			l.engine.RunnerChanged(d.ID)
-			// The lease-scoped reconciler can finish surplus deletion even
-			// if this instance stops after committing DELETING.
-			if reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS {
-				l.engine.DeleteSandboxOf(ctx, orgID, d.ID)
-			}
+			l.engine.DeleteSandboxOf(ctx, orgID, d.ID)
 			l.svc.WorkChanged(orgID)
 			return true, nil
 		}
@@ -606,6 +607,10 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 		err = l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			current, err := l.lockIdleRunnerInstallation(ctx, tx, orgID, inst)
 			if err != nil || current == nil || !current.Active() {
+				return err
+			}
+			var claimed bool
+			if err := tx.QueryRow(ctx, surplusClaimExistsSQL, runnerID).Scan(&claimed); err != nil || claimed {
 				return err
 			}
 			refused, err := l.removeRegistration(ctx, tx, current, runnerID)

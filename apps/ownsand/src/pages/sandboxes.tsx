@@ -14,7 +14,11 @@ import {
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
-import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
+import {
+  NumberInput,
+  type NumberInputDraft,
+  type NumberInputIntegerBoundsDraft,
+} from "delino-ui/number-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import {
@@ -448,6 +452,8 @@ function CreateSandboxDialog({
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
+  const idleTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  const maxTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
   const [vcpu, setVcpu] = useState<number | null>(2);
   const [memory, setMemory] = useState<number | null>(4096);
   const [disk, setDisk] = useState<number | null>(20);
@@ -541,7 +547,14 @@ function CreateSandboxDialog({
         } else {
           if (!selectedSource || deviceUnavailable) return;
           const next: Record<string, string> = {};
-          const ttl = ttlErrors({ idleMinutes, maxHours }, i18n);
+          const ttl = ttlErrors(
+            {
+              idleMinutes:
+                idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
+              maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
+            },
+            i18n,
+          );
           if (ttl.idle) next.idle = ttl.idle;
           if (ttl.max) next.max = ttl.max;
           Object.assign(
@@ -748,6 +761,7 @@ function CreateSandboxDialog({
           value={idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
+          integerBoundsDraftRef={idleTtlDraft}
           min={1}
           error={errors.idle}
         />
@@ -759,6 +773,7 @@ function CreateSandboxDialog({
           value={maxHours}
           disabled={fieldsLocked}
           onValueChange={setMaxHours}
+          integerBoundsDraftRef={maxTtlDraft}
           min={1}
           max={168}
           error={errors.max}

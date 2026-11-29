@@ -4,9 +4,24 @@ package db
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// CommitRejected reports whether PostgreSQL confirmed that COMMIT failed.
+func CommitRejected(err error) bool {
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return true
+	}
+	// A PostgreSQL ERROR rejects COMMIT. Connection errors and an explicit
+	// statement_completion_unknown can leave the outcome uncertain.
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
+		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003"
+}
 
 // AfterCommit queues fn to run after the outer transaction commits. Callbacks
 // run in registration order and are discarded on rollback or a commit error.

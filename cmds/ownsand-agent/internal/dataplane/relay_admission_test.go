@@ -6,6 +6,8 @@ package dataplane
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,8 +22,9 @@ func TestRelayStreamAdmissionRequiresActiveConnection(t *testing.T) {
 		id: newID(t), sandboxID: newID(t), ch: ch, received: time.Now(),
 		expiresIn: time.Hour, deadlineIn: time.Hour, streams: map[*rstream]bool{},
 	}
+	logs := &logBuffer{}
 	r := &relay{
-		d:  &DataPlane{logger: logger(), timing: DefaultTiming()},
+		d:  &DataPlane{logger: slog.New(slog.NewJSONHandler(logs, nil)), timing: DefaultTiming()},
 		ch: ch, limits: DefaultRelayLimits(), grants: map[string]*grant{g.id: g},
 	}
 	r.limits.MaxStreamsPerGrant = 1
@@ -99,6 +102,9 @@ func TestRelayStreamAdmissionRequiresActiveConnection(t *testing.T) {
 		if st == nil || !g.streams[st] || current.highest != 1 || current.credit != r.limits.StreamReceiveWindow {
 			t.Fatal("live open did not register the stream and charge its receive credit")
 		}
+		if current.ctx.Err() != nil || len(current.out) != 0 {
+			t.Fatal("live open canceled the connection or queued an extra frame")
+		}
 
 		open(current, 2, newID(t))
 		if f := next(2); f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
@@ -108,6 +114,14 @@ func TestRelayStreamAdmissionRequiresActiveConnection(t *testing.T) {
 		if f := next(3); f.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
 			t.Fatalf("capacity response: %v", f)
 		}
+		r.limits.MaxStreamsPerGrant = 2
+		r.limits.MaxConnectionCredit = r.limits.StreamReceiveWindow
+		open(current, 4, g.id)
+		if f := next(4); f.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
+			t.Fatalf("credit capacity response: %v", f)
+		}
+		r.limits.MaxConnectionCredit = DefaultRelayLimits().MaxConnectionCredit
+
 		if len(current.streams) != 1 || len(g.streams) != 1 || current.credit != r.limits.StreamReceiveWindow {
 			t.Fatal("rejected opens changed stream counts or receive credit")
 		}
@@ -115,6 +129,47 @@ func TestRelayStreamAdmissionRequiresActiveConnection(t *testing.T) {
 		r.connClosed(current)
 		if r.conn != nil || len(current.streams) != 0 || len(g.streams) != 0 || current.credit != 0 || st.ctx.Err() == nil {
 			t.Fatal("connection cleanup did not remove the stream, cancel it, and return its receive credit")
+		}
+	})
+	t.Run("full outbound queue", func(t *testing.T) {
+		full := newConnection()
+		defer full.cancel()
+		r.conn = full
+		r.limits.MaxStreamsPerGrant = 2
+		open(full, 1, g.id)
+		existing := full.streams[1]
+		if existing == nil {
+			t.Fatal("first stream did not open")
+		}
+		for len(full.out) < cap(full.out) {
+			full.out <- keepaliveFrame(false)
+		}
+
+		within(t, "relay stream open", func() { open(full, 2, g.id) })
+		if full.ctx.Err() == nil || full.highest != 2 {
+			t.Fatal("open did not consume its stream ID and cancel the saturated connection")
+		}
+		if len(full.streams) != 1 || full.streams[1] != existing ||
+			len(g.streams) != 1 || !g.streams[existing] || full.credit != r.limits.StreamReceiveWindow {
+			t.Fatal("failed open changed stream counts or receive credit")
+		}
+		if len(full.out) != cap(full.out) {
+			t.Fatal("failed open changed the full queue")
+		}
+		open(full, 3, g.id)
+		logged := logs.String()
+		if strings.Count(logged, "outbound queue is full") != 1 ||
+			!strings.Contains(logged, "initial window") ||
+			!strings.Contains(logged, `"generation":1`) {
+			t.Fatalf("expected one initial-window fallback warning with generation 1:\n%s", logged)
+		}
+
+		r.connClosed(full)
+		if existing.ctx.Err() == nil || len(full.streams) != 0 || len(g.streams) != 0 || full.credit != 0 {
+			t.Fatal("connection cleanup did not end the existing stream and return its receive credit")
+		}
+		if r.grants[g.id] != g || !g.admittable(time.Now(), r.d.timing.AdmissionTolerance) {
+			t.Fatal("connection cleanup did not preserve the live grant")
 		}
 	})
 }

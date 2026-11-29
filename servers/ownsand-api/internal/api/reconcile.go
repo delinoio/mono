@@ -563,6 +563,47 @@ func (s *Service) applySandboxUpdate(ctx context.Context, deviceID string, e *ow
 	return res, err
 }
 
+type reservationRecoveryOutcome string
+
+const (
+	reservationAbsent       reservationRecoveryOutcome = "absent"
+	reservationUnchanged    reservationRecoveryOutcome = "unchanged"
+	reservationCreateFailed reservationRecoveryOutcome = "create_failed"
+)
+
+// failUnsentReservation settles only the sandbox of the unsent attempt.
+// Take the same lock as the reservation, then read in a separate
+// READ COMMITTED statement so its snapshot includes any commit we waited for.
+func (s *Service) failUnsentReservation(ctx context.Context, orgID, key, sandboxID string) (reservationRecoveryOutcome, error) {
+	var outcome reservationRecoveryOutcome
+	err := pgx.BeginTxFunc(ctx, s.DB.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := lockSandboxCreateKey(ctx, tx, orgID, key); err != nil {
+			return err
+		}
+		r, err := scanSandbox(tx.QueryRow(ctx, sandboxPointLookup+" FOR UPDATE OF s", orgID, sandboxID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			outcome = reservationAbsent
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if r.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_FAILED && r.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+			// The previous recovery attempt may have committed. Its
+			// watchers still need the notification.
+			outcome = reservationCreateFailed
+			return nil
+		}
+		if r.AgentState != ownsandv1.SandboxState_SANDBOX_STATE_CREATING || r.DeletePending {
+			outcome = reservationUnchanged
+			return nil
+		}
+		outcome = reservationCreateFailed
+		return s.endSandboxTx(ctx, tx, r, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED, auth.SystemPrincipal)
+	})
+	return outcome, err
+}
+
 // failCreateRejected sets a sandbox whose create the agent rejected to
 // FAILED with CREATE_FAILED, which releases its reservation. A sandbox
 // that the agent already reported past CREATING keeps its state.

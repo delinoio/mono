@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -25,6 +27,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
@@ -149,6 +152,99 @@ func TestGetIceServersAndOpenSession(t *testing.T) {
 	}
 	if _, err := org.OwnerClient.DataPath.OpenSession(ctx, connect.NewRequest(&ownsandv1.OpenSessionRequest{OrganizationId: org.ID, SandboxId: sandboxID, SdpOffer: "v=0"})); testenv.Code(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("paused sandbox: %v", err)
+	}
+}
+
+// sessionReauthorizationTrace advances the clock on the API key lookup that
+// OpenSession runs after it registers the pending session.
+type sessionReauthorizationTrace func()
+
+func (advance sessionReauthorizationTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(query.SQL, "SELECT true FROM api_keys k JOIN organizations o") {
+		advance()
+	}
+	return ctx
+}
+
+func (sessionReauthorizationTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+}
+
+func TestOpenSessionOfferLifetime(t *testing.T) {
+	t.Parallel()
+	const lifetime = time.Hour
+	for _, tc := range []struct {
+		name   string
+		setup  time.Duration
+		answer time.Duration
+	}{
+		{name: "no elapsed time"},
+		{name: "elapsed setup and signaling", setup: 2 * time.Minute, answer: time.Minute},
+		{name: "at expiry", setup: lifetime},
+		{name: "past expiry", setup: lifetime + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := testenv.NewClock()
+			advance := sync.OnceFunc(func() { clock.Advance(tc.setup) })
+			env := testenv.New(t, func(o *app.Options) {
+				cfg := o.DB.Pool.Config()
+				cfg.ConnConfig.Tracer = sessionReauthorizationTrace(advance)
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				o.DB = &db.DB{Pool: pool}
+				o.Now = clock.Now
+				o.Timing.HeartbeatTimeout = 2 * lifetime
+			})
+			org, agent, sandboxID := runningSandbox(t, env)
+			agent.SetOnOffer(func(offer *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer {
+				clock.Advance(tc.answer)
+				return &ownsandv1.SignalingAnswer{SessionId: offer.GetSessionId(), Sdp: "v=0 answer"}
+			})
+			client := env.Clients(org.APIKey)
+			open := func(sdp string) (*connect.Response[ownsandv1.OpenSessionResponse], error) {
+				return client.DataPath.OpenSession(t.Context(), connect.NewRequest(&ownsandv1.OpenSessionRequest{
+					OrganizationId: org.ID, SandboxId: sandboxID, SdpOffer: sdp,
+				}))
+			}
+			wantExpiry := clock.Now().Add(lifetime)
+			resp, err := open("v=0 test-offer")
+			if tc.setup >= lifetime {
+				if testenv.Code(err) != connect.CodeFailedPrecondition {
+					t.Errorf("expired OpenSession error = %v, want failed_precondition", err)
+				}
+				if got := env.App.Plane.SessionCount(); got != 0 {
+					t.Errorf("session count after expired OpenSession = %d, want 0", got)
+				}
+				// A successful retry drains earlier offers on the same agent channel.
+				if _, err := open("v=0 retry-offer"); err != nil {
+					t.Fatalf("retry OpenSession: %v", err)
+				}
+				for _, envelope := range agent.Received() {
+					if envelope.GetSignaling().GetOffer().GetSdp() == "v=0 test-offer" {
+						t.Error("the expired offer reached the agent")
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			offer := agent.WaitFor("offer", func(e *ownsandv1.AgentEnvelope) bool { return e.GetSignaling().GetOffer() != nil }).GetSignaling().GetOffer()
+			if got := offer.GetExpireTime().AsTime(); !got.Equal(wantExpiry) {
+				t.Errorf("offer expire_time = %v, want %v", got, wantExpiry)
+			}
+			if got := resp.Msg.GetExpireTime().AsTime(); !got.Equal(wantExpiry) {
+				t.Errorf("response expire_time = %v, want %v", got, wantExpiry)
+			}
+			if got, want := offer.GetExpiresIn().AsDuration(), lifetime-tc.setup; got != want {
+				t.Errorf("offer expires_in = %v, want %v", got, want)
+			}
+			if got, want := resp.Msg.GetExpiresIn().AsDuration(), lifetime-tc.setup-tc.answer; got != want {
+				t.Errorf("response expires_in = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

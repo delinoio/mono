@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -9,6 +10,7 @@ import {
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   GitHubInstallationState,
+  RequestEndReason,
   RequestState,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
@@ -31,6 +33,10 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  MEMBER_REMOVAL_FIXTURE,
+  memberRemovalFixture,
+} from "./member-removal-fixture.ts";
+import {
   ownSandRemovalFixture,
   OWNSAND_REMOVAL_FIXTURE,
 } from "./ownsand-removal-fixture.ts";
@@ -39,6 +45,10 @@ import {
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
 import { observeDisplayNameWrites } from "./display-name-fixture.ts";
+import {
+  OWN_SAND_CAPACITY_FIXTURE,
+  ownSandCapacityFixture,
+} from "./ownsand-capacity-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
 import {
   caseInsensitiveAcmeTransport,
@@ -69,6 +79,10 @@ declare global {
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunMemberRemovalFixture?: Omit<
+      ReturnType<typeof memberRemovalFixture>,
+      "transport"
+    >;
     sandrunOwnSandRemovalFixture?: Omit<
       ReturnType<typeof ownSandRemovalFixture>,
       "transport"
@@ -79,6 +93,10 @@ declare global {
     >;
     sandrunRequestCancellationFixture?: Omit<
       ReturnType<typeof requestCancellationFixture>,
+      "transport"
+    >;
+    sandrunOwnSandCapacityFixture?: Omit<
+      ReturnType<typeof ownSandCapacityFixture>,
       "transport"
     >;
     sandrunOrganizationCreationFixture?: Omit<
@@ -97,6 +115,17 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);
+  if (memberRemovalMode === "success" || memberRemovalMode === "rejected") {
+    const { transport, ...fixture } = memberRemovalFixture(
+      createSettingsMock,
+      memberRemovalMode === "rejected",
+      options,
+    );
+    window.sandrunMemberRemovalFixture = fixture;
+    return transport;
+  }
+
   const removalMode = sessionStorage.getItem(OWNSAND_REMOVAL_FIXTURE);
   if (removalMode === "success" || removalMode === "rejected") {
     const { transport, ...fixture } = ownSandRemovalFixture(
@@ -178,33 +207,75 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
-  if (sessionStorage.getItem("sandrun.request-pagination") === "enabled") {
+  const requestPagination = sessionStorage.getItem(
+    "sandrun.request-pagination",
+  );
+  if (
+    requestPagination === "enabled" ||
+    requestPagination === "terminal-overlap"
+  ) {
     const base = createSettingsMock(options);
     const continuation = "opaque-queue-boundary";
+    const afterOverlap = "opaque-after-overlap";
+    const request = (number: number) => ({
+      requestId: `fixture-${number}`,
+      sourceKey: `request-${number}`,
+      state: RequestState.QUEUED,
+    });
     const pages = createRouterTransport((router) => {
       router.service(WorkService, {
-        listRequests({ pageSize, pageToken }) {
-          if (
-            pageSize !== PAGE_SIZE ||
-            (pageToken !== "" && pageToken !== continuation)
-          ) {
+        listRequests({ includeEnded, pageSize, pageToken }) {
+          if (pageSize !== PAGE_SIZE) {
             throw new ConnectError(
-              "Unexpected request page",
+              "Unexpected request page size",
               Code.InvalidArgument,
             );
           }
-          const start = pageToken === "" ? 1 : PAGE_SIZE + 1;
-          return {
-            requests: Array.from(
-              { length: pageToken === "" ? PAGE_SIZE : 2 },
-              (_, i) => ({
-                requestId: `fixture-${start + i}`,
-                sourceKey: `request-${start + i}`,
-                state: RequestState.QUEUED,
-              }),
-            ),
-            nextPageToken: pageToken === "" ? continuation : "",
-          };
+          if (pageToken === "") {
+            return {
+              requests: Array.from({ length: PAGE_SIZE }, (_, i) =>
+                request(i + 1),
+              ),
+              nextPageToken: continuation,
+            };
+          }
+          if (pageToken === continuation && requestPagination === "enabled") {
+            return {
+              requests: [request(PAGE_SIZE + 1), request(PAGE_SIZE + 2)],
+            };
+          }
+          if (requestPagination === "terminal-overlap" && includeEnded) {
+            if (pageToken === continuation) {
+              const queuedAt = Date.UTC(2026, 0, 1);
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE),
+                    state: RequestState.EXPIRED,
+                    endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                    queuedAt: timestampFromMs(queuedAt),
+                    endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                  },
+                ],
+                nextPageToken: afterOverlap,
+              };
+            }
+            if (pageToken === afterOverlap) {
+              return {
+                requests: [
+                  {
+                    ...request(PAGE_SIZE - 1),
+                    sourceKey: "changed queued source",
+                  },
+                  request(PAGE_SIZE + 1),
+                ],
+              };
+            }
+          }
+          throw new ConnectError(
+            "Unexpected request page",
+            Code.InvalidArgument,
+          );
         },
       });
     });
@@ -218,6 +289,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     };
   }
 
+  if (sessionStorage.getItem(OWN_SAND_CAPACITY_FIXTURE) === "enabled") {
+    const { transport, ...fixture } = ownSandCapacityFixture(
+      createSettingsMock(options),
+    );
+    window.sandrunOwnSandCapacityFixture = fixture;
+    return transport;
+  }
   const createMode = sessionStorage.getItem(ORGANIZATION_CREATION_FIXTURE);
   if (
     createMode === "hold-list" ||

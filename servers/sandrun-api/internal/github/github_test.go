@@ -13,12 +13,14 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -27,6 +29,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/github"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
@@ -607,6 +610,205 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 		})
 	}
 }
+
+func TestJobSponsorLeavesQueueBeforeReservation(t *testing.T) {
+	t.Parallel()
+	for _, remove := range []bool{false, true} {
+		name := "canceled"
+		if remove {
+			name = "missing"
+		}
+		t.Run(name, func(t *testing.T) {
+			gate := newPoolReservationGate(t, func(sql string) bool {
+				return strings.Contains(sql, "FROM requests WHERE request_id = $1 FOR UPDATE") ||
+					strings.HasPrefix(sql, "INSERT INTO runners")
+			})
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.option(t))
+			w.link(t, 501, "acme")
+			profileID := w.createProfile(t, ghProfile("linux", 0))
+			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+			sponsorID := w.requestOfJob(t, 1).GetRequestId()
+			var calls atomic.Int32
+			w.os.SetCreateHook(func(context.Context) error {
+				calls.Add(1)
+				return nil
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			observer := newGitHubLockObserver(t, ctx, w)
+			barrier, err := w.env.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rollbackGitHubTestBarrier(t, barrier)
+			if _, err := barrier.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
+				t.Fatal(err)
+			}
+			done := gate.start(ctx, w)
+			_, query := waitForInstallationTestBlock(t, ctx, observer, barrier.Conn().PgConn().PID(), "dispatch at the profile lock")
+			if !strings.Contains(query, "FROM runner_profiles") || !strings.Contains(query, "FOR SHARE") {
+				t.Fatalf("dispatch waited on %q, want the profile share lock", query)
+			}
+
+			w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+			if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+				req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
+				t.Fatalf("request after completion: %v", req)
+			}
+			if pendingSurplusGeneration(t, w) == "" {
+				t.Fatal("completion did not record a surplus check")
+			}
+			// Surplus also takes the profile share lock. Release the
+			// exclusive lock and keep dispatch paused before its next query.
+			if err := barrier.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			awaitUnlinkStep(t, "dispatch after the profile lock", gate.entered)
+			w.l.GitHub.CheckSurplusOnce(ctx)
+			if got := pendingSurplusGeneration(t, w); got != "" {
+				t.Fatalf("surplus check did not clear generation %q", got)
+			}
+			if remove {
+				if _, err := w.env.DB.Pool.Exec(ctx, "DELETE FROM requests WHERE request_id = $1", sponsorID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gate.release()
+			awaitUnlinkStep(t, "dispatch completion", done)
+			if runners, creates := len(w.runners(t)), calls.Load(); runners != 0 || creates != 0 {
+				t.Fatalf("runner rows = %d, OwnSand creates = %d, want zero for both", runners, creates)
+			}
+			t.Logf("surplus cleared before reservation for the %s sponsor, with zero runner rows and zero OwnSand creates", name)
+		})
+	}
+}
+
+func TestJobSponsorCancellationWaitsForReservation(t *testing.T) {
+	t.Parallel()
+	gate := newPoolReservationGate(t, func(sql string) bool { return strings.HasPrefix(sql, "INSERT INTO runners") })
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.option(t))
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	sponsorID := w.requestOfJob(t, 1).GetRequestId()
+	firstCreate, reply := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(reply) })
+	defer unblock()
+	var calls atomic.Int32
+	w.os.SetCreateHook(func(ctx context.Context) error {
+		if calls.Add(1) == 1 {
+			close(firstCreate)
+		}
+		select {
+		case <-reply:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
+	done := gate.start(ctx, w)
+	dispatchPID := awaitUnlinkStep(t, "dispatch before runner insert", gate.entered)
+	completed := make(chan int, 1)
+	go func() {
+		_, status := w.gh.Send("workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+		completed <- status
+	}()
+	_, query := waitForInstallationTestBlock(t, ctx, observer, dispatchPID, "completion at the sponsor lock")
+	if !strings.Contains(query, "FROM requests") || !strings.Contains(query, "FOR UPDATE") {
+		t.Fatalf("completion waited on %q, want the request update lock", query)
+	}
+	gate.release()
+	awaitUnlinkStep(t, "first OwnSand create", firstCreate)
+	if status := awaitUnlinkStep(t, "completion delivery", completed); status != http.StatusNoContent {
+		t.Fatalf("completion status = %d, want %d", status, http.StatusNoContent)
+	}
+	runners := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_CREATING)
+	if len(runners) != 1 || runners[0].GetRequestId() != "" {
+		t.Fatalf("expected one committed, unbound reservation during the first create: %v", runners)
+	}
+	runnerID := runners[0].GetRunnerId()
+	var pool, sponsor string
+	if err := observer.QueryRow(ctx, "SELECT pool_key, sponsor_request_id::text FROM runners WHERE runner_id = $1", runnerID).Scan(&pool, &sponsor); err != nil {
+		t.Fatal(err)
+	}
+	if pool != "501" || sponsor != sponsorID {
+		t.Fatalf("runner pool = %q, sponsor = %q, want 501 and %s", pool, sponsor, sponsorID)
+	}
+	w.l.GitHub.CheckSurplusOnce(ctx)
+	runner := w.runner(t, runnerID)
+	if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING ||
+		runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS {
+		t.Fatalf("surplus check did not retire the committed reservation: %v", runner)
+	}
+	if got := pendingSurplusGeneration(t, w); got != "" {
+		t.Fatalf("surplus check did not clear generation %q", got)
+	}
+	unblock()
+	awaitUnlinkStep(t, "dispatch completion", done)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("OwnSand creates = %d, want 1", got)
+	}
+	t.Log("completion waited for the sponsor lock, then surplus retired the committed unbound runner during its first OwnSand create")
+}
+
+type poolReservationGate struct {
+	match   func(string) bool
+	entered chan uint32
+	resume  chan struct{}
+	release func()
+}
+
+type poolReservationGateKey struct{}
+
+func newPoolReservationGate(t *testing.T, match func(string) bool) *poolReservationGate {
+	gate := &poolReservationGate{match: match, entered: make(chan uint32, 1), resume: make(chan struct{})}
+	gate.release = sync.OnceFunc(func() { close(gate.resume) })
+	// The caller cancels the dispatch context before the fixture cleans up.
+	t.Cleanup(gate.release)
+	return gate
+}
+
+func (g *poolReservationGate) option(t *testing.T) testenv.Option {
+	return func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = g
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+func (g *poolReservationGate) start(ctx context.Context, w *ghWorld) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.Engine.Pass(context.WithValue(ctx, poolReservationGateKey{}, g), w.org.ID)
+	}()
+	return done
+}
+
+func (g *poolReservationGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if ctx.Value(poolReservationGateKey{}) == g && g.match(q.SQL) {
+		select {
+		case g.entered <- conn.PgConn().PID():
+		default:
+		}
+		select {
+		case <-g.resume:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*poolReservationGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // TestSurplusWhileStarting: the surplus removal decides on the current
 // state of a runner that was still starting in its snapshot. A runner with
@@ -1783,6 +1985,58 @@ func wantLinkErrorMessage(t *testing.T, err error, want string) {
 	if !errors.As(err, &rpcErr) || rpcErr.Message() != want {
 		t.Fatalf("got %v, want message %q", err, want)
 	}
+}
+
+func TestLinkFlowSuspension(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	admin := w.env.User(w.org.Admin).GitHub
+	const activeID, suspendedID = 501, 502
+	w.gh.AddInstallation(activeID, "active", "Organization", "octo")
+	w.gh.AddInstallation(suspendedID, "acme", "Organization", "octo")
+	link := func(id int64, code string) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
+		w.gh.AddCode(code, "octo")
+		return admin.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+			OrganizationId: w.org.ID, GithubInstallationId: id, Code: code, State: w.installState(t, w.org.Admin),
+		}))
+	}
+	wantCalls := func(tokens, groups int) {
+		t.Helper()
+		if got := w.gh.Calls("create_installation_token"); got != tokens {
+			t.Errorf("installation token requests = %d, want %d", got, tokens)
+		}
+		if got := w.gh.Calls("list_runner_groups"); got != groups {
+			t.Errorf("runner group requests = %d, want %d", got, groups)
+		}
+	}
+	wantLinked := func(id int64, code string) {
+		t.Helper()
+		resp, err := link(id, code)
+		if err != nil {
+			t.Fatalf("link installation %d: %v", id, err)
+		}
+		inst := resp.Msg.GetInstallation()
+		if inst.GetGithubInstallationId() != id || inst.GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE ||
+			inst.GetGithubRunnerGroupId() != 1 {
+			t.Fatalf("linked installation = %v, want installation %d active with the default runner group", inst, id)
+		}
+	}
+
+	wantLinked(activeID, "active-code")
+	wantCalls(1, 1)
+
+	w.gh.SetSuspended(suspendedID, true)
+	_, err := link(suspendedID, "suspended-code")
+	wantCode(t, "suspended installation", err, connect.CodeFailedPrecondition)
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Message() != "the installation is suspended in GitHub; unsuspend it first" {
+		t.Fatalf("suspended installation error = %v", err)
+	}
+	wantCalls(1, 1)
+
+	w.gh.SetSuspended(suspendedID, false)
+	wantLinked(suspendedID, "unsuspended-code")
+	wantCalls(2, 2)
 }
 
 func TestLinkFlowOrganizationRecovery(t *testing.T) {
