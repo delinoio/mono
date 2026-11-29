@@ -607,7 +607,7 @@ jobs:
           path: ${{ runner.temp }}/binaries/darwin
           # A run whose darwin executables all need cgo builds none here.
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30
 
   build-macos-binaries:
     name: Build cgo binaries on macOS
@@ -637,7 +637,7 @@ jobs:
           name: binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}-cgo
           path: ${{ runner.temp }}/binaries/darwin
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   sign-macos-binaries:
     name: Sign and notarize macOS binaries
