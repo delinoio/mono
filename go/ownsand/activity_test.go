@@ -121,7 +121,7 @@ func TestStallContextByteBeforeExpiryResetsIdle(t *testing.T) {
 	c := &Client{timing: testTiming()}
 	c.timing.streamStall = 600 * time.Millisecond
 
-	actx, _, stop := c.stallContext(context.Background(), 0)
+	actx, _, stop := c.stallContext(context.Background(), nil, 0)
 	defer stop()
 	a, ok := actx.Value(activityKey{}).(*activity)
 	if !ok {

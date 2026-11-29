@@ -133,6 +133,30 @@ func (r *recovery) pauseClock() {
 	}
 }
 
+// checkStreamFrame checks the caller and the running recovery clock before
+// any event is applied. For acceptance, it pauses the clock at the same
+// instant used to check expiry, while holding the timer's lock.
+func (r *recovery) checkStreamFrame(ctx context.Context, accepted bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// A response body read can finish successfully after cancellation.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !r.active || r.paused {
+		return nil
+	}
+	used := r.used + time.Since(r.running)
+	if used >= r.window {
+		return recoveryDeadlineError(r.lastErr)
+	}
+	if accepted {
+		r.used = used
+		r.paused = true
+	}
+	return nil
+}
+
 // reset ends the window.
 func (r *recovery) reset() {
 	r.mu.Lock()
@@ -169,7 +193,10 @@ func (r *recovery) remaining() time.Duration {
 // unaccepted any longer because the window ended. It wraps the last failure
 // of the window, so the caller sees the failure that started the recovery.
 func (r *recovery) deadlineErr() error {
-	last := r.err()
+	return recoveryDeadlineError(r.err())
+}
+
+func recoveryDeadlineError(last error) error {
 	if last == nil {
 		return errRecoveryDeadline
 	}
