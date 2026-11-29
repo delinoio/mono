@@ -791,6 +791,11 @@ h2 {
   margin: 12px 0 4px;
 }
 
+.markdown img {
+  max-width: 100%;
+  height: auto;
+}
+
 /* GitHub Flavored Markdown tables scroll inside the message on a phone. */
 .markdown table {
   display: block;
