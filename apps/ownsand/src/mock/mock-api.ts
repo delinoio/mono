@@ -278,6 +278,19 @@ function isPendingInvitation(
   );
 }
 
+function revokeInvitationsByCreator(org: OrgState, userId: string) {
+  const cutoff = now();
+  for (const { invitation } of org.invitations) {
+    if (
+      invitation.createdBy?.kind === PrincipalKind.USER &&
+      invitation.createdBy.id === userId &&
+      isPendingInvitation(invitation, cutoff)
+    ) {
+      invitation.state = InvitationState.REVOKED;
+    }
+  }
+}
+
 interface Membership {
   membershipId: string;
   member: Member;
@@ -992,7 +1005,14 @@ function decodePageToken(token: string, prefix: string): string {
 export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
-  const userId = options.userId ?? MOCK_USER;
+  return createMockTransportFactory(options)();
+}
+
+/** Creates transports for different users of the same mock control plane. */
+export function createMockTransportFactory(
+  options: MockTransportOptions = {},
+): (userId?: string) => Transport {
+  const defaultUserId = options.userId ?? MOCK_USER;
   const orgs = seed(options.northwindReadySnapshot ?? false);
   for (const [orgId, state] of Object.entries({
     ...DEFAULT_BILLING,
@@ -1048,7 +1068,7 @@ export function createMockTransport(
           enrollmentTokenId: newMockId(),
           organizationId: MOCK_IDS.acme,
           state: EnrollmentTokenState.PENDING,
-          createdBy: { kind: PrincipalKind.USER, id: userId },
+          createdBy: { kind: PrincipalKind.USER, id: defaultUserId },
           createTime: ts(),
           expireTime: ts(HOUR),
           tokenPrefix: `ose_${String(i).padStart(4, "0")}`,
@@ -1089,7 +1109,7 @@ export function createMockTransport(
           organizationId: MOCK_IDS.acme,
           name: `key-${i}`,
           state: ApiKeyState.ACTIVE,
-          createdBy: { kind: PrincipalKind.USER, id: userId },
+          createdBy: { kind: PrincipalKind.USER, id: defaultUserId },
           createTime: ts(),
           keyPrefix: `osk_${String(i).padStart(4, "0")}`,
         }),
@@ -1120,6 +1140,22 @@ export function createMockTransport(
     ),
   );
 
+  return (userId = defaultUserId) =>
+    createMockTransportFor(userId, { orgs, linkable, billingAccounts });
+}
+
+function createMockTransportFor(
+  userId: string,
+  {
+    orgs,
+    linkable,
+    billingAccounts,
+  }: {
+    orgs: Map<string, OrgState>;
+    linkable: MockBillingAccount[];
+    billingAccounts: Map<string, MockBillingAccount>;
+  },
+): Transport {
   /** The billing phase of an organization, computed like the control plane. */
   const billingOf = (org: OrgState): OrganizationBilling => {
     const { billingAccountId, blockedSinceMs } = org.billing;
@@ -1488,6 +1524,9 @@ export function createMockTransport(
             Code.PermissionDenied,
           );
         }
+        if (target.role === Role.ADMIN && req.role === Role.MEMBER) {
+          revokeInvitationsByCreator(org, target.userId);
+        }
         target.role = req.role;
         return { member: target };
       },
@@ -1521,6 +1560,7 @@ export function createMockTransport(
             Code.PermissionDenied,
           );
         }
+        revokeInvitationsByCreator(org, target.userId);
         org.members = org.members.filter(
           ({ member }) => member.userId !== req.userId,
         );
