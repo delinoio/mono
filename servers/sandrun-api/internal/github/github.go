@@ -52,8 +52,8 @@ type Timing struct {
 	RedeliveryWindow time.Duration
 	// PrepareTimeout bounds the runner installation exec.
 	PrepareTimeout time.Duration
-	// RegistrationGiveUp is how long a DELETING runner waits for its GitHub
-	// registration removal before its sandbox is deleted anyway.
+	// RegistrationGiveUp is how long cleanup retries GitHub registration
+	// removal for a DELETING or DELETED runner.
 	RegistrationGiveUp time.Duration
 }
 
