@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"runtime"
 	"strconv"
@@ -100,7 +101,12 @@ func Parse(spec string) (Spec, error) {
 		}
 		s.Port = uint32(port)
 		s.Address = ""
-	case SchemeUnix, SchemeTCP, SchemeHvsock:
+	case SchemeTCP:
+		address, err := netip.ParseAddrPort(rest)
+		if err != nil || address.Addr().Zone() != "" || !address.Addr().Unmap().IsLoopback() {
+			return Spec{}, errors.New("guestlisten: TCP test listener requires a loopback IP address and a numeric port")
+		}
+	case SchemeUnix, SchemeHvsock:
 	default:
 		return Spec{}, fmt.Errorf("guestlisten: unknown scheme %q", scheme)
 	}
