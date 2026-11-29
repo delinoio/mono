@@ -52,6 +52,7 @@ type fakeAgent struct {
 	cancelled     chan struct{}
 	release       chan struct{}
 	exited        chan struct{}
+	scannerDone   chan struct{}
 	exitOnce      sync.Once
 	exitCode      int
 	exitSignal    string
@@ -83,7 +84,10 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		cancelled:   make(chan struct{}, 8),
 		release:     make(chan struct{}),
 		exited:      make(chan struct{}),
+		scannerDone: make(chan struct{}),
 	}
+	// The bridge can fail before it takes ownership of the fake process.
+	t.Cleanup(func() { f.exit(-1, "terminated") })
 	go f.serve()
 	return f
 }
@@ -174,6 +178,7 @@ func (f *fakeAgent) request(method string, params any) json.RawMessage {
 }
 
 func (f *fakeAgent) serve() {
+	defer close(f.scannerDone)
 	scanner := bufio.NewScanner(f.fromClient)
 	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for scanner.Scan() {
