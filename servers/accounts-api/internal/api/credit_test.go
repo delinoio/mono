@@ -317,6 +317,43 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	}
 }
 
+func TestCancelPastDueSubscription(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subID := subscribe(t, env, f)
+	current, ok := env.Paddle.Subscription(subID)
+	if !ok {
+		t.Fatal("missing Paddle subscription")
+	}
+	current.Status = paddle.SubscriptionStatusPastDue
+	current.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	env.Paddle.SetSubscription(current)
+	if code := env.Webhook("subscription.past_due", current); code != http.StatusOK {
+		t.Fatalf("past-due webhook status = %d, want %d", code, http.StatusOK)
+	}
+
+	owner := env.Credit(f.Owner.ID)
+	prior, err := owner.GetSubscription(ctx(), connect.NewRequest(&accountsv1.GetSubscriptionRequest{BillingAccountId: f.AccountID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pastDue = accountsv1.SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE
+	if sub := prior.Msg.GetSubscription(); sub.GetStatus() != pastDue || sub.GetCancelAtPeriodEnd() {
+		t.Fatalf("initial subscription = %v, want PAST_DUE without scheduled cancellation", sub)
+	}
+
+	req := connect.NewRequest(&accountsv1.CancelSubscriptionRequest{BillingAccountId: f.AccountID})
+	resp, err := owner.CancelSubscription(ctx(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := resp.Msg.GetSubscription()
+	if !sub.GetCancelAtPeriodEnd() || sub.GetStatus() != pastDue {
+		t.Fatalf("subscription = %v, want scheduled cancellation and PAST_DUE", sub)
+	}
+}
+
 // Deleting a billing account whose first checkout is still open cancels the
 // checkout transaction at Paddle, so a late payment cannot create a
 // subscription for the deleted account. A Paddle failure fails the deletion

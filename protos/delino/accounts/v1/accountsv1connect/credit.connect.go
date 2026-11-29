@@ -101,10 +101,11 @@ type CreditServiceClient interface {
 	// a verified webhook that confirms the recorded checkout.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
-	// Cancel the subscription at the end of the paid period. Owner and admin
-	// only. The subscription stays ACTIVE until current_period_end. Calling it
-	// again while a cancellation is scheduled changes nothing. Fails with
-	// `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+	// Schedule cancellation at the end of the paid period. Owner and admin only.
+	// The response reports the cancellation schedule and current status separately.
+	// The status can remain PAST_DUE. A repeated call changes nothing while
+	// cancellation is scheduled. Fails with `failed_precondition` unless the
+	// status is ACTIVE or PAST_DUE.
 	CancelSubscription(context.Context, *connect.Request[v1.CancelSubscriptionRequest]) (*connect.Response[v1.CancelSubscriptionResponse], error)
 	// Remove a scheduled cancellation before the period ends. Owner and admin
 	// only. Calling it without a scheduled cancellation changes nothing. Fails
@@ -337,10 +338,11 @@ type CreditServiceHandler interface {
 	// a verified webhook that confirms the recorded checkout.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
-	// Cancel the subscription at the end of the paid period. Owner and admin
-	// only. The subscription stays ACTIVE until current_period_end. Calling it
-	// again while a cancellation is scheduled changes nothing. Fails with
-	// `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+	// Schedule cancellation at the end of the paid period. Owner and admin only.
+	// The response reports the cancellation schedule and current status separately.
+	// The status can remain PAST_DUE. A repeated call changes nothing while
+	// cancellation is scheduled. Fails with `failed_precondition` unless the
+	// status is ACTIVE or PAST_DUE.
 	CancelSubscription(context.Context, *connect.Request[v1.CancelSubscriptionRequest]) (*connect.Response[v1.CancelSubscriptionResponse], error)
 	// Remove a scheduled cancellation before the period ends. Owner and admin
 	// only. Calling it without a scheduled cancellation changes nothing. Fails
