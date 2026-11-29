@@ -27,12 +27,12 @@ case "$arch" in
     exit 2
     ;;
 esac
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 image="debian:trixie-20261104"
 mkdir -p "$out_dir"
 # The marker stops command substitution from stripping newlines in the path.
-out_dir="$(cd "$out_dir" && pwd && printf '.')"
+out_dir="$(CDPATH= cd "$out_dir" && pwd && printf '.')"
 out_dir="${out_dir%$'\n.'}"
 
 # Keep staging on the destination file system so publication uses renames.
