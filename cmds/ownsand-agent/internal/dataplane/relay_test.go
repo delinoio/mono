@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,6 +136,122 @@ func newRelayEnvWrapped(t *testing.T, timing Timing, limits RelayLimits, wrap fu
 	dp.ChannelOpened(ch)
 	e.world, e.dp, e.cp, e.conns, e.ch = w, dp, cp, conns, ch
 	return e
+}
+
+func TestRelayRedirectPolicy(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		target   func(controlURL, otherURL string) string
+		requests int32
+		wantErr  string
+	}{
+		{
+			name:     "same origin",
+			target:   func(_, _ string) string { return "/relay-response" },
+			requests: 2,
+		},
+		{
+			name:     "different scheme",
+			target:   func(controlURL, _ string) string { return strings.Replace(controlURL, "http:", "https:", 1) },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "different hostname",
+			target:   func(controlURL, _ string) string { return strings.Replace(controlURL, "127.0.0.1", "localhost", 1) },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "different port",
+			target:   func(_, otherURL string) string { return otherURL },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "redirect limit",
+			target:   func(_, _ string) string { return "/relay-loop" },
+			requests: 10,
+			wantErr:  "stopped after 10 redirects",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var protocols http.Protocols
+			protocols.SetUnencryptedHTTP2(true)
+
+			var otherRequests atomic.Int32
+			other := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				otherRequests.Add(1)
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			other.Config.Protocols = &protocols
+			other.Start()
+			t.Cleanup(other.Close)
+
+			const credential = "osd_fixture"
+			var controlRequests atomic.Int32
+			control := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				controlRequests.Add(1)
+				if r.Header.Get("Authorization") != "Bearer "+credential {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if r.URL.Path == "/relay-response" {
+					w.Header().Set("Content-Type", "application/connect+proto")
+					// A Connect envelope containing an empty ConnectResponse.
+					_, _ = w.Write([]byte{0, 0, 0, 0, 0})
+					return
+				}
+				http.Redirect(w, r, tc.target("http://"+r.Host, other.URL), http.StatusSeeOther)
+			}))
+			control.Config.Protocols = &protocols
+			control.Start()
+			t.Cleanup(control.Close)
+
+			client, err := cpclient.NewHTTPClient(control.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := client.Transport
+			dp := New(Options{HTTP: client, APIURL: control.URL})
+			t.Cleanup(dp.Close)
+			if client.Transport != transport {
+				t.Fatal("relay changed the configured client's transport")
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			conn := &rconn{clock: func() time.Duration { return time.Second }}
+			stream := dp.relay.client.Connect(withConn(ctx, conn))
+			defer func() { _ = stream.CloseResponse() }()
+			cpclient.SetBearer(stream.RequestHeader(), credential)
+			if err := stream.CloseRequest(); err != nil {
+				t.Fatal(err)
+			}
+			_, err = stream.Receive()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("receive after same-origin redirect: %v", err)
+				}
+				if !conn.receivedSince(time.Second) {
+					t.Fatal("response bytes did not update the relay receive clock")
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("receive error = %v, want %q", err, tc.wantErr)
+			}
+			if got := controlRequests.Load(); got != tc.requests {
+				t.Fatalf("control plane received %d requests, want %d", got, tc.requests)
+			}
+			if got := otherRequests.Load(); got != 0 {
+				t.Fatalf("other origin received %d requests, want 0", got)
+			}
+			t.Logf("control plane requests = %d, other origin requests = 0, relay received bytes = %t",
+				controlRequests.Load(), conn.receivedSince(time.Second))
+		})
+	}
 }
 
 func (e *relayEnv) conn() *relayConn {
