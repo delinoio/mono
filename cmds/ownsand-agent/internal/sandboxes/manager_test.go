@@ -1282,11 +1282,51 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	}
 }
 
+// tickEndObserver counts both Tick dispatch logs. Tick emits these logs
+// synchronously after claiming an end and before starting the end worker.
+type tickEndObserver struct {
+	slog.Handler
+	scheduled atomic.Int64
+}
+
+func (o *tickEndObserver) Handle(_ context.Context, record slog.Record) error {
+	switch record.Message {
+	case "sandbox TTL expired", "retrying sandbox cleanup":
+		o.scheduled.Add(1)
+	}
+	return nil
+}
+
+func newTickEndEnv(t *testing.T) (*env, *tickEndObserver) {
+	t.Helper()
+	observer := &tickEndObserver{Handler: slog.NewTextHandler(io.Discard, nil)}
+	return newEnvWithLogger(t, slog.New(observer)), observer
+}
+
+func (o *tickEndObserver) tick(e *env, id string, resend bool) int64 {
+	e.t.Helper()
+	e.m.mu.Lock()
+	sb := e.m.sandboxes[id]
+	e.m.mu.Unlock()
+
+	// Observe dispatch while the command lock prevents the worker from
+	// entering runtime Delete.
+	sb.cmdMu.Lock()
+	defer sb.cmdMu.Unlock()
+	callsBefore := e.rt.deleteCallCount()
+	scheduledBefore := o.scheduled.Load()
+	e.m.Tick(e.t.Context(), resend)
+	if calls := e.rt.deleteCallCount(); calls != callsBefore {
+		e.t.Fatalf("runtime Delete calls with the worker blocked = %d, want %d", calls, callsBefore)
+	}
+	return o.scheduled.Load() - scheduledBefore
+}
+
 // TestTTLEndRetriesAfterStopFailure checks that a failed stop during TTL
 // termination leaves the sandbox in DELETING and that a later Tick completes
 // the end exactly once.
 func TestTTLEndRetriesAfterStopFailure(t *testing.T) {
-	e := newEnv(t)
+	e, ends := newTickEndEnv(t)
 	id := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	e.rt.mu.Lock()
 	e.rt.deleteFails = 1
@@ -1332,13 +1372,10 @@ func TestTTLEndRetriesAfterStopFailure(t *testing.T) {
 	if r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
 		t.Fatalf("exec tracker end reason %v", r)
 	}
-	// A further Tick does nothing for the terminal record.
-	e.m.Tick(context.Background(), false)
-	time.Sleep(50 * time.Millisecond)
-	e.rt.mu.Lock()
-	calls = e.rt.deleteCalls
-	e.rt.mu.Unlock()
-	if calls != 2 {
+	if scheduled := ends.tick(e, id, false); scheduled != 0 {
+		t.Fatalf("Tick scheduled %d ends after TTL deletion, want 0", scheduled)
+	}
+	if calls := e.rt.deleteCallCount(); calls != 2 {
 		t.Fatalf("runtime Delete calls after terminal %d, want 2", calls)
 	}
 }
@@ -1456,23 +1493,22 @@ func TestCallerDeleteRetryKeepsReasonWhenMaxDeadlinePassed(t *testing.T) {
 // TestCallerDeleteRetryWaitsForDeadline checks that Tick waits for a TTL
 // deadline to retry a failed caller delete while its VM is still running.
 func TestCallerDeleteRetryWaitsForDeadline(t *testing.T) {
-	e := newEnv(t)
+	e, ends := newTickEndEnv(t)
 	id := e.create(time.Hour, 24*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, false)
-	e.rt.mu.Lock()
-	e.rt.deleteCalls = 0
-	e.rt.mu.Unlock()
-	e.m.Tick(context.Background(), false)
-	time.Sleep(50 * time.Millisecond)
-	e.rt.mu.Lock()
-	calls := e.rt.deleteCalls
-	e.rt.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("Tick retried the runtime Delete %d times before a deadline passed", calls)
+	if scheduled := ends.tick(e, id, false); scheduled != 0 {
+		t.Fatalf("Tick scheduled %d ends before a deadline passed, want 0", scheduled)
 	}
 	if s, _ := e.m.State(id); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
 		t.Fatalf("state %v, want DELETING", s)
 	}
+
+	// A due retry is visible even while the worker waits for the command lock.
+	e.clk.Advance(time.Hour)
+	if scheduled := ends.tick(e, id, false); scheduled != 1 {
+		t.Fatalf("Tick scheduled %d ends once the deadline passed, want 1", scheduled)
+	}
+	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 }
 
 // TestRestartKeepsCallerReasonOfDeletingSandbox checks that an agent start
@@ -2109,21 +2145,25 @@ func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
 // whose first end failed as FAILED/LOST_ON_DEVICE at a later Tick, without a
 // passed deadline, and notifies the exec tracker exactly once.
 func TestTickRetriesFailedEndOfLostVM(t *testing.T) {
-	e := newEnv(t)
+	e, ends := newTickEndEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
 	if n := e.ex.endedCalls(id); n != 0 {
 		t.Fatalf("exec tracker notified %d times before the VM was stopped", n)
 	}
-	e.m.Tick(context.Background(), false)
+	if scheduled := ends.tick(e, id, false); scheduled != 1 {
+		t.Fatalf("Tick scheduled %d lost VM retries, want 1", scheduled)
+	}
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if r := endReason(e.m, id); r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("end reason %v, want LOST_ON_DEVICE", r)
 	}
-	// Further Ticks leave the terminal record alone.
-	e.m.Tick(context.Background(), false)
-	e.m.Tick(context.Background(), true)
-	time.Sleep(50 * time.Millisecond)
+	// Further Ticks leave the terminal record alone, including during a resend.
+	for _, resend := range []bool{false, true} {
+		if scheduled := ends.tick(e, id, resend); scheduled != 0 {
+			t.Fatalf("Tick with resend=%t scheduled %d ends after lost VM cleanup, want 0", resend, scheduled)
+		}
+	}
 	if n := e.ex.endedCalls(id); n != 1 {
 		t.Fatalf("exec tracker notified %d times, want 1", n)
 	}
