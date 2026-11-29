@@ -527,5 +527,6 @@
   "invitation.joinDescription": "Sie treten mit dem Konto bei, mit dem Sie angemeldet sind. Die Einladung kann nur einmal verwendet werden.",
   "invitation.accept": "Einladung annehmen",
   "invitation.notNow": "Nicht jetzt",
-  "callback.signingIn": "Anmeldung läuft"
+  "callback.signingIn": "Anmeldung läuft",
+  "organizations.createDialog.nameTooLong": "Gib einen Namen mit höchstens {max} Bytes ein."
 }

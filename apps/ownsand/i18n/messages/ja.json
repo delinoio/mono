@@ -527,5 +527,6 @@
   "invitation.joinDescription": "サインイン中のアカウントで参加します。この招待は1回のみ使用できます。",
   "invitation.accept": "招待を承諾",
   "invitation.notNow": "今はしない",
-  "callback.signingIn": "サインイン中"
+  "callback.signingIn": "サインイン中",
+  "organizations.createDialog.nameTooLong": "{max}バイト以内の名前を入力してください。"
 }

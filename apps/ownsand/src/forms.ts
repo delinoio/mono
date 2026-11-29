@@ -102,6 +102,12 @@ export function resourceErrors(
 }
 
 const utf8 = new TextEncoder();
+export const MAX_DISPLAY_NAME_BYTES = 100;
+
+/** Checks the byte length of an already trimmed display name. */
+export function isDisplayNameTooLong(name: string): boolean {
+  return utf8.encode(name).byteLength > MAX_DISPLAY_NAME_BYTES;
+}
 
 /** U+0000, which `go/ownsand/validate` rejects in a label key or value. */
 const NUL = "\u0000";

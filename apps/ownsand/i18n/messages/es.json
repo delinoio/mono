@@ -527,5 +527,6 @@
   "invitation.joinDescription": "Te unirás con la cuenta con la que hayas iniciado sesión. La invitación solo se puede usar una vez.",
   "invitation.accept": "Aceptar invitación",
   "invitation.notNow": "Ahora no",
-  "callback.signingIn": "Iniciando sesión"
+  "callback.signingIn": "Iniciando sesión",
+  "organizations.createDialog.nameTooLong": "Introduce un nombre de como máximo {max} bytes."
 }

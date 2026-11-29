@@ -983,6 +983,20 @@ export function createMockTransport(): Transport {
             countKey,
             String(Number(sessionStorage.getItem(countKey)) + 1),
           );
+          if (reply === "record") {
+            sessionStorage.setItem(
+              "ownsand-e2e-organization-create-name",
+              (input as { name: string }).name,
+            );
+            return base.unary(
+              method,
+              signal,
+              timeout,
+              header,
+              input,
+              contextValues,
+            );
+          }
           if (reply === "late-missing-organization") {
             await new Promise<void>((resolve) => {
               window.addEventListener(

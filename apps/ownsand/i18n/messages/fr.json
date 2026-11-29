@@ -527,5 +527,6 @@
   "invitation.joinDescription": "Vous rejoignez l’organisation avec le compte connecté. L’invitation ne peut être utilisée qu’une seule fois.",
   "invitation.accept": "Accepter l’invitation",
   "invitation.notNow": "Pas maintenant",
-  "callback.signingIn": "Connexion en cours"
+  "callback.signingIn": "Connexion en cours",
+  "organizations.createDialog.nameTooLong": "Saisissez un nom de {max} octets maximum."
 }
