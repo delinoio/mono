@@ -677,6 +677,73 @@ test("fenced boundaries isolate multiline code spans and adjacent prose", () => 
   );
 });
 
+test("Markdown frontmatter preserves sequence and mapping shapes", () => {
+  const source = `---
+features:
+  - title: Fast
+    link: https://example.com
+    description: "Read https://example.test/guide"
+    options:
+      - {}
+    badges: []
+    metadata: {}
+---
+`;
+  const target = source.replace("Fast", "빠름").replace("Read", "읽기");
+  validateTranslation(source, target, true);
+  for (const [from, to] of [
+    ["- title: 빠름", "0:\n    title: 빠름"],
+    ["- {}", "0: {}"],
+    ["    badges: []\n", ""],
+    ["metadata: {}", "metadata: []"],
+    ["https://example.com", "https://example.org"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, target.replace(from, to), true),
+      /protected frontmatter/u,
+    );
+  }
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        target.replace(
+          "https://example.test/guide",
+          "https://example.test/help",
+        ),
+        true,
+      ),
+    /protected bare URLs/u,
+  );
+});
+
+test("Markdown frontmatter preserves timestamps and quoted dates", () => {
+  const source = `---
+title: News
+date: 2026-11-28
+quoted: "2026-11-28"
+items:
+  - updated: 2026-11-29
+---
+`;
+  const target = source.replace("News", "소식");
+  validateTranslation(source, target, true);
+  for (const [from, to] of [
+    ["date: 2026-11-28", "date: 2025-01-02"],
+    ["date: 2026-11-28\n", ""],
+    ["date: 2026-11-28", 'date: "2026-11-28"'],
+    ['quoted: "2026-11-28"', "quoted: 2026-11-28"],
+    ['quoted: "2026-11-28"', 'quoted: "2025-01-02"'],
+    ["updated: 2026-11-29", "updated: 2026-11-30"],
+    ["- updated: 2026-11-29", "- {}"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, target.replace(from, to), true),
+      /protected frontmatter/u,
+    );
+  }
+});
+
 test("generation discovers new Markdown pages and detects missing translated pages", async (t) => {
   const data = await project(t);
   const source = "# Guide\n\nRead [Services](/services/).\n";
