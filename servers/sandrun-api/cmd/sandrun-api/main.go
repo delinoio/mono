@@ -108,7 +108,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 	logger = tel.Logger
 	slog.SetDefault(logger)
 
-	database, err := db.Open(ctx, cfg.DatabaseURL)
+	database, err := db.OpenWithDirect(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 	if err != nil {
 		return err
 	}

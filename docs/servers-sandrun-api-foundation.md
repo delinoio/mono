@@ -702,33 +702,34 @@ A live or expired claim blocks the rollback. A drain timeout or database error a
 
 The server reads these environment variables without a service prefix. It removes only ASCII white space from the start and end of each configuration value. Empty values count as unset. A value that fails validation stops the server at startup, and the error never contains a secret value.
 
-| Variable                          | Required | Default                         | Rule                                                                                                           |
-| --------------------------------- | -------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `ADDR`                            | no       | `127.0.0.1:18400`               | `host:port` of the HTTP/1.1 and h2c listener. The deployment sets it.                                          |
-| `LOG_LEVEL`                       | no       | `info`                          | `debug`, `info`, `warn` or `error`.                                                                            |
-| `DATABASE_URL`                    | yes      |                                 | Session-preserving PostgreSQL URL. See [Database connection](#database-connection).                            |
-| `RUN_MIGRATIONS`                  | no       | `true`                          | Apply the embedded migrations at startup.                                                                      |
-| `RECLAIM_LEGACY_OWNSAND_REMOVALS` | no       | `false`                         | Recover old link removal marks. Enable after all instances and requests from before link leases have drained.  |
-| `LOGTO_ISSUER`                    | yes      |                                 | Logto issuer, `<tenant endpoint>/oidc`.                                                                        |
-| `LOGTO_JWKS_URL`                  | no       | `LOGTO_ISSUER` + `/jwks`        | Key set URL.                                                                                                   |
-| `LOGTO_JWKS_FILE`                 | no       | empty                           | Local key set file instead of the URL, for end-to-end test issuers.                                            |
-| `LOGTO_AUDIENCE`                  | no       | `https://sandrun.api.delino.io` | Expected `aud`.                                                                                                |
-| `CORS_ORIGINS`                    | no       | `https://sandrun.delino.io`     | Comma-separated HTTP or HTTPS origins. See [CORS origin format](#cors-origin-format).                          |
-| `TRUST_PROXY_CLIENT_ADDRESS`      | no       | `false`                         | Client address from the last `X-Forwarded-For` entry, as in OwnSand.                                           |
-| `ALLOW_DIRECT_CLIENT_ADDRESS`     | no       | `false`                         | Client address from the TCP peer when the proxy setting is off. The development launcher sets `true`.          |
-| `SANDRUN_SECRET_KEYS`             | yes      |                                 | Service secret; see [Secrets](#secrets).                                                                       |
-| `METRICS_ADDR`                    | no       | empty (listener off)            | `host:port` of the internal metrics listener. The development launcher sets `127.0.0.1:19400`.                 |
-| `OTEL_*`                          | no       | empty (no OTLP export)          | Standard OpenTelemetry variables, read by the SDK through the shared telemetry package, as for `accounts-api`. |
-| `OWNSAND_API_ORIGIN`              | no       | `https://ownsand.api.delino.io` | Origin of the OwnSand API, for example `http://127.0.0.1:18300` for a local `ownsand-api`.                     |
-| `PUBLIC_ORIGIN`                   | no       | `https://sandrun.api.delino.io` | Public origin of `sandrun-api` in the webhook URLs that admins register.                                       |
-| `GITHUB_APP_ID`                   | no       | empty (GitHub layer off)        | Numeric ID of the SandRun GitHub App. Service secret group: set all six `GITHUB_APP_*` variables or none.      |
-| `GITHUB_APP_CLIENT_ID`            | no       | empty                           | Client ID of the app: the issuer of the app JWT and the OAuth client of the code exchange.                     |
-| `GITHUB_APP_CLIENT_SECRET`        | no       | empty                           | Service secret: the client secret of the app, for the OAuth code exchange.                                     |
-| `GITHUB_APP_PRIVATE_KEY`          | no       | empty                           | Service secret: the app private key in PEM (PKCS #1 or PKCS #8). Literal `\n` sequences count as line breaks.  |
-| `GITHUB_APP_WEBHOOK_SECRET`       | no       | empty                           | Service secret: the app webhook secret, at least 16 characters.                                                |
-| `GITHUB_APP_SLUG`                 | no       | empty                           | URL name of the app; the installation URL is `<GITHUB_WEB_ORIGIN>/apps/<slug>/installations/new`.              |
-| `GITHUB_API_ORIGIN`               | no       | `https://api.github.com`        | Origin of the GitHub REST API. Only tests change it (a fake GitHub API).                                       |
-| `GITHUB_WEB_ORIGIN`               | no       | `https://github.com`            | Origin of the installation page and of `POST /login/oauth/access_token`. Only tests change it.                 |
+| Variable                          | Required | Default                         | Rule                                                                                                                                                 |
+| --------------------------------- | -------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ADDR`                            | no       | `127.0.0.1:18400`               | `host:port` of the HTTP/1.1 and h2c listener. The deployment sets it.                                                                                |
+| `LOG_LEVEL`                       | no       | `info`                          | `debug`, `info`, `warn` or `error`.                                                                                                                  |
+| `DATABASE_URL`                    | yes      |                                 | PostgreSQL URL of the request pool. Session-preserving unless `DIRECT_DATABASE_URL` is set. See [Database connection](#database-connection).         |
+| `DIRECT_DATABASE_URL`             | no       | `DATABASE_URL`                  | Session-preserving PostgreSQL URL for session advisory locks, dedicated connections and migrations. See [Database connection](#database-connection). |
+| `RUN_MIGRATIONS`                  | no       | `true`                          | Apply the embedded migrations at startup.                                                                                                            |
+| `RECLAIM_LEGACY_OWNSAND_REMOVALS` | no       | `false`                         | Recover old link removal marks. Enable after all instances and requests from before link leases have drained.                                        |
+| `LOGTO_ISSUER`                    | yes      |                                 | Logto issuer, `<tenant endpoint>/oidc`.                                                                                                              |
+| `LOGTO_JWKS_URL`                  | no       | `LOGTO_ISSUER` + `/jwks`        | Key set URL.                                                                                                                                         |
+| `LOGTO_JWKS_FILE`                 | no       | empty                           | Local key set file instead of the URL, for end-to-end test issuers.                                                                                  |
+| `LOGTO_AUDIENCE`                  | no       | `https://sandrun.api.delino.io` | Expected `aud`.                                                                                                                                      |
+| `CORS_ORIGINS`                    | no       | `https://sandrun.delino.io`     | Comma-separated HTTP or HTTPS origins. See [CORS origin format](#cors-origin-format).                                                                |
+| `TRUST_PROXY_CLIENT_ADDRESS`      | no       | `false`                         | Client address from the last `X-Forwarded-For` entry, as in OwnSand.                                                                                 |
+| `ALLOW_DIRECT_CLIENT_ADDRESS`     | no       | `false`                         | Client address from the TCP peer when the proxy setting is off. The development launcher sets `true`.                                                |
+| `SANDRUN_SECRET_KEYS`             | yes      |                                 | Service secret; see [Secrets](#secrets).                                                                                                             |
+| `METRICS_ADDR`                    | no       | empty (listener off)            | `host:port` of the internal metrics listener. The development launcher sets `127.0.0.1:19400`.                                                       |
+| `OTEL_*`                          | no       | empty (no OTLP export)          | Standard OpenTelemetry variables, read by the SDK through the shared telemetry package, as for `accounts-api`.                                       |
+| `OWNSAND_API_ORIGIN`              | no       | `https://ownsand.api.delino.io` | Origin of the OwnSand API, for example `http://127.0.0.1:18300` for a local `ownsand-api`.                                                           |
+| `PUBLIC_ORIGIN`                   | no       | `https://sandrun.api.delino.io` | Public origin of `sandrun-api` in the webhook URLs that admins register.                                                                             |
+| `GITHUB_APP_ID`                   | no       | empty (GitHub layer off)        | Numeric ID of the SandRun GitHub App. Service secret group: set all six `GITHUB_APP_*` variables or none.                                            |
+| `GITHUB_APP_CLIENT_ID`            | no       | empty                           | Client ID of the app: the issuer of the app JWT and the OAuth client of the code exchange.                                                           |
+| `GITHUB_APP_CLIENT_SECRET`        | no       | empty                           | Service secret: the client secret of the app, for the OAuth code exchange.                                                                           |
+| `GITHUB_APP_PRIVATE_KEY`          | no       | empty                           | Service secret: the app private key in PEM (PKCS #1 or PKCS #8). Literal `\n` sequences count as line breaks.                                        |
+| `GITHUB_APP_WEBHOOK_SECRET`       | no       | empty                           | Service secret: the app webhook secret, at least 16 characters.                                                                                      |
+| `GITHUB_APP_SLUG`                 | no       | empty                           | URL name of the app; the installation URL is `<GITHUB_WEB_ORIGIN>/apps/<slug>/installations/new`.                                                    |
+| `GITHUB_API_ORIGIN`               | no       | `https://api.github.com`        | Origin of the GitHub REST API. Only tests change it (a fake GitHub API).                                                                             |
+| `GITHUB_WEB_ORIGIN`               | no       | `https://github.com`            | Origin of the installation page and of `POST /login/oauth/access_token`. Only tests change it.                                                       |
 
 The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hostname. An explicit numeric port must be between 0 and 65535. A startup error for these checks names the variable and omits its value.
 
@@ -738,9 +739,14 @@ The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hos
 
 ### Database connection
 
-Set `DATABASE_URL` to a direct PostgreSQL endpoint or a pooler that keeps the same PostgreSQL session for the lifetime of each client connection. Organization deletion holds a session advisory lock across transactions. This requirement applies even when `RUN_MIGRATIONS=false`.
+The server uses two database endpoints:
 
-For PlanetScale, choose the direct primary endpoint on port `5432`. Startup rejects PlanetScale `psdb.cloud` endpoints on port `6432` in both the primary and fallback settings because PlanetScale PgBouncer uses transaction pooling. For a custom endpoint or DNS alias, verify the pooling mode of every host, including fallbacks. [PlanetScale PgBouncer documentation](https://planetscale.com/docs/postgres/connecting/pgbouncer)
+- The request pool uses `DATABASE_URL`. Request handlers and background workers use it only for transaction-scoped state: transactions, `SET LOCAL` and `pg_advisory_xact_lock`.
+- The session endpoint uses `DIRECT_DATABASE_URL`, or `DATABASE_URL` when `DIRECT_DATABASE_URL` is unset. Startup migrations and the dedicated connections outside the pool use it: organization deletion and GitHub surplus checks hold session advisory locks across transactions, and GitHub unlink retirement commits on its own connection while pool transactions wait for the installation lock.
+
+Set the session endpoint to a direct PostgreSQL endpoint or a pooler that keeps the same PostgreSQL session for the lifetime of each client connection. This requirement applies even when `RUN_MIGRATIONS=false`. When `DIRECT_DATABASE_URL` is set, `DATABASE_URL` can point to a transaction pooler such as PgBouncer. Startup pings both endpoints; a failed ping of the session endpoint returns `ping direct database`, and a `DIRECT_DATABASE_URL` that the driver cannot parse returns `parse direct database url: invalid connection string`.
+
+For PlanetScale, choose the direct primary endpoint on port `5432` for the session endpoint. To use PlanetScale PgBouncer for the request pool, set `DATABASE_URL` to its endpoint on port `6432` and `DIRECT_DATABASE_URL` to the direct primary endpoint. Startup rejects PlanetScale `psdb.cloud` endpoints on port `6432` in both the primary and fallback settings of the session endpoint because PlanetScale PgBouncer uses transaction pooling: in `DIRECT_DATABASE_URL`, or in `DATABASE_URL` when `DIRECT_DATABASE_URL` is unset. For a custom endpoint or DNS alias, verify the pooling mode of every host, including fallbacks. [PlanetScale PgBouncer documentation](https://planetscale.com/docs/postgres/connecting/pgbouncer)
 
 ### CORS origin format
 

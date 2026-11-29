@@ -19,7 +19,8 @@ const ownsandRollbackCommand = "ownsand-rollback"
 func runOwnSandRollback(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	result := ownSandRollback(ctx, args, strings.TrimSpace(os.Getenv(config.EnvDatabaseURL)))
+	result := ownSandRollback(ctx, args, strings.TrimSpace(os.Getenv(config.EnvDatabaseURL)),
+		strings.TrimSpace(os.Getenv(config.EnvDirectDatabaseURL)))
 	fmt.Println(result)
 	switch result {
 	case "open", "fenced", "ready":
@@ -30,12 +31,13 @@ func runOwnSandRollback(args []string) int {
 }
 
 // ownSandRollback reports fixed outcomes. Database errors may contain
-// connection details and must never reach deployment output.
-func ownSandRollback(ctx context.Context, args []string, databaseURL string) string {
+// connection details and must never reach deployment output. directURL is
+// the optional session-preserving URL, as for the server.
+func ownSandRollback(ctx context.Context, args []string, databaseURL, directURL string) string {
 	if len(args) == 0 || databaseURL == "" {
 		return "database-error"
 	}
-	database, err := db.Open(ctx, databaseURL)
+	database, err := db.OpenWithDirect(ctx, databaseURL, directURL)
 	if err != nil {
 		return "database-error"
 	}

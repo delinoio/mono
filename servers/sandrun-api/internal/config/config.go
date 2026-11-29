@@ -27,6 +27,7 @@ const (
 	EnvAddr                         = "ADDR"
 	EnvLogLevel                     = "LOG_LEVEL"
 	EnvDatabaseURL                  = "DATABASE_URL"
+	EnvDirectDatabaseURL            = "DIRECT_DATABASE_URL"
 	EnvRunMigrations                = "RUN_MIGRATIONS"
 	EnvReclaimLegacyOwnSandRemovals = "RECLAIM_LEGACY_OWNSAND_REMOVALS"
 	EnvLogtoIssuer                  = "LOGTO_ISSUER"
@@ -136,9 +137,15 @@ func (l LogLevel) SlogLevel() slog.Level {
 // Config is the validated server configuration. It holds secrets; never log
 // it as a whole.
 type Config struct {
-	Addr        string
-	LogLevel    LogLevel
+	Addr     string
+	LogLevel LogLevel
+	// DatabaseURL is the Postgres URL of the request pool. It can point to a
+	// transaction pooler such as PgBouncer when DirectDatabaseURL is set.
 	DatabaseURL string
+	// DirectDatabaseURL is the session-preserving Postgres URL for session
+	// advisory locks, dedicated connections and migrations. Empty means
+	// DatabaseURL.
+	DirectDatabaseURL string
 	// RunMigrations applies the embedded migrations at startup.
 	RunMigrations bool
 	// ReclaimLegacyOwnSandRemovals is safe to enable after old servers drain.
@@ -230,6 +237,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s is required", EnvDatabaseURL)
 	}
+	cfg.DirectDatabaseURL = get(EnvDirectDatabaseURL)
 	var err error
 	if cfg.RunMigrations, err = parseBool(EnvRunMigrations, get(EnvRunMigrations), true); err != nil {
 		return Config{}, err
