@@ -20,7 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"connectrpc.com/connect"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -114,6 +117,92 @@ func waitSnapshotReady(ctx context.Context, t *testing.T, c *ownsand.Client, id 
 			t.Fatalf("snapshot %s did not become ready: %v", id, ctx.Err())
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+}
+
+func requireSandboxDeleted(ctx context.Context, t *testing.T, c *ownsand.Client, id string) {
+	t.Helper()
+	req := &ownsandv1.GetSandboxRequest{SandboxId: id}
+	err := waitForSandboxDeletion(ctx, func(ctx context.Context) (*ownsandv1.Sandbox, error) {
+		res, err := c.Sandboxes().Get(ctx, req)
+		return res.GetSandbox(), err
+	})
+	if err != nil {
+		t.Fatalf("sandbox %s after delete: %v", id, err)
+	}
+	t.Logf("sandbox %s reached DELETED", id)
+}
+
+func waitForSandboxDeletion(parent context.Context, read func(context.Context) (*ownsandv1.Sandbox, error)) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+
+	var lastState ownsandv1.SandboxState
+	err := pollPhase(ctx, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+		info, err := read(ctx)
+		if err != nil {
+			return false, fmt.Errorf("GetSandbox: %w", err)
+		}
+		if info == nil {
+			return false, errors.New("GetSandbox returned no sandbox")
+		}
+		lastState = info.GetState()
+		switch lastState {
+		case ownsandv1.SandboxState_SANDBOX_STATE_DELETED:
+			return true, nil
+		case ownsandv1.SandboxState_SANDBOX_STATE_FAILED:
+			return false, fmt.Errorf("sandbox end reason %v", info.GetEndReason())
+		default:
+			return false, nil
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("sandbox did not reach DELETED (last state %v): %w", lastState, err)
+	}
+	return nil
+}
+
+func TestWaitForSandboxDeletion(t *testing.T) {
+	t.Parallel()
+	pending := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_DELETING}
+	deleted := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_DELETED}
+	failed := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_FAILED}
+	notFound := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	for _, tc := range []struct {
+		name       string
+		states     []*ownsandv1.Sandbox
+		readErr    error
+		wantErr    error
+		wantDetail string
+	}{
+		{name: "pending then deleted", states: []*ownsandv1.Sandbox{pending, deleted}},
+		{name: "permanently pending", states: []*ownsandv1.Sandbox{pending}, wantErr: context.DeadlineExceeded, wantDetail: "last state " + pending.GetState().String()},
+		{name: "failed", states: []*ownsandv1.Sandbox{pending, failed}, wantDetail: "last state " + failed.GetState().String()},
+		{name: "missing record", states: []*ownsandv1.Sandbox{pending, nil}, wantDetail: "GetSandbox returned no sandbox"},
+		{name: "not found", states: []*ownsandv1.Sandbox{pending, nil}, readErr: notFound, wantErr: notFound, wantDetail: "last state " + pending.GetState().String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var reads int
+				err := waitForSandboxDeletion(t.Context(), func(context.Context) (*ownsandv1.Sandbox, error) {
+					info := tc.states[min(reads, len(tc.states)-1)]
+					reads++
+					if info == nil {
+						return nil, tc.readErr
+					}
+					return info, nil
+				})
+				if tc.wantDetail == "" {
+					if err != nil || reads != len(tc.states) {
+						t.Fatalf("wait = %v after %d reads, want success after %d reads", err, reads, len(tc.states))
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.wantDetail) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+					t.Fatalf("wait = %v, want an error containing %q with cause %v", err, tc.wantDetail, tc.wantErr)
+				}
+			})
+		})
 	}
 }
 
@@ -288,6 +377,7 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 	if _, err := restored.Delete(ctx); err != nil {
 		t.Fatalf("delete restored: %v", err)
 	}
+	requireSandboxDeleted(ctx, t, c, restored.ID())
 
 	if _, err := c.Snapshots().Delete(ctx, &ownsandv1.DeleteSnapshotRequest{SnapshotId: snap.GetSnapshotId()}); err != nil {
 		t.Fatalf("DeleteSnapshot: %v", err)
@@ -296,14 +386,7 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 	if _, err := sb.Delete(ctx); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	final, err := sb.WaitStable(ctx)
-	var ended *ownsand.ErrSandboxEnded
-	if err != nil && !errors.As(err, &ended) {
-		t.Fatalf("WaitStable after delete: %v", err)
-	}
-	if err == nil && final.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
-		t.Fatalf("state after delete %v", final.GetState())
-	}
+	requireSandboxDeleted(ctx, t, c, sb.ID())
 }
 
 // checkExecReattach detaches after the first stdout marker and resumes at the
@@ -514,7 +597,8 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 		t.Fatalf("snapshot create output %q: %v", r.stdout, err)
 	}
 	ctx := s.ctx(2 * time.Minute)
-	waitSnapshotReady(ctx, t, s.apiKeyClient(tr), snap.SnapshotID)
+	c := s.apiKeyClient(tr)
+	waitSnapshotReady(ctx, t, c, snap.SnapshotID)
 	if r = s.cli(t, tr, nil, "snapshot", "delete", snap.SnapshotID); r.code != 0 {
 		t.Fatalf("snapshot delete = (%d, %q)", r.code, r.stderr)
 	}
@@ -522,4 +606,5 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 	if r = s.cli(t, tr, nil, "sandbox", "delete", id); r.code != 0 {
 		t.Fatalf("sandbox delete = (%d, %q)", r.code, r.stderr)
 	}
+	requireSandboxDeleted(ctx, t, c, id)
 }
