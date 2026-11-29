@@ -129,7 +129,13 @@ func TestTokenSourceRejectsInvalidTokenLifetime(t *testing.T) {
 		source func(*app) (sandrun.TokenSource, error)
 	}{
 		{"CLI", (*app).tokenSource},
-		{"MCP", (*app).mcpTokenSource},
+		{"MCP", func(a *app) (sandrun.TokenSource, error) {
+			source, err := a.tokenSource()
+			if err != nil {
+				return nil, err
+			}
+			return cancelableMCPTokenSource(source), nil
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRotationFixture(t, func(_ *rotationFixture, _ string, attempt int) string {
