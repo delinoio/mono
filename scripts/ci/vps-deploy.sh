@@ -97,7 +97,8 @@
 # it changes a container, the route or the state files. As a second guard, it
 # fails the same way when a container with the new name already exists, so that
 # the cleanup of a failed start, which removes a container by name, can only
-# ever remove a container that this run created.
+# ever remove a container that this run created. For HTTP-only deployments,
+# it also fails before startup when the new alias is already in use.
 #
 # Arguments:
 #   service   VPS service name: container name prefix, label value and
@@ -366,6 +367,9 @@ main() {
     fail "could not check whether a container named $new exists; nothing was changed."
   if [[ -n "$taken" ]]; then
     fail "a container named $new already exists; nothing was changed."
+  fi
+  if (( ${#publish[@]} == 0 )); then
+    require_unused_upstream_alias "$network" "$upstream"
   fi
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   if [[ "$service" == sandrun-api ]]; then
@@ -1006,6 +1010,29 @@ prune_env_snapshots() {
       rm -f -- "$file" || echo "Could not remove the unused env snapshot $file." >&2
     fi
   done
+}
+
+# Check all attached containers, including ones managed outside this service.
+# Docker also resolves container names on the network.
+require_unused_upstream_alias() {
+  local network="$1" upstream="$2"
+  local attached names name
+  attached="$(docker network inspect --format '{{range $id, $_ := .Containers}}{{println $id}}{{end}}' "$network")" ||
+    fail "could not list containers on network $network to check alias $upstream; no replacement was started."
+  if [[ -z "$attached" ]]; then
+    return 0
+  fi
+
+  local -a ids
+  mapfile -t ids <<< "$attached"
+  names="$(docker inspect --type container --format "{{println .Name}}{{with index .NetworkSettings.Networks \"$network\"}}{{range .Aliases}}{{println .}}{{end}}{{end}}" "${ids[@]}")" ||
+    fail "could not inspect containers on network $network to check alias $upstream; no replacement was started."
+  while IFS= read -r name; do
+    name="${name#/}"
+    if [[ "${name,,}" == "$upstream" ]]; then
+      fail "network alias $upstream is already in use on $network; no replacement was started. Retry with a fresh deployment UUID."
+    fi
+  done <<< "$names"
 }
 
 # Prints the unique network alias of a replacement container. The alias is a

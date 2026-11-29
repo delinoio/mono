@@ -102,7 +102,12 @@ export function SignInAction({ variant }: { variant?: ButtonVariant }) {
   const { t } = useI18n();
   return (
     <>
-      <Button type="button" variant={variant} onClick={() => auth.signIn()}>
+      <Button
+        type="button"
+        variant={variant}
+        pendingAnnouncement={t("common.loading")}
+        onClick={() => auth.signIn()}
+      >
         {t("signIn.action")}
       </Button>
       {auth.signInFailed ? (
@@ -141,6 +146,7 @@ export function ErrorNotice({
         <Button
           type="button"
           variant={ButtonVariant.Secondary}
+          pendingAnnouncement={t("common.loading")}
           onClick={onRetry}
         >
           {t("common.tryAgain")}
@@ -340,7 +346,9 @@ export function SecretDialog({
         {hint ? <p className="muted">{hint}</p> : null}
         <DialogActions>
           <DialogClose>{t("common.done")}</DialogClose>
-          <Button onClick={copy}>{t("common.copy")}</Button>
+          <Button pendingAnnouncement={t("common.loading")} onClick={copy}>
+            {t("common.copy")}
+          </Button>
         </DialogActions>
       </DialogContent>
     </Dialog>
@@ -439,6 +447,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending || confirmDisabled}
+            pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
             {confirmLabel}

@@ -256,7 +256,10 @@ function SignIn({ configured }: { configured: boolean }) {
         <p className="muted">{t("signIn.tagline")}</p>
         {configured ? (
           <>
-            <Button onClick={() => auth.signIn()}>
+            <Button
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => auth.signIn()}
+            >
               {t("common.signInWithDelino")}
             </Button>
             <SignInFailureNotice />
