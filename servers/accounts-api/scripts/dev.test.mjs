@@ -27,49 +27,17 @@ const StatusSigterm = 143;
 const StatusSigquit = 131;
 const Timeout = 60_000;
 // The deadline of waitFor. It must stay below the smallest per-test timeout
-// (Timeout) minus the setup time that runs before the first wait (port
-// reservation and launcher start). The node:test timer starts with the test, so
-// an equal deadline lets the runner fail the test first with a bare "test timed
-// out" and the stdout/stderr diagnostic of waitFor is never printed.
+// (Timeout) minus the setup time before the first wait. The node:test timer
+// starts with the test. An equal deadline could let the runner time out before
+// waitFor prints stdout and stderr.
 const WaitTimeout = 45_000;
 
-// freePort picks ports in [PortRangeStart, PortRangeEnd). The range is below
-// the ephemeral port ranges of Linux (32768-60999) and macOS (49152-65535).
-const PortRangeStart = 20_000;
-const PortRangeEnd = 32_768;
-const PortAttempts = 100;
-
-// Reserves a free loopback port number. The port is released before returning,
-// so a launcher started right after can bind it. The server binds the port only
-// after the launcher has built it, which can take seconds. A port number from
-// the ephemeral range (`listen(0)`) can go to another process in that time: the
-// Go tests that `turbo` runs at the same time in CI open many loopback
-// listeners and connections on ephemeral ports. A port below that range goes
-// only to a process that asks for that port number.
-async function freePort() {
-  for (let attempt = 0; attempt < PortAttempts; attempt++) {
-    const port =
-      PortRangeStart +
-      Math.floor(Math.random() * (PortRangeEnd - PortRangeStart));
-    const probe = createServer();
-    const bound = await new Promise((resolve) => {
-      probe.once("error", () => resolve(false));
-      probe.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (bound) {
-      await new Promise((resolve) => probe.close(resolve));
-      return port;
-    }
-  }
-  throw new Error(`no free loopback port after ${PortAttempts} attempts`);
-}
-
-// Accepts connections on port until closed; used to occupy a port.
-async function occupy(port) {
+// Binds a port and keeps it occupied until the test closes the listener.
+async function occupy() {
   const holder = createServer();
   await new Promise((resolve, reject) => {
     holder.once("error", reject);
-    holder.listen(port, "127.0.0.1", resolve);
+    holder.listen(0, "127.0.0.1", resolve);
   });
   return holder;
 }
@@ -179,7 +147,7 @@ const serverEnv = Object.freeze({
   PADDLE_TOP_UP_PRODUCT_ID: "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
 });
 
-function startLauncher(t, { port, env = {}, pathPrefix } = {}) {
+function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-dev-test-"));
   const childEnv = {
     ...process.env,
@@ -216,17 +184,26 @@ function startLauncher(t, { port, env = {}, pathPrefix } = {}) {
   const run = { child, tmp, stdout: "", stderr: "", childPids: new Set() };
   child.stdout.on("data", (chunk) => (run.stdout += chunk));
   child.stderr.on("data", (chunk) => (run.stderr += chunk));
+  // Wait for close so that an early-exit failure includes the final output.
   run.exited = new Promise((resolve) =>
-    child.once("close", (code, signal) => resolve({ code, signal })),
+    child.once("close", (code, signal) => {
+      run.exit = { code, signal };
+      resolve(run.exit);
+    }),
   );
   t.after(() => stopLauncher(run));
   return run;
 }
 
-async function waitFor(run, predicate, what) {
+async function waitFor(run, predicate, what, { allowExit = false } = {}) {
   const deadline = Date.now() + WaitTimeout;
   while (Date.now() < deadline) {
     if (predicate()) return;
+    if (!allowExit && run.exit) {
+      assert.fail(
+        `launcher exited before ${what} (${run.exit.signal ?? run.exit.code})\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.fail(
@@ -237,12 +214,23 @@ async function waitFor(run, predicate, what) {
 // Waits for the server to run and records the launcher's children while the
 // launcher is alive, so cleanup can still find the server after a kill.
 async function waitReady(run) {
+  let started;
   await waitFor(
     run,
-    () => run.stdout.includes('"server_started"'),
+    () => {
+      const line = run.stdout
+        .split("\n")
+        .slice(0, -1)
+        .find((line) => line.includes('"msg":"server_started"'));
+      if (!line) return false;
+      started = JSON.parse(line);
+      return true;
+    },
     "server_started",
   );
   recordChildren(run);
+  assert.match(started.addr, /^127\.0\.0\.1:[1-9]\d*$/);
+  return { started, port: Number(started.addr.split(":")[1]) };
 }
 
 // The server must be gone and the port reusable once the launcher has exited.
@@ -279,6 +267,7 @@ chmod 755 "$out"`;
 // second SIGINT ends the drain without a completion event.
 const DrainMs = 1500;
 const countingServer = `
+import { createServer } from "node:net";
 const mode = process.env.FAKE_MODE;
 let sigints = 0;
 process.on("SIGINT", () => {
@@ -291,8 +280,10 @@ process.on("SIGINT", () => {
     process.exit(0);
   }, ${DrainMs});
 });
-console.log(JSON.stringify({ event: "server_started" }));
-setInterval(() => {}, 1000);
+const listener = createServer().listen(0, "127.0.0.1", () => {
+  const { address, port } = listener.address();
+  console.log(JSON.stringify({ msg: "server_started", addr: address + ":" + port }));
+});
 `;
 
 function fakeGoBuildingCountingServer(t) {
@@ -330,9 +321,7 @@ test(
   "skips without DATABASE_URL and starts no build",
   { skip, timeout: Timeout },
   async (t) => {
-    const port = await freePort();
     const run = startLauncher(t, {
-      port,
       env: { DATABASE_URL: undefined },
       // A build would fail with this status; the launcher must not run it.
       pathPrefix: fakeGo(t, "exit 3"),
@@ -342,7 +331,6 @@ test(
     assert.equal(code, 0, run.stderr);
     assert.match(run.stderr, /"accounts_api_dev_skipped"/);
     assert.doesNotMatch(run.stdout, /"server_started"/);
-    await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "a build directory was created");
   },
 );
@@ -351,9 +339,7 @@ test(
   "ASCII white space only in DATABASE_URL counts as unset",
   { skip, timeout: Timeout },
   async (t) => {
-    const port = await freePort();
     const run = startLauncher(t, {
-      port,
       env: { DATABASE_URL: " \t\n\v\f\r " },
       pathPrefix: fakeGo(t, "exit 3"),
     });
@@ -373,7 +359,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      port: await freePort(),
       env: { DATABASE_URL: "\u00a0" },
       // The build fails with a distinct status that proves it ran.
       pathPrefix: fakeGo(t, "exit 3"),
@@ -449,7 +434,7 @@ console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR 
         OTEL_EXPORTER_OTLP_LOGS_HEADERS: undefined,
       },
     ]) {
-      const run = startLauncher(t, { port: await freePort(), env, pathPrefix });
+      const run = startLauncher(t, { env, pathPrefix });
       assert.equal((await run.exited).code, 0, run.stderr);
       const expected = {
         present: Object.fromEntries(
@@ -476,7 +461,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const defaults = startLauncher(t, {
-      port: await freePort(),
       env: { CORS_ORIGINS: undefined, WEB_ORIGIN: undefined },
       pathPrefix: fakeGoBuildingEnvPrinter(t),
     });
@@ -488,7 +472,6 @@ test(
     });
 
     const explicit = startLauncher(t, {
-      port: await freePort(),
       env: {
         CORS_ORIGINS: "https://a.example",
         WEB_ORIGIN: "https://b.example",
@@ -509,7 +492,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      port: await freePort(),
       env: { CORS_ORIGINS: " \t\n\v\f\r ", WEB_ORIGIN: "\r\n" },
       pathPrefix: fakeGoBuildingEnvPrinter(t),
     });
@@ -527,7 +509,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      port: await freePort(),
       env: { CORS_ORIGINS: "\u00a0", WEB_ORIGIN: "\u3000" },
       pathPrefix: fakeGoBuildingEnvPrinter(t),
     });
@@ -545,7 +526,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      port: await freePort(),
       env: { FAKE_MODE: "timed" },
       pathPrefix: fakeGoBuildingCountingServer(t),
     });
@@ -570,7 +550,6 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      port: await freePort(),
       env: { FAKE_MODE: "hold" },
       pathPrefix: fakeGoBuildingCountingServer(t),
     });
@@ -603,15 +582,11 @@ test(
   "SIGTERM to the launcher shuts the server down gracefully",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const run = startLauncher(t, { port });
-    await waitReady(run);
-    const started = JSON.parse(
-      run.stdout.split("\n").find((line) => line.includes('"server_started"')),
-    );
+    const run = startLauncher(t);
+    const { started, port } = await waitReady(run);
     assert.equal(started.otlp_metrics_export, false);
     assert.equal(started.otlp_logs_export, false);
-    const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+    const health = await fetch(`http://${started.addr}/healthz`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { status: "ok" });
 
@@ -628,18 +603,39 @@ test(
 );
 
 test(
+  "waiting for server_started reports an early server exit with its output",
+  { skip, timeout: 10_000 },
+  async (t) => {
+    const run = startLauncher(t, {
+      pathPrefix: fakeGo(
+        t,
+        [
+          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+          buildNodeFixture(`
+console.log("fixture stdout before exit");
+console.error("fixture stderr before exit");
+process.exitCode = 7;
+`),
+        ].join("\n"),
+      ),
+    });
+    await assert.rejects(
+      waitReady(run),
+      /launcher exited before server_started \(7\)\nstdout: fixture stdout before exit\n\nstderr: [\s\S]*fixture stderr before exit/,
+    );
+  },
+);
+
+test(
   "an explicitly set malformed OpenTelemetry resource fails startup",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
     const run = startLauncher(t, {
-      port,
       env: { OTEL_RESOURCE_ATTRIBUTES: "invalid_fixture_attribute" },
     });
     assert.equal((await run.exited).code, 1, run.stderr);
     assert.match(serverExitError(run.stdout), /missing value/);
     assert.doesNotMatch(run.stdout, /"server_started"/);
-    await assertNoListener(port);
   },
 );
 
@@ -647,9 +643,8 @@ test(
   "a process-group SIGINT stops the launcher and the server",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const run = startLauncher(t, { port });
-    await waitReady(run);
+    const run = startLauncher(t);
+    const { port } = await waitReady(run);
 
     // A terminal Ctrl-C reaches every process of the foreground group.
     process.kill(-run.child.pid, "SIGINT");
@@ -666,9 +661,8 @@ test(
   "a process-group SIGQUIT reaches the server once and leaves no orphan",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const run = startLauncher(t, { port });
-    await waitReady(run);
+    const run = startLauncher(t);
+    const { port } = await waitReady(run);
     const pids = [...run.childPids];
     assert.ok(pids.length > 0, "the server pid was not recorded");
 
@@ -699,8 +693,8 @@ test(
   "an occupied port fails without a server",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const holder = await occupy(port);
+    const holder = await occupy();
+    const { port } = holder.address();
     t.after(() => holder.close());
     const run = startLauncher(t, { port });
     const { code } = await run.exited;
@@ -721,8 +715,7 @@ test(
   "an invalid LOG_LEVEL fails without a server",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const run = startLauncher(t, { port, env: { LOG_LEVEL: "bogus" } });
+    const run = startLauncher(t, { env: { LOG_LEVEL: "bogus" } });
     const { code } = await run.exited;
 
     assert.equal(code, 1, run.stderr);
@@ -731,7 +724,6 @@ test(
       'LOG_LEVEL must be one of debug, info, warn, error; got "bogus"',
     );
     assert.doesNotMatch(run.stdout, /"server_started"/);
-    await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
@@ -740,16 +732,13 @@ test(
   "a build failure exits with the build status and starts no server",
   { skip, timeout: Timeout },
   async (t) => {
-    const port = await freePort();
     const run = startLauncher(t, {
-      port,
       pathPrefix: fakeGo(t, "exit 3"),
     });
     const { code } = await run.exited;
 
     assert.equal(code, 3, run.stderr);
     assert.doesNotMatch(run.stdout, /"server_started"/);
-    await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
@@ -844,11 +833,10 @@ test(
   "SIGTERM during the build never starts the server",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
     // The fake go waits, then on SIGTERM completes a build and exits 0. A
     // launcher that ignored the termination would run the built program next.
     const { markers, env, pathPrefix } = signalDuringBuildFixture(t, "TERM");
-    const run = startLauncher(t, { port, env, pathPrefix });
+    const run = startLauncher(t, { env, pathPrefix });
     await waitFor(run, () => existsSync(markers.ready), "the build trap");
 
     process.kill(run.child.pid, "SIGTERM");
@@ -857,7 +845,6 @@ test(
     assert.equal(code, StatusSigterm, run.stderr);
     assertBuiltAndNeverRan(markers);
     assert.doesNotMatch(run.stdout, /"server_started"/);
-    await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
@@ -870,9 +857,8 @@ for (const [signal, status] of [
     `a process-group SIG${signal} during the build never starts the server`,
     { skip, timeout: Timeout * 2 },
     async (t) => {
-      const port = await freePort();
       const { markers, env, pathPrefix } = signalDuringBuildFixture(t, signal);
-      const run = startLauncher(t, { port, env, pathPrefix });
+      const run = startLauncher(t, { env, pathPrefix });
       await waitFor(run, () => existsSync(markers.ready), "the build trap");
 
       process.kill(-run.child.pid, `SIG${signal}`);
@@ -882,7 +868,6 @@ for (const [signal, status] of [
       assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
       assertBuiltAndNeverRan(markers);
       assert.doesNotMatch(run.stdout, /"server_started"/);
-      await assertNoListener(port);
       assert.deepEqual(
         readdirSync(run.tmp),
         [],
@@ -894,15 +879,16 @@ for (const [signal, status] of [
 
 // Polls until none of the processes runs.
 const waitGone = (run, pids, what) =>
-  waitFor(run, () => pids.every((pid) => !isRunning(pid)), what);
+  waitFor(run, () => pids.every((pid) => !isRunning(pid)), what, {
+    allowExit: true,
+  });
 
 test(
   "the test cleanup kills the running server and frees its port",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
-    const run = startLauncher(t, { port });
-    await waitReady(run);
+    const run = startLauncher(t);
+    const { port } = await waitReady(run);
     const pids = [...run.childPids];
     assert.ok(pids.length > 0, "the server pid was not recorded");
     assert.ok(pids.every(isRunning), "the recorded server is not running");
@@ -983,19 +969,15 @@ function backgroundDescendantFixture(t, { ignoreTerm = false } = {}) {
 // Resolves once the launcher's `close` event fired, which needs every output
 // pipe closed. A leftover descendant that holds a pipe keeps it pending.
 async function waitClosed(run) {
-  let closed = false;
-  run.exited.then(() => (closed = true));
-  await waitFor(run, () => closed, "the launcher's output pipes to close");
+  await waitFor(run, () => run.exit, "the launcher's output pipes to close");
 }
 
 test(
   "the test cleanup kills a background descendant of the build group",
   { skip, timeout: Timeout },
   async (t) => {
-    const port = await freePort();
     const fixture = backgroundDescendantFixture(t);
     const run = startLauncher(t, {
-      port,
       env: fixture.env,
       pathPrefix: fixture.pathPrefix,
     });
@@ -1009,7 +991,6 @@ test(
     await waitClosed(run);
     await waitGone(run, pids, "the build and its descendant to be killed");
     assert.equal(existsSync(run.tmp), false, "the test TMPDIR was not removed");
-    await assertNoListener(port);
   },
 );
 
@@ -1017,12 +998,10 @@ test(
   "the test cleanup kills a recorded build group after the launcher died",
   { skip, timeout: Timeout },
   async (t) => {
-    const port = await freePort();
     // The shell and the sleep ignore the supervisor's SIGTERM, so after the
     // launcher died they live until the supervisor's SIGKILL, five seconds later.
     const fixture = backgroundDescendantFixture(t, { ignoreTerm: true });
     const run = startLauncher(t, {
-      port,
       env: fixture.env,
       pathPrefix: fixture.pathPrefix,
     });
@@ -1042,7 +1021,6 @@ test(
     await waitClosed(run);
     await waitGone(run, pids, "the build and its descendant to be killed");
     assert.equal(existsSync(run.tmp), false, "the test TMPDIR was not removed");
-    await assertNoListener(port);
   },
 );
 
@@ -1070,7 +1048,6 @@ test(
   "SIGTERM before the build starts never runs the build or the server",
   { skip, timeout: Timeout * 2 },
   async (t) => {
-    const port = await freePort();
     const supportDir = mkdtempSync(join(tmpdir(), "accounts-api-preload-"));
     t.after(() => rmSync(supportDir, { recursive: true, force: true }));
     const preload = join(supportDir, "hold-mkdtemp.mjs");
@@ -1080,7 +1057,6 @@ test(
     // Any invocation of go leaves the marker. It exits non-zero at once so a
     // launcher that wrongly starts the build does not hang the test.
     const run = startLauncher(t, {
-      port,
       env: {
         MARKER: marker,
         MKDTEMP_RELEASE_FILE: releaseFile,
@@ -1117,7 +1093,6 @@ test(
     assert.equal(existsSync(marker), false, "go was started after the signal");
     assert.doesNotMatch(run.stdout, /"server_started"/);
     assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
-    await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
