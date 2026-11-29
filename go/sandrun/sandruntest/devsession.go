@@ -421,7 +421,15 @@ func guestPath(ds *sandrunv1.DevSession, p string) string {
 	if filepath.IsAbs(p) {
 		return p
 	}
-	return filepath.Join(ds.GetWorkspacePath(), p)
+	workspace := ds.GetWorkspacePath()
+	if runtime.GOOS == "windows" {
+		return filepath.Join(workspace, p)
+	}
+	if workspace == "" {
+		return p
+	}
+	// Keep .. after a symbolic link so the filesystem resolves it in order.
+	return strings.TrimRight(workspace, "/") + "/" + p
 }
 
 func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
@@ -612,7 +620,17 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 }
 
 func stageWrite(path string, data []byte, mode fs.FileMode) (string, error) {
-	file, err := os.CreateTemp(filepath.Dir(path), ".sandrun-write-")
+	var parent string
+	if runtime.GOOS == "windows" {
+		parent = filepath.Dir(path)
+	} else {
+		// Split keeps the parent components that Dir would clean.
+		parent, _ = filepath.Split(path)
+		if parent == "" {
+			parent = "."
+		}
+	}
+	file, err := os.CreateTemp(parent, ".sandrun-write-")
 	if err != nil {
 		return "", err
 	}

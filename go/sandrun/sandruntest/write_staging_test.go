@@ -47,6 +47,26 @@ func TestWriteDevSessionFileAllocatesDistinctStages(t *testing.T) {
 	requireFixtureFile(t, unrelated, "keep me", 0o600)
 }
 
+func TestWriteStageUsesNativeParent(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path resolution")
+	}
+	workspace := t.TempDir()
+	other := filepath.Join(workspace, "other")
+	if err := os.MkdirAll(filepath.Join(other, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other/nested", filepath.Join(workspace, "link")); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := stageWrite(workspace+"/link/../file", []byte("staged"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireFixtureFile(t, filepath.Join(other, filepath.Base(stage)), "staged", 0o600)
+}
+
 func TestWriteDevSessionFileFinalization(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
