@@ -1273,9 +1273,8 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	e.clk.Advance(2 * time.Hour)
 	e.m.Tick(ctx, false)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	var ce *CommandError
-	if err := <-done; !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-		t.Fatalf("create error %v, want ABORTED", err)
+	if err := <-done; err != nil {
+		t.Fatalf("create returned an error while Tick owned expiry: %v", err)
 	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
@@ -2844,9 +2843,8 @@ func TestCreateYieldsToConcurrentTTLEnd(t *testing.T) {
 			}
 			entry, err := e.m.Create(context.Background(), cmd)
 			e.m.bg.Wait()
-			var ce *CommandError
-			if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-				t.Fatalf("create %v %v, want an aborted error", entry, err)
+			if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+				t.Fatalf("create %v %v, want CREATING while Tick owns expiry", entry, err)
 			}
 			const (
 				deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
