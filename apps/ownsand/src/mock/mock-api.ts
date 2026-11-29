@@ -203,6 +203,7 @@ const DEFAULT_BILLING: Readonly<Record<string, MockBillingState>> = {
 };
 
 const HOUR = 3600;
+const SEEDED_ORGANIZATION_AGE_SECONDS = 60 * 24 * HOUR;
 const SEEDED_MEMBERSHIP_AGE_SECONDS = 30 * 24 * HOUR;
 const NANOS_PER_SECOND = 1_000_000_000n;
 const MAX_ENROLLMENT_TTL_NANOS = BigInt(24 * HOUR) * NANOS_PER_SECOND;
@@ -366,12 +367,12 @@ function newMembership(
   };
 }
 
-function emptyOrg(id: string, name: string): OrgState {
+function emptyOrg(id: string, name: string, createTime: Timestamp): OrgState {
   return {
     organization: create(OrganizationSchema, {
       organizationId: id,
       name,
-      createTime: ts(-60 * 24 * HOUR),
+      createTime,
     }),
     members: [],
     invitations: [],
@@ -397,7 +398,11 @@ function emptyOrg(id: string, name: string): OrgState {
 
 function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
   const orgs = new Map<string, OrgState>();
-  const acme = emptyOrg(MOCK_IDS.acme, "Acme Robotics");
+  const acme = emptyOrg(
+    MOCK_IDS.acme,
+    "Acme Robotics",
+    ts(-SEEDED_ORGANIZATION_AGE_SECONDS),
+  );
   acme.members.push(
     newMembership(
       MOCK_IDS.acme,
@@ -599,7 +604,11 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
   );
   orgs.set(MOCK_IDS.acme, acme);
 
-  const northwind = emptyOrg(MOCK_IDS.northwind, "Northwind Labs");
+  const northwind = emptyOrg(
+    MOCK_IDS.northwind,
+    "Northwind Labs",
+    ts(-SEEDED_ORGANIZATION_AGE_SECONDS),
+  );
   northwind.members.push(
     newMembership(
       MOCK_IDS.northwind,
@@ -627,7 +636,11 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
   }
   orgs.set(MOCK_IDS.northwind, northwind);
 
-  const contoso = emptyOrg(MOCK_IDS.contoso, "Contoso Research");
+  const contoso = emptyOrg(
+    MOCK_IDS.contoso,
+    "Contoso Research",
+    ts(-SEEDED_ORGANIZATION_AGE_SECONDS),
+  );
   contoso.members.push(
     newMembership(
       MOCK_IDS.contoso,
@@ -1266,9 +1279,10 @@ export function createMockTransport(
         if (name === "")
           throw new ConnectError("name is required", Code.InvalidArgument);
         const id = newMockId();
-        const org = emptyOrg(id, name);
+        const createTime = ts();
+        const org = emptyOrg(id, name, createTime);
         org.members.push(
-          newMembership(id, userId, Role.OWNER, "Mina Kim", ts()),
+          newMembership(id, userId, Role.OWNER, "Mina Kim", createTime),
         );
         orgs.set(id, org);
         return { organization: withRole(org.organization, Role.OWNER) };
