@@ -27,6 +27,9 @@ func (b *Backoff) Next() time.Duration {
 		if b.Max > 0 && b.Max < b.Min {
 			b.cur = b.Max
 		}
+	} else if b.cur > 0 && b.cur > b.Max/2 {
+		// Cap the positive step before doubling can overflow.
+		b.cur = b.Max
 	} else {
 		b.cur = min(b.cur*2, b.Max)
 	}
