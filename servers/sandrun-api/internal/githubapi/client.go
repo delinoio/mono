@@ -101,6 +101,8 @@ func (c *Client) AppID() int64 { return c.cfg.AppID }
 type Error struct {
 	Op     string
 	Status int
+
+	rateLimited bool
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github %s: HTTP %d", e.Op, e.Status) }
@@ -112,6 +114,12 @@ func StatusOf(err error) int {
 		return e.Status
 	}
 	return 0
+}
+
+// IsRateLimited reports a 429 or a 403 with GitHub rate-limit headers.
+func IsRateLimited(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.rateLimited)
 }
 
 // ErrRunnerRefused is the answer of DeleteRunner when GitHub refuses the
@@ -223,7 +231,14 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 		c.dropToken(r.installationID, r.auth)
 	}
 	c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode))
-	return nil, &Error{Op: r.op, Status: resp.StatusCode}
+	apiErr := &Error{Op: r.op, Status: resp.StatusCode}
+	if resp.StatusCode == http.StatusForbidden {
+		// GitHub signals exhausted primary quota with remaining=0 and can
+		// supply Retry-After in seconds for a secondary limit.
+		_, retryAfterErr := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64)
+		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" || retryAfterErr == nil
+	}
+	return nil, apiErr
 }
 
 func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }
