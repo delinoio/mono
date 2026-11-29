@@ -92,7 +92,7 @@ func attachedWholeDisk(out []byte) (whole string, guid bool) {
 }
 
 // Recovery requires a complete whole-disk entry. A raw match or a partition
-// name is insufficient because the attach command did not succeed.
+// name cannot establish which device belongs to the staged image.
 var wholeDiskEntryPattern = regexp.MustCompile(`^/dev/(disk[0-9]+)$`)
 
 func interruptedAttachDevice(out []byte) string {
@@ -117,25 +117,36 @@ func interruptedAttachDevice(out []byte) string {
 	return whole
 }
 
-func verifyDiskAttachment(run hostRunner, disk, whole string, logger *slog.Logger) bool {
+func attachedDiskInventory(run hostRunner) ([]*diskPlistValue, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), attachmentInfoTimeout)
 	defer cancel()
 
 	out, err := run(ctx, hdiutilPath, "info", "-plist")
 	if err != nil {
-		logger.Warn("verify the guest disk attachment failed", "device", whole, "error", err)
-		return false
+		return nil, fmt.Errorf("read the attached disk inventory: %w", err)
 	}
 	plist, err := readDiskImagePlist(out)
 	if err != nil {
-		logger.Warn("read the attached disk inventory failed", "device", whole, "error", err)
+		return nil, fmt.Errorf("decode the attached disk inventory: %w", err)
+	}
+	images := plist.array("images")
+	if images == nil {
+		return nil, errors.New("attached disk inventory has no images array")
+	}
+	return images, nil
+}
+
+func verifyDiskAttachment(run hostRunner, disk, whole string, logger *slog.Logger) bool {
+	images, err := attachedDiskInventory(run)
+	if err != nil {
+		logger.Warn("verify the guest disk attachment failed", "device", whole, "error", err)
 		return false
 	}
 
 	dev := "/dev/" + whole
 	var path string
 	found := false
-	for _, image := range plist.array("images") {
+	for _, image := range images {
 		for _, entity := range image.dict.array("system-entities") {
 			if entity.dict.text("dev-entry") != dev {
 				continue
@@ -162,26 +173,99 @@ func verifyDiskAttachment(run hostRunner, disk, whole string, logger *slog.Logge
 	return err == nil && resolved == path
 }
 
+// findStagedDiskAttachment requires one inventory record for the staged
+// image, with one whole-disk entry that no other record claims.
+func findStagedDiskAttachment(run hostRunner, disk string) (string, error) {
+	images, err := attachedDiskInventory(run)
+	if err != nil {
+		return "", err
+	}
+	staged, err := filepath.Abs(disk)
+	if err != nil {
+		return "", fmt.Errorf("resolve the staged disk path: %w", err)
+	}
+	stagedInfo, err := os.Stat(staged)
+	if err != nil {
+		return "", fmt.Errorf("inspect the staged disk: %w", err)
+	}
+
+	var whole string
+	deviceCounts := make(map[string]int)
+	for _, image := range images {
+		path := image.dict.text("image-path")
+		if !filepath.IsAbs(path) {
+			return "", errors.New("attached disk inventory has an invalid image path")
+		}
+		matches := path == staged
+		if !matches {
+			// hdiutil may report another path to the same file, such as /private/var.
+			info, err := os.Stat(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("inspect an attached disk path: %w", err)
+			}
+			matches = err == nil && os.SameFile(stagedInfo, info)
+		}
+		if matches && whole != "" {
+			return "", errors.New("attached disk inventory names the staged image more than once")
+		}
+		for _, entity := range image.dict.array("system-entities") {
+			device := wholeDiskEntryPattern.FindStringSubmatch(entity.dict.text("dev-entry"))
+			if device == nil {
+				continue
+			}
+			deviceCounts[device[1]]++
+			if matches {
+				if whole != "" {
+					return "", errors.New("attached disk inventory names multiple whole-disk entries for the staged image")
+				}
+				whole = device[1]
+			}
+		}
+		if matches && whole == "" {
+			return "", errors.New("attached disk inventory names no whole-disk device for the staged image")
+		}
+	}
+	if whole == "" {
+		return "", errors.New("attached disk inventory does not name the staged image")
+	}
+	if deviceCounts[whole] != 1 {
+		return "", errors.New("attached disk inventory also associates the staged device with another image")
+	}
+	return whole, nil
+}
+
 // withAttachedDisk attaches the raw disk image without mounting it, calls use
 // with the whole-disk device (for example disk4) and detaches that device
-// before it returns. If the attach fails after it reports a device, cleanup
-// requires a verified association with the staged image. Detach failures
-// are returned with any earlier error so the caller can retain staging.
+// before it returns. If attach fails or succeeds without naming a device,
+// recovery requires an inventory association with the staged image. Detach
+// failures are returned with any earlier error so the caller can retain staging.
 func withAttachedDisk(ctx context.Context, run hostRunner, disk string, logger *slog.Logger, use func(whole string) error) (err error) {
 	out, err := run(ctx, hdiutilPath, "attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nomount", "-plist", disk)
 	if err != nil {
 		err = fmt.Errorf("imagebuild: attach the guest disk: %w", err)
 		if whole := interruptedAttachDevice(out); whole != "" {
 			verify := func() bool { return verifyDiskAttachment(run, disk, whole, logger) }
-			if detachErr := detachDisk(run, whole, logger, verify); detachErr != nil {
-				err = errors.Join(err, detachErr)
+			if verify() {
+				err = errors.Join(err, detachDisk(run, whole, logger, verify))
 			}
 		}
 		return err
 	}
 	whole, guid := attachedWholeDisk(out)
 	if whole == "" {
-		return errors.New("imagebuild: the attach output of the guest disk names no device")
+		outputErr := errors.New("imagebuild: the attach output of the guest disk names no device")
+		recovered, lookupErr := findStagedDiskAttachment(run, disk)
+		if lookupErr != nil {
+			return errors.Join(outputErr, fmt.Errorf("%w: %w", errDiskDetachUnconfirmed, lookupErr))
+		}
+		verify := func() bool {
+			current, err := findStagedDiskAttachment(run, disk)
+			if err != nil {
+				logger.Warn("verify the recovered guest disk attachment failed", "device", recovered, "error", err)
+			}
+			return err == nil && current == recovered
+		}
+		return errors.Join(outputErr, detachDisk(run, recovered, logger, verify))
 	}
 	defer func() {
 		if detachErr := detachDisk(run, whole, logger, nil); detachErr != nil {
@@ -221,12 +305,9 @@ func withMountedDataVolume(ctx context.Context, run hostRunner, data, mnt string
 
 // detachDisk detaches the whole-disk device, and forces the detach when the
 // first attempt fails. Each attempt runs on a fresh bounded context that the
-// build context cannot cancel. After an interrupted attach, verify must
-// confirm that the device still belongs to the image before each attempt.
+// build context cannot cancel. For devices identified through inventory, the
+// caller verifies the first attempt and verify checks again before forcing.
 func detachDisk(run hostRunner, whole string, logger *slog.Logger, verify func() bool) error {
-	if verify != nil && !verify() {
-		return nil
-	}
 	dev := "/dev/" + whole
 	attempt := func(args ...string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)

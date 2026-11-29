@@ -17,6 +17,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 )
 
 const attachPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -131,12 +133,20 @@ func TestAttachedWholeDisk(t *testing.T) {
 var disk4EntryEnd = strings.Index(attachPlist, "/dev/disk4</string>") + len("/dev/disk4</string>")
 
 func diskInfoPlist(image, dev string) string {
+	return diskInfoPlistEntries(diskInfoPlistEntry(image, dev))
+}
+
+func diskInfoPlistEntries(entries ...string) string {
+	return `<plist version="1.0"><dict><key>images</key><array>` + strings.Join(entries, "") + `</array></dict></plist>`
+}
+
+func diskInfoPlistEntry(image, dev string) string {
 	var path strings.Builder
 	_ = xml.EscapeText(&path, []byte(image))
-	return `<plist version="1.0"><dict><key>images</key><array><dict>
+	return `<dict>
 	<key>system-entities</key><array><dict><key>dev-entry</key><string>` + dev + `</string></dict></array>
 	<key>image-path</key><string>` + path.String() + `</string>
-	</dict></array></dict></plist>`
+	</dict>`
 }
 
 // fakeHdiutil is a hostRunner that records every call. The attach call
@@ -257,10 +267,116 @@ func TestWithAttachedDiskNoDetachWithoutAttach(t *testing.T) {
 		t.Fatalf("err = %v, detaches = %v", err, f.detaches())
 	}
 
-	// An attach output without a device leaves nothing to detach by name.
-	f = &fakeHdiutil{attachOut: "<plist><dict/></plist>"}
-	if err := withAttachedDisk(context.Background(), f.run, "/build/disk.img", discardLogger(), func(string) error { return nil }); err == nil || len(f.detaches()) != 0 {
-		t.Fatalf("err = %v, detaches = %v", err, f.detaches())
+}
+
+func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
+	t.Parallel()
+	const dev = "/dev/disk4"
+	const otherDev = "/dev/disk5"
+	const outputErr = "imagebuild: the attach output of the guest disk names no device"
+	build := t.TempDir()
+	disk := filepath.Join(build, images.MacOSDisk)
+	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	matched := diskInfoPlist(disk, dev)
+	alternatePath := build + string(os.PathSeparator) + "." + string(os.PathSeparator) + images.MacOSDisk
+	withAnotherImage := func(image, device string) string {
+		return diskInfoPlistEntries(diskInfoPlistEntry(disk, dev), diskInfoPlistEntry(image, device))
+	}
+	multipleDevices := strings.Replace(matched, "</dict></array>", "</dict><dict><key>dev-entry</key><string>"+otherDev+"</string></dict></array>", 1)
+	empty := "<plist><dict><key>images</key><array/></dict></plist>"
+	info := []string{"info", "-plist"}
+	detach := []string{"detach", dev}
+	force := []string{"detach", "-force", dev}
+	busy := errors.New("device busy")
+	for _, tc := range []struct {
+		name, inventory, retry string
+		infoErr, detachErr     error
+		wantCalls              [][]string
+		wantDiagnostic         string
+	}{
+		{name: "unique device", inventory: withAnotherImage(disk+".other", otherDev), wantCalls: [][]string{info, detach}},
+		{name: "alternate path to staged image", inventory: diskInfoPlist(alternatePath, dev), wantCalls: [][]string{info, detach}},
+		{name: "confirmed forced retry", inventory: matched, retry: matched, detachErr: busy, wantCalls: [][]string{info, detach, info, force}},
+		{name: "device reassigned before forced retry", inventory: matched, retry: diskInfoPlist(disk+".other", dev), detachErr: busy, wantCalls: [][]string{info, detach, info}, wantDiagnostic: "device busy"},
+		{name: "absent image", inventory: empty, wantCalls: [][]string{info}, wantDiagnostic: "does not name the staged image"},
+		{name: "partition only", inventory: diskInfoPlist(disk, dev+"s1"), wantCalls: [][]string{info}, wantDiagnostic: "names no whole-disk device"},
+		{name: "multiple records for the same image", inventory: withAnotherImage(disk, otherDev), wantCalls: [][]string{info}, wantDiagnostic: "names the staged image more than once"},
+		{name: "duplicate image through alternate path", inventory: withAnotherImage(alternatePath, otherDev), wantCalls: [][]string{info}, wantDiagnostic: "names the staged image more than once"},
+		{name: "multiple devices for the same image", inventory: multipleDevices, wantCalls: [][]string{info}, wantDiagnostic: "names multiple whole-disk entries"},
+		{name: "duplicate device across images", inventory: withAnotherImage(disk+".other", dev), wantCalls: [][]string{info}, wantDiagnostic: "another image"},
+		{name: "inventory command fails", inventory: matched, infoErr: errors.New("info failed"), wantCalls: [][]string{info}, wantDiagnostic: "info failed"},
+		{name: "incomplete inventory", inventory: strings.TrimSuffix(matched, "</plist>"), wantCalls: [][]string{info}, wantDiagnostic: "decode the attached disk inventory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls [][]string
+			inventory := tc.inventory
+			run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if name != hdiutilPath {
+					t.Fatalf("unexpected command %q %v", name, args)
+				}
+				if args[0] == "attach" {
+					cancel()
+					return []byte("malformed attach output"), nil
+				}
+				calls = append(calls, args)
+				timeout := detachTimeout
+				if args[0] == "info" {
+					timeout = attachmentInfoTimeout
+				}
+				if dl, ok := ctx.Deadline(); !ok || ctx.Err() != nil || time.Until(dl) > timeout {
+					t.Fatalf("%v used an invalid cleanup context (deadline %v, error %v)", args, dl, ctx.Err())
+				}
+				switch args[0] {
+				case "info":
+					out := inventory
+					inventory = tc.retry
+					return []byte(out), tc.infoErr
+				case "detach":
+					if len(args) == 2 {
+						return nil, tc.detachErr
+					}
+					return nil, nil
+				default:
+					t.Fatalf("unexpected hdiutil arguments %v", args)
+					return nil, nil
+				}
+			}
+			logger := discardLogger()
+			err := withAttachedDisk(ctx, run, disk, logger, func(string) error {
+				t.Fatal("use called without a device in the attach output")
+				return nil
+			})
+			if err == nil || !strings.HasPrefix(err.Error(), outputErr) {
+				t.Fatalf("error = %v, want %q first", err, outputErr)
+			}
+			if !reflect.DeepEqual(calls, tc.wantCalls) {
+				t.Fatalf("cleanup calls = %v, want %v", calls, tc.wantCalls)
+			}
+			if tc.wantDiagnostic == "" {
+				if errors.Is(err, errDiskDetachUnconfirmed) {
+					t.Fatalf("unexpected unconfirmed detach: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), tc.wantDiagnostic) {
+				t.Fatalf("error = %v, want unconfirmed detach with %q", err, tc.wantDiagnostic)
+			}
+			err = cleanupFailedMacOSBuild(run, func() ([]string, error) {
+				t.Fatal("staging cleanup should preserve the build without checking mounts")
+				return nil, nil
+			}, build, logger, err)
+			if !strings.Contains(err.Error(), build) || !errors.Is(err, errDiskDetachUnconfirmed) {
+				t.Fatalf("cleanup error = %v, want retained staging path and unconfirmed detach", err)
+			}
+			if _, err := os.Stat(disk); err != nil {
+				t.Fatalf("staged disk was not retained: %v", err)
+			}
+		})
 	}
 }
 
