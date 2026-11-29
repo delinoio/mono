@@ -19,28 +19,29 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-type snapshotCreateCommitGate struct {
+type insertCommitGate struct {
+	matches      func(pgx.TraceQueryStartData) bool
 	transactions sync.Map
 	committed    chan struct{}
 	resume       chan struct{}
 }
 
-type snapshotCreateCommitKey struct{}
+type insertCommitKey struct{}
 
-func (g *snapshotCreateCommitGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+func (g *insertCommitGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
 	switch {
-	case strings.HasPrefix(query.SQL, "INSERT INTO snapshots "):
+	case g.matches(query):
 		g.transactions.Store(conn, true)
 	case query.SQL == "commit", query.SQL == "rollback":
 		if _, creating := g.transactions.LoadAndDelete(conn); creating && query.SQL == "commit" {
-			return context.WithValue(ctx, snapshotCreateCommitKey{}, true)
+			return context.WithValue(ctx, insertCommitKey{}, true)
 		}
 	}
 	return ctx
 }
 
-func (g *snapshotCreateCommitGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryEndData) {
-	if ctx.Value(snapshotCreateCommitKey{}) != nil && query.Err == nil {
+func (g *insertCommitGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryEndData) {
+	if ctx.Value(insertCommitKey{}) != nil && query.Err == nil {
 		close(g.committed)
 		<-g.resume
 	}
@@ -58,7 +59,11 @@ func TestLateCreateSnapshotResultAfterDelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			gate := &snapshotCreateCommitGate{committed: make(chan struct{}), resume: make(chan struct{})}
+			gate := &insertCommitGate{
+				matches:   func(q pgx.TraceQueryStartData) bool { return strings.HasPrefix(q.SQL, "INSERT INTO snapshots ") },
+				committed: make(chan struct{}),
+				resume:    make(chan struct{}),
+			}
 			var resumeOnce sync.Once
 			resume := func() { resumeOnce.Do(func() { close(gate.resume) }) }
 			defer resume()
