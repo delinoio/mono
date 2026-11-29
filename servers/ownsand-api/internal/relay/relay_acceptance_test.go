@@ -4,7 +4,9 @@ package relay
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -46,6 +48,24 @@ func TestAcceptanceDeadlineStartsAtSendCompletion(t *testing.T) {
 	if !s.AcceptanceExpired() {
 		t.Fatal("reading the send result at the deadline kept the window open")
 	}
+}
+
+// gatedReceiptClock holds the reader after it samples the receipt but before
+// it can size the frame and update the stream.
+type gatedReceiptClock struct {
+	*stepClock
+	armed    atomic.Bool
+	observed chan struct{}
+	release  chan struct{}
+}
+
+func (c *gatedReceiptClock) Now() time.Time {
+	wall := c.stepClock.Now()
+	if c.armed.Swap(false) {
+		close(c.observed)
+		<-c.release
+	}
+	return wall
 }
 
 func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
@@ -100,6 +120,89 @@ func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
 			if got := s.AcceptanceExpired(); got != tc.expired {
 				t.Errorf("AcceptanceExpired = %v, want %v", got, tc.expired)
 			}
+		})
+	}
+}
+
+func TestAcceptanceDeadlineWhileReceiptBookkeepingWaits(t *testing.T) {
+	t.Parallel()
+	window := testAcceptanceWindow
+	for _, tc := range []struct {
+		name      string
+		receiveAt time.Duration
+		large     bool
+		terminal  bool
+		expired   bool
+	}{
+		{name: "notice before deadline", receiveAt: window - time.Nanosecond},
+		{name: "terminal before deadline", receiveAt: window - time.Nanosecond, terminal: true},
+		{name: "notice at deadline", receiveAt: window, expired: true},
+		{name: "notice after deadline", receiveAt: window + time.Nanosecond, expired: true},
+		{name: "large frame extends from receipt", receiveAt: 20 * time.Second, large: true},
+		{name: "late large frame cannot extend", receiveAt: window + time.Nanosecond, large: true, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := &gatedReceiptClock{
+					stepClock: newStepClock(),
+					observed:  make(chan struct{}),
+					release:   make(chan struct{}),
+				}
+				limits := testLimits
+				limits.Keepalive = time.Minute
+				limits.IdleTimeout = 2 * time.Minute
+				c := NewConnWithClock(t.Context(), "device", 1, limits, clock)
+				s := openStream(t, c)
+				f := acceptedFrame(s)
+				if tc.terminal {
+					f = datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.SessionEnd{})
+				}
+				if tc.large {
+					other := openStream(t, c)
+					f = datapath.MustNewFrame(other.ID, other.SandboxID, &ownsandv1.ExecEvent{
+						Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, LargeFrameBytes)}},
+					})
+				}
+				writeAcceptanceRequest(t, s, func(*ownsandv1.DataFrame) error { return nil })
+				in := make(chan *ownsandv1.DataFrame, 1)
+				done := runConn(c, func() (*ownsandv1.DataFrame, error) {
+					select {
+					case f := <-in:
+						return f, nil
+					case <-c.Done():
+						return nil, c.Err()
+					}
+				}, func(*ownsandv1.DataFrame) error { return nil })
+				defer func() {
+					c.Close(ErrConnClosed)
+					<-done
+				}()
+				clock.advance(tc.receiveAt)
+				wantWall := clock.stepClock.Now()
+				clock.armed.Store(true)
+				in <- f
+				<-clock.observed
+				clock.advance(31*time.Second - clock.Elapsed())
+				if got := s.AcceptanceExpired(); got != tc.expired {
+					t.Errorf("pending receipt: AcceptanceExpired = %t, want %t", got, tc.expired)
+				}
+				close(clock.release)
+				synctest.Wait()
+				if got := s.AcceptanceExpired(); got != tc.expired {
+					t.Errorf("processed receipt: AcceptanceExpired = %t, want %t", got, tc.expired)
+				}
+				if tc.large {
+					if got := c.LastLargeReceive(); !got.Equal(wantWall) {
+						t.Errorf("LastLargeReceive = %v, want receipt wall time %v", got, wantWall)
+					}
+					if !tc.expired {
+						clock.advance(tc.receiveAt + window - clock.Elapsed())
+						if !s.AcceptanceExpired() {
+							t.Error("the extended window remained open at receipt plus window")
+						}
+					}
+				}
+			})
 		})
 	}
 }

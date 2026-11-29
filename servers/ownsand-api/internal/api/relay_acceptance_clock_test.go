@@ -4,7 +4,11 @@ package api_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +31,22 @@ const (
 	relayKeepalive
 )
 
+type blockedAcceptanceReceiptClock struct {
+	*testenv.Clock
+	block    atomic.Bool
+	observed chan struct{}
+	resume   chan struct{}
+}
+
+func (c *blockedAcceptanceReceiptClock) Now() time.Time {
+	wall := c.Clock.Now()
+	if c.block.Swap(false) {
+		close(c.observed)
+		<-c.resume
+	}
+	return wall
+}
+
 func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -35,19 +55,23 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 		stepBefore bool
 		traffic    acceptanceTrafficKind
 		accept     bool
+		stallReply bool
 	}{
 		{name: "forward before receipt", step: 25 * time.Second, stepBefore: true, traffic: largeStreamFrame},
 		{name: "backward before receipt", step: -25 * time.Second, stepBefore: true, traffic: largeStreamFrame},
 		{name: "forward after receipt", step: 25 * time.Second, traffic: largeStreamFrame},
 		{name: "backward after receipt", step: -25 * time.Second, traffic: largeStreamFrame},
 		{name: "notice after original deadline", step: 25 * time.Second, traffic: largeStreamFrame, accept: true},
+		{name: "notice before deadline with delayed bookkeeping", traffic: smallStreamFrame, accept: true, stallReply: true},
 		{name: "small stream frame", traffic: smallStreamFrame},
 		{name: "large connection frame", traffic: largeConnectionFrame},
 		{name: "large closed-stream frame", traffic: largeClosedStreamFrame},
 		{name: "keepalive", traffic: relayKeepalive},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			clock := testenv.NewClock()
+			clock := &blockedAcceptanceReceiptClock{
+				Clock: testenv.NewClock(), observed: make(chan struct{}), resume: make(chan struct{}),
+			}
 			env := testenv.New(t, func(o *app.Options) {
 				o.RelayClock = clock
 				o.RelayTiming.Acceptance = 30 * time.Second
@@ -58,6 +82,16 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 				limits.Keepalive = time.Minute
 				o.RelayLimits = &limits
 			})
+			if tt.stallReply {
+				srv := httptest.NewUnstartedServer(env.App.Handler())
+				var protocols http.Protocols
+				protocols.SetUnencryptedHTTP2(true)
+				srv.Config.Protocols = &protocols
+				srv.Start()
+				t.Cleanup(srv.Close)
+				srv.Client().Transport = h2cClient(t).Transport
+				env.Server = srv
+			}
 			org, agent, sandboxID := runningSandbox(t, env)
 			r := agent.ConnectRelay(nil)
 			r.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
@@ -124,9 +158,26 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 				deadline = 40 * time.Second
 			}
 			if tt.accept {
-				clock.Advance(35*time.Second - clock.Elapsed())
+				resume := sync.OnceFunc(func() { close(clock.resume) })
+				defer resume()
+				noticeAt := 35 * time.Second
+				if tt.stallReply {
+					noticeAt = deadline - time.Nanosecond
+					clock.block.Store(true)
+				}
+				clock.Advance(noticeAt - clock.Elapsed())
 				assertAcceptancePending(t, done)
 				r.SendFrame(datapath.MustNewFrame(forwarded.GetStreamId(), sandboxID, &ownsandv1.RequestAccepted{}))
+				if tt.stallReply {
+					select {
+					case <-clock.observed:
+					case <-ctx.Done():
+						t.Fatalf("waiting for the notice receipt: %v", ctx.Err())
+					}
+					clock.Advance(2 * time.Nanosecond)
+					assertAcceptancePending(t, done)
+					resume()
+				}
 				r.SendFrame(datapath.MustNewFrame(forwarded.GetStreamId(), sandboxID, &ownsandv1.ExecEvent{
 					Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
 						Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
@@ -134,7 +185,7 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 				}))
 				result := <-done
 				if result.err != nil || !hasAccepted(result.events) {
-					t.Fatalf("exec at elapsed second 35 returned %v with accepted=%t", result.err, hasAccepted(result.events))
+					t.Fatalf("exec with notice at elapsed %v returned %v with accepted=%t", noticeAt, result.err, hasAccepted(result.events))
 				}
 				return
 			}

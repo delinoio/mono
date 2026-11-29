@@ -147,6 +147,12 @@ type Conn struct {
 	// first one); see LargeFrameBytes.
 	lastLarge atomic.Int64
 
+	// receiptMu orders receipt publication against acceptance timeout checks.
+	// The reader releases it before dispatch takes mu.
+	receiptMu      sync.Mutex
+	pendingReceipt bool
+	receiptElapsed time.Duration
+
 	// openGate serializes Open: a holder allocates a stream_id and enqueues
 	// the stream open frame before the next Open starts, so the stream open
 	// frames reach the agent in increasing stream_id order. It is a channel
@@ -508,8 +514,6 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 				c.Close(err)
 				return
 			}
-			c.lastRecv.Store(int64(c.clk.Elapsed()))
-			c.lastRecvWall.Store(c.clk.Now().UnixNano())
 			if err := c.dispatch(f); err != nil {
 				c.Close(err)
 				return
@@ -535,6 +539,25 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 }
 
 func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
+	// Sample the monotonic clock and publish the pending receipt together.
+	// A timer can fire before sizing or stream bookkeeping finishes.
+	c.receiptMu.Lock()
+	elapsed := c.clk.Elapsed()
+	c.pendingReceipt = f.GetStreamId() != 0
+	c.receiptElapsed = elapsed
+	c.receiptMu.Unlock()
+	c.lastRecv.Store(int64(elapsed))
+	wall := c.clk.Now().UnixNano()
+	c.lastRecvWall.Store(wall)
+
+	err := c.dispatchFrame(f, elapsed, wall)
+	c.receiptMu.Lock()
+	c.pendingReceipt = false
+	c.receiptMu.Unlock()
+	return err
+}
+
+func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, receivedWall int64) error {
 	size := datapath.EncodedSize(f)
 	if size > datapath.MaxFrameSize {
 		return errMalformedFrame
@@ -565,7 +588,7 @@ func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
 		// Unknown kinds on stream 0 are ignored.
 		return nil
 	}
-	s := c.recordStreamReceipt(f, size)
+	s := c.recordStreamReceipt(f, size, receivedAt, receivedWall)
 	if s == nil {
 		// A late frame of a closed stream is dropped.
 		return nil
