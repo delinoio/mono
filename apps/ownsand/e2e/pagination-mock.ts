@@ -14,6 +14,7 @@ import {
   BillingPhase,
   BillingService,
   type GetBillingStatusRequest,
+  type GetBillingStatusResponse,
   type GetBillingUsageResponse,
   type LinkBillingAccountRequest,
   type ListLinkableBillingAccountsResponse,
@@ -222,19 +223,24 @@ function billingUsageRefreshTransport(userId?: string): Transport {
   const base = createBaseMock({ userId });
   const client = createClient(BillingService, base);
   const usageResult = "ownsand-e2e-billing-usage-result";
+  window.relinkBillingUsageAccount = async () => {
+    await client.unlinkBillingAccount({ organizationId: MOCK_IDS.acme });
+    await client.linkBillingAccount({
+      organizationId: MOCK_IDS.acme,
+      billingAccountId: MOCK_IDS.labBillingAccount,
+    });
+  };
   return {
     ...base,
     async unary(method, ...rest) {
-      if (
-        method.name === "GetBillingStatus" &&
-        sessionStorage.getItem("ownsand-e2e-billing-relink") === "true"
-      ) {
-        sessionStorage.removeItem("ownsand-e2e-billing-relink");
-        await client.unlinkBillingAccount({ organizationId: MOCK_IDS.acme });
-        await client.linkBillingAccount({
-          organizationId: MOCK_IDS.acme,
-          billingAccountId: MOCK_IDS.labBillingAccount,
-        });
+      if (method.name === "GetBillingStatus") {
+        const response = await base.unary(method, ...rest);
+        const status = response.message as GetBillingStatusResponse;
+        recordToken(
+          "ownsand-e2e-billing-usage-status-reads",
+          status.billingAccountId ?? "",
+        );
+        return response;
       }
       if (method.name === "UnlinkBillingAccount") {
         const request = rest[3] as UnlinkBillingAccountRequest;
@@ -245,6 +251,7 @@ function billingUsageRefreshTransport(userId?: string): Transport {
       }
       if (method.name !== "GetBillingUsage") return base.unary(method, ...rest);
 
+      recordToken("ownsand-e2e-billing-usage-reads", method.name);
       if (sessionStorage.getItem(usageResult) === "hold") {
         await new Promise<void>((resolve) => {
           window.addEventListener(`${usageResult}-release`, () => resolve(), {
@@ -318,6 +325,7 @@ type AgentPolicyUpdate = Partial<
 
 declare global {
   interface Window {
+    relinkBillingUsageAccount?: () => Promise<void>;
     agentPolicyFixture: {
       get(): Promise<string>;
       update(input: AgentPolicyUpdate): Promise<Code | null>;

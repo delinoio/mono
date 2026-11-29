@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { skipToken, useQueryClient } from "@tanstack/react-query";
+import {
+  createQueryOptions,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  skipToken,
+  useQuery as useReactQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { RadioGroup, RadioGroupItem } from "delino-ui/radio-group";
 import { toast } from "delino-ui/toast";
@@ -90,10 +99,41 @@ export function BillingSection() {
   });
   const linked = status.data?.billing?.linked;
   const billingAccountId = status.data?.billingAccountId;
-  const usage = useQuery(
+  const transport = useTransport();
+  const usageOptions = createQueryOptions(
     BillingService.method.getBillingUsage,
     linked === true ? { organizationId } : skipToken,
+    { transport },
   );
+  const { queryKey, queryFn, structuralSharing } = usageOptions;
+  // Scope the cache by the reported account while keeping the RPC input and
+  // the Connect service and method invalidation keys intact.
+  const usage = useReactQuery({
+    queryKey: [...queryKey, billingAccountId],
+    queryFn:
+      queryFn === skipToken
+        ? skipToken
+        : (context) => queryFn({ ...context, queryKey }),
+    structuralSharing,
+  });
+  const previousAccount = useRef({ organizationId, billingAccountId });
+  const { isStale, isFetching, refetch } = usage;
+  useEffect(() => {
+    const previous = previousAccount.current;
+    previousAccount.current = { organizationId, billingAccountId };
+    // A switch normally starts a request with the new key. If the target
+    // account is still fresh in the cache, request its current usage too.
+    if (
+      linked === true &&
+      billingAccountId &&
+      previous.organizationId === organizationId &&
+      previous.billingAccountId !== billingAccountId &&
+      !isStale &&
+      !isFetching
+    ) {
+      void refetch();
+    }
+  }, [organizationId, linked, billingAccountId, isStale, isFetching, refetch]);
   const usageAccountMismatch =
     Boolean(billingAccountId) &&
     usage.data !== undefined &&

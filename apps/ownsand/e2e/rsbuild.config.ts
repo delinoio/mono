@@ -21,6 +21,9 @@ export default mergeRsbuildConfig(consoleConfig, {
   },
   resolve: {
     alias: {
+      "./App.tsx$": fileURLToPath(
+        new URL("./billing-usage-app-fixture.tsx", import.meta.url),
+      ),
       "./mock/mock-api.ts$": fileURLToPath(
         new URL("./pagination-mock.ts", import.meta.url),
       ),
