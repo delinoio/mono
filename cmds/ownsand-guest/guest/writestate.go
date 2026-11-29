@@ -174,11 +174,14 @@ var lstatStaging = os.Lstat
 // fail promotion while leaving normal record saves and removals available.
 var promoteWriteRecord = os.Rename
 
+// readWriteRecordFile reads a record's bytes. Tests replace it to fail reads.
+var readWriteRecordFile = os.ReadFile
+
 // loadRecords registers the writes of an earlier helper process. It loads a
-// validated first record from its temporary path if promotion fails. It drops
-// unreadable records. If staging is absent and the record cannot be removed,
-// it reserves the ID for a record-only retry. It clamps the last chunk time
-// to now to handle a guest clock set backwards.
+// validated first record from its temporary path if promotion fails. It keeps
+// canonical records that it cannot read for the next startup. If staging is
+// absent and the record cannot be removed, it reserves the ID for a record-only
+// retry. It clamps the last chunk time to now to handle a guest clock set backwards.
 func (m *writeManager) loadRecords() error {
 	if m.dir == "" {
 		return nil
@@ -210,12 +213,17 @@ func (m *writeManager) loadRecords() error {
 			// Keep canonical precedence if the canonical file appeared since
 			// the first pass. ReadDir lists it before its temporary name.
 			delete(unpromoted, name+".tmp")
-			var err error
-			rec, err = readWriteRecord(path)
+			data, err := readWriteRecordFile(path)
+			if err != nil {
+				m.unreadableRecords[name] = struct{}{}
+				m.logger.Warn("read write record failed, keeping the record", "error", sanitizedError(err))
+				continue
+			}
+			rec, err = decodeWriteRecord(data)
 			if err != nil || rec.WriteID == "" || writeRecordName(rec.WriteID) != name {
-				m.logger.Warn("drop unreadable write record", "error", recordLoadError(err))
+				m.logger.Warn("drop invalid write record", "error", recordLoadError(err))
 				if err := os.Remove(path); err != nil {
-					m.logger.Warn("remove unreadable write record failed", "error", sanitizedError(err))
+					m.logger.Warn("remove invalid write record failed", "error", sanitizedError(err))
 				}
 				continue
 			}
@@ -322,11 +330,15 @@ func recordLoadError(err error) string {
 }
 
 func readWriteRecord(path string) (writeRecord, error) {
-	var rec writeRecord
-	data, err := os.ReadFile(path)
+	data, err := readWriteRecordFile(path)
 	if err != nil {
-		return rec, err
+		return writeRecord{}, err
 	}
+	return decodeWriteRecord(data)
+}
+
+func decodeWriteRecord(data []byte) (writeRecord, error) {
+	var rec writeRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return rec, err
 	}
