@@ -380,6 +380,56 @@ func TestDownloadArchiveMixedParentAliasCollision(t *testing.T) {
 	}
 }
 
+func TestDownloadDestinationSymlinkCaseCollision(t *testing.T) {
+	t.Parallel()
+
+	const firstTarget, secondTarget = "first.txt", "second.txt"
+	probe := t.TempDir()
+	if err := os.WriteFile(filepath.Join(probe, firstTarget), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(firstTarget, filepath.Join(probe, "probe-link")); err != nil {
+		t.Skipf("this destination does not support symbolic links: %v", err)
+	}
+	caseSensitive := caseSensitiveDir(t, probe)
+	t.Logf("the destination volume is case-sensitive: %t", caseSensitive)
+
+	firstFile := &tar.Header{Name: firstTarget, Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}
+	secondFile := &tar.Header{Name: secondTarget, Typeflag: tar.TypeReg, Size: 2, Mode: 0o644}
+	firstLink := &tar.Header{Name: "Report-Link", Typeflag: tar.TypeSymlink, Linkname: firstTarget}
+	secondLink := &tar.Header{Name: "report-link", Typeflag: tar.TypeSymlink, Linkname: secondTarget}
+	for _, order := range [][2]*tar.Header{{firstLink, secondLink}, {secondLink, firstLink}} {
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("first=%s/existing=%t", order[0].Name, existing), func(t *testing.T) {
+				dest, result, err := downloadCaseArchive(t, t.TempDir(), existing, firstFile, secondFile, order[0], order[1])
+				if !caseSensitive {
+					checkArchiveCollision(t, dest, result, err, existing, order[0].Name, order[1].Name)
+					return
+				}
+				if err != nil || result == nil || !result.Directory || result.Files != 4 || len(result.Warnings) != 0 {
+					t.Fatalf("case-distinct symbolic link download = %+v, %v", result, err)
+				}
+				for _, link := range order {
+					if got, err := os.Readlink(filepath.Join(dest, link.Name)); err != nil || got != link.Linkname {
+						t.Errorf("symbolic link %q = %q, %v, want %q", link.Name, got, err, link.Linkname)
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("repeated-normalized-name", func(t *testing.T) {
+		replacement := &tar.Header{Name: "./" + firstLink.Name, Typeflag: tar.TypeSymlink, Linkname: secondTarget}
+		dest, result, err := downloadCaseArchive(t, t.TempDir(), true, firstFile, secondFile, firstLink, replacement)
+		if err != nil || result == nil || len(result.Warnings) != 0 {
+			t.Fatalf("repeated symbolic link download = %+v, %v", result, err)
+		}
+		if got, err := os.Readlink(filepath.Join(dest, firstLink.Name)); err != nil || got != secondTarget {
+			t.Fatalf("symbolic link %q = %q, %v, want %q", firstLink.Name, got, err, secondTarget)
+		}
+	})
+}
+
 func downloadCaseArchive(t *testing.T, parent string, existing bool, entries ...*tar.Header) (string, *DownloadResult, error) {
 	t.Helper()
 	body, err := io.ReadAll(tarOf(t, entries...))

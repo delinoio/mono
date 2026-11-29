@@ -430,8 +430,9 @@ func checkArchiveNameCollision(root *os.Root, entry archiveFileName, names []arc
 		}
 
 		regularPair := entry.modeType == 0 && previous.modeType == 0
+		symlinkPair := entry.modeType == fs.ModeSymlink && previous.modeType == fs.ModeSymlink
 		mixedPair := entry.modeType != previous.modeType && entry.local != previous.local
-		if (regularPair || mixedPair) && normalizedArchiveName(entry.archive) != normalizedArchiveName(previous.archive) {
+		if (regularPair || symlinkPair || mixedPair) && normalizedArchiveName(entry.archive) != normalizedArchiveName(previous.archive) {
 			return -1, &archiveNameCollision{earlier: previous.archive, later: entry.archive}
 		}
 		return i, nil
