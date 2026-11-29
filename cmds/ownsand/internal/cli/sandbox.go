@@ -926,8 +926,8 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	if a.fmt == FormatJSON {
 		return writeJSON(a.env.Stdout, map[string]any{"sandbox_id": s.ID(), "size_bytes": n})
 	}
-	fmt.Fprintf(a.env.Stderr, "Wrote %d bytes.\n", n)
-	return nil
+	_, err = fmt.Fprintf(a.env.Stderr, "Wrote %d bytes.\n", n)
+	return err
 }
 
 // localWriteError identifies a failed local write of an exec event or guest output.
