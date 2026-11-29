@@ -388,9 +388,12 @@ func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer) {
 	}
 }
 
-// SetSandbox stores a sandbox record with the next revision and returns
-// the entry.
+// SetSandbox stores a sandbox record with the next revision and returns a clone.
 func (a *FakeAgent) SetSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason) *ownsandv1.SandboxStateEntry {
+	return a.setSandbox(id, state, reason, ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED)
+}
+
+func (a *FakeAgent) setSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.counter++
@@ -398,6 +401,7 @@ func (a *FakeAgent) SetSandbox(id string, state ownsandv1.SandboxState, reason o
 		SandboxId: id, State: state, EndReason: reason,
 		Revision:     &ownsandv1.SandboxRevision{Epoch: a.Device.Epoch, Counter: a.counter},
 		IdleDeadline: timestamppb.New(time.Now().Add(time.Hour)),
+		RestorePath:  restorePath,
 	}
 	a.sandboxes[id] = e
 	return proto.Clone(e).(*ownsandv1.SandboxStateEntry)
@@ -448,12 +452,12 @@ func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand) {
 func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 	switch c := cmd.GetCommand().(type) {
 	case *ownsandv1.AgentCommand_CreateSandbox:
-		e := a.SetSandbox(c.CreateSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
-		e.RestorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE
+		restorePath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE
 		if c.CreateSandbox.GetSnapshotId() != "" {
 			// The fake boots the snapshot disk cold even when memory restore is allowed.
-			e.RestorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
+			restorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
 		}
+		e := a.setSandbox(c.CreateSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0, restorePath)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.SetSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
