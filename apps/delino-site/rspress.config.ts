@@ -114,6 +114,9 @@ export default defineConfig({
     }
     return {
       ...defaults,
+      navMenuLabel: Object.fromEntries(
+        catalogs.map(({ lang, messages }) => [lang, messages["nav.menuLabel"]]),
+      ),
       darkModeLabel: Object.fromEntries(
         catalogs.map(({ lang, messages }) => [lang, messages["nav.darkMode"]]),
       ),

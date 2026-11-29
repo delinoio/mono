@@ -19,10 +19,9 @@
 # Keep the old container if its settings cannot be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
-# After the create and start paths the script waits until the new Caddy
-# process answers its admin API, because a successful `docker run` or
-# `docker start` only means that Docker accepted the start: Caddy can still
-# fail to load the Caddyfile or an imported route file and exit. The probe
+# Before completing a create or start, or reloading a running container,
+# the script waits for Caddy to answer its admin API. Docker can report the
+# container running before Caddy finishes starting. The probe
 # runs `wget` inside the container against http://127.0.0.1:2019/config/ (the
 # loopback admin endpoint in the container's network namespace, so no port is
 # published) and discards the body. Each attempt first reads the container
@@ -30,15 +29,14 @@
 # once. The state reads, probes and retry delays share one 30-second
 # deadline. On timeout the failure message reports the last known state
 # and points to the Caddy logs. For a running container, the caller holds
-# the proxy lock while this script checks the live routes and conditionally
-# loads the adapted configuration.
+# the proxy lock through the readiness wait, route check and conditional load.
 #
 # Environment (optional, for tests and slow hosts):
 #   START_CADDY_READY_TIMEOUT   whole decimal seconds to wait for the admin API; default 30.
 #   START_CADDY_READY_INTERVAL  seconds between attempts; default 1.
 #
-# A failing `docker pull`, `docker run`, `docker start` or `docker exec` fails
-# the script with the Docker diagnostic on standard error.
+# A failing `docker pull`, `docker run` or `docker start` fails the script
+# with the Docker diagnostic on standard error.
 set -euo pipefail
 
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
@@ -86,12 +84,13 @@ run_with_readiness_limit() {
   LC_ALL=C timeout --signal=KILL "$duration" "$@"
 }
 
-# Waits until the Caddy process of the caddy container answers its admin API.
+# Waits until the selected Caddy container answers its admin API.
 wait_ready() {
+  local proxy="$1"
   local deadline=$(( $(readiness_clock) + 10#$ready_timeout * 100 ))
   local remaining probe_budget state last_state=unavailable attempts=0
   while readiness_budget; do
-    if state="$(run_with_readiness_limit "$remaining" "${docker_command[@]}" inspect --format '{{.State.Status}}' caddy 2>&1)"; then
+    if state="$(run_with_readiness_limit "$remaining" "${docker_command[@]}" inspect --format '{{.State.Status}}' "$proxy" 2>&1)"; then
       last_state="$state"
     elif readiness_budget; then
       echo "error: cannot read the state of the caddy container: $state" >&2
@@ -106,7 +105,7 @@ wait_ready() {
       running)
         attempts=$((attempts + 1))
         probe_budget=$((remaining < 1000 ? remaining : 1000))
-        if { run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec caddy wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } > /dev/null 2>&1 &&
+        if { run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec "$proxy" wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } > /dev/null 2>&1 &&
           readiness_budget; then
           return 0
         fi
@@ -310,10 +309,11 @@ if [[ "$current_image" != "$caddy_image" || "$current_log_driver" != "local" ]];
     --volume caddy-data:/data \
     --volume caddy-config:/config \
     "$caddy_image"
-  wait_ready
+  wait_ready caddy
 elif [[ "$running" != "true" ]]; then
   "${docker_command[@]}" start caddy
-  wait_ready
+  wait_ready caddy
 else
+  wait_ready "$current_id"
   reload_running_proxy "$current_id"
 fi

@@ -111,13 +111,15 @@ fs.lstatSync = (path) => {
   return stat;
 };
 http.request = (options, onResponse) => {
+  if (process.env.FAKE_PORTLESS_PROBE_PORT) {
+    assert.equal(options.port, Number(process.env.FAKE_PORTLESS_PROBE_PORT));
+  }
   assert.equal(options.hostname, "127.0.0.1");
-  assert.equal(options.port, 443);
   assert.equal(options.method, "HEAD");
   const socket = new EventEmitter();
   socket.destroy = () => {};
   socket.end = () => queueMicrotask(() => {
-    const probe = process.env.FAKE_PORTLESS_PROBE;
+    const probe = JSON.parse(process.env.FAKE_PORTLESS_PROBE)[options.port] ?? "refused";
     if (probe === "refused") {
       socket.emit("error", new Error("ECONNREFUSED"));
     } else {
@@ -233,6 +235,13 @@ function startLiveProcess(t) {
   return proxy.pid;
 }
 
+function fixtureStartTime(pid) {
+  if (process.platform !== "linux") return "Sat Nov 28 10:00:00 2026";
+  return /^\d+ \(.*\) (?:\S+ ){19}(\d+)/.exec(
+    readFileSync(`/proc/${pid}/stat`, "utf8"),
+  )[1];
+}
+
 // Runs the requested entry point from the fixture root.
 function run(
   dir,
@@ -263,7 +272,9 @@ function run(
     USERPROFILE: home,
     FAKE_PORTLESS_RECORD: record,
     FAKE_PORTLESS_STATUS: String(proxyStatus),
-    FAKE_PORTLESS_PROBE: probe,
+    FAKE_PORTLESS_PROBE: JSON.stringify(
+      typeof probe === "string" ? { 443: probe } : probe,
+    ),
     ...mode,
     ...ps.env,
   };
@@ -522,11 +533,7 @@ test(
         const linux = process.platform === "linux";
         const pid = linux ? startLiveProcess(t) : stubProxyPid;
         const psOptions = recordOutdatedProxy(dir, stateDir, pid);
-        const start = linux
-          ? /^\d+ \(.*\) (?:\S+ ){19}(\d+)/.exec(
-              readFileSync(`/proc/${pid}/stat`, "utf8"),
-            )[1]
-          : "Sat Nov 28 10:00:00 2026";
+        const start = fixtureStartTime(pid);
         writeFileSync(
           join(stateDir, "proxy.port"),
           record === "wrong port" ? "80" : "443",
@@ -580,7 +587,6 @@ test("root dev keeps the pinned startup path for unrelated listeners and overrid
   for (const [name, config] of [
     ["unrelated listener", { probe: "unrelated" }],
     ["state override", { stateDir: "override", probe: "portless" }],
-    ["custom port", { mode: { PORTLESS_PORT: "1355" }, probe: "portless" }],
     ["plain HTTP", { mode: { PORTLESS_HTTPS: "0" }, probe: "portless" }],
     [
       "unprivileged HTTP",
@@ -591,6 +597,143 @@ test("root dev keeps the pinned startup path for unrelated listeners and overrid
       const { dir, appDir, siblingDir } = fixture(t);
       const result = run(dir, { script: launcher, ...config });
       const stateDir = config.stateDir ? join(appDir, config.stateDir) : null;
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.calls, [
+        ...startOnly(appDir, stateDir),
+        ...appCalls(appDir, siblingDir, stateDir),
+      ]);
+    });
+  }
+});
+
+test("root dev checks the requested port instead of discovering port 443", (t) => {
+  const { dir, appDir, siblingDir } = fixture(t);
+  const result = run(dir, {
+    script: launcher,
+    mode: {
+      PORTLESS_PORT: " 015443 ",
+      PORTLESS_HTTPS: "0",
+      FAKE_PORTLESS_PROBE_PORT: "15443",
+    },
+    probe: { 443: "portless" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    { ...startOnly(appDir)[0], args: ["proxy", "start", "--port", "15443"] },
+    ...appCalls(appDir, siblingDir, null),
+  ]);
+});
+
+test("root dev reuses the requested port with matching state", (t) => {
+  const { dir, appDir, siblingDir } = fixture(t);
+  const stateDir = join(dir, "state");
+  const linux = process.platform === "linux";
+  const pid = linux ? startLiveProcess(t) : stubProxyPid;
+  writeProxyPid(stateDir, pid);
+  const start = fixtureStartTime(pid);
+  writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+  writeFileSync(join(stateDir, "proxy.start"), start, { mode: 0o600 });
+  const result = run(dir, {
+    script: launcher,
+    stateDir,
+    mode: { PORTLESS_PORT: "15443" },
+    probe: { 15443: "portless" },
+    psOptions: { pid, startTime: start },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    { args: ["proxy", "start", "--port", "15443"], cwd: appDir, stateDir },
+    ...appCalls(appDir, siblingDir, stateDir),
+  ]);
+});
+
+test("root dev leaves a live proxy on a different recorded port untouched", (t) => {
+  const { dir } = fixture(t);
+  const stateDir = join(dir, "state");
+  mkdirSync(stateDir, { mode: 0o700 });
+  const portFile = join(stateDir, "proxy.port");
+  writeFileSync(portFile, "15443", { mode: 0o600 });
+  const result = run(dir, {
+    script: launcher,
+    stateDir,
+    mode: { PORTLESS_PORT: "15444" },
+    probe: { 15443: "portless" },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(result.psCalls, []);
+  assert.equal(readFileSync(portFile, "utf8"), "15443");
+  const error = JSON.parse(result.stderr);
+  assert.equal(error.event, "portless_proxy_state_mismatch");
+  assert.equal(error.port, 15443);
+  assert.equal(error.requestedPort, 15444);
+  assert.match(error.hint, /portless proxy stop --port 15443/);
+});
+
+test(
+  "root dev distinguishes a quiet proxy from stale different-port state",
+  { skip: psSkip },
+  async (t) => {
+    for (const live of [true, false]) {
+      await t.test(live ? "live process" : "stale start time", (t) => {
+        const { dir, appDir, siblingDir } = fixture(t);
+        const stateDir = join(dir, "state");
+        const pid =
+          process.platform === "linux" ? startLiveProcess(t) : stubProxyPid;
+        const start = fixtureStartTime(pid);
+        writeProxyPid(stateDir, pid);
+        writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+        writeFileSync(join(stateDir, "proxy.start"), live ? start : "stale", {
+          mode: 0o600,
+        });
+        const result = run(dir, {
+          script: launcher,
+          stateDir,
+          mode: { PORTLESS_PORT: "15444" },
+          psOptions: { pid, startTime: start },
+        });
+        if (live) {
+          assert.equal(result.status, 1, result.stderr);
+          assert.deepEqual(result.calls, []);
+          assert.equal(JSON.parse(result.stderr).port, 15443);
+        } else {
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(result.calls, [
+            {
+              args: ["proxy", "start", "--port", "15444"],
+              cwd: appDir,
+              stateDir,
+            },
+            ...appCalls(appDir, siblingDir, stateDir),
+          ]);
+        }
+      });
+    }
+  },
+);
+
+test("root dev rejects a requested listener with no matching state", (t) => {
+  const { dir } = fixture(t);
+  const result = run(dir, {
+    script: launcher,
+    mode: { PORTLESS_PORT: "15443" },
+    probe: { 15443: "portless" },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.calls, []);
+  assert.equal(JSON.parse(result.stderr).port, 15443);
+});
+
+test("root dev keeps discovery for blank and invalid port overrides", async (t) => {
+  for (const port of [" ", "15443x", "0", "65536"]) {
+    await t.test(JSON.stringify(port), (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      const result = run(dir, {
+        script: launcher,
+        stateDir: "state",
+        mode: { PORTLESS_PORT: port },
+      });
+      const stateDir = join(appDir, "state");
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(result.calls, [
         ...startOnly(appDir, stateDir),
