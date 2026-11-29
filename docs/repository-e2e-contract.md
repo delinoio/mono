@@ -36,7 +36,7 @@ Each app that has e2e tests owns these paths:
   - The no-flag test must bind the app's fixed loopback address from `rspress.config.ts` before starting the child. Docs uses `127.0.0.1:13500` and Site uses `127.0.0.1:13600`. Free the matching port before running the full suite. If a direct `dev:app` launch, a Portless bypass, default preview, or another listener still holds the port after the one-second `EADDRINUSE` retry window, the fixture reports `Could not bind the test listener to 127.0.0.1:<port> within 1000 ms` before it starts Rspress. Other bind errors fail immediately.
   - The explicit-port test binds an ephemeral loopback port and passes that port on the command line, as the runner does.
   - Both tests hold their listener until the child closes, including when the test kills the child on timeout.
-- Browser tests use the development server. The `delino-site` suite also inspects HTML and Markdown from an isolated production build. Cloudflare Pages `_headers`, the Cloudflare Pages single-page-application fallback (served only when the output has no top-level `404.html`), and deployed origins are outside the suites’ scope.
+- Browser tests use the development server. The `delino-docs` and `delino-site` suites also inspect HTML and Markdown from an isolated production build. Cloudflare Pages `_headers`, the Cloudflare Pages single-page-application fallback (served only when the output has no top-level `404.html`), and deployed origins are outside the suites’ scope.
 
 ## Tests
 
