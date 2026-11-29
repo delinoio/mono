@@ -297,10 +297,10 @@ func awaitRefreshRotation(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", ctxErr)
 		}
-		// A poll that finishes after the adoption window cannot update the
-		// token source. Only the read started at normal expiry can do that.
+		// Discard a successful late poll and let the expiry path read the
+		// store once without retries.
 		if !final && err == nil && !time.Now().Before(deadline) {
-			return false, nil
+			continue
 		}
 		if rotated, err := adopt(stored, err); final || err != nil || rotated {
 			return rotated, err

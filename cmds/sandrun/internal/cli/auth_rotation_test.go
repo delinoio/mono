@@ -393,7 +393,8 @@ func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
 		wantErr error
 	}{
 		{"caller deadline", 2 * refreshAdoptPoll, sharingErr, context.DeadlineExceeded},
-		{"adoption deadline", 0, nil, nil},
+		{"rotation on final read", 0, nil, nil},
+		{"sign-out on final read", 0, nil, credstore.ErrNotFound},
 		{"sharing violation at adoption deadline", 0, sharingErr, sharingErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -404,29 +405,50 @@ func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
 					ctx, cancel = context.WithTimeout(ctx, tc.timeout)
 					defer cancel()
 				}
+				wantFinal := tc.readErr == nil
+				wantReads := 1
+				if wantFinal {
+					wantReads++
+				}
+				late := &credstore.Credentials{RefreshToken: "late"}
+				final := &credstore.Credentials{RefreshToken: "final"}
 				reads := 0
 				rotated, err := awaitRefreshRotation(ctx,
 					func(ctx context.Context, retryDeadline time.Time) (*credstore.Credentials, error) {
 						reads++
+						if reads == 2 && wantFinal {
+							if !retryDeadline.IsZero() {
+								t.Fatalf("final read can retry until %v", retryDeadline)
+							}
+							if tc.wantErr != nil {
+								return nil, tc.wantErr
+							}
+							return final, nil
+						}
 						if reads != 1 || retryDeadline.IsZero() {
-							t.Fatal("expected one polling read")
+							t.Fatal("expected one polling read before any final read")
 						}
 						if tc.timeout != 0 {
 							<-ctx.Done()
 						} else {
-							time.Sleep(time.Until(retryDeadline))
+							time.Sleep(time.Until(retryDeadline) + time.Millisecond)
 						}
-						return &credstore.Credentials{RefreshToken: "new"}, tc.readErr
+						return late, tc.readErr
 					},
-					func(_ *credstore.Credentials, err error) (bool, error) {
-						if err == nil || tc.wantErr != sharingErr {
-							t.Fatal("applied a result after the deadline")
+					func(stored *credstore.Credentials, err error) (bool, error) {
+						if stored == late && err == nil {
+							t.Fatal("adopted credentials from the late polling read")
 						}
-						return false, err
+						if tc.timeout != 0 {
+							t.Fatal("processed a read result after caller cancellation")
+						}
+						return stored == final, err
 					},
 				)
-				if rotated || !errors.Is(err, tc.wantErr) || reads != 1 {
-					t.Fatalf("rotation = %v, error = %v, reads = %d", rotated, err, reads)
+				wantRotated := wantFinal && tc.wantErr == nil
+				if rotated != wantRotated || !errors.Is(err, tc.wantErr) || reads != wantReads {
+					t.Fatalf("rotation = %v, error = %v, reads = %d; want %v, %v, %d",
+						rotated, err, reads, wantRotated, tc.wantErr, wantReads)
 				}
 			})
 		})
