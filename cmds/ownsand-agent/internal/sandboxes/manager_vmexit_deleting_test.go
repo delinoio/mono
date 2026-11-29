@@ -120,6 +120,89 @@ func TestTickRetriesLostVMAfterRevisionFailure(t *testing.T) {
 	}
 }
 
+func TestTickRetriesVMExitAfterCallerDeleteCannotRecordRevision(t *testing.T) {
+	const (
+		lost    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+		idle    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
+		failed  = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+		deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	)
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		state   ownsandv1.SandboxState
+		reason  ownsandv1.SandboxEndReason
+	}{
+		{"before TTL", 0, failed, lost},
+		{"after idle TTL", 61 * time.Minute, deleted, idle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				ctx := context.Background()
+				live := e.create(time.Hour, 2*time.Hour)
+				id := live.GetSandboxId()
+				e.ex.running[id] = true
+				before := e.out.count()
+				started, release := make(chan struct{}), make(chan struct{})
+				e.m.beforeEndCommit = func() {
+					close(started)
+					<-release
+				}
+
+				done := make(chan error, 1)
+				go func() {
+					_, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+					done <- err
+				}()
+				<-started
+				restore := breakFile(t, e.st.Path(store.AgentFile))
+				e.stopVM(id)
+				// Let the watcher see the exit while Delete owns the end.
+				synctest.Wait()
+				close(release)
+				err := <-done
+				e.m.beforeEndCommit = nil
+				if err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") {
+					t.Fatalf("Delete error = %v, want revision failure", err)
+				}
+				entry := e.m.StateReport(1, nil).GetSandboxes()[0]
+				if entry.GetState() != live.GetState() || entry.GetRevision().GetCounter() != live.GetRevision().GetCounter() ||
+					e.out.count() != before || e.rt.deleteCallCount() != 0 || e.ex.endedCalls(id) != 0 {
+					t.Fatalf("failed delete changed the live record or started cleanup: %v", entry)
+				}
+
+				restore()
+				e.clk.Advance(tc.elapsed)
+				e.tickAndWait()
+				e.tickAndWait()
+				entry = e.m.StateReport(2, nil).GetSandboxes()[0]
+				if entry.GetState() != tc.state || entry.GetEndReason() != tc.reason {
+					t.Fatalf("terminal entry = %v, want %v with reason %v", entry, tc.state, tc.reason)
+				}
+				if e.rt.hasFiles(id) || e.rt.deleteCallCount() != 1 {
+					t.Fatal("expected one runtime delete and no remaining files")
+				}
+				e.ex.mu.Lock()
+				calls, reason := e.ex.calls[id], e.ex.ended[id]
+				e.ex.mu.Unlock()
+				if calls != 1 || reason != tc.reason {
+					t.Fatalf("exec tracker notified %d times with %v, want one notification with %v", calls, reason, tc.reason)
+				}
+				e.out.mu.Lock()
+				defer e.out.mu.Unlock()
+				updates := e.out.entries[before:]
+				if len(updates) != 2 || updates[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETING ||
+					updates[0].GetRevision().GetCounter() <= live.GetRevision().GetCounter() ||
+					updates[1].GetRevision().GetCounter() <= updates[0].GetRevision().GetCounter() ||
+					updates[1].GetRevision().GetCounter() != entry.GetRevision().GetCounter() {
+					t.Fatalf("published updates = %v, want DELETING followed by the terminal entry", updates)
+				}
+			})
+		})
+	}
+}
+
 func TestTickRetriesCallerDeleteAfterVMExitsDuringCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
