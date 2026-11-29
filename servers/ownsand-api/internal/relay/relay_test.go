@@ -96,38 +96,79 @@ func TestRunClosesSilentConnectionWithHealthySend(t *testing.T) {
 }
 
 func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
-	c := NewConn(context.Background(), "device", 1, testLimits)
-	var mu sync.Mutex
-	keepalives := 0
+	// The connection runs on a stepClock, which moves only when the test
+	// advances it. On the system clock, a reader goroutine that a busy
+	// machine did not schedule for IdleTimeout let the idle check close the
+	// connection although the peer sent frames in time.
+	c, clk := newIdleTestConn(t)
+	if 2*testLimits.Keepalive >= testLimits.IdleTimeout {
+		t.Fatal("the test needs 2*Keepalive < IdleTimeout")
+	}
+	firstSend := make(chan struct{})
+	keepalive := make(chan struct{})
+	var firstOnce, keepaliveOnce sync.Once
 	send := func(f *ownsandv1.DataFrame) error {
+		firstOnce.Do(func() { close(firstSend) })
 		if f.GetRelayKeepalive() != nil {
-			mu.Lock()
-			keepalives++
-			mu.Unlock()
+			keepaliveOnce.Do(func() { close(keepalive) })
 		}
 		return nil
 	}
+	frames := make(chan *ownsandv1.DataFrame)
 	recv := func() (*ownsandv1.DataFrame, error) {
 		select {
+		case f := <-frames:
+			return f, nil
 		case <-c.Done():
 			return nil, c.Err()
-		case <-time.After(testLimits.Keepalive):
-			return datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}), nil
 		}
 	}
 	done := runConn(c, recv, send)
+	// The deadline only guards against a hang: on the stepClock, nothing
+	// below depends on how fast the goroutines run.
+	hang := time.After(30 * time.Second)
+	await := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case err := <-done:
+			t.Fatalf("Run returned early: %v", err)
+		case <-hang:
+			t.Fatal(what)
+		}
+	}
+	deliver := func() {
+		t.Helper()
+		select {
+		case frames <- datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}):
+		case err := <-done:
+			t.Fatalf("Run returned early: %v", err)
+		case <-hang:
+			t.Fatal("the reader did not take a frame")
+		}
+	}
+	// The writer sends the supported frame kinds first, before the clock
+	// moves, so a keepalive is due once the clock has moved by Keepalive.
+	await(firstSend, "the writer sent nothing")
+	// The reader takes the next frame only after it recorded the receipt of
+	// the frame before. Each step moves the clock by Keepalive, so the time
+	// since the last recorded receipt stays at most 2*Keepalive, below
+	// IdleTimeout, while the clock passes IdleTimeout several times.
+	deliver()
+	for range 4 * int(testLimits.IdleTimeout/testLimits.Keepalive) {
+		clk.advance(testLimits.Keepalive)
+		deliver()
+	}
+	await(keepalive, "no keepalive was sent without outbound frames")
+	// Give the idle check several ticks at the final clock reading. A
+	// connection that did not record the receipts would close now.
 	select {
 	case err := <-done:
 		t.Fatalf("Run returned early: %v", err)
-	case <-time.After(time.Second):
+	case <-time.After(stepSettle):
 	}
 	c.Close(ErrConnClosed)
 	waitRun(t, done, time.Second)
-	mu.Lock()
-	defer mu.Unlock()
-	if keepalives == 0 {
-		t.Fatal("no keepalive was sent without outbound frames")
-	}
 }
 
 func TestRunReturnsOnCloseWhileSendBlocks(t *testing.T) {
