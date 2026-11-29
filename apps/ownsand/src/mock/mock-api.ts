@@ -722,6 +722,10 @@ export interface MockTransportOptions {
    * another guest.
    */
   deviceCapabilities?: Readonly<Record<string, MockDeviceCapabilities>>;
+  /** Platform and availability overrides for seeded devices, keyed by ID. */
+  devicePlacement?: Readonly<
+    Record<string, Partial<Pick<Device, "hostOs" | "arch" | "state">>>
+  >;
   /**
    * How many unused enrollment tokens to add to the Acme organization after
    * the seeded one, in listing order. A test uses this to fill more than one
@@ -803,8 +807,14 @@ function placementMismatch(
   if (arch !== undefined && arch !== Arch.UNSPECIFIED && device.arch !== arch) {
     return "architecture does not match";
   }
-  const caps = device.capabilities;
   const { guestOs, baseImage, snapshot } = source;
+  if (
+    snapshot !== undefined &&
+    (device.hostOs !== snapshot.hostOs || device.arch !== snapshot.arch)
+  ) {
+    return "the snapshot needs a device with the same OS and architecture";
+  }
+  const caps = device.capabilities;
   if (
     !caps?.guestOses.includes(guestOs) ||
     (baseImage !== undefined && !caps.builtBaseImages.includes(baseImage))
@@ -1124,6 +1134,7 @@ export function createMockTransportFactory(
   }
   for (const org of orgs.values()) {
     for (const device of org.devices) {
+      Object.assign(device, options.devicePlacement?.[device.deviceId]);
       const caps = options.deviceCapabilities?.[device.deviceId];
       if (caps === undefined || device.capabilities === undefined) continue;
       if (caps.guestOses !== undefined)

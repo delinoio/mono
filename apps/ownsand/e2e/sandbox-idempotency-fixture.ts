@@ -4,6 +4,7 @@ import { type Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   type Arch,
   BaseImage,
+  DeviceState,
   type HostOs,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { GuestOs } from "@delino/ownsand-protos/v1/common_pb";
@@ -93,6 +94,68 @@ async function restoreFromDeletedTemplate() {
     ),
     readAfterDelete: ids(await sandboxes.getSandbox(readRequest)),
     replay: ids(await sandboxes.createSandbox(request)),
+  };
+}
+
+async function exportedSnapshotRestoreFixture(
+  source: "snapshotId" | "templateId",
+  holderOffline = false,
+) {
+  const transport = createMockTransport({
+    devicePlacement: holderOffline
+      ? {
+          [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE },
+          [MOCK_IDS.studioMac]: { state: DeviceState.ONLINE },
+        }
+      : undefined,
+  });
+  const sandboxes = createClient(SandboxService, transport);
+  const snapshots = createClient(SnapshotService, transport);
+  await snapshots.exportSnapshot({
+    organizationId,
+    snapshotId: MOCK_IDS.snapshot,
+  });
+
+  return {
+    async restore(
+      idempotencyKey: string,
+      placement?: Pick<Placement, "deviceId" | "hostOs" | "arch">,
+    ): Promise<
+      | { sandboxId: string; deviceId: string; sourceSnapshotId: string }
+      | { code: Code; message: string }
+    > {
+      try {
+        const { sandbox } = await sandboxes.createSandbox({
+          ...createRequest,
+          source: {
+            source:
+              source === "snapshotId"
+                ? { case: source, value: MOCK_IDS.snapshot }
+                : { case: source, value: MOCK_IDS.template },
+          },
+          idempotencyKey,
+          resources: { ...createRequest.resources, diskGib: 20n },
+          idleTtl: { seconds: 600n },
+          maxTtl: { seconds: 3600n },
+          placement,
+        });
+        if (!sandbox) throw new Error("CreateSandbox returned no sandbox");
+        const { sandboxId, deviceId, sourceSnapshotId } = sandbox;
+        return { sandboxId, deviceId, sourceSnapshotId };
+      } catch (error) {
+        if (error instanceof ConnectError) {
+          return { code: error.code, message: error.rawMessage };
+        }
+        throw error;
+      }
+    },
+    async listIds() {
+      const { sandboxes: listed } = await sandboxes.listSandboxes({
+        organizationId,
+        includeEnded: true,
+      });
+      return listed.map((sandbox) => sandbox.sandboxId);
+    },
   };
 }
 
@@ -258,6 +321,7 @@ function sandboxPlacementFixture(windows?: "offline" | "both") {
 declare global {
   interface Window {
     sandboxPlacementFixture: typeof sandboxPlacementFixture;
+    exportedSnapshotRestoreFixture: typeof exportedSnapshotRestoreFixture;
     restoreFromDeletedTemplate: typeof restoreFromDeletedTemplate;
     createSandboxForIdempotencyTest: typeof createSandbox;
     createSandboxWithTtls: typeof createSandboxWithTtls;
@@ -268,6 +332,7 @@ declare global {
 }
 
 window.sandboxPlacementFixture = sandboxPlacementFixture;
+window.exportedSnapshotRestoreFixture = exportedSnapshotRestoreFixture;
 window.restoreFromDeletedTemplate = restoreFromDeletedTemplate;
 window.createSandboxForIdempotencyTest = createSandbox;
 window.createSandboxWithTtls = createSandboxWithTtls;
