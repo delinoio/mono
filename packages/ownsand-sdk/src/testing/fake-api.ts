@@ -386,9 +386,10 @@ export class FakeApi {
           void steps.return(undefined).catch(() => {});
         }
       },
-      async cancel(reason) {
+      cancel(reason) {
         readerCancellation.abort(reason);
-        await steps.return(undefined);
+        // Async generators queue return() behind a pending next().
+        void steps.return(undefined).catch(() => {});
       },
     });
     return new Response(stream, {

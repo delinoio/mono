@@ -367,42 +367,61 @@ describe("FakeApi stream scripts", () => {
     },
   );
 
-  test("closes the pending read on reader cancel while the script waits", async () => {
-    const h = setup();
-    const entered = Promise.withResolvers<void>();
-    const gate = Promise.withResolvers<void>();
-    let cleanups = 0;
-    h.api.stream(RelayService, "Exec", async function* () {
-      try {
-        entered.resolve();
-        await gate.promise;
-        yield execMsg(ev.accepted());
-      } finally {
-        cleanups++;
-      }
-    });
-    const { controller, reader } = await open(h);
-    const pending = reader.read();
-    await h.clock.run(entered.promise);
-
-    const canceled = reader.cancel();
-    try {
-      await expect(h.clock.run(pending, 0)).resolves.toEqual({
-        done: true,
-        value: undefined,
+  test.each(["yields", "throws", "throws during cleanup"] as const)(
+    "settles reader cancel before a pending script %s",
+    async (outcome) => {
+      const h = setup();
+      const entered = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      let cleanups = 0;
+      let advancedScript = false;
+      h.api.stream(RelayService, "Exec", async function* () {
+        try {
+          entered.resolve();
+          await gate.promise;
+          if (outcome === "throws") throw new Error("late script failure");
+          yield execMsg(ev.accepted());
+          advancedScript = true;
+        } finally {
+          cleanups++;
+          if (outcome === "throws during cleanup") {
+            throw new Error("script cleanup failed");
+          }
+        }
       });
-      expect(cleanups).toBe(0);
-      expect(controller.signal.aborted).toBe(false);
-    } finally {
-      gate.resolve();
-      await h.clock.run(canceled, 0);
-    }
-    expect(cleanups).toBe(1);
-    await expect(reader.read()).resolves.toEqual({
-      done: true,
-      value: undefined,
-    });
-  });
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const { controller, reader } = await open(h);
+        const pending = reader.read();
+        await h.clock.run(entered.promise);
+
+        await expect(h.clock.run(reader.cancel(), 0)).resolves.toBeUndefined();
+        await expect(h.clock.run(pending, 0)).resolves.toEqual({
+          done: true,
+          value: undefined,
+        });
+        expect(cleanups).toBe(0);
+        expect(controller.signal.aborted).toBe(false);
+
+        gate.resolve();
+        await h.clock.settle();
+
+        expect(advancedScript).toBe(false);
+        expect(cleanups).toBe(1);
+        await expect(reader.read()).resolves.toEqual({
+          done: true,
+          value: undefined,
+        });
+        expect(unhandled).toEqual([]);
+      } finally {
+        gate.resolve();
+        await h.clock.settle();
+        process.off("unhandledRejection", onUnhandled);
+      }
+    },
+  );
 
   test("writes the Connect end envelope when a pending script completes", async () => {
     const h = setup();
