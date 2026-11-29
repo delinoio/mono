@@ -257,6 +257,85 @@ describe("chat view", () => {
     await app.screenshot("raw-transcript-malformed-tool-output");
   });
 
+  for (const [title, toolTitle, output, screenshot] of [
+    [
+      "shows raw output from an initial full tool call",
+      "Check the retry wait",
+      '{"result":"Retry wait added"}',
+      "initial-tool-output",
+    ],
+    [
+      "replaces earlier raw output when a full tool call supplies output",
+      "Format the upload test",
+      '{"result":"Formatting completed"}',
+      "replacement-tool-output",
+    ],
+  ] as const) {
+    test(title, async ({ app, browser, screen }) => {
+      await browser.emulateMedia({ reducedMotion: "reduce" });
+      await signInAndOpen(
+        { app, screen },
+        `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+      );
+
+      const tool = screen.getByRole("article", `Tool call: ${toolTitle}`);
+      await tool.getByRole("button", "Input and output").tap();
+
+      await expect(tool.getByText("Output", { exact: true })).toBeVisible();
+      const rawOutput = tool.getByText(output, { exact: true });
+      await expect(rawOutput).toBeVisible();
+      await rawOutput.scrollIntoView();
+      await app.screenshot(screenshot);
+    });
+  }
+
+  test("keeps earlier raw output when a full tool call omits output and shows a later update", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole("article", "Tool call: go test ./...");
+    // Center the output so the chat composer does not cover it in screenshots.
+    const centerOutput = () =>
+      browser.evaluate(() => {
+        document
+          .querySelector(
+            '[aria-label="Tool call: go test ./..."] .raw-json:last-child',
+          )
+          ?.scrollIntoView({ block: "center", behavior: "instant" });
+        return null;
+      });
+    await tool.getByRole("button", "Input and output").tap();
+
+    await expect(tool.getByText("Output", { exact: true })).toBeVisible();
+    const retainedOutput = tool.getByText(
+      '{"result":"Waiting for permission"}',
+      {
+        exact: true,
+      },
+    );
+    await expect(retainedOutput).toBeVisible();
+    await centerOutput();
+    await app.screenshot("retained-tool-output");
+
+    const request = screen.getByRole(
+      "article",
+      "Permission request for go test ./...",
+    );
+    await request.getByRole("button", "Allow once").tap();
+
+    const updatedOutput = tool.getByText('{"exitCode":0}', { exact: true });
+    await expect(updatedOutput).toBeVisible();
+    await centerOutput();
+    await app.screenshot("updated-tool-output");
+  });
+
   test("answers a permission request and shows the agent's reply", async ({
     app,
     screen,

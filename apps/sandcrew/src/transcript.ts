@@ -270,7 +270,8 @@ export function buildTranscript(
           content: call.content,
           locations: call.locations,
           rawInput: call.rawInput,
-          rawOutput: existing?.rawOutput ?? "",
+          // An omitted raw output defaults to an empty string on a full call.
+          rawOutput: call.rawOutput || (existing?.rawOutput ?? ""),
         };
         if (existing === undefined) {
           items.push(item);
