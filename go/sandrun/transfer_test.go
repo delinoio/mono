@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -18,9 +19,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -36,7 +39,7 @@ type transferHandlers struct {
 	read  func(context.Context, *connect.Request[sandrunv1.ReadDevSessionFileRequest], *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error
 }
 
-func transferTestClient(t *testing.T, upstream string, h transferHandlers) *Client {
+func transferTestMux(t *testing.T, upstream string, h transferHandlers) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
 	if upstream != "" {
@@ -54,12 +57,94 @@ func transferTestClient(t *testing.T, upstream string, h transferHandlers) *Clie
 		path := sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure
 		mux.Handle(path, connect.NewServerStreamHandler(path, h.read))
 	}
-	srv := httptest.NewUnstartedServer(mux)
+	return mux
+}
+
+func transferTestClient(t *testing.T, upstream string, h transferHandlers) *Client {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(transferTestMux(t, upstream, h))
 	srv.Config.Protocols = new(http.Protocols)
 	srv.Config.Protocols.SetUnencryptedHTTP2(true)
 	srv.Start()
 	t.Cleanup(srv.Close)
 	c, err := New(Options{BaseURL: srv.URL, APIKey: "test-access-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.timing.backoffMin = 5 * time.Millisecond
+	c.timing.backoffMax = 20 * time.Millisecond
+	return c
+}
+
+// pipeListener is an in-memory net.Listener whose connections are net.Pipe
+// pairs. Inside a synctest bubble, I/O on these connections blocks durably,
+// unlike I/O on a loopback socket.
+type pipeListener struct {
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.done:
+	case <-ctx.Done():
+	}
+	_ = client.Close()
+	_ = server.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, net.ErrClosed
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+// synctestTransferClient is transferTestClient for a test that runs in a
+// synctest bubble. The client and the server use an in-memory network, so
+// the fake clock advances only when both of them and every timer wait.
+// Connection setup and goroutine scheduling then take no time, and a short
+// retry budget covers only the RPC, backoff and handler delays of the test,
+// however slow the runner is. Call it inside synctest.Test.
+func synctestTransferClient(t *testing.T, h transferHandlers) *Client {
+	t.Helper()
+	l := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+	srv := &http.Server{Handler: transferTestMux(t, "", h), Protocols: new(http.Protocols)}
+	srv.Protocols.SetUnencryptedHTTP2(true)
+	go func() { _ = srv.Serve(l) }()
+	// Like the default transport of an http:// base URL: HTTP/2 with prior
+	// knowledge and no TLS.
+	tr := &http.Transport{DialContext: l.dial, Protocols: new(http.Protocols)}
+	tr.Protocols.SetUnencryptedHTTP2(true)
+	// synctest.Test waits for every goroutine of the bubble, so close the
+	// server, its connections and the client's idle connections.
+	t.Cleanup(func() {
+		tr.CloseIdleConnections()
+		_ = srv.Close()
+	})
+	c, err := New(Options{BaseURL: "http://sandrun.test", APIKey: "test-access-token", HTTPClient: &http.Client{Transport: tr}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,42 +418,47 @@ func TestTransferWriteDeadline(t *testing.T) {
 }
 
 func TestTransferWriteResumeAndNextChunkBudget(t *testing.T) {
-	const budget = 650 * time.Millisecond
-	var calls atomic.Int32
-	requests := make(chan *sandrunv1.WriteDevSessionFileRequest, 3)
-	c := transferTestClient(t, "", transferHandlers{write: func(ctx context.Context, req *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
-		attempt := calls.Add(1)
-		if attempt > 3 {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected call"))
+	// Each chunk uses most of the budget, and both chunks together use more
+	// than it. Fake time keeps connection setup and scheduling out of the
+	// chunk windows, so only the handler delays and the backoff count.
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 650 * time.Millisecond
+		var calls atomic.Int32
+		requests := make(chan *sandrunv1.WriteDevSessionFileRequest, 3)
+		c := synctestTransferClient(t, transferHandlers{write: func(ctx context.Context, req *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
+			attempt := calls.Add(1)
+			if attempt > 3 {
+				return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected call"))
+			}
+			requests <- req.Msg
+			if attempt == 1 {
+				return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+			}
+			if err := sleep(ctx, 375*time.Millisecond); err != nil {
+				return nil, err
+			}
+			return connect.NewResponse(writeAcknowledgement(req.Msg)), nil
+		}})
+		c.timing.retryBudget = budget
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		start := time.Now()
+		data := strings.Repeat("a", ChunkSize) + "z"
+		var progress []int64
+		n, err := c.writeGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 0o640, strings.NewReader(data),
+			func(done int64) { progress = append(progress, done) })
+		if err != nil || n != int64(len(data)) || calls.Load() != 3 || time.Since(start) <= budget ||
+			!slices.Equal(progress, []int64{ChunkSize, ChunkSize + 1}) {
+			t.Fatalf("wrote %d bytes in %d requests with progress %v: %v", n, calls.Load(), progress, err)
 		}
-		requests <- req.Msg
-		if attempt == 1 {
-			return nil, connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
+		first, retry, last := <-requests, <-requests, <-requests
+		if first.GetWriteId() == "" || !proto.Equal(first, retry) || first.GetOffset() != 0 || first.GetFinal() || string(first.GetData()) != data[:ChunkSize] {
+			t.Fatal("first write and retry differ from the expected first chunk")
 		}
-		if err := sleep(ctx, 375*time.Millisecond); err != nil {
-			return nil, err
+		if last.GetWriteId() != first.GetWriteId() || last.GetOffset() != ChunkSize || !last.GetFinal() || last.GetMode() != 0o640 || string(last.GetData()) != "z" {
+			t.Fatal("last write did not finalize the same upload at the next offset")
 		}
-		return connect.NewResponse(writeAcknowledgement(req.Msg)), nil
-	}})
-	c.timing.retryBudget = budget
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	start := time.Now()
-	data := strings.Repeat("a", ChunkSize) + "z"
-	var progress []int64
-	n, err := c.writeGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 0o640, strings.NewReader(data),
-		func(done int64) { progress = append(progress, done) })
-	if err != nil || n != int64(len(data)) || calls.Load() != 3 || time.Since(start) <= budget ||
-		!slices.Equal(progress, []int64{ChunkSize, ChunkSize + 1}) {
-		t.Fatalf("wrote %d bytes in %d requests with progress %v: %v", n, calls.Load(), progress, err)
-	}
-	first, retry, last := <-requests, <-requests, <-requests
-	if first.GetWriteId() == "" || !proto.Equal(first, retry) || first.GetOffset() != 0 || first.GetFinal() || string(first.GetData()) != data[:ChunkSize] {
-		t.Fatal("first write and retry differ from the expected first chunk")
-	}
-	if last.GetWriteId() != first.GetWriteId() || last.GetOffset() != ChunkSize || !last.GetFinal() || last.GetMode() != 0o640 || string(last.GetData()) != "z" {
-		t.Fatal("last write did not finalize the same upload at the next offset")
-	}
+	})
 }
 
 func TestTransferReadDeadline(t *testing.T) {
@@ -384,45 +474,49 @@ func TestTransferReadDeadline(t *testing.T) {
 		{name: "oversized backoff", backoff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls, emptyChunks atomic.Int32
-			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-				calls.Add(1)
-				if tc.backoff {
-					return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
-				}
-				if tc.partial {
-					if err := transferTestChunk(stream, 0, "a"); err != nil {
-						return err
+			// The budget must cover only the stall or backoff of the handler.
+			// Fake time keeps connection setup and scheduling out of it.
+			synctest.Test(t, func(t *testing.T) {
+				var calls, emptyChunks atomic.Int32
+				c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+					calls.Add(1)
+					if tc.backoff {
+						return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
 					}
-				}
-				if tc.empty {
-					for sleep(ctx, 40*time.Millisecond) == nil {
-						if err := transferTestChunk(stream, 1, ""); err != nil {
+					if tc.partial {
+						if err := transferTestChunk(stream, 0, "a"); err != nil {
 							return err
 						}
-						emptyChunks.Add(1)
 					}
+					if tc.empty {
+						for sleep(ctx, 40*time.Millisecond) == nil {
+							if err := transferTestChunk(stream, 1, ""); err != nil {
+								return err
+							}
+							emptyChunks.Add(1)
+						}
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}})
+				c.timing.retryBudget = 250 * time.Millisecond
+				if tc.backoff {
+					c.timing.backoffMin = 5 * time.Second
+					c.timing.backoffMax = 5 * time.Second
 				}
-				<-ctx.Done()
-				return ctx.Err()
-			}})
-			c.timing.retryBudget = 250 * time.Millisecond
-			if tc.backoff {
-				c.timing.backoffMin = 5 * time.Second
-				c.timing.backoffMax = 5 * time.Second
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-			defer cancel()
-			var out bytes.Buffer
-			n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
-			requireTransferDeadline(t, ctx, err)
-			want := ""
-			if tc.partial {
-				want = "a"
-			}
-			if n != int64(len(want)) || out.String() != want || calls.Load() != 1 || tc.empty && emptyChunks.Load() == 0 {
-				t.Errorf("read %q (%d bytes), calls = %d, empty chunks sent = %d", out.String(), n, calls.Load(), emptyChunks.Load())
-			}
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				defer cancel()
+				var out bytes.Buffer
+				n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
+				requireTransferDeadline(t, ctx, err)
+				want := ""
+				if tc.partial {
+					want = "a"
+				}
+				if n != int64(len(want)) || out.String() != want || calls.Load() != 1 || tc.empty && emptyChunks.Load() == 0 {
+					t.Errorf("read %q (%d bytes), calls = %d, empty chunks sent = %d", out.String(), n, calls.Load(), emptyChunks.Load())
+				}
+			})
 		})
 	}
 }
