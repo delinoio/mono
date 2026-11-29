@@ -145,11 +145,12 @@ describe("Button", () => {
     expect(button.hasAttribute("data-full-width")).toBe(true);
   });
 
-  test("stays pending until the click handler's Promise settles", async () => {
+  test("announces explicit pending text and accepts another press after settlement", async () => {
     let finish: () => void = () => {};
     let presses = 0;
     render(
       <Button
+        pendingAnnouncement="Saving preferences"
         onClick={() => {
           presses += 1;
           return new Promise<void>((resolve) => {
@@ -167,11 +168,50 @@ describe("Button", () => {
     expect(presses).toBe(1);
     expect(button.hasAttribute("data-pending")).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Saving preferences")).toBeNull();
+    await waitFor(
+      () => {
+        const status = screen.getByRole("status");
+        expect(status.getAttribute("aria-live")).toBe("polite");
+        expect(status.textContent).toBe("Saving preferences");
+      },
+      { timeout: 3000 },
+    );
 
     await act(async () => {
       finish();
     });
     expect(button.hasAttribute("data-pending")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+
+    fireEvent.click(button);
+    expect(presses).toBe(2);
+    await act(async () => {
+      finish();
+    });
+  });
+
+  test("does not announce a synchronous click", async () => {
+    rs.useFakeTimers();
+    try {
+      const onClick = rs.fn();
+      render(
+        <Button pendingAnnouncement="Opening preferences" onClick={onClick}>
+          Open
+        </Button>,
+      );
+
+      const button = screen.getByRole("button", { name: "Open" });
+      fireEvent.click(button);
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(button.hasAttribute("aria-busy")).toBe(false);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.queryByText("Opening preferences")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   // The check is textual because happy-dom does not compute the cascade or
