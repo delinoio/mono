@@ -13,8 +13,11 @@ import (
 )
 
 // withMacOSBuildDir owns the staging directory through publication and cleanup.
-func withMacOSBuildDir(ctx context.Context, dir string, logger *slog.Logger, run hostRunner, mountPoints func() ([]string, error), buildImage func(build string) error) error {
+func withMacOSBuildDir(ctx context.Context, dir string, opts Options, logger *slog.Logger, run hostRunner, mountPoints func() ([]string, error), buildImage func(build string) error) error {
 	build := images.BuildDir(dir)
+	if err := protectStagingInputs(build, stagingInput{"--ipsw", opts.IPSW}, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
+		return err
+	}
 	if err := removeMacOSBuild(ctx, run, mountPoints, build); err != nil {
 		return err
 	}

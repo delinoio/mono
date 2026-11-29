@@ -3623,21 +3623,61 @@ func TestPauseAndResumeUndoTheRuntimeWhenTheRevisionSaveFails(t *testing.T) {
 	check("resume after the store recovered", en, err, false, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, false, 3, 3)
 }
 
-// TestFailedUndoJoinsTheErrors checks that a failed undo is returned together
-// with the revision error and that the record stays unchanged.
-func TestFailedUndoJoinsTheErrors(t *testing.T) {
-	e := newEnv(t)
-	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
-	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
-	defer restore()
-	undoErr := errors.New("injected undo failure")
-	e.rt.resumeErr = undoErr
-	en, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
-	if en != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, undoErr) {
-		t.Fatalf("pause = %v, %v; want the persist-revision error joined with the undo error", en, err)
-	}
-	if got, _ := e.m.State(id); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("record state = %v; want RUNNING", got)
+func TestPauseResumeAfterFailedRollback(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			pause := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			resume := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+			}
+			original, retry, undoFault := pause, resume, &e.rt.resumeErr
+			wantPaused := name == "resume_rollback"
+			if wantPaused {
+				if _, err := pause(); err != nil {
+					t.Fatal(err)
+				}
+				original, retry, undoFault = resume, pause, &e.rt.pauseErr
+			}
+			before := e.m.StateEntry(id)
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			undoErr := errors.New("injected undo failure")
+			*undoFault = undoErr
+			entry, err := original()
+			restore()
+			if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, undoErr) {
+				t.Fatalf("original command = %v, %v; want both the revision and undo errors", entry, err)
+			}
+			if entry = e.m.StateEntry(id); !proto.Equal(entry, before) {
+				t.Fatalf("record after the failed rollback = %v, want %v", entry, before)
+			}
+			if paused, _, _ := e.rt.vmState(id); paused == wantPaused {
+				t.Fatalf("runtime still matches the record: paused=%v", paused)
+			}
+			if entry, known := e.m.PauseResumeFenceEntry(id); !known || entry != nil {
+				t.Fatalf("fence after the failed rollback = %v, known=%v; want completion without state", entry, known)
+			}
+			if entry, err = retry(); entry != nil || err == nil {
+				t.Fatalf("retry with the runtime fault = %v, %v; want an error without state", entry, err)
+			}
+			*undoFault = nil
+			entry, err = retry()
+			if err != nil || entry.GetState() != before.GetState() || entry.GetRevision().GetCounter() <= before.GetRevision().GetCounter() {
+				t.Fatalf("retry after clearing the faults = %v, %v; want the original state with a new revision", entry, err)
+			}
+			if paused, _, _ := e.rt.vmState(id); paused != wantPaused {
+				t.Fatalf("runtime paused=%v, want %v", paused, wantPaused)
+			}
+			if fenced, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(fenced, entry) {
+				t.Fatalf("fence after recovery = %v, known=%v; want %v", fenced, known, entry)
+			}
+		})
 	}
 }
 
