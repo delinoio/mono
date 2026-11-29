@@ -1716,6 +1716,9 @@ func TestReadSnapshotAbortsWhenPathSwappedBeforeOpen(t *testing.T) {
 		if created || err == nil || !strings.Contains(err.Error(), "file changed during the snapshot copy") {
 			t.Fatalf("forceCopy=%v: expected abort before creation, got created=%v, err=%v", forceCopy, created, err)
 		}
+		if code := detailOf(err).GetCode(); code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+			t.Errorf("forceCopy=%v: expected ABORTED, got %s", forceCopy, code)
+		}
 		// The abort must leave no snapshot file behind.
 		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("forceCopy=%v: snapshot file left after abort", forceCopy)
