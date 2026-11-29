@@ -28,22 +28,25 @@ import (
 
 // Stream limits of WatchQueue (protos contract).
 const (
-	watchKeepalive  = 25 * time.Second
-	watchLifetime   = 13*time.Minute + 30*time.Second
-	watchWriteGrace = 15 * time.Second
-	watchPoll       = time.Second
+	watchStreamsPerUser = 16
+	watchKeepalive      = 25 * time.Second
+	watchLifetime       = 13*time.Minute + 30*time.Second
+	watchWriteGrace     = 15 * time.Second
+	watchPoll           = time.Second
 )
 
-// WatchQueueTiming overrides the stream intervals for tests. Zero fields use
-// the production values.
+// WatchQueueTiming overrides stream intervals and the concurrency limit in tests.
+// Zero fields use the production values.
 type WatchQueueTiming struct {
 	Keepalive, Lifetime, WriteGrace, Poll time.Duration
+	StreamsPerUser                        int
 }
 
 // Handler serves WorkService.
 type Handler struct {
-	e     *Engine
-	watch WatchQueueTiming
+	e          *Engine
+	watch      WatchQueueTiming
+	watchSlots watchQueueSlots
 }
 
 var _ sandrunv1connect.WorkServiceHandler = (*Handler)(nil)
@@ -485,6 +488,16 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	if err != nil {
 		return err
 	}
+	admitted, rejected := h.watchSlots.acquire(c.UserID, h.watch.StreamsPerUser, s.Now)
+	if !admitted {
+		if rejected > 0 {
+			s.Logger.WarnContext(ctx, "watch_queue_stream_limit_reached",
+				"user_id", c.UserID, "organization_id", c.OrganizationID,
+				"limit", h.watch.StreamsPerUser, "rejected", rejected)
+		}
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("too many open queue watches for this user"))
+	}
+	defer h.watchSlots.release(c.UserID)
 	membershipEnded := func() error {
 		s.Logger.InfoContext(ctx, "watch_queue_membership_ended",
 			slog.String("organization_id", c.OrganizationID), slog.String("membership_id", c.MembershipID))

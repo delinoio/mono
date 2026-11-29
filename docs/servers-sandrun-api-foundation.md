@@ -785,6 +785,7 @@ Each entry requires a host and permits an optional port. Startup fails if an ent
   - Personal API key authentication failures: 10 failures per key display prefix per minute with a burst of 10. Only failures take tokens. A valid key is accepted even when its prefix has no tokens; a failed validation with a prefix without tokens gets `resource_exhausted`.
   - When the request has a client address: 120 calls per client address per minute with a burst of 60, in one bucket per address that these limits share. The client address comes from the same rule and the same configuration settings as in OwnSand (`TRUST_PROXY_CLIENT_ADDRESS` and `ALLOW_DIRECT_CLIENT_ADDRESS`); without a client address, this bucket does not apply.
 - Organization deletion sessions: at most 4 at the same time on each instance. When all slots are in use, an authorized deletion returns `unavailable`.
+- `WatchQueue` allows at most 16 open streams per user across all organizations. The server counts streams in memory from admission through the end of each stream. An additional stream fails before the snapshot with `resource_exhausted` and the message `too many open queue watches for this user`. The server logs `watch_queue_stream_limit_reached` at most once every 10 seconds per user.
 
 ## Logging
 
