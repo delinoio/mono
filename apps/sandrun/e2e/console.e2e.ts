@@ -42,6 +42,7 @@ import {
   ACME_UUID_SPELLINGS,
   ORGANIZATION_SWITCHER_FIXTURE,
 } from "./organization-switcher-fixture.ts";
+import { HOLD_SETTINGS_UPDATE } from "./settings-mock.ts";
 import { SETUP_GUIDANCE_FIXTURE } from "./setup-guidance-fixture.ts";
 
 import {
@@ -1175,6 +1176,59 @@ describe("organization settings", () => {
         },
         { settings: {}, paths: ["max_dev_sessions_per_user"] },
       ]);
+    });
+  }
+
+  for (const [action, value, notice] of [
+    ["save", "4", "La limite de sessions de développement a été enregistrée."],
+    [
+      "clear",
+      "",
+      "Il n’y a plus de limite de sessions de développement par utilisateur.",
+    ],
+  ] as const) {
+    test(`localizes the delayed limit ${action} success notice`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+      await browser.evaluate((holdKey) => {
+        sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
+        sessionStorage.setItem(holdKey, "true");
+        return null;
+      }, HOLD_SETTINGS_UPDATE);
+      await app.open(`/orgs/${GLOBEX}/settings`);
+
+      const input = screen.getByLabel("Limit per user");
+      const save = screen.getByRole("button", "Save limit");
+      await expect(input).toHaveValue("5");
+      await input.fill(value);
+      await expect(save).toBeEnabled();
+      await save.tap();
+      await expect(save).toBeDisabled();
+
+      await screen.getByRole("combobox", "Language").tap();
+      await screen.getByRole("option", "Français").tap();
+      await expect(
+        screen.getByRole("button", "Enregistrer la limite"),
+      ).toBeDisabled();
+      await browser.evaluate(() => {
+        if (!window.sandrunReleaseSettingsUpdate) {
+          throw new Error("Expected a pending settings update.");
+        }
+        window.sandrunReleaseSettingsUpdate();
+        return null;
+      });
+      await expect(screen.getByText(notice, { exact: true })).toBeVisible();
+      await expect(screen.getByLabel("Limite par utilisateur")).toHaveValue(
+        value,
+      );
+      await app.screenshot(
+        `organization-settings-delayed-limit-${action}-french`,
+      );
     });
   }
 

@@ -8,10 +8,12 @@ import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import { createMockTransport as createCredentialMock } from "./credential-mock.ts";
 
 const SETTINGS_FIXTURE = "sandrun-e2e-settings-limit";
+export const HOLD_SETTINGS_UPDATE = "sandrun-e2e-hold-settings-update";
 const updateSettings = OrganizationService.method.updateOrganizationSettings;
 
 declare global {
   interface Window {
+    sandrunReleaseSettingsUpdate?: () => void;
     sandrunSettingsUpdates?: {
       settings: { maxDevSessionsPerUser?: number };
       paths: string[];
@@ -45,6 +47,12 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           settings: limit === undefined ? {} : { maxDevSessionsPerUser: limit },
           paths: request.updateMask?.paths ?? [],
         });
+        if (sessionStorage.getItem(HOLD_SETTINGS_UPDATE) !== null) {
+          await new Promise<void>((resolve) => {
+            window.sandrunReleaseSettingsUpdate = resolve;
+          });
+          delete window.sandrunReleaseSettingsUpdate;
+        }
       }
       return base.unary(method, ...args);
     },
