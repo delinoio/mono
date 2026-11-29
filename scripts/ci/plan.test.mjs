@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
@@ -1219,8 +1219,9 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
 
 function assertE2eWorkspacePackages(packages, plannerPackages) {
   const packageDirs = new Map(
-    packages.map(({ dir, manifest }) => [manifest.name, `${dir}/`]),
+    packages.map(({ dir, manifest }) => [manifest.name, dir]),
   );
+  const workspaceDirs = new Set(packages.map(({ dir }) => dir));
   const expected = new Set();
   for (const { dir, manifest: app } of packages) {
     if (!dir.startsWith("apps/")) continue;
@@ -1228,10 +1229,19 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
       for (const [key, spec] of Object.entries(dependencies ?? {})) {
         if (typeof spec !== "string" || !spec.startsWith("workspace:"))
           continue;
-        const name =
-          namedWorkspaceAlias(spec.slice("workspace:".length)) ?? key;
+        const target = spec.slice("workspace:".length);
+        if (target.startsWith("./") || target.startsWith("../")) {
+          const targetDir = posix.join(dir, target).replace(/\/+$/, "");
+          assert.ok(
+            workspaceDirs.has(targetDir),
+            `${targetDir} is not a workspace package`,
+          );
+          expected.add(`${targetDir}/`);
+          continue;
+        }
+        const name = namedWorkspaceAlias(target) ?? key;
         assert.ok(packageDirs.has(name), `${name} is not a workspace package`);
-        expected.add(packageDirs.get(name));
+        expected.add(`${packageDirs.get(name)}/`);
       }
     }
   }
@@ -1249,11 +1259,13 @@ test("the e2e workspace alias comparison uses target directories", () => {
     dependencies: {
       "ui-compat": "workspace:delino-ui@*",
       "runtime-tools": "workspace:*",
+      "relative-runtime": "workspace:../../packages/relative-runtime-tools",
       "registry-package": "npm:other-package@1.0.0",
     },
     devDependencies: {
       "accounts-client": "workspace:@delino/accounts-protos@^",
       "test-tools": "workspace:^",
+      "relative-testing": "workspace:./../../packages/relative-test-tools/",
       "registry-range": "^1.0.0",
     },
   };
@@ -1263,12 +1275,22 @@ test("the e2e workspace alias comparison uses target directories", () => {
     { dir: "packages/runtime", manifest: { name: "runtime-tools" } },
     { dir: "packages/testing", manifest: { name: "test-tools" } },
     {
+      dir: "packages/relative-runtime-tools",
+      manifest: { name: "relative-runtime-tools" },
+    },
+    {
+      dir: "packages/relative-test-tools",
+      manifest: { name: "relative-test-tools" },
+    },
+    {
       dir: "protos/delino/accounts",
       manifest: { name: "@delino/accounts-protos" },
     },
   ];
   const plannerPackages = [
     "packages/delino-ui/",
+    "packages/relative-runtime-tools/",
+    "packages/relative-test-tools/",
     "packages/runtime/",
     "packages/testing/",
     "protos/delino/accounts/",
@@ -1280,7 +1302,21 @@ test("the e2e workspace alias comparison uses target directories", () => {
     /@delino\/accounts-protos is not a workspace package/,
   );
   assert.throws(
-    () => assertE2eWorkspacePackages(packages, plannerPackages.slice(1)),
+    () =>
+      assertE2eWorkspacePackages(
+        packages.filter(({ dir }) => dir !== "packages/relative-test-tools"),
+        plannerPackages,
+      ),
+    /packages\/relative-test-tools is not a workspace package/,
+  );
+  assert.throws(
+    () =>
+      assertE2eWorkspacePackages(
+        packages,
+        plannerPackages.filter(
+          (dir) => dir !== "packages/relative-runtime-tools/",
+        ),
+      ),
     { name: "AssertionError", expected: plannerPackages },
   );
 });
