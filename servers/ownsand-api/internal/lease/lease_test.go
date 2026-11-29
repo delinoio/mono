@@ -952,15 +952,15 @@ func TestLeaseReleaseKeepsOtherHolderRow(t *testing.T) {
 		t.Fatalf("b could not acquire: %v %v", held, err)
 	}
 	a.Release()
+	var holder string
+	if err := database.Pool.QueryRow(context.Background(), "SELECT holder FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder); err != nil || holder != "b" {
+		t.Fatalf("row holder after nonholder release = %q, want b (error: %v)", holder, err)
+	}
 	if lost.Load() != 0 {
 		t.Fatalf("OnLose ran %d times for an instance that never held the lease", lost.Load())
 	}
 	if held, err := b.TryAcquire(context.Background()); err != nil || !held {
-		t.Fatalf("the row of the other holder was deleted: %v %v", held, err)
-	}
-	var holder string
-	if err := database.Pool.QueryRow(context.Background(), "SELECT holder FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder); err != nil || holder != "b" {
-		t.Fatalf("row holder %q, error %v", holder, err)
+		t.Fatalf("b could not renew: %v %v", held, err)
 	}
 }
 
