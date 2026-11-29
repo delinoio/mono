@@ -215,28 +215,16 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	go func() {
 		defer close(writerDone)
 		for {
-			// A closed channel wins over a queued envelope: with both ready,
-			// the select below picks at random, and a writer that keeps
-			// sending after the handler returned uses a finished response
-			// writer (a data race, and a panic in net/http). A saturated
-			// channel closes with a full queue, so this case is the normal
-			// one there.
-			select {
-			case <-conn.Done():
+			env, ok := conn.ReceiveOutbound()
+			if !ok {
 				return
-			default:
 			}
-			select {
-			case env := <-conn.Outbound():
-				if env == nil {
-					conn.Close(errDeviceRemoved)
-					return
-				}
-				if err := stream.Send(&ownsandv1.ChannelResponse{Envelope: env}); err != nil {
-					conn.Close(err)
-					return
-				}
-			case <-conn.Done():
+			if env == nil {
+				conn.Close(errDeviceRemoved)
+				return
+			}
+			if err := stream.Send(&ownsandv1.ChannelResponse{Envelope: env}); err != nil {
+				conn.Close(err)
 				return
 			}
 		}

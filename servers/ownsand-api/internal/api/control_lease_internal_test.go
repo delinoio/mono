@@ -65,7 +65,7 @@ func TestControlAdmittedDeliveryCannotAffectSuccessor(t *testing.T) {
 				if _, exists := p.revocations["successor"]; !exists {
 					t.Error("the delivery removed a successor revocation")
 				}
-				if successor.Value(removedDeviceKey{}) != nil || len(successor.Outbound()) != 0 {
+				if successor.Value(removedDeviceKey{}) != nil || successor.PendingOutbound() != 0 {
 					t.Error("the delivery affected the successor channel")
 				}
 				return nil
@@ -103,9 +103,13 @@ func TestControlLeaseLossWhileDeliveryWaitsForQueue(t *testing.T) {
 		h.acquire(0, nil)
 		old := s.Hub.Register(t.Context(), "device", "org")
 		old.SetReconciled()
-		for range cap(old.Outbound()) {
-			if err := old.Send(t.Context(), &ownsandv1.AgentEnvelope{}); err != nil {
+		for {
+			queued, err := s.Hub.TrySend(old.DeviceID, old.Generation, &ownsandv1.AgentEnvelope{})
+			if err != nil {
 				t.Fatal(err)
+			}
+			if !queued {
+				break
 			}
 		}
 		h.all[0] = events.Event{ID: 1, Kind: events.KindSnapshotDeleted, DeviceID: "device", SnapshotID: "old-snapshot"}
@@ -129,7 +133,7 @@ func TestControlLeaseLossWhileDeliveryWaitsForQueue(t *testing.T) {
 		default:
 			t.Fatal("superseded delivery still waits for queue capacity")
 		}
-		if s.PendingCommands() != 0 || len(successor.Outbound()) != 0 || h.cursor() != 2 {
+		if s.PendingCommands() != 0 || successor.PendingOutbound() != 0 || h.cursor() != 2 {
 			t.Fatal("superseded delivery left a command or changed the new baseline")
 		}
 	})
