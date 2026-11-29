@@ -178,11 +178,9 @@ func TestCodexSessionLifecycle(t *testing.T) {
 		t.Fatalf("delivery %d", code)
 	}
 	req := w.requestBySource(t, "sess_1:ccarenv_1")
-	// A repeated delivery ID changes nothing and makes no session read.
-	reads := w.openai.Reads()
-	if code := w.deliver(t, "wh_1", body); code != http.StatusOK || w.openai.Reads() != reads {
-		t.Fatalf("duplicate %d, reads %d -> %d", code, reads, w.openai.Reads())
-	}
+	// Startup polling can read the session during redelivery. The focused
+	// webhook test checks that the handler skips the session read.
+	w.expectDelivery(t, "wh_1", body, http.StatusOK, webhook.ResultDuplicate)
 	// A new delivery of the same connection request while the request is
 	// open creates no second request.
 	if code := w.deliver(t, "wh_2", body); code != http.StatusOK {
@@ -305,9 +303,6 @@ func TestCodexSessionLifecycle(t *testing.T) {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("the log contains %q", secret)
 		}
-	}
-	if !strings.Contains(logs, `"msg":"openai_webhook_delivery"`) || !strings.Contains(logs, `"result":"duplicate"`) {
-		t.Fatal("deliveries are not logged")
 	}
 }
 
