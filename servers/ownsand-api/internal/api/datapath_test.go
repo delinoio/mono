@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -897,27 +898,49 @@ func TestRelayConnectionRules(t *testing.T) {
 	}
 	stop()
 	// A frame beyond the credit window closes the connection.
+	//
+	// The control plane returns the credit of a frame as soon as the handler
+	// has forwarded it to the caller. While the caller reads, an agent that
+	// ignores its credit can stay within the window when each frame is
+	// forwarded before the next frame arrives, which happens on a busy runner.
+	// The caller therefore reads nothing until the connection closes: the
+	// handler blocks once the caller's HTTP/2 stream window is full, and the
+	// control plane returns no more credit. The agent sends until the
+	// connection closes, so its frames go beyond the window. Connect
+	// compresses the responses, so the payload is random to fill the caller's
+	// window. The agent accepts the request first, so the acceptance timeout
+	// does not end the stream before the frames arrive. maxFrames bounds the
+	// agent when the connection stays open.
 	req := newExec(org.ID, sandboxID)
 	grant, err := authorizeExec(t, org.OwnerClient, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	const maxFrames = 64
 	r2.SetOnRequest(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		s.Send(&ownsandv1.RequestAccepted{})
 		big := make([]byte, 1<<20)
-		for i := 0; i < 4; i++ {
-			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: big}}})
+		_, _ = rand.Read(big)
+		for i := 0; i < maxFrames; i++ {
+			select {
+			case <-r2.Closed():
+				return
+			default:
+			}
+			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: int64(i) << 20, Data: big}}})
 		}
 	})
 	es, err := env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Relay.Exec(ctx, connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = collectExec(t, es)
 	select {
 	case <-r2.Closed():
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a connection beyond its window stayed open")
 	}
+	// Reading the response unblocks the handler, which then ends the call.
+	_, _ = collectExec(t, es)
 	// Closing the agent channel closes the relay connection.
 	r3 := agent.ConnectRelay(serveExec)
 	stop3 := keepAlive(r3)
