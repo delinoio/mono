@@ -50,7 +50,7 @@ function skipReason() {
 const skip = skipReason();
 
 const digestImage = (char) =>
-  `registry.digitalocean.com/delino/api@sha256:${char.repeat(64)}`;
+  `ghcr.io/delinoio/mono/api@sha256:${char.repeat(64)}`;
 const image = digestImage("e");
 const olderImage = digestImage("c");
 const oldestImage = digestImage("b");

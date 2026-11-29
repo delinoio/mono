@@ -18,7 +18,7 @@
 #                        that `build-servers` saved as `<name>:<SHA>`, and
 #                        room for scratch files.
 #   DROPLET_REGISTRY     container registry repository prefix for `servers`,
-#                        for example `registry.digitalocean.com/<registry>`.
+#                        for example `ghcr.io/<owner>/<repository>`.
 #                        The job must be logged in to the registry.
 #   DROPLET_SSH_CONFIG   SSH client configuration file for `servers` that
 #                        defines the host alias `droplet`.

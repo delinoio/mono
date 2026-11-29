@@ -2542,7 +2542,7 @@ esac`,
       CHANGESET_PLAN_FILE: writeChangesetPlan(dir, blobA, { a: blobA }),
       DEPLOY_PROVIDER: providerStub,
       REAL_DEPLOY_PROVIDER: provider,
-      DROPLET_REGISTRY: "registry.digitalocean.com/delino",
+      DROPLET_REGISTRY: "ghcr.io/delinoio/mono",
       DROPLET_SSH_CONFIG: join(dir, "ssh_config"),
       SERVERS: JSON.stringify([
         {
@@ -2847,7 +2847,7 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
   );
   const servers = runTargets(t, "servers");
   assert.equal(servers.status, 0, servers.stdout + servers.stderr);
-  const registry = "registry.digitalocean.com/delino";
+  const registry = "ghcr.io/delinoio/mono";
   assert.equal(
     servers.summary,
     [
@@ -3083,7 +3083,7 @@ test(
     assert.match(result.stdout, /The plan is stale/);
     const deploys = result.calls.filter((call) => call.startsWith("ssh "));
     assert.equal(deploys.length, 1);
-    assert.match(deploys[0], / api registry/);
+    assert.match(deploys[0], / api ghcr\.io\//);
   },
 );
 
@@ -3094,7 +3094,7 @@ test(
     const result = runTargets(t, "servers");
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const sha = "a".repeat(40);
-    const registry = "registry.digitalocean.com/delino";
+    const registry = "ghcr.io/delinoio/mono";
     assert.deepEqual(result.calls, [
       `docker load --quiet --input ${result.dir}/servers/api.tar.gz`,
       `docker tag api:${sha} ${registry}/api:${sha}`,
@@ -3142,10 +3142,7 @@ test(
   (t) => {
     for (const [env, message] of [
       [{ DROPLET_REGISTRY: "" }, /DROPLET_REGISTRY is not/],
-      [
-        { DROPLET_REGISTRY: "registry.digitalocean.com" },
-        /DROPLET_REGISTRY is not/,
-      ],
+      [{ DROPLET_REGISTRY: "ghcr.io" }, /DROPLET_REGISTRY is not/],
       [{ DROPLET_REGISTRY: "Registry/x y" }, /DROPLET_REGISTRY is not/],
       [{ DROPLET_SSH_CONFIG: "" }, /DROPLET_SSH_CONFIG is not/],
       [{ DROPLET_SSH_CONFIG: "/nonexistent" }, /DROPLET_SSH_CONFIG is not/],
@@ -3208,7 +3205,7 @@ const skipDroplet =
   (!hasPython && "python3 is not installed") ||
   deadlineSkipReason();
 const dropletDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-const dropletImage = `registry.digitalocean.com/delino/api@sha256:${"e".repeat(64)}`;
+const dropletImage = `ghcr.io/delinoio/mono/api@sha256:${"e".repeat(64)}`;
 const httpArgs = [
   "api",
   dropletImage,
@@ -4310,13 +4307,13 @@ test(
   { skip: skipDroplet },
   (t) => {
     const result = runDroplet(t, undefined, {
-      state: `registry.digitalocean.com/delino/api@sha256:${"0".repeat(64)}\n`,
+      state: `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`,
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
     assert.equal(
       result.read("state/api.previous"),
-      `registry.digitalocean.com/delino/api@sha256:${"0".repeat(64)}\n`,
+      `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`,
     );
   },
 );
@@ -5048,8 +5045,8 @@ test(
   },
 );
 
-const olderImage = `registry.digitalocean.com/delino/api@sha256:${"0".repeat(64)}`;
-const oldestImage = `registry.digitalocean.com/delino/api@sha256:${"1".repeat(64)}`;
+const olderImage = `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}`;
+const oldestImage = `ghcr.io/delinoio/mono/api@sha256:${"1".repeat(64)}`;
 
 test(
   "droplet deploy records the image and fails when the cleanup of an old container fails",
@@ -6060,7 +6057,7 @@ test(
   { skip: skipDroplet },
   (t) => {
     const previous = "# old route\nold.example.com {\n}\n";
-    const current = `registry.digitalocean.com/delino/api@sha256:${"0".repeat(64)}\n`;
+    const current = `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`;
     const cases = [
       {
         name: "directory",
@@ -6264,7 +6261,7 @@ const blockingCurl = `if [[ -n "\${STUB_BLOCK:-}" ]]; then
 fi
 printf 200`;
 
-const concurrentImage = `registry.digitalocean.com/delino/api@sha256:${"f".repeat(64)}`;
+const concurrentImage = `ghcr.io/delinoio/mono/api@sha256:${"f".repeat(64)}`;
 
 test(
   "droplet deploy serializes concurrent deployments of one service",
