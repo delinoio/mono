@@ -18,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -876,7 +877,7 @@ export function main({
   env = process.env,
   repoRoot = fileURLToPath(new URL("../..", import.meta.url)),
 } = {}) {
-  const [statusPath] = argv;
+  const [statusPath, changesetIdsPath] = argv;
   if (statusPath === "--check") {
     const ids = check(argv[1] ?? repoRoot);
     console.log(
@@ -886,11 +887,20 @@ export function main({
   }
   if (!statusPath) {
     throw new DeployPlanError(
-      "usage: deploy-plan.mjs <changeset-status.json> | --check [repo-root]",
+      "usage: deploy-plan.mjs <changeset-status.json> [changeset-ids.json] | --check [repo-root]",
     );
   }
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
+  if (changesetIdsPath) {
+    writeFileSync(
+      changesetIdsPath,
+      JSON.stringify({
+        changesets: result.changesets,
+        consumedChangesets: result.consumedChangesets,
+      }) + "\n",
+    );
+  }
   console.log(
     JSON.stringify({
       event: "deploy_plan",
@@ -912,8 +922,6 @@ export function main({
         `binaries=${JSON.stringify(result.binaries)}`,
         // Run the release job for any pending changeset, including one with
         // only `none` releases.
-        `changesets=${JSON.stringify(result.changesets)}`,
-        `consumed_changesets=${JSON.stringify(result.consumedChangesets)}`,
         `has_changesets=${result.changesets.length > 0}`,
         `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,

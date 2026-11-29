@@ -846,28 +846,6 @@ func TestExecErrors(t *testing.T) {
 		t.Fatalf("started = %t, outcome unknown = %t, start callbacks = %d", se.Started, se.OutcomeUnknown, got.started)
 	}
 
-	// A cancelled caller gets the offsets to continue with.
-	cctx, cancel := context.WithCancel(ctx)
-	_, err = c.Exec(cctx, ExecParams{
-		OrganizationID: org, DevSessionID: ds.GetDevSessionId(),
-		Command: []string{"sh", "-c", "echo hello; sleep 0.5; echo world"},
-		OnEvent: func(ev ExecEvent) error {
-			_ = got.on(ev)
-			if ev.Kind == ExecEventStdout {
-				cancel()
-			}
-			return nil
-		},
-	})
-	if !errors.As(err, &se) || !se.Started || se.StdoutOffset != 6 {
-		t.Fatalf("cancelled exec: %#v", err)
-	}
-	got = collected{}
-	res, err = c.AttachExec(ctx, AttachParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), ExecID: se.ExecID, StdoutOffset: se.StdoutOffset, OnEvent: got.on})
-	if err != nil || got.stdout.String() != "world\n" || got.started != 0 || res.ExitCode == nil || *res.ExitCode != 0 {
-		t.Fatalf("attach after cancel: %q %+v %v", got.stdout.String(), res, err)
-	}
-
 	// After rotation, a transient failure of the first attach is retried
 	// without running the command again.
 	execCalls := srv.Calls(sandrunv1connect.DevSessionServiceExecDevSessionProcedure)

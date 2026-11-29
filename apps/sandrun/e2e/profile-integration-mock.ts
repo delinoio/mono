@@ -2,16 +2,18 @@
 import {
   Code,
   ConnectError,
+  createClient,
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
+import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   GitHubInstallationState,
   RequestState,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { PAGE_SIZE } from "../src/api.ts";
-import type { MockTransportOptions } from "../src/mock/mock-api.ts";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
   DEV_SESSION_DELETION_FIXTURE,
   devSessionDeletionFixtures,
@@ -47,6 +49,10 @@ import {
   ORGANIZATION_SWITCHER_FIXTURE,
 } from "./organization-switcher-fixture.ts";
 import {
+  PROFILE_DELETION_FIXTURE,
+  profileDeletionFixture,
+} from "./profile-deletion-fixture.ts";
+import {
   pagedProfileIntegrations,
   PROFILE_INTEGRATION_FIXTURE,
 } from "./profile-integration-fixture.ts";
@@ -63,6 +69,9 @@ import {
 
 declare global {
   interface Window {
+    sandrunProfileDeletionFixture?: ReturnType<
+      typeof profileDeletionFixture
+    >["fixture"];
     sandrunDevSessionReads?: boolean[];
     sandrunOwnSandRemovalFixture?: Omit<
       ReturnType<typeof ownSandRemovalFixture>,
@@ -104,6 +113,45 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       options,
     );
     window.sandrunOwnSandRemovalFixture = fixture;
+    return transport;
+  }
+
+  if (sessionStorage.getItem("sandrun.audit-pagination") === "enabled") {
+    const base = createSettingsMock(options);
+    const audit = createClient(AuditService, base);
+    const work = createClient(WorkService, base);
+    let inserted = false;
+    const pages = createRouterTransport((router) => {
+      router.service(AuditService, {
+        async listAuditEvents(request, { signal }) {
+          if (request.pageToken !== "" && !inserted) {
+            inserted = true;
+            await work.cancelRequest({
+              organizationId: request.organizationId,
+              requestId: MOCK_IDS.queuedJob,
+            });
+          }
+          return audit.listAuditEvents({ ...request, pageSize: 1 }, { signal });
+        },
+      });
+    });
+    return {
+      ...base,
+      unary: (method, ...args) =>
+        (method.name === AuditService.method.listAuditEvents.name
+          ? pages
+          : base
+        ).unary(method, ...args),
+    };
+  }
+
+  const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
+  if (profileDeletionMode === "success" || profileDeletionMode === "reject") {
+    const { transport, fixture } = profileDeletionFixture(
+      createSettingsMock(options),
+    );
+    fixture.rejectDeletion = profileDeletionMode === "reject";
+    window.sandrunProfileDeletionFixture = fixture;
     return transport;
   }
 

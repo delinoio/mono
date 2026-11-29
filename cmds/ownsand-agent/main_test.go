@@ -1038,6 +1038,48 @@ func TestStatusUnreadableSnapshotDirectory(t *testing.T) {
 	}
 }
 
+func TestImageBuildArguments(t *testing.T) {
+	clearAgentEnv(t)
+	const invalidResource = "ownsand-agent: imagebuild: --disk-gib, --cpus and --memory-mib must not be negative\n"
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		stderr string
+	}{
+		{"leading operand", []string{"macos", "--disk-gib", "100"}, "ownsand-agent: image build: unexpected argument \"macos\"\n"},
+		{"trailing operand", []string{"--os", "macos", "--disk-gib", "100", "extra", "another"}, "ownsand-agent: image build: unexpected argument \"extra\"\n"},
+		{"operand after terminator", []string{"--os", "macos", "--", "extra"}, "ownsand-agent: image build: unexpected argument \"extra\"\n"},
+		{"flags only", []string{"--os", "macos", "--disk-gib", "-1"}, invalidResource},
+		{"final terminator", []string{"--os", "macos", "--disk-gib", "-1", "--"}, invalidResource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			state := filepath.Join(dir, "state")
+			const sentinel = "existing state sentinel"
+			if err := os.WriteFile(state, []byte(sentinel), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(config.EnvStateDir, state)
+
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"image", "build"}, tc.args...)
+			if code := run(args, nil, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || stderr.String() != tc.stderr {
+				t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want exit %d, empty stdout, stderr = %q", args, code, stdout.String(), stderr.String(), exitUsage, tc.stderr)
+			}
+			if data, err := os.ReadFile(state); err != nil || string(data) != sentinel {
+				t.Errorf("state sentinel = %q, %v; want %q", data, err, sentinel)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "state" {
+				t.Errorf("state parent entries = %v; want only the sentinel", entries)
+			}
+		})
+	}
+}
+
 // TestImageBuildResourceRanges runs the real flag parser: a value that does
 // not fit the conversion to bytes or to a 32-bit vCPU count is a usage error
 // that names its flag, for both guest OS values, and no state is created.

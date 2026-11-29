@@ -356,9 +356,16 @@ func blockedSandboxReads(t *testing.T, ctx context.Context, holder pgx.Tx) (look
 	if _, err := holder.Exec(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
 		t.Fatal(err)
 	}
+	// A backend waits for the holder while its lock request on sandboxes is
+	// not granted and the holder blocks it. Do not filter on
+	// pg_stat_activity.wait_event_type: PostgreSQL reads it live, and clears
+	// it each time a lock waiter wakes on its latch (for example for a
+	// signal, a configuration reload or a ProcSignalBarrier of another
+	// test's CREATE or DROP DATABASE) until the waiter sleeps again. A probe
+	// at that moment misses a backend that still waits.
 	rows, err := holder.Query(ctx, `SELECT DISTINCT a.pid, a.query
 		FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-		WHERE a.datname = current_database() AND a.state = 'active' AND a.wait_event_type = 'Lock'
+		WHERE a.datname = current_database() AND a.state = 'active'
 		  AND l.locktype = 'relation' AND l.relation = 'sandboxes'::regclass
 		  AND l.mode = 'AccessShareLock' AND NOT l.granted
 		  AND pg_backend_pid() = ANY(pg_blocking_pids(a.pid))`)

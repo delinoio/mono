@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -21,8 +22,8 @@ const lockTimeout = 30 * time.Second
 // lockPollInterval is the pause between attempts to take a held lock.
 const lockPollInterval = 5 * time.Millisecond
 
-// ErrLockTimeout reports that another process held the credential store lock
-// for longer than the lock timeout.
+// ErrLockTimeout reports that the wait for the credential store lock reached
+// its deadline.
 var ErrLockTimeout = errors.New("credstore: timed out waiting for the credential store lock")
 
 // lock takes the cross-process store lock and returns a function that
@@ -45,15 +46,18 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
 		retryDeadline = limit
 	}
-	for {
-		ok, err := tryLockFile(f)
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("credstore: lock: %w", err)
-		}
-		if ok {
-			break
-		}
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFile)
+}
+
+func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, tryLock func(*os.File) (bool, error)) (func(), error) {
+	release := func() {
+		_ = unlockFile(f)
+		_ = f.Close()
+	}
+	// Allow one immediate attempt, including during a final credential read
+	// at the retry deadline.
+	ok, err := tryLock(f)
+	for err == nil && !ok {
 		if !waitForRetry(ctx, retryDeadline, lockPollInterval) {
 			_ = f.Close()
 			if err := ctx.Err(); err != nil {
@@ -61,11 +65,17 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 			}
 			return nil, ErrLockTimeout
 		}
+		ok, err = tryLock(f)
+		if ok && !time.Now().Before(retryDeadline) {
+			release()
+			return nil, ErrLockTimeout
+		}
 	}
-	return func() {
-		_ = unlockFile(f)
+	if err != nil {
 		_ = f.Close()
-	}, nil
+		return nil, fmt.Errorf("credstore: lock: %w", err)
+	}
+	return release, nil
 }
 
 // waitForRetry reports whether another attempt can start after the delay.

@@ -70,6 +70,8 @@ type QueueEvent struct {
 // 1 second to 30 seconds. The backoff resets after a stream delivers its
 // snapshot. After each successful receive, WatchQueue checks ctx before
 // dispatch. If ctx has ended, it closes the stream and returns ctx.Err().
+// It checks ctx again after logging a reconnect. If ctx has ended, it
+// returns ctx.Err() and skips the gap callback and reconnect.
 // A callback that has started can finish, and WatchQueue returns its error
 // unchanged.
 func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle func(QueueEvent) error) error {
@@ -91,6 +93,9 @@ func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle f
 		}
 		delay := bo.next()
 		c.logger.DebugContext(ctx, "sandrun watch queue reconnects", "attempt", attempt+1, "delay", delay, "code", codeText(err))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if herr := handle(QueueEvent{Kind: QueueEventGap, Err: err, RetryIn: delay}); herr != nil {
 			return herr
 		}

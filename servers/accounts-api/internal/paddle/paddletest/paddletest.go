@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,7 +109,7 @@ func (s *Server) SetTransactionStatus(id, status string) {
 	}
 }
 
-// Transaction returns the stored transaction that the fake created.
+// Transaction returns a snapshot of the stored transaction.
 func (s *Server) Transaction(id string) (paddle.Transaction, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,7 +117,9 @@ func (s *Server) Transaction(id string) (paddle.Transaction, bool) {
 	if !ok {
 		return paddle.Transaction{}, false
 	}
-	return *txn, true
+	snapshot := *txn
+	snapshot.CustomData = cloneJSONObject(txn.CustomData)
+	return snapshot, true
 }
 
 // FailCharges makes every following one-time charge fail with f; nil
@@ -156,11 +160,38 @@ func (s *Server) Respond(key string, status int, body string) {
 	s.raw[key] = rawResponse{status: status, body: body}
 }
 
-// Requests returns the recorded requests in order.
+// Requests returns snapshots of the recorded requests in order.
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]Request(nil), s.requests...)
+	snapshots := append([]Request(nil), s.requests...)
+	for i := range snapshots {
+		snapshots[i].Body = cloneJSONObject(snapshots[i].Body)
+	}
+	return snapshots
+}
+
+func cloneJSONObject(object map[string]any) map[string]any {
+	cloned := maps.Clone(object)
+	for key, value := range cloned {
+		cloned[key] = cloneJSONValue(value)
+	}
+	return cloned
+}
+
+func cloneJSONValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return cloneJSONObject(value)
+	case []any:
+		cloned := slices.Clone(value)
+		for i, element := range cloned {
+			cloned[i] = cloneJSONValue(element)
+		}
+		return cloned
+	default:
+		return value
+	}
 }
 
 // Charges returns the recorded one-time charge requests.

@@ -138,8 +138,8 @@ type rconn struct {
 	// probeFailed is set before an unanswered echo probe cancels the
 	// connection; only then does the loop dial again without back-off.
 	probeFailed atomic.Bool
-	// queueFullLogged limits the log of the queue-full fallback of a
-	// relay termination frame to one entry per connection.
+	// queueFullLogged limits the queue-full cancellation warning to one
+	// entry per connection.
 	queueFullLogged atomic.Bool
 	streams         map[uint64]*rstream
 	highest         uint64

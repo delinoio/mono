@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -1268,6 +1268,63 @@ describe("Slider", () => {
     });
   });
 
+  test.each([
+    {
+      scenario: "a lower space",
+      thumbLabels: [" ", " Maximum price "],
+      fallbackName: "Price 1 of 2",
+      explicitName: "Maximum price",
+    },
+    {
+      scenario: "an upper tab and newline",
+      thumbLabels: [" Minimum price ", "\t\n"],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an empty upper label",
+      thumbLabels: [" Minimum price ", ""],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an omitted upper label",
+      thumbLabels: [" Minimum price "],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+  ])(
+    "names a range thumb with the positional fallback for $scenario",
+    ({ thumbLabels, fallbackName, explicitName }) => {
+      const { container } = render(
+        <Slider
+          label={<span>Price</span>}
+          defaultValue={[20, 80]}
+          thumbLabels={thumbLabels}
+        />,
+      );
+
+      const group = screen.getByRole("group", { name: "Price" });
+      const fallback = screen.getByRole("slider", { name: fallbackName });
+      expect(fallback.hasAttribute("aria-label")).toBe(false);
+      expect(
+        fallback
+          .getAttribute("aria-labelledby")
+          ?.split(" ")
+          .map((id) => document.getElementById(id)),
+      ).toEqual([
+        container.querySelector("label"),
+        screen.getByText(fallbackName.slice("Price ".length)),
+      ]);
+
+      const explicit = screen.getByRole("slider", { name: explicitName });
+      expect(explicit.getAttribute("aria-label")).toBe(` ${explicitName} `);
+      expect(explicit.hasAttribute("aria-labelledby")).toBe(false);
+      expect(group.contains(fallback)).toBe(true);
+      expect(group.contains(explicit)).toBe(true);
+    },
+  );
+
   test("keeps naming each thumb of a range by thumbLabels", () => {
     render(
       <Slider
@@ -1378,6 +1435,104 @@ describe("NumberInput", () => {
         .getAttribute("aria-invalid"),
     ).toBe("true");
   });
+
+  test.each([
+    { lang: "x-project", browser: "en-US", locale: undefined, value: "1.5" },
+    { lang: "i-default", browser: "en-US", locale: undefined, value: "1.5" },
+    { lang: "x-project", browser: "de-DE", locale: undefined, value: "1,5" },
+    {
+      lang: "i-default",
+      browser: "i-default",
+      locale: undefined,
+      value: "1.5",
+    },
+    { lang: "de-DE", browser: "en-US", locale: undefined, value: "1,5" },
+    { lang: "en-US", browser: "de-DE", locale: undefined, value: "1.5" },
+    { lang: "x-project", browser: "en-US", locale: "de-DE", value: "1,5" },
+    { lang: "en-US", browser: "en-US", locale: "de-DE", value: "1,5" },
+  ])(
+    "preserves $value through Enter and blur with lang=$lang, browser=$browser and locale=$locale",
+    async ({ lang, browser, locale, value }) => {
+      using languages = rs.spyOn(navigator, "languages", "get");
+      languages.mockReturnValue([browser]);
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <div lang={lang}>
+          <NumberInput
+            label="Amount"
+            defaultValue={4}
+            locale={locale}
+            draftRef={draftRef}
+            onValueCommit={onValueCommit}
+          />
+        </div>,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      const windowError = rs.fn();
+      window.addEventListener("error", windowError);
+      try {
+        await act(async () => fireEvent.input(input, { target: { value } }));
+        expect(draftRef.current?.hasFraction()).toBe(true);
+
+        await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+        expect(input.value).toBe(value);
+
+        await act(async () => fireEvent.blur(input));
+        expect(input.value).toBe(value);
+        expect(onValueCommit).not.toHaveBeenCalled();
+        expect(windowError).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener("error", windowError);
+      }
+    },
+  );
+
+  test.each([
+    { action: "Enter", value: "2", committed: 2 },
+    { action: "blur", value: "2", committed: 2 },
+    { action: "Enter", value: "", committed: null },
+    { action: "blur", value: "", committed: null },
+  ])(
+    "commits $value as $committed on $action under an unusable language tag",
+    async ({ action, value, committed }) => {
+      using languages = rs.spyOn(navigator, "languages", "get");
+      languages.mockReturnValue(["en-US"]);
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <div lang="i-default">
+          <NumberInput
+            label="Amount"
+            defaultValue={4}
+            draftRef={draftRef}
+            onValueCommit={onValueCommit}
+          />
+        </div>,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(false);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+
+      expect(input.value).toBe(value);
+      expect(onValueCommit).toHaveBeenCalledExactlyOnceWith(
+        committed,
+        expect.anything(),
+      );
+    },
+  );
 
   test("preserves drafts outside the bounds only when bounds validation is enabled", async () => {
     const draftRef = createRef<NumberInputDraft>();

@@ -51,6 +51,12 @@ const confirmationGrace = 10 * time.Second
 
 const transferHistoryLimit = 64
 
+var errToolDeadline = errors.New("tool deadline exceeded")
+
+// responseMargin leaves time for the MCP handler to serialize its response
+// before the enclosing tool deadline expires.
+const responseMargin = 10 * time.Millisecond
+
 // Config configures a Server.
 type Config struct {
 	// Client returns the SDK client. It returns an error when no credential
@@ -287,12 +293,12 @@ func (s *Server) register() {
 	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (cancel it when queued) and return its final state."}, withToolDeadline(s.cfg.maxWait, s.deleteSession))
 	addTool(s.mcp, &mcp.Tool{Name: "exec", Description: "Run a command (an argument array, no shell unless you call one) in a running dev session. " +
 		"When it ends within the wait: the exit code or signal, timed_out and the output. Otherwise: the exec_id, running true, the output so far and the next offsets for exec_output; the command keeps running. " +
-		"Each stream returns at most the first 8 KiB and the last 24 KiB of new output, with the omitted byte range. Standard input is not supported."}, s.exec)
-	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets and its result when it ended within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, s.execOutput)
+		"Each stream returns at most the first 8 KiB and the last 24 KiB of new output, with the omitted byte range. Standard input is not supported."}, withToolDeadline(s.cfg.maxWait, s.exec))
+	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets and its result when it ended within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, withToolDeadline(s.cfg.maxWait, s.execOutput))
 	addTool(s.mcp, &mcp.Tool{Name: "sync", Description: "Copy the local Git working tree (tracked and untracked files that are not ignored) into the workspace of a running dev session, incrementally. " +
-		"When it ends within the wait: the uploaded, deleted and skipped file counts, the bytes sent and the warnings. Otherwise: a transfer_id for transfer_status."}, s.sync)
+		"When it ends within the wait: the uploaded, deleted and skipped file counts, the bytes sent and the warnings. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, s.sync))
 	addTool(s.mcp, &mcp.Tool{Name: "download", Description: "Copy a guest file or directory to a local path; an existing local path is replaced. " +
-		"When it ends within the wait: the local path, the file count and the bytes. Otherwise: a transfer_id for transfer_status."}, s.download)
+		"When it ends within the wait: the local path, the file count and the bytes. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, s.download))
 	addTool(s.mcp, &mcp.Tool{Name: "transfer_status", Description: fmt.Sprintf("Return the progress or outcome of a sync or download in this server process. The process keeps all active transfers and the %d most recent outcomes, including failures. Older IDs return not_found. Active transfers stop when the process exits.", transferHistoryLimit)}, s.transferStatus)
 }
 
@@ -305,7 +311,7 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		err    error
 	}
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		ctx, cancel := context.WithTimeout(ctx, wait)
+		ctx, cancel := context.WithTimeoutCause(ctx, wait, errToolDeadline)
 		defer cancel()
 		done := make(chan outcome, 1)
 		go func() {
@@ -316,6 +322,13 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		select {
 		case result = <-done:
 		case <-ctx.Done():
+			// Preserve an operation result that arrived at the deadline. In
+			// particular, a started transfer returns its ID and progress here.
+			select {
+			case result = <-done:
+				return result.result, result.output, result.err
+			default:
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			var zero Out
@@ -323,6 +336,15 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		}
 		return result.result, result.output, result.err
 	}
+}
+
+// remainingWait keeps a requested operation wait inside the absolute tool
+// deadline, including time spent acquiring the SDK client.
+func remainingWait(ctx context.Context, wait time.Duration) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return min(wait, max(time.Duration(0), time.Until(deadline)-responseMargin))
+	}
+	return wait
 }
 
 func (s *Server) listProfiles(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, listProfilesResult, error) {
@@ -376,12 +398,11 @@ func (s *Server) createSession(ctx context.Context, _ *mcp.CallToolRequest, in c
 	return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 }
 
+var errWaitSessionTimeout = errors.New("wait_session tool deadline")
+
 func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in waitSessionArgs) (*mcp.CallToolResult, sessionResult, error) {
+	start := time.Now()
 	wait, err := s.waitDuration(in.WaitSeconds)
-	if err != nil {
-		return nil, sessionResult{}, err
-	}
-	c, err := s.client(ctx)
 	if err != nil {
 		return nil, sessionResult{}, err
 	}
@@ -389,8 +410,12 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 	if singleLookup {
 		wait = s.cfg.maxWait
 	}
-	wctx, cancel := context.WithTimeout(ctx, wait)
+	wctx, cancel := context.WithDeadlineCause(ctx, start.Add(wait), errWaitSessionTimeout)
 	defer cancel()
+	c, err := s.clientBeforeDeadline(wctx)
+	if err != nil {
+		return nil, sessionResult{}, err
+	}
 	if singleLookup {
 		res, err := c.DevSessions().GetDevSession(wctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: s.cfg.OrganizationID, DevSessionId: in.SessionID}))
 		if err != nil {
@@ -399,10 +424,36 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 		return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 	}
 	d, err := c.WaitDevSession(wctx, sandrun.WaitDevSessionParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID})
-	if err != nil && (d == nil || ctx.Err() != nil || wctx.Err() != context.DeadlineExceeded || !errors.Is(err, context.DeadlineExceeded)) {
+	if err != nil && (d == nil || context.Cause(wctx) != errWaitSessionTimeout || !errors.Is(err, context.DeadlineExceeded)) {
 		return nil, sessionResult{}, toolError(err)
 	}
 	return nil, sessionResult{Session: sessionOf(d)}, nil
+}
+
+// clientBeforeDeadline lets the caller leave while a local credential read is blocked.
+func (s *Server) clientBeforeDeadline(ctx context.Context) (*sandrun.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, toolError(err)
+	}
+	type result struct {
+		client *sandrun.Client
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		client, err := s.client(ctx)
+		done <- result{client: client, err: err}
+	}()
+
+	var acquired result
+	select {
+	case acquired = <-done:
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, toolError(err)
+	}
+	return acquired.client, acquired.err
 }
 
 func (s *Server) listSessions(ctx context.Context, _ *mcp.CallToolRequest, in listSessionsArgs) (*mcp.CallToolResult, listSessionsResult, error) {
@@ -664,7 +715,7 @@ type execOutcome struct {
 func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *collector, fn func(context.Context) (*sandrun.ExecResult, error)) (*sandrun.ExecResult, error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	graceDeadline := time.Now().Add(min(wait+confirmationGrace, s.cfg.maxWait))
+	graceDeadline := time.Now().Add(min(wait+confirmationGrace, remainingWait(ctx, s.cfg.maxWait)))
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	// A worker that finishes after the tool returns can still send its outcome.
@@ -677,6 +728,12 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 	case o := <-done:
 		return o.res, o.err
 	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), errToolDeadline) {
+			if col.hasConfirmation() {
+				return nil, nil
+			}
+			return nil, errExecUnconfirmed
+		}
 		return nil, ctx.Err()
 	case <-timer.C:
 	}
@@ -685,6 +742,12 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 	case o := <-done:
 		return o.res, o.err
 	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), errToolDeadline) {
+			if col.hasConfirmation() {
+				return nil, nil
+			}
+			return nil, errExecUnconfirmed
+		}
 		return nil, ctx.Err()
 	case <-col.confirmed:
 	case <-timer.C:
@@ -725,6 +788,10 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 	if err != nil {
 		return nil, execResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, execResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
 	env, missing, aliases := s.execEnvironment(in.Env)
 	execID, err := uuidv7.NewString()
 	if err != nil {
@@ -835,6 +902,10 @@ func (s *Server) execOutput(ctx context.Context, _ *mcp.CallToolRequest, in exec
 	if err != nil {
 		return nil, execResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, execResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
 	col := newCollector(in.StdoutOffset, in.StderrOffset)
 	res, err := s.runWithWait(ctx, wait, col, func(sctx context.Context) (*sandrun.ExecResult, error) {
 		return c.AttachExec(sctx, sandrun.AttachParams{
@@ -981,6 +1052,10 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	if err != nil {
 		return nil, transferResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
 	dir := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
 	t, err := s.startTransfer("sync", func(tctx context.Context, t *transfer) {
 		res, err := c.Sync(tctx, sandrun.SyncParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, LocalDir: dir, Force: in.Force, Progress: t.onProgress})
@@ -1008,6 +1083,10 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 	if err != nil {
 		return nil, transferResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
 	local := s.localPath(in.LocalPath)
 	t, err := s.startTransfer("download", func(tctx context.Context, t *transfer) {
 		res, err := c.Download(tctx, sandrun.DownloadParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, GuestPath: in.GuestPath, LocalPath: local, Progress: t.onProgress})
@@ -1032,13 +1111,18 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	t := s.transfers[in.TransferID]
 	s.mu.Unlock()
 	if t == nil {
-		if _, err := s.client(ctx); err != nil {
-			return nil, transferResult{}, err
-		}
-		return nil, transferResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no transfer with this transfer_id is available in this server process. The process keeps only the %d most recent sync or download outcomes, including failures", transferHistoryLimit)))
+		// wait_seconds controls polling. The local credential check uses the tool cap.
+		return withToolDeadline(s.cfg.maxWait, s.missingTransferStatus)(ctx, nil, noArgs{})
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
 	return nil, r, err
+}
+
+func (s *Server) missingTransferStatus(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, transferResult, error) {
+	if _, err := s.client(ctx); err != nil {
+		return nil, transferResult{}, err
+	}
+	return nil, transferResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no transfer with this transfer_id is available in this server process. The process keeps only the %d most recent sync or download outcomes, including failures", transferHistoryLimit)))
 }
 
 func codeText(err error) string {

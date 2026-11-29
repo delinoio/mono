@@ -2,11 +2,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@rstest/core";
 
 const script = fileURLToPath(new URL("../scripts/lint.mjs", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const header = "// SPDX-License-Identifier: Apache-2.0\n";
 const nodeSource =
   header +
@@ -79,18 +80,55 @@ describe("sandrun-sdk lint module specifiers", () => {
   });
 
   test.each([
-    "adapter.test.ts",
-    join("testing", "fake-helper.ts"),
-    join("testing", "nested", "fake-helper.ts"),
-  ])("allows Node.js dependencies in %s but rejects server imports", (name) => {
-    expect(lint(nodeSource, name)).toEqual(success);
-    expect(
-      lint(header + 'void import("../../../servers/fake");', name),
-    ).toEqual({
+    ["adapter.test.ts", "../../../servers/fake"],
+    [join("testing", "fake-helper.ts"), "../../../../servers/fake"],
+    [
+      join("testing", "nested", "fake-helper.ts"),
+      "../../../../../servers/fake",
+    ],
+  ])(
+    "allows Node.js dependencies in %s but rejects server imports",
+    (name, specifier) => {
+      expect(lint(nodeSource, name)).toEqual(success);
+      expect(lint(header + `void import("${specifier}");`, name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${serverDiagnostic}\n`,
+      });
+    },
+  );
+
+  test("rejects a normalized server path from a nested source", () => {
+    const name = join("nested", "imports.ts");
+    const source =
+      header + 'export { fake } from "../../../../packages/../servers/fake";';
+    expect(lint(source, name)).toEqual({
       status: 1,
       stdout: "",
       stderr: `${name}: ${serverDiagnostic}\n`,
     });
+  });
+
+  test("rejects an absolute path that normalizes into servers", () => {
+    const specifier = `${repoRoot}packages${sep}..${sep}servers${sep}fake`;
+    expect(lint(header + `import ${JSON.stringify(specifier)};`)).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: `imports.ts: ${serverDiagnostic}\n`,
+    });
+  });
+
+  test.each([
+    ["imports.ts", "./observers/queue.ts"],
+    ["imports.ts", "./servers/local"],
+    ["imports.ts", "../../../servers/../packages/sandrun-sdk/src/local"],
+    ["imports.ts", "../../../servers-other/local"],
+    ["imports.ts", "servers/local"],
+    [join("nested", "imports.ts"), "../../../servers/fake"],
+  ])("allows %s to import %s outside repository servers", (name, specifier) => {
+    expect(lint(header + `export { fake } from "${specifier}";`, name)).toEqual(
+      success,
+    );
   });
 
   test("allows local imports, import-like text and computed specifiers", () => {

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -492,6 +493,234 @@ func readRunningExecProcess(t *testing.T, stream *connect.ServerStreamForClient[
 	return process
 }
 
+func startLongRunningExec(t *testing.T, ctx context.Context, s *Server, client sandrunv1connect.DevSessionServiceClient, session *sandrunv1.DevSession) (*connect.ServerStreamForClient[sandrunv1.ExecDevSessionResponse], *os.Process) {
+	t.Helper()
+	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: session.GetOrganizationId(), DevSessionId: session.GetDevSessionId(),
+		ExecId: s.newID(), Command: []string{"sh", "-c", "echo $$; exec sleep 30"},
+		Timeout: durationpb.New(time.Minute),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	return stream, readRunningExecProcess(t, stream)
+}
+
+func TestDeleteOrganizationReapsRunningExecs(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the test inspects POSIX process state")
+	}
+	s := New()
+	t.Cleanup(s.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, first := createExecTestSession(t, ctx, s, t.TempDir())
+	orgID := first.GetOrganizationId()
+	second, err := client.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: orgID, RunnerProfileId: first.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, control := createExecTestSession(t, ctx, s, t.TempDir())
+	firstStream, firstProcess := startLongRunningExec(t, ctx, s, client, first)
+	secondStream, secondProcess := startLongRunningExec(t, ctx, s, client, second.Msg.GetDevSession())
+	_, controlProcess := startLongRunningExec(t, ctx, s, client, control)
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	_, err = orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, process := range []*os.Process{firstProcess, secondProcess} {
+		if err := process.Signal(syscall.Signal(0)); !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("signal to target process %d after deletion returned %v, want os.ErrProcessDone", process.Pid, err)
+		}
+	}
+	if err := controlProcess.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("control process stopped: %v", err)
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+	for _, stream := range []*connect.ServerStreamForClient[sandrunv1.ExecDevSessionResponse]{firstStream, secondStream} {
+		events := receiveExecEvents(t, stream, nil)
+		if len(events) != 1 || events[0].GetExited() == nil || events[0].GetExited().GetTimedOut() {
+			t.Fatalf("delete should deliver an exit without timeout, got %v", events)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sessionExecs[first.GetDevSessionId()]; ok {
+		t.Error("first session's exec scope remains after deletion")
+	}
+	if _, ok := s.sessionExecs[second.Msg.GetDevSession().GetDevSessionId()]; ok {
+		t.Error("second session's exec scope remains after deletion")
+	}
+	if _, ok := s.sessionExecs[control.GetDevSessionId()]; !ok {
+		t.Error("control session's exec scope was removed")
+	}
+}
+
+func TestDeleteOrganizationRemovesSessionsAndRejectsExec(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	var hookCalls atomic.Int32
+	s.BeforeExec = func(*sandrunv1.ExecDevSessionRequest) {
+		if hookCalls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+	}
+	s.PromoteAfterGets = 2
+	client, running := createExecTestSession(t, ctx, s, t.TempDir())
+	orgID := running.GetOrganizationId()
+	s.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	queued, err := client.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: orgID, RunnerProfileId: running.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queuedID := queued.Msg.GetDevSession().GetDevSessionId()
+	get := func(id string) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
+		return client.GetDevSession(ctx, listTestRequest(&sandrunv1.GetDevSessionRequest{
+			OrganizationId: orgID, DevSessionId: id,
+		}))
+	}
+	poll, err := get(queuedID)
+	if err != nil || poll.Msg.GetDevSession().GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("first poll = %v, %v, want queued", poll, err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() error {
+		stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId: orgID, DevSessionId: running.GetDevSessionId(),
+			ExecId: s.newID(), Command: []string{executable, "-test.run=^$"},
+		}))
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+		for stream.Receive() {
+		}
+		return stream.Err()
+	}
+	result := make(chan error, 1)
+	go func() { result <- run() }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("exec did not reach BeforeExec")
+	}
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	remove := func() error {
+		_, err := orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: orgID}))
+		return err
+	}
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := <-result; connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("exec resumed after deletion returned %v, want not_found", err)
+	}
+	if err := run(); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("new exec after deletion returned %v, want not_found", err)
+	}
+	if hookCalls.Load() != 1 || len(s.ExecRequests()) != 0 {
+		t.Errorf("exec hook calls = %d, admitted requests = %d, want 1 and 0", hookCalls.Load(), len(s.ExecRequests()))
+	}
+	for _, id := range []string{running.GetDevSessionId(), queuedID} {
+		if _, err := get(id); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("get %s after deletion returned %v, want not_found", id, err)
+		}
+	}
+	if err := remove(); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("deleting the missing organization returned %v, want not_found", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sessionGets[queuedID]; ok {
+		t.Error("queued session's poll counter remains after deletion")
+	}
+}
+
+func TestDeleteOrganizationWaitsDuringDevSessionDeletion(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ds := &sandrunv1.DevSession{
+			OrganizationId: "org", DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING,
+		}
+		s := &Server{
+			orgs:         []*sandrunv1.Organization{{OrganizationId: ds.GetOrganizationId()}},
+			sessions:     []*devSessionRecord{{session: ds}},
+			sessionExecs: make(map[string]*sessionExecs),
+		}
+		s.guest = newGuest(s)
+		defer s.guest.cancel()
+		_, execs, err := s.guest.admitExec(ds, &sandrunv1.ExecDevSessionRequest{ExecId: streamTestExecID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		finish := sync.OnceFunc(func() {
+			execs.wg.Done()
+			s.guest.wg.Done()
+		})
+		defer finish()
+
+		sessionDeleted := make(chan error, 1)
+		go func() {
+			_, err := (&devSessionService{s: s}).DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
+				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(),
+			}))
+			sessionDeleted <- err
+		}()
+		synctest.Wait()
+		if execs.ctx.Err() != context.Canceled {
+			t.Fatal("session deletion did not cancel its admitted exec")
+		}
+		orgDeleted := make(chan error, 1)
+		go func() {
+			_, err := (&orgService{s: s}).DeleteOrganization(t.Context(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{
+				OrganizationId: ds.GetOrganizationId(),
+			}))
+			orgDeleted <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-orgDeleted:
+			t.Fatalf("organization deletion returned before exec completed: %v", err)
+		default:
+		}
+		if sessions := s.Sessions(); len(sessions) != 0 {
+			t.Fatalf("sessions visible while organization deletion waits: %v", sessions)
+		}
+
+		finish()
+		if err := <-sessionDeleted; err != nil {
+			t.Error(err)
+		}
+		if err := <-orgDeleted; err != nil {
+			t.Error(err)
+		}
+		if len(s.sessionExecs) != 0 {
+			t.Error("completed exec scope remains after both deletions")
+		}
+	})
+}
+
 func TestDeleteDevSessionReapsRunningExecs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test inspects POSIX process state")
@@ -507,22 +736,9 @@ func TestDeleteDevSessionReapsRunningExecs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := func(session *sandrunv1.DevSession) (*connect.ServerStreamForClient[sandrunv1.ExecDevSessionResponse], *os.Process) {
-		t.Helper()
-		stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
-			OrganizationId: session.GetOrganizationId(), DevSessionId: session.GetDevSessionId(),
-			ExecId: s.newID(), Command: []string{"sh", "-c", "echo $$; exec sleep 30"},
-			Timeout: durationpb.New(time.Minute),
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = stream.Close() })
-		return stream, readRunningExecProcess(t, stream)
-	}
-	first, firstProcess := start(ds)
-	second, secondProcess := start(ds)
-	_, otherProcess := start(other.Msg.GetDevSession())
+	first, firstProcess := startLongRunningExec(t, ctx, s, client, ds)
+	second, secondProcess := startLongRunningExec(t, ctx, s, client, ds)
+	_, otherProcess := startLongRunningExec(t, ctx, s, client, other.Msg.GetDevSession())
 	type deletion struct {
 		session *sandrunv1.DevSession
 		alive   [2]error
@@ -749,14 +965,18 @@ func TestExecRequestPath(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
 	client, ds := createExecTestSession(t, t.Context(), s, t.TempDir())
-	run := func(t *testing.T, name string, env map[string]string, wantPath string) (childPath, childPathExt string) {
+	execEvents := func(t *testing.T, name string, env map[string]string) []*sandrunv1.DevSessionExecEvent {
 		t.Helper()
 		stream, err := client.ExecDevSession(t.Context(), listTestRequest(&sandrunv1.ExecDevSessionRequest{
 			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: s.newID(),
 			Command: []string{name, "-test.run=^TestExecRequestPathProcess$"},
 			Env:     env,
 		}))
-		events := receiveExecEvents(t, stream, err)
+		return receiveExecEvents(t, stream, err)
+	}
+	run := func(t *testing.T, name string, env map[string]string, wantPath string) (childPath, childPathExt string) {
+		t.Helper()
+		events := execEvents(t, name, env)
 		if len(events) == 0 {
 			t.Fatal("exec returned no events")
 		}
@@ -837,6 +1057,35 @@ func TestExecRequestPath(t *testing.T) {
 			}, comTool)
 			if childPathExt != wantPathExt {
 				t.Errorf("child PATHEXT = %q, want %q", childPathExt, wantPathExt)
+			}
+		})
+		t.Run("implicit current directory", func(t *testing.T) {
+			t.Chdir(requestDir)
+			t.Run("same absolute executable", func(t *testing.T) {
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": ".EXE"}, requestTool)
+			})
+			t.Run("same relative then absolute executable", func(t *testing.T) {
+				run(t, tool, map[string]string{"Path": ".;" + requestDir, "PATHEXT": ".EXE"}, requestTool)
+			})
+			for _, tc := range []struct {
+				name string
+				path string
+			}{
+				{name: "empty PATH"},
+				{name: "relative only", path: "."},
+				{name: "different file first", path: inheritedDir + ";" + requestDir},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					const pathExt = ".EXE"
+					if path, err := lookupRequestProgram(tool, tc.path, pathExt); !errors.Is(err, exec.ErrDot) {
+						t.Fatalf("lookup returned (%q, %v), want exec.ErrDot", path, err)
+					}
+					events := execEvents(t, tool, map[string]string{"Path": tc.path, "PATHEXT": pathExt})
+					want := sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER
+					if len(events) != 2 || events[0].GetStarted() == nil || events[1].GetFailed().GetReason() != want {
+						t.Fatalf("got %v, want Started and Failed (%s) without child output", events, want)
+					}
+				})
 			}
 		})
 	} else {
