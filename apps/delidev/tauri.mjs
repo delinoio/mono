@@ -14,7 +14,7 @@ import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
-import { linuxCefCli } from "./tauri-debian-cli.mjs";
+import { patchedCefCli } from "./tauri-cef-cli.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -203,18 +203,22 @@ function resolveBundleConfig() {
   ) {
     platformName = "macos";
     noticeFormats = ["app", "dmg"];
+  } else if (
+    process.platform === "win32" &&
+    (!target || target.includes("-windows-"))
+  ) {
+    platformName = "windows";
+    noticeFormats = ["msi", "nsis"];
   } else {
     return;
   }
 
-  const supportedFormats =
-    platformName === "linux" ? ["deb", "rpm", "appimage"] : noticeFormats;
   const includesFormat = (formats, candidates) =>
     formats.some((format) => candidates.includes(format));
   const explicitFormats = requestedBundles(tauriOptions)?.map((format) =>
     format.toLowerCase(),
   );
-  if (explicitFormats && !includesFormat(explicitFormats, supportedFormats)) {
+  if (explicitFormats && !includesFormat(explicitFormats, noticeFormats)) {
     return;
   }
 
@@ -227,27 +231,26 @@ function resolveBundleConfig() {
   const selectedFormats =
     explicitFormats ??
     (typeof targets === "string" && targets.toLowerCase() === "all"
-      ? supportedFormats
+      ? noticeFormats
       : [targets]
           .flat()
           .filter((target) => typeof target === "string")
           .map((target) => target.toLowerCase()));
-  if (!includesFormat(selectedFormats, supportedFormats)) return;
-  const formats = supportedFormats.filter((format) =>
+  const formats = noticeFormats.filter((format) =>
     selectedFormats.includes(format),
   );
+  if (formats.length === 0) return;
   const embedsCef = bundle?.cef?.embed !== false;
-  const stageNotices =
-    embedsCef && includesFormat(selectedFormats, noticeFormats);
   // On Linux, DeliDev links CEF for both shared and embedded bundles.
   const usePatchedCli =
-    platformName === "linux" &&
-    (embedsCef || includesFormat(selectedFormats, ["deb", "rpm"]));
+    (platformName === "windows" && embedsCef) ||
+    (platformName === "linux" &&
+      (embedsCef || includesFormat(formats, ["deb", "rpm"])));
   return {
     ...resolved,
     platformName,
     formats,
-    stageNotices,
+    stageNotices: embedsCef,
     usePatchedCli,
   };
 }
@@ -371,13 +374,30 @@ async function runNoticeBuild(
       : "beforeBundleCommand";
     const hook = build[key];
     const helper = fileURLToPath(new URL("./cef-notices.mjs", import.meta.url));
-    const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
     const custom = typeof hook === "string" ? hook : hook?.script;
-    let script = stage;
-    if (custom) {
-      const hookPath = join(noticeDir, "before-bundle.sh");
-      writeFileSync(hookPath, `${stage} && exec sh -c ${shellQuote(custom)}\n`);
-      script = `exec sh ${shellQuote(hookPath)}`;
+    const env = { ...process.env, DELIDEV_CEF_NOTICE_DIR: noticeDir };
+    let script;
+    if (platformName === "windows") {
+      // Give Cargo, the bundler and the hook the same distribution root.
+      env.CEF_PATH =
+        process.env.CEF_PATH ??
+        join(process.env.LOCALAPPDATA || ".cache", "tauri-cef");
+      // Tauri passes the hook to cmd /S /C as one Rust Command argument.
+      // Expand the quoted paths in cmd so Rust does not escape their quotes.
+      script = "%DELIDEV_CEF_NOTICE_COMMAND%";
+      env.DELIDEV_CEF_NOTICE_COMMAND = `"${process.execPath}" "${helper}"`;
+      env.DELIDEV_CEF_CALLER_HOOK = custom ?? "";
+    } else {
+      const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
+      script = stage;
+      if (custom) {
+        const hookPath = join(noticeDir, "before-bundle.sh");
+        writeFileSync(
+          hookPath,
+          `${stage} && exec sh -c ${shellQuote(custom)}\n`,
+        );
+        script = `exec sh ${shellQuote(hookPath)}`;
+      }
     }
     const noticeFiles = (docDir) => ({
       [`${docDir}/LICENSE.txt`]: join(noticeDir, "LICENSE.txt"),
@@ -395,7 +415,7 @@ async function runNoticeBuild(
       additions.bundle = {
         [macKey]: { files: noticeFiles("Resources/cef") },
       };
-    } else {
+    } else if (platformName === "linux") {
       const linux = {};
       if (debFilesCleared && formats.includes("deb")) {
         // The clear removes the notice defaults. Restore them in the final patch.
@@ -420,7 +440,11 @@ async function runNoticeBuild(
       "--config",
       JSON.stringify(patch),
     );
-    if (!debFilesCleared && formats.includes("deb")) {
+    if (
+      platformName === "linux" &&
+      !debFilesCleared &&
+      formats.includes("deb")
+    ) {
       // Preserve the precedence of the Debian file mapping.
       const fileConfig = JSON.stringify({
         bundle: {
@@ -434,15 +458,21 @@ async function runNoticeBuild(
 
     // A CLI subprocess lets us clean up even when Tauri exits during argument parsing.
     const options = {
-      env: { ...process.env, DELIDEV_CEF_NOTICE_DIR: noticeDir },
+      env,
       stdio: "inherit",
       shell: false,
     };
-    if (cli) {
+    if (cli && platformName === "linux") {
       process.exitCode = await runPatchedCli(cli, args, options);
     } else {
-      const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
-      const { error, status } = spawnSync(process.execPath, cliArgs, options);
+      const cliArgs = cli
+        ? args
+        : [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
+      const { error, status } = spawnSync(
+        cli ?? process.execPath,
+        cliArgs,
+        options,
+      );
       if (error) throw error;
       process.exitCode = status ?? 1;
     }
@@ -453,7 +483,9 @@ async function runNoticeBuild(
 
 try {
   const resolved = resolveBundleConfig();
-  const cli = resolved?.usePatchedCli ? await linuxCefCli() : undefined;
+  const cli = resolved?.usePatchedCli
+    ? await patchedCefCli(resolved.platformName)
+    : undefined;
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
   } else if (cli) {

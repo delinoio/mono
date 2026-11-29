@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const {
   CEF_PATH,
+  DELIDEV_CEF_CALLER_HOOK,
   DELIDEV_CEF_NOTICE_DIR,
   TAURI_ENV_TARGET_TRIPLE,
   XDG_CACHE_HOME,
@@ -17,6 +18,18 @@ const tauriDir = fileURLToPath(new URL("./src-tauri/", import.meta.url));
 const cargoLock = new URL("../../Cargo.lock", import.meta.url);
 const licenseName = "LICENSE.txt";
 const creditsName = "CREDITS.html";
+const platforms = {
+  linux: { name: "Linux", marker: "libcef.so" },
+  macos: { name: "macOS", marker: "Chromium Embedded Framework.framework" },
+  windows: { name: "Windows", marker: "libcef.dll" },
+};
+
+function defaultCache(platform) {
+  if (platform === "macos") return join(homedir(), "Library", "Caches");
+  return XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
+    ? XDG_CACHE_HOME
+    : join(homedir(), ".cache");
+}
 
 async function resolveDistribution(platform) {
   const lock = await readFile(cargoLock, "utf8");
@@ -28,20 +41,17 @@ async function resolveDistribution(platform) {
   // Match the pinned Tauri CLI resolver. It interprets a relative CEF_PATH
   // from src-tauri and prefers the versioned directory over a direct path.
   const cefVersion = version.split("+")[1] ?? version;
-  const arch = TAURI_ENV_TARGET_TRIPLE.split("-")[0];
-  const cache =
-    platform === "macos"
-      ? join(homedir(), "Library", "Caches")
-      : XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
-        ? XDG_CACHE_HOME
-        : join(homedir(), ".cache");
-  const cefPath = resolve(tauriDir, CEF_PATH ?? join(cache, "tauri-cef"));
+  const arch =
+    TAURI_ENV_TARGET_TRIPLE === "i686-pc-windows-msvc"
+      ? "x86"
+      : TAURI_ENV_TARGET_TRIPLE.split("-")[0];
+  const cefPath = resolve(
+    tauriDir,
+    CEF_PATH ?? join(defaultCache(platform), "tauri-cef"),
+  );
   const versioned = join(cefPath, cefVersion, `cef_${platform}_${arch}`);
   const distribution = existsSync(versioned) ? versioned : cefPath;
-  const marker =
-    platform === "macos"
-      ? "Chromium Embedded Framework.framework"
-      : "libcef.so";
+  const { marker } = platforms[platform];
   if (!existsSync(join(distribution, marker))) {
     throw new Error(`no ${marker} in ${distribution}`);
   }
@@ -55,7 +65,7 @@ async function readArchivedLicense(distribution, platform) {
     await readFile(join(distribution, "archive.json"), "utf8"),
   );
   if (
-    !/^cef_binary_[^/]+\.tar\.bz2$/.test(name) ||
+    !/^cef_binary_[^/\\]+\.tar\.bz2$/.test(name) ||
     !/^[a-f0-9]{40}$/.test(sha1)
   ) {
     throw new Error(`invalid CEF archive metadata in ${distribution}`);
@@ -66,19 +76,16 @@ async function readArchivedLicense(distribution, platform) {
   if (hash.digest("hex") !== sha1)
     throw new Error(`CEF archive checksum mismatch for ${archive}`);
 
-  const member = join(name.slice(0, -".tar.bz2".length), licenseName);
-  // BSD tar on macOS does not support GNU tar's --occurrence flag.
-  const flags = platform === "macos" ? [] : ["--occurrence=1"];
+  const member = `${name.slice(0, -".tar.bz2".length)}/${licenseName}`;
+  // macOS and Windows ship BSD tar. The member uses archive path separators.
+  const flags = platform === "linux" ? ["--occurrence=1"] : [];
   return execFileSync("tar", ["-xOf", archive, ...flags, "--", member]);
 }
 
-const platform = TAURI_ENV_TARGET_TRIPLE?.endsWith("-apple-darwin")
-  ? "macos"
-  : TAURI_ENV_TARGET_TRIPLE?.includes("-linux-")
-    ? "linux"
-    : undefined;
+const targetOs = TAURI_ENV_TARGET_TRIPLE?.split("-")[2];
+const platform = targetOs === "darwin" ? "macos" : targetOs;
 
-if (platform) {
+if (Object.hasOwn(platforms, platform)) {
   try {
     const distribution = await resolveDistribution(platform);
     const license = join(distribution, licenseName);
@@ -91,15 +98,32 @@ if (platform) {
       await copyFile(license, output);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      await writeFile(
-        output,
-        await readArchivedLicense(distribution, platform),
-      );
+      try {
+        await writeFile(
+          output,
+          await readArchivedLicense(distribution, platform),
+        );
+      } catch (archiveError) {
+        throw new Error(
+          `could not recover ${licenseName}: ${archiveError.message}`,
+        );
+      }
     }
   } catch (error) {
     console.error(
-      `Cannot bundle the original CEF notices for ${platform === "macos" ? "macOS" : "Linux"}: ${error.message}`,
+      `Cannot bundle the original CEF notices for ${platforms[platform].name}: ${error.message}`,
     );
     process.exitCode = 1;
   }
+}
+
+if (!process.exitCode && platform === "windows" && DELIDEV_CEF_CALLER_HOOK) {
+  // The Tauri hook has already set its configured working directory and environment.
+  const { error, status } = spawnSync(DELIDEV_CEF_CALLER_HOOK, {
+    shell: true,
+    stdio: "inherit",
+  });
+  if (error)
+    console.error(`Cannot start beforeBundleCommand: ${error.message}`);
+  process.exitCode = status ?? 1;
 }
