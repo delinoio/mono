@@ -339,6 +339,7 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 		{name: "primary limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true},
 		{name: "secondary limit", status: http.StatusForbidden, headers: http.Header{"Retry-After": {"60"}}, retry: true},
 		{name: "429", status: http.StatusTooManyRequests, retry: true},
+		{name: "rejected token", status: http.StatusUnauthorized, retry: true},
 		{name: "forbidden", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}, "Retry-After": {"invalid"}}},
 		{name: "not found", status: http.StatusNotFound},
 		{name: "busy", status: http.StatusUnprocessableEntity},
@@ -380,7 +381,7 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 				_, registered := w.gh.RunnerByName(runnerName)
 				if got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || got.GetOwnsandSandboxId() != sandboxID ||
 					!registered || w.os.Active(w.osOrg) != 1 || w.os.Calls("DeleteSandbox") != 0 {
-					t.Fatal("rate limit did not retain the original registration and sandbox in DELETING")
+					t.Fatal("retryable GitHub error did not retain the original registration and sandbox in DELETING")
 				}
 				if tc.giveUp {
 					w.env.Clock.Advance(2 * time.Minute)
