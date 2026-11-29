@@ -851,6 +851,91 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 	}
 }
 
+func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	admin := env.Credit(f.Admin.ID)
+	key := newKey(t)
+	topUp := func() error {
+		_, err := admin.CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+			BillingAccountId: f.AccountID, IdempotencyKey: key, AmountUsdMicros: 25 * usd,
+		}))
+		return err
+	}
+	waitForLock := func(change func(pgx.Tx)) {
+		t.Helper()
+		if err := raceMembershipChange(t, env, f.AccountID, change, topUp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lockReleaseTime time.Time
+	waitForLock(func(pgx.Tx) {
+		env.Clock.Advance(10 * time.Second)
+		lockReleaseTime = env.Clock.Now()
+	})
+	charges := env.Paddle.Charges()
+	if len(charges) != 1 {
+		t.Fatalf("initial charge count = %d, want 1", len(charges))
+	}
+	originalID := paddletest.ChargeTopUpID(charges[0])
+	var recordedAt time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT create_time FROM top_ups WHERE top_up_id = $1`, originalID).
+		Scan(&recordedAt); err != nil {
+		t.Fatal(err)
+	}
+	wantOneCharge := func() {
+		t.Helper()
+		charges := env.Paddle.Charges()
+		if len(charges) != 1 {
+			t.Fatalf("charge count after replay = %d, want 1", len(charges))
+		}
+		var count int
+		var id string
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*), min(top_up_id::text) FROM top_ups
+			WHERE billing_account_id = $1 AND idempotency_key = $2`, f.AccountID, key).Scan(&count, &id); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 || id != originalID {
+			t.Fatalf("top-ups after replay = %d, first ID = %q, want 1 top-up with original ID %q", count, id, originalID)
+		}
+	}
+
+	// A retry five seconds before the recording-based deadline still replays.
+	// Use at least the lock release time so a backdated row exposes a duplicate charge.
+	windowStart := recordedAt
+	if windowStart.Before(lockReleaseTime) {
+		windowStart = lockReleaseTime
+	}
+	deadline := windowStart.Add(24 * time.Hour)
+	now := env.Clock.Now() // This read advances the clock one tick.
+	env.Clock.Advance(deadline.Add(-5*time.Second).Sub(now) - time.Millisecond)
+	if err := topUp(); err != nil {
+		t.Fatal(err)
+	}
+	wantOneCharge()
+	if recordedAt.Before(lockReleaseTime) {
+		t.Fatalf("recorded time %v predates lock release at %v", recordedAt, lockReleaseTime)
+	}
+	t.Log("retry near the deadline kept the original top-up and one Paddle call")
+
+	// The same retry still replays when the lock wait crosses the deadline.
+	waitForLock(func(pgx.Tx) { env.Clock.Advance(10 * time.Second) })
+	wantOneCharge()
+	t.Log("retry that waited past the deadline kept the original top-up and one Paddle call")
+
+	// A request that starts after the deadline creates and charges a new top-up.
+	if err := topUp(); err != nil {
+		t.Fatal(err)
+	}
+	charges = env.Paddle.Charges()
+	if len(charges) != 2 || paddletest.ChargeTopUpID(charges[1]) == originalID {
+		t.Fatalf("expected two charges with distinct top-up IDs, got %+v", charges)
+	}
+	t.Log("request after the deadline used a different top-up ID and added a second Paddle call")
+}
+
 func TestManualTopUp(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
