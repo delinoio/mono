@@ -461,8 +461,8 @@ describe("brand colors", () => {
       return true;
     };
 
-  // Reads the hovered overview group title: its link text color against the
-  // translucent hover background composited over the page surfaces.
+  // Composites the hover background over each page surface, then composites
+  // the hovered link text over that background.
   const readOverviewHover = () =>
     function () {
       const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
@@ -476,17 +476,18 @@ describe("brand colors", () => {
       const text = kit.parse(getComputedStyle(link).color);
       const hover = kit.parse(getComputedStyle(title).backgroundColor);
       const expected = kit.resolve("--rp-c-overview-group-bg-hover");
+      const ratioOverSurface = (surface: string) => {
+        const background = kit.over(hover, kit.resolve(surface));
+        return kit.ratio(kit.over(text, background), background);
+      };
       const key = ({ r, g, b, a }: Rgba) =>
         [r, g, b, a].map((value) => value.toFixed(3)).join(",");
       return {
         // True once the title background transition reached its end value.
         settled: link.matches(":hover") && key(hover) === key(expected),
         textMatchesBrand: key(text) === key(kit.resolve("--rp-c-brand")),
-        ratioOverBg: kit.ratio(text, kit.over(hover, kit.resolve("--rp-c-bg"))),
-        ratioOverBgSoft: kit.ratio(
-          text,
-          kit.over(hover, kit.resolve("--rp-c-bg-soft")),
-        ),
+        ratioOverBg: ratioOverSurface("--rp-c-bg"),
+        ratioOverBgSoft: ratioOverSurface("--rp-c-bg-soft"),
       };
     };
 
@@ -943,6 +944,32 @@ describe("brand colors", () => {
       expect(hovered.textMatchesBrand).toBe(true);
       expect(hovered.ratioOverBg).toBeGreaterThanOrEqual(4.5);
       expect(hovered.ratioOverBgSoft).toBeGreaterThanOrEqual(4.5);
+
+      await browser.evaluate(() => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const root = document.documentElement;
+        const hoverBackground = "--rp-c-overview-group-bg-hover";
+        const { r, g, b } = kit.resolve("--rp-c-brand");
+        // The light theme derives the hover background from the brand token.
+        // Keep that background fixed while changing the text alpha.
+        root.style.setProperty(
+          hoverBackground,
+          getComputedStyle(root).getPropertyValue(hoverBackground),
+        );
+        root.style.setProperty("--rp-c-brand", `rgba(${r}, ${g}, ${b}, 0.01)`);
+        return true;
+      });
+      await expect
+        .poll(async () => {
+          const { settled, textMatchesBrand } =
+            await browser.evaluate(readOverviewHover());
+          return settled && textMatchesBrand;
+        })
+        .toBe(true);
+      const translucent = await browser.evaluate(readOverviewHover());
+
+      expect(translucent.ratioOverBg).toBeLessThan(4.5);
+      expect(translucent.ratioOverBgSoft).toBeLessThan(4.5);
     });
   }
 
