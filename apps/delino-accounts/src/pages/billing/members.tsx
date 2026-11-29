@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useState } from "react";
-import { invalidateServices, refreshBillingAccounts } from "../../api.ts";
+import {
+  cancelPendingFirstRead,
+  invalidateServices,
+  LIST_PAGE_SIZE,
+  refreshBillingAccounts,
+} from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
@@ -267,6 +276,7 @@ export function MembersSection() {
 function Invitations() {
   const { billingAccountId } = useBillingAccount();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const revokeFailure = useActionFailure();
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -278,7 +288,21 @@ function Invitations() {
     (i) => i.invitationId,
   );
   const create = useMutation(BillingAccountService.method.createInvitation, {
-    onSuccess: refresh,
+    onSuccess: async (_, { billingAccountId: invitedAccountId }) => {
+      const queryKey = createConnectQueryKey({
+        schema: BillingAccountService.method.listInvitations,
+        transport,
+        input: { billingAccountId: invitedAccountId, pageSize: LIST_PAGE_SIZE },
+        cardinality: "infinite",
+        pageParamKey: "pageToken",
+      });
+      const cancellation = cancelPendingFirstRead(queryClient, {
+        queryKey,
+        exact: true,
+      });
+      if (cancellation) await cancellation;
+      await refresh();
+    },
   });
   const revoke = useMutation(BillingAccountService.method.revokeInvitation, {
     onSuccess: refresh,
