@@ -255,6 +255,18 @@ export function SignInFailureNotice() {
   return auth.signInFailed ? <p role="alert">{t("auth.didNotStart")}</p> : null;
 }
 
+export function SignInUnavailableNotice() {
+  const { storageUnavailable } = useAuth();
+  const { t } = useI18n();
+  return (
+    <p role="alert">
+      {storageUnavailable
+        ? t("auth.storageUnavailable")
+        : t("auth.notConfigured")}
+    </p>
+  );
+}
+
 export function Empty({
   title,
   children,

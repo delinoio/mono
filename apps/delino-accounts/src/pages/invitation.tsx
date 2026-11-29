@@ -10,6 +10,7 @@ import {
   ErrorNotice,
   PageHeader,
   SignInFailureNotice,
+  SignInUnavailableNotice,
 } from "../components/ui.tsx";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { useI18n } from "../i18n.ts";
@@ -125,7 +126,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
           title={t("invitation.signIn.title")}
           description={t("invitation.signIn.description")}
         />
-        {configured ? (
+        {configured && !auth.storageUnavailable ? (
           <>
             <Button
               pendingAnnouncement={t("common.loading")}
@@ -136,7 +137,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
             <SignInFailureNotice />
           </>
         ) : (
-          <p role="alert">{t("auth.notConfigured")}</p>
+          <SignInUnavailableNotice />
         )}
       </Page>
     );
