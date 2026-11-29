@@ -178,12 +178,12 @@ export function MembersSection() {
                           <SelectOption
                             value={String(BillingAccountRole.ADMIN)}
                           >
-                            {t(labels.role[BillingAccountRole.ADMIN])}
+                            {t(labels.role(BillingAccountRole.ADMIN))}
                           </SelectOption>
                           <SelectOption
                             value={String(BillingAccountRole.VIEWER)}
                           >
-                            {t(labels.role[BillingAccountRole.VIEWER])}
+                            {t(labels.role(BillingAccountRole.VIEWER))}
                           </SelectOption>
                         </Select>
                         {canTransfer ? (
@@ -204,7 +204,7 @@ export function MembersSection() {
                         </Button>
                       </div>
                     ) : (
-                      <span className="role">{t(labels.role[m.role])}</span>
+                      <span className="role">{t(labels.role(m.role))}</span>
                     )}
                   </li>
                 );
@@ -350,7 +350,7 @@ function Invitations() {
                   <span className="list-title">{i.email}</span>
                   <span className="muted">
                     {t("invitations.details", {
-                      role: t(labels.role[i.role]),
+                      role: t(labels.role(i.role)),
                       date: formatDate(i.expireTime, lang),
                     })}
                   </span>
