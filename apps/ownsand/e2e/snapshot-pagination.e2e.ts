@@ -3,6 +3,10 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { POLL_INTERVAL_MS } from "../src/api.ts";
+import {
+  FIRST_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_SNAPSHOT_ID,
+} from "./snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const LATER_TEMPLATE = "Template 201";
@@ -563,6 +567,69 @@ describe("snapshot and template pagination", () => {
       );
     },
   );
+
+  for (const [choice, selectedId] of [
+    ["first", FIRST_COLLIDING_SNAPSHOT_ID],
+    ["second", SECOND_COLLIDING_SNAPSHOT_ID],
+  ] as const) {
+    pagedSources(
+      `creates a sandbox from the ${choice} colliding snapshot`,
+      async ({ app, browser, screen, sources }) => {
+        const continuation = "snapshot-source-continuation";
+        await sources.open("sandboxes", { [continuation]: "hold" });
+        await screen.getByRole("button", "Create sandbox").tap();
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const select = dialog.getByRole("combobox", "Source");
+        await expect.poll(() => sources.value(continuation)).toBe("held");
+
+        const abbreviated = /^Snapshot 0193a001…1234 · /;
+        await select.tap();
+        await screen.getByRole("option", abbreviated).tap();
+        await expect(select).toHaveText(abbreviated);
+        await app.screenshot(`${choice}-collision-before-continuation`);
+
+        await sources.release(continuation);
+        const firstFull = new RegExp(
+          `^Snapshot ${FIRST_COLLIDING_SNAPSHOT_ID} · `,
+        );
+        const secondFull = new RegExp(
+          `^Snapshot ${SECOND_COLLIDING_SNAPSHOT_ID} · `,
+        );
+        await expect(select).toHaveText(firstFull);
+        await select.tap();
+        await expect(screen.getByRole("option", firstFull)).toBeVisible();
+        await expect(screen.getByRole("option", secondFull)).toBeVisible();
+        await expect(
+          screen.getByRole("option", /^Snapshot 0193a000…00b1 · /),
+        ).toBeVisible();
+        const popup = ".dui-select-content";
+        await expect(
+          browser.locator(`${popup}[data-starting-style]`),
+        ).toHaveCount(0);
+        await browser.evaluate(async (selector) => {
+          const animations = document.querySelector(selector)?.getAnimations();
+          await Promise.allSettled(
+            (animations ?? []).map((animation) => animation.finished),
+          );
+          return null;
+        }, popup);
+        await app.screenshot(`${choice}-collision-options`);
+        if (choice === "first") {
+          await browser.keyboard.press("Escape");
+        } else {
+          await screen.getByRole("option", secondFull).tap();
+          await expect(select).toHaveText(secondFull);
+        }
+        await app.screenshot(`${choice}-collision-selected`);
+        await dialog.getByRole("button", "Create").tap();
+        await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+        expect(JSON.parse(await sources.value("created-source"))).toEqual({
+          case: "snapshotId",
+          value: selectedId,
+        });
+      },
+    );
+  }
 
   for (const kind of ["snapshot", "template"] as const) {
     pagedSources(

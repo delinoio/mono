@@ -441,10 +441,28 @@ function CreateSandboxDialog({
   const queryClient = useQueryClient();
   const templates = useTemplates(organizationId, "picker", open);
   const snapshots = useSnapshots(organizationId, "picker", open);
-  const readySnapshots = useMemo(
-    () => snapshots.rows.filter((s) => s.state === SnapshotState.READY),
-    [snapshots.rows],
-  );
+  const snapshotOptions = useMemo(() => {
+    const labelCounts = new Map<string, number>();
+    const readySnapshots = snapshots.rows
+      .filter((snapshot) => snapshot.state === SnapshotState.READY)
+      .map((snapshot) => {
+        const id = snapshot.snapshotId;
+        const time = formatTime(snapshot.createTime, i18n.lang);
+        const label = t("sandboxes.source.snapshot", {
+          id: shortIdText(id),
+          time,
+        });
+        labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+        return { id, time, label };
+      });
+    return readySnapshots.map(({ id, time, label }) => ({
+      value: `snapshot:${id}`,
+      label:
+        labelCounts.get(label) === 1
+          ? label
+          : t("sandboxes.source.snapshot", { id, time }),
+    }));
+  }, [snapshots.rows, i18n.lang, t]);
   const create = useMutation(SandboxService.method.createSandbox);
   const [attempt, setAttempt] = useState<CreateAttempt>();
   const sending = useRef(false);
@@ -475,13 +493,7 @@ function CreateSandboxDialog({
       value: `template:${template.templateId}`,
       label: t("sandboxes.source.template", { name: template.name }),
     })),
-    ...readySnapshots.map((snapshot) => ({
-      value: `snapshot:${snapshot.snapshotId}`,
-      label: t("sandboxes.source.snapshot", {
-        id: shortIdText(snapshot.snapshotId),
-        time: formatTime(snapshot.createTime, i18n.lang),
-      }),
-    })),
+    ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
     (option) => option.value === source,

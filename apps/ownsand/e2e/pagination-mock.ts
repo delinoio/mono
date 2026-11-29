@@ -476,6 +476,10 @@ export function createMockTransport(): Transport {
     sessionStorage.getItem("ownsand-e2e-restore-devices") === "true";
   const pageInvitations = methodName === "ListInvitations";
   const pageSources = methodName === "SnapshotSources";
+  const snapshotSourceContinuation = "ownsand-e2e-snapshot-source-continuation";
+  const pageCollidingSnapshots =
+    pageSources &&
+    sessionStorage.getItem(snapshotSourceContinuation) === "hold";
   const templateSourceStateKey = "ownsand-e2e-template-source-state";
   const refreshTemplateSource =
     sessionStorage.getItem(templateSourceStateKey) !== null;
@@ -542,11 +546,15 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots: pageSources ? 200 : 0,
-      extraSnapshotIds: snapshotCollision
-        ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
-        : undefined,
-      extraTemplates: pageSources && !refreshTemplateSource ? 200 : 0,
+      extraSnapshots: pageSources && !pageCollidingSnapshots ? 200 : 0,
+      extraSnapshotIds:
+        snapshotCollision || pageCollidingSnapshots
+          ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
+          : undefined,
+      extraTemplates:
+        pageSources && !pageCollidingSnapshots && !refreshTemplateSource
+          ? 200
+          : 0,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
             const index = 201 - i;
@@ -1338,9 +1346,21 @@ export function createMockTransport(): Transport {
           signal,
           timeout,
           header,
-          input,
+          pageCollidingSnapshots && method.name === "ListSnapshots"
+            ? { ...input, pageSize: 2 }
+            : input,
           contextValues,
         );
+        if (
+          pageCollidingSnapshots &&
+          method.name === "ListSnapshots" &&
+          pageToken !== "" &&
+          !signal?.aborted &&
+          sessionStorage.getItem(snapshotSourceContinuation) === "hold"
+        ) {
+          await holdRequest(snapshotSourceContinuation);
+          sessionStorage.setItem(snapshotSourceContinuation, "released");
+        }
         if (sourceState !== null) {
           const page = response.message as unknown as ListSnapshotsResponse;
           if (pageToken !== "") {
