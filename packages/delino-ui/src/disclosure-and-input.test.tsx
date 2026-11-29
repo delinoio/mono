@@ -1554,6 +1554,63 @@ describe("NumberInput", () => {
     },
   );
 
+  test.each(
+    [
+      { locale: "fr-FR", value: "1024.0000000000000001" },
+      { locale: "ar-EG", value: "1024.0000000000000001" },
+      { locale: "fr-FR", value: "1024,0000000000000001" },
+      { locale: "ar-EG", value: "١٠٢٤٫٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠١" },
+      { locale: "fr-FR", value: "1024.000", committed: 1024 },
+      { locale: "de-DE", value: "1.024", committed: 1024 },
+    ].flatMap((draft) =>
+      (["Enter", "blur"] as const).map((action) => ({ ...draft, action })),
+    ),
+  )(
+    "handles $value in $locale on $action",
+    async ({ action, locale, value, committed }) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          defaultValue={1}
+          step={1}
+          locale={locale}
+          draftRef={draftRef}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(committed === undefined);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+
+      if (committed === undefined) {
+        expect(input.value).toBe(value);
+        expect(draftRef.current?.hasFraction()).toBe(true);
+        expect(onValueCommit).not.toHaveBeenCalled();
+      } else {
+        expect(input.value).toBe(
+          new Intl.NumberFormat(locale).format(committed),
+        );
+        expect(draftRef.current?.hasFraction()).toBe(false);
+        expect(onValueCommit).toHaveBeenCalledExactlyOnceWith(
+          committed,
+          expect.anything(),
+        );
+      }
+    },
+  );
+
   test("checks drafts against the current maximum without replacing the input", async () => {
     const draftRef = createRef<NumberInputDraft>();
     const onDraftChange = rs.fn();

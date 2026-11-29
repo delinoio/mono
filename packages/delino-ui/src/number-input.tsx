@@ -113,10 +113,15 @@ function hasFraction(text: string, value: number | null, locale: string) {
   // Parsing can round a fractional draft to an integer. Check the typed
   // digits after the decimal separator before allowing that integer through.
   const formatter = numberFormatter(locale);
-  const separator = formatter
-    .formatToParts(0.1)
-    .find((part) => part.type === "decimal")?.value;
-  if (!separator) return false;
+  const parts = formatter.formatToParts(12345.6);
+  const decimal = parts.find((part) => part.type === "decimal")?.value;
+  if (!decimal) return false;
+
+  // The SDK accepts an ASCII dot in a complete number when the dot is
+  // available as a decimal separator. In some locales it marks grouping.
+  const group = parts.find((part) => part.type === "group")?.value;
+  const separator =
+    value !== null && group !== "." && !text.includes(decimal) ? "." : decimal;
   const [, fraction] = text.split(separator);
   if (!fraction) return false;
   return Boolean(
