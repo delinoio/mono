@@ -98,6 +98,31 @@ func TestFromEnv(t *testing.T) {
 	}
 }
 
+func TestFromEnvStateDir(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"unset", nil, DefaultStateDir()},
+		{"empty", map[string]string{EnvStateDir: ""}, DefaultStateDir()},
+		{"whitespace only", map[string]string{EnvStateDir: " \t\n"}, DefaultStateDir()},
+		{"interior space", map[string]string{EnvStateDir: "agent state"}, "agent state"},
+		{"surrounding spaces", map[string]string{EnvStateDir: " agent state "}, " agent state "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := FromEnv(env(tc.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.StateDir != tc.want {
+				t.Errorf("StateDir = %q, want %q", cfg.StateDir, tc.want)
+			}
+		})
+	}
+}
+
 func TestRedactedErrorNamesInvalidSettings(t *testing.T) {
 	const raw = "private-fixture-value"
 	for setting, reason := range map[string]string{

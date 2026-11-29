@@ -18,6 +18,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
 func TestServiceDefinitionsRenderEveryAgentVariable(t *testing.T) {
@@ -87,6 +88,42 @@ func TestServiceDefinitionUsesTheExplicitStateDir(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestServiceStateDirWithTrailingSpace(t *testing.T) {
+	clearAgentEnv(t)
+	dir := filepath.Join(t.TempDir(), "agent state ")
+	if _, err := store.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	identity := []byte(`{"device_id":"fixture-device","organization_id":"fixture-org"}`)
+	if err := os.WriteFile(filepath.Join(dir, store.IdentityFile), identity, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"service", "print", "--state-dir", dir}, nil, &out, &errOut); code != exitOK {
+		t.Fatalf("service print: exit %d, stderr %q", code, errOut.String())
+	}
+	if err := checkServiceEnvironment(out.String(), config.EnvStateDir, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"status", "--no-color"}
+	out.Reset()
+	errOut.Reset()
+	if code := run(append(args, "--state-dir", dir), nil, &out, &errOut); code != exitOK {
+		t.Fatalf("status with flag: exit %d, stderr %q", code, errOut.String())
+	}
+	want := out.String()
+
+	t.Setenv(config.EnvStateDir, dir)
+	out.Reset()
+	errOut.Reset()
+	if code := run(args, nil, &out, &errOut); code != exitOK || out.String() != want {
+		t.Fatalf("status with service environment: exit %d, stdout %q, stderr %q, want stdout %q",
+			code, out.String(), errOut.String(), want)
 	}
 }
 
