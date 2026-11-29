@@ -1492,13 +1492,30 @@ describe("settings", () => {
 describe("session permissions", () => {
   test("shows a session that another member opens as metadata only", async ({
     app,
+    browser,
     screen,
   }) => {
-    await signInAndOpen(
-      { app, screen },
-      `/orgs/${ACME}/sessions/${OTHER_SESSION}`,
-    );
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem("sandcrew.mock-response-delay-ms", "1500");
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/sessions/${OTHER_SESSION}`);
 
+    await expect(
+      screen.getByRole("status", "Loading the session"),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("heading", "Refactor the billing module", {
+        level: 1,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      screen.getByText(
+        "This session belongs to another member. Only its owner reads the chat.",
+      ),
+    ).toBeVisible();
     await expect(screen.getByRole("button", "Delete session")).toBeHidden();
   });
 });
