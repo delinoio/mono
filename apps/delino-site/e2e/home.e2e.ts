@@ -196,6 +196,20 @@ describe("localized header navigation", () => {
   }
 });
 
+async function tabTo(browser: WebFixtures["browser"], selector: string) {
+  for (let step = 0; step < 10; step++) {
+    await browser.keyboard.press("Tab");
+    if (
+      await browser.evaluate(
+        (target) => document.activeElement?.matches(target) ?? false,
+        selector,
+      )
+    )
+      return;
+  }
+  throw new Error(`Tab did not reach ${selector}`);
+}
+
 describe("compact navigation focus", () => {
   function readTriggerOutline(selector: string) {
     const trigger = document.querySelector<HTMLButtonElement>(selector);
@@ -258,6 +272,41 @@ describe("compact navigation focus", () => {
     }
   }
 
+  for (const width of [768, 769]) {
+    test(`reaches the appearance and language controls at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/");
+      await browser.mouse.move(10, 200);
+
+      const trigger = screen.getByRole("button", /^Navigation menu$/);
+      await tabTo(browser, ".rp-nav-hamburger");
+      await expect(trigger).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await tabTo(browser, "button.rp-switch-appearance");
+      await expect(screen.getByRole("button", "Dark mode")).toBeFocused();
+      await tabTo(browser, '.rp-nav-screen-langs-group a[hreflang="ko"]');
+      await expect(screen.getByRole("link", "한국어")).toBeFocused();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const link = document.activeElement!;
+            const bounds = link.getBoundingClientRect();
+            const group = link.closest(".rp-nav-screen-langs-group")!;
+            return bounds.bottom <= group.getBoundingClientRect().bottom;
+          }),
+        )
+        .toBe(true);
+      await browser.keyboard.press("Enter");
+      await browser.waitForURL(/\/ko\/$/);
+    });
+  }
+
   test("skips both hidden navigation buttons at 1281px", async ({
     app,
     browser,
@@ -293,20 +342,6 @@ describe("compact navigation focus", () => {
 });
 
 describe("appearance switch", () => {
-  async function tabTo(browser: WebFixtures["browser"], selector: string) {
-    for (let step = 0; step < 10; step++) {
-      await browser.keyboard.press("Tab");
-      if (
-        await browser.evaluate(
-          (target) => document.activeElement?.matches(target) ?? false,
-          selector,
-        )
-      )
-        return;
-    }
-    throw new Error(`Tab did not reach ${selector}`);
-  }
-
   for (const width of [1440, 1024, 375]) {
     test(`switches appearance with keyboard and pointer at ${width}px`, async ({
       app,

@@ -11,6 +11,7 @@ import {
 import { localizeCrossSiteHref } from "./cross-site-link";
 
 export * from "@rspress/core/theme-original";
+export { SwitchAppearance } from "./compact-appearance";
 export { NavHamburger } from "./nav-hamburger";
 
 // Rspress emits the synthetic 404 page only as HTML. Remove this override
