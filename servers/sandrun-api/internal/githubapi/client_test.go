@@ -71,6 +71,73 @@ func TestInstallationTokenCache(t *testing.T) {
 	}
 }
 
+func TestFakeInstallationTokenExpiry(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 123000000, time.UTC)
+	clock := func() time.Time { return now }
+	f := githubfake.New(clock)
+	t.Cleanup(f.Server.Close)
+	f.AddInstallation(1, "acme", "Organization")
+
+	httpClient := f.Server.Client()
+	c := githubapi.New(f.Config(), httpClient, slog.New(slog.DiscardHandler), clock)
+	jwt, err := c.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.Server.URL+"/app/installations/1/access_tokens", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("token issuance status = %d, want %d", resp.StatusCode, http.StatusCreated)
+	}
+	var issued struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued.Token == "" || issued.ExpiresAt.IsZero() {
+		t.Fatal("token response is missing the token or its expiry")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+		status int
+	}{
+		{"before", -time.Nanosecond, http.StatusOK},
+		{"at", 0, http.StatusUnauthorized},
+		{"after", time.Nanosecond, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.Update(func() { now = issued.ExpiresAt.Add(tc.offset) })
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+"/orgs/acme/actions/runner-groups", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+issued.Token)
+			resp, err := httpClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.status {
+				t.Fatalf("runner groups status = %d, want %d", resp.StatusCode, tc.status)
+			}
+			t.Logf("runner groups returned HTTP %d", resp.StatusCode)
+		})
+	}
+}
+
 func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")

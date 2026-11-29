@@ -45,7 +45,7 @@ type Fake struct {
 	mu            sync.Mutex
 	now           func() time.Time
 	installations map[int64]*Installation
-	tokens        map[string]int64 // installation token -> installation ID
+	tokens        map[string]installationToken
 	codes         map[string]string
 	userTokens    map[string]string // user token -> user
 	runners       map[int64]*Runner
@@ -80,6 +80,11 @@ type Installation struct {
 	Groups []githubapi.RunnerGroup
 }
 
+type installationToken struct {
+	installationID int64
+	expiresAt      time.Time
+}
+
 // Runner is a registered fake runner.
 type Runner struct {
 	githubapi.Runner
@@ -106,7 +111,7 @@ func New(now func() time.Time) *Fake {
 	}
 	f := &Fake{
 		ClientID: "Iv23fakeclient", ClientSecret: "fake-client-secret", AppID: 4242, WebhookSecret: "fake-webhook-secret-0123456789",
-		PrivateKey: key, now: now, installations: map[int64]*Installation{}, tokens: map[string]int64{}, codes: map[string]string{},
+		PrivateKey: key, now: now, installations: map[int64]*Installation{}, tokens: map[string]installationToken{}, codes: map[string]string{},
 		userTokens: map[string]string{}, runners: map[int64]*Runner{}, nextRunner: 100, nextDelivery: 9000, calls: map[string]int{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -330,8 +335,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		token := "ghs_fake_" + randomHex(8)
-		f.tokens[token] = id
-		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": f.now().Add(time.Hour).UTC().Format(time.RFC3339)})
+		expiresAt := f.now().Add(time.Hour).UTC().Truncate(time.Second)
+		f.tokens[token] = installationToken{installationID: id, expiresAt: expiresAt}
+		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt.Format(time.RFC3339)})
 	case len(parts) >= 4 && parts[0] == "orgs" && parts[2] == "actions":
 		f.serveOrg(w, r, parts[1], parts[3:])
 	case r.Method == http.MethodPost && p == "/login/oauth/access_token":
@@ -395,11 +401,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	id, ok := f.tokens[token]
-	if !ok {
+	issued, ok := f.tokens[token]
+	if !ok || !f.now().Before(issued.expiresAt) {
 		return nil, http.StatusUnauthorized
 	}
-	inst := f.installations[id]
+	inst := f.installations[issued.installationID]
 	if inst == nil || inst.Suspended {
 		return nil, http.StatusForbidden
 	}
