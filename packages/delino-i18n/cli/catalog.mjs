@@ -72,6 +72,75 @@ function frontmatter(text) {
   };
 }
 
+// The offset follows `](`. The destination span excludes angle delimiters
+// and the title. The closing index points to the final parenthesis.
+export function scanInlineLinkDestination(text, offset) {
+  const whitespace = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+  const start = offset + text.slice(offset).match(whitespace)[0].length;
+  let end = start;
+  let destinationStart = start;
+  let destinationEnd;
+
+  if (text[start] === "<") {
+    const enclosed = text
+      .slice(start)
+      .match(/^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u);
+    if (!enclosed) return null;
+    end += enclosed[0].length;
+    destinationStart++;
+    destinationEnd = end - 1;
+  } else {
+    let depth = 0;
+    for (; end < text.length; end++) {
+      const char = text[end];
+      if (char === "\\" && /[()\\]/u.test(text[end + 1] ?? "")) {
+        end++;
+      } else if (char === "(") {
+        depth++;
+      } else if (char === ")") {
+        if (depth === 0) break;
+        depth--;
+      } else if (/[\x00-\x20\x7f]/u.test(char)) {
+        break;
+      }
+    }
+    if (depth !== 0) return null;
+    destinationEnd = end;
+  }
+
+  const separator = text.slice(end).match(whitespace)[0];
+  let close = end + separator.length;
+  if (separator && text[close] !== ")") {
+    const title = text
+      .slice(close)
+      .match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u);
+    if (!title) return null;
+    close += title[0].length;
+    close += text.slice(close).match(whitespace)[0].length;
+  }
+  return text[close] === ")"
+    ? { start: destinationStart, end: destinationEnd, close }
+    : null;
+}
+
+function protectedMarkdownLinks(text) {
+  const links = [];
+  let end = 0;
+  for (const match of text.matchAll(
+    /\]\(|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
+  )) {
+    if (match.index < end) continue;
+    end = match.index + match[0].length;
+    if (match[0] === "](") {
+      const link = scanInlineLinkDestination(text, end);
+      if (!link) continue;
+      end = link.close + 1;
+    }
+    links.push(text.slice(match.index, end));
+  }
+  return links.sort();
+}
+
 // These are content fields in Rspress frontmatter. All other values are structural.
 const TEXT_FIELD =
   /\/(?:title|description|name|text|tagline|footer|details|alt)$/u;
@@ -125,14 +194,8 @@ export function validateTranslation(source, target, markdown = false) {
     "code spans",
   );
   same(
-    captures(
-      original.body,
-      /\]\([^\n)]*\)|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
-    ),
-    captures(
-      translated.body,
-      /\]\([^\n)]*\)|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
-    ),
+    protectedMarkdownLinks(original.body),
+    protectedMarkdownLinks(translated.body),
     "links",
   );
   same(
