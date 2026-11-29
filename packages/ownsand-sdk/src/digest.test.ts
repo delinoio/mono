@@ -167,6 +167,34 @@ describe("request digest golden vectors shared with Go", () => {
   });
 });
 
+test.each([300, -1])(
+  "encodes binding edge cases with operation kind %i like protobuf-es",
+  (kind) => {
+    const operationKind = kind as RelayOperationKind;
+    const timeout = { seconds: -5n, nanos: -500000000 };
+    const command = ["", "\uD800"];
+    const fields: RelayRequestBindingFields = {
+      bindingSalt: new Uint8Array(),
+      sandboxId: "",
+      operationKind,
+      operationId: "",
+      command,
+      env: { "": "value", emptyValue: "" },
+      timeout,
+    };
+    const message = create(RelayRequestBindingSchema, {
+      operationKind,
+      command: ["", "\uFFFD"],
+      env: [{ value: "value" }, { key: "emptyValue" }],
+      timeout,
+    });
+
+    expect(hex(encodeRelayRequestBinding(fields))).toBe(
+      hex(toBinary(RelayRequestBindingSchema, message)),
+    );
+  },
+);
+
 describe("binding salt", () => {
   test("is 32 random bytes and new for each operation", () => {
     const a = newBindingSalt();
