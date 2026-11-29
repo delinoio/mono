@@ -71,7 +71,8 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[sa
 			if err := ts.CheckValid(); err != nil {
 				return ErrInvalidf("invalid expires_at: %v", err)
 			}
-			t := ts.AsTime().UTC()
+			// Match the microsecond precision of the stored expiry.
+			t := ts.AsTime().UTC().Truncate(time.Microsecond)
 			if !t.After(h.NowUTC()) {
 				return ErrInvalidf("invalid expires_at: must be in the future")
 			}
