@@ -918,6 +918,10 @@ export interface MockTransportOptions {
     organizationId: string;
     userId: string;
   })[];
+  /** Returns a synthetic secret for invitation or API key creation in tests. */
+  createCredentialSecret?: (kind: "invitation" | "apiKey") => string;
+  /** Selects the fixture identity for an invitation acceptance request. */
+  invitationAcceptor?: (context: HandlerContext) => string | undefined;
   /** Adds invitations to seeded organizations. */
   invitationFixtures?: readonly (MessageInitShape<typeof InvitationSchema> & {
     organizationId: string;
@@ -1017,13 +1021,14 @@ export function createMockTransport(
     targetId: string,
     subjectUserId = "",
     createTime = ts(),
+    actorUserId = userId,
   ) => {
     org.audit.unshift(
       create(AuditEventSchema, {
         auditEventId: uuidV7(),
         organizationId: org.organization.organizationId,
         action,
-        actorUserId: userId,
+        actorUserId,
         targetKind,
         targetId,
         subjectUserId,
@@ -1294,7 +1299,8 @@ export function createMockTransport(
             "role must be ADMIN or MEMBER",
             Code.InvalidArgument,
           );
-        const value = secret("sri");
+        const value =
+          options.createCredentialSecret?.("invitation") ?? secret("sri");
         const invitation = Object.assign(
           create(InvitationSchema, {
             invitationId: uuidV7(),
@@ -1349,7 +1355,8 @@ export function createMockTransport(
         const { secret: _s, ...rest } = i;
         return { invitation: rest };
       },
-      acceptInvitation(req) {
+      acceptInvitation(req, context) {
+        const acceptorId = options.invitationAcceptor?.(context) ?? userId;
         const at = now();
         for (const org of orgs.values()) {
           const i = org.invitations.find(
@@ -1357,7 +1364,7 @@ export function createMockTransport(
               x.secret === req.invitationSecret && isEligibleInvitation(x, at),
           );
           if (i === undefined) continue;
-          if (org.members.some((m) => m.userId === userId))
+          if (org.members.some((m) => m.userId === acceptorId))
             throw new ConnectError(
               "you are already a member",
               Code.AlreadyExists,
@@ -1366,7 +1373,7 @@ export function createMockTransport(
           const joinTime = timestampFromMs(at);
           const m = member(
             org.organization.organizationId,
-            userId,
+            acceptorId,
             i.role,
             "Mina Kim",
             joinTime,
@@ -1376,9 +1383,10 @@ export function createMockTransport(
             org,
             AuditAction.MEMBER_JOINED,
             AuditTargetKind.MEMBERSHIP,
-            userId,
-            userId,
+            acceptorId,
+            acceptorId,
             joinTime,
+            acceptorId,
           );
           return { organization: withRole(org, i.role), member: m };
         }
@@ -2315,7 +2323,8 @@ export function createMockTransport(
             "expires_at must be in the future",
             Code.InvalidArgument,
           );
-        const value = secret("sandrun");
+        const value =
+          options.createCredentialSecret?.("apiKey") ?? secret("sandrun");
         const key = Object.assign(
           create(ApiKeySchema, {
             apiKeyId: uuidV7(),
