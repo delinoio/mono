@@ -727,6 +727,49 @@ describe("settings", () => {
     ).toBeVisible();
   });
 
+  for (const { language, heading, action, dialog } of [
+    {
+      language: "English",
+      heading: "Session secrets",
+      action: "Add secret",
+      dialog: "Add a session secret",
+    },
+    {
+      language: "Deutsch",
+      heading: "Sitzungsgeheimnisse",
+      action: "Geheimnis hinzufügen",
+      dialog: "Sitzungsgeheimnis hinzufügen",
+    },
+  ]) {
+    test(`fits the session secrets header at 320 px in ${language}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+      if (language === "Deutsch") {
+        await screen.getByRole("combobox", "Language").tap();
+        await screen.getByRole("option", language).tap();
+      }
+      await browser.setViewport({ width: 320, height: 720 });
+
+      const section = screen.getByRole("region", heading);
+      await expect(section.getByRole("heading", heading)).toBeVisible();
+      const addSecret = section.getByRole("button", action);
+      await expect(addSecret).toBeVisible();
+      expect(
+        await browser.evaluate(() => {
+          const header = document.querySelector(".section-header");
+          if (!header) throw new Error("Session secrets header not found");
+          return header.scrollWidth - header.clientWidth;
+        }),
+      ).toBeLessThanOrEqual(0);
+
+      await addSecret.tap();
+      await expect(screen.getByRole("dialog", dialog)).toBeVisible();
+    });
+  }
+
   test("shows how to allow notifications that the browser blocks", async ({
     app,
     screen,

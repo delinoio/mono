@@ -206,10 +206,15 @@ h2 {
 
 .section-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.section-header > div {
+  flex: 1 1 16rem;
 }
 
 .list {
