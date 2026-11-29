@@ -1535,6 +1535,17 @@ describe("settings", () => {
     await screen.getByRole("button", "Save settings").tap();
 
     await expect(screen.getByText("Settings saved")).toBeVisible();
+    const save = screen.getByRole("button", "Save settings");
+    await expect(save).toBeDisabled();
+    const delay = screen.getByLabel("Pause delay in minutes");
+    await delay.fill("20");
+    await save.tap();
+    await expect(save).toBeDisabled();
+    await expect(delay).toBeEnabled();
+    await expect(delay).toHaveValue("20");
+    await expect(
+      screen.getByRole("combobox", "Paused-session retention"),
+    ).toHaveText("Unlimited");
     await app.screenshot("organization-settings");
   });
 

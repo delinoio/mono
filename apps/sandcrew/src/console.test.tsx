@@ -1637,6 +1637,140 @@ describe("settings", () => {
     },
   );
 
+  test("merges settings from another admin without losing the draft", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    const refresh = async () => {
+      await act(async () =>
+        invalidateServices(queryClient, OrganizationService),
+      );
+    };
+    const changeDelay = (minutes: number) =>
+      otherAdmin.updateOrganizationSettings({
+        organizationId: ACME,
+        settings: { pauseDelay: { seconds: BigInt(minutes * 60) } },
+        updateMask: { paths: ["pause_delay"] },
+      });
+
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    await otherAdmin.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    await refresh();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Paused-session retention" })
+          .textContent,
+      ).toContain("Unlimited"),
+    );
+    expect(delay).toHaveProperty("value", "20");
+    expect(save).toHaveProperty("disabled", false);
+    await click(save);
+    expect(
+      calls.find((call) => call.method === "UpdateOrganizationSettings")?.input,
+    ).toMatchObject({
+      updateMask: { paths: ["pause_delay"] },
+    });
+    const { settings } = await otherAdmin.getOrganizationSettings({
+      organizationId: ACME,
+    });
+    expect(settings).toMatchObject({
+      pauseDelay: { seconds: 1200n },
+      pausedSessionRetention: { retention: { case: "unlimited", value: true } },
+    });
+
+    await type(delay, "40");
+    await act(async () => fireEvent.blur(delay));
+    await changeDelay(25);
+    await refresh();
+    expect(delay).toHaveProperty("value", "40");
+    expect(save).toHaveProperty("disabled", false);
+    await changeDelay(40);
+    await refresh();
+    await waitFor(() => expect(save).toHaveProperty("disabled", true));
+    await changeDelay(50);
+    await refresh();
+    await waitFor(() => expect(delay).toHaveProperty("value", "50"));
+    expect(save).toHaveProperty("disabled", true);
+
+    await type(delay, "60");
+    await act(async () => fireEvent.blur(delay));
+    await act(async () => {
+      window.history.pushState(
+        null,
+        "",
+        `/orgs/${MOCK_IDS.globex}/settings/organization`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", { name: "Pause delay in minutes" }),
+      ).toHaveProperty("value", "10"),
+    );
+    expect(
+      screen.getByRole("button", { name: "Save settings" }),
+    ).toHaveProperty("disabled", true);
+  });
+
+  test("keeps a failed save editable and adopts a successful retry before refetch", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failSave = true;
+    let failRead = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "UpdateOrganizationSettings") {
+          if (failSave) throw new ConnectError("save failed", Code.Unavailable);
+          failRead = true;
+        }
+        if (method.name === "GetOrganizationSettings" && failRead) {
+          throw new ConnectError("read failed", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    await click(save);
+    expect(
+      await screen.findByText(/SandCrew is not available right now/),
+    ).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+    expect(save).toHaveProperty("disabled", false);
+    failSave = false;
+    await click(save);
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+    expect(delay).toHaveProperty("disabled", false);
+    expect(save).toHaveProperty("disabled", true);
+    await type(delay, "10");
+    await act(async () => fireEvent.blur(delay));
+    expect(save).toHaveProperty("disabled", false);
+  });
+
   test("compares edits with the latest save, even within one second", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const saveSecond = 1_700_000_000n;
@@ -1722,8 +1856,11 @@ describe("settings", () => {
     expect(saveButton()).toHaveProperty("disabled", true);
   });
 
-  test("locks the settings while a save is pending", async () => {
+  test("locks settings during a save and keeps a newer read than the save response", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    let saveAccepted = false;
+    let failRead = false;
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -1731,11 +1868,22 @@ describe("settings", () => {
     const transport: Transport = {
       ...base,
       async unary(method, ...rest) {
-        if (method.name === "UpdateOrganizationSettings") await held;
-        return base.unary(method, ...rest);
+        if (method.name === "GetOrganizationSettings" && failRead) {
+          throw new ConnectError("read failed", Code.Unavailable);
+        }
+        const response = await base.unary(method, ...rest);
+        if (method.name === "UpdateOrganizationSettings") {
+          saveAccepted = true;
+          await held;
+        }
+        return response;
       },
     };
-    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
     const delay = await screen.findByRole("textbox", {
       name: "Pause delay in minutes",
     });
@@ -1747,11 +1895,27 @@ describe("settings", () => {
       screen.getByRole("combobox", { name: "Paused-session retention" }),
       ...screen.getAllByRole("checkbox"),
     ];
+    await waitFor(() => expect(saveAccepted).toBe(true));
+    await otherAdmin.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    const retention = screen.getByRole("combobox", {
+      name: "Paused-session retention",
+    });
+    await waitFor(() => expect(retention.textContent).toContain("Unlimited"));
     for (const control of controls()) {
       expect(
         control.matches(":disabled, [aria-disabled='true'], [data-disabled]"),
       ).toBe(true);
     }
+    failRead = true;
     await act(async () => release());
     await waitFor(() =>
       expect(
@@ -1762,6 +1926,11 @@ describe("settings", () => {
         ).disabled,
       ).toBe(false),
     );
+    expect(retention.textContent).toContain("Unlimited");
+    expect(delay).toHaveProperty("value", "20");
+    expect(
+      screen.getByRole("button", { name: "Save settings" }),
+    ).toHaveProperty("disabled", true);
   });
 
   test("requires a pause delay", async () => {
