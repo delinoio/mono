@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -177,16 +176,6 @@ func (s *Server) client(ctx context.Context) (*sandrun.Client, error) {
 		return nil, toolError(connect.NewError(connect.CodeUnauthenticated, err))
 	}
 	return c, nil
-}
-
-func (s *Server) localPath(p string) string {
-	if p == "" {
-		return s.cfg.WorkDir
-	}
-	if filepath.IsAbs(p) {
-		return p
-	}
-	return filepath.Join(s.cfg.WorkDir, p)
 }
 
 func enumText(e interface{ String() string }, prefix string) string {
@@ -1145,7 +1134,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 		return nil, transferResult{}, toolError(err)
 	}
 	wait = remainingWait(ctx, wait)
-	local := s.localPath(in.LocalPath)
+	local := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
 	t, err := s.startTransfer("download", func(tctx context.Context, t *transfer) {
 		res, err := c.Download(tctx, sandrun.DownloadParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, GuestPath: in.GuestPath, LocalPath: local, Progress: t.onProgress})
 		t.mu.Lock()
