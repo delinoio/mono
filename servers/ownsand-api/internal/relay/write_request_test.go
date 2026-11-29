@@ -3,6 +3,7 @@
 package relay
 
 import (
+	"errors"
 	"testing"
 	"testing/synctest"
 
@@ -18,8 +19,9 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		<-c.slots
 
 		done := make(chan error, 1)
+		completed := 0
 		write := datapath.MustNewFrame(0, "", &ownsandv1.WriteFileRequest{Data: []byte("chunk")})
-		go func() { done <- s.SendWriteRequest(t.Context(), write, nil) }()
+		go func() { done <- s.SendWriteRequest(t.Context(), write, nil, func() { completed++ }) }()
 		synctest.Wait()
 
 		terminal := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.SessionEnd{})
@@ -39,6 +41,9 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		default:
 			t.Fatal("send still pending after the terminal frame")
 		}
+		if completed != 1 {
+			t.Fatalf("completions = %d, want 1 for the rejected write", completed)
+		}
 		select {
 		case f := <-c.out:
 			t.Fatalf("the relay queued %s after the terminal frame", f.frame.GetKind())
@@ -47,6 +52,80 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		f, err := s.Next(t.Context(), nil)
 		if err != nil || f != terminal {
 			t.Fatalf("Next = %v, %v, want the queued terminal frame", f, err)
+		}
+	})
+}
+
+func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewConn(t.Context(), "device", 1, testLimits)
+		c.SetWireBytes(func() int64 { return 0 })
+		first := openStream(t, c)
+		second := openStream(t, c)
+		for _, s := range []*Stream{first, second} {
+			if err := s.send.Add(datapath.MinWindowSize); err != nil {
+				t.Fatal(err)
+			}
+		}
+		inFlight := datapath.MustNewFrame(0, "", &ownsandv1.WriteFileRequest{Data: []byte("in flight")})
+		queued := datapath.MustNewFrame(0, "", &ownsandv1.WriteFileRequest{Data: []byte("queued")})
+		started := make(chan struct{})
+		release := make(chan struct{})
+		released := false
+		defer func() {
+			if !released {
+				close(release)
+			}
+		}()
+		done := runConn(c, blockingRecv(c), func(f *ownsandv1.DataFrame) error {
+			if f == inFlight {
+				close(started)
+				<-release
+				return errors.New("write failed without bytes")
+			}
+			if f == queued {
+				t.Error("transport received a discarded frame")
+			}
+			return nil
+		})
+		completed := make(chan *ownsandv1.DataFrame, 2)
+		record := func(n int64) { t.Errorf("recorded %d bytes from a zero-byte frame", n) }
+		if err := first.SendWriteRequest(t.Context(), inFlight, record, func() { completed <- inFlight }); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("the send did not reach the writer")
+		}
+		if err := second.SendWriteRequest(t.Context(), queued, record, func() { completed <- queued }); err != nil {
+			t.Fatal(err)
+		}
+		c.Close(ErrConnClosed)
+		synctest.Wait()
+		select {
+		case f := <-completed:
+			if f != queued {
+				t.Fatalf("completed %q while the writer was blocked, want queued write", f.GetFileWriteChunk().GetData())
+			}
+		default:
+			t.Fatal("closing the connection did not complete the queued write")
+		}
+		close(release)
+		released = true
+		<-done
+		synctest.Wait()
+		select {
+		case f := <-completed:
+			if f != inFlight {
+				t.Fatalf("completed %q after the writer ended, want in-flight write", f.GetFileWriteChunk().GetData())
+			}
+		default:
+			t.Fatal("the zero-byte send did not complete")
+		}
+		if len(completed) != 0 {
+			t.Fatal("a frame completed more than once")
 		}
 	})
 }

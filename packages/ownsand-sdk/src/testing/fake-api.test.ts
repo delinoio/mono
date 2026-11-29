@@ -258,6 +258,118 @@ describe("FakeApi stream scripts", () => {
     await expect(reader.read()).rejects.toBe(reason);
   });
 
+  test.each(["yields", "throws"] as const)(
+    "rejects reads before a pending script %s",
+    async (outcome) => {
+      const h = setup();
+      const entered = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      let cleanups = 0;
+      let advancedScript = false;
+      h.api.stream(RelayService, "Exec", async function* () {
+        try {
+          entered.resolve();
+          await gate.promise;
+          if (outcome === "throws") throw new Error("late script failure");
+          yield execMsg(ev.accepted());
+          advancedScript = true;
+        } finally {
+          cleanups++;
+        }
+      });
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const { controller, reader } = await open(h);
+        const pending = reader.read();
+        await h.clock.run(entered.promise);
+
+        const reason = new Error("caller canceled");
+        controller.abort(reason);
+
+        await expect(h.clock.run(pending, 0)).rejects.toBe(reason);
+        await expect(h.clock.run(reader.read(), 0)).rejects.toBe(reason);
+        expect(cleanups).toBe(0);
+
+        gate.resolve();
+        await h.clock.settle();
+
+        await expect(h.clock.run(reader.read(), 0)).rejects.toBe(reason);
+        expect(advancedScript).toBe(false);
+        expect(cleanups).toBe(1);
+        expect(unhandled).toEqual([]);
+      } finally {
+        gate.resolve();
+        await h.clock.settle();
+        process.off("unhandledRejection", onUnhandled);
+      }
+    },
+  );
+
+  test("closes the pending read on reader cancel while the script waits", async () => {
+    const h = setup();
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let cleanups = 0;
+    h.api.stream(RelayService, "Exec", async function* () {
+      try {
+        entered.resolve();
+        await gate.promise;
+        yield execMsg(ev.accepted());
+      } finally {
+        cleanups++;
+      }
+    });
+    const { controller, reader } = await open(h);
+    const pending = reader.read();
+    await h.clock.run(entered.promise);
+
+    const canceled = reader.cancel();
+    try {
+      await expect(h.clock.run(pending, 0)).resolves.toEqual({
+        done: true,
+        value: undefined,
+      });
+      expect(cleanups).toBe(0);
+      expect(controller.signal.aborted).toBe(false);
+    } finally {
+      gate.resolve();
+      await h.clock.run(canceled, 0);
+    }
+    expect(cleanups).toBe(1);
+    await expect(reader.read()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
+  test("writes the Connect end envelope when a pending script completes", async () => {
+    const h = setup();
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    h.api.stream(RelayService, "Exec", async function* () {
+      entered.resolve();
+      await gate.promise;
+    });
+    const { reader } = await open(h);
+    const pending = reader.read();
+    try {
+      await h.clock.run(entered.promise);
+    } finally {
+      gate.resolve();
+    }
+
+    const { done, value } = await h.clock.run(pending);
+    expect(done).toBe(false);
+    expect(value?.[0]).toBe(2);
+    expect(new TextDecoder().decode(value?.subarray(5))).toBe("{}");
+    await expect(reader.read()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
   test("stops the sleep loop when the reader cancels during a Sleep", async () => {
     const h = setup();
     let reachedAfterSleeps = false;

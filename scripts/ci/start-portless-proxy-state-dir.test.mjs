@@ -48,7 +48,19 @@ appendFileSync(
     stateDir: process.env.PORTLESS_STATE_DIR ?? null,
   }) + "\\n",
 );
-if (args[0] === "proxy") process.exit(Number(process.env.FAKE_PORTLESS_STATUS));
+if (args[0] === "proxy") process.exitCode = Number(process.env.FAKE_PORTLESS_STATUS);
+`;
+
+// Keep the Portless command alive with status zero until the test closes stdin.
+const signalCountingPortless =
+  fakeCli +
+  `
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => console.log(signal));
+}
+process.stdin.on("end", () => console.log("Portless exiting with status 0"));
+process.stdin.resume();
+console.log("ready", args.join(" "));
 `;
 
 // A fake Turbo CLI that runs Portless from each task's working directory.
@@ -587,6 +599,113 @@ test("root dev keeps the pinned startup path for unrelated listeners and overrid
     });
   }
 });
+
+test(
+  "root dev skips Portless when terminal Ctrl-C interrupts proxy lookup",
+  { skip: psSkip, timeout: 5000 },
+  async (t) => {
+    const { dir, appDir } = fixture(t);
+    const stateDir = join(appDir, "state");
+    writeProxyPid(stateDir, stubProxyPid);
+    const ps = createPsFixture(dir);
+    // Deliver Ctrl-C to the group while the launcher waits for this lookup.
+    writeFileSync(join(dir, "bin", "ps.mjs"), 'process.kill(0, "SIGINT");');
+    const record = join(dir, "record.jsonl");
+    const { done } = spawnProcessGroup(
+      t,
+      process.execPath,
+      [join(dir, "scripts", "dev", launcher)],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          PORTLESS: "1",
+          PORTLESS_STATE_DIR: stateDir,
+          FAKE_PORTLESS_RECORD: record,
+          FAKE_PORTLESS_STATUS: "0",
+          ...ps.env,
+        },
+      },
+    );
+
+    const result = await done;
+    assert.equal(result.status, 130, result.stderr);
+    assert.deepEqual(JSON.parse(result.stderr), {
+      event: "root_dev_signal",
+      signal: "SIGINT",
+    });
+    assert.equal(existsSync(record), false);
+  },
+);
+
+for (const { command, signal, group, status } of [
+  { command: "start", signal: "SIGTERM", group: false, status: 143 },
+  { command: "stop", signal: "SIGTERM", group: false, status: 143 },
+  { command: "start", signal: "SIGINT", group: true, status: 130 },
+]) {
+  test(
+    `root dev cancels proxy ${command} after ${group ? "group" : "PID-directed"} ${signal}`,
+    { skip: psSkip, timeout: 5000 },
+    async (t) => {
+      const repo = command === "stop" ? versionedProxyFixture(t) : fixture(t);
+      if (repo === null) return;
+      const { dir, appDir } = repo;
+      const stateDir = join(appDir, "state");
+      const psOptions =
+        command === "stop" ? recordOutdatedProxy(dir, stateDir) : undefined;
+      const record = join(dir, "record.jsonl");
+      writeFileSync(
+        join(appDir, "node_modules", "portless", "dist", "cli.js"),
+        signalCountingPortless,
+      );
+      writeFileSync(
+        join(dir, "node_modules", "turbo", "cli.mjs"),
+        'console.log("Turbo started");',
+      );
+      const { child, done, signalGroup } = spawnProcessGroup(
+        t,
+        process.execPath,
+        [join(dir, "scripts", "dev", launcher)],
+        {
+          cwd: dir,
+          env: {
+            ...process.env,
+            PORTLESS: "1",
+            PORTLESS_STATE_DIR: "state",
+            FAKE_PORTLESS_RECORD: record,
+            FAKE_PORTLESS_STATUS: "0",
+            ...createPsFixture(dir, psOptions).env,
+          },
+        },
+      );
+      const lines = createInterface({ input: child.stdout });
+      const options = { signal: t.signal };
+      const ready = `ready proxy ${command}`;
+      assert.deepEqual(await once(lines, "line", options), [ready]);
+
+      if (group) signalGroup(signal);
+      else child.kill(signal);
+      assert.deepEqual(await once(lines, "line", options), [signal]);
+      assert.equal(child.exitCode, null);
+      assert.equal(child.signalCode, null);
+
+      child.stdin.end();
+      const result = await done;
+      assert.equal(result.status, status, result.stderr);
+      assert.equal(
+        result.stdout,
+        `${ready}\n${signal}\nPortless exiting with status 0\n`,
+      );
+      assert.match(result.stderr, /root_dev_signal/);
+      assert.doesNotMatch(result.stderr, /portless_proxy_(start|stop)_failed/);
+      assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), {
+        args: ["proxy", command],
+        cwd: appDir,
+        stateDir,
+      });
+    },
+  );
+}
 
 for (const { signal, group } of [
   { signal: "SIGTERM", group: false },

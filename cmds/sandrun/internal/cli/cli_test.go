@@ -619,6 +619,144 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestRootTerminatorUsageAndHelp(t *testing.T) {
+	const (
+		execUsage   = "usage: sandrun session exec [flags] <session-id> -- <command> [arguments]"
+		statusUsage = "usage: sandrun status [flags]"
+	)
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	attempts := 0
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return nil, errors.New("unexpected HTTP request")
+	})}
+	for _, tc := range []struct {
+		name, message string
+		args          []string
+	}{
+		{"grouped help operand", execUsage, []string{"--", "session", "exec", "--help"}},
+		{"command-level exec terminator", execUsage, []string{"session", "exec", "--", "--help"}},
+		{"command-specific flag operand", execUsage, []string{"--", "session", "exec", "--cwd"}},
+		{"single help operand", statusUsage, []string{"--", "status", "--help"}},
+		{"command-level status terminator", statusUsage, []string{"status", "--", "--help"}},
+		{"global flag operands", statusUsage, []string{"--", "status", "--output", "invalid"}},
+		{"command-level global flag operands", statusUsage, []string{"status", "--", "--output", "invalid"}},
+		{"literal value before root terminator", statusUsage, []string{"--org", "--", "--", "status", "--help"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := f.run("", tc.args...)
+			wantStderr := "error: " + tc.message + "\nRun 'sandrun help' for usage.\n"
+			if r.code != ExitUsage || r.stdout != "" || r.stderr != wantStderr {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit 2, empty stdout and stderr %q",
+					r.code, r.stdout, r.stderr, wantStderr)
+			}
+		})
+	}
+	for _, args := range [][]string{
+		{"session", "exec", "--help"},
+		{"--org", "--", "session", "exec", "--help"},
+		{"status", "--help"},
+	} {
+		r := f.run("", args...)
+		if r.code != ExitOK || r.stderr != "" || !strings.Contains(r.stdout, "Flags:") {
+			t.Errorf("sandrun %v: exit = %d, stdout = %q, stderr = %q, want successful command help", args, r.code, r.stdout, r.stderr)
+		}
+	}
+	if attempts != 0 {
+		t.Errorf("attempted %d HTTP requests, want none", attempts)
+	}
+}
+
+func TestRootTerminatorKeepsGlobalOptions(t *testing.T) {
+	f := newFixture(t)
+	const procedure = sandrunv1connect.OrganizationServiceListOrganizationsProcedure
+	for i, args := range [][]string{
+		{"--output", "json", "--", "org", "list"},
+		{"org", "list", "--output", "json"},
+	} {
+		r := f.ok("", args...)
+		var list struct {
+			Organizations []struct {
+				ID string `json:"organization_id"`
+			} `json:"organizations"`
+		}
+		if err := json.Unmarshal([]byte(r.stdout), &list); err != nil {
+			t.Fatalf("sandrun %v: decode JSON output %q: %v", args, r.stdout, err)
+		}
+		if r.stderr != "" || len(list.Organizations) != 1 || list.Organizations[0].ID != f.org {
+			t.Errorf("sandrun %v: stdout = %q, stderr = %q, want one organization and empty stderr", args, r.stdout, r.stderr)
+		}
+		if got := f.srv.Calls(procedure); got != i+1 {
+			t.Errorf("sandrun %v: total list RPCs = %d, want %d", args, got, i+1)
+		}
+	}
+}
+
+type argumentCaptureExec struct {
+	sandrunv1connect.UnimplementedDevSessionServiceHandler
+	requests chan *sandrunv1.ExecDevSessionRequest
+}
+
+func (h argumentCaptureExec) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {
+	select {
+	case h.requests <- req.Msg:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	started := &sandrunv1.DevSessionExecStarted{ExecId: req.Msg.GetExecId()}
+	if err := stream.Send(&sandrunv1.ExecDevSessionResponse{Event: &sandrunv1.DevSessionExecEvent{
+		Event: &sandrunv1.DevSessionExecEvent_Started{Started: started},
+	}}); err != nil {
+		return err
+	}
+	return stream.Send(&sandrunv1.ExecDevSessionResponse{Event: &sandrunv1.DevSessionExecEvent{
+		Event: &sandrunv1.DevSessionExecEvent_Exited{
+			Exited: &sandrunv1.DevSessionExecExited{Status: &sandrunv1.DevSessionExecExited_ExitCode{}},
+		},
+	}})
+}
+
+func TestRootTerminatorExecGuestArguments(t *testing.T) {
+	const sessionID = "019abcde-1234-7abc-8def-012345abcdef"
+	f := newFixture(t)
+	requests := make(chan *sandrunv1.ExecDevSessionRequest, 1)
+	_, handler := sandrunv1connect.NewDevSessionServiceHandler(argumentCaptureExec{requests: requests})
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	f.env[EnvAPIURL] = srv.URL
+	f.env[EnvOrganization] = f.org
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		args []string
+		cwd  string
+	}{
+		{args: []string{"--", "session", "exec", sessionID, "--", "printf", "--help"}},
+		{args: []string{"session", "exec", sessionID, "--cwd", "/guest", "--", "printf", "--help"}, cwd: "/guest"},
+	} {
+		r := f.runContext(ctx, "", tc.args...)
+		if r.code != ExitOK || r.stdout != "" || r.stderr != "" {
+			t.Fatalf("sandrun %v: exit = %d, stdout = %q, stderr = %q, want success with no output",
+				tc.args, r.code, r.stdout, r.stderr)
+		}
+		select {
+		case req := <-requests:
+			if req.GetDevSessionId() != sessionID || req.GetWorkingDirectory() != tc.cwd ||
+				!slices.Equal(req.GetCommand(), []string{"printf", "--help"}) {
+				t.Errorf("sandrun %v: session ID = %q, guest cwd = %q, guest argv = %q",
+					tc.args, req.GetDevSessionId(), req.GetWorkingDirectory(), req.GetCommand())
+			}
+		default:
+			t.Fatalf("sandrun %v: no exec RPC", tc.args)
+		}
+	}
+}
+
 func TestUsageErrorColor(t *testing.T) {
 	const (
 		rootError   = "sandrun: flag provided but not defined: -unknown"

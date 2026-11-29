@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build linux || darwin
+
+package guest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestStateLockRestrictiveUmask(t *testing.T) {
+	t.Parallel()
+	const childEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_DIR"
+	root := os.Getenv(childEnv)
+	if root == "" {
+		// Isolate the process-wide umask from the other tests.
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStateLockRestrictiveUmask$", "-test.v")
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
+		}
+		t.Logf("%s", output)
+		return
+	}
+
+	defer unix.Umask(unix.Umask(0o077))
+	for _, mask := range []int{0o200, 0o400, 0o600} {
+		t.Run(fmt.Sprintf("%03o", mask), func(t *testing.T) {
+			dir, err := os.MkdirTemp(root, "state-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			unix.Umask(mask)
+			lock, err := lockStateDir(dir)
+			unix.Umask(0o077)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock.release()
+
+			path := filepath.Join(dir, stateLockName)
+			before := requireStateLockMode(t, path, 0o600)
+			srv, err := newAfterRelease(Config{StateDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			after := requireStateLockMode(t, path, 0o600)
+			if !os.SameFile(before, after) {
+				t.Fatal("restart replaced the state lock file")
+			}
+			var info unix.Stat_t
+			if err := unix.Stat(path, &info); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("uid=%d mode=%04o dev=%d inode=%d before and after restart", os.Geteuid(), after.Mode().Perm(), info.Dev, info.Ino)
+		})
+	}
+}
+
+func TestStateLockRepairsLegacyMode(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can open the legacy lock without repair")
+	}
+	for _, mode := range []os.FileMode{0o000, 0o200, 0o400, 0o644} {
+		t.Run(fmt.Sprintf("%04o", mode), func(t *testing.T) {
+			dir := privateStateLockTestDir(t)
+			h := newHarness(t, func(cfg *Config) { cfg.StateDir = dir })
+			target, req := startPartialWrite(t, h)
+			cfg := h.srv.cfg
+			path := filepath.Join(cfg.StateDir, stateLockName)
+			record := h.srv.writes.recordPath(req.GetWriteId())
+			beforeRecord, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			h.srv.Close()
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			before := requireStateLockMode(t, path, mode)
+			replacement, err := newAfterRelease(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer replacement.Close()
+			want := mode
+			if mode&0o600 != 0o600 {
+				want = 0o600
+			}
+			after := requireStateLockMode(t, path, want)
+			if !os.SameFile(before, after) {
+				t.Fatal("restart replaced the legacy state lock file")
+			}
+			if got, err := os.ReadFile(record); err != nil || !bytes.Equal(got, beforeRecord) {
+				t.Fatalf("restart changed the write recovery record: %v", err)
+			}
+			if !exists(tempPath(target, req.GetWriteId())) {
+				t.Fatal("restart removed the staged write")
+			}
+
+			second, err := New(cfg)
+			if err == nil {
+				second.Close()
+			}
+			if !errors.Is(err, ErrStateDirInUse) {
+				t.Fatalf("concurrent start = %v, want ErrStateDirInUse", err)
+			}
+		})
+	}
+}
+
+func TestStateLockRejectsUnsafeLegacyEntries(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can open a legacy lock without repair")
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(string, string) error
+	}{
+		{name: "non-private directory", setup: func(path, _ string) error {
+			if err := os.Chmod(filepath.Dir(path), 0o750); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				return err
+			}
+			return os.Chmod(path, 0o400)
+		}},
+		{name: "hard link", setup: func(path, target string) error { return os.Link(target, path) }},
+		{name: "symbolic link", setup: func(path, target string) error { return os.Symlink(target, path) }},
+		{name: "FIFO", setup: func(path, _ string) error { return unix.Mkfifo(path, 0) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := privateStateLockTestDir(t)
+			path := filepath.Join(dir, stateLockName)
+			target := filepath.Join(t.TempDir(), "target")
+			if err := os.WriteFile(target, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(target, 0o400); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.setup(path, target); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv, err := New(Config{StateDir: dir})
+			if err == nil {
+				srv.Close()
+				t.Fatal("started with an unsafe legacy entry")
+			}
+			if strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), stateLockName) {
+				t.Fatalf("startup error contains a lock path: %v", err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, after) || before.Mode() != after.Mode() {
+				t.Fatal("failed start changed the lock entry")
+			}
+			requireStateLockMode(t, target, 0o400)
+		})
+	}
+}
+
+func privateStateLockTestDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func requireStateLockMode(t *testing.T, path string, want os.FileMode) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != want {
+		t.Fatalf("lock mode = %04o, want %04o", mode, want)
+	}
+	return info
+}

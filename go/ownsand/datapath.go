@@ -527,6 +527,19 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 		}
 		cancel(context.Canceled)
 		if err == nil {
+			// The RPC can return a decoded success after its attempt timer has
+			// canceled the request context, for example while the unary logger
+			// handles the response. Do not accept a grant after the caller or
+			// authorization window has ended.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if window.remaining() <= 0 {
+				if err := window.err(); err != nil {
+					return err
+				}
+				return errAuthorizeDeadline
+			}
 			grantID := res.Msg.GetGrantId()
 			if grantID == "" {
 				return errMissingRelayGrantID
