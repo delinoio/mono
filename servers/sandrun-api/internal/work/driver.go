@@ -234,10 +234,28 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 		}
 		return e.timing.SandboxPoll
 	}
-	sb, err := client.GetSandbox(ctx, r.SandboxID)
+	if ctx.Err() != nil {
+		return 0
+	}
+	startDeadline := r.CreateTime.Add(e.timing.StartTimeout)
+	remaining := startDeadline.Sub(e.svc.NowUTC())
+	if remaining <= 0 {
+		e.startFailed(ctx, r, "sandbox_start_timeout")
+		return 0
+	}
+
+	pollDeadline := time.Now().Add(remaining)
+	pollCtx, cancel := context.WithDeadline(ctx, pollDeadline)
+	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
+	remaining = min(time.Until(pollDeadline), startDeadline.Sub(e.svc.NowUTC()))
+	cancel()
 	switch {
 	case ctx.Err() != nil:
-		return e.timing.SandboxPoll
+		return 0
+	case remaining <= 0:
+		// The lease is still active. Use it to record the failure and clean up.
+		e.startFailed(ctx, r, "sandbox_start_timeout")
+		return 0
 	case isCode(err, connect.CodeNotFound):
 		e.startFailed(ctx, r, "sandbox_not_found")
 		return e.timing.SandboxPoll
@@ -253,14 +271,11 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 	case err == nil && ownsand.IsTerminal(sb.GetState()):
 		e.startFailed(ctx, r, "sandbox_ended_while_creating")
 		return 0
-	case e.svc.NowUTC().Sub(r.CreateTime) > e.timing.StartTimeout:
-		e.startFailed(ctx, r, "sandbox_start_timeout")
-		return 0
 	}
 	if err != nil {
-		return e.timing.SandboxPoll
+		return min(e.timing.SandboxPoll, remaining)
 	}
-	return min(e.timing.SandboxPoll, 2*time.Second)
+	return min(e.timing.SandboxPoll, 2*time.Second, remaining)
 }
 
 func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner) *Guest {
