@@ -446,6 +446,79 @@ func (g *warmAssignmentTrace) TraceQueryStart(ctx context.Context, conn *pgx.Con
 
 func (*warmAssignmentTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func TestColdReservationQueueDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		advance time.Duration
+		expired bool
+	}{
+		{"at_deadline", time.Hour, true},
+		{"before_deadline", time.Hour - time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
+			coldID := w.createProfile(t, devProfileProto("cold", 0, 0))
+			warmID := w.createProfile(t, devProfileProto("unrelated-warm", 1, 0))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+
+			var warmRunnerID string
+			eventually(t, "one unrelated warm runner", func() bool {
+				err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 AND state = $2",
+					warmID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM)).Scan(&warmRunnerID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatal(err)
+				}
+				return err == nil
+			})
+			w.env.StopBackground()
+			createCalls := w.fake.Calls("CreateSandbox")
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				if tc.expired {
+					o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+				}
+			})
+
+			id := w.createSession(t, w.env.User(w.org.Member), coldID).GetDevSessionId()
+			holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", id)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				w.l.Engine.Pass(ctx, w.org.ID)
+			}()
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+			w.env.Clock.Advance(tc.advance)
+			holder.commit()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			var rows int
+			if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1", coldID).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			req := workRequest(t, w, id)
+			calls := w.fake.Calls("CreateSandbox") - createCalls
+			if tc.expired {
+				if rows != 0 || calls != 0 {
+					t.Fatalf("expired request runner rows = %d, CreateSandbox calls = %d, want zero", rows, calls)
+				}
+				assertQueueExpiry(t, req)
+			} else if rows != 1 || calls != 1 || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING ||
+				req.GetStartAttempts() != 1 || req.GetRunnerId() == "" {
+				t.Fatalf("eligible request = %v, runner rows = %d, CreateSandbox calls = %d", req, rows, calls)
+			}
+			if runner := w.runner(t, warmRunnerID); runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				t.Fatalf("unrelated runner after dispatch: %v", runner)
+			}
+			t.Logf("request %s, runner rows = %d, CreateSandbox calls = %d, unrelated runner still warm", req.GetState(), rows, calls)
+		})
+	}
+}
+
 func TestColdBindingQueueDeadline(t *testing.T) {
 	t.Parallel()
 	const maxQueueWait = time.Second
