@@ -223,6 +223,93 @@ func TestCloseAfterSetupBeforeInstallClosesTheSession(t *testing.T) {
 	waitFor(t, "the session peer to see the close", func() bool { return answererClosed(cp, 0) })
 }
 
+func TestCallerContextEndsAfterSetupBeforeInstall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		waiter bool
+		err    error
+	}{
+		{name: "cancel", err: context.Canceled},
+		{name: "cancel-with-waiter", waiter: true, err: context.Canceled},
+		{name: "deadline", err: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.run = lineRun(3, 0)
+			c := cp.client(t, TransportAuto)
+			s := cp.handle(t, c)
+			initialTransport := s.Transport()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var ownerCtx context.Context = ctx
+			endOwner := cancel
+			if tc.err == context.DeadlineExceeded {
+				deadline := newManualDeadlineCtx(ctx)
+				ownerCtx = deadline
+				endOwner = deadline.expire
+			}
+
+			setupDone := make(chan struct{})
+			resumeSetup := make(chan struct{})
+			releaseSetup := sync.OnceFunc(func() { close(resumeSetup) })
+			defer releaseSetup()
+			c.p2p.setupDone = sync.OnceFunc(func() {
+				close(setupDone)
+				<-resumeSetup
+			})
+
+			owner := startExec(ownerCtx, s)
+			select {
+			case <-setupDone:
+			case <-time.After(10 * time.Second):
+				t.Fatal("peer setup did not reach the installation gate")
+			}
+			if got := cp.openSessionCount(); got != 1 {
+				t.Fatalf("OpenSession calls at installation gate = %d, want 1", got)
+			}
+
+			var next <-chan execResult
+			if tc.waiter {
+				var occupied <-chan bool
+				next, occupied = startSetupWaiter(t.Context(), s)
+				waitForSetupWaiter(t, "live caller", occupied)
+			}
+			endOwner()
+			releaseSetup()
+
+			if result := waitExec(t, owner); result.res != nil || result.err != tc.err {
+				t.Fatalf("owner returned (%v, %v), want (nil, %v)", result.res, result.err, tc.err)
+			}
+			if !tc.waiter {
+				if s.installedSession() != nil || s.Transport() != initialTransport {
+					t.Fatalf("ended setup installed a session or changed transport to %v", s.Transport())
+				}
+			}
+			waitFor(t, "the discarded session peer to see the close", func() bool { return answererClosed(cp, 0) })
+
+			if !tc.waiter {
+				next = startExec(t.Context(), s)
+			}
+			live := waitExec(t, next)
+			if live.err != nil {
+				t.Fatal(live.err)
+			}
+			checkLines(t, live.res, live.rec, 3)
+			if live.res.Transport != p2pTransport || s.installedSession() == nil {
+				t.Fatalf("live caller used %v, want a newly installed peer session", live.res.Transport)
+			}
+			if ice, open := cp.iceCallCount(), cp.openSessionCount(); ice != 2 || open != 2 {
+				t.Fatalf("GetIceServers calls = %d, OpenSession calls = %d, want 2 each", ice, open)
+			}
+			if got := len(cp.authRequests()); got != 0 {
+				t.Fatalf("AuthorizeRelay calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
 func TestCloseClosesTheInstalledSession(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
