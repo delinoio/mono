@@ -64,8 +64,9 @@ function compatibleResetDefault(
  * Compatible controlled updates preserve the mounted mode. Omit `value`
  * to release control while keeping the current values.
  *
- * An empty `defaultValue` is treated as absent. Passing `value={[]}` after
- * a controlled value resets the slider to the current default (or `min`).
+ * A scalar `NaN` value uses `min`. An empty array or scalar `NaN` counts
+ * as an absent `defaultValue`. Passing `value={[]}` after a controlled value
+ * resets the slider to the current default (or `min`).
  */
 export function Slider({
   label,
@@ -74,6 +75,7 @@ export function Slider({
   thumbLabels,
   className,
   disabled,
+  min = 0,
   value: valueProp,
   defaultValue: defaultValueProp,
   onValueChange,
@@ -82,9 +84,15 @@ export function Slider({
   ...props
 }: SliderProps) {
   const valueIsEmpty = thumbCount(valueProp) === 0;
-  const requestedValue = valueIsEmpty ? undefined : valueProp;
+  const requestedValue = valueIsEmpty
+    ? undefined
+    : Number.isNaN(valueProp)
+      ? min
+      : valueProp;
   const currentDefault =
-    thumbCount(defaultValueProp) === 0 ? undefined : defaultValueProp;
+    thumbCount(defaultValueProp) === 0 || Number.isNaN(defaultValueProp)
+      ? undefined
+      : defaultValueProp;
   const [configuration, setConfiguration] = React.useState(() => ({
     epoch: 0,
     controlled:
@@ -166,6 +174,7 @@ export function Slider({
         key={configuration.epoch}
         className={mergeClassName("dui-slider", className)}
         disabled={disabled}
+        min={min}
         value={value}
         defaultValue={defaultValue}
         onValueChange={

@@ -12,6 +12,7 @@ import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   Accordion,
   AccordionHeadingLevel,
@@ -593,6 +594,75 @@ describe("Slider", () => {
     const thumbs = () => screen.getAllByRole<HTMLInputElement>("slider");
     const formValue = () => new FormData(thumbs()[0].form!).get("price");
 
+    test.each([
+      { scenario: "a controlled NaN", props: { value: NaN }, expected: "0" },
+      {
+        scenario: "a controlled NaN with a custom minimum",
+        props: { value: NaN, min: 10 },
+        expected: "10",
+      },
+      {
+        scenario: "a NaN default",
+        props: { defaultValue: NaN },
+        expected: "0",
+      },
+      {
+        scenario: "a NaN default with a custom minimum",
+        props: { defaultValue: NaN, min: 10 },
+        expected: "10",
+      },
+      {
+        scenario: "a finite controlled value and a NaN default",
+        props: { value: 40, defaultValue: NaN },
+        expected: "40",
+      },
+    ])("renders $scenario on the server", ({ props, expected }) => {
+      const container = document.createElement("div");
+      container.innerHTML = renderToStaticMarkup(price(props));
+      expect(
+        container.querySelector("input[type=range]")?.getAttribute("value"),
+      ).toBe(expected);
+      expect(container.querySelector("output")?.textContent).toBe(expected);
+    });
+
+    test("uses the current minimum for a controlled scalar NaN", () => {
+      const { rerender } = render(price({ value: NaN, min: 10 }));
+      const thumb = thumbs()[0];
+      expect(thumb.value).toBe("10");
+      expect(formValue()).toBe("10");
+
+      rerender(price({ value: 40, min: 10 }));
+      expect(thumb.value).toBe("40");
+
+      rerender(price({ value: NaN, min: 15 }));
+      expect(thumbs()).toEqual([thumb]);
+      expect(thumb.value).toBe("15");
+      expect(formValue()).toBe("15");
+      expect(screen.getByText("15")).toBeTruthy();
+
+      rerender(price({ value: [], defaultValue: NaN, min: 15 }));
+      expect(thumbs()[0].value).toBe("15");
+      expect(formValue()).toBe("15");
+    });
+
+    test("preserves the native reset target when a scalar default becomes NaN", async () => {
+      const { rerender } = render(price({ defaultValue: 40 }));
+      const thumb = thumbs()[0];
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "ArrowRight" });
+      });
+      expect(formValue()).toBe("41");
+
+      rerender(price({ defaultValue: NaN }));
+      expect(thumb.value).toBe("41");
+      await act(async () => {
+        thumb.form!.reset();
+      });
+      await waitFor(() => expect(formValue()).toBe("40"));
+      expect(thumb.value).toBe("40");
+      expect(screen.getByText("40")).toBeTruthy();
+    });
+
     test("keeps the focused single thumb when a range is supplied", () => {
       const { rerender } = render(price({ value: 40 }));
       const thumb = screen.getByRole<HTMLInputElement>("slider", {
@@ -619,7 +689,7 @@ describe("Slider", () => {
       const upper = screen.getByRole("slider", { name: "Price 3 of 3" });
       upper.focus();
 
-      for (const value of [40, [40]]) {
+      for (const value of [40, [40], NaN]) {
         rerender(price({ value }));
         expect(thumbs().map((thumb) => thumb.value)).toEqual([
           "20",
