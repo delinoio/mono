@@ -1392,13 +1392,15 @@ describe("Slider", () => {
     expectHiddenEmptyDescription(empty.container);
     empty.unmount();
 
-    const { container } = render(
+    render(
       <Slider label="Price" defaultValue={[20, 80]} description="Per night" />,
     );
     await act(async () => {});
-    const element = container.querySelector(".dui-text-field-description");
-    expect(element?.textContent).toBe("Per night");
-    expect(describedByIds(container)).toContain(element?.id);
+
+    const group = screen.getByRole("group", { name: "Price" });
+    const description = screen.getByText("Per night");
+    expect(description.id).toBeTruthy();
+    expect(group.getAttribute("aria-describedby")).toBe(description.id);
   });
 });
 
