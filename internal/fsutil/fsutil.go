@@ -287,7 +287,8 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 }
 
 // WriteTar writes the tree under dir to w as a tar stream with relative
-// names. It keeps regular files, directories and symbolic links.
+// names. The source must be a directory. The archive keeps regular files,
+// directories and symbolic links within it.
 func WriteTar(w io.Writer, dir string) error {
 	return WriteTarContext(context.Background(), w, dir)
 }
@@ -305,8 +306,14 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 			return err
 		}
 		rel, err := filepath.Rel(dir, path)
-		if err != nil || rel == "." {
+		if err != nil {
 			return err
+		}
+		if rel == "." {
+			if !d.IsDir() {
+				return fmt.Errorf("tar source %q is not a directory", dir)
+			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
