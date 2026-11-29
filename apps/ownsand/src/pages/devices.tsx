@@ -396,6 +396,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               label={t("device.limits.vcpu")}
               decrementLabel={t("common.decrease")}
               incrementLabel={t("common.increase")}
+              locale={lang}
               value={vcpu}
               onValueChange={edit(DeviceLimitField.Vcpu, "vcpu")}
               onInput={() => clearError(DeviceLimitField.Vcpu)}
