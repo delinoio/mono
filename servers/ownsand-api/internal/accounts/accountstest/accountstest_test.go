@@ -723,6 +723,65 @@ func assertSuspendedStatus(t *testing.T, before, got *accountsv1.OrganizationBil
 	}
 }
 
+func TestReportUsagePersistsDueSuspensionsBeforeReturningStatuses(t *testing.T) {
+	t.Parallel()
+	const (
+		account = "ba-1"
+		other   = "ba-2"
+		user    = "owner"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+	)
+	start := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	f := New(t, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+	for _, id := range []string{account, other} {
+		f.AddAccount(id, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+	}
+	client := f.Client()
+	for _, link := range []struct{ org, account string }{
+		{"org-a", account}, {"org-b", account}, {"org-c", other},
+	} {
+		if _, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: service, BillingAccountId: link.account, OrganizationId: link.org, UserId: user,
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.SetAccountStatus(account, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	f.SetAccountStatus(other, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	blocked, peer, unrelated := f.Status("org-a"), f.Status("org-b"), f.Status("org-c")
+	deadline := blocked.GetSuspendTime().AsTime()
+	elapsed.Store(int64(deadline.Sub(start)))
+
+	report := &accountsv1.UsageReport{
+		Service: service, OrganizationId: "org-a", Meter: accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS,
+		WindowStart: timestamppb.New(deadline.Add(-5 * time.Minute)), Quantity: 1, AmountUsdMicros: 1,
+	}
+	sequence := unrelated.GetSequence() + 1
+	for _, duplicate := range []bool{false, true} {
+		resp, err := client.ReportUsage(t.Context(), connect.NewRequest(&accountsv1.ReportUsageRequest{
+			Reports: []*accountsv1.UsageReport{report},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		results := resp.Msg.GetResults()
+		if len(results) != 1 || results[0].GetDuplicate() != duplicate || results[0].GetBillingAccountId() != account {
+			t.Fatalf("ReportUsage results = %v, want one result for %s with duplicate=%t", results, account, duplicate)
+		}
+		statuses := resp.Msg.GetStatuses()
+		if len(statuses) != 1 {
+			t.Fatalf("ReportUsage statuses = %v, want one status", statuses)
+		}
+		assertSuspendedStatus(t, blocked, statuses[0], sequence)
+	}
+	assertSuspendedStatus(t, blocked, f.Status("org-a"), sequence)
+	assertSuspendedStatus(t, peer, f.Status("org-b"), sequence+1)
+	if got := f.Status("org-c"); !proto.Equal(got, unrelated) {
+		t.Fatalf("unrelated status = %v, want %v", got, unrelated)
+	}
+}
+
 func TestReportUsageRefreshesBillingStatusOnBalanceExhaustion(t *testing.T) {
 	const (
 		account   = "ba-1"

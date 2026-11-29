@@ -518,6 +518,9 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 	sort.Strings(orgs)
 	for _, org := range orgs {
 		if l, ok := f.links[org]; ok {
+			if l.suspensionDue(now) {
+				f.suspendDueLinksLocked(f.accounts[l.account], now)
+			}
 			resp.Statuses = append(resp.Statuses, proto.Clone(l.status).(*accountsv1.OrganizationBillingStatus))
 		}
 	}
