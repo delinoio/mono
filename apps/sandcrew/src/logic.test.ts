@@ -762,6 +762,7 @@ describe("web push", () => {
           calls.push(`register ${String(url)}`);
           return {
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async (options: PushSubscriptionOptionsInit) => {
                 calls.push(
                   `subscribe ${(options.applicationServerKey as Uint8Array).byteLength}`,
@@ -839,6 +840,7 @@ describe("web push", () => {
             installing: worker,
             waiting: null,
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async () => {
                 calls.push(`subscribe while ${worker.state}`);
                 return {
@@ -871,6 +873,154 @@ describe("web push", () => {
       PushOptInFailure.PermissionNotGranted,
     );
     expect(calls).toEqual(["requestPermission"]);
+  });
+
+  function rotatingPush() {
+    const { env } = fakeEnvironment("granted", "granted");
+    const conflict = new DOMException(
+      "Push options conflict",
+      "InvalidStateError",
+    );
+    const state = {
+      key: null as string | null,
+      endpoint: "https://push.example.com/first",
+      active: true,
+      hideKey: false,
+      attempts: 0,
+      removals: 0,
+      beforeSubscribe: undefined as (() => void) | undefined,
+      remove: () => {
+        state.key = null;
+        return true;
+      },
+    };
+    const getSubscription = async () =>
+      state.key === null
+        ? null
+        : {
+            endpoint: state.endpoint,
+            options: {
+              userVisibleOnly: true,
+              applicationServerKey: state.hideKey
+                ? null
+                : base64UrlToBytes(state.key).buffer,
+            },
+            getKey: () => new Uint8Array([state.removals + 1]).buffer,
+            unsubscribe: async () => {
+              state.removals++;
+              return state.remove();
+            },
+          };
+    env.serviceWorker = {
+      register: async () =>
+        ({
+          get active() {
+            return state.active ? {} : null;
+          },
+          pushManager: {
+            getSubscription,
+            subscribe: async ({
+              applicationServerKey,
+            }: PushSubscriptionOptionsInit) => {
+              state.attempts++;
+              state.beforeSubscribe?.();
+              const key = bytesToBase64Url(
+                (applicationServerKey as Uint8Array).buffer as ArrayBuffer,
+              );
+              if (!state.active || (state.key !== null && state.key !== key)) {
+                throw conflict;
+              }
+              state.key = key;
+              if (state.removals > 0)
+                state.endpoint = "https://push.example.com/rotated";
+              return getSubscription();
+            },
+          },
+        }) as unknown as ServiceWorkerRegistration,
+    };
+    return {
+      state,
+      conflict,
+      subscribe: (key: string) => subscribeToPush(async () => key, env),
+    };
+  }
+
+  test("keeps a matching subscription and replaces a stale one once", async () => {
+    const { subscribe, state } = rotatingPush();
+    const first = await subscribe("AQ");
+    expect(await subscribe("AQ==")).toEqual(first);
+    expect(state.removals).toBe(0);
+
+    expect(await subscribe("Ag")).toEqual({
+      endpoint: "https://push.example.com/rotated",
+      p256dhKey: "Ag",
+      authKey: "Ag",
+    });
+    expect(state).toMatchObject({ attempts: 4, removals: 1, key: "Ag" });
+  });
+
+  test("recovers when the old key is hidden and unsubscribe finds it already gone", async () => {
+    const { subscribe, state } = rotatingPush();
+    await subscribe("AQ");
+    state.hideKey = true;
+    state.remove = () => {
+      state.key = null;
+      return false;
+    };
+    await subscribe("Ag");
+    expect(state).toMatchObject({ attempts: 3, removals: 1, key: "Ag" });
+  });
+
+  test("keeps a concurrent replacement when unsubscribe returns false", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.remove = () => {
+      state.key = "Aw";
+      return false;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 2, removals: 1, key: "Aw" });
+  });
+
+  test("preserves subscriptions after unrelated or superseded failures", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.active = false;
+    state.hideKey = true;
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+
+    state.active = true;
+    state.hideKey = false;
+    const unrelatedError = new DOMException(
+      "Push service offline",
+      "AbortError",
+    );
+    state.beforeSubscribe = () => {
+      throw unrelatedError;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(unrelatedError);
+    expect(state).toMatchObject({ attempts: 3, removals: 0, key: "AQ" });
+
+    // A different key can appear on the same endpoint during the attempt.
+    state.beforeSubscribe = () => {
+      state.key = "Aw";
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 4, removals: 0, key: "Aw" });
+  });
+
+  test("surfaces a failed replacement after one retry", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.remove = () => {
+      state.key = null;
+      state.beforeSubscribe = () => {
+        throw conflict;
+      };
+      return true;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 3, removals: 1, key: null });
   });
 
   test("converts base64url keys", () => {
