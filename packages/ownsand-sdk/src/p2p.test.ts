@@ -52,6 +52,7 @@ import { Sandbox } from "./sandbox.ts";
 import {
   type FakeAgent,
   type FakeAgentPeer,
+  type FakeChannelControl,
   type FakeWebRtc,
   type FakeWebRtcOptions,
   fakeWebRtc,
@@ -2782,6 +2783,7 @@ describe("peer-to-peer data path", () => {
   describe("send back-pressure", () => {
     /** Above the 1 MiB high-water mark of the session. */
     const FULL = 2 << 20;
+    const STALL_MS = 90_000;
 
     function writeAgent(): FakeAgent {
       return (frame, peer) => {
@@ -2818,6 +2820,14 @@ describe("peer-to-peer data path", () => {
       return { sandbox, channel: p.rtc.channels[0]! };
     }
 
+    function refillAfterSend(channel: FakeChannelControl) {
+      const sent = rs.fn(() => {
+        channel.bufferedAmount = FULL;
+      });
+      channel.afterSend = sent;
+      return sent;
+    }
+
     test("concurrent multi-fragment writes never interleave their frames", async () => {
       const p = p2pSetup(writeAgent());
       const { h, rtc } = p;
@@ -2840,15 +2850,16 @@ describe("peer-to-peer data path", () => {
       expect(messages).toBe(0);
       expect(rtc.frames).toHaveLength(1);
       const done = Promise.all([a, b]);
-      let finished = false;
-      done.then(
-        () => (finished = true),
-        () => (finished = true),
-      );
-      for (let i = 0; i < 40 && !finished; i++) {
-        // The buffer drains one message at a time and refills on the send.
+      // The first fragment may wait beyond the partial-frame limit.
+      await h.clock.advance(STALL_MS + 1);
+      expect(messages).toBe(0);
+      for (let i = 0; i < 6; i++) {
+        // Each fragment progresses in time, but the whole frame takes more
+        // than 90 seconds to send.
         channel.drain();
         await h.clock.settle();
+        expect(messages).toBe(i + 1);
+        await h.clock.advance(60_000);
       }
       const [writtenA, writtenB] = await h.clock.run(done);
       expect(writtenA.sizeBytes).toBe(BigInt(dataA.length));
@@ -3017,6 +3028,139 @@ describe("peer-to-peer data path", () => {
       expect(messages).toBe(3);
       expect(rtc.frames).toHaveLength(2);
       await write;
+    });
+
+    for (const forced of [false, true]) {
+      test(`a stalled partial frame outlives its caller and releases a queued ${forced ? "forced peer" : "automatic"} write`, async () => {
+        const { h, rtc } = p2pSetup(writeAgent(), {
+          transport: forced ? DataPathTransport.PEER_TO_PEER : undefined,
+        });
+        const { sandbox, channel } = await warmUp({ h, rtc });
+        const sent = refillAfterSend(channel);
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        const first = sandbox
+          .writeFile("/a", new Uint8Array(40 << 10), {
+            signal: controller.signal,
+          })
+          .catch((error: unknown) => error);
+        await h.clock.settle();
+        expect(sent).toHaveBeenCalledTimes(1);
+        controller.abort(reason);
+        expect(await h.clock.run(first, 0)).toBe(reason);
+
+        h.api.unary(RelayService, "WriteFile", (req) => ({
+          writeId: req.writeId,
+          offset: req.offset,
+          length: BigInt(req.data.length),
+          finished: req.finish !== undefined,
+          sizeBytes: req.finish?.sizeBytes ?? 0n,
+        }));
+        const second = sandbox
+          .writeFile("/b", "queued")
+          .catch((error: unknown) => error);
+        await h.clock.advance(STALL_MS - 1);
+        expect(channel.readyState).toBe("open");
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        await h.clock.advance(1);
+
+        expect(channel.readyState).toBe("closed");
+        const result = await h.clock.run(second);
+        expect(rtc.frames).toHaveLength(1);
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        if (forced) {
+          expect(result).toBeInstanceOf(DataPathError);
+          expect(result).toHaveProperty("code", Code.Unavailable);
+          await h.clock.run(sandbox.writeFile("/c", "new peer"));
+          expect(rtc.channels).toHaveLength(2);
+          expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        } else {
+          expect(result).toHaveProperty("sizeBytes", 6n);
+          expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+          expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+        }
+      });
+    }
+
+    test("a stalled partial frame fails both live forced peer writes", async () => {
+      const p = p2pSetup(writeAgent(), {
+        transport: DataPathTransport.PEER_TO_PEER,
+      });
+      const { h } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = refillAfterSend(channel);
+      const first = sandbox
+        .writeFile("/a", new Uint8Array(40 << 10))
+        .catch((error: unknown) => error);
+      const queued = sandbox
+        .writeFile("/b", "queued")
+        .catch((error: unknown) => error);
+      await h.clock.advance(STALL_MS);
+      expect(channel.readyState).toBe("closed");
+      for (const result of await h.clock.run(Promise.all([first, queued]))) {
+        expect(result).toBeInstanceOf(DataPathError);
+        expect(result).toHaveProperty("code", Code.Unavailable);
+      }
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("an expired partial frame with no live caller permits a fresh automatic peer", async () => {
+      const p = p2pSetup(writeAgent());
+      const { h, rtc } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = refillAfterSend(channel);
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const first = sandbox
+        .writeFile("/a", new Uint8Array(40 << 10), {
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => error);
+      await h.clock.settle();
+      expect(sent).toHaveBeenCalledTimes(1);
+      controller.abort(reason);
+      expect(await h.clock.run(first, 0)).toBe(reason);
+      await h.clock.advance(STALL_MS);
+
+      expect(channel.readyState).toBe("closed");
+      const result = await h.clock.run(sandbox.writeFile("/b", "new peer"));
+      expect(result.sizeBytes).toBe(8n);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      expect(rtc.channels).toHaveLength(2);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("the deadline lets a drained buffer proceed before its low event arrives", async () => {
+      const p = p2pSetup(writeAgent());
+      const { h, rtc } = p;
+      const { sandbox, channel } = await warmUp(p);
+      const sent = rs.fn();
+      channel.afterSend = sent;
+      sent.mockImplementationOnce(() => {
+        channel.bufferedAmount = FULL;
+      });
+      const first = sandbox.writeFile("/a", new Uint8Array(40 << 10));
+      const queued = sandbox.writeFile("/b", "queued");
+      await h.clock.advance(STALL_MS - 1);
+      expect(sent).toHaveBeenCalledTimes(1);
+      channel.bufferedAmount = 0;
+      await h.clock.advance(1);
+
+      const results = await h.clock.run(Promise.all([first, queued]), 0);
+      expect(results.map(({ sizeBytes }) => sizeBytes)).toEqual([
+        40n << 10n,
+        6n,
+      ]);
+      expect(sent).toHaveBeenCalledTimes(4);
+      expect(rtc.channels).toHaveLength(1);
+      expect(channel.readyState).toBe("open");
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
 
     test("a send that throws in the middle of a frame retires the session and no later frame follows", async () => {
@@ -3260,9 +3404,10 @@ describe("peer-to-peer data path", () => {
       await h.clock.settle();
       expect(messages).toBe(1);
       rtc.peers[0]!.endSession(SessionEndReason.UNSPECIFIED);
-      // No timer is pending and the channel never signals again: only the
-      // session end can release the senders.
+      // The session end releases the senders without waiting for the timer.
+      const endedAt = h.clock.now();
       const results = await h.clock.run(Promise.all([waiting, queued]));
+      expect(h.clock.now() - endedAt).toBeLessThan(STALL_MS);
       for (const result of results) {
         expect(result).not.toBeInstanceOf(Error);
       }
@@ -3280,7 +3425,8 @@ describe("peer-to-peer data path", () => {
       const { h } = p;
       const { sandbox, channel } = await warmUp(p);
       channel.suppressCloseEvent = true;
-      channel.bufferedAmount = FULL;
+      const sent = refillAfterSend(channel);
+      const sleep = rs.spyOn(h.clock, "sleep");
       const waiting = sandbox
         .writeFile("/a", new Uint8Array(40 << 10))
         .catch((e) => e);
@@ -3288,11 +3434,19 @@ describe("peer-to-peer data path", () => {
         .writeFile("/b", new Uint8Array(40 << 10))
         .catch((e) => e);
       await h.clock.settle();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      const timerSignal = sleep.mock.calls[0]![1];
+      expect(timerSignal?.aborted).toBe(false);
       sandbox.close();
-      const results = await h.clock.run(Promise.all([waiting, queued]));
+      const results = await h.clock.run(Promise.all([waiting, queued]), 0);
       for (const result of results) {
         expect(result).toBeInstanceOf(OwnSandHandleClosedError);
       }
+      expect(timerSignal?.aborted).toBe(true);
+      await h.clock.advance(STALL_MS);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
   });
 

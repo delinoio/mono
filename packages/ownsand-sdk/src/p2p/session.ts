@@ -55,12 +55,16 @@ export class SessionEndedError extends OwnSandError {
 }
 
 /**
- * The peer-to-peer path is not usable: ICE failed, the data channel did not
- * open within 10 seconds, or it closed without a session-end frame. The
- * sandbox handle moves to the relay.
+ * A failure that makes the peer-to-peer path unusable. An operation reports
+ * the failure to the handle's transport selector.
  */
 export class PeerUnavailableError extends OwnSandError {
   override name = "PeerUnavailableError";
+}
+
+/** A partial send timed out. Only an operation on that session reports it. */
+export class PeerSendStalledError extends PeerUnavailableError {
+  override name = "PeerSendStalledError";
 }
 
 /**
@@ -92,6 +96,7 @@ const AUTHORIZATION_CODES: ReadonlySet<Code> = new Set([
 /** Largest data channel send buffer before the session waits. */
 const SEND_BUFFER_HIGH = 1 << 20;
 const SEND_BUFFER_LOW = 256 << 10;
+const SEND_STALL_MS = 90_000;
 
 /**
  * Most frames that one stream queues for a consumer that is not ready, as in
@@ -470,6 +475,7 @@ export class PeerSession {
     messages: Uint8Array[],
     signal: AbortSignal | undefined,
   ): Promise<void> {
+    let deadline: number | undefined;
     for (const [index, message] of messages.entries()) {
       // Only the first message may be cancelled: once it is sent, the frame
       // must complete or the byte stream would be corrupted.
@@ -479,7 +485,17 @@ export class PeerSession {
       // every send.
       while (!this.#ended && this.#channel.bufferedAmount > SEND_BUFFER_HIGH) {
         throwIfAborted(cancellable);
-        await this.#waitForBufferLow(cancellable);
+        const remaining =
+          deadline === undefined ? undefined : deadline - this.#ctx.clock.now();
+        if (remaining !== undefined && remaining <= 0) {
+          this.#terminate(
+            new PeerSendStalledError(
+              "data channel send stalled in the middle of a frame",
+            ),
+          );
+          break;
+        }
+        await this.#waitForBufferLow(cancellable, remaining);
       }
       if (this.#ended) {
         throw this.#ended;
@@ -519,27 +535,43 @@ export class PeerSession {
         );
         throw this.#ended;
       }
+      if (index + 1 < messages.length) {
+        deadline = this.#ctx.clock.now() + SEND_STALL_MS;
+      }
     }
   }
 
   /**
    * Resolves when the send buffer drains, the channel closes, the session
-   * ends or the optional signal aborts.
+   * ends, the caller aborts or the remaining send time passes.
    */
-  #waitForBufferLow(signal?: AbortSignal): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const done = () => {
-        this.#bufferWaiters.delete(done);
-        this.#channel.removeEventListener("bufferedamountlow", done);
-        this.#channel.removeEventListener("close", done);
-        signal?.removeEventListener("abort", done);
-        resolve();
-      };
-      this.#bufferWaiters.add(done);
-      this.#channel.addEventListener("bufferedamountlow", done);
-      this.#channel.addEventListener("close", done);
-      signal?.addEventListener("abort", done, { once: true });
-    });
+  async #waitForBufferLow(
+    signal: AbortSignal | undefined,
+    remaining: number | undefined,
+  ): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const wake = () => resolve();
+    const stop = remaining === undefined ? undefined : new AbortController();
+    this.#bufferWaiters.add(wake);
+    this.#channel.addEventListener("bufferedamountlow", wake);
+    this.#channel.addEventListener("close", wake);
+    signal?.addEventListener("abort", wake, { once: true });
+    try {
+      if (remaining === undefined) {
+        await promise;
+      } else {
+        await Promise.race([
+          promise,
+          this.#ctx.clock.sleep(remaining, stop?.signal),
+        ]);
+      }
+    } finally {
+      stop?.abort();
+      this.#bufferWaiters.delete(wake);
+      this.#channel.removeEventListener("bufferedamountlow", wake);
+      this.#channel.removeEventListener("close", wake);
+      signal?.removeEventListener("abort", wake);
+    }
   }
 
   #onMessage(event: unknown): void {

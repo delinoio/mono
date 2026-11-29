@@ -9,6 +9,7 @@ import {
 import { DataPathTransport } from "@delino/ownsand-protos/v1/common_pb";
 import { LogEvent, safeLog } from "./logger.ts";
 import {
+  PeerSendStalledError,
   PeerSession,
   PeerUnavailableError,
   SessionNotOpenError,
@@ -129,8 +130,11 @@ export class DataPathSelector {
       return session;
     }
     throwIfAborted(signal);
+    // A partial send can stall after every affected operation has canceled.
+    // Only live operations on that session report the stall as a peer failure.
     if (
       terminalError instanceof PeerUnavailableError &&
+      !(terminalError instanceof PeerSendStalledError) &&
       this.#forced !== DataPathTransport.PEER_TO_PEER
     ) {
       this.peerFailed(terminalError, session);
