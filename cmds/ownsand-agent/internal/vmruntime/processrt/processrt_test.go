@@ -1065,14 +1065,24 @@ exec "$PROCESSRT_TEST_PS" "$@"
 	}
 }
 
+// sharedStopDeadlineWindow is the stop deadline in
+// TestWaitHelperStoppedSharesDeadline. The second probe must start before the
+// deadline passes, because the wait starts no probe after it. A short window
+// failed when a loaded CI runner paused the test between the two probes, so
+// the window leaves a wide margin for that pause. The second probe blocks
+// until the deadline, so each subtest takes this long.
+const sharedStopDeadlineWindow = 2 * time.Second
+
 func TestWaitHelperStoppedSharesDeadline(t *testing.T) {
 	t.Run("local", func(t *testing.T) {
-		testSharedHelperStopDeadline(t, context.Background(), 200*time.Millisecond)
+		t.Parallel()
+		testSharedHelperStopDeadline(t, context.Background(), sharedStopDeadlineWindow)
 	})
 	t.Run("caller", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), sharedStopDeadlineWindow)
 		defer cancel()
-		testSharedHelperStopDeadline(t, ctx, time.Second)
+		testSharedHelperStopDeadline(t, ctx, 5*sharedStopDeadlineWindow)
 	})
 }
 
