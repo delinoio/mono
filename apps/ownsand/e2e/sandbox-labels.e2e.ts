@@ -35,7 +35,8 @@ describe("sandbox detail labels", () => {
         const bounds = cell.getBoundingClientRect();
         const badges = Array.from(cell.querySelectorAll(".dui-badge"));
         return {
-          pageWidth: document.documentElement.clientWidth,
+          viewportWidth: window.innerWidth,
+          clientWidth: document.documentElement.clientWidth,
           scrollWidth: document.documentElement.scrollWidth,
           labels: expectedLabels.map((text) => {
             const badge = badges.find(
@@ -60,8 +61,8 @@ describe("sandbox detail labels", () => {
       [longLabel, shortLabel],
     );
 
-    expect(layout.pageWidth).toBe(320);
-    expect(layout.scrollWidth).toBe(320);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
     const [long, short] = layout.labels;
     expect(long.fits).toBe(true);
     expect(long.lines).toBeGreaterThan(1);
