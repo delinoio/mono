@@ -1303,56 +1303,85 @@ func TestBillingTransferAndDeletionRemoveUnconfirmedLink(t *testing.T) {
 	h.wantRows(t, 0, 0)
 }
 
-// TestBillingLinkLocalCommitFailure checks that a link that delino-accounts
-// accepted but that the local transaction could not record stays available
-// for reconciliation, and that a retry recovers.
+// TestBillingLinkLocalCommitFailure checks that a local statement or commit
+// failure leaves an accepted Accounts link available for reconciliation.
 func TestBillingLinkLocalCommitFailure(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "pia")
-	ctx := context.Background()
-	// A trigger fails the local write of the link, as a failed local commit
-	// would.
-	for _, stmt := range []string{
-		`CREATE FUNCTION fail_billing_link() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected local failure'; END $$ LANGUAGE plpgsql`,
-		`CREATE TRIGGER fail_billing_link BEFORE UPDATE ON organization_billing FOR EACH ROW WHEN (NEW.billing_account_id IS NOT NULL) EXECUTE FUNCTION fail_billing_link()`,
+	for _, fault := range []struct {
+		stage   string
+		trigger string
+	}{
+		{
+			stage: "statement",
+			trigger: `CREATE TRIGGER fail_billing_link BEFORE UPDATE ON organization_billing
+				FOR EACH ROW WHEN (OLD.billing_account_id IS NULL AND NEW.billing_account_id IS NOT NULL)
+				EXECUTE FUNCTION fail_billing_link()`,
+		},
+		{
+			stage: "commit",
+			trigger: `CREATE CONSTRAINT TRIGGER fail_billing_link AFTER UPDATE ON organization_billing DEFERRABLE INITIALLY DEFERRED
+				FOR EACH ROW WHEN (OLD.billing_account_id IS NULL AND NEW.billing_account_id IS NOT NULL)
+				EXECUTE FUNCTION fail_billing_link()`,
+		},
 	} {
-		if _, err := f.env.DB.Pool.Exec(ctx, stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := f.link(f.org.OwnerClient, billingAccountA); testenv.Code(err) != connect.CodeInternal {
-		t.Fatalf("link with a failing local write: %v", err)
-	}
-	f.wantRemoteLink(t, true)
-	f.wantLocalLink(t, false)
-	f.wantRows(t, 1, 1)
+		t.Run(fault.stage, func(t *testing.T) {
+			f := newLinkAttemptFixture(t, "pia")
+			ctx := t.Context()
+			// PostgreSQL reports the command that fired the trigger. In the
+			// deferred case, COMMIT can fire it only after the update succeeds.
+			for _, stmt := range []string{
+				`CREATE FUNCTION fail_billing_link() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					RAISE EXCEPTION 'injected billing link failure during %',
+						CASE WHEN lower(current_query()) = 'commit' THEN 'commit' ELSE 'statement' END;
+				END $$`,
+				fault.trigger,
+			} {
+				if _, err := f.env.DB.Pool.Exec(ctx, stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.link(f.org.OwnerClient, billingAccountA); testenv.Code(err) != connect.CodeInternal {
+				t.Fatalf("link with a failing local %s: %v", fault.stage, err)
+			}
+			logs := f.env.Logs.String()
+			if want := "injected billing link failure during " + fault.stage; !strings.Contains(logs, want) {
+				t.Fatalf("link error log does not contain %q:\n%s", want, logs)
+			}
+			f.wantRemoteLink(t, true)
+			f.wantLocalLink(t, false)
+			f.wantRows(t, 1, 1)
 
-	// Finalization failed and cleared the call deadline. The live remote
-	// link is eligible for cleanup, so its status does not stop the poll.
-	pollBilling(t, f.env)
-	if cursor, _ := f.pollCheckpoint(t); cursor != f.fake.Status(f.org.ID).GetSequence() {
-		t.Fatalf("cursor after failed link finalization = %d, want %d", cursor, f.fake.Status(f.org.ID).GetSequence())
-	}
-	f.wantLocalLink(t, false)
+			// Finalization failed and cleared the call deadline. The live remote
+			// link is eligible for cleanup, so its status does not stop the poll.
+			pollBilling(t, f.env)
+			if cursor, _ := f.pollCheckpoint(t); cursor != f.fake.Status(f.org.ID).GetSequence() {
+				t.Fatalf("cursor after failed link finalization = %d, want %d", cursor, f.fake.Status(f.org.ID).GetSequence())
+			}
+			f.wantLocalLink(t, false)
 
-	// After a restart the lease holder removes the unconfirmed link.
-	f.env.Clock.Advance(2 * time.Second)
-	if err := f.restart().RetryPendingUnlinks(ctx); err != nil {
-		t.Fatal(err)
-	}
-	f.wantRemoteLink(t, false)
-	f.wantRows(t, 0, 0)
+			// After a restart the lease holder removes the unconfirmed link.
+			f.env.Clock.Advance(2 * time.Second)
+			if err := f.restart().RetryPendingUnlinks(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.wantRemoteLink(t, false)
+			f.wantRows(t, 0, 0)
 
-	// A retry recovers once the local write works.
-	if _, err := f.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_billing_link ON organization_billing"); err != nil {
-		t.Fatal(err)
+			f.wantLocalLink(t, false)
+
+			// A retry succeeds after the trigger is removed.
+			if _, err := f.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_billing_link ON organization_billing"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
+				t.Fatal(err)
+			}
+			f.wantRemoteLink(t, true)
+			f.wantLocalLink(t, true)
+			f.wantRows(t, 0, 0)
+		})
 	}
-	if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
-		t.Fatal(err)
-	}
-	f.wantRemoteLink(t, true)
-	f.wantLocalLink(t, true)
-	f.wantRows(t, 0, 0)
 }
 
 // TestBillingLinkDefinitiveFailureLeavesNothing checks that a link that
