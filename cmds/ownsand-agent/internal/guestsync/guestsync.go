@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -45,9 +46,10 @@ func Run(ctx context.Context, sandboxID string, dial guestclient.Dialer, command
 	defer client.Close()
 	s := client.Serve(ctx)
 	defer s.CloseResponse()
+	// Connect can return EOF from Send and keep the underlying error for Receive.
 	if err := s.Send(&ownsandv1.ServeRequest{Frame: datapath.MustNewFrame(1, sandboxID, &ownsandv1.ExecRequest{
 		SandboxId: sandboxID, ExecId: id, Command: command,
-	})}); err != nil {
+	})}); err != nil && !errors.Is(err, io.EOF) {
 		return 0, err
 	}
 	for {
