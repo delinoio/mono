@@ -135,6 +135,9 @@ type Options struct {
 	// FreeDisk returns the free bytes of the state directory; nil uses
 	// sysinfo.
 	FreeDisk func() (int64, error)
+
+	// removeIncompleteSnapshot lets tests fail startup cleanup on any host.
+	removeIncompleteSnapshot func(path string) error
 }
 
 // Manager owns the sandboxes and snapshots of the device. It is safe for
@@ -276,7 +279,10 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	for _, id := range cleanups {
 		m.cleanupPending[id] = cleanupFromFailedCreate
 	}
-	if err := m.loadSnapshots(); err != nil {
+	if opts.removeIncompleteSnapshot == nil {
+		opts.removeIncompleteSnapshot = fsutil.RemoveAll
+	}
+	if err := m.loadSnapshots(opts.removeIncompleteSnapshot); err != nil {
 		return nil, err
 	}
 	if err := m.reconcile(ctx); err != nil {

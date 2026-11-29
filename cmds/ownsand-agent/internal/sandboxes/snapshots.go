@@ -150,7 +150,7 @@ func (s *snapshot) entry() *ownsandv1.SnapshotStateEntry {
 	}
 }
 
-func (m *Manager) loadSnapshots() error {
+func (m *Manager) loadSnapshots(removeIncomplete func(path string) error) error {
 	return m.st.LoadSnapshots(func(data []byte) error {
 		var rec SnapshotRecord
 		if err := json.Unmarshal(data, &rec); err != nil {
@@ -167,6 +167,11 @@ func (m *Manager) loadSnapshots() error {
 		}
 		m.snapshots[rec.SnapshotID] = &snapshot{rec: rec, dir: filepath.Join(dir, contentDir)}
 		return nil
+	}, func(path string) {
+		if err := removeIncomplete(path); err != nil {
+			// The next startup retries cleanup if the directory remains.
+			m.logger.Warn("remove unpublished snapshot failed", "snapshot_id", filepath.Base(path), "error", err)
+		}
 	})
 }
 
