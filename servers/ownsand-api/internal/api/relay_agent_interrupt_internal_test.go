@@ -320,7 +320,7 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 							}
 						}
 					}()
-					err = serveRelayConn(ctx, conn, stream)
+					err = serveRelayConn(ctx, conn, stream, time.Now)
 					close(runDone)
 					handled <- result{err: err, elapsed: time.Since(start), inFlight: sendInFlight(), sendBlocked: <-observed}
 					return nil

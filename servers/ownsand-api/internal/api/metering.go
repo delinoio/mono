@@ -17,6 +17,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
 )
 
 // UsageRecorder records billable usage of an organization. billing.Metering
@@ -245,22 +246,46 @@ func startRelayEgress(ctx context.Context, orgID string) {
 	}
 }
 
-// agentWireBytesKey carries the byte counter of an agent relay connection
-// response.
-type agentWireBytesKey struct{}
+type agentWireWriterKey struct{}
 
-// agentWireWriter counts the bytes written to an agent relay connection
-// response, so the relay can measure the bytes of each WriteFile request
-// frame on the wire.
+// agentWireWriter measures writes while the relay writer sends a metered frame.
 type agentWireWriter struct {
 	http.ResponseWriter
-	n *atomic.Int64
+	now    func() time.Time
+	mu     sync.Mutex
+	writes []relay.WireWrite
 }
 
 func (w *agentWireWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
-	w.n.Add(int64(n))
+	if n > 0 {
+		w.mu.Lock()
+		if w.writes != nil {
+			w.writes = append(w.writes, relay.WireWrite{Bytes: int64(n), At: w.now()})
+		}
+		w.mu.Unlock()
+	}
 	return n, err
+}
+
+// meterWrites captures each write's time before any later flush. It reports
+// the writes when the send settles, while the frame still holds its usage
+// drain registration.
+func (w *agentWireWriter) meterWrites(send func() error, onWritten func([]relay.WireWrite)) error {
+	w.mu.Lock()
+	w.writes = make([]relay.WireWrite, 0, 2) // Connect envelope and body.
+	w.mu.Unlock()
+
+	err := send()
+
+	w.mu.Lock()
+	writes := w.writes
+	w.writes = nil
+	w.mu.Unlock()
+	if len(writes) > 0 {
+		onWritten(writes)
+	}
+	return err
 }
 
 func (w *agentWireWriter) Flush() {
@@ -270,13 +295,3 @@ func (w *agentWireWriter) Flush() {
 }
 
 func (w *agentWireWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-// agentWireBytes returns the byte counter of the agent relay connection of
-// ctx, or nil without one.
-func agentWireBytes(ctx context.Context) func() int64 {
-	n, _ := ctx.Value(agentWireBytesKey{}).(*atomic.Int64)
-	if n == nil {
-		return nil
-	}
-	return n.Load
-}

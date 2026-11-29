@@ -24,7 +24,7 @@ import (
 // transport finished before the deadline, even if the waiter resumed later.
 // A frame that is queued when ctx ends may still be written later. The caller
 // then closes the stream.
-func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(n int64), acceptance time.Duration) error {
+func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), acceptance time.Duration) error {
 	deadline, _ := ctx.Deadline()
 	w := &confirmedWrite{stream: s, deadline: deadline, acceptance: acceptance, done: make(chan writeResult, 1)}
 	// Register before the frame can reach the writer. The pointer identifies
