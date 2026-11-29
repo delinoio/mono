@@ -286,7 +286,7 @@ func TestDevSessionEnds(t *testing.T) {
 	// the sandbox and returns the session to the queue; the third one fails it.
 	windowsProfile := devProfileProto("windows-dev", 0, 0)
 	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	w.useFakeWindowsTemplate(windowsProfile)
 	windowsProfile.WorkspacePath = `C:\work`
 	windowsProfileID := w.createProfile(t, windowsProfile)
 	failPreparation := make(chan struct{})
@@ -1135,7 +1135,7 @@ func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: profile.GuestOs}
+	w.useFakeWindowsTemplate(profile)
 	profile.WorkspacePath = workspace
 	owner := w.env.User(w.org.Member)
 	session := w.createSession(t, owner, w.createProfile(t, profile))

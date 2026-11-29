@@ -10,7 +10,9 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 )
 
 // workWorld is an organization with an ACTIVE OwnSand link.
@@ -27,6 +29,14 @@ func devProfileProto(name string, warm int32, priority sandrunv1.Priority) *sand
 		IdleTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(4 * time.Hour), MaxQueueWait: durationpb.New(time.Hour),
 		WarmCount: warm, Priority: priority,
 	}
+}
+
+// useFakeWindowsTemplate allows tests to exercise Windows guest behavior
+// against the fake OwnSand backend.
+func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
+	id := api.NewID()
+	w.fake.SetTemplate(w.osOrg, id, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: id}
 }
 
 func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) string {
