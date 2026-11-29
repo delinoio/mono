@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "ab60a104803940b4baf851e8f03dc0aaf8c6c0defe14d6d7c9018b8aaddcdeec",
+        "AGENTS.md": "6cc810f99b0c5ef9198448f9c46b27164a9360b8bc3ee3b4e5b5541a762b9a30",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8d9f8517adee6028be8ba0a9cd8869cf27d3dbc3ca56d1414c8ed4751afbe516",
         "SKILL.md": "71ed7794962fa6e803ee83030517b5b93a9f70fbfeb431ec4535c5480a8d8355",
@@ -144,7 +144,7 @@
         "rules/server-cache-lru.md": "1924b64561841923b88a657085097a0aeba3e0ba2d5470b9f5c15cc10d6ae70f",
         "rules/server-cache-react.md": "375e4f5ebd7c71b935246b21834a9acd41914b265264ad58529c5577a957d7fd",
         "rules/server-dedup-props.md": "0600c427c94fc0f2ae0dceed93bbc8a3183a7becd05c21d725afc9b881b5b0d4",
-        "rules/server-hoist-static-io.md": "885db01c921df60a827a78e4a272db0f599ccbb76095c19ea265a735818ed7b0",
+        "rules/server-hoist-static-io.md": "68215302ab92584fc55dbc9cefb1455afc168f11be19b794554947bced9c121e",
         "rules/server-no-shared-module-state.md": "4d869bf1cd2f1632e5ca4c0e64b1cf0e71c5f5a0f940bc8a22174d205e735ed7",
         "rules/server-parallel-fetching.md": "8c5d4447f40ec0ea6d6c733b4c88fbff185a1a3550930c08a80a1fe98267a04c",
         "rules/server-parallel-nested-fetching.md": "ad5d9656984d4a959997a2367bf59cc6632297b4634a1dd13a087939d83f30b3",
