@@ -56,6 +56,16 @@ async function start() {
                 return Code.Unauthenticated;
             }
           },
+          failWatchSessions: () => {
+            switch (mockSetting("sandcrew.mock-watch-sessions-error")) {
+              case "not_found":
+                return Code.NotFound;
+              case "unavailable":
+                return Code.Unavailable;
+              case "permission_denied":
+                return Code.PermissionDenied;
+            }
+          },
           failAgentOptions: () =>
             mockSetting("sandcrew.mock-agent-options-fail") === "true",
           removedSessionSecret: () =>
