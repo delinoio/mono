@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
 // Session is a fake agent session.
@@ -191,7 +192,7 @@ func (s *Sender) Send(t testing.TB, d Delivery) int {
 	tsText := strconv.FormatInt(ts, 10)
 	sig := d.Signature
 	if sig == "" {
-		key, err := codex.SecretKey(s.Secret)
+		key, err := webhook.StandardWebhookKey(s.Secret)
 		if err != nil {
 			t.Fatal(err)
 		}

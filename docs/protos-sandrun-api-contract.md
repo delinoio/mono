@@ -141,6 +141,7 @@ Each `GetAgentIntegration` response and each `ListAgentIntegrations` page use on
 An empty mask, an unsupported path such as a nested field, or a missing or mismatched selected member returns `invalid_argument`. A credential update requires at least one non-empty credential field and replaces only non-empty fields. Omitted credentials retain their values and timestamps. Responses expose only credential state.
 
 - A Cursor `pool_name` must be free of double quotes (`"`). When a name contains a double quote, create and update return `invalid_argument` with `invalid settings.cursor.pool_name: must not contain a double quote`.
+- A malformed `OPENAI_CODEX` `webhook_secret` returns `invalid_argument` for `openai_codex_credentials.webhook_secret` during create or update. See the [Codex webhook secret formats](servers-sandrun-api-foundation.md#openai-codex).
 - `OPENAI_CODEX` `api_key` (`AgentCredential` `API_KEY`, field 3 of `OpenAiCodexCredentials`) is an OpenAI API key of the project with the `api.agents.read` permission. The OpenAI `agent.session.action_required` webhook carries only the session ID and the action type, so `sandrun-api` reads the session's environment ID and remote URL with this key; the key stays in SandRun. The field and the enum value are additive changes of `v1`.
 
 ### Personal API key and dev session messages
