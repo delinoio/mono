@@ -768,6 +768,15 @@ export function createFakeApi({
         record("ListUsageSummary", req);
         await api.gates.get("ListUsageSummary");
         const { account } = load(req.billingAccountId);
+        if (req.year < 2000 || req.year > 9999) {
+          throw new ConnectError(
+            "year must be 2000 to 9999",
+            Code.InvalidArgument,
+          );
+        }
+        if (req.month < 1 || req.month > 12) {
+          throw new ConnectError("month must be 1 to 12", Code.InvalidArgument);
+        }
         const { year, month } = fixedUsageMonth ?? utcMonthOf(new Date());
         const rows =
           req.year === year && req.month === month ? account.usage : [];

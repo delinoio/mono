@@ -214,7 +214,7 @@ func (a *app) sessionExec(ctx context.Context, name string, args []string) error
 	fs.Var(&envs, "env", "environment variable KEY=VALUE (repeatable)")
 	cwd := fs.String("cwd", "", "working directory: an absolute guest path or a path relative to the workspace")
 	timeout := fs.String("timeout", "", "stop the command after this long, for example 10m")
-	rest, err := a.parseUntil(fs, args, 2)
+	rest, _, err := a.parseUntil(fs, args, 2)
 	if err != nil {
 		return err
 	}

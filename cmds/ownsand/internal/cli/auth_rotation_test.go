@@ -623,6 +623,54 @@ func TestInvalidGrantRotationDeadlinePrefersCancellation(t *testing.T) {
 	})
 }
 
+func TestInvalidGrantPollReadSharesAbsoluteDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const bound, poll = 150 * time.Millisecond, 50 * time.Millisecond
+		a := app{
+			env:    Env{RefreshAdoptWait: bound, RefreshAdoptPoll: poll},
+			logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		start := time.Now()
+		deadline := start.Add(bound)
+		sharingErr := errors.New("credential read: sharing violation")
+		reads := 0
+		rotated, err := a.awaitRefreshRotationUntil(t.Context(), deadline, func() (bool, error) {
+			reads++
+			// Model a Windows sharing-violation retry that remains blocked
+			// until the absolute adoption deadline.
+			time.Sleep(time.Until(deadline))
+			return false, sharingErr
+		})
+		if rotated || err != sharingErr || reads != 1 || time.Since(start) != bound {
+			t.Fatalf("got rotated=%v, error=%v, reads=%d, elapsed=%v", rotated, err, reads, time.Since(start))
+		}
+	})
+}
+
+func TestInvalidGrantPollReadStopsOnCancellation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const bound, poll = time.Second, 50 * time.Millisecond
+		a := app{
+			env:    Env{RefreshAdoptWait: bound, RefreshAdoptPoll: poll},
+			logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		reads := 0
+		rotated, err := a.awaitRefreshRotationUntil(ctx, time.Now().Add(bound), func() (bool, error) {
+			reads++
+			time.AfterFunc(time.Millisecond, cancel)
+			<-ctx.Done()
+			return true, nil
+		})
+		if rotated || !errors.Is(err, context.Canceled) || reads != 1 {
+			t.Fatalf("got rotated=%v, error=%v, reads=%d", rotated, err, reads)
+		}
+	})
+}
+
 func TestInvalidGrantRecoversAfterFinalRefreshRequest(t *testing.T) {
 	const bound, poll = 150 * time.Millisecond, 50 * time.Millisecond
 	for _, tc := range []struct {

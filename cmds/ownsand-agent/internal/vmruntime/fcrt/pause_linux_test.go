@@ -4,8 +4,10 @@ package fcrt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +30,8 @@ import (
 type recorder struct {
 	mu     sync.Mutex
 	events []string
+	// handleAPI overrides the default API response in scripted tests.
+	handleAPI func(http.ResponseWriter, *http.Request, string)
 	// rejectResume makes the fake API answer a Resumed state with an error.
 	rejectResume bool
 	// omitExitStatus makes the fake guest end an exec without an exit status.
@@ -157,6 +162,10 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 	api := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		rec.add("api " + req.Method + " " + req.URL.Path + " " + string(body))
+		if rec.handleAPI != nil {
+			rec.handleAPI(w, req, string(body))
+			return
+		}
 		if rec.rejectsResume() && strings.Contains(string(body), `"Resumed"`) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
@@ -335,6 +344,184 @@ func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
 			}
 			if apiPaused != tc.rejectResume {
 				t.Fatalf("fake Firecracker paused = %v, want %v", apiPaused, tc.rejectResume)
+			}
+		})
+	}
+}
+
+func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
+	t.Parallel()
+	const (
+		pause  = `PATCH /vm {"state":"Paused"}`
+		read   = "GET / "
+		resume = `PATCH /vm {"state":"Resumed"}`
+	)
+	type step struct {
+		request string
+		apply   vmAPIState
+		drop    bool
+		stall   bool
+		reject  bool
+		exit    bool
+	}
+	appliedPause := step{request: pause, apply: vmStatePaused, drop: true}
+	checkState := step{request: read}
+	applyResume := step{request: resume, apply: vmStateRunning}
+	rejectResume := step{request: resume, reject: true}
+	for _, tc := range []struct {
+		name           string
+		steps          []step
+		apiState       vmAPIState
+		pauseErr       error
+		cancelCapture  bool
+		wantPaused     bool
+		wantFailureLog bool
+	}{
+		{
+			name: "pause applied and reply lost", steps: []step{appliedPause, checkState, applyResume},
+			apiState: vmStateRunning, pauseErr: io.EOF,
+		},
+		{
+			name:     "pause timed out awaiting headers",
+			steps:    []step{{request: pause, apply: vmStatePaused, stall: true}, checkState, applyResume},
+			apiState: vmStateRunning, pauseErr: context.DeadlineExceeded,
+		},
+		{
+			name: "pause never applied", steps: []step{{request: pause, drop: true}, checkState},
+			apiState: vmStateRunning, pauseErr: io.EOF,
+		},
+		{
+			name: "pause explicitly rejected", steps: []step{{request: pause, reject: true}},
+			apiState: vmStateRunning,
+		},
+		{
+			name: "capture canceled before lost reply", steps: []step{appliedPause, checkState, applyResume},
+			apiState: vmStateRunning, pauseErr: io.EOF, cancelCapture: true,
+		},
+		{
+			name:     "resume rejected and source confirmed paused",
+			steps:    []step{appliedPause, checkState, rejectResume, checkState, applyResume},
+			apiState: vmStatePaused, pauseErr: io.EOF, wantPaused: true, wantFailureLog: true,
+		},
+		{
+			name:     "resume applied and reply lost",
+			steps:    []step{appliedPause, checkState, {request: resume, apply: vmStateRunning, drop: true}, checkState},
+			apiState: vmStateRunning, pauseErr: io.EOF,
+		},
+		{
+			name:     "first state check stalled",
+			steps:    []step{appliedPause, {request: read, stall: true}, applyResume},
+			apiState: vmStateRunning, pauseErr: io.EOF,
+		},
+		{
+			name:     "recovery requests all stalled",
+			steps:    []step{appliedPause, {request: read, stall: true}, {request: resume, stall: true}, {request: read, stall: true}},
+			apiState: vmStatePaused, pauseErr: io.EOF, wantFailureLog: true,
+		},
+		{
+			name: "source exited during pause", steps: []step{{request: pause, drop: true, exit: true}},
+			apiState: vmStateRunning, pauseErr: io.EOF,
+		},
+		{
+			name:     "source exited during final state read",
+			steps:    []step{appliedPause, checkState, rejectResume, {request: read, exit: true}},
+			apiState: vmStatePaused, pauseErr: io.EOF,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, log := newCapturingRuntime(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var next atomic.Int32
+			var paused atomic.Bool
+			exited := make(chan struct{})
+			rec := &recorder{handleAPI: func(w http.ResponseWriter, req *http.Request, body string) {
+				i := int(next.Add(1)) - 1
+				request := req.Method + " " + req.URL.Path + " " + body
+				if i >= len(tc.steps) || request != tc.steps[i].request {
+					t.Errorf("unexpected request %d: %s", i, request)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				step := tc.steps[i]
+				if step.apply != "" {
+					paused.Store(step.apply == vmStatePaused)
+				}
+				if step.exit {
+					close(exited)
+				}
+				if i == 0 && tc.cancelCapture {
+					cancel()
+				}
+				switch {
+				case step.drop:
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+				case step.stall:
+					<-req.Context().Done()
+				case step.reject:
+					w.WriteHeader(http.StatusBadRequest)
+				case req.Method == http.MethodGet:
+					state := vmStateRunning
+					if paused.Load() {
+						state = vmStatePaused
+					}
+					_ = json.NewEncoder(w).Encode(vmState{State: state})
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}}
+			v := startFakeVM(t, r, "s1", rec)
+			v.exited = exited
+			v.network = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+			if errors.Is(tc.pauseErr, context.DeadlineExceeded) {
+				v.api.hc.Timeout = 250 * time.Millisecond
+			}
+			if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("live disk"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			dir := filepath.Join(t.TempDir(), "snapshot")
+			start := time.Now()
+			info, err := r.Snapshot(ctx, v, dir)
+			if elapsed := time.Since(start); elapsed > snapshotPauseRecoveryTimeout+2*time.Second {
+				t.Errorf("snapshot recovery took %v", elapsed)
+			}
+			if tc.pauseErr != nil {
+				if !errors.Is(err, tc.pauseErr) || !strings.Contains(err.Error(), "PATCH /vm") {
+					t.Fatalf("snapshot error = %v, want original pause error wrapping %v", err, tc.pauseErr)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "PATCH /vm: HTTP 400") {
+				t.Fatalf("snapshot error = %v, want the HTTP rejection", err)
+			}
+			wantState := ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED
+			if tc.wantPaused {
+				wantState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			}
+			if info.SourceState != wantState || v.paused != tc.wantPaused || info.SizeBytes != 0 || info.HasMemoryState {
+				t.Fatalf("snapshot info = %+v, runtime paused = %v, want state %v, paused %v and no capture", info, v.paused, wantState, tc.wantPaused)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("snapshot directory has %d entries, error %v", len(files), err)
+			}
+			if paused.Load() != (tc.apiState == vmStatePaused) {
+				t.Errorf("API paused = %v, want state %s", paused.Load(), tc.apiState)
+			}
+			if logged := log.count(slog.LevelError, "recovery after lost snapshot pause reply failed") > 0; logged != tc.wantFailureLog {
+				t.Errorf("recovery failure logged = %v, want %v", logged, tc.wantFailureLog)
+			}
+			if tc.wantPaused {
+				if err := r.Resume(ctx, v); err != nil || v.paused || paused.Load() {
+					t.Fatalf("explicit resume: error %v, runtime paused %v, API paused %v", err, v.paused, paused.Load())
+				}
+			}
+			if got := int(next.Load()); got != len(tc.steps) {
+				t.Errorf("API received %d requests, want %d", got, len(tc.steps))
 			}
 		})
 	}

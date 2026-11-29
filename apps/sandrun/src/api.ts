@@ -154,6 +154,15 @@ export async function resetOrganizationWorkLists(
   organizationId: string,
   transport: Transport,
 ): Promise<void> {
+  await resetWorkLists(queryClient, transport, organizationId);
+}
+
+/** Clears cached work pages after a mutation ends work in an organization. */
+export async function resetWorkLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
   const methods: readonly DescMethodUnary[] = [
     WorkService.method.listRequests,
     WorkService.method.listRunners,
@@ -164,8 +173,8 @@ export async function resetOrganizationWorkLists(
       queryClient.resetQueries({
         queryKey: createConnectQueryKey({
           schema,
-          input: { organizationId },
           transport,
+          input: { organizationId },
           cardinality: "infinite",
         }),
       }),
