@@ -166,7 +166,10 @@ export function MembersPage() {
               {loaded.map((m) => {
                 const manageable = canManageMember(role, userId, m);
                 return (
-                  <li key={m.userId} className="list-row">
+                  <li
+                    key={m.userId}
+                    className={manageable ? "list-row member-row" : "list-row"}
+                  >
                     <div className="list-main">
                       <span className="list-title">
                         {displayName(m)}
@@ -188,7 +191,7 @@ export function MembersPage() {
                       </span>
                     </div>
                     {manageable ? (
-                      <div className="list-actions">
+                      <div className="list-actions member-actions">
                         <Select
                           label={t("members.roleOf", { name: displayName(m) })}
                           value={String(m.role)}

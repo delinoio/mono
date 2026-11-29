@@ -414,3 +414,163 @@ describe("member role submissions", () => {
     },
   );
 });
+
+describe("member row layout", () => {
+  for (const [width, duplicateNames] of [
+    [320, false],
+    [320, true],
+    [1024, false],
+    [1024, true],
+  ] as const) {
+    const names = duplicateNames ? "duplicate" : "unique";
+    test(`keeps ${names} member names and actions usable at ${width} CSS pixels`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const name = "W".repeat(100);
+      const roleLabel = `Role of ${name}`;
+      const removeLabel = duplicateNames
+        ? `Remove ${name} (${ADA})`
+        : `Remove ${name}`;
+      const rows = [
+        { removeLabel: "Remove Jun Park", id: null, short: true },
+        { removeLabel, id: duplicateNames ? ADA : null, short: false },
+      ];
+      if (duplicateNames) {
+        rows.push(
+          { removeLabel: removeAlex(FIRST_ALEX), id: FIRST_ALEX, short: true },
+          {
+            removeLabel: removeAlex(SECOND_ALEX),
+            id: SECOND_ALEX,
+            short: true,
+          },
+          {
+            removeLabel: `Remove ${name} (user-extra-003)`,
+            id: "user-extra-003",
+            short: false,
+          },
+        );
+      }
+
+      await browser.setViewport({ width, height: 950 });
+      await app.open(
+        `/member-row-identity.html?owner&long-name${duplicateNames ? "&collisions" : ""}`,
+      );
+      const members = screen.getByRole("list", "Members");
+      const targetRow = members
+        .getByRole("listitem")
+        .filter({ hasText: duplicateNames ? ADA : name });
+      const role = targetRow.getByRole("combobox", roleLabel, { exact: true });
+      const remove = targetRow.getByRole("button", removeLabel, {
+        exact: true,
+      });
+      await expect(role).toBeVisible();
+      await expect(remove).toBeVisible();
+
+      const layout = await browser.evaluate((rows) => {
+        const list = document.querySelector('ul[aria-label="Members"]')!;
+        const removeButtons = Array.from(
+          list.querySelectorAll('button[aria-label^="Remove "]'),
+        );
+        const doc = document.documentElement;
+        const isBeside = (left: DOMRect, right: DOMRect) =>
+          left.right <= right.left &&
+          left.top < right.bottom &&
+          right.top < left.bottom;
+
+        return {
+          viewportWidth: window.innerWidth,
+          documentFits: doc.scrollWidth === doc.clientWidth,
+          rows: rows.map(({ removeLabel, short }) => {
+            const remove = removeButtons.find(
+              (button) => button.getAttribute("aria-label") === removeLabel,
+            )!;
+            const row = remove.closest("li")!;
+            const rowBox = row.getBoundingClientRect();
+            const role = row
+              .querySelector('[role="combobox"]')!
+              .getBoundingClientRect();
+            const removeBox = remove.getBoundingClientRect();
+            const id = row.querySelector("code");
+            const isInsideRow = (box: DOMRect) =>
+              box.width > 0 &&
+              box.height > 0 &&
+              box.left >= rowBox.left - 0.5 &&
+              box.right <= rowBox.right + 0.5 &&
+              box.top >= rowBox.top - 0.5 &&
+              box.bottom <= rowBox.bottom + 0.5;
+
+            const textFits = (element: Element) => {
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              const boxes = Array.from(range.getClientRects());
+              return boxes.length > 0 && boxes.every(isInsideRow);
+            };
+
+            return {
+              removeLabel,
+              id: id?.textContent ?? null,
+              rowFits: rowBox.left >= 0 && rowBox.right <= doc.clientWidth,
+              nameFits: textFits(row.querySelector(".list-title")!),
+              idFits: id === null || textFits(id),
+              labelFits: textFits(row.querySelector("label")!),
+              roleFits: isInsideRow(role),
+              removeFits: isInsideRow(removeBox),
+              ...(short
+                ? {
+                    detailsBesideActions: isBeside(
+                      row.querySelector(".list-main")!.getBoundingClientRect(),
+                      row
+                        .querySelector(".member-actions")!
+                        .getBoundingClientRect(),
+                    ),
+                    controlsBesideEachOther: isBeside(role, removeBox),
+                  }
+                : {}),
+            };
+          }),
+        };
+      }, rows);
+      expect(layout).toEqual({
+        viewportWidth: width,
+        documentFits: true,
+        rows: rows.map(({ removeLabel, id, short }) => ({
+          removeLabel,
+          id,
+          rowFits: true,
+          nameFits: true,
+          idFits: true,
+          labelFits: true,
+          roleFits: true,
+          removeFits: true,
+          ...(short
+            ? { detailsBesideActions: true, controlsBesideEachOther: true }
+            : {}),
+        })),
+      });
+
+      await members
+        .getByRole("button", "Remove Jun Park", { exact: true })
+        .focus();
+      await browser.keyboard.press("Tab");
+      await expect(role).toBeFocused();
+      await targetRow.scrollIntoView();
+      await app.screenshot(`members-long-name-${names}-${width}`);
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByRole("listbox").getByRole("option", "Admin"),
+      ).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(role).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByRole("alertdialog", `${removeLabel}?`, { exact: true }),
+      ).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(remove).toBeFocused();
+    });
+  }
+});
