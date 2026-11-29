@@ -243,6 +243,7 @@ func buildBinaries(t *testing.T) string {
 
 func TestMain(m *testing.M) {
 	runRestartStandIn()
+	runLogtoStandIn()
 	code := m.Run()
 	if buildDir != "" {
 		_ = os.RemoveAll(buildDir)
@@ -547,30 +548,14 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	t.Cleanup(func() { logs.dump(t) })
 	work := t.TempDir()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: testKeyID, Algorithm: string(jose.ES256), Use: "sig"}}}
-	jwksJSON, err := json.Marshal(jwks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksFile := filepath.Join(work, "jwks.json")
-	if err := os.WriteFile(jwksFile, jwksJSON, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	s := &stack{t: t, bins: bins, key: key, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
-	apiEnv := []string{
+	s := &stack{t: t, bins: bins, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
+	apiEnv := append(s.fixtureLogtoEnv(work),
 		// The e2e clients connect to the server directly, so the TCP peer is
 		// the client address for rate limits.
 		"ALLOW_DIRECT_CLIENT_ADDRESS=true",
 		"LOG_LEVEL=debug",
-		"DATABASE_URL=" + dbtest.NewURL(t),
-		"LOGTO_ISSUER=" + testIssuer,
-		"LOGTO_JWKS_FILE=" + jwksFile,
-	}
+		"DATABASE_URL="+dbtest.NewURL(t),
+	)
 	if o.objects {
 		s.objects = newFakeS3(t)
 		apiEnv = append(apiEnv,
@@ -928,6 +913,32 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 			return fmt.Errorf("not healthy within %s: %w", budget, lastErr)
 		case <-time.After(healthPollInterval):
 		}
+	}
+}
+
+// fixtureLogtoEnv creates a signing key and configures the API child to
+// validate tokens issued by userToken.
+func (s *stack) fixtureLogtoEnv(work string) []string {
+	t := s.t
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: testKeyID, Algorithm: string(jose.ES256), Use: "sig"}}}
+	jwksJSON, err := json.Marshal(jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwksFile := filepath.Join(work, "jwks.json")
+	if err := os.WriteFile(jwksFile, jwksJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.key = key
+	return []string{
+		"LOGTO_ISSUER=" + testIssuer,
+		"LOGTO_JWKS_FILE=" + jwksFile,
+		"LOGTO_AUDIENCE=" + testAudience,
 	}
 }
 
