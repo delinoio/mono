@@ -97,7 +97,8 @@ type LedgerEntryKind int32
 
 const (
 	LedgerEntryKind_LEDGER_ENTRY_KIND_UNSPECIFIED LedgerEntryKind = 0
-	// Credit of 10 USD from a paid subscription period. Positive amount.
+	// Positive credit from an eligible USD subscription payment. The grant is
+	// the smaller of 10 USD and the tax-exclusive amount paid after discounts.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT LedgerEntryKind = 1
 	// Credit from a manual top-up (CreditService.CreateTopUp). Positive amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_MANUAL_TOP_UP LedgerEntryKind = 2

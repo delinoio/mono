@@ -971,7 +971,8 @@ export enum LedgerEntryKind {
   UNSPECIFIED = 0,
 
   /**
-   * Credit of 10 USD from a paid subscription period. Positive amount.
+   * Positive credit from an eligible USD subscription payment. The grant is
+   * the smaller of 10 USD and the tax-exclusive amount paid after discounts.
    *
    * @generated from enum value: LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT = 1;
    */
