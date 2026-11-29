@@ -232,11 +232,17 @@ export async function loadProject(root) {
   const seen = new Set();
   for (const locale of locales) {
     if (
+      typeof locale.lang !== "string" ||
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
       !locale.label?.trim() ||
       seen.has(locale.lang)
     )
       throw new Error("Invalid or duplicate language registry entry.");
+    try {
+      Intl.getCanonicalLocales(locale.lang);
+    } catch {
+      throw new Error(`Invalid language tag in registry: ${locale.lang}`);
+    }
     seen.add(locale.lang);
   }
   const messages = await json(join(root, `i18n/messages/${sourceLang}.json`));
