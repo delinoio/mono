@@ -1617,6 +1617,62 @@ describe("setup with inactive GitHub installations", () => {
 });
 
 describe("runners", () => {
+  test("reflects explicit states in Show ended runners", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/runners`);
+
+    const state = screen.getByRole("combobox", "State");
+    const showEnded = screen.getByRole("checkbox", "Show ended runners");
+    const runners = screen.getByRole("table", "Runners");
+    const busy = runners.getByRole("cell", "Busy", { exact: true });
+    const deleted = runners.getByRole("cell", "Deleted", { exact: true });
+
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "Deleted", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(deleted).toBeVisible();
+    await expect(busy).toBeHidden();
+    await app.screenshot("runners-filter-deleted");
+
+    await state.tap();
+    await screen.getByRole("option", "Busy", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeHidden();
+    await app.screenshot("runners-filter-busy");
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await showEnded.tap();
+    await expect(deleted).toBeVisible();
+
+    await state.tap();
+    await screen.getByRole("option", "Busy", { exact: true }).tap();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(deleted).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeVisible();
+    await app.screenshot("runners-filter-all-states");
+  });
+
   test("shows the new and existing outcomes after deleting a warm runner", async ({
     app,
     browser,

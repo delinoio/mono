@@ -78,6 +78,10 @@ export function RunnersPage() {
     [devices.data],
   );
   const stateFilter = state === ALL ? [] : [Number(state) as RunnerState];
+  const hasStateFilter = stateFilter.length > 0;
+  const effectiveIncludeEnded = hasStateFilter
+    ? stateFilter.some((s) => TERMINAL_RUNNER_STATES.has(s))
+    : includeEnded;
   const list = useInfiniteQuery(
     WorkService.method.listRunners,
     {
@@ -86,8 +90,7 @@ export function RunnersPage() {
       pageToken: "",
       runnerProfileId: effectiveProfileId,
       states: stateFilter,
-      includeEnded:
-        includeEnded || stateFilter.some((s) => TERMINAL_RUNNER_STATES.has(s)),
+      includeEnded: effectiveIncludeEnded,
     },
     {
       pageParamKey: "pageToken",
@@ -131,7 +134,8 @@ export function RunnersPage() {
         />
         <Checkbox
           label={t("runners.filter.showEnded")}
-          checked={includeEnded}
+          checked={effectiveIncludeEnded}
+          disabled={hasStateFilter}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
       </div>
