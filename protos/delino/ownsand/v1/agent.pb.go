@@ -1229,8 +1229,10 @@ type CapabilityReport struct {
 	Capabilities *DeviceCapabilities    `protobuf:"bytes,4,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// This connection can confirm completion of an earlier resume command.
 	ResumeFenceSupported bool `protobuf:"varint,5,opt,name=resume_fence_supported,json=resumeFenceSupported,proto3" json:"resume_fence_supported,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// This connection also accepts pause command IDs in FenceResume.
+	PauseFenceSupported bool `protobuf:"varint,6,opt,name=pause_fence_supported,json=pauseFenceSupported,proto3" json:"pause_fence_supported,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CapabilityReport) Reset() {
@@ -1294,6 +1296,13 @@ func (x *CapabilityReport) GetCapabilities() *DeviceCapabilities {
 func (x *CapabilityReport) GetResumeFenceSupported() bool {
 	if x != nil {
 		return x.ResumeFenceSupported
+	}
+	return false
+}
+
+func (x *CapabilityReport) GetPauseFenceSupported() bool {
+	if x != nil {
+		return x.PauseFenceSupported
 	}
 	return false
 }
@@ -2366,7 +2375,8 @@ func (x *ResumeSandboxCommand) GetSandboxId() string {
 	return ""
 }
 
-// Confirm that the named resume cannot start or change the sandbox again.
+// Confirm that the named command cannot start or change the sandbox again.
+// Use a pause ID only when the connection advertises pause fence support.
 type FenceResumeCommand struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SandboxId       string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
@@ -3063,7 +3073,7 @@ func (x *ImportSnapshotResult) GetSnapshot() *SnapshotStateEntry {
 type FenceResumeResult struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ResumeCommandId string                 `protobuf:"bytes,1,opt,name=resume_command_id,json=resumeCommandId,proto3" json:"resume_command_id,omitempty"`
-	// State read after the named resume cannot change the sandbox again.
+	// State read after the named command cannot change the sandbox again.
 	Sandbox       *SandboxStateEntry `protobuf:"bytes,2,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4211,13 +4221,14 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\fupdate_state\x18\x02 \x01(\x0e2#.delino.ownsand.v1.AgentUpdateStateR\vupdateState\x122\n" +
 	"\x15update_target_version\x18\x03 \x01(\tR\x13updateTargetVersion\"*\n" +
 	"\fHeartbeatAck\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\x99\x02\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\xcd\x02\n" +
 	"\x10CapabilityReport\x122\n" +
 	"\ahost_os\x18\x01 \x01(\x0e2\x19.delino.ownsand.v1.HostOsR\x06hostOs\x12+\n" +
 	"\x04arch\x18\x02 \x01(\x0e2\x17.delino.ownsand.v1.ArchR\x04arch\x12#\n" +
 	"\ragent_version\x18\x03 \x01(\tR\fagentVersion\x12I\n" +
 	"\fcapabilities\x18\x04 \x01(\v2%.delino.ownsand.v1.DeviceCapabilitiesR\fcapabilities\x124\n" +
-	"\x16resume_fence_supported\x18\x05 \x01(\bR\x14resumeFenceSupported\"\xf8\x02\n" +
+	"\x16resume_fence_supported\x18\x05 \x01(\bR\x14resumeFenceSupported\x122\n" +
+	"\x15pause_fence_supported\x18\x06 \x01(\bR\x13pauseFenceSupported\"\xf8\x02\n" +
 	"\x11SandboxStateEntry\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x125\n" +

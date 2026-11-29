@@ -881,7 +881,8 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 // ownership from billing, which otherwise keeps its mark until the sandbox
 // ends (see BillingEnforcer.resume). The ordering lock serializes caller
 // pauses with automatic resume dispatch on all instances. Even after the
-// command wait expires, an unresolved resume prevents caller adoption.
+// command wait expires, an unresolved resume prevents caller adoption and
+// an unresolved caller pause prevents automatic billing actions.
 func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxID string, pause bool) (*ownsandv1.Sandbox, error) {
 	orgID, err := normalizeID("organization_id", rawOrgID)
 	if err != nil {
@@ -914,7 +915,7 @@ func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxI
 	}
 	var sb *sandboxRow
 	err = h.withSandboxOrder(ctx, sandboxID, func(conn *pgx.Conn) error {
-		pending, err := pendingBillingResume(ctx, conn, orgID, sandboxID)
+		_, pending, err := pendingSandboxCommands(ctx, conn, orgID, sandboxID)
 		if err != nil {
 			return h.internal(ctx, "check pending billing resume", err)
 		}
@@ -922,8 +923,8 @@ func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxI
 			return errUnavailable("an automatic billing resume is still unresolved; retry the pause")
 		}
 		sb, err = h.pauseOrResumeSandbox(ctx, orgID, sandboxID, true, pauseOrResumeHooks{
-			enqueue: func(_ string, send func() error) error {
-				return h.enqueueCallerPause(ctx, conn, orgID, sandboxID, send)
+			enqueue: func(commandID string, send func() error) error {
+				return h.enqueueCallerPause(ctx, conn, orgID, sandboxID, commandID, send)
 			},
 			onSettled: func() error { return clearBillingPauseMark(ctx, conn, orgID, sandboxID) },
 		})
@@ -945,37 +946,6 @@ func clearBillingPauseMark(ctx context.Context, q db.Querier, orgID, sandboxID s
 }
 
 const callerPauseFinishTimeout = 5 * time.Second
-
-// enqueueCallerPause stages the ownership change on the connection that holds
-// the sandbox ordering lock. Finalize it before waiting for the agent result,
-// whose reconciliation can need the same row.
-func (s *Service) enqueueCallerPause(ctx context.Context, conn *pgx.Conn, orgID, sandboxID string, send func() error) error {
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return s.internal(ctx, "prepare PauseSandbox", err)
-	}
-	defer func() {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
-		defer cancel()
-		if err := tx.Rollback(rollbackCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			s.Logger.WarnContext(rollbackCtx, "caller_pause_rollback_failed", slog.String("sandbox_id", sandboxID), slog.Any("error", err))
-		}
-	}()
-	if err := clearBillingPauseMark(ctx, tx, orgID, sandboxID); err != nil {
-		return s.internal(ctx, "prepare PauseSandbox", err)
-	}
-	if err := send(); err != nil {
-		return err
-	}
-	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
-	defer cancel()
-	if err := tx.Commit(commitCtx); err != nil {
-		// The command is already queued. Keep its record for reconciliation.
-		s.Logger.ErrorContext(commitCtx, "internal_error", slog.String("op", "commit PauseSandbox"), slog.Any("error", err))
-		return connect.NewError(connect.CodeInternal, errors.New("internal error"))
-	}
-	return nil
-}
 
 type pauseOrResumeHooks struct {
 	// beforeSend rechecks billing eligibility. errBillingStale drops obsolete

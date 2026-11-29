@@ -2087,76 +2087,112 @@ func TestUpdateDefersToSandboxDuringTransfers(t *testing.T) {
 	}
 }
 
-type resumeGateRuntime struct {
+type pauseResumeGateRuntime struct {
 	vmruntime.Runtime
-	started chan struct{}
-	release chan struct{}
+	started   chan struct{}
+	release   chan struct{}
+	gatePause bool
 }
 
-func (r *resumeGateRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
+func (r *pauseResumeGateRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
+	if !r.gatePause {
+		if err := r.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Runtime.Resume(ctx, vm)
+}
+
+func (r *pauseResumeGateRuntime) Pause(ctx context.Context, vm vmruntime.VM) error {
+	if r.gatePause {
+		if err := r.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Runtime.Pause(ctx, vm)
+}
+
+func (r *pauseResumeGateRuntime) wait(ctx context.Context) error {
 	close(r.started)
 	select {
 	case <-r.release:
-		return r.Runtime.Resume(ctx, vm)
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
 func TestResumeFenceWaitsAcrossAgentChannels(t *testing.T) {
+	testSandboxFenceAcrossAgentChannels(t, false)
+}
+
+func TestPauseFenceWaitsAcrossAgentChannels(t *testing.T) {
+	testSandboxFenceAcrossAgentChannels(t, true)
+}
+
+func testSandboxFenceAcrossAgentChannels(t *testing.T, pause bool) {
+	t.Helper()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
-	var gate *resumeGateRuntime
+	var gate *pauseResumeGateRuntime
 	h := startWith(t, cp, st, id, func(o *Options) {
-		gate = &resumeGateRuntime{Runtime: o.Runtime, started: make(chan struct{}), release: make(chan struct{})}
+		gate = &pauseResumeGateRuntime{Runtime: o.Runtime, started: make(chan struct{}), release: make(chan struct{}), gatePause: pause}
 		o.Runtime = gate
 	})
-	h.wait(0, "resume fence capability", func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetCapabilityReport().GetResumeFenceSupported()
+	h.wait(0, "sandbox fence capabilities", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCapabilityReport().GetResumeFenceSupported() && e.GetCapabilityReport().GetPauseFenceSupported()
 	})
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
 		t.Fatalf("create: %v", res.GetError())
 	}
-	if res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
+	commandID, _ := uuidv7.NewString()
+	pauseCommand := &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
 		PauseSandbox: &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID},
-	}}); res.GetSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-		t.Fatalf("pause: %v", res)
+	}}
+	running, paused := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	before, after := running, paused
+	cmd := pauseCommand
+	if !pause {
+		if res := h.command(pauseCommand); res.GetSandbox().GetSandbox().GetState() != paused {
+			t.Fatalf("pause: %v", res)
+		}
+		cmd = &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ResumeSandbox{
+			ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID},
+		}}
+		before, after = paused, running
 	}
-	resumeID, _ := uuidv7.NewString()
-	if !cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: &ownsandv1.AgentCommand{
-		CommandId: resumeID,
-		Command:   &ownsandv1.AgentCommand_ResumeSandbox{ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID}},
-	}}}) {
+	cmd.CommandId = commandID
+	if !cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}) {
 		t.Fatal("no original channel")
 	}
 	select {
 	case <-gate.started:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the resume did not reach the runtime")
+		t.Fatal("the command did not reach the runtime")
 	}
 	from := cp.Received()
 	cp.Current().Close()
-	h.wait(from, "replacement channel's PAUSED report", func(e *ownsandv1.AgentEnvelope) bool {
+	h.wait(from, "replacement channel's pre-command state report", func(e *ownsandv1.AgentEnvelope) bool {
 		for _, entry := range e.GetStateReport().GetSandboxes() {
-			if entry.GetSandboxId() == sandboxID && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			if entry.GetSandboxId() == sandboxID && entry.GetState() == before {
 				return true
 			}
 		}
 		return false
 	})
 
-	fence := &ownsandv1.FenceResumeCommand{SandboxId: sandboxID, ResumeCommandId: resumeID}
+	fence := &ownsandv1.FenceResumeCommand{SandboxId: sandboxID, ResumeCommandId: commandID}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if res, err := h.agent.fenceResume(ctx, fence); res != nil || err == nil || errorDetail(err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
-		t.Fatalf("fence while resume is blocked = %v, %v", res, err)
+		t.Fatalf("fence while the command is blocked = %v, %v", res, err)
 	}
 	close(gate.release)
 	res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_FenceResume{FenceResume: fence}})
-	if ack := res.GetFenceResume(); res.GetError() != nil || ack.GetResumeCommandId() != resumeID ||
-		ack.GetSandbox().GetSandboxId() != sandboxID || ack.GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("fence after releasing the resume = %v", res)
+	if ack := res.GetFenceResume(); res.GetError() != nil || ack.GetResumeCommandId() != commandID ||
+		ack.GetSandbox().GetSandboxId() != sandboxID || ack.GetSandbox().GetState() != after {
+		t.Fatalf("fence after releasing the command = %v", res)
 	}
 }
 

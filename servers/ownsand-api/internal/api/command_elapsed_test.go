@@ -24,7 +24,7 @@ func TestCommandGraceIgnoresForwardWallStep(t *testing.T) {
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
 	svc := env.App.Service
-	agentB, commandID, sandboxID := pauseWithLostResult(t, env, org)
+	agentB, commandID, sandboxID := resumeWithLostResult(t, env, org)
 
 	env.Clock.Advance(api.DefaultCommandGrace - 10*time.Second)
 	env.Clock.StepWall(10 * time.Minute)
@@ -37,8 +37,8 @@ func TestCommandGraceIgnoresForwardWallStep(t *testing.T) {
 		t.Fatalf("expiry log lines after a forward wall step = %d, want 0", got)
 	}
 
-	sendPauseResult(agentB, commandID, sandboxID)
-	waitState(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	sendResumeResult(agentB, commandID, sandboxID)
+	waitState(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	if got := svc.PendingCommands(); got != 0 {
 		t.Fatalf("pending commands after the result = %d, want 0", got)
 	}
@@ -58,7 +58,7 @@ func TestCommandGraceIgnoresBackwardWallStep(t *testing.T) {
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
 	svc := env.App.Service
-	agentB, commandID, sandboxID := pauseWithLostResult(t, env, org)
+	agentB, commandID, sandboxID := resumeWithLostResult(t, env, org)
 
 	env.Clock.StepWall(-10 * time.Minute)
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
@@ -68,10 +68,10 @@ func TestCommandGraceIgnoresBackwardWallStep(t *testing.T) {
 	testenv.Eventually(t, "the record expired after a backward wall step", func() bool { return svc.PendingCommands() == 0 })
 	testenv.Eventually(t, "the sweep logged the expiry", func() bool { return countLogs(env, `"msg":"agent_commands_expired"`) == 1 })
 
-	sendPauseResult(agentB, commandID, sandboxID)
+	sendResumeResult(agentB, commandID, sandboxID)
 	testenv.Eventually(t, "the late result was ignored", func() bool { return countLogs(env, `"msg":"agent_command_result_unknown"`) == 1 })
 	time.Sleep(200 * time.Millisecond)
-	if sb := getSandbox(t, org.OwnerClient, org.ID, sandboxID); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if sb := getSandbox(t, org.OwnerClient, org.ID, sandboxID); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("the ignored result changed the sandbox: %v", sb.GetState())
 	}
 }
@@ -88,14 +88,14 @@ func TestCommandGraceTakeRejectsExpiredBeforeSweep(t *testing.T) {
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
 	svc := env.App.Service
-	agentB, commandID, sandboxID := pauseWithLostResult(t, env, org)
+	agentB, commandID, sandboxID := resumeWithLostResult(t, env, org)
 
 	env.Clock.StepWall(-10 * time.Minute)
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
 	if got := svc.PendingCommands(); got != 1 {
 		t.Fatalf("the slowed sweep removed the record: %d", got)
 	}
-	sendPauseResult(agentB, commandID, sandboxID)
+	sendResumeResult(agentB, commandID, sandboxID)
 	testenv.Eventually(t, "the expired result was ignored by take", func() bool { return countLogs(env, `"msg":"agent_command_result_unknown"`) == 1 })
 	if got := svc.PendingCommands(); got != 0 {
 		t.Fatalf("take left the expired record: %d", got)
