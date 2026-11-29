@@ -93,6 +93,9 @@ type sandbox struct {
 	createCancel context.CancelFunc
 	// ending is true while the agent itself stops the VM.
 	ending bool
+	// createExpiryClaimed records that Tick owns the expiry of a create.
+	// The command reports progress while Tick waits for the command lock.
+	createExpiryClaimed bool
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
@@ -690,8 +693,8 @@ func validateCreate(cmd *ownsandv1.CreateSandboxCommand) error {
 
 // existingCreateLocked handles a create for an id that already has a record.
 // found is false when the id is unknown. A deleted or terminal record yields a
-// failed-precondition error; a live record yields its current entry, like a
-// repeated create command. The caller must hold m.mu.
+// failed-precondition error except for a maximum TTL end. A live record
+// or maximum TTL end yields its current entry. The caller must hold m.mu.
 func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxStateEntry, err error, found bool) {
 	sb, ok := m.sandboxes[id]
 	if !ok {
@@ -701,6 +704,9 @@ func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxState
 		return nil, nil, false
 	}
 	entry = sb.rec.Entry(m.epoch)
+	if sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
+		return entry, nil, true
+	}
 	if sb.rec.DeleteMarker || sb.rec.Terminal() {
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox was deleted before its create"), true
 	}
@@ -714,6 +720,7 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		return nil, err
 	}
 	id := cmd.GetSandboxId()
+	deadline := cmd.GetMaxDeadline().AsTime()
 	m.mu.Lock()
 	if entry, err, found := m.existingCreateLocked(id); found {
 		m.mu.Unlock()
@@ -722,7 +729,8 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	gate := m.gate
 	m.mu.Unlock()
 	release := func() {}
-	if gate != nil {
+	expired := !m.now().Before(deadline)
+	if gate != nil && !expired {
 		r, err := gate.BeginCreate()
 		if err != nil {
 			return nil, err
@@ -746,9 +754,12 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
 	}
-	if err := m.checkLimitsLocked(cmd); err != nil {
-		m.mu.Unlock()
-		return nil, err
+	expired = expired || !m.now().Before(deadline)
+	if !expired {
+		if err := m.checkLimitsLocked(cmd); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
 	}
 	spec := vmruntime.Spec{
 		SandboxID:            id,
@@ -758,10 +769,15 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		GuestOS:              cmd.GetGuestOs(),
 		MemoryRestoreAllowed: cmd.GetMemoryRestoreAllowed(),
 	}
+	var snapshotID string
 	switch src := cmd.GetSource().(type) {
 	case *ownsandv1.CreateSandboxCommand_BaseImage:
 		spec.BaseImage = src.BaseImage
 	case *ownsandv1.CreateSandboxCommand_SnapshotId:
+		snapshotID = src.SnapshotId
+		if expired {
+			break
+		}
 		snap, ok := m.snapshots[src.SnapshotId]
 		if !ok || !snap.usable() {
 			m.mu.Unlock()
@@ -785,11 +801,13 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		GuestOS:     cmd.GetGuestOs(),
 		BaseImage:   spec.BaseImage,
 		CreateTime:  now,
-		MaxDeadline: cmd.GetMaxDeadline().AsTime(),
+		MaxDeadline: deadline,
 		IdleTTL:     cmd.GetIdleTtl().AsDuration(),
 	}}
-	if spec.Snapshot != nil {
-		sb.rec.SnapshotID = spec.Snapshot.SnapshotID
+	sb.rec.SnapshotID = snapshotID
+	if expired || !now.Before(deadline) {
+		sb.rec.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+		sb.rec.EndReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
@@ -809,20 +827,31 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		m.logger.Error("sandbox record failed", "sandbox_id", id, "error", err)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the sandbox")
 	}
+	if entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED, entry)
+		return entry, nil
+	}
 	if outbox != nil {
 		outbox.SendSandboxUpdate(entry)
 	}
 	m.logger.Info("sandbox creating", "sandbox_id", id, "vcpu_count", sb.rec.VCPUCount, "memory_mib", sb.rec.MemoryMiB, "disk_gib", sb.rec.DiskGiB, "network_mode", sb.rec.NetworkMode.String())
 
+	if !m.now().Before(deadline) {
+		return m.endExpiredCreate(sb)
+	}
 	vm, err := m.rt.Create(cctx, spec)
 	if err != nil {
 		m.logger.Warn("sandbox create failed", "sandbox_id", id, "error", err)
 		m.mu.Lock()
 		if m.removing || sb.ending || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 			// The operation that took over the sandbox handles its end.
-			entry := sb.rec.Entry(m.epoch)
+			entry, err := m.interruptedCreateLocked(sb)
 			m.mu.Unlock()
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+			return entry, err
+		}
+		if !m.now().Before(deadline) {
+			m.mu.Unlock()
+			return m.endExpiredCreate(sb)
 		}
 		// The runtime cleans up a failed create itself, but a runtime whose
 		// stop failed keeps the VM handle and files. Tick retries the stop
@@ -853,6 +882,40 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	return m.publishRunning(ctx, sb, vm)
 }
 
+// interruptedCreateLocked reports the state owned by a concurrent end.
+// The caller holds m.mu.
+func (m *Manager) interruptedCreateLocked(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+	entry := sb.rec.Entry(m.epoch)
+	if sb.createExpiryClaimed && !m.removing {
+		// A command error can turn CREATING into CREATE_FAILED on the control
+		// plane before Tick has the command lock to report expiry.
+		return entry, nil
+	}
+	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+}
+
+// endExpiredCreate ends an expired startup while the caller holds sb.cmdMu.
+func (m *Manager) endExpiredCreate(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+	m.mu.Lock()
+	if m.removing || sb.ending || m.sandboxes[sb.rec.SandboxID] != sb {
+		entry, err := m.interruptedCreateLocked(sb)
+		m.mu.Unlock()
+		return entry, err
+	}
+	sb.ending = true
+	previous := sb.rec.Entry(m.epoch)
+	m.mu.Unlock()
+	reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+	entry, err := m.endLocked(context.Background(), sb, finalStateFor(reason), reason)
+	if err != nil {
+		m.logger.Error("end expired sandbox create failed; retrying on a later tick", "sandbox_id", sb.rec.SandboxID, "error", err)
+		// Tick can retry from the last saved state. Report that state so the
+		// control plane can still apply the later TTL end.
+		return previous, nil
+	}
+	return entry, nil
+}
+
 // commitCreateFailureLocked keeps the saved CREATING record visible until
 // the cleanup marker and failed-create transition commit. The caller holds
 // m.mu and checks that the failed create still owns the sandbox.
@@ -881,10 +944,11 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 //
 // A delete or a TTL end that took over (sb.ending, or a record that left
 // CREATING) keeps control of the teardown: publishRunning commits
-// nothing more and returns ABORTED, and that end stops the VM after the create
-// released sb.cmdMu. When the attempts run out or the context ends before
-// a retry, the create claims teardown if it still owns the sandbox and ends
-// it as CREATE_FAILED, which stops the VM. If teardown fails, the manager
+// nothing more, and that end stops the VM after the create releases sb.cmdMu.
+// If the maximum deadline passes, the create ends the sandbox as expired.
+// When the attempts run out or the context ends before a retry, the create
+// claims teardown if it still owns the sandbox and stops the VM as
+// CREATE_FAILED. If teardown fails, the manager
 // clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
 // tick, a delete or the VM exit can end it later.
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
@@ -901,6 +965,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			lastErr = errSandboxGone
 			break
 		}
+		if !m.now().Before(sb.rec.MaxDeadline) {
+			m.mu.Unlock()
+			return m.endExpiredCreate(sb)
+		}
 		if attempt > 1 && ctx.Err() != nil {
 			m.mu.Unlock()
 			break
@@ -912,6 +980,12 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
 		})
 		if err == nil {
+			// A slow save can cross the deadline. Keep RUNNING private
+			// until the deadline check allows publication.
+			if !m.now().Before(sb.rec.MaxDeadline) {
+				m.mu.Unlock()
+				return m.endExpiredCreate(sb)
+			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
 			entry, outbox := sb.rec.Entry(m.epoch), m.outbox
@@ -937,10 +1011,14 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 	// Tick can claim teardown while the create still holds sb.cmdMu.
 	m.mu.Lock()
 	if errors.Is(lastErr, errSandboxGone) || !live() {
-		entry := sb.rec.Entry(m.epoch)
+		entry, err := m.interruptedCreateLocked(sb)
 		m.mu.Unlock()
 		m.logger.Warn("sandbox ended during its create; the end stops the VM", "sandbox_id", id)
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+		return entry, err
+	}
+	if !m.now().Before(sb.rec.MaxDeadline) {
+		m.mu.Unlock()
+		return m.endExpiredCreate(sb)
 	}
 	sb.ending = true
 	m.mu.Unlock()
@@ -1360,6 +1438,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		if !m.removing && sb.rec.Live() {
 			if reason := sb.rec.endReasonAt(now); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 				sb.ending = true
+				sb.createExpiryClaimed = sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 				if sb.createCancel != nil {
 					sb.createCancel()
 				}
