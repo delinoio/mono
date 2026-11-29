@@ -117,7 +117,9 @@ async function failContinuationIfConfigured() {
 
 function recordToken(key: string, token: string) {
   const tokens = JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
-  sessionStorage.setItem(key, JSON.stringify([...tokens, token]));
+  tokens.push(token);
+  sessionStorage.setItem(key, JSON.stringify(tokens));
+  return tokens.length;
 }
 
 function holdCredentialRequest(name: "create" | "list" | "refresh") {
@@ -1168,7 +1170,14 @@ export function createMockTransport(): Transport {
         (method.name === "ListSnapshots" || method.name === "ListTemplates")
       ) {
         const { pageToken = "" } = input as { pageToken?: string };
-        recordToken(`ownsand-e2e-${method.name}-tokens`, pageToken);
+        const requestCount = recordToken(
+          `ownsand-e2e-${method.name}-tokens`,
+          pageToken,
+        );
+        const exportPhase =
+          method.name === "ListSnapshots"
+            ? sessionStorage.getItem("ownsand-e2e-snapshot-export-phase")
+            : null;
         if (
           pageToken !== "" &&
           sessionStorage.getItem("ownsand-e2e-source-fault") === method.name
@@ -1255,9 +1264,6 @@ export function createMockTransport(): Transport {
           "ownsand-e2e-later-snapshot",
           snapshot.snapshotId,
         );
-        const exportPhase = sessionStorage.getItem(
-          "ownsand-e2e-snapshot-export-phase",
-        );
         if (exportPhase !== "exporting") {
           const completionTokenKey = "ownsand-e2e-snapshot-completion-token";
           if (
@@ -1267,6 +1273,10 @@ export function createMockTransport(): Transport {
             sessionStorage.getItem(completionTokenKey) === null
           ) {
             sessionStorage.setItem(completionTokenKey, pageToken);
+            sessionStorage.setItem(
+              "ownsand-e2e-snapshot-completion-request-count",
+              String(requestCount),
+            );
           }
           return response;
         }

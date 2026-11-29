@@ -2,6 +2,7 @@
 import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { POLL_INTERVAL_MS } from "../src/api.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const LATER_TEMPLATE = "Template 201";
@@ -336,6 +337,14 @@ describe("snapshot and template pagination", () => {
         (await sources.tokens("ListSnapshots")).find(Boolean) ?? "";
       expect(showMoreToken).toBeTruthy();
 
+      // Wait for a continuation poll in addition to the Show more request.
+      await expect
+        .poll(
+          async () =>
+            (await sources.tokens("ListSnapshots")).filter(Boolean).length,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThanOrEqual(2);
       await browser.evaluate(() => {
         sessionStorage.setItem("ownsand-e2e-snapshot-export-phase", "complete");
         return true;
@@ -346,6 +355,19 @@ describe("snapshot and template pagination", () => {
       await expect(exportButton).toBeVisible();
       expect(await sources.value("snapshot-completion-token")).toBe(
         showMoreToken,
+      );
+
+      // Observe a full polling interval before Export triggers its own refresh.
+      await browser.evaluate(async (delay) => {
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        return true;
+      }, POLL_INTERVAL_MS + 100);
+      const snapshotTokens = await sources.tokens("ListSnapshots");
+      expect([...new Set(snapshotTokens.filter(Boolean))]).toEqual([
+        showMoreToken,
+      ]);
+      expect(snapshotTokens).toHaveLength(
+        Number(await sources.value("snapshot-completion-request-count")),
       );
 
       await exportButton.tap();
