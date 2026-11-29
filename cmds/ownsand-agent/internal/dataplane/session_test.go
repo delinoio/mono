@@ -184,7 +184,7 @@ func TestSessionServesExec(t *testing.T) {
 		}
 	}
 	// A frame for another sandbox is rejected.
-	c.send(datapath.MustNewFrame(6, newID(t), w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(6, newID(t), w.execReq("/bin/sh", "-c", ":")))
 	if f := c.next(); f.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED {
 		t.Fatalf("other sandbox %v", f)
 	}
@@ -244,7 +244,7 @@ func TestSessionIdleAndLabel(t *testing.T) {
 		w := newWorld(t)
 		const idle = time.Hour
 		c, s := idleSession(t, w, idle)
-		c.send(datapath.MustNewFrame(5, w.sandbox, w.execReq("/bin/true")))
+		c.send(datapath.MustNewFrame(5, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 		for {
 			f := c.next()
 			if f.GetStreamId() != 5 || f.GetExecEvent() == nil {
@@ -407,7 +407,7 @@ func TestSessionRejectsRequestAfterIdleEnd(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const streamID = 7
-	frame := datapath.MustNewFrame(streamID, w.sandbox, w.execReq("/bin/true"))
+	frame := datapath.MustNewFrame(streamID, w.sandbox, w.execReq("/bin/sh", "-c", ":"))
 	for _, tc := range []struct {
 		name        string
 		endIdle     bool
