@@ -1855,6 +1855,61 @@ describe("mock billing", () => {
     expect(after.billing?.blockedSince).toEqual(before.billing?.blockedSince);
   });
 
+  test("retains the billing pause through nonpayment and skips a sandbox deleted before recovery", async () => {
+    const transport = createMockTransport({
+      billing: { [organizationId]: MockBillingState.Suspended },
+      extraSandboxes: 1,
+    });
+    const client = createClient(BillingService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+    const { billing: before } = await client.getBillingStatus({
+      organizationId,
+    });
+    const { sandboxes: suspended } = await sandboxes.listSandboxes({
+      organizationId,
+    });
+    const extra = suspended.find((sandbox) => sandbox.labels.extra === "0")!;
+    expect(
+      suspended.find((sandbox) => sandbox.sandboxId === MOCK_IDS.runningSandbox)
+        ?.state,
+    ).toBe(SandboxState.PAUSED);
+    expect(extra.state).toBe(SandboxState.PAUSED);
+
+    await client.unlinkBillingAccount({ organizationId });
+    const { billing: nonpaying } = await client.linkBillingAccount({
+      organizationId,
+      billingAccountId: MOCK_IDS.labBillingAccount,
+    });
+    expect(nonpaying?.blockedSince).toEqual(before?.blockedSince);
+    expect(nonpaying?.phase).toBe(BillingPhase.SUSPENDED);
+    const { sandbox: stillPaused } = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: extra.sandboxId,
+    });
+    expect(stillPaused?.state).toBe(SandboxState.PAUSED);
+
+    const deleted = await sandboxes.deleteSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.runningSandbox,
+    });
+    await client.unlinkBillingAccount({ organizationId });
+    await client.linkBillingAccount({
+      organizationId,
+      billingAccountId: MOCK_IDS.acmeBillingAccount,
+    });
+    expect(
+      await sandboxes.getSandbox({
+        organizationId,
+        sandboxId: MOCK_IDS.runningSandbox,
+      }),
+    ).toMatchObject({ sandbox: deleted.sandbox });
+    const { sandbox: recovered } = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: extra.sandboxId,
+    });
+    expect(recovered?.state).toBe(SandboxState.RUNNING);
+  });
+
   test("an ownership transfer removes the link", async () => {
     const transport = createMockTransport();
     await createClient(OrganizationService, transport).transferOwnership({

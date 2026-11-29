@@ -291,6 +291,8 @@ interface OrgState {
   tokens: EnrollmentToken[];
   apiKeys: ApiKey[];
   sandboxes: Sandbox[];
+  /** Billing retains ownership after resume until the caller pauses or the sandbox ends. */
+  billingPausedSandboxIds: Set<string>;
   /**
    * Create idempotency bookkeeping, kept apart from the user-visible sandbox
    * labels. Each key reserves the sandbox and encoded request for 24 hours.
@@ -360,7 +362,10 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
       };
       // Like the suspension worker: running sandboxes are paused.
       for (const s of org.sandboxes) {
-        if (s.state === SandboxState.RUNNING) s.state = SandboxState.PAUSED;
+        if (s.state === SandboxState.RUNNING) {
+          org.billingPausedSandboxIds.add(s.sandboxId);
+          s.state = SandboxState.PAUSED;
+        }
       }
       return;
   }
@@ -398,6 +403,7 @@ function emptyOrg(id: string, name: string, createTime: Timestamp): OrgState {
     tokens: [],
     apiKeys: [],
     sandboxes: [],
+    billingPausedSandboxIds: new Set(),
     createKeys: new Map(),
     snapshots: [],
     templates: [],
@@ -994,13 +1000,6 @@ export function createMockTransport(
 ): Transport {
   const userId = options.userId ?? MOCK_USER;
   const orgs = seed(options.northwindReadySnapshot ?? false);
-  for (const [orgId, state] of Object.entries({
-    ...DEFAULT_BILLING,
-    ...options.billing,
-  })) {
-    const org = orgs.get(orgId);
-    if (org !== undefined) applyBillingState(org, state);
-  }
   const acmeOrg = orgs.get(MOCK_IDS.acme);
   if (acmeOrg !== undefined) {
     for (let i = 0; i < (options.extraMembers ?? 0); i++) {
@@ -1095,6 +1094,13 @@ export function createMockTransport(
         }),
       );
     }
+  }
+  for (const [orgId, state] of Object.entries({
+    ...DEFAULT_BILLING,
+    ...options.billing,
+  })) {
+    const org = orgs.get(orgId);
+    if (org !== undefined) applyBillingState(org, state);
   }
   for (const org of orgs.values()) {
     for (const device of org.devices) {
@@ -1692,6 +1698,7 @@ export function createMockTransport(
             s.state !== SandboxState.DELETED
           ) {
             s.state = SandboxState.DELETED;
+            org.billingPausedSandboxIds.delete(s.sandboxId);
             delete s.lastKnownState;
             s.endReason = SandboxEndReason.DEVICE_REMOVED;
             s.endTime = endTime;
@@ -1950,6 +1957,7 @@ export function createMockTransport(
           s.state !== SandboxState.FAILED
         ) {
           s.state = SandboxState.DELETED;
+          org.billingPausedSandboxIds.delete(s.sandboxId);
           delete s.lastKnownState;
           s.endReason = SandboxEndReason.DELETED_BY_CALLER;
           s.endTime = ts();
@@ -1974,6 +1982,7 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         }
+        org.billingPausedSandboxIds.delete(s.sandboxId);
         s.state = SandboxState.PAUSED;
         return { sandbox: s };
       },
@@ -2197,6 +2206,14 @@ export function createMockTransport(
         // block start is kept, so relinking never restarts the 3 days.
         if (billing.phase === BillingPhase.ALLOWED) {
           org.billing.blockedSinceMs = undefined;
+          for (const sandbox of org.sandboxes) {
+            if (
+              sandbox.state === SandboxState.PAUSED &&
+              org.billingPausedSandboxIds.has(sandbox.sandboxId)
+            ) {
+              sandbox.state = SandboxState.RUNNING;
+            }
+          }
         }
         return { billing, billingAccountName: account.name };
       },
