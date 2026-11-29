@@ -153,6 +153,10 @@ func run() (runErr error) {
 	if cfg.R2.Enabled {
 		objects = &objectstore.R2{Endpoint: cfg.R2.Endpoint, Bucket: cfg.R2.Bucket, AccessKeyID: cfg.R2.AccessKeyID, SecretAccessKey: cfg.R2.SecretAccessKey}
 	}
+	// Post-commit unlinks may run through the public drain, after both
+	// the signal context and the background workers have stopped.
+	billingUnlinkCtx, stopBillingUnlinks := context.WithCancel(context.Background())
+	defer stopBillingUnlinks()
 	a, err := app.New(app.Options{
 		DB:     database,
 		Logger: logger,
@@ -172,6 +176,7 @@ func run() (runErr error) {
 		Objects:               objects,
 		SnapshotPartSizeBytes: cfg.SnapshotPartSizeBytes,
 		UsageClient:           usageClient,
+		BillingUnlinkContext:  billingUnlinkCtx,
 		WriteOwnerUnlinks:     cfg.Accounts.WriteOwnerUnlinks,
 		// The metrics are recorded whether or not the internal listener
 		// runs.
@@ -183,7 +188,7 @@ func run() (runErr error) {
 
 	return withStartupSockets(ctx, cfg, net.Listen, net.ListenPacket,
 		func(listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
-			return serveBoundSockets(ctx, stop, cfg, tel, a, listener, udp, metricsListener)
+			return serveBoundSockets(ctx, stop, cfg, tel, a, listener, udp, metricsListener, stopBillingUnlinks)
 		})
 }
 
@@ -242,7 +247,7 @@ func withStartupSockets(ctx context.Context, cfg config.Config,
 }
 
 func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, a *app.App,
-	listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
+	listener net.Listener, udp net.PacketConn, metricsListener net.Listener, stopBillingUnlinks context.CancelFunc) error {
 	logger := tel.Logger
 	stunServer := stun.New(logger, cfg.STUNRateBytesPerSecond, cfg.STUNRateBurstBytes)
 	srv := newServer(a.Handler(), logger)
@@ -278,7 +283,7 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport))
-	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, a, metricsSrv, metricsListener)
+	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)
 }
 
 func finalizeRun(logger *slog.Logger, runErr error, shutdownTelemetry func(context.Context) error) {
@@ -298,7 +303,7 @@ func finalizeRun(logger *slog.Logger, runErr error, shutdownTelemetry func(conte
 // runServers drains public HTTP and finishes usage before closing metrics.
 // A metrics failure starts the same shutdown as a termination signal.
 func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listener net.Listener, logger *slog.Logger,
-	timeout time.Duration, beforeDrain func(), usage usageFinisher, metricsSrv *http.Server, metricsListener net.Listener) error {
+	timeout time.Duration, beforeDrain func(), afterDrain func(), usage usageFinisher, metricsSrv *http.Server, metricsListener net.Listener) error {
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -329,6 +334,7 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 		}
 	}
 	err := serve(serveCtx, stop, srv, listener, logger, timeout, beforeDrain)
+	afterDrain()
 	usageErr := finishUsage(usage, logger, usageFlushTimeout, usageDrainTimeout)
 	if metricsDone == nil {
 		return errors.Join(err, usageErr)

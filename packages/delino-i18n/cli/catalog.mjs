@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import { scanMarkdownCode } from "./markdown-code.mjs";
 
@@ -33,7 +37,23 @@ export async function optionalJson(path, fallback = {}) {
 }
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
+  const contents = `${JSON.stringify(data, null, 2)}\n`;
+  const previous = await stat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = await open(temporary, "wx", previous ? 0o600 : 0o666);
+  try {
+    try {
+      await file.writeFile(contents);
+      if (previous) await file.chmod(previous.mode & 0o777);
+    } finally {
+      await file.close();
+    }
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 export async function files(directory) {
@@ -55,14 +75,6 @@ export async function files(directory) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
-}
-
-function strings(value, path = "") {
-  if (typeof value === "string") return [[path, value]];
-  if (!value || typeof value !== "object") return [[path, value]];
-  return Object.entries(value).flatMap(([key, item]) =>
-    strings(item, `${path}/${key}`),
-  );
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
@@ -126,7 +138,7 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-function protectedMarkdownLinks(text) {
+function markdownLinkRanges(text) {
   const links = [];
   let end = 0;
   for (const match of text.matchAll(
@@ -139,14 +151,141 @@ function protectedMarkdownLinks(text) {
       if (!link) continue;
       end = link.close + 1;
     }
-    links.push(text.slice(match.index, end));
+    links.push({ start: match.index, end });
   }
-  return links.sort();
+  return links;
 }
 
-// These are content fields in Rspress frontmatter. All other values are structural.
-const TEXT_FIELD =
-  /\/(?:title|description|name|text|tagline|footer|details|alt)$/u;
+function* inlineDocumentLinks(text) {
+  const tokens = /\\[!\\[\]]|!?\[|\]/gu;
+  const labels = [];
+  for (let match; (match = tokens.exec(text));) {
+    const [token] = match;
+    if (token === "[" || token === "![") {
+      labels.push(token);
+    } else if (token === "]" && labels.length) {
+      const label = labels.pop();
+      if (text[tokens.lastIndex] !== "(") continue;
+      const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (!link) continue;
+      tokens.lastIndex = link.close + 1;
+      const destination = text.slice(link.start, link.end);
+      if (label === "[" && /^\/(?!\/)/u.test(destination)) {
+        yield { start: link.start, end: link.end, destination };
+      }
+    }
+  }
+}
+
+function protectedMarkdownLinks(text) {
+  return markdownLinkRanges(text)
+    .map(({ start, end }) => text.slice(start, end))
+    .sort();
+}
+
+function bareUrls(text) {
+  const urls = [];
+  const candidates =
+    /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
+  for (const match of text.matchAll(candidates)) {
+    const candidate = match[0];
+    // Keep balanced parentheses and brackets, including IPv6 host delimiters.
+    let parentheses = 0;
+    let brackets = 0;
+    for (const char of candidate) {
+      if (char === "(") parentheses++;
+      else if (char === ")") parentheses--;
+      else if (char === "[") brackets++;
+      else if (char === "]") brackets--;
+    }
+    let end = candidate.length;
+    while (end > 0) {
+      const char = candidate[end - 1];
+      if (char === ")" && parentheses < 0) parentheses++;
+      else if (char === "]" && brackets < 0) brackets++;
+      else if (!/[.,!?;:']/u.test(char)) break;
+      end--;
+    }
+    const url = candidate.slice(0, end);
+    if (!url.endsWith("://")) urls.push(url);
+  }
+  return urls.sort();
+}
+
+function validateBareUrls(source, target) {
+  if (!isDeepStrictEqual(bareUrls(source), bareUrls(target)))
+    throw new Error("Translation changed protected bare URLs.");
+}
+
+// Only strings in these Rspress frontmatter fields are translatable.
+const TEXT_FIELDS = new Set([
+  "title",
+  "description",
+  "name",
+  "text",
+  "tagline",
+  "footer",
+  "details",
+  "alt",
+]);
+
+function containerKind(value) {
+  if (Array.isArray(value)) return "sequence";
+  if (
+    value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  )
+    return "mapping";
+}
+
+function validateFrontmatter(source, target, key) {
+  if (typeof source === "string" && TEXT_FIELDS.has(key)) {
+    if (typeof target !== "string" || !target.trim())
+      throw new Error("Invalid translated frontmatter text.");
+    validateBareUrls(source, target);
+    return;
+  }
+  const kind = containerKind(source);
+  if (kind !== containerKind(target))
+    throw new Error("Translation changed protected frontmatter fields.");
+  if (kind) {
+    const keys = Object.keys(source);
+    if (!isDeepStrictEqual(keys, Object.keys(target)))
+      throw new Error("Translation changed protected frontmatter fields.");
+    for (const child of keys)
+      validateFrontmatter(source[child], target[child], child);
+  } else if (!isDeepStrictEqual(source, target)) {
+    throw new Error("Translation changed protected frontmatter values.");
+  }
+}
+
+function markdownHeadingLevels(prose) {
+  const levels = [];
+  let paragraph = false;
+  for (const line of prose.split(/\r\n?|\n/u)) {
+    const atx = line.match(/^ {0,3}(#{1,6})(?=[ \t]|$)/u);
+    const setext = line.match(/^ {0,3}(=+|-+)[ \t]*$/u);
+    // A hyphen underline takes precedence over a thematic break after a paragraph.
+    if (atx || (paragraph && setext)) {
+      levels.push(atx ? atx[1].length : setext[1][0] === "=" ? 1 : 2);
+      paragraph = false;
+    } else if (
+      /^[ \t]*$/u.test(line) ||
+      line === "\u0000" || // A masked fence ends the paragraph.
+      /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(
+        line,
+      ) ||
+      /^ {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))/u.test(line)
+    ) {
+      paragraph = false;
+    } else if (!/^(?: {4}| {0,3}\t)/u.test(line)) {
+      paragraph = true;
+    }
+  }
+  return levels;
+}
+
 export function validateTranslation(source, target, markdown = false) {
   if (typeof target !== "string" || !target.trim())
     throw new Error("Translation must be a nonempty string.");
@@ -161,31 +300,13 @@ export function validateTranslation(source, target, markdown = false) {
     captures(target, /\{\{[^{}]+\}\}|\{[A-Za-z_][\w.]*\}/gu),
     "placeholders",
   );
-  if (!markdown) return;
+  if (!markdown) {
+    validateBareUrls(source, target);
+    return;
+  }
   const original = frontmatter(source);
   const translated = frontmatter(target);
-  const sourceFields = strings(original.data);
-  const targetFields = strings(translated.data);
-  same(
-    sourceFields.map(([key]) => key),
-    targetFields.map(([key]) => key),
-    "frontmatter fields",
-  );
-  same(
-    sourceFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    targetFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    "frontmatter values",
-  );
-  for (const [key, value] of sourceFields.filter(([key]) =>
-    TEXT_FIELD.test(key),
-  )) {
-    const next = targetFields.find(([field]) => field === key)?.[1];
-    if (
-      typeof value !== typeof next ||
-      (typeof next === "string" && !next.trim())
-    )
-      throw new Error("Invalid translated frontmatter text.");
-  }
+  validateFrontmatter(original.data, translated.data);
   const sourceCode = scanMarkdownCode(original.body);
   const targetCode = scanMarkdownCode(translated.body);
   const codeValues = (text, ranges, fenced) =>
@@ -204,7 +325,7 @@ export function validateTranslation(source, target, markdown = false) {
     "code spans",
   );
   const withoutFences = (text, ranges) =>
-    replaceCode(
+    replaceRanges(
       text,
       ranges.filter(({ fenced }) => fenced),
       () => "\u0000",
@@ -216,9 +337,17 @@ export function validateTranslation(source, target, markdown = false) {
     protectedMarkdownLinks(targetProse),
     "links",
   );
+  const bareProse = (text, code) => {
+    const masked = replaceRanges(text, code, () => "\u0000");
+    return replaceRanges(masked, markdownLinkRanges(masked), () => "\u0000");
+  };
+  validateBareUrls(
+    bareProse(original.body, sourceCode),
+    bareProse(translated.body, targetCode),
+  );
   same(
-    [...sourceProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
-    [...targetProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
+    markdownHeadingLevels(sourceProse),
+    markdownHeadingLevels(targetProse),
     "heading structure",
   );
 }
@@ -232,7 +361,7 @@ export function documentRoute(path) {
   );
 }
 
-function replaceCode(text, ranges, replacement) {
+function replaceRanges(text, ranges, replacement) {
   const parts = [];
   let from = 0;
   for (const [index, { start, end }] of ranges.entries()) {
@@ -246,7 +375,7 @@ function replaceCode(text, ranges, replacement) {
 function maskCode(text, replace) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
   const ranges = scanMarkdownCode(text, bodyStart);
-  const masked = replaceCode(
+  const masked = replaceRanges(
     text,
     ranges,
     (index) => `\u0000CODE${index}\u0000`,
@@ -281,36 +410,47 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
-export function localizeLinks(text, lang, sourceLang, sourceOnlyRoutes = []) {
+function routeFromDestination(destination) {
+  return documentRoute(
+    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
+  );
+}
+
+export function localizeLinks(
+  text,
+  lang,
+  sourceLang,
+  preservedRoutes = new Set(),
+) {
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
-  // Source-only destinations stay on their unprefixed English routes.
-  const localize = (_match, before, path) => {
-    const route = documentRoute(
-      decodeURIComponent(path.split(/[?#]/u)[0]).slice(1),
-    );
-    return `${before}${sourceOnlyRoutes.includes(route) ? "" : prefix}${path}`;
-  };
-  return maskCode(text, (masked) =>
-    masked
-      .replace(/(\]\()(\/(?!\/)[^\s)]*)/gu, localize)
+  // Keep explicit locale routes and unprefixed source-only routes.
+  const localizeDestination = (destination) =>
+    preservedRoutes.has(routeFromDestination(destination))
+      ? destination
+      : prefix + destination;
+  const localize = (_match, before, path) => before + localizeDestination(path);
+  return maskCode(text, (masked) => {
+    const links = [...inlineDocumentLinks(masked)];
+    return replaceRanges(masked, links, (index) =>
+      localizeDestination(links[index].destination),
+    )
       .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize),
-  );
+      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize);
+  });
 }
 
 function validateDocumentLinks(text, routes, path) {
   maskCode(text, (masked) => {
     const links = [
-      ...masked.matchAll(/\]\((\/(?!\/)[^\s)]*)/gu),
-      ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-      ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
+      ...[
+        ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
+        ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ].map(([, destination]) => destination),
     ];
-    for (const [, link] of links) {
-      const route = documentRoute(
-        decodeURIComponent(link.split(/[?#]/u)[0]).slice(1),
-      );
-      if (!routes.has(route))
+    for (const link of links) {
+      if (!routes.has(routeFromDestination(link)))
         throw new Error(`Unknown document route in ${path}: ${link}`);
     }
     return masked;
@@ -438,24 +578,26 @@ export async function loadProject(root) {
       unit.path,
     );
   }
-  const sourceOnlyRoutes = units
-    .filter((unit) => unit.markdown && unit.sourceOnly)
-    .map((unit) => documentRoute(unit.path));
-  // Validate the complete route set when opting into mixed language coverage.
-  // This also rejects an explicit localized link to a source-only page.
   const routes = new Set();
+  const preservedRoutes = new Set();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
     for (const unit of units.filter(
       (unit) => unit.markdown && !unit.sourceOnly,
-    ))
-      routes.add(documentRoute(`${locale.lang}/${unit.path}`));
+    )) {
+      const route = documentRoute(`${locale.lang}/${unit.path}`);
+      routes.add(route);
+      preservedRoutes.add(route);
+    }
   }
+  // Validate the complete route set when opting into mixed language coverage.
+  // This also rejects an explicit localized link to a source-only page.
   if (registry.sourceOnly) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
@@ -468,7 +610,7 @@ export async function loadProject(root) {
     locales,
     units,
     state,
-    sourceOnlyRoutes,
+    preservedRoutes,
     routes,
     validateRoutes: Boolean(registry.sourceOnly),
   };
@@ -546,7 +688,7 @@ export async function inspect(project) {
                 unit.text,
                 locale.lang,
                 project.sourceLang,
-                project.sourceOnlyRoutes,
+                project.preservedRoutes,
               )
             : unit.text,
           value,
@@ -679,7 +821,7 @@ async function generateProject(project, translate, lang, concurrency) {
               result[unit.id],
               locale.lang,
               project.sourceLang,
-              project.sourceOnlyRoutes,
+              project.preservedRoutes,
             );
             const path = join(project.root, "docs", locale.lang, unit.path);
             await mkdir(dirname(path), { recursive: true });

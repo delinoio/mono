@@ -11,6 +11,7 @@ import {
 import {
   ConfigOptionSchema,
   type ConfigOption,
+  type ConfigOptionSelection,
   type SessionMode,
   SessionModeSchema,
   AgentActivity,
@@ -128,15 +129,32 @@ const LONG_UPLOAD_TEST_PATH =
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
 
+enum SessionRefreshFixture {
+  Chat = "chat",
+  List = "list",
+  QuietList = "quiet-list",
+  SnapshotFirst = "snapshot-first",
+  WatchFirst = "watch-first",
+  CachedList = "cached-list",
+}
+
 export interface MockTransportOptions {
+  /** Controls list and watch timing in browser tests. */
+  sessionRefreshFixture?: () => string | null;
+  /** Supplies the current VAPID key for notification tests. */
+  vapidPublicKey?: () => string | null;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Fails the first ListSessions call with `unavailable`. */
   failFirstSessionList?: boolean;
   /** Fails ListOrganizations when the fixture supplies an error code. */
   failOrganizations?: () => Code | undefined;
+  /** Fails WatchSessions when the fixture supplies an error code. */
+  failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
+  /** Simulates an administrator disallowing a profile outside the current page. */
+  disallowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
   /** Simulates a lost SendMessage response after the mock accepts the input. */
@@ -193,19 +211,25 @@ const CLAUDE_MODES: SessionMode[] = [
   }),
 ];
 
-function claudeConfigOptions(current = "sonnet"): ConfigOption[] {
+function claudeConfigOptions(): ConfigOption[] {
   return [
     create(ConfigOptionSchema, {
       configOptionId: "model",
       name: "Model",
       category: ConfigOptionCategory.MODEL,
-      currentValueId: current,
+      currentValueId: "sonnet",
       values: [
         { valueId: "sonnet", name: "Sonnet" },
         { valueId: "opus", name: "Opus" },
       ],
     }),
   ];
+}
+
+function mockAgentOptions(vendor: AgentVendor) {
+  return vendor === AgentVendor.CLAUDE_CODE
+    ? { availableModes: CLAUDE_MODES, configOptions: claudeConfigOptions() }
+    : { availableModes: [], configOptions: [] };
 }
 
 /** A changed copy of the agent information of a session. */
@@ -229,6 +253,21 @@ export function createMockTransport(
 ): Transport {
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
+  let usedSessionRefreshFixture = false;
+  const waitForBrowserEvent = (event: string) =>
+    new Promise<void>((resolve) => {
+      window.addEventListener(event, () => resolve(), { once: true });
+    });
+  const waitForSnapshotRelease = () =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot");
+  let captureListSnapshot = () => {};
+  const listSnapshotCaptured = new Promise<void>((resolve) => {
+    captureListSnapshot = resolve;
+  });
+  let deleteBeforeRegistration = () => {};
+  const deletedBeforeRegistration = new Promise<void>((resolve) => {
+    deleteBeforeRegistration = resolve;
+  });
   const now = () => Date.now();
   const orgs = new Map<string, OrgState>();
   const credentials: VendorCredential[] = [];
@@ -424,6 +463,20 @@ export function createMockTransport(
     if (!isLiveSession(record)) return;
     record.session = { ...record.session, ...changes, state };
     publishSession(record);
+  };
+
+  const removeSession = (record: SessionRecord) => {
+    const { organizationId, sessionId } = record.session;
+    sessions.delete(sessionId);
+    record.acceptedInputs.clear();
+    for (const listener of sessionListeners) {
+      listener({
+        organizationId,
+        response: create(WatchSessionsResponseSchema, {
+          event: { case: "sessionDeleted", value: { sessionId } },
+        }),
+      });
+    }
   };
 
   const append = (record: SessionRecord, event: EventInit) => {
@@ -934,15 +987,17 @@ export function createMockTransport(
     session.ownerUserId === MOCK_USER
       ? session
       : create(SessionSchema, { ...session, agent: undefined });
-  const profilesOf = (org: OrgState): RunnerProfile[] =>
-    org.profiles.map((p) =>
+  const profilesOf = (org: OrgState): RunnerProfile[] => {
+    const disallowedId = options.disallowedRunnerProfile?.();
+    return org.profiles.map((p) =>
       create(RunnerProfileSchema, {
         ...p,
-        allowed: org.settings.allowedRunnerProfileIds.includes(
-          p.runnerProfileId,
-        ),
+        allowed:
+          p.runnerProfileId !== disallowedId &&
+          org.settings.allowedRunnerProfileIds.includes(p.runnerProfileId),
       }),
     );
+  };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);
@@ -1143,6 +1198,8 @@ export function createMockTransport(
       label: string;
       firstMessage: string;
       previousSessionId?: string;
+      modeId?: string;
+      configOptions?: ConfigOptionSelection[];
     },
   ) => {
     const org = orgFor(organizationId);
@@ -1201,14 +1258,38 @@ export function createMockTransport(
       await delay(stepMs);
       if (!isLiveSession(record)) return;
       append(record, hello(init.vendor));
-      const modes = init.vendor === AgentVendor.CLAUDE_CODE ? CLAUDE_MODES : [];
-      const configOptions =
-        init.vendor === AgentVendor.CLAUDE_CODE ? claudeConfigOptions() : [];
+      const { availableModes, configOptions } = mockAgentOptions(init.vendor);
+      const rejectOption = (message: string) => {
+        append(record, {
+          case: "bridgeError",
+          value: { kind: BridgeErrorKind.OPTION_REJECTED, message },
+        });
+      };
+      let currentModeId = availableModes[0]?.modeId ?? "";
+      if (init.modeId) {
+        if (availableModes.some((mode) => mode.modeId === init.modeId)) {
+          currentModeId = init.modeId;
+        } else {
+          rejectOption(`The agent rejected the mode ${init.modeId}.`);
+        }
+      }
+      for (const { configOptionId, valueId } of init.configOptions ?? []) {
+        const option = configOptions.find(
+          (option) => option.configOptionId === configOptionId,
+        );
+        if (option?.values.some((value) => value.valueId === valueId)) {
+          option.currentValueId = valueId;
+        } else {
+          rejectOption(
+            `The agent rejected the value ${valueId} for the option ${configOptionId}.`,
+          );
+        }
+      }
       append(record, {
         case: "modeChanged",
         value: {
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           permissionMode: PermissionMode.AUTO_APPROVE,
         },
       });
@@ -1222,8 +1303,8 @@ export function createMockTransport(
         ...record.session,
         agent: create(AgentInfoSchema, {
           agentVersion: "2.1.0",
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           configOptions,
         }),
       };
@@ -1389,6 +1470,36 @@ export function createMockTransport(
         }
         next.updateTime = timestampFromMs(now());
         org.settings = next;
+
+        const retention = next.pausedSessionRetention?.retention;
+        if (
+          paths.includes("paused_session_retention") &&
+          retention?.case === "duration"
+        ) {
+          for (const record of sessions.values()) {
+            const { organizationId, state, pausedAt, scheduledDeletionTime } =
+              record.session;
+            if (
+              organizationId !== req.organizationId ||
+              state !== SessionState.PAUSED ||
+              pausedAt === undefined
+            ) {
+              continue;
+            }
+
+            const deadline = {
+              ...pausedAt,
+              seconds: pausedAt.seconds + retention.value.seconds,
+            };
+            // Keep an earlier deadline that the console may already have shown.
+            if (
+              scheduledDeletionTime === undefined ||
+              compareTimestamps(deadline, scheduledDeletionTime) < 0
+            ) {
+              setState(record, state, { scheduledDeletionTime: deadline });
+            }
+          }
+        }
         return { settings: next };
       },
       async listRunnerProfiles(req) {
@@ -1547,6 +1658,8 @@ export function createMockTransport(
           runnerProfileId: req.runnerProfileId,
           label: req.label,
           firstMessage: req.firstMessage,
+          modeId: req.modeId,
+          configOptions: req.configOptions,
         });
         return { session: record.session };
       },
@@ -1579,7 +1692,23 @@ export function createMockTransport(
         ) {
           throw new ConnectError("session not found", Code.NotFound);
         }
-        return { session: visibleSession(record.session) };
+        const session = visibleSession(record.session);
+        if (
+          !usedSessionRefreshFixture &&
+          options.sessionRefreshFixture?.() === SessionRefreshFixture.Chat &&
+          req.sessionId === MOCK_IDS.activeSession &&
+          transcriptListeners.has(req.sessionId)
+        ) {
+          usedSessionRefreshFixture = true;
+          const release = waitForSnapshotRelease();
+          setState(record, SessionState.ENDED, {
+            endReason: SessionEndReason.AGENT_EXITED,
+            endedAt: timestampFromMs(now()),
+          });
+          await release;
+          return { session: { ...session, state: SessionState.RUNNING } };
+        }
+        return { session };
       },
       async listSessions(req) {
         await respond();
@@ -1606,24 +1735,53 @@ export function createMockTransport(
           )
           .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
         const { rows, nextPageToken } = listPage(list, req);
-        return { sessions: rows.map(visibleSession), nextPageToken };
+        let snapshot = rows.map(visibleSession);
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.WatchFirst
+              ? waitForSnapshotRelease()
+              : deletedBeforeRegistration;
+          captureListSnapshot();
+          await release;
+        }
+        if (
+          !usedSessionRefreshFixture &&
+          (fixture === SessionRefreshFixture.List ||
+            fixture === SessionRefreshFixture.QuietList) &&
+          req.organizationId === MOCK_IDS.acme &&
+          sessionListeners.size > 0
+        ) {
+          usedSessionRefreshFixture = true;
+          if (fixture === SessionRefreshFixture.List) {
+            const release = waitForSnapshotRelease();
+            removeSession(
+              ownSession(req.organizationId, MOCK_IDS.activeSession),
+            );
+            await release;
+          }
+          // This change is visible only in the snapshot.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated while offline",
+          };
+          snapshot = snapshot.map((session) =>
+            session.sessionId === paused.session.sessionId
+              ? visibleSession(paused.session)
+              : session,
+          );
+        }
+        return { sessions: snapshot, nextPageToken };
       },
       async deleteSession(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        sessions.delete(req.sessionId);
-        record.acceptedInputs.clear();
-        for (const listener of sessionListeners) {
-          listener({
-            organizationId: req.organizationId,
-            response: create(WatchSessionsResponseSchema, {
-              event: {
-                case: "sessionDeleted",
-                value: { sessionId: req.sessionId },
-              },
-            }),
-          });
-        }
+        removeSession(ownSession(req.organizationId, req.sessionId));
         return {};
       },
       async sendMessage(req) {
@@ -1779,12 +1937,7 @@ export function createMockTransport(
         if (options.failAgentOptions?.()) {
           throw new ConnectError("agent options unavailable", Code.Unavailable);
         }
-        return req.vendor === AgentVendor.CLAUDE_CODE
-          ? {
-              availableModes: CLAUDE_MODES,
-              configOptions: claudeConfigOptions(),
-            }
-          : { availableModes: [], configOptions: [] };
+        return mockAgentOptions(req.vendor);
       },
       async listSessionEvents(req) {
         await respond();
@@ -1807,13 +1960,16 @@ export function createMockTransport(
         transcriptListeners.set(req.sessionId, listeners);
         listeners.add(queue.push);
         try {
-          for (const e of record.events) {
+          // Capture replay before the first yield. The queue receives later
+          // updates while the client reads the stored events.
+          const replay = record.events.filter(
+            ({ sequence }) => sequence > req.afterSequence,
+          );
+          for (const event of replay) {
             if (ctx.signal.aborted) return;
-            if (e.sequence > req.afterSequence) {
-              yield create(WatchSessionResponseSchema, {
-                event: { case: "transcriptEvent", value: e },
-              });
-            }
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "transcriptEvent", value: event },
+            });
           }
           if (ctx.signal.aborted) return;
           yield create(WatchSessionResponseSchema, {
@@ -1828,6 +1984,43 @@ export function createMockTransport(
       async *watchSessions(req, ctx: HandlerContext) {
         orgFor(req.organizationId);
         if (ctx.signal.aborted) return;
+        const error = options.failWatchSessions?.();
+        if (error !== undefined) {
+          throw new ConnectError("session watch failed", error);
+        }
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst ||
+            fixture === SessionRefreshFixture.CachedList)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.SnapshotFirst
+              ? waitForBrowserEvent("sandcrew:release-session-watch")
+              : undefined;
+          if (fixture !== SessionRefreshFixture.CachedList) {
+            await listSnapshotCaptured;
+          }
+          if (ctx.signal.aborted) return;
+          usedSessionRefreshFixture = true;
+          removeSession(ownSession(req.organizationId, MOCK_IDS.activeSession));
+          // Give the test a visible marker from the post-registration list.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated before registration",
+          };
+          deleteBeforeRegistration();
+          await release;
+          if (ctx.signal.aborted) return;
+          window.addEventListener(
+            "sandcrew:delete-session-after-watch",
+            () => removeSession(paused),
+            { once: true, signal: ctx.signal },
+          );
+        }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
         const listener: Listener<{
           organizationId: string;
@@ -1860,7 +2053,9 @@ export function createMockTransport(
     router.service(NotificationService, {
       async getWebPushConfig() {
         await respond();
-        return { vapidPublicKey: MOCK_VAPID_PUBLIC_KEY };
+        return {
+          vapidPublicKey: options.vapidPublicKey?.() ?? MOCK_VAPID_PUBLIC_KEY,
+        };
       },
       async registerPushSubscription(req) {
         await respond();

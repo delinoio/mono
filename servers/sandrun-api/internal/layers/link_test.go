@@ -12,13 +12,15 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -83,7 +85,8 @@ func TestOwnSandLink(t *testing.T) {
 	w.fake.AddOrg(osOrg, ownsandKey('c'))
 	w.env.Clock.Advance(time.Second)
 	link2, err := w.setLink(w.org.Admin, osOrg, ownsandKey('c'))
-	if err != nil || link2.GetState() != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE || !link2.GetCredentialSetAt().AsTime().After(link.GetCredentialSetAt().AsTime()) {
+	if err != nil || link2.GetState() != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE || !link2.GetCredentialSetAt().AsTime().After(link.GetCredentialSetAt().AsTime()) ||
+		link2.GetOwnsandLinkId() != link.GetOwnsandLinkId() {
 		t.Fatalf("replace: %v %v", link2, err)
 	}
 	client, _, err = w.l.Links.Client(ctx, w.org.ID)
@@ -110,6 +113,96 @@ func TestOwnSandLink(t *testing.T) {
 	// After the removal, any OwnSand organization can be linked.
 	if _, err := w.setLink(w.org.Owner, otherOS, ownsandKey('b')); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOwnSandLinkRemovalRequiresSelectedLink(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		sameDestination bool
+	}{
+		{name: "different destination"},
+		{name: "same destination", sameDestination: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			w := newWorkWorld(t, devsession.Timing{})
+			admin := w.env.User(w.org.Admin).OwnSandLink
+			owner := w.env.User(w.org.Owner).OwnSandLink
+			read := func() *sandrunv1.OwnSandLink {
+				t.Helper()
+				resp, err := admin.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resp.Msg.GetLink()
+			}
+			selected := read().GetOwnsandLinkId()
+			if selected == "" {
+				t.Fatal("link has no ID")
+			}
+			// This is the request shape used by existing CLI clients.
+			if _, err := owner.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID})); err != nil {
+				t.Fatal(err)
+			}
+			confirm := func(id string) error {
+				_, err := admin.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{
+					OrganizationId: w.org.ID, ExpectedOwnsandLinkId: &id,
+				}))
+				return err
+			}
+			wantCode(t, "confirmation after removal", confirm(selected), connect.CodeFailedPrecondition)
+
+			target, key := w.osOrg, ownsandKey('a')
+			if !tc.sameDestination {
+				target, key = api.NewID(), ownsandKey('b')
+			}
+			w.fake.AddOrg(target, key)
+			w.fake.Update(target, func(org *ownsandfake.Org) { org.MaxSandboxes = 1 })
+			replacement, err := w.setLink(w.org.Owner, target, key)
+			if err != nil || replacement.GetOwnsandLinkId() == "" || replacement.GetOwnsandLinkId() == selected {
+				t.Fatalf("replacement = %v, err = %v", replacement, err)
+			}
+
+			profileID := w.createProfile(t, devProfileProto("unlink", 0, 0))
+			member := w.env.User(w.org.Member)
+			runningID := w.createSession(t, member, profileID).GetDevSessionId()
+			running := w.waitState(t, runningID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			w.env.StopBackground()
+			queued := w.createSession(t, member, profileID)
+			runner := w.runner(t, running.GetRunnerId())
+			deleteCalls := w.fake.Calls("DeleteSandbox")
+			action := sandrunv1.AuditAction_AUDIT_ACTION_OWNSAND_LINK_REMOVED
+			auditCount := countAudit(t, w.env, w.org.ID, action)
+
+			wantCode(t, "malformed confirmation", confirm(""), connect.CodeInvalidArgument)
+			wantCode(t, "stale confirmation", confirm(selected), connect.CodeFailedPrecondition)
+			var claimed bool
+			err = w.env.DB.Pool.QueryRow(ctx, `SELECT removing OR removal_token IS NOT NULL
+				FROM ownsand_links WHERE organization_id = $1`, w.org.ID).Scan(&claimed)
+			if err != nil || claimed {
+				t.Fatalf("replacement removal claim = %t, err = %v", claimed, err)
+			}
+			if !proto.Equal(read(), replacement) ||
+				!proto.Equal(w.session(t, runningID), running) ||
+				w.session(t, queued.GetDevSessionId()).GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED ||
+				!proto.Equal(w.runner(t, running.GetRunnerId()), runner) ||
+				w.fake.Calls("DeleteSandbox") != deleteCalls ||
+				countAudit(t, w.env, w.org.ID, action) != auditCount {
+				t.Fatal("stale removal changed the link, work, provider calls or audit")
+			}
+
+			currentID := read().GetOwnsandLinkId()
+			if err := confirm(currentID); err != nil || read() != nil ||
+				countAudit(t, w.env, w.org.ID, action) != auditCount+1 ||
+				w.fake.Calls("DeleteSandbox") <= deleteCalls ||
+				w.session(t, queued.GetDevSessionId()).GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+				t.Fatalf("fresh removal did not remove the link and clean up work: %v", err)
+			}
+			t.Log("Legacy unlink succeeded. Stale unlink preserved the replacement, work, provider state and audit. Fresh unlink succeeded and cleaned up work.")
+		})
 	}
 }
 

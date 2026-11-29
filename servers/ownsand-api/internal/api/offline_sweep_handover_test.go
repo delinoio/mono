@@ -4,7 +4,7 @@ package api_test
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -114,34 +114,19 @@ func TestOfflineSweepEligibility(t *testing.T) {
 	}
 }
 
-func waitingSweepPID(t *testing.T, env *testenv.Env, pattern string) int {
+func waitForSweepTransactionEnd(t *testing.T, env *testenv.Env, pid uint32) {
 	t.Helper()
-	var pid int
-	testenv.Eventually(t, "the sweep waits for "+pattern, func() bool {
-		err := env.DB.Pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid()
-				AND state = 'active' AND wait_event_type = 'Lock' AND query LIKE $1`, pattern).Scan(&pid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return true
-	})
-	return pid
-}
-
-func waitForSweepTransactionEnd(t *testing.T, env *testenv.Env, pid int) {
-	t.Helper()
-	testenv.Eventually(t, "the old sweep transaction ends", func() bool {
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	expected := fmt.Sprintf("sweep transaction on PID %d to end", pid)
+	if err := pollFixtureLockWait(ctx, t, env.DB.Pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		var active bool
-		if err := env.DB.Pool.QueryRow(context.Background(),
-			"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND xact_start IS NOT NULL)", pid).Scan(&active); err != nil {
-			t.Fatal(err)
-		}
-		return !active
-	})
+		err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+			WHERE datname = current_database() AND pid = $1 AND xact_start IS NOT NULL)`, int32(pid)).Scan(&active)
+		return !active, err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
@@ -166,11 +151,10 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 			}
 			id := seedSweepDevice(t, env, org, online, &now)
 			sb := seedSweepSandbox(t, env, org, id, running, nil)
-			releaseDevice := holdDeviceLock(t, env, id)
-			defer releaseDevice()
+			holderTx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", id)
 			env.Clock.StepWall(time.Hour)
 			// Matches both the unfenced UPDATE and the fenced row selection.
-			pid := waitingSweepPID(t, env, "%devices%last_seen_time%")
+			pid := waitForBlockedFixtureQuery(t, env, "%devices%last_seen_time%", holderTx.Conn().PgConn().PID())
 			// Only the pass already waiting on the row can see this device
 			// as stale. A pass from a later period cannot mask its result.
 			env.Clock.StepWall(-time.Hour)
@@ -210,7 +194,7 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 			}
 			t.Log("lease released and a new period acquired while the original device row remained locked")
 
-			releaseDevice()
+			finishFixtureLock(t, "roll back", holderTx.Rollback)
 			waitForSweepTransactionEnd(t, env, pid)
 			org.OwnerClient = holder.User(org.Owner)
 			if got := deviceState(t, org, id); got != online {
@@ -235,25 +219,17 @@ func TestOfflineSweepChecksDatabaseExpiryAtWrite(t *testing.T) {
 	online := ownsandv1.DeviceState_DEVICE_STATE_ONLINE
 	id := seedSweepDevice(t, env, org, online, &now)
 
-	ctx := context.Background()
-	tx, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name); err != nil {
-		t.Fatal(err)
-	}
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
 	env.Clock.StepWall(time.Hour)
-	pid := waitingSweepPID(t, env, "%FROM instance_leases%FOR SHARE%")
+	pid := waitForBlockedFixtureQuery(t, env, "%FROM instance_leases%FOR SHARE%", tx.Conn().PgConn().PID())
 	env.Clock.StepWall(-time.Hour)
 	// Expire only the shared row, while the local period is still current.
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	if _, err := tx.Exec(ctx, "UPDATE instance_leases SET expire_time = clock_timestamp() WHERE lease_name = $1", lease.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", tx.Commit)
 	waitForSweepTransactionEnd(t, env, pid)
 	if !env.App.Lease.Held() {
 		t.Fatal("local lease ended before the expiry check could be observed")

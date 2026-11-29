@@ -20,8 +20,10 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import {
   GetOrganizationSettingsResponseSchema,
+  ListRunnerProfilesResponseSchema,
   OrganizationSchema,
   OrganizationService,
   UpdateOrganizationSettingsResponseSchema,
@@ -31,6 +33,8 @@ import {
   SessionService,
   TranscriptEventSchema,
   type GetSessionResponse,
+  type ListSessionsRequest,
+  type ListSessionsResponse,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
@@ -70,7 +74,7 @@ import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
 import { buildTranscript } from "./transcript.ts";
-import type { PushEnvironment } from "./web-push.ts";
+import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
 const config = {
   apiOrigin: "https://api.test",
@@ -321,12 +325,20 @@ describe("session list", () => {
     expect(window.localStorage.getItem("sandcrew.session-filter")).toBe("all");
   });
 
-  test("reloads the list after its change stream reconnects", async () => {
+  test("shows changes missed before the list stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions" && watches > 1) {
+          const { sessions } = response.message as ListSessionsResponse;
+          const first = sessions[0]!;
+          sessions[0] = { ...first, label: "Updated before reconnect" };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSessions" || ++watches > 1) return response;
@@ -342,14 +354,81 @@ describe("session list", () => {
         };
       },
     };
-    const lists = () => calls.filter((c) => c.method === "ListSessions").length;
     renderConsole(`/orgs/${ACME}/sessions`, { transport });
     await screen.findByRole("list", { name: "Sessions" });
-    const before = lists();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(lists()).toBeGreaterThan(before), {
-      timeout: 3000,
+    expect(
+      await screen.findByText(
+        "Updated before reconnect",
+        {},
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+  });
+
+  test("keeps a streamed deletion from the first page while loading another page", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    let releaseContinuation = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseContinuation = resolve;
     });
+    let continuationStarted = false;
+    let firstSessionId = "";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (!input.pageToken) {
+            firstSessionId = (response.message as ListSessionsResponse)
+              .sessions[0]!.sessionId;
+          } else {
+            continuationStarted = true;
+            await held;
+          }
+        }
+        return response;
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const fetchStatus = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+        .fetchStatus;
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      const title = within(list).getByRole("link").textContent!;
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(continuationStarted).toBe(true));
+      await act(async () => {
+        await client.deleteSession({
+          organizationId: ACME,
+          sessionId: firstSessionId,
+        });
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: title })).toBeNull(),
+      );
+      expect(fetchStatus()).toBe("fetching");
+
+      await act(async () => releaseContinuation());
+      await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    } finally {
+      releaseContinuation();
+    }
   });
 
   test("reloads the list when its first change stream starts", async () => {
@@ -422,11 +501,44 @@ describe("session list", () => {
   });
 
   test("keeps a failed first load recoverable", async () => {
-    renderConsole(`/orgs/${ACME}/sessions`, {
-      mock: { failFirstSessionList: true },
+    const base = createMockTransport({ failFirstSessionList: true });
+    let releaseWatch = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseWatch = resolve;
     });
-    await click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("list", { name: "Sessions" })).toBeTruthy();
+    let registered = false;
+    const { transport, calls } = recording({
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            await held;
+            for await (const message of response.message) {
+              yield message;
+              registered = true;
+            }
+          })(),
+        };
+      },
+    });
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      await act(async () => releaseWatch());
+      await waitFor(() => expect(registered).toBe(true));
+      expect(
+        calls.filter((call) => call.method === "ListSessions"),
+      ).toHaveLength(1);
+      await click(retry);
+      expect(
+        await screen.findByRole("list", { name: "Sessions" }),
+      ).toBeTruthy();
+    } finally {
+      releaseWatch();
+    }
   });
 
   test("shows an empty state", async () => {
@@ -564,11 +676,13 @@ describe("new-session form", () => {
     const create = calls.find((c) => c.method === "CreateSession")!.input as {
       firstMessage: string;
       label: string;
+      runnerProfileId: string;
       sessionSecretIds: string[];
       configOptions: { configOptionId: string; valueId: string }[];
     };
     expect(create.firstMessage).toBe("Clone the repository");
     expect(create.label).toBe("Clone");
+    expect(create.runnerProfileId).toBe(MOCK_IDS.linuxProfile);
     expect(create.sessionSecretIds).toHaveLength(1);
     expect(create.configOptions).toEqual([
       expect.objectContaining({ configOptionId: "model", valueId: "opus" }),
@@ -576,6 +690,144 @@ describe("new-session form", () => {
     expect(
       await screen.findByText("I read your message: Clone the repository"),
     ).toBeTruthy();
+  });
+
+  test.each([
+    {
+      change: "missing",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+    {
+      change: "disallowed",
+      selectedId: MOCK_IDS.linuxProfile,
+      selectedName: "Linux 4 vCPU",
+      replacementId: MOCK_IDS.macosProfile,
+      replacementName: "macOS 4 vCPU",
+    },
+    {
+      change: "unselectable",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+  ])(
+    "requires a replacement when an explicit profile becomes $change",
+    async ({
+      change,
+      selectedId,
+      selectedName,
+      replacementId,
+      replacementName,
+    }) => {
+      const mock = createMockTransport({ agentStepMs: 5 });
+      const otherAdmin = createClient(OrganizationService, mock);
+      let reorder = false;
+      let changed = false;
+      const { transport, calls } = recording({
+        ...mock,
+        async unary(method, ...rest) {
+          const response = await mock.unary(method, ...rest);
+          if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+            const profiles = response.message.profiles;
+            if (reorder) profiles.reverse();
+            if (changed && change === "missing") {
+              response.message.profiles = profiles.filter(
+                (profile) => profile.runnerProfileId !== selectedId,
+              );
+            }
+            if (changed && change === "unselectable") {
+              const profile = profiles.find(
+                (profile) => profile.runnerProfileId === selectedId,
+              );
+              if (profile) profile.selectable = false;
+            }
+          }
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      const refresh = () =>
+        act(() => invalidateServices(queryClient, OrganizationService));
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+      const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message",
+      });
+      const label = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Label (optional)",
+      });
+      const picker = screen.getByRole("combobox", { name: "Runner profile" });
+      await type(message, "Keep this message");
+      await type(label, "Keep this label");
+      expect(picker.textContent).toContain("Linux 4 vCPU");
+      await choose(picker, selectedName);
+
+      reorder = true;
+      await refresh();
+      expect(picker.textContent).toContain(selectedName);
+
+      changed = true;
+      if (change === "disallowed") {
+        await otherAdmin.updateOrganizationSettings({
+          organizationId: ACME,
+          settings: { allowedRunnerProfileIds: [replacementId] },
+          updateMask: { paths: ["allowed_runner_profile_ids"] },
+        });
+      }
+      await refresh();
+
+      const start = screen.getByRole("button", { name: "Start session" });
+      expect(
+        await screen.findByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeTruthy();
+      expect(picker.textContent).toBe("");
+      expect(start).toHaveProperty("disabled", true);
+      expect(message.value).toBe("Keep this message");
+      expect(label.value).toBe("Keep this label");
+      await act(async () => fireEvent.submit(start.closest("form")!));
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual(
+        [],
+      );
+
+      await choose(picker, replacementName);
+      await click(start);
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+        {
+          method: "CreateSession",
+          input: expect.objectContaining({
+            runnerProfileId: replacementId,
+            firstMessage: "Keep this message",
+            label: "Keep this label",
+          }),
+        },
+      ]);
+    },
+  );
+
+  test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
+    const transport = createMockTransport();
+    const organization = createClient(OrganizationService, transport);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await screen.findByRole("button", { name: "Start session" });
+    await organization.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: { allowedRunnerProfileIds: [] },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
+    await act(() => invalidateServices(queryClient, OrganizationService));
+
+    expect(
+      await screen.findByRole("link", {
+        name: "Go to the organization settings",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
   });
 
   test("submits only the selected secrets that remain after a refresh", async () => {
@@ -679,12 +931,23 @@ describe("new-session form", () => {
 describe("chat view", () => {
   const chatPath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
 
-  test("reloads the session after its stream reconnects", async () => {
+  test("shows a session change missed before the chat stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession" && watches > 1) {
+          const metadata = response.message as GetSessionResponse;
+          metadata.session = {
+            ...metadata.session!,
+            state: SessionState.ENDED,
+            endReason: SessionEndReason.AGENT_EXITED,
+          };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSession" || ++watches > 1) return response;
@@ -702,15 +965,26 @@ describe("chat view", () => {
         };
       },
     };
-    const gets = () => calls.filter((c) => c.method === "GetSession").length;
     renderConsole(chatPath, { transport });
-    await screen.findByRole("region", { name: "Transcript" });
-    await waitFor(() => expect(watches).toBe(1));
-    const before = gets();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(gets()).toBeGreaterThan(before), {
-      timeout: 3000,
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
     });
+    const messages = () =>
+      within(transcript)
+        .getAllByRole("article", { name: "Your message" })
+        .map((element) => element.textContent);
+    const before = messages();
+    expect(
+      await screen.findByRole(
+        "region",
+        { name: "Session ended" },
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+    expect(messages()).toEqual(before);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
   test("reloads the session after the first stream catches up", async () => {
@@ -2124,8 +2398,10 @@ describe("settings", () => {
 });
 
 describe("web push opt-in", () => {
-  function renderSettings(env: PushEnvironment) {
-    const transport = createMockTransport({ agentStepMs: 5 });
+  function renderSettings(
+    env: PushEnvironment,
+    transport = createMockTransport({ agentStepMs: 5 }),
+  ) {
     const organization = create(OrganizationSchema, {
       organizationId: ACME,
       name: "Acme Robotics",
@@ -2154,6 +2430,117 @@ describe("web push opt-in", () => {
     );
   }
 
+  test("registers the rotated subscription and reuses it after an RPC failure", async () => {
+    let vapidPublicKey = "AQ";
+    let subscription: PushSubscription | null = null;
+    let removals = 0;
+    const base = createMockTransport({ vapidPublicKey: () => vapidPublicKey });
+    let failRegistration = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...args) {
+        if (
+          method.name ===
+            NotificationService.method.registerPushSubscription.name &&
+          failRegistration
+        ) {
+          throw new ConnectError(
+            "The notification service is unavailable.",
+            Code.Unavailable,
+          );
+        }
+        return base.unary(method, ...args);
+      },
+    });
+    renderSettings(
+      {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () =>
+            ({
+              active: {},
+              pushManager: {
+                getSubscription: async () => subscription,
+                subscribe: async ({
+                  applicationServerKey,
+                }: PushSubscriptionOptionsInit) => {
+                  const key = (applicationServerKey as Uint8Array<ArrayBuffer>)
+                    .buffer;
+                  if (subscription !== null) {
+                    if (
+                      bytesToBase64Url(
+                        subscription.options.applicationServerKey,
+                      ) !== bytesToBase64Url(key)
+                    ) {
+                      throw new DOMException(
+                        "Push options conflict",
+                        "InvalidStateError",
+                      );
+                    }
+                    return subscription;
+                  }
+                  subscription = {
+                    endpoint: `https://push.example.com/send/${removals}`,
+                    options: {
+                      applicationServerKey: key,
+                      userVisibleOnly: true,
+                    },
+                    getKey: (name: PushEncryptionKeyName) =>
+                      new Uint8Array([name === "auth" ? 1 : 2, removals])
+                        .buffer,
+                    unsubscribe: async () => {
+                      subscription = null;
+                      removals++;
+                      return true;
+                    },
+                  } as PushSubscription;
+                  return subscription;
+                },
+              },
+            }) as unknown as ServiceWorkerRegistration,
+        },
+      },
+      transport,
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "Turn on notifications on this browser",
+    });
+    await click(button);
+    vapidPublicKey = "Ag";
+    failRegistration = true;
+    await click(button);
+    expect(
+      await screen.findByText(
+        "SandCrew is not available right now. Try again in a moment.",
+      ),
+    ).toBeTruthy();
+    expect(removals).toBe(1);
+
+    failRegistration = false;
+    await click(button);
+    const requests = calls.filter(
+      (call) => call.method === "RegisterPushSubscription",
+    );
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/0",
+      p256dhKey: "AgA",
+      authKey: "AQA",
+    });
+    expect(requests[1]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/1",
+      p256dhKey: "AgE",
+      authKey: "AQE",
+    });
+    expect(requests[2]?.input).toEqual(requests[1]?.input);
+    expect(removals).toBe(1);
+  });
+
   test("asks for permission only after the click and lists the subscription", async () => {
     let asked = 0;
     const env: PushEnvironment = {
@@ -2169,6 +2556,7 @@ describe("web push opt-in", () => {
         register: async () =>
           ({
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async () => ({
                 endpoint: "https://push.example.com/send/abc",
                 getKey: () => new Uint8Array([1, 2, 3]).buffer,

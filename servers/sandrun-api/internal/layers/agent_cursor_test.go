@@ -79,7 +79,11 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "sandrun-pool"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: cursorKey}},
 	})
-	cw.profileID = w.createProfile(t, agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour))
+	p := agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour)
+	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		w.useFakeWindowsTemplate(p)
+	}
+	cw.profileID = w.createProfile(t, p)
 	return cw
 }
 
@@ -206,7 +210,17 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			w := newCursorWorldTiming(t, guest, timing)
 			w.cursor.FailClaimCalls(true)
 			holder := holdTx(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
-			w.cursor.AddRequest(id, true)
+			func() {
+				resume := make(chan struct{})
+				w.cursor.HoldClaim(id, resume)
+				defer close(resume)
+				w.cursor.AddRequest(id, true)
+				eventually(t, "the claim call to reach Cursor", func() bool {
+					_, calls, _ := w.cursor.WatchCalls()
+					return len(calls) == 1
+				})
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
+			}()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 				query: "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE"})
 			if n := w.cursor.ClaimCount(id); n != 1 {
@@ -221,12 +235,31 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			}
 			w.assertNoRequestsOrClaims(t)
 
+			var replica *testenv.Env
+			deleteIntegration := func(env *testenv.Env) error {
+				_, err := env.User(w.org.Owner).Integration.DeleteAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.DeleteAgentIntegrationRequest{
+					OrganizationId: w.org.ID, AgentIntegrationId: w.integrationID,
+				}))
+				return err
+			}
+
 			failedAttempts := 1
 			switch scenario {
 			case "poll":
 				eventually(t, "the watch to stop after profile deletion", func() bool {
 					return w.cursor.Streams() == 0
 				})
+				replica = w.admissionReplica(t)
+				if err := deleteIntegration(replica); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("replica DeleteAgentIntegration while release fails = %v, want failed_precondition", err)
+				}
+				if err := deleteSandRunOrg(t.Context(), replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("replica DeleteOrganization while release fails = %v, want failed_precondition", err)
+				}
+				if attempts := w.cursor.ReleaseAttempts(id); attempts != 1 {
+					t.Fatalf("release attempts after replica deletions = %d, want only the holder's attempt", attempts)
+				}
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
 			case "repeated_demand":
 				w.createProfile(t, agentProfileProto("replacement", w.integrationID, guest, time.Hour))
 				w.cursor.AddRequest(id, true)
@@ -259,6 +292,7 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 					t.Fatal("the new lease released the old claim")
 				}
 				w.assertNoRequestsOrClaims(t)
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
 				t.Log("The same app reacquired the lease. Two failures occurred under the original lease, and the new lease sent no release.")
 				return
 			}
@@ -278,6 +312,15 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			}
 			w.assertNoRequestsOrClaims(t)
 			t.Logf("A poll without a vendor event released the claim after %d failed attempts. A second poll made no release call.", failedAttempts)
+			if replica != nil {
+				if err := deleteIntegration(replica); err != nil {
+					t.Fatalf("replica DeleteAgentIntegration after confirmed release: %v", err)
+				}
+				if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
+					t.Fatalf("replica DeleteOrganization after confirmed release: %v", err)
+				}
+				t.Log("The replica refused both deletion calls and retained the Cursor credential until the lease holder released the claim. Both deletion calls then succeeded.")
+			}
 			if scenario == "repeated_demand" {
 				w.cursor.Announce(id, 2)
 				w.requestBySource(t, id)
@@ -660,9 +703,11 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
+					DROP TABLE pending_agent_claims;
 					ALTER TABLE webhook_deliveries DROP COLUMN codex_failed_organization_id, DROP COLUMN codex_failed_session_id;
 					ALTER TABLE runners DROP COLUMN pending_program_exec_id, DROP COLUMN legacy_cursor_start;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18);`); err != nil {
+					ALTER TABLE github_surplus_checks DROP COLUMN trim_surplus;
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1407,8 +1452,9 @@ func TestCursorWatchPaginationRepeats(t *testing.T) {
 				t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
 			}
 			offending := 1 + len(tc.extra)
-			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < backoff {
-				t.Errorf("fresh list started after %v, want at least %v", elapsed, backoff)
+			minimum := backoff - backoff/5
+			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < minimum {
+				t.Errorf("fresh list started after %v, want at least %v", elapsed, minimum)
 			}
 			logs := w.env.Logs.String()
 			if !strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) || !strings.Contains(logs, `"cause":"error"`) {
@@ -1725,18 +1771,46 @@ func TestCursorWatchReconnectExpiredCursor(t *testing.T) {
 func TestCursorWindowsNeedsGitBash(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	// Allow one sandbox after recording the queue time. Withhold capacity
+	// again so a retry cannot race the requeue assertions.
+	var allowCreate atomic.Bool
+	noCapacity := connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	w.fake.SetCreateHook(func(context.Context) error {
+		if allowCreate.CompareAndSwap(true, false) {
+			return nil
+		}
+		return noCapacity
+	})
 	w.guest.mu.Lock()
 	w.guest.installCode = 14
 	w.guest.mu.Unlock()
+	const queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	w.cursor.AddRequest("bc-win", true)
 	req := w.requestBySource(t, "bc-win")
-	eventually(t, "prepare failure logged", func() bool {
+	if req.GetState() != queued || req.GetStartAttempts() != 0 || req.GetQueuedAt() == nil {
+		t.Fatalf("initial request must be queued with a timestamp and no start attempts: %v", req)
+	}
+	originalQueueTime := req.GetQueuedAt().AsTime()
+	// Distinguish the queue time from the failure time without expiring a
+	// runner reservation that the dispatcher made before the capacity change.
+	w.env.Clock.Advance(time.Second)
+	allowCreate.Store(true)
+
+	var requeued *sandrunv1.Request
+	eventually(t, "the request requeues after one failed start", func() bool {
+		requeued = w.request(t, req.GetRequestId())
+		return requeued.GetState() == queued && requeued.GetStartAttempts() == 1
+	})
+	if got := requeued.GetQueuedAt().AsTime(); requeued.GetQueuedAt() == nil || !got.Equal(originalQueueTime) {
+		t.Fatalf("queue time after the failed start = %v, want %v", requeued.GetQueuedAt(), originalQueueTime)
+	}
+	eventually(t, "the missing Git Bash diagnostic after requeue", func() bool {
 		return strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image")
 	})
-	eventually(t, "start attempts", func() bool { return w.request(t, req.GetRequestId()).GetStartAttempts() >= 1 })
 	if !strings.Contains(w.guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
 		t.Fatal("no Windows install script")
 	}
+	t.Logf("After one failed Windows start, the request returned to QUEUED with its original timestamp %s", originalQueueTime)
 }
 
 func TestCursorPreparationTimeoutFailsRunner(t *testing.T) {

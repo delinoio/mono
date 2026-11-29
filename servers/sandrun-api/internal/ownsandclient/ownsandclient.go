@@ -37,6 +37,11 @@ type Client interface {
 	// idempotency_key, without retries: the caller stores the key first and
 	// retries with the same key.
 	CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error)
+	// GetSandboxByCreateRequest reads the sandbox bound to the original create
+	// request and its unexpired idempotency key.
+	GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error)
+	// ListSandboxPage returns one page of sandboxes that have not ended.
+	ListSandboxPage(ctx context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
 	DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
 
@@ -154,6 +159,18 @@ func (s *sdkClient) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSand
 		return nil, err
 	}
 	return res.GetSandbox(), nil
+}
+
+func (s *sdkClient) GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	res, err := s.c.Sandboxes().GetByCreateRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return res.GetSandbox(), nil
+}
+
+func (s *sdkClient) ListSandboxPage(ctx context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error) {
+	return s.c.Sandboxes().List(ctx, &ownsandv1.ListSandboxesRequest{OrganizationId: s.org, PageSize: 200, PageToken: pageToken})
 }
 
 func (s *sdkClient) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
@@ -294,6 +311,20 @@ func (c *Instrumented) CreateSandbox(ctx context.Context, req *ownsandv1.CreateS
 	sb, err := c.Inner.CreateSandbox(ctx, req)
 	c.Observe(ctx, "CreateSandbox", start, err, slog.String("sandbox_id", sb.GetSandboxId()), slog.String("runner_id", req.GetLabels()[LabelRunnerID]))
 	return sb, err
+}
+
+func (c *Instrumented) GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	start := time.Now()
+	sb, err := c.Inner.GetSandboxByCreateRequest(ctx, req)
+	c.Observe(ctx, "GetSandboxByCreateRequest", start, err, slog.String("sandbox_id", sb.GetSandboxId()), slog.String("runner_id", req.GetLabels()[LabelRunnerID]))
+	return sb, err
+}
+
+func (c *Instrumented) ListSandboxPage(ctx context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error) {
+	start := time.Now()
+	page, err := c.Inner.ListSandboxPage(ctx, pageToken)
+	c.Observe(ctx, "ListSandboxes", start, err)
+	return page, err
 }
 
 func (c *Instrumented) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {

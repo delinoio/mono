@@ -56,6 +56,8 @@ type Runtime struct {
 	host        procHost
 	signalGroup func(pid int) error
 	stopTimeout time.Duration
+	// launchProcess submits a child to the dedicated Linux launcher thread.
+	launchProcess func(context.Context, *exec.Cmd) error
 	// waitExit observes the exit of a tracked child without reaping it, and
 	// observeRetry paces its retries after a failure (see launch).
 	waitExit     func(pid int) error
@@ -103,7 +105,15 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 	if opts.Binary == "" {
 		opts.Binary = "firecracker"
 	}
-	if p, err := exec.LookPath(opts.Binary); err == nil {
+	if !filepath.IsAbs(opts.Binary) && strings.ContainsRune(opts.Binary, filepath.Separator) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("fcrt: resolve firecracker executable: %w", err)
+		}
+		// Keep the relative path segments intact so links are followed
+		// before any ".." components, as they are in the original path.
+		opts.Binary = strings.TrimSuffix(cwd, string(filepath.Separator)) + string(filepath.Separator) + opts.Binary
+	} else if p, err := exec.LookPath(opts.Binary); err == nil {
 		opts.Binary = p
 	}
 	if opts.Network != nil {
@@ -115,10 +125,11 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
 		hostCleanup: hostCleanup,
 		hasNetAdmin: hasNetAdmin, lookPath: exec.LookPath,
-		host:        newLinuxProcs(),
-		signalGroup: func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
-		stopTimeout: exitTimeout,
-		waitExit:    waitExitNoReap, observeRetry: observeRetryDelay,
+		host:          newLinuxProcs(),
+		signalGroup:   func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) },
+		stopTimeout:   exitTimeout,
+		launchProcess: launcher.StartContext,
+		waitExit:      waitExitNoReap, observeRetry: observeRetryDelay,
 	}
 	if opts.Network != nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -509,7 +520,7 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	// pipe open must not keep Wait (and v.exited) from returning.
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := launcher.Start(cmd); err != nil {
+	if err := r.launchProcess(ctx, cmd); err != nil {
 		logf.Close()
 		return fmt.Errorf("fcrt: start firecracker: %w", err)
 	}
@@ -888,16 +899,28 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 func (r *Runtime) killOwned(procs []*ownedProcess) error {
 	var errs []error
 	for _, p := range procs {
-		if err := p.handle.kill(); err != nil && !errors.Is(err, errProcessGone) {
-			r.logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", err)
+		if err := stopOwnedProcess(p, r.stopTimeout, r.logger); err != nil {
+			errs = append(errs, err)
 		}
-		if !p.handle.waitExit(r.stopTimeout) {
-			r.logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
-			errs = append(errs, fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, r.stopTimeout))
-		}
-		p.handle.close()
 	}
 	return errors.Join(errs...)
+}
+
+func stopOwnedProcess(p *ownedProcess, timeout time.Duration, logger *slog.Logger) error {
+	defer p.handle.close()
+	signalErr := p.handle.kill()
+	if signalErr != nil && !errors.Is(signalErr, errProcessGone) {
+		logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", signalErr)
+	}
+	if p.handle.waitExit(timeout) {
+		return nil
+	}
+	logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
+	err := fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, timeout)
+	if errors.Is(signalErr, errProcessGone) {
+		return err
+	}
+	return errors.Join(err, signalErr)
 }
 
 // ownedProcesses returns the live firecracker processes that this agent

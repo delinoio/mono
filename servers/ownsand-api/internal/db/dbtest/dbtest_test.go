@@ -3,14 +3,12 @@
 package dbtest
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
 func TestWithTestPoolDefault(t *testing.T) {
@@ -92,13 +90,22 @@ func TestWithTestPoolDefault(t *testing.T) {
 // TestNewTargetsGeneratedDatabase runs against Postgres with the admin URL
 // from the environment, whatever form of database setting it uses.
 func TestNewTargetsGeneratedDatabase(t *testing.T) {
-	u := NewURL(t)
-	ctx := context.Background()
-	database, err := db.Open(ctx, u)
+	admin := URL(t)
+	child, err := dbtesturl.Child(admin, "ownsand_test_expected")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("derive expected child URL failed")
 	}
-	defer database.Close()
+	config, err := pgxpool.ParseConfig(withTestPoolDefault(child))
+	if err != nil {
+		t.Fatal("parse expected pool configuration failed")
+	}
+
+	database := New(t)
+	ctx := t.Context()
+	if maxConns := database.Pool.Stat().MaxConns(); maxConns != config.MaxConns {
+		t.Errorf("child pool MaxConns = %d, want %d", maxConns, config.MaxConns)
+	}
+	t.Logf("child pool MaxConns = %d", database.Pool.Stat().MaxConns())
 	var current string
 	if err := database.Pool.QueryRow(ctx, "SELECT current_database()").Scan(&current); err != nil {
 		t.Fatal(err)

@@ -21,7 +21,7 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		name      string
 		mountPath string
 		mountErr  error
-		inventory func(build string) string
+		inventory func(t *testing.T, build string) string
 		infoErr   error
 		wantErr   string
 	}{
@@ -29,20 +29,54 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		{name: "mount at staging root", mountPath: ".", wantErr: "is still active"},
 		{name: "unavailable mount table", mountErr: errors.New("mount table unavailable"), wantErr: "mount table unavailable"},
 		{name: "inconclusive mount point", mountPath: "vanished", wantErr: "verify host mount point"},
-		{name: "attached without a mount", inventory: func(build string) string {
+		{name: "attached without a mount", inventory: func(_ *testing.T, build string) string {
 			return diskInfoPlist(filepath.Join(build, images.MacOSDisk), "/dev/disk4")
 		}, wantErr: "is still attached"},
+		{name: "distinct case-equivalent disk", inventory: func(t *testing.T, build string) string {
+			sibling := filepath.Join(filepath.Dir(build), "MACOS.BUILD")
+			if err := os.Mkdir(sibling, 0o700); errors.Is(err, os.ErrExist) {
+				t.Skip("requires a case-sensitive filesystem")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(sibling, images.MacOSDisk)
+			if err := os.WriteFile(path, []byte("sibling"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if got, err := os.ReadFile(path); err != nil || string(got) != "sibling" {
+					t.Errorf("sibling disk = %q, %v", got, err)
+				}
+			})
+			return diskInfoPlist(path, "/dev/disk4")
+		}},
+		{name: "attached disk alias", inventory: func(t *testing.T, build string) string {
+			alias := filepath.Join(build+"-other", "linked.img")
+			if err := os.Link(filepath.Join(build, images.MacOSDisk), alias); err != nil {
+				t.Fatal(err)
+			}
+			return diskInfoPlist(alias, "/dev/disk4")
+		}, wantErr: "is still attached"},
+		{name: "missing case-equivalent path", inventory: func(t *testing.T, build string) string {
+			sibling := filepath.Join(filepath.Dir(build), "MACOS.BUILD")
+			if _, err := os.Stat(sibling); err == nil {
+				t.Skip("requires a case-sensitive filesystem")
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			return diskInfoPlist(filepath.Join(sibling, images.MacOSDisk), "/dev/disk4")
+		}, wantErr: "is still attached"},
 		{name: "unavailable attachments", infoErr: errors.New("hdiutil unavailable"), wantErr: "hdiutil unavailable"},
-		{name: "truncated inventory", inventory: func(string) string {
+		{name: "truncated inventory", inventory: func(*testing.T, string) string {
 			return strings.TrimSuffix(emptyDiskInventory, "</plist>")
 		}, wantErr: "attached disk inventory"},
-		{name: "inventory without images array", inventory: func(string) string {
+		{name: "inventory without images array", inventory: func(*testing.T, string) string {
 			return "<plist><dict><key>images</key><dict/></dict></plist>"
 		}, wantErr: "no images array"},
-		{name: "inventory without image path", inventory: func(string) string {
+		{name: "inventory without image path", inventory: func(*testing.T, string) string {
 			return diskInfoPlist("", "/dev/disk4")
 		}, wantErr: "invalid image path"},
-		{name: "detached with an unrelated mounted image", mountPath: "../macos.build-other/mnt", inventory: func(build string) string {
+		{name: "detached with an unrelated mounted image", mountPath: "../macos.build-other/mnt", inventory: func(_ *testing.T, build string) string {
 			return diskInfoPlist(filepath.Join(build+"-other", images.MacOSDisk), "/dev/disk4")
 		}},
 	} {
@@ -74,7 +108,7 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 					t.Fatal("attachment check has no deadline")
 				}
 				if tc.inventory != nil {
-					return []byte(tc.inventory(build)), tc.infoErr
+					return []byte(tc.inventory(t, build)), tc.infoErr
 				}
 				return []byte(emptyDiskInventory), tc.infoErr
 			}

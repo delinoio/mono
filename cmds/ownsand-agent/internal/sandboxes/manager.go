@@ -99,6 +99,9 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
+	// snapshotPausedVM owns a runtime-confirmed pause until the new record
+	// is saved. The visible record keeps its previous state and revision.
+	snapshotPausedVM vmruntime.VM
 	// vmExitPending is set when a confirmed VM exit could not be recorded
 	// as DELETING. Tick retries the end until the record enters DELETING.
 	vmExitPending bool
@@ -529,7 +532,7 @@ func (m *Manager) WithRunning(id string, fn func()) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.ending || sb.vm == nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.ending || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return false
 	}
 	fn()
@@ -553,7 +556,7 @@ func (m *Manager) Touch(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.vm == nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return
 	}
 	sb.rec.IdleDeadline = m.now().Add(sb.rec.IdleTTL)
@@ -1052,7 +1055,7 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 		m.mu.Unlock()
 		return
 	}
-	reason := sb.rec.endReasonAt(m.now())
+	reason := sb.endReasonAt(m.now())
 	if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
 		sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
 		sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER {
@@ -1115,12 +1118,13 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 			m.beforeEndCommit()
 		}
 		if _, err := m.update(sb, func(r *Record) {
-			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || sb.snapshotPausedVM != nil {
 				r.PausedAtEnd = true
 			}
 			r.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
 			r.EndReason = reason
 			sb.pauseResumeSavePending = false
+			sb.snapshotPausedVM = nil
 			sb.vmExitPending = false
 		}); err != nil {
 			return nil, err
@@ -1250,6 +1254,13 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
+	if err := m.reconcileSnapshotPause(sb); err != nil {
+		if errors.Is(err, errSandboxGone) {
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+		}
+		m.logger.Warn("sandbox command could not record the paused snapshot source", "sandbox_id", id, "error", err)
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the paused snapshot source")
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from
@@ -1362,6 +1373,16 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 	return updateErr
 }
 
+// endReasonAt applies paused TTL rules even while the confirmed pause waits
+// for storage. The caller holds m.mu.
+func (sb *sandbox) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
+	rec := sb.rec
+	if sb.snapshotPausedVM != nil {
+		rec.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	}
+	return rec.endReasonAt(now)
+}
+
 // retryReasonBeforeDeadline returns the reason for a failed end that Tick
 // can retry before a TTL deadline. The caller holds m.mu.
 func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
@@ -1395,9 +1416,10 @@ type idleReport struct {
 }
 
 // Tick enforces the TTLs, retries failed creates, cleanup of exited VMs and
-// unsaved pause or resume records, and removes acknowledged terminal records
-// from disk. It reports moved idle deadlines at most once per minute and
-// resends unacknowledged updates when resend is true.
+// unsaved pause and resume records and pauses from failed snapshots. It
+// removes acknowledged terminal records from disk, reports moved idle
+// deadlines at most once per minute, and resends unacknowledged updates when
+// resend is true.
 func (m *Manager) Tick(ctx context.Context, resend bool) {
 	now := m.now()
 	type expiry struct {
@@ -1408,6 +1430,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	}
 	var expired []expiry
 	var reports []idleReport
+	var snapshotPauses []*sandbox
 	var failedCreates, unacked []*ownsandv1.SandboxStateEntry
 	m.mu.Lock()
 	if m.closed {
@@ -1429,14 +1452,14 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			}
 			continue
 		}
-		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && sb.vm != nil && !sb.vmExitPending &&
+		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && sb.vm != nil && !sb.vmExitPending && sb.snapshotPausedVM == nil &&
 			execs != nil && !now.Before(sb.rec.IdleDeadline) && execs.HasRunningExec(sb.rec.SandboxID) {
 			// A running exec keeps the sandbox active until the VM exits.
 			sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
 			sb.idleDirty = true
 		}
 		if !m.removing && sb.rec.Live() {
-			if reason := sb.rec.endReasonAt(now); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+			if reason := sb.endReasonAt(now); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 				sb.ending = true
 				sb.createExpiryClaimed = sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 				if sb.createCancel != nil {
@@ -1458,6 +1481,10 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				continue
 			}
 			m.logger.Warn("save failed sandbox create; retrying on a later tick", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
+		if sb.snapshotPausedVM != nil {
+			snapshotPauses = append(snapshotPauses, sb)
+			continue
 		}
 		if sb.pauseResumeSavePending && m.canRetryPauseResumeSaveLocked(sb, now) {
 			if err := m.saveCurrentRecordLocked(sb); err != nil {
@@ -1512,6 +1539,17 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				m.logger.Error("end sandbox failed", "sandbox_id", e.sb.rec.SandboxID, "error", err)
 			}
 		}(e)
+	}
+	for _, sb := range snapshotPauses {
+		// Leave busy sandboxes for a later tick so their commands cannot
+		// delay housekeeping for other sandboxes.
+		if !sb.cmdMu.TryLock() {
+			continue
+		}
+		if err := m.reconcileSnapshotPause(sb); err != nil && !errors.Is(err, errSandboxGone) {
+			m.logger.Warn("retry paused snapshot source record failed", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
+		sb.cmdMu.Unlock()
 	}
 	if m.beforeIdleReports != nil {
 		m.beforeIdleReports(reports)
@@ -1612,7 +1650,7 @@ func (m *Manager) deleteVM(ctx context.Context, id string, cleanupTracked bool) 
 // new revision: that would recreate its deleted record file. The caller holds
 // m.mu.
 func (m *Manager) idleReportableLocked(sb *sandbox) bool {
-	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.rec.Live()
+	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.snapshotPausedVM == nil && sb.rec.Live()
 }
 
 // reportIdle publishes the moved idle deadline of sb with a new revision. Tick

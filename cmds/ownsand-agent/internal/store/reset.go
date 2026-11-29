@@ -70,13 +70,23 @@ func (l *CleanupLock) Reset() error {
 // entries are removed. Once the lock is held, ResetDir attempts every
 // deletion and returns all failures together.
 func ResetDir(dir string) error {
+	return ResetDirBeforeWipe(dir, nil)
+}
+
+// ResetDirBeforeWipe calls beforeWipe under the enrollment lock. If the
+// callback fails, reset returns its error and leaves the state in place.
+func ResetDirBeforeWipe(dir string, beforeWipe func() error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), resetEnrollmentLockWait)
 	defer cancel()
-	return ResetDirContext(ctx, dir)
+	return resetDirContext(ctx, dir, beforeWipe)
 }
 
 // ResetDirContext is like ResetDir and uses ctx to bound the lock wait.
 func ResetDirContext(ctx context.Context, dir string) error {
+	return resetDirContext(ctx, dir, nil)
+}
+
+func resetDirContext(ctx context.Context, dir string, beforeWipe func() error) error {
 	if dir == "" {
 		return errors.New("store: state directory is required")
 	}
@@ -94,6 +104,11 @@ func ResetDirContext(ctx context.Context, dir string) error {
 		return err
 	}
 	defer unlock()
+	if beforeWipe != nil {
+		if err := beforeWipe(); err != nil {
+			return err
+		}
+	}
 	return resetContents(dir)
 }
 

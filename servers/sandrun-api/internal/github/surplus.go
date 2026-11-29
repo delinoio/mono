@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
@@ -27,6 +28,19 @@ type surplusCheck struct {
 	profileID      string
 	organizationID string
 	generation     string
+	trimSurplus    bool
+}
+
+// A new job delivery replaces the generation so a running worker cannot
+// acknowledge the new check. Keep any pending completion's trimming request.
+func scheduleSurplusCheck(ctx context.Context, tx pgx.Tx, inst *Installation, profileID string, trimSurplus bool) error {
+	_, err := tx.Exec(ctx, `INSERT INTO github_surplus_checks (installation_id, runner_profile_id, organization_id, generation, trim_surplus)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (installation_id, runner_profile_id)
+		DO UPDATE SET generation = EXCLUDED.generation,
+			trim_surplus = github_surplus_checks.trim_surplus OR EXCLUDED.trim_surplus,
+			check_after = CASE WHEN EXCLUDED.trim_surplus THEN EXCLUDED.check_after ELSE github_surplus_checks.check_after END`,
+		inst.ID, profileID, inst.OrganizationID, api.NewID(), trimSurplus)
+	return err
 }
 
 // runSurplusChecks checks for work on lease acquisition and while held.
@@ -46,13 +60,13 @@ func (l *Layer) runSurplusChecks(ctx context.Context) error {
 // CheckSurplusOnce processes a bounded batch of due pool checks. Only the
 // lease component calls it in production.
 func (l *Layer) CheckSurplusOnce(ctx context.Context) {
-	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT installation_id::text, runner_profile_id::text, organization_id::text, generation::text
+	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT installation_id::text, runner_profile_id::text, organization_id::text, generation::text, trim_surplus
 		FROM github_surplus_checks WHERE check_after <= now() ORDER BY check_after, generation LIMIT $1`, surplusBatchSize)
 	if err == nil {
 		var checks []surplusCheck
 		checks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (surplusCheck, error) {
 			var check surplusCheck
-			err := row.Scan(&check.installationID, &check.profileID, &check.organizationID, &check.generation)
+			err := row.Scan(&check.installationID, &check.profileID, &check.organizationID, &check.generation, &check.trimSurplus)
 			return check, err
 		})
 		if err == nil {
@@ -111,7 +125,7 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	}
 	complete := l.removeSurplus(checkCtx, conn, check) && checkCtx.Err() == nil
 
-	// A completion can replace the generation while provider I/O runs.
+	// A job delivery can replace the generation while provider I/O runs.
 	// Neither acknowledgment nor delay may change that newer check.
 	const key = surplusCheckKey + " AND generation = $3"
 	args := []any{check.installationID, check.profileID, check.generation}
@@ -153,16 +167,16 @@ func (l *Layer) removeSurplus(ctx context.Context, conn *pgx.Conn, check surplus
 	}
 	// Keep old-label retirement independent. Resolve an existing claim even
 	// if a rename prevents us from claiming more surplus on this pass.
-	allowNew := l.retireRenamed(ctx, check.organizationID, check.profileID, inst.PoolKey())
+	renameComplete := l.retireRenamed(ctx, check.organizationID, check.profileID, inst.PoolKey())
 	refused := []string{}
 	for ctx.Err() == nil {
-		removal, err := l.claimSurplus(ctx, conn, check, allowNew, refused)
+		removal, err := l.claimSurplus(ctx, conn, check, check.trimSurplus && renameComplete, refused)
 		if err != nil {
 			l.logSurplusError(ctx, check, "github_surplus_failed", "", err)
 			return false
 		}
 		if removal == nil {
-			return allowNew
+			return renameComplete
 		}
 		if removal.registrationID == 0 {
 			// No registration was recorded under the row lock. The
@@ -177,6 +191,11 @@ func (l *Layer) removeSurplus(ctx context.Context, conn *pgx.Conn, check surplus
 		}
 		if busy {
 			refused = append(refused, removal.runnerID)
+		}
+		if removal.recover && !busy && renameComplete {
+			// The first scan skipped the claimed runner. Recovery can clear
+			// its claim without deleting it when queued demand has changed.
+			renameComplete = l.retireRenamed(ctx, check.organizationID, check.profileID, inst.PoolKey())
 		}
 	}
 	return false

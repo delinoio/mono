@@ -38,7 +38,7 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 			var replicaLayers layers.Layers
 			replica := w.replica(t, &replicaLayers, false)
 			ctx := t.Context()
-			claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID)
+			claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
 			if err != nil || !claim.HasLink() {
 				t.Fatalf("claim the link without starting cleanup: %v", err)
 			}

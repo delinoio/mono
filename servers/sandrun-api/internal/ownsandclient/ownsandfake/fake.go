@@ -68,6 +68,8 @@ type Org struct {
 	// MaxSandboxes bounds the sandboxes that are not ended; CreateSandbox
 	// fails with unavailable beyond it. Zero means no limit.
 	MaxSandboxes int
+	// CreateAdmissionError, when set, rejects creates before key lookup.
+	CreateAdmissionError error
 	// CreateError, when set, is the error of the next CreateSandbox calls.
 	CreateError error
 	// CreateResponseError, when set, models a lost response: CreateSandbox
@@ -350,6 +352,9 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
+	if o.CreateAdmissionError != nil {
+		return nil, o.CreateAdmissionError
+	}
 	if req.GetIdempotencyKey() == "" || req.GetPlacement().GetDeviceId() != "" {
 		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("SandRun sends an idempotency key and no device ID"))
 	}
@@ -396,6 +401,52 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, o.CreateResponseError
 	}
 	return proto.Clone(sb).(*ownsandv1.Sandbox), nil
+}
+
+func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	o, err := c.begin("GetSandboxByCreateRequest")
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+	id, ok := o.keys[req.GetIdempotencyKey()]
+	orgID := req.GetOrganizationId()
+	if !ok || (orgID != "" && orgID != o.ID) {
+		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox create key not found"))
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(o.requests[req.GetIdempotencyKey()], encoded) {
+		return nil, connect.NewWireError(connect.CodeAlreadyExists, errors.New("the idempotency_key was used with other parameters"))
+	}
+	return proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox), nil
+}
+
+func (c *client) ListSandboxPage(_ context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error) {
+	o, err := c.begin("ListSandboxes")
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+
+	ids := make([]string, 0, len(o.sandboxes))
+	for id, sandbox := range o.sandboxes {
+		if id > pageToken && !ownsand.IsTerminal(sandbox.sb.GetState()) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	page := &ownsandv1.ListSandboxesResponse{}
+	if len(ids) >= 200 {
+		ids = ids[:200]
+		page.NextPageToken = ids[len(ids)-1]
+	}
+	for _, id := range ids {
+		page.Sandboxes = append(page.Sandboxes, proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox))
+	}
+	return page, nil
 }
 
 func (c *client) sandbox(rpc, id string) (*Org, *fakeSandbox, error) {

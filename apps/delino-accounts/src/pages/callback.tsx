@@ -60,7 +60,8 @@ function SignInRecovery() {
         <p>{t("auth.callbackFailed")}</p>
         <Button
           variant={ButtonVariant.Secondary}
-          onClick={() => void auth.signIn()}
+          pendingAnnouncement={t("auth.signingIn")}
+          onClick={() => auth.signIn()}
         >
           {t("auth.signInWithDelino")}
         </Button>

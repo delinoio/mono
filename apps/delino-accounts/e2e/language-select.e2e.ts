@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+import { test } from "@e2e-dev/web";
+import { expect } from "e2e";
+
+// Rsbuild serves target catalogs as separate async chunks in development.
+const koreanCatalog = "**/i18n_messages_ko_json.js";
+const japaneseCatalog = "**/i18n_messages_ja_json.js";
+
+test("keeps the latest language choice during a catalog load", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  let releaseKorean!: () => void;
+  const koreanGate = new Promise<void>((resolve) => {
+    releaseKorean = resolve;
+  });
+  let requestedKorean = false;
+  await browser.route(koreanCatalog, async (route) => {
+    requestedKorean = true;
+    await koreanGate;
+    await route.continue();
+  });
+  await app.open("/");
+  const menu = screen.getByRole("combobox", "Language");
+  const html = browser.locator("html");
+  const storedLanguage = () =>
+    browser.evaluate(() => localStorage.getItem("delino.language"));
+
+  try {
+    await menu.click();
+    await screen.getByRole("option", "한국어").click();
+    await expect.poll(() => requestedKorean).toBe(true);
+    await expect(html).toHaveAttribute("lang", "en");
+    expect(await storedLanguage()).toBe(null);
+
+    await menu.click();
+    await screen.getByRole("option", "English").click();
+    await expect.poll(storedLanguage).toBe("en");
+
+    const response = browser.waitForResponse(koreanCatalog);
+    releaseKorean();
+    await (await response).body();
+    await expect(menu).toHaveText("English");
+    await expect(html).toHaveAttribute("lang", "en");
+    expect(await storedLanguage()).toBe("en");
+  } finally {
+    releaseKorean();
+  }
+
+  await browser.reload();
+  await expect(html).toHaveAttribute("lang", "en");
+  await expect(
+    screen.getByRole("link", "Billing", { exact: true }),
+  ).toBeVisible();
+  expect(await storedLanguage()).toBe("en");
+  await app.screenshot("english-after-reload");
+  await menu.click();
+  await expect(screen.getByRole("option", "English")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await app.screenshot("english-language-menu");
+  await screen.getByRole("option", "한국어").click();
+
+  const koreanMenu = screen.getByRole("combobox", "언어");
+  await expect(koreanMenu).toHaveText("한국어");
+  await expect(html).toHaveAttribute("lang", "ko");
+  expect(await storedLanguage()).toBe("ko");
+
+  let rejectedJapanese = false;
+  await browser.route(japaneseCatalog, async (route) => {
+    await route.abort();
+    rejectedJapanese = true;
+  });
+  await koreanMenu.click();
+  await screen.getByRole("option", "日本語").click();
+  await expect.poll(() => rejectedJapanese).toBe(true);
+  await expect(koreanMenu).toHaveText("한국어");
+  await expect(html).toHaveAttribute("lang", "ko");
+  expect(await storedLanguage()).toBe("ko");
+});

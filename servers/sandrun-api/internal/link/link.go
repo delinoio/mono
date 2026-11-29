@@ -60,7 +60,7 @@ func (l Link) Dispatchable() bool {
 
 func (l Link) proto() *sandrunv1.OwnSandLink {
 	return &sandrunv1.OwnSandLink{
-		OrganizationId: l.OrganizationID, OwnsandOrganizationId: l.OwnSandOrganizationID, State: l.State,
+		OwnsandLinkId: l.LinkID, OrganizationId: l.OrganizationID, OwnsandOrganizationId: l.OwnSandOrganizationID, State: l.State,
 		CredentialSet: true, CredentialSetAt: api.Timestamp(l.CredentialSetTime), CreateTime: api.Timestamp(l.CreateTime),
 	}
 }
@@ -463,10 +463,18 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	if err != nil {
 		return nil, err
 	}
+	expectedID := req.Msg.ExpectedOwnsandLinkId
+	if expectedID != nil {
+		id, err := api.NormalizeID("expected_ownsand_link_id", *expectedID)
+		if err != nil {
+			return nil, err
+		}
+		expectedID = &id
+	}
 	if err := s.DB.CheckOwnSandTeardownAdmission(ctx); err != nil {
 		return nil, s.Internal(ctx, "check OwnSand teardown admission", err)
 	}
-	claim, err := l.ClaimRemoval(ctx, c.OrganizationID)
+	claim, err := l.ClaimRemoval(ctx, c.OrganizationID, expectedID)
 	if err != nil {
 		return nil, s.Internal(ctx, "claim ownsand link removal", err)
 	}

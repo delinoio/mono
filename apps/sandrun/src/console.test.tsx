@@ -1194,7 +1194,9 @@ describe("organization member pagination", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
     await waitFor(() => expect(tokens(lists)).toEqual(["", "p2"]));
     await openOwnerPicker();
-    expect(screen.queryByRole("option", { name: "Mina Kim" })).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: `Mina Kim (${MOCK_USER})` }),
+    ).toBeNull();
     await click(await screen.findByRole("option", { name: laterMemberId }));
     await click(screen.getByRole("button", { name: "Transfer" }));
     const dialog = await screen.findByRole("alertdialog", {
@@ -1332,7 +1334,7 @@ describe("organization member pagination", () => {
     ).toBeTruthy();
     await openOwnerPicker();
     expect(
-      await screen.findByRole("option", { name: "Ada Park" }),
+      await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
     ).toBeTruthy();
     expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
     await act(async () => {
@@ -1368,7 +1370,9 @@ describe("organization member pagination", () => {
       } else {
         await openOwnerPicker();
         expect(
-          await screen.findByRole("option", { name: "Roster member 199" }),
+          await screen.findByRole("option", {
+            name: "Roster member 199 (mock-user-roster-199)",
+          }),
         ).toBeTruthy();
       }
     },
@@ -1811,11 +1815,13 @@ describe("OwnSand link", () => {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
     let createTime = { seconds: 1_700_000_000n, nanos: 0 };
+    let linkId: string = MOCK_IDS.ownsandAcmeLink;
     const readLink = rs.fn(() => {
       if (target === undefined) return {};
       return {
         link: {
           organizationId: MOCK_IDS.acme,
+          ownsandLinkId: linkId,
           ownsandOrganizationId: target,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
@@ -1856,6 +1862,10 @@ describe("OwnSand link", () => {
       async refresh(next: string | undefined, creationNanos = 0) {
         target = next;
         createTime = { ...createTime, nanos: creationNanos };
+        linkId =
+          next === MOCK_IDS.ownsandAcme && creationNanos === 0
+            ? MOCK_IDS.ownsandAcmeLink
+            : MOCK_IDS.ownsandNorthwindLink;
         await act(() => invalidateServices(queryClient, OwnSandLinkService));
       },
     };
@@ -2075,7 +2085,12 @@ describe("OwnSand link", () => {
       await click(remove);
       const fresh = await screen.findByRole("alertdialog");
       await click(within(fresh).getByRole("button", { name: "Remove link" }));
-      expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+      expect(removals).toMatchObject([
+        {
+          organizationId: MOCK_IDS.acme,
+          expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        },
+      ]);
     },
   );
 
@@ -2088,7 +2103,12 @@ describe("OwnSand link", () => {
     const dialog = await screen.findByRole("alertdialog");
     await click(within(dialog).getByRole("button", { name: "Remove link" }));
     expect(await screen.findByText("OwnSand is not linked")).toBeTruthy();
-    expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+    expect(removals).toMatchObject([
+      {
+        organizationId: MOCK_IDS.acme,
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+      },
+    ]);
   });
 });
 
@@ -3225,6 +3245,91 @@ describe("GitHub setup callback", () => {
     expect(await screen.findByText(installationName)).toBeTruthy();
     expect(window.location.pathname).toBe(integrationsPath);
   });
+
+  test.each(["issuer ineligible", "issuer selected", "no selection"] as const)(
+    "requires confirmation after eligibility shrinks with %s",
+    async (scenario) => {
+      const fixture = await setupRefreshFixture();
+      const github = createClient(GitHubService, fixture.transport);
+      const { url } = await github.createGitHubInstallUrl({
+        organizationId: MOCK_IDS.globex,
+      });
+      const state = new URL(url).searchParams.get("state");
+      if (!state) throw new Error("Expected issued state");
+      const organizations = fixture.eligible.filter(
+        (org) => org.organizationId !== MOCK_IDS.northwind,
+      );
+      fixture.setList(async () => organizations);
+
+      const query = new URLSearchParams({
+        installation_id: "51000001",
+        code: "gh_code",
+        state,
+      });
+      const queryClient = renderConsole(`/github/setup?${query}`, fixture);
+      const originalPicker = await screen.findByRole("combobox", {
+        name: "SandRun organization",
+      });
+      if (scenario !== "no selection") {
+        await chooseOrganization("Globex (admin)");
+      }
+
+      const issuerLostEligibility = scenario === "issuer ineligible";
+      const ineligibleOrg = issuerLostEligibility
+        ? MOCK_IDS.globex
+        : MOCK_IDS.acme;
+      fixture.setList(async () =>
+        organizations.map((org) =>
+          org.organizationId === ineligibleOrg
+            ? { ...org, callerRole: Role.MEMBER }
+            : org,
+        ),
+      );
+      await refetch(queryClient);
+
+      await click(picker());
+      const remainingName = issuerLostEligibility
+        ? "Acme Robotics (owner)"
+        : "Globex (admin)";
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole("option").map((option) => option.textContent),
+        ).toEqual([remainingName]);
+      });
+      await act(async () => fireEvent.keyDown(picker(), { key: "Escape" }));
+
+      expect(fixture.linkRequest).not.toHaveBeenCalled();
+      expect(screen.queryByText(restartNotice)).toBeNull();
+      expect(picker()).toBe(originalPicker);
+      const hasSelection = scenario === "issuer selected";
+      expect(picker().textContent?.trim()).toBe(
+        hasSelection ? "Globex (admin)" : "",
+      );
+      expect(submitButton().disabled).toBe(!hasSelection);
+
+      if (issuerLostEligibility) {
+        fixture.setList(async () => organizations);
+        await refetch(queryClient);
+        expect(picker().textContent?.trim()).toBe("");
+        expect(submitButton().disabled).toBe(true);
+        expect(fixture.linkRequest).not.toHaveBeenCalled();
+      }
+      if (!hasSelection) await chooseOrganization("Globex (admin)");
+      await click(submitButton());
+      fixture.completeLink();
+
+      expect(await screen.findByText(installationName)).toBeTruthy();
+      expect(window.location.pathname).toBe(integrationsPath);
+      expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          organizationId: MOCK_IDS.globex,
+          githubInstallationId: 51000001n,
+          code: "gh_code",
+          state,
+        }),
+      );
+    },
+  );
 
   test.each([
     ["unavailable", new ConnectError("offline", Code.Unavailable)],

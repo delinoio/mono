@@ -1795,6 +1795,62 @@ test("Go changes select go for every event and keep the diff reason", (t) => {
   }
 });
 
+const macOSInstallerSources = [
+  "cmds/ownsand-agent/internal/imagebuild/macos_install_darwin_arm64.m",
+  "cmds/ownsand-agent/internal/imagebuild/macos_install.h",
+];
+
+for (const [path, operations, selected] of [
+  ...macOSInstallerSources.map((path) => [path, ["edit", "delete"], true]),
+  [
+    "cmds/ownsand-agent/internal/imagebuild/macos_install_darwin.go",
+    ["edit"],
+    true,
+  ],
+  ["cmds/example/macos_install_darwin_arm64.m", ["edit"], false],
+  ["cmds/example/macos_install.h", ["edit"], false],
+]) {
+  for (const operation of operations) {
+    test(`macOS installer Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      for (const source of new Set([...macOSInstallerSources, path]))
+        f.write(source);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const head = f.commit();
+      const logged = [];
+      t.mock.method(console, "log", (line) => logged.push(line));
+      for (const [event, ref] of [
+        ["pull_request", "refs/pull/1/merge"],
+        ["workflow_dispatch", MAIN_REF],
+      ]) {
+        const output = join(f.cwd, `output-${event}`);
+        main(
+          {
+            CI_BASE: base,
+            CI_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+            GITHUB_EVENT_NAME: event,
+            GITHUB_REF: ref,
+          },
+          f.cwd,
+        );
+        const outputs = readFileSync(output, "utf8").split("\n");
+        assert.ok(outputs.includes(`go=${selected}`), event);
+        assert.ok(outputs.includes(`goPlatforms=${selected}`), event);
+        const record = JSON.parse(logged.at(-1));
+        assert.equal(record.goReason, OutputReason.Diff, event);
+        assert.equal(record.goPlatformsReason, OutputReason.Diff, event);
+      }
+    });
+  }
+}
+
 test("fixture and e2e changes keep the diff reason on a main push", (t) => {
   const f = fixture(t);
   // lefthook.yml selects fixtures without selecting the Go checks.

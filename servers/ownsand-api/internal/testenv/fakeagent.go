@@ -34,8 +34,9 @@ type FakeAgent struct {
 	Capabilities *ownsandv1.DeviceCapabilities
 	// AgentVersion is the running agent version reported at connect.
 	AgentVersion string
-	// ResumeFenceSupported is reported when the next channel opens.
+	// Fence support is reported when the next channel opens.
 	ResumeFenceSupported bool
+	PauseFenceSupported  bool
 	// OnCommand, when set, answers a command instead of the default
 	// behavior; returning nil sends no result.
 	OnCommand func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult
@@ -165,7 +166,8 @@ func (a *FakeAgent) OpenChannel() {
 	a.closed = make(chan struct{})
 	go a.read()
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
-		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities, ResumeFenceSupported: a.ResumeFenceSupported,
+		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
 	}}})
 	seq := a.SendStateReport()
 	a.mu.Lock()

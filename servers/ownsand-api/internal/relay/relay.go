@@ -131,8 +131,8 @@ type Conn struct {
 
 	// sendInterrupt is set by SetSendInterrupt before Run starts.
 	sendInterrupt func() error
-	// wireBytes is set by SetWireBytes before Run starts.
-	wireBytes func() int64
+	// meterWireWrites is set by SetWireWriteMeter before Run starts.
+	meterWireWrites func(send func() error, onWritten func([]WireWrite)) error
 
 	// clk supplies monotonic readings for deadlines and wall timestamps
 	// for observers.
@@ -208,7 +208,7 @@ type outFrame struct {
 	grantID string
 	// onWritten, when set, receives the bytes that the send of the frame
 	// wrote (see Stream.SendMetered).
-	onWritten func(n int64)
+	onWritten func([]WireWrite)
 	// onDone releases the usage registration after accounting or discard.
 	onDone func()
 }
@@ -251,35 +251,38 @@ func NewConnWithClock(parent context.Context, deviceID string, gen uint64, limit
 // before Run.
 func (c *Conn) SetSendInterrupt(interrupt func() error) { c.sendInterrupt = interrupt }
 
-// SetWireBytes registers a function that returns the total bytes written to
-// the underlying connection so far. The writer uses it to measure the bytes
-// of a metered frame on the wire (see Stream.SendMetered); without it, a
-// metered frame counts its encoded ConnectResponse message plus the 5-byte
-// envelope prefix. Call it before Run.
-func (c *Conn) SetWireBytes(written func() int64) { c.wireBytes = written }
+// WireWrite is the positive byte count and time of one response body write.
+type WireWrite struct {
+	Bytes int64
+	At    time.Time
+}
+
+// SetWireWriteMeter registers the transport's scope for measuring a metered
+// frame. Without it, a successful send counts the encoded ConnectResponse
+// plus the envelope prefix. Call it before Run.
+func (c *Conn) SetWireWriteMeter(meter func(send func() error, onWritten func([]WireWrite)) error) {
+	c.meterWireWrites = meter
+}
 
 // envelopePrefix is the size of the Connect and gRPC message envelope
 // prefix (one flag byte and a 4-byte length).
 const envelopePrefix = 5
 
-// sendCounted sends of.frame with send and reports its bytes to
-// of.onWritten: the bytes that the send wrote, also when it failed after a
-// partial write.
+// sendCounted reports the bytes and times of writes made during send,
+// including positive bytes from a partial write.
 func (c *Conn) sendCounted(of outFrame, send func(*ownsandv1.DataFrame) error) error {
 	if of.onWritten == nil {
 		return send(of.frame)
 	}
-	if c.wireBytes == nil {
-		err := send(of.frame)
-		if err == nil {
-			of.onWritten(int64(proto.Size(&ownsandv1.ConnectResponse{Frame: of.frame})) + envelopePrefix)
-		}
-		return err
+	if c.meterWireWrites != nil {
+		return c.meterWireWrites(func() error { return send(of.frame) }, of.onWritten)
 	}
-	before := c.wireBytes()
 	err := send(of.frame)
-	if n := c.wireBytes() - before; n > 0 {
-		of.onWritten(n)
+	if err == nil {
+		of.onWritten([]WireWrite{{
+			Bytes: int64(proto.Size(&ownsandv1.ConnectResponse{Frame: of.frame})) + envelopePrefix,
+			At:    c.clk.Now(),
+		}})
 	}
 	return err
 }
@@ -728,10 +731,10 @@ func (s *Stream) Send(ctx context.Context, f *ownsandv1.DataFrame) error {
 	return s.SendMetered(ctx, f, nil)
 }
 
-// SendMetered is Send with a callback that receives the bytes of f on the
-// agent connection after the writer wrote it (relay egress metering). It is
-// not called when the frame is never written.
-func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(n int64)) error {
+// SendMetered is Send with a callback that receives the bytes and time of
+// each write of f on the agent connection. The callback runs once after
+// the send settles if the frame wrote any bytes.
+func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite)) error {
 	return s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten})
 }
 
@@ -763,7 +766,7 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 // result with Next after this returns. The stream has one write request.
 // SendWriteRequest takes ownership of onDone. It calls onDone on rejection,
 // or transfers it to the queue to run after accounting or discard.
-func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(int64), onDone func()) error {
+func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), onDone func()) error {
 	defer func() {
 		if onDone != nil {
 			onDone()

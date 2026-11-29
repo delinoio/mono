@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -32,7 +33,6 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
 // Durations of the contract.
@@ -140,6 +140,9 @@ type Service struct {
 	// Billing is the billing status cache that the gated RPCs and
 	// BillingService read; nil turns billing enforcement off.
 	Billing *billing.Statuses
+	// BillingUnlinkContext ends when the public HTTP drain returns. It
+	// bounds only the post-commit unlink, independently of the request.
+	BillingUnlinkContext context.Context
 
 	// usageWriters counts the requests that can still record usage, so the
 	// shutdown can wait for them before the final usage flush.
@@ -153,7 +156,7 @@ type Service struct {
 	// afterInitialReportCommit is a test hook before the first report acknowledgement.
 	afterInitialReportCommit atomic.Pointer[func(*hub.Conn)]
 
-	// importContext is a test hook that importThenCreate calls to build the
+	// importContext is a test hook that startSnapshotImport calls to build the
 	// context that bounds the whole import flow instead of the
 	// Timing.ImportWait deadline. It lets a test decide when the deadline
 	// expires without waiting on the wall clock. It is nil in production.
@@ -165,7 +168,7 @@ type Service struct {
 
 	watch    sandboxWatch
 	commands commandStore // pending commands by command ID
-	// imports holds the snapshot imports that importThenCreate waits for;
+	// imports holds the snapshot imports that finishSnapshotImport waits for;
 	// only a channel with an entry gets download URLs for that snapshot.
 	imports activeImports
 	// orderSlots bounds the sandbox ordering locks (withSandboxOrder).
@@ -195,7 +198,7 @@ type DataPathHooks interface {
 	SweepExpired(ctx context.Context)
 }
 
-// Timing holds the durations of the agent channel rules.
+// Timing holds control plane durations.
 type Timing struct {
 	// HeartbeatTimeout closes a channel without a heartbeat (45 seconds).
 	HeartbeatTimeout time.Duration
@@ -236,9 +239,9 @@ type Timing struct {
 	// because the loop reads no heartbeat meanwhile); zero means the
 	// default.
 	ExportApplyRetryWindow time.Duration
-	// ExportApplyRetryBackoff is the first wait between two attempts to
-	// apply an export result (250 milliseconds); it doubles up to 2 seconds;
-	// zero means the default.
+	// ExportApplyRetryBackoff is the initial retry step (250 milliseconds by
+	// default). The step doubles up to 2 seconds. Each wait is up to 20 percent
+	// shorter than its step. Zero means the default.
 	ExportApplyRetryBackoff time.Duration
 	// ExportFailTimeout bounds how long ExportSnapshot retries the update
 	// that ends an export attempt whose command send failed (5 seconds);
@@ -255,6 +258,9 @@ type Timing struct {
 	// RPC, counted from the start of the request (30 seconds); zero means the
 	// default. See UnaryReadDeadline.
 	UnaryBodyReadDeadline time.Duration
+	// PostCommitUnlinkTimeout bounds the immediate billing unlink after an
+	// ownership transfer or deletion. Zero selects the 10-second default.
+	PostCommitUnlinkTimeout time.Duration
 }
 
 // DefaultTiming returns the contract values.

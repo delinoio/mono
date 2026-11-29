@@ -189,9 +189,50 @@ test("link localization keeps English-only destinations, suffixes and literal co
   const input =
     '[Perfine](/services/perfine/index.html?q=1#intro) [Shared](/guide/)\n[x]: /services/perfine/\nlink: "/services/perfine/"\n`[Code](/guide/)`';
   assert.equal(
-    localizeLinks(input, "ko", "en", ["/services/perfine"]),
+    localizeLinks(input, "ko", "en", new Set(["/services/perfine"])),
     input.replace("](/guide/)", "](/ko/guide/)"),
   );
+});
+
+test("source-only routing checks both inline document forms and preserves shared images", async (t) => {
+  const { root } = await fixture(t);
+  const path = join(root, "docs/en/services/perfine/extra.md");
+  const source = [
+    "# Route and asset examples",
+    "",
+    '![Logo](/logo.svg "Shared image")',
+    '[![Logo](</logo.svg?theme=light>)](</guide_(notes)?q=1#intro> "Guide")',
+    "[Plain](/guide_(notes)?q=1#intro)",
+    "[English](/services/perfine/) [Angle English](</services/perfine/>)",
+    "[Relative](guide.md) [External](<https://example.test/guide>)",
+    "[CDN](<//example.test/guide>)",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/guide_(notes).md"), "# Guide\n");
+  const sharedPath = join(root, "docs/en/examples.md");
+  await writeFile(sharedPath, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const targetPath = join(root, "docs/ko/examples.md");
+  const localized = await readFile(targetPath, "utf8");
+  assert.equal(
+    localized.trim(),
+    source.replaceAll("/guide_(notes)?q=", "/ko/guide_(notes)?q="),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  for (const destination of ["/missing?q=1#intro", "</missing?q=1#intro>"]) {
+    await writeFile(targetPath, `# Missing\n\n[Missing](${destination})\n`);
+    assert.match(
+      (await inspect(await loadProject(root))).issues.join("\n"),
+      /Unknown document route in ko\/examples\.md: \/missing\?q=1#intro/u,
+    );
+    await writeFile(path, `# Missing\n\n[Missing](${destination})\n`);
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in services\/perfine\/extra\.md: \/missing\?q=1#intro/u,
+    );
+    await rm(path);
+  }
 });
 
 test("formatted source-only sections preserve hashes and literal marker examples", async (t) => {
@@ -251,4 +292,35 @@ test("generation retains source-only links but still tracks shared keys and page
     /\[English guide\]\(\/services\/perfine\/\?q=1#intro\) \[Home\]\(\/ko\/\)/u,
   );
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
+test("generation and offline inspection preserve explicit locale routes", async (t) => {
+  const { root, registry } = await fixture(t);
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  const source = [
+    "# Guide",
+    "",
+    "[Korean guide](</ko/guide.html?q=1#step>)",
+    "[Local guide](/guide/?q=2#step)",
+    "[English guide](/services/perfine/?q=3#step)",
+    "![Guide preview](/images/guide.png)",
+    "",
+  ].join("\n");
+  const path = join(root, "docs/en/guide.md");
+  await writeFile(path, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+
+  assert.equal(
+    await readFile(join(root, "docs/fr/guide.md"), "utf8"),
+    source.replace("](/guide/", "](/fr/guide/"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await writeFile(path, source.replace("/ko/guide.html", "/ko/missing.html"));
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route.*\/ko\/missing\.html/u,
+  );
 });

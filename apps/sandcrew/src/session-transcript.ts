@@ -118,12 +118,20 @@ export function useSessionTranscript(
         { organizationId, sessionId, afterSequence: lastSequence.current },
         { signal },
       )) {
+        if (signal.aborted) return;
         const event = response.event;
         switch (event.case) {
           case "transcriptEvent":
             addEvents([event.value]);
             break;
           case "session":
+            // This complete stream value supersedes a lookup already in flight.
+            // Cancel first so Query can revert its fetch state before the write.
+            await queryClient.cancelQueries({
+              queryKey: sessionKey,
+              exact: true,
+            });
+            if (signal.aborted) return;
             updateSession(event.value);
             break;
           case "caughtUp":
@@ -131,7 +139,10 @@ export function useSessionTranscript(
             // The stream replays transcript events but not session changes,
             // and the session can change before any stream subscribes: the
             // first stream after the session load, or a reopened one.
-            void queryClient.invalidateQueries({ queryKey: sessionKey });
+            void queryClient.invalidateQueries({
+              queryKey: sessionKey,
+              exact: true,
+            });
             break;
           default:
             break;

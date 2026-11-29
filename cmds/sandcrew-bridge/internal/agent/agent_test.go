@@ -51,7 +51,11 @@ type exitedProcess struct {
 func (p *exitedProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *exitedProcess) Stdout() io.Reader     { return p.stdout }
 func (p *exitedProcess) Wait() Exit            { return Exit{Code: 0} }
-func (p *exitedProcess) Kill()                 {}
+func (p *exitedProcess) Kill() <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}
 
 func waitDone(t *testing.T, a *ACPAgent) {
 	t.Helper()
@@ -131,7 +135,10 @@ func (p *runningProcess) Wait() Exit {
 	<-p.killed
 	return Exit{Code: -1, Signal: "terminated"}
 }
-func (p *runningProcess) Kill() { p.once.Do(func() { close(p.killed) }) }
+func (p *runningProcess) Kill() <-chan struct{} {
+	p.once.Do(func() { close(p.killed) })
+	return p.killed
+}
 
 type repeatReader byte
 

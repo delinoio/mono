@@ -525,7 +525,7 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// ResetDir, not store.Open: reset must work on a damaged state directory
 	// (for example a regular file where a runtime subdirectory belongs), and
 	// Open would fail on it before it deleted anything.
-	if err := store.ResetDir(cfg.StateDir); err != nil {
+	if err := resetState(cfg); err != nil {
 		fmt.Fprintln(stderr, "ownsand-agent:", err)
 		if errors.Is(err, store.ErrEnrollmentBusy) {
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again after enrollment, image builds or other cleanup ends")

@@ -5,6 +5,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -43,6 +44,12 @@ func (s Subscription) Proto() *accountsv1.Subscription {
 // Manageable reports whether the subscription can be canceled or resumed.
 func (s Subscription) Manageable() bool {
 	return s.Status == SubscriptionActive || s.Status == SubscriptionPastDue
+}
+
+// cancellationDue uses the paid period end of the confirmed Paddle schedule.
+func (s Subscription) cancellationDue(now time.Time) bool {
+	return s.PaddleSubscriptionID != "" && s.CancelAtPeriodEnd &&
+		s.CurrentPeriodEnd != nil && !s.CurrentPeriodEnd.IsZero() && !now.Before(*s.CurrentPeriodEnd)
 }
 
 // LoadSubscription reads the subscription; a billing account without one has
@@ -278,7 +285,8 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 		next.CancelAtPeriodEnd = false
 		next.PaddleUpdateTime = nil
 	}
-	if txn.BillingPeriod != nil {
+	// A payment does not confirm a change to the scheduled cancellation.
+	if txn.BillingPeriod != nil && !next.CancelAtPeriodEnd {
 		end := txn.BillingPeriod.EndsAt.UTC()
 		if next.CurrentPeriodEnd == nil || end.After(*next.CurrentPeriodEnd) {
 			next.CurrentPeriodEnd = &end
@@ -476,19 +484,33 @@ type AccountClosure struct {
 }
 
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
-// holds the billing account lock: it cancels the Paddle subscription at once
-// (or, for a first checkout that no payment has completed yet, the checkout
-// transaction), forfeits the remaining credit with EXPIRY entries, fails
-// queued automatic top-ups and turns automatic top-up off. A Paddle failure, or a 2xx answer
-// that does not confirm the cancellation, fails the deletion with unavailable
-// (or failed_precondition when Paddle rejects the cancellation), so the billing
-// account stays as it was. The caller can use the returned details after tx
-// commits.
-func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string) (AccountClosure, error) {
+// holds the billing account lock. It returns failed_precondition if a
+// top-up awaits payment confirmation. It cancels the Paddle subscription
+// at once (or cancels the unpaid first checkout transaction), forfeits
+// remaining credit with EXPIRY entries, fails queued automatic top-ups
+// and turns automatic top-up off. A failed or unconfirmed cancellation
+// leaves the billing account unchanged and returns unavailable (or
+// failed_precondition when Paddle rejects the cancellation). The caller
+// can use the returned details after tx commits.
+func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (AccountClosure, error) {
 	now := s.timestamp()
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return AccountClosure{}, err
+	}
+	// A charge runs outside the account lock. Keep the account open while
+	// the call is in flight or Paddle may still confirm the payment.
+	// After timeout, require recorded acceptance to keep deletion blocked.
+	var unsettled bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups
+		WHERE billing_account_id = $1 AND (
+			status IN ('charging', 'charged', 'unknown')
+			OR (status = 'failed' AND failure_reason = 'timed_out' AND provider_accept_time IS NOT NULL)
+		))`, accountID).Scan(&unsettled); err != nil {
+		return AccountClosure{}, fmt.Errorf("check unsettled top-ups: %w", err)
+	}
+	if unsettled {
+		return AccountClosure{}, failedPrecondition("a top-up payment is still awaiting confirmation")
 	}
 	sub, err := LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
@@ -500,7 +522,7 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string)
 		}
 	}
 	if sub.PaddleSubscriptionID != "" && sub.Status != SubscriptionCanceled {
-		if err := s.cancelSubscriptionNow(ctx, tx, acct, sub, now); err != nil {
+		if err := s.cancelSubscriptionNow(ctx, tx, observations, acct, sub, now); err != nil {
 			return AccountClosure{}, err
 		}
 	}
@@ -562,7 +584,7 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string)
 // the account with the Paddle status `canceled`. An empty entity, another
 // subscription or another status fails the deletion with unavailable, and the
 // caller changes no local row.
-func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, acct *accountState, sub Subscription, now time.Time) error {
+func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, now time.Time) error {
 	entity, err := s.paddle.CancelSubscription(ctx, sub.PaddleSubscriptionID, paddle.EffectiveImmediately)
 	switch outcome := paddle.Classify(err); outcome {
 	case paddle.OutcomeOK:
@@ -584,11 +606,16 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, acct *ac
 				return unavailable("the payment provider is unavailable; try again later")
 			}
 			if current.ID == sub.PaddleSubscriptionID && current.Status == paddle.SubscriptionStatusCanceled {
-				s.logger.InfoContext(ctx, "billing_subscription_cancellation_reconciled",
-					slog.String("billing_account_id", acct.ID),
-					slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
-					slog.String("paddle_error_code", paddle.ErrorCode(err)))
-				return s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription")
+				if err := s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription"); err != nil {
+					return err
+				}
+				observations.pending = append(observations.pending, func() {
+					s.logger.InfoContext(ctx, "billing_subscription_cancellation_reconciled",
+						slog.String("billing_account_id", acct.ID),
+						slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+						slog.String("paddle_error_code", paddle.ErrorCode(err)))
+				})
+				return nil
 			}
 		}
 		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
@@ -624,14 +651,23 @@ func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, ac
 // Paddle cancels a transaction that is not completed. A transaction that
 // Paddle no longer knows counts as closed, like a missing subscription. A
 // rejection prompts a lookup. A 404 with Paddle's not_found code or a matching
-// canceled transaction confirms closure. If the lookup returns a transaction
-// without confirming closure, deletion fails with failed_precondition. If the
-// payment completed meanwhile, a retry cancels the subscription once the
-// webhook arrives. Other lookup errors return unavailable. The caller returns
-// any error before it changes local rows, so the checkout record stays.
+// canceled transaction confirms closure. An ambiguous 404 returns unavailable.
+// If the lookup returns a transaction without confirming closure, deletion fails
+// with failed_precondition. If the payment completed meanwhile, a retry
+// cancels the subscription once the webhook arrives. Other lookup errors
+// return unavailable. The caller returns any error before it changes local
+// rows, so the checkout record stays.
 func (s *Service) closePendingCheckout(ctx context.Context, accountID, transactionID string) error {
 	entity, err := s.paddle.CancelTransaction(ctx, transactionID)
 	outcome := paddle.Classify(err)
+	if code := paddle.ErrorCode(err); outcome == paddle.OutcomeNotFound && code != paddle.CodeNotFound {
+		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
+			slog.String("operation", "cancel_checkout_transaction"),
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_error_code", code))
+		return unavailable("the payment provider is unavailable; try again later")
+	}
 	if outcome == paddle.OutcomeRejected {
 		current, getErr := s.paddle.GetTransaction(ctx, transactionID)
 		switch {
@@ -684,7 +720,7 @@ func (s *Service) closePendingCheckout(ctx context.Context, accountID, transacti
 // account. A transaction of another billing account is not_found.
 func (s *Service) InvoiceURL(ctx context.Context, q db.Querier, accountID, transactionID string) (string, error) {
 	var exists bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_invoices
 		WHERE billing_account_id = $1 AND paddle_transaction_id = $2)`, accountID, transactionID).Scan(&exists); err != nil {
 		return "", err
 	}

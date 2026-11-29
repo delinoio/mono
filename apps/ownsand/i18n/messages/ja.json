@@ -139,6 +139,7 @@
   "common.openBilling": "請求ページを開く",
   "common.signInWithDelino": "Delino でサインイン",
   "common.language": "言語",
+  "common.notifications": "通知",
   "common.goToOrganizations": "自分の組織一覧へ",
   "signIn.failed": "サインインを開始できませんでした。接続を確認してから再試行してください。",
   "errors.refreshFailed": "前回の更新に失敗したため、このページの情報は最新でない可能性があります。{error}",

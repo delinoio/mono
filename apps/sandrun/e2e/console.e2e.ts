@@ -1391,6 +1391,7 @@ describe("organization settings", () => {
         .getByRole("region", "Notifications")
         .getByText("The dev session limit is saved."),
     ).toBeVisible();
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(1);
     await expect(input).toHaveValue("4");
     await expect(save).toBeDisabled();
     await input.fill("4");
@@ -1495,12 +1496,16 @@ describe("organization member pagination", () => {
 
     const picker = screen.getByRole("combobox", "New owner");
     await picker.tap();
-    await expect(screen.getByRole("option", "Mina Kim")).toBeHidden();
-    await screen.getByRole("option", "Nora Lee").tap();
+    await expect(
+      screen.getByRole("option", "Mina Kim (mock-user-owner)"),
+    ).toBeHidden();
+    await screen
+      .getByRole("option", "Nora Lee (mock-user-nora)", { exact: true })
+      .tap();
     const transfer = screen.getByRole("button", "Transfer");
     const confirmation = screen.getByRole(
       "alertdialog",
-      "Make Nora Lee the owner?",
+      "Make Nora Lee (mock-user-nora) the owner?",
     );
     await transfer.tap();
     await expect(confirmation).toBeVisible();
@@ -2274,6 +2279,52 @@ describe("OwnSand removal and work lists", () => {
       }
     });
   }
+});
+
+describe("Dev Sessions after profile rename", () => {
+  test("reloads dev session rows with the renamed profile", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.dev-session-profile-rename", "enabled");
+      return null;
+    });
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    const windows = screen
+      .getByRole("listitem")
+      .filter({ hasText: "windows-dev ·" });
+    await windows.getByRole("button", "Edit").tap();
+    const edit = screen.getByRole("dialog", "Edit windows-dev");
+    await edit.getByLabel("Name").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("windows-dev-renamed");
+    await edit.getByRole("button", "Save changes").tap();
+    await waitForDialogExit(browser);
+    await expect(
+      screen.getByText("windows-dev-renamed ·", { exact: false }),
+    ).toBeVisible();
+
+    await screen.getByRole("link", "Dev sessions").tap();
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    const rows = screen.getByRole("table", "Dev sessions").getByRole("row");
+    for (const label of ["msvc build", "compiler check"]) {
+      const row = rows.filter({ hasText: label });
+      await expect(
+        row.getByRole("cell", "windows-dev-renamed", { exact: true }),
+      ).toBeVisible();
+    }
+    const other = rows.filter({ hasText: "other profile session" });
+    await expect(
+      other.getByRole("cell", "linux-build", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("dev-sessions-after-profile-rename");
+  });
 });
 
 describe("Dev Sessions after member removal", () => {
@@ -5953,10 +6004,12 @@ describe("invitations", () => {
 
     await screen.getByRole("link", "Settings").tap();
     await screen.getByRole("combobox", "New owner").tap();
-    await screen.getByRole("option", "Ada Park").tap();
+    await screen
+      .getByRole("option", "Ada Park (mock-user-ada)", { exact: true })
+      .tap();
     await screen.getByRole("button", "Transfer", { exact: true }).tap();
     await screen
-      .getByRole("alertdialog", "Make Ada Park the owner?")
+      .getByRole("alertdialog", "Make Ada Park (mock-user-ada) the owner?")
       .getByRole("button", "Transfer ownership")
       .tap();
     await expect(

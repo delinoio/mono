@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/internal/backoff"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
@@ -407,7 +408,7 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 const (
 	// DefaultExportApplyRetryWindow bounds the retry of an export result.
 	DefaultExportApplyRetryWindow = 15 * time.Second
-	// DefaultExportApplyRetryBackoff is the first wait between two attempts.
+	// DefaultExportApplyRetryBackoff is the initial backoff step before jitter.
 	DefaultExportApplyRetryBackoff = 250 * time.Millisecond
 	// exportApplyRetryBackoffMax caps the doubling wait between attempts.
 	exportApplyRetryBackoffMax = 2 * time.Second
@@ -481,7 +482,7 @@ const (
 // resolved. The update uses a bounded context that does not depend on the
 // request context, because a canceled request is a common cause of the send
 // failure, and retries after a transient database error (see
-// isTransientDBError) with the doubling backoff of the export result
+// isTransientDBError) with the jittered exponential backoff of the export result
 // application until Timing.ExportFailTimeout ends. No clean-up job is
 // recorded because the agent never received the command, so no upload URL
 // exists for the attempt.
@@ -498,7 +499,7 @@ func (s *Service) failUnsentExport(ctx context.Context, conn *hub.Conn, orgID, s
 	// Keep the context's values but not its cancellation.
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.exportFailTimeout())
 	defer cancel()
-	backoff := s.exportApplyRetryBackoff()
+	b := backoff.Backoff{Min: s.exportApplyRetryBackoff(), Max: exportApplyRetryBackoffMax}
 	for attempt := 1; ; attempt++ {
 		applied, err := s.releaseUnsentExport(dbCtx, orgID, snapshotID, commandID, reason)
 		if err == nil {
@@ -507,17 +508,11 @@ func (s *Service) failUnsentExport(ctx context.Context, conn *hub.Conn, orgID, s
 			return
 		}
 		if isTransientDBError(err) && dbCtx.Err() == nil {
+			delay := b.Next()
 			s.Logger.WarnContext(dbCtx, "export_fail_transition_retry", slog.String("snapshot_id", snapshotID), slog.String("command_id", commandID),
-				slog.String("channel_id", conn.ID), slog.Int("attempt", attempt), slog.Duration("backoff", backoff), slog.Any("error", err))
-			timer := time.NewTimer(backoff)
-			select {
-			case <-timer.C:
-			case <-dbCtx.Done():
-				timer.Stop()
-			}
-			if backoff *= 2; backoff > exportApplyRetryBackoffMax {
-				backoff = exportApplyRetryBackoffMax
-			}
+				slog.String("channel_id", conn.ID), slog.Int("attempt", attempt), slog.Duration("backoff", delay), slog.Any("error", err))
+			// Run the final update even if the budget ends during the wait.
+			_ = backoff.Sleep(dbCtx, delay)
 			continue
 		}
 		channelClosed := s.Hub.Get(conn.DeviceID) == conn

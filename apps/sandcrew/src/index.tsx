@@ -40,9 +40,12 @@ async function start() {
     import.meta.env.PUBLIC_SANDCREW_MOCK_API === "true" &&
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
+          sessionRefreshFixture: () =>
+            mockSetting("sandcrew.mock-session-refresh"),
           responseDelayMs: mockResponseDelayMs(),
           singleRowListPages:
             mockSetting("sandcrew.mock-single-row-list-pages") === "true",
+          vapidPublicKey: () => mockSetting("sandcrew.mock-vapid-public-key"),
           dropSendMessageResponse: () =>
             mockSetting("sandcrew.mock-drop-send-response") === "true",
           failOrganizations: () => {
@@ -53,8 +56,20 @@ async function start() {
                 return Code.Unauthenticated;
             }
           },
+          failWatchSessions: () => {
+            switch (mockSetting("sandcrew.mock-watch-sessions-error")) {
+              case "not_found":
+                return Code.NotFound;
+              case "unavailable":
+                return Code.Unavailable;
+              case "permission_denied":
+                return Code.PermissionDenied;
+            }
+          },
           failAgentOptions: () =>
             mockSetting("sandcrew.mock-agent-options-fail") === "true",
+          disallowedRunnerProfile: () =>
+            mockSetting("sandcrew.mock-disallowed-runner-profile"),
           removedSessionSecret: () =>
             mockSetting("sandcrew.mock-removed-session-secret"),
         })

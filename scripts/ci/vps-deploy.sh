@@ -97,7 +97,8 @@
 # it changes a container, the route or the state files. As a second guard, it
 # fails the same way when a container with the new name already exists, so that
 # the cleanup of a failed start, which removes a container by name, can only
-# ever remove a container that this run created.
+# ever remove a container that this run created. For HTTP-only deployments,
+# it also fails before startup when the new alias is already in use.
 #
 # Arguments:
 #   service   VPS service name: container name prefix, label value and
@@ -367,6 +368,9 @@ main() {
   if [[ -n "$taken" ]]; then
     fail "a container named $new already exists; nothing was changed."
   fi
+  if (( ${#publish[@]} == 0 )); then
+    require_unused_upstream_alias "$network" "$upstream"
+  fi
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   if [[ "$service" == sandrun-api ]]; then
     (( ${#publish[@]} == 0 )) || fail "SandRun rollback requires an HTTP-only deployment."
@@ -403,6 +407,7 @@ main() {
   local -a create=(--name "$new"
     --network "$network" --network-alias "$upstream"
     --label "io.delino.service=$service" --label "io.delino.image=$image"
+    --label "io.delino.env-snapshot=${env_ref:-none}"
     --restart unless-stopped
     --env-file "$env_file" --env "ADDR=:$port"
     "${publish[@]}"
@@ -485,6 +490,7 @@ main() {
   # applies the whole Caddyfile. Take it after the service lock. The startup
   # result can go stale while waiting for this lock, so check once more while
   # the pre-switch traps and the SandRun fence cancellation are still active.
+  local live_deployment=""
   local pending_signal="" route_result=1 failure="the route of $service was not switched"
   if acquire_proxy_lock "$root/state/.proxy.lock" "$proxy_lock_timeout" "$service" proxy_lock_fd; then
     local recheck_timeout=$((health_timeout < 5 ? health_timeout : 5))
@@ -496,7 +502,8 @@ main() {
       # From the first possible route write, retain the fence unless Caddy's
       # result proves that the replacement did not take over.
       if [[ -n "$sandrun_cancel" ]]; then trap - EXIT; fi
-      write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" ||
+      write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" \
+        "$network" "$snapshots" "$root/env/$service.env" live_deployment "${old[@]}" ||
         route_result=$?
       if [[ -n "$sandrun_cancel" && "$route_result" == 1 ]]; then trap "$sandrun_cancel" EXIT; fi
     else
@@ -520,7 +527,7 @@ main() {
   # The proxy routes to the replacement now, so it is the deployed image.
   # Record it before the cleanup: a failed cleanup must not leave the state
   # files naming the image that the route no longer serves.
-  record_state "$state" "$image" "$env_ref" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
+  record_state "$state" "$image" "$env_ref" "$live_deployment" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
   prune_env_snapshots "$snapshots" "$state"
   trap - TERM INT HUP
   if [[ -n "$pending_signal" ]]; then
@@ -879,31 +886,22 @@ interrupted() {
   exit $((128 + $(signal_number "$name")))
 }
 
-# Records the deployment that the route serves: `<state>.current` becomes the
-# image and, on a second line, the env snapshot digest (only for a deployment
-# with an env snapshot), and `<state>.previous` the deployment that
-# `<state>.current` held. One file holds both values, so a rename publishes
-# them together. A retry of the same deployment (the same image and env
-# snapshot) keeps `<state>.previous`, so a rollback still finds the deployment
-# that served before the first attempt; a new env snapshot with the same image
-# is a new deployment. An empty or missing `<state>.current` (a write that an
-# interrupted earlier attempt left behind) names no image, so it never
-# replaces `<state>.previous`. `<state>.current` is published through a
-# temporary file and a rename, so an interruption leaves either the old or the
-# new file and never an empty one. The caller evaluates this function as an
-# `if` or `||` operand, which disables `set -e` inside it, so every step checks
-# its own status.
+# Publish the former live deployment before any container or snapshot cleanup.
+# With no live predecessor, or when retrying the live image and snapshot, keep
+# a distinct recorded current deployment as the rollback target.
 record_state() {
-  local state="$1" image="$2" env_ref="$3" current="" deployed="$2"
+  local state="$1" image="$2" env_ref="$3" predecessor="$4" deployed="$2"
   if [[ -n "$env_ref" ]]; then
     deployed+=$'\n'"$env_ref"
   fi
-  mkdir -p "$(dirname "$state")" || return 1
-  if [[ -f "$state.current" ]]; then
-    current="$(< "$state.current")" || return 1
+  if [[ -z "$predecessor" || "$predecessor" == "$deployed" ]]; then
+    predecessor=""
+    if [[ -f "$state.current" ]]; then
+      predecessor="$(< "$state.current")" || return 1
+    fi
   fi
-  if [[ -n "$current" && "$current" != "$deployed" ]]; then
-    cp -f "$state.current" "$state.previous.new" || return 1
+  if [[ -n "$predecessor" && "$predecessor" != "$deployed" ]]; then
+    printf '%s\n' "$predecessor" > "$state.previous.new" || return 1
     mv -fT -- "$state.previous.new" "$state.previous" || return 1
   fi
   printf '%s\n' "$deployed" > "$state.current.new" || return 1
@@ -1006,6 +1004,29 @@ prune_env_snapshots() {
       rm -f -- "$file" || echo "Could not remove the unused env snapshot $file." >&2
     fi
   done
+}
+
+# Check all attached containers, including ones managed outside this service.
+# Docker also resolves container names on the network.
+require_unused_upstream_alias() {
+  local network="$1" upstream="$2"
+  local attached names name
+  attached="$(docker network inspect --format '{{range $id, $_ := .Containers}}{{println $id}}{{end}}' "$network")" ||
+    fail "could not list containers on network $network to check alias $upstream; no replacement was started."
+  if [[ -z "$attached" ]]; then
+    return 0
+  fi
+
+  local -a ids
+  mapfile -t ids <<< "$attached"
+  names="$(docker inspect --type container --format "{{println .Name}}{{with index .NetworkSettings.Networks \"$network\"}}{{range .Aliases}}{{println .}}{{end}}{{end}}" "${ids[@]}")" ||
+    fail "could not inspect containers on network $network to check alias $upstream; no replacement was started."
+  while IFS= read -r name; do
+    name="${name#/}"
+    if [[ "${name,,}" == "$upstream" ]]; then
+      fail "network alias $upstream is already in use on $network; no replacement was started. Retry with a fresh deployment UUID."
+    fi
+  done <<< "$names"
 }
 
 # Prints the unique network alias of a replacement container. The alias is a
@@ -1144,8 +1165,8 @@ proxy_admin() {
 
 # With two configs, check the candidate route and compare the targets outside
 # this deployment's hostnames. With one, verify the active route after a lost
-# load. `hostnames` is the comma-separated list of this deployment, the primary
-# host name first.
+# load. The two-config form prints the live upstream for the incoming
+# hostnames, if present. `hostnames` lists the primary host name first.
 check_proxy_routes() {
   local hostnames="$1" dial="$2"
   shift 2
@@ -1153,6 +1174,7 @@ check_proxy_routes() {
   # not count against the OS command argument size limit.
   printf '%s\0' "$@" | python3 -c '
 import json
+import re
 import sys
 
 def site_routes(config):
@@ -1204,11 +1226,11 @@ def other_targets(routes, hostnames):
     # `hostnames`: more than one means that another route serves one of them.
     targets = {}
     seen = set()
-    own_routes = 0
+    own_dials = []
     for site in routes:
         hosts = route_hosts(site)
         if not hostnames.isdisjoint(hosts):
-            own_routes += 1
+            own_dials.append(upstream_dial(site))
         others = [host for host in hosts if host not in hostnames]
         dial = upstream_dial(site) if others else None
         for host in hosts:
@@ -1217,7 +1239,7 @@ def other_targets(routes, hostnames):
             seen.add(host)
         for host in others:
             targets[host] = dial
-    return targets, own_routes
+    return targets, own_dials
 
 hostname_list = sys.argv[1].split(",")
 hostnames = set(hostname_list)
@@ -1240,10 +1262,10 @@ if not active:
 
 try:
     candidate_targets, _ = other_targets(routes, hostnames)
-    active_targets, active_own_routes = other_targets(site_routes(json.loads(active[0])), hostnames)
+    active_targets, active_dials = other_targets(site_routes(json.loads(active[0])), hostnames)
 except (KeyError, TypeError, ValueError, AttributeError):
     sys.exit("::error::could not compare managed hostname targets in the adapted and live Caddy configurations.")
-if active_own_routes > 1:
+if len(active_dials) > 1:
     sys.exit(
         f"::error::the live Caddy configuration serves the hostnames {listed} from more than one route. "
         "Another service serves one of them; remove it from that service first."
@@ -1260,8 +1282,131 @@ for host in changed:
         "Retry that service deployment or rollback before retrying this switch.",
         file=sys.stderr,
     )
-sys.exit(1 if changed else 0)
+if changed:
+    sys.exit(1)
+if active_dials:
+    # The deployer writes one Docker name or alias and one TCP port.
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*:[0-9]{1,5}", active_dials[0]):
+        sys.exit("::error::the live Caddy route has an unsupported upstream address.")
+    print(active_dials[0])
 ' "$hostnames" "$dial"
+}
+
+# Resolve the live Docker name against attached endpoints and the pre-existing
+# service inventory. Docker keeps the configured network aliases of stopped
+# containers, but omits their endpoints from network inspect.
+resolve_live_deployment() {
+  python3 -c '
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+service, network, dial, snapshots, manual_env, *old_ids = sys.argv[1:]
+host, port = dial.rsplit(":", 1)
+image_pattern = r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}"
+digest_pattern = r"sha256:[0-9a-f]{64}"
+
+def docker(*args):
+    return subprocess.check_output(
+        ["docker", *args], stderr=subprocess.DEVNULL, timeout=25
+    )
+
+def environment(entries):
+    values = {}
+    for entry in entries:
+        name, separator, value = entry.partition("=")
+        if not separator or not name:
+            raise ValueError
+        values[name] = value
+    return values
+
+def snapshot_env(path, digest):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest or not data or b"\0" in data:
+        raise ValueError
+    lines = data.decode().removesuffix("\n").split("\n")
+    if any(not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", line) or "\r" in line for line in lines):
+        raise ValueError
+    values = environment(lines)
+    if "ADDR" in values:
+        raise ValueError
+    return values
+
+def legacy_snapshot(container):
+    # Docker stores the merged environment. Compare it with the image
+    # defaults plus each snapshot, without printing any configuration values.
+    defaults = json.loads(docker("image", "inspect", "--format", "{{json .Config.Env}}", container["Image"]))
+    actual = environment(container["Config"]["Env"])
+    base = environment(defaults or []) | {"ADDR": f":{port}"}
+    matches = []
+    try:
+        saved = list(Path(snapshots).iterdir())
+    except FileNotFoundError:
+        saved = []
+    for path in saved:
+        if path.suffix != ".env" or not re.fullmatch(r"[0-9a-f]{64}", path.stem):
+            continue
+        if (base | snapshot_env(path, path.stem)) == actual:
+            matches.append(f"sha256:{path.stem}")
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        # Legacy manual files can include comments and blank lines. A bare
+        # variable name depends on the Docker client environment of that run.
+        lines = Path(manual_env).read_text().split("\n")
+        lines = [line.lstrip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+        if (base | environment(lines)) == actual:
+            return "none"
+    raise ValueError
+
+try:
+    attached = docker(
+        "network", "inspect", "--format",
+        "{{range $id, $_ := .Containers}}{{println $id}}{{end}}", network
+    ).decode().split()
+    ids = [*dict.fromkeys([*old_ids, *attached])]
+    matches = {}
+    containers = json.loads(docker("inspect", "--type", "container", *ids)) if ids else []
+    for container in containers:
+        endpoint = container["NetworkSettings"]["Networks"].get(network)
+        if endpoint is None:
+            continue
+        names = [
+            container["Name"].removeprefix("/"),
+            *(endpoint.get("Aliases") or []),
+            *(endpoint.get("DNSNames") or []),
+        ]
+        if host.lower() in {name.lower() for name in names}:
+            matches[container["Id"]] = container
+    if not matches and service == "accounts-api" and not old_ids:
+        # The Accounts cap cutover deliberately removes all old containers
+        # before activation. Its stale route has no live deployment.
+        sys.exit(0)
+    container, = matches.values()
+    if not any(container["Id"].startswith(old_id) for old_id in old_ids):
+        raise ValueError
+    config = container["Config"]
+    labels = config["Labels"] or {}
+    image = config["Image"]
+    if labels.get("io.delino.service") != service or not re.fullmatch(image_pattern, image):
+        raise ValueError
+    digest = labels.get("io.delino.env-snapshot")
+    if digest is None:
+        digest = legacy_snapshot(container)
+    elif digest != "none":
+        if not re.fullmatch(digest_pattern, digest):
+            raise ValueError
+        snapshot_env(Path(snapshots) / f"{digest[7:]}.env", digest[7:])
+except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+    sys.exit(f"::error::could not verify the live deployment of {service} at {dial}; check its container and env snapshot before retrying.")
+
+print(image)
+if digest != "none":
+    print(digest)
+' "$@"
 }
 
 # Switches the route under the proxy lock. Status 0 confirms the replacement,
@@ -1269,6 +1414,9 @@ sys.exit(1 if changed else 0)
 # The caller uses this function in a conditional, so check each operation.
 write_route() {
   local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
+  local network="$9" snapshots="${10}" manual_env="${11}"
+  local -n outgoing="${12}"
+  shift 12
   local route origins="https://${hostnames//,/, https://}"
   # `lb_try_duration` retries a failed connection for 10 seconds, so a request
   # that reaches the old container while it stops is sent to the new one.
@@ -1316,7 +1464,7 @@ write_route() {
     rm -f "$pending"
     return 1
   fi
-  local candidate http_status active snapshot etag etag_pattern='^"/config/ [0-9a-f]+"$'
+  local candidate http_status active snapshot etag outgoing_dial etag_pattern='^"/config/ [0-9a-f]+"$'
   # Adapt while the proxy lock is held and pass the resulting JSON by value.
   # A delayed Docker exec must not read a later deployment's route files.
   if ! candidate="$(timeout --signal=KILL 25s docker exec "$proxy" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile)"; then
@@ -1327,7 +1475,9 @@ write_route() {
   elif ! snapshot="$(proxy_admin "$proxy" no --fail --write-out '\n%header{etag}')" ||
     [[ "$snapshot" != *$'\n'* || ! "${snapshot##*$'\n'}" =~ $etag_pattern ]]; then
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
-  elif check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}"; then
+  elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}")" &&
+    { [[ -z "$outgoing_dial" ]] ||
+      outgoing="$(resolve_live_deployment "$service" "$network" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.

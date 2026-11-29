@@ -38,7 +38,7 @@ func TestValidateAcceptsValidProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	gh := devProfile()
-	gh.Kind, gh.WorkspacePath, gh.GuestOS, gh.BaseImage, gh.WarmCount = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", windows, windows, 10
+	gh.Kind, gh.WorkspacePath, gh.GuestOS, gh.BaseImage, gh.WarmCount = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", macos, macos, 10
 	gh.MaxQueueWait = 24 * time.Hour
 	if err := Validate(gh, 0); err != nil {
 		t.Fatal(err)
@@ -159,7 +159,9 @@ func TestAgentGuestOSes(t *testing.T) {
 		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false},
 	} {
-		err := Validate(agentProfile(tc.guest), tc.vendor)
+		p := agentProfile(tc.guest)
+		p.BaseImage, p.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
+		err := Validate(p, tc.vendor)
 		if (err == nil) != tc.ok {
 			t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
 		}

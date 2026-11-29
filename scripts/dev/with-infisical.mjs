@@ -53,6 +53,7 @@ import { existsSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 
 // How the development command receives its environment.
@@ -146,30 +147,41 @@ function validFolder(path) {
 
 // Parses `--path=<folder> -- <command> [args...]`.
 export function parseArguments(argv) {
-  const separator = argv.indexOf("--");
+  let tokens;
+  try {
+    ({ tokens } = parseArgs({
+      args: argv,
+      options: { path: { type: "string" } },
+      allowPositionals: true,
+      tokens: true,
+    }));
+  } catch (error) {
+    throw new UsageError(error.message, { cause: error });
+  }
+
+  const separator = tokens.findIndex(
+    ({ kind }) => kind === "option-terminator",
+  );
   if (separator === -1) {
     throw new UsageError("expected `--` before the development command");
   }
-  const options = argv.slice(0, separator);
-  const command = argv.slice(separator + 1);
+  const command = tokens.slice(separator + 1).map(({ value }) => value);
   if (command.length === 0) {
     throw new UsageError("expected a development command after `--`");
   }
-  let folder = null;
-  for (const option of options) {
-    if (option.startsWith("--path=") && folder === null) {
-      folder = option.slice("--path=".length);
-    } else {
-      throw new UsageError(
-        `unexpected launcher argument ${JSON.stringify(option)}`,
-      );
-    }
-  }
-  if (folder === null) {
+  const [pathOption, extra] = tokens.slice(0, separator);
+  if (pathOption === undefined) {
     throw new UsageError(
       "expected --path=<folder>, the package's Infisical folder",
     );
   }
+  const unexpected = pathOption.inlineValue === true ? extra : pathOption;
+  if (unexpected !== undefined) {
+    throw new UsageError(
+      `unexpected launcher argument ${JSON.stringify(argv[unexpected.index])}`,
+    );
+  }
+  const folder = pathOption.value;
   if (!validFolder(folder)) {
     throw new UsageError(
       `invalid Infisical folder ${JSON.stringify(folder)}; use an absolute path such as /servers/accounts-api`,

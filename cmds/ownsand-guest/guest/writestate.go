@@ -187,7 +187,7 @@ func (m *writeManager) loadRecords() error {
 		return nil
 	}
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
-		return fmt.Errorf("guest: create write record directory: %w", err)
+		return fmt.Errorf("guest: create write record directory: %w", pathFree(err))
 	}
 	// Settle the temporary records first: ReadDir sorts "<hash>.json" before
 	// "<hash>.json.tmp", so a record that this pass promotes would be missed by
@@ -195,7 +195,7 @@ func (m *writeManager) loadRecords() error {
 	unpromoted := m.settleTempRecords()
 	items, err := os.ReadDir(m.dir)
 	if err != nil {
-		return fmt.Errorf("guest: read write record directory: %w", err)
+		return fmt.Errorf("guest: read write record directory: %w", pathFree(err))
 	}
 	now := m.now()
 	for _, item := range items {

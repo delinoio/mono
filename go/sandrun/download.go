@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 
@@ -199,10 +200,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		}
 		res.Files, res.Bytes = 1, wireBytes
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	warning, err := replacePath(staged, dest, os.Rename)
+	warning, err := replacePath(ctx, staged, dest, os.Rename)
 	if err != nil {
 		return nil, err
 	}
@@ -281,11 +279,69 @@ func wrapLimit(err error) error {
 	return err
 }
 
+type downloadPublication struct {
+	parent os.FileInfo
+	name   string
+	done   chan struct{}
+}
+
+var downloadPublications = struct {
+	sync.Mutex
+	active map[*downloadPublication]struct{}
+}{active: make(map[*downloadPublication]struct{})}
+
+func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
+	parent, err := os.Stat(filepath.Dir(dest))
+	if err != nil {
+		return nil, err
+	}
+	publication := &downloadPublication{parent: parent, name: filepath.Base(dest), done: make(chan struct{})}
+	for {
+		downloadPublications.Lock()
+		var wait <-chan struct{}
+		for active := range downloadPublications.active {
+			// Compare the parent directories by identity. The final entry
+			// can be absent during replacement, or itself be a symlink.
+			if active.name == publication.name && os.SameFile(active.parent, publication.parent) {
+				wait = active.done
+				break
+			}
+		}
+		if wait == nil {
+			downloadPublications.active[publication] = struct{}{}
+			downloadPublications.Unlock()
+			return func() {
+				downloadPublications.Lock()
+				delete(downloadPublications.active, publication)
+				close(publication.done)
+				downloadPublications.Unlock()
+			}, nil
+		}
+		downloadPublications.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
 // replacePath moves staged to dest. It keeps the previous destination in a
 // short, separate backup path so that staging cleanup cannot delete it.
 // After installation succeeds, a failure to remove the backup is a warning.
-func replacePath(staged, dest string, rename func(string, string) error) (string, error) {
-	_, err := os.Lstat(dest)
+func replacePath(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	unlock, err := lockDownloadDestination(ctx, dest)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	_, err = os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", rename(staged, dest)
 	}

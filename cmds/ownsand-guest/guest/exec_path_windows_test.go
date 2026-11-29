@@ -4,10 +4,12 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,16 +116,96 @@ func TestLookPathInWindows(t *testing.T) {
 	})
 }
 
-func TestRequestSetsPathFoldsKeyCase(t *testing.T) {
+func TestRequestOverridesLookupFoldsKeyCase(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"PATH", "Path", "path"} {
-		if !requestSetsPath(map[string]string{key: `C:\x`}) {
+	for _, key := range []string{"PATH", "Path", "path", "PATHEXT", "PathExt", "pathext"} {
+		if !requestOverridesLookup(map[string]string{key: ""}) {
 			t.Errorf("key %q not recognized", key)
 		}
 	}
-	if requestSetsPath(map[string]string{"PATHEXT": ".EXE", "MYPATH": "x"}) || requestSetsPath(nil) {
-		t.Error("a request without PATH was recognized")
+	if requestOverridesLookup(map[string]string{"MYPATH": "x"}) || requestOverridesLookup(nil) {
+		t.Error("a request without PATH or PATHEXT was recognized")
 	}
+}
+
+// TestWindowsExecutableName runs in a child process and reports the file
+// that Windows loaded for it.
+func TestWindowsExecutableName(t *testing.T) {
+	t.Parallel()
+	if os.Getenv(helperModeEnv) != "executable-name" {
+		return
+	}
+	name, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println(filepath.Base(name))
+	os.Exit(0)
+}
+
+// Not parallel: this test changes the helper process environment and directory.
+func TestExecBareNameUsesRequestPathExtWindows(t *testing.T) { //nolint:paralleltest // Changes process environment and directory.
+	dir := t.TempDir()
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prog = "ownsand-pathext-fixture"
+	for _, ext := range []string{".exe", ".com"} {
+		if err := os.WriteFile(filepath.Join(dir, prog+ext), self, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("PATHEXT", ".EXE")
+	t.Chdir(t.TempDir())
+	h := newHarness(t, nil)
+
+	tests := []struct {
+		name    string
+		command string
+		exts    string
+		want    string
+	}{
+		{"com only", prog, ".COM", prog + ".com"},
+		{"com first", prog, ".COM;.EXE", prog + ".com"},
+		{"exe first", prog, ".EXE;.COM", prog + ".exe"},
+		{"neither extension", prog, ".BAT", ""},
+		{"explicit path", filepath.Join(dir, prog+".exe"), ".BAT", prog + ".exe"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := helperExecReq(t, "executable-name", "", 30*time.Second)
+			req.Command = []string{tc.command, "-test.run=^TestWindowsExecutableName$"}
+			req.Env["pAtHeXt"] = tc.exts
+			evs := h.runExec(req)
+			last := evs[len(evs)-1]
+			if tc.want == "" {
+				if got := last.GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
+					t.Fatalf("events %v", evs)
+				}
+				return
+			}
+			if err := requireExplicitSuccess(last); err != nil {
+				t.Fatalf("events %v: %v", evs, err)
+			}
+			stdout, _ := outputs(evs)
+			if got := strings.TrimSpace(stdout); !strings.EqualFold(got, tc.want) {
+				t.Fatalf("executed %q, want %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("relative match cannot start", func(t *testing.T) {
+		t.Chdir(dir)
+		t.Setenv("PATH", t.TempDir())
+		req := helperExecReq(t, "executable-name", "", 30*time.Second)
+		req.Command = []string{prog, "-test.run=^TestWindowsExecutableName$"}
+		req.Env["pAtHeXt"] = ".COM"
+		evs := h.runExec(req)
+		if got := evs[len(evs)-1].GetFailed().GetReason(); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER {
+			t.Fatalf("events %v", evs)
+		}
+	})
 }
 
 // TestExecBareNameUsesRequestPathWindows copies the test binary to

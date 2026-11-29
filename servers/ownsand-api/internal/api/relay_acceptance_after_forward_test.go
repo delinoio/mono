@@ -161,7 +161,7 @@ func startStalledExec(t *testing.T, requestDeadline time.Duration, serve func(s 
 	c.enqueued, c.sent = conn.WatchExecSendForTest(c.streamID, c.execID)
 
 	writerEntered := make(chan struct{})
-	err = filler.SendMetered(setupCtx, datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}), func(int64) {
+	err = filler.SendMetered(setupCtx, datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}), func([]relay.WireWrite) {
 		close(writerEntered)
 		<-writerGate
 	})

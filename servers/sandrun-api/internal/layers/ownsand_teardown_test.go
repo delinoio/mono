@@ -372,7 +372,7 @@ func TestOwnSandTeardownContention(t *testing.T) {
 		if _, err := w.setLink(w.org.Admin, ownsandOrg, ownsandKey('a')); err != nil {
 			t.Fatal(err)
 		}
-		claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID)
+		claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
 		if err != nil || !claim.HasLink() {
 			t.Fatalf("claim the new link: %v", err)
 		}

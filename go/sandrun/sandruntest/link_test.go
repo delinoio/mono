@@ -94,6 +94,9 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		t.Fatalf("rotate key: %v", err)
 	}
 	rotatedLink := rotated.Msg.GetLink()
+	if firstLink.GetOwnsandLinkId() == "" || rotatedLink.GetOwnsandLinkId() != firstLink.GetOwnsandLinkId() {
+		t.Fatalf("link ID changed after key rotation: %q to %q", firstLink.GetOwnsandLinkId(), rotatedLink.GetOwnsandLinkId())
+	}
 	if got := rotatedLink.GetOwnsandOrganizationId(); got != ownsandOrgID {
 		t.Fatalf("target after key rotation = %q, want %q", got, ownsandOrgID)
 	}
@@ -115,6 +118,22 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		t.Fatalf("target after removal and relinking = %q, want %q", got, otherOwnsandOrgID)
 	}
 	checkStored(secondLink, otherKey)
+
+	staleID := firstLink.GetOwnsandLinkId()
+	if _, err := links.RemoveOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{
+		OrganizationId: orgID, ExpectedOwnsandLinkId: &staleID,
+	})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("stale removal: got %v, want FailedPrecondition", err)
+	}
+	checkStored(secondLink, otherKey)
+
+	currentID := secondLink.GetOwnsandLinkId()
+	if _, err := links.RemoveOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{
+		OrganizationId: orgID, ExpectedOwnsandLinkId: &currentID,
+	})); err != nil {
+		t.Fatalf("remove selected link: %v", err)
+	}
+	checkUnlinked("after conditional removal")
 
 	const unknownOrgID = "018f0000-0000-7000-8000-0000000000a3"
 	if _, err := get(unknownOrgID); connect.CodeOf(err) != connect.CodeNotFound {

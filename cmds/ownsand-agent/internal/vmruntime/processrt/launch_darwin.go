@@ -3,6 +3,7 @@
 package processrt
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,12 +150,17 @@ func superviseGuest(args []string, control, replies *os.File) error {
 	}
 	exited := false
 	defer func() {
+		var workerErr error
 		if !exited {
+			workerErr = killGuestWorkers(cmd.Process.Pid)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
 		}
 		_ = cmd.Wait()
+		if workerErr != nil {
+			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "error", workerErr)
+		}
 	}()
 
 	var changes [2]unix.Kevent_t
@@ -208,4 +214,23 @@ func superviseGuest(args []string, control, replies *os.File) error {
 			return nil
 		}
 	}
+}
+
+// killGuestWorkers runs while the supervisor still owns the unreaped helper.
+// Stop the helper before listing its descendants so it cannot start an exec
+// between the listing and its death.
+func killGuestWorkers(pid int) error {
+	if err := signalGroupID(pid, sigStop); err != nil {
+		return fmt.Errorf("stop guest helper: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), helperStopTimeout)
+	defer cancel()
+	if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
+		return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
+	}
+	groups, err := descendantGroups(context.Background(), pid)
+	if err != nil {
+		return fmt.Errorf("list guest exec process groups: %w", err)
+	}
+	return signalExecGroups(groups, sigKill)
 }

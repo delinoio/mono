@@ -64,7 +64,7 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewConn(t.Context(), "device", 1, testLimits)
-		c.SetWireBytes(func() int64 { return 0 })
+		c.SetWireWriteMeter(func(send func() error, _ func([]WireWrite)) error { return send() })
 		first := openStream(t, c)
 		second := openStream(t, c)
 		for _, s := range []*Stream{first, second} {
@@ -94,7 +94,7 @@ func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
 			return nil
 		})
 		completed := make(chan *ownsandv1.DataFrame, 2)
-		record := func(n int64) { t.Errorf("recorded %d bytes from a zero-byte frame", n) }
+		record := func(writes []WireWrite) { t.Errorf("recorded writes from a zero-byte frame: %v", writes) }
 		if err := first.SendWriteRequest(t.Context(), inFlight, record, func() { completed <- inFlight }); err != nil {
 			t.Fatal(err)
 		}

@@ -8,21 +8,28 @@ import {
 import {
   CreditService,
   type Subscription,
+  SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createRoot } from "react-dom/client";
 import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
+import { PaddleEnvironment } from "../src/config.ts";
+import { createPaddleCheckout } from "../src/paddle.tsx";
+import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   ACCOUNT_ID,
+  addBillingAccounts,
   ADMIN,
+  addBillingAccounts,
   createFakeApi,
   OWNER,
   VIEWER,
 } from "../src/testing/fake-api.ts";
+import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
 
 const api = createFakeApi();
 const queryClient = createQueryClient();
@@ -44,24 +51,153 @@ api.userId = params.has("owner")
   : params.has("viewer")
     ? VIEWER
     : ADMIN;
+if (params.has("two-accounts")) addBillingAccounts(api, 1);
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const holdStage = params.get("checkout");
+const checkout =
+  holdStage === null
+    ? undefined
+    : createPaddleCheckout({
+        clientToken: "test_fixture",
+        environment: PaddleEnvironment.Sandbox,
+      });
+const openedTransactions: string[] = [];
+const responseReady = deferred<void>();
+const releaseResponse = deferred<void>();
+let scriptReady = deferred<HTMLScriptElement>();
+let holdFirstStart = holdStage === "response";
+let paddleEvent: ((event: { name: string }) => void) | undefined;
+const transport: Transport = {
+  ...api.transport,
+  async unary(method, ...args) {
+    const response = api.transport.unary(method, ...args);
+    if (
+      method.parent.typeName !== CreditService.typeName ||
+      method.name !== "StartSubscription" ||
+      !holdFirstStart
+    ) {
+      return response;
+    }
+    holdFirstStart = false;
+    const started = await response;
+    responseReady.resolve();
+    await releaseResponse.promise;
+    return started;
+  },
+};
+if (checkout !== undefined) {
+  api.accounts.get(ACCOUNT_ID)!.subscription = {
+    status: params.has("pending")
+      ? SubscriptionStatus.PENDING
+      : SubscriptionStatus.NONE,
+    cancelAtPeriodEnd: false,
+  };
+  if (params.has("second-account")) {
+    addBillingAccounts(api, 1);
+    for (const [id, account] of api.accounts) {
+      if (id !== ACCOUNT_ID)
+        account.subscription.status = SubscriptionStatus.NONE;
+    }
+  }
+  const appendChild = document.head.appendChild.bind(document.head);
+  document.head.appendChild = function <T extends Node>(node: T): T {
+    if (
+      node instanceof HTMLScriptElement &&
+      node.src === "https://cdn.paddle.com/paddle/v2/paddle.js"
+    ) {
+      scriptReady.resolve(node);
+      return node;
+    }
+    return appendChild(node);
+  };
+}
+
+const initialLanguage = await loadInitialLanguage();
 const root = createRoot(document.getElementById("root")!);
 function render(userId: string | undefined) {
   root.render(
-    <AuthContextProvider
-      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId }}
-    >
-      <Accounts
-        config={ACCOUNTS_CONFIG}
-        transport={api.transport}
-        queryClient={queryClient}
-        checkout={undefined}
-      />
-    </AuthContextProvider>,
+    <I18nProvider initial={initialLanguage}>
+      <AuthContextProvider
+        value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId }}
+      >
+        <Accounts
+          config={ACCOUNTS_CONFIG}
+          transport={transport}
+          queryClient={queryClient}
+          checkout={checkout}
+        />
+      </AuthContextProvider>
+    </I18nProvider>,
   );
 }
 
+let resume: ReturnType<typeof deferNextCall> | undefined;
+const topUps: ReturnType<typeof deferNextCall>[] = [];
 const fixture = {
+  waitForStartResponse() {
+    return responseReady.promise;
+  },
+  releaseStartResponse() {
+    releaseResponse.resolve();
+  },
+  async waitForPaddleScript() {
+    await scriptReady.promise;
+  },
+  async loadPaddle() {
+    const script = await scriptReady.promise;
+    Object.assign(window, {
+      PaddleBillingV1: {
+        Environment: { set() {} },
+        Initialize(options: { eventCallback: typeof paddleEvent }) {
+          paddleEvent = options.eventCallback;
+        },
+        Checkout: {
+          open({ transactionId }: { transactionId: string }) {
+            openedTransactions.push(transactionId);
+          },
+        },
+      },
+    });
+    script.dispatchEvent(new Event("load"));
+  },
+  async failPaddle() {
+    const script = await scriptReady.promise;
+    scriptReady = deferred<HTMLScriptElement>();
+    script.dispatchEvent(new Event("error"));
+  },
+  failNextSubscriptionStart() {
+    deferNextCall(api, "StartSubscription").fail(
+      new ConnectError("down", Code.Unavailable),
+    );
+  },
+  closeCheckout() {
+    paddleEvent?.({ name: "checkout.closed" });
+  },
+  completeCheckout() {
+    paddleEvent?.({ name: "checkout.completed" });
+  },
+  checkoutState() {
+    return {
+      openedTransactions,
+      balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
+        .length,
+    };
+  },
+  holdResume() {
+    resume = deferNextCall(api, "ResumeSubscription");
+  },
+  releaseResume() {
+    resume?.release();
+    resume = undefined;
+  },
   resolveCallerId() {
     render(api.userId);
   },
@@ -89,6 +225,43 @@ const fixture = {
       new ConnectError("down", Code.Unavailable),
     );
     return queryClient.refetchQueries({ queryKey: subscriptionQueryKey });
+  },
+  failNextTopUp() {
+    api.failNext.set(
+      "CreateTopUp",
+      new ConnectError("Paddle is unavailable", Code.Unavailable),
+    );
+  },
+  holdTopUp() {
+    topUps.push(deferNextCall(api, "CreateTopUp"));
+    return topUps.length - 1;
+  },
+  settleTopUp(index: number, ambiguous = false) {
+    if (ambiguous) {
+      topUps[index]!.fail(
+        new ConnectError("Paddle is unavailable", Code.Unavailable),
+      );
+    } else {
+      topUps[index]!.release();
+    }
+    return null;
+  },
+  advanceTopUpClock() {
+    const now = Date.now;
+    Date.now = () => now() + 24 * 60 * 60 * 1000;
+    return null;
+  },
+  balanceReadCount() {
+    return api.calls.filter(({ method }) => method === "GetBalance").length;
+  },
+  topUpRequests() {
+    return api.calls
+      .filter((call) => call.method === "CreateTopUp")
+      .map(({ request }) => ({
+        billingAccountId: String(request.billingAccountId),
+        amount: String(request.amountUsdMicros),
+        key: String(request.idempotencyKey),
+      }));
   },
   actionRequests(method: string) {
     return api.calls

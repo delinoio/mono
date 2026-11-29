@@ -682,7 +682,7 @@ func (s *Service) endSandboxesTx(ctx context.Context, tx pgx.Tx, where string, a
 	n := len(args)
 	args = append(args, int16(ownsandv1.SandboxState_SANDBOX_STATE_DELETED), int16(endReason), s.now(), terminalSandboxStates)
 	rows, err := tx.Query(ctx, fmt.Sprintf(`UPDATE sandboxes SET agent_state = $%d, end_reason = $%d, end_time = $%d,
-		delete_pending = false, billing_resume_command_id = NULL
+		delete_pending = false, billing_resume_command_id = NULL, caller_pause_command_id = NULL
 		WHERE %s AND NOT (agent_state = ANY($%d)) RETURNING sandbox_id::text, organization_id::text`, n+1, n+2, n+3, where, n+4), args...)
 	if err != nil {
 		return err

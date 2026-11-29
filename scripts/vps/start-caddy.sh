@@ -16,7 +16,9 @@
 # an existing container if its image or log driver differs. Recreation
 # preserves the certificates in the `caddy-data` volume and can interrupt
 # open connections. Obtain the image before removing the old container.
-# Keep the old container if its settings cannot be read or the pull fails.
+# Keep a running container if the target image would change a live service
+# route or the route comparison fails. Keep any existing container if its
+# settings cannot be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
 # Before completing a create or start, or reloading a running container,
@@ -29,7 +31,8 @@
 # once. The state reads, probes and retry delays share one 30-second
 # deadline. On timeout the failure message reports the last known state
 # and points to the Caddy logs. For a running container, the caller holds
-# the proxy lock through the readiness wait, route check and conditional load.
+# the proxy lock through the readiness wait, route check and conditional load
+# of a reload, or through the route check and replacement.
 #
 # Environment (optional, for tests and slow hosts):
 #   START_CADDY_READY_TIMEOUT   whole decimal seconds to wait for the admin API; default 30.
@@ -227,13 +230,18 @@ print(etag)
 PYTHON
 }
 
-reload_running_proxy() (
-  local proxy="$1" work etag status
+check_running_proxy() (
+  local proxy="$1" action="$2" work etag status
+  local -a adapter=(exec "$proxy" caddy)
+  if [[ "$action" == replace ]]; then
+    # Read the same bind mount with the target image's adapter. The old
+    # container keeps serving while this temporary container adapts the file.
+    adapter=(run --rm --network none --volume "$root/caddy:/etc/caddy:ro" "$caddy_image" caddy)
+  fi
+
   work="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$work"' EXIT
-  # Keep the adapted bytes for the load. Reading the ETag with the response
-  # body binds the comparison to the configuration that Caddy can replace.
-  if ! timeout --signal=KILL 25s "${docker_command[@]}" exec "$proxy" caddy adapt \
+  if ! timeout --signal=KILL 25s "${docker_command[@]}" "${adapter[@]}" adapt \
     --config /etc/caddy/Caddyfile --adapter caddyfile > "$work/candidate.json"; then
     echo "error: could not adapt the provisioning Caddyfile." >&2
     return 1
@@ -243,6 +251,9 @@ reload_running_proxy() (
     return 1
   fi
   etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
+  if [[ "$action" == replace ]]; then return 0; fi
+
+  # Load the exact bytes that passed comparison, with the tag from that snapshot.
   if ! status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
     --header 'Content-Type: application/json' \
     --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
@@ -297,6 +308,9 @@ if [[ "$current_image" != "$caddy_image" || "$current_log_driver" != "local" ]];
   # `set -e` ends the script here with the pull diagnostic and the old
   # container keeps running.
   "${docker_command[@]}" image inspect "$caddy_image" > /dev/null 2>&1 || "${docker_command[@]}" pull "$caddy_image"
+  if [[ "$running" == true ]]; then
+    check_running_proxy "$current_id" replace
+  fi
   if [[ -n "$current_id" ]]; then
     "${docker_command[@]}" rm --force "$current_id" > /dev/null
   fi
@@ -315,5 +329,5 @@ elif [[ "$running" != "true" ]]; then
   wait_ready caddy
 else
   wait_ready "$current_id"
-  reload_running_proxy "$current_id"
+  check_running_proxy "$current_id" reload
 fi

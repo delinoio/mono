@@ -155,6 +155,8 @@ export const MOCK_IDS = {
   globex: "0193b000-0000-7000-8000-000000000004",
   ownsandAcme: "0193a000-0000-7000-8000-000000000001",
   ownsandNorthwind: "0193a000-0000-7000-8000-000000000002",
+  ownsandAcmeLink: "0193b000-0000-7000-8000-0000000000a1",
+  ownsandNorthwindLink: "0193b000-0000-7000-8000-0000000000a2",
   linuxProfile: "0193b000-0000-7000-8000-0000000000b1",
   codexProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
@@ -219,6 +221,19 @@ interface OrgState {
   devSessions: DevSession[];
   apiKeys: PersonalApiKey[];
   audit: AuditEvent[];
+}
+
+function devSessionWithProfileName(
+  org: OrgState,
+  session: DevSession,
+): DevSession {
+  const profile = org.profiles.find(
+    (profile) => profile.runnerProfileId === session.runnerProfileId,
+  );
+  return {
+    ...session,
+    runnerProfileName: profile?.name ?? session.runnerProfileName,
+  };
 }
 
 function isEligibleInvitation(invitation: Invitation, at: number): boolean {
@@ -347,6 +362,7 @@ function seed(
   );
   acme.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.acme,
+    ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
     ownsandOrganizationId: MOCK_IDS.ownsandAcme,
     state: OwnSandLinkState.ACTIVE,
     credentialSet: true,
@@ -745,6 +761,7 @@ function seed(
   );
   northwind.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.northwind,
+    ownsandLinkId: MOCK_IDS.ownsandNorthwindLink,
     ownsandOrganizationId: MOCK_IDS.ownsandNorthwind,
     state: OwnSandLinkState.INVALID,
     credentialSet: true,
@@ -1519,6 +1536,7 @@ export function createMockTransport(
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
           credentialSetAt: ts(),
+          ownsandLinkId: org.link?.ownsandLinkId ?? uuidV7(),
           createTime: org.link?.createTime ?? ts(),
         });
         audit(
@@ -1536,6 +1554,19 @@ export function createMockTransport(
       removeOwnSandLink(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        if (req.expectedOwnsandLinkId !== undefined) {
+          const expectedId = req.expectedOwnsandLinkId.toLowerCase();
+          if (!isUuidV7(expectedId))
+            throw new ConnectError(
+              "invalid expected_ownsand_link_id: must be a UUID v7",
+              Code.InvalidArgument,
+            );
+          if (org.link?.ownsandLinkId !== expectedId)
+            throw new ConnectError(
+              "the OwnSand link changed; refresh and try again",
+              Code.FailedPrecondition,
+            );
+        }
         if (org.link === undefined)
           throw new ConnectError("OwnSand link not found", Code.NotFound);
         const requestsOnNewlyDeletedRunners = new Set<string>();
@@ -2414,7 +2445,7 @@ export function createMockTransport(
         );
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
@@ -2433,7 +2464,10 @@ export function createMockTransport(
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
         const p = page(items, req);
-        return { devSessions: p.items, nextPageToken: p.nextPageToken };
+        return {
+          devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
+          nextPageToken: p.nextPageToken,
+        };
       },
       deleteDevSession(req) {
         const { org, role } = membership(req.organizationId);
@@ -2443,7 +2477,8 @@ export function createMockTransport(
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
         if (s.ownerUserId !== userId) requireAdmin(role);
-        if (TERMINAL_REQUEST_STATES.has(s.state)) return { devSession: s };
+        if (TERMINAL_REQUEST_STATES.has(s.state))
+          return { devSession: devSessionWithProfileName(org, s) };
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
         const started =
@@ -2475,7 +2510,7 @@ export function createMockTransport(
           s.devSessionId,
           s.ownerUserId,
         );
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       // The console never runs commands or transfers files.
       execDevSession() {

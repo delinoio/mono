@@ -47,13 +47,13 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "99fd842aed69f2bd8d84671ccd477dcb66fca04e9cd47214fc30ac334d93070a",
+        "AGENTS.md": "516b1545ebadbde7b94c173151ea998395031727010d28f5674f5e1c75fccb9f",
         "NOTICE": "695327eeb9dddf8e0a618a8e7d359d376f0393dfcfef1d55c38599f891267446",
         "README.md": "24435818be3ea2ec57a565ea4de58171f3e58293a7908b1bb42a53f7960ef954",
         "SKILL.md": "e38e0eaa609316b10423a9a138ed95e35099accd3f735585295c8a8f165c28a3",
         "rules/_sections.md": "a174213b87e6911e2b766995a2cbaf8d1534057076e82fb79fe3f0ecb38047df",
         "rules/_template.md": "587f7d16b0660eb61fee4a4d3d7df2b3077d6835de170602c7d6e60bee559131",
-        "rules/architecture-avoid-boolean-props.md": "007555ebb020f4d552582a2c4db194db71a1fd33094012e5187bcfa4f8c392d5",
+        "rules/architecture-avoid-boolean-props.md": "8f89d24be5712f29bcc2016e00f46675d6d590bdac45192e253b477dbe52f2d7",
         "rules/architecture-compound-components.md": "286d6c6ea67670a4f870c74673ea6c462afc4813cdf56d5ea5847fabdb1861c3",
         "rules/patterns-children-over-render-props.md": "7c45a0d21b3c4126a32cba916ee31adeae195386ad1dbbe6634aedb7457aa0ad",
         "rules/patterns-explicit-variants.md": "8c19e596e61807549d01ce8c6954c6358199f97a8511c0c02c625ec0efda8c0e",
@@ -73,10 +73,10 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "691ffd80cdf888b7744cff65e15be2034e0e9d9df0a7721cee8df745bf54ff11",
+        "AGENTS.md": "dd225f61ce34534b6a0b0038fc0d74e8d76ea464ae531c600d6b77c763286d8a",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
-        "SKILL.md": "df4f06c9806b961b1268d88946e53c5549540231a7741bede96d8608099f0294",
+        "SKILL.md": "7096e1427625a85e48855a8a6c70b9d5177b9575e91f762c62f72c9fc0deb674",
         "rules/_sections.md": "01c59969e4e867f0708c8f8ef9c6d87fab9a07d0586244f429ff84013db8a115",
         "rules/_template.md": "99df2a3ea088c6c22de2484ddc7e964d0e9923846f44c63380343ecc64455442",
         "rules/advanced-effect-event-deps.md": "55ed8f9f27a1bff803d6fa55828176207714b02123cbb97ddb8a90d88024a723",
@@ -114,7 +114,7 @@
         "rules/js-set-map-lookups.md": "a7fd781a6ba9ad49065961b6f9a90ef486bf6b648390e1a08704025f98e1642b",
         "rules/js-tosorted-immutable.md": "d0a5e1b0fec48a0a81397957e2f068e224329f7c42cb5feeed8aae6fa64025e8",
         "rules/rendering-activity.md": "3be4ee9f4fe3fc0a74b891f684403fee6ebb55e96c6508143d101b4b96219f43",
-        "rules/rendering-animate-svg-wrapper.md": "2a3295a63d5c769e6a9107515ae80cf99246e1134e0c6d59736daabd33b919ba",
+        "rules/rendering-animate-svg-wrapper.md": "efebc8bb805a46237b5100e7edc097ee609257cdf732bf787f8f6869da5cb31e",
         "rules/rendering-conditional-render.md": "2ec2fa23c4148285144687050c52369adba3da2fbe3d486f8d3e0aad8f06f2bc",
         "rules/rendering-content-visibility.md": "64eee6d5b916fe74df33363994b27fc7f71bea3bcedc7ee04bda23107ca3e6e4",
         "rules/rendering-hoist-jsx.md": "93b229560fae92005ed9a2a829064607b39b2e984e92d221d05b2d41df2b7c0e",

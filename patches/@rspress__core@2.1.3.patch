@@ -1,0 +1,291 @@
+diff --git a/dist/theme/components/Llms/LlmsHint.js b/dist/theme/components/Llms/LlmsHint.js
+index 8f7efac5a4e7f50330a567d03d58ec84c1e30fd6..915a3895bef4b809cfc0b4c63e69715936212509 100644
+--- a/dist/theme/components/Llms/LlmsHint.js
++++ b/dist/theme/components/Llms/LlmsHint.js
+@@ -52,6 +52,7 @@ function LlmsHint() {
+             }),
+             /*#__PURE__*/ jsx("div", {
+                 className: "rp-llms-hint",
++                "aria-hidden": "true",
+                 style: visuallyHiddenStyle,
+                 children: hintText
+             })
+diff --git a/dist/theme/components/Nav/NavMenu.css b/dist/theme/components/Nav/NavMenu.css
+index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37ab98a4c60 100644
+--- a/dist/theme/components/Nav/NavMenu.css
++++ b/dist/theme/components/Nav/NavMenu.css
+@@ -60,6 +60,22 @@
+   display: flex;
+ }
+ 
++.rp-nav-menu__languages-trigger {
++  background: transparent;
++  border: 0;
++  color: inherit;
++}
++
++.rp-nav-menu__languages-trigger:focus-visible,
++.rp-nav-menu__languages-trigger + div a:focus-visible {
++  outline: 2px solid var(--rp-c-brand);
++  outline-offset: 2px;
++}
++
++.rp-nav-menu__languages-trigger[aria-expanded="true"] .rp-nav-menu__item__icon {
++  transform: rotate(180deg);
++}
++
+ .rp-nav-menu__item__leading-icon {
+   object-fit: contain;
+   flex: 0 0 16px;
+diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
+index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cffc196ca8 100644
+--- a/dist/theme/components/Nav/NavMenu.js
++++ b/dist/theme/components/Nav/NavMenu.js
+@@ -1,8 +1,8 @@
+ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+-import { matchNavbar, useLocation } from "@rspress/core/runtime";
+-import { IconArrowDown, Link, SvgWrapper, Tag, useHoverGroup } from "@rspress/core/theme";
++import { matchNavbar, useI18n, useLocation } from "@rspress/core/runtime";
++import { HoverGroup, IconArrowDown, Link, SvgWrapper, Tag, useHoverGroup } from "@rspress/core/theme";
+ import clsx from "clsx";
+-import { useMemo } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
+ import { NavListContext } from "../NavList/context.js";
+ import { useLangsMenu, useVersionsMenu } from "./hooks.js";
+ import "./NavMenu.css";
+@@ -100,15 +100,86 @@ function NavMenuDivider() {
+         className: "rp-nav-menu__divider"
+     });
+ }
++// Rspress 2.1.3 uses a hover-only trigger for desktop languages.
++// Remove this patch when the default desktop trigger supports keyboard use.
+ function NavLangs() {
+     const { items, activeValue } = useLangsMenu();
+-    return items.length > 1 ? /*#__PURE__*/ jsx(NavMenuItemWithChildren, {
+-        menuItem: {
+-            text: activeValue,
+-            items
++    const t = useI18n();
++    const container = useRef(null);
++    const trigger = useRef(null);
++    const [openBy, setOpenBy] = useState(null);
++    const isOpen = openBy !== null;
++
++    useEffect(() => {
++        if (!isOpen) return;
++
++        function dismissOnOutsidePress(event) {
++            if (!container.current?.contains(event.target)) setOpenBy(null);
++        }
++
++        function dismissOnEscape(event) {
++            if (event.key !== 'Escape' || event.defaultPrevented) return;
++            if (container.current?.contains(document.activeElement)) {
++                event.preventDefault();
++                trigger.current?.focus();
++            }
++            setOpenBy(null);
++        }
++
++        document.addEventListener('pointerdown', dismissOnOutsidePress);
++        document.addEventListener('keydown', dismissOnEscape);
++        return () => {
++            document.removeEventListener('pointerdown', dismissOnOutsidePress);
++            document.removeEventListener('keydown', dismissOnEscape);
++        };
++    }, [isOpen]);
++
++    if (items.length <= 1) return null;
++    return jsxs("div", {
++        className: "rp-nav-menu__item",
++        ref: container,
++        onPointerEnter: (event) => {
++            if (event.pointerType === 'mouse') setOpenBy(current => current ?? 'hover');
+         },
+-        activeMatcher: (item)=>item.text === activeValue
+-    }) : null;
++        onPointerLeave: (event) => {
++            if (openBy === 'hover' && !event.currentTarget.contains(document.activeElement)) {
++                setOpenBy(null);
++            }
++        },
++        onBlur: (event) => {
++            if (!event.currentTarget.contains(event.relatedTarget)) setOpenBy(null);
++        },
++        children: [
++            jsxs("button", {
++                ref: trigger,
++                type: "button",
++                className: "rp-nav-menu__item__container rp-nav-menu__languages-trigger",
++                "aria-label": [activeValue, t('languagesText')].filter(Boolean).join(' · '),
++                "aria-expanded": isOpen,
++                onClick: () => setOpenBy(current => current === 'activation' ? null : 'activation'),
++                children: [
++                    activeValue,
++                    jsx(SvgDown, {
++                        className: "rp-nav-menu__item__icon",
++                        "aria-hidden": true
++                    })
++                ]
++            }),
++            isOpen ? jsx("div", {
++                onClick: (event) => {
++                    if (event.target.closest('a')) {
++                        trigger.current?.focus();
++                        setOpenBy(null);
++                    }
++                },
++                children: jsx(HoverGroup, {
++                    items,
++                    isOpen: true,
++                    activeMatcher: item => !item.link
++                })
++            }) : null
++        ]
++    });
+ }
+ function NavVersions() {
+     const { activeValue, items } = useVersionsMenu();
+diff --git a/dist/theme/components/NavHamburger/useNavScreen.js b/dist/theme/components/NavHamburger/useNavScreen.js
+index 142fecc624e5accc8d280b9bfe7c5cfb7390598c..5ab6ebdd5e1d8382efcdb84af2cd7160daa28f9c 100644
+--- a/dist/theme/components/NavHamburger/useNavScreen.js
++++ b/dist/theme/components/NavHamburger/useNavScreen.js
+@@ -5,11 +5,9 @@ function useNavScreen() {
+     const [isScreenOpen, setIsScreenOpen] = useState(false);
+     function openScreen() {
+         setIsScreenOpen(true);
+-        window.addEventListener('resize', closeScreenOnTabletWindow);
+     }
+     function closeScreen() {
+         setIsScreenOpen(false);
+-        window.removeEventListener('resize', closeScreenOnTabletWindow);
+     }
+     function toggleScreen() {
+         if (isScreenOpen) closeScreen();
+@@ -21,9 +19,17 @@ function useNavScreen() {
+         pathname,
+         hash
+     ]);
+-    function closeScreenOnTabletWindow() {
+-        window.outerWidth >= 768 && closeScreen();
+-    }
++    // Remove this patch when Rspress cleans up the resize listener on close and unmount.
++    useEffect(()=>{
++        if (!isScreenOpen) return;
++        function closeScreenOnTabletWindow() {
++            if (window.outerWidth >= 768) setIsScreenOpen(false);
++        }
++        window.addEventListener('resize', closeScreenOnTabletWindow);
++        return ()=>window.removeEventListener('resize', closeScreenOnTabletWindow);
++    }, [
++        isScreenOpen
++    ]);
+     return {
+         isScreenOpen,
+         openScreen,
+diff --git a/dist/theme/components/NavScreen/NavScreenLangs.css b/dist/theme/components/NavScreen/NavScreenLangs.css
+index c10777940c4edbaefe629507ebff5a0f210caca4..707f3147b672f293d047b9d28feb64a208557c6a 100644
+--- a/dist/theme/components/NavScreen/NavScreenLangs.css
++++ b/dist/theme/components/NavScreen/NavScreenLangs.css
+@@ -1,5 +1,13 @@
++.rp-nav-screen-langs-disclosure {
++  width: 100%;
++}
++
+ .rp-nav-screen-langs {
++  background: transparent;
++  border: 0;
+   border-radius: var(--rp-radius-small);
++  color: inherit;
++  cursor: pointer;
+   justify-content: space-between;
+   align-items: center;
+   width: 100%;
+@@ -9,6 +17,12 @@
+   display: flex;
+ }
+ 
++.rp-nav-screen-langs:focus-visible,
++.rp-nav-screen-langs-group__item:focus-visible {
++  outline: 2px solid var(--rp-c-brand);
++  outline-offset: -2px;
++}
++
+ .rp-nav-screen-langs__left {
+   align-items: center;
+   display: flex;
+diff --git a/dist/theme/components/NavScreen/NavScreenLangs.js b/dist/theme/components/NavScreen/NavScreenLangs.js
+index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcfdb93e756 100644
+--- a/dist/theme/components/NavScreen/NavScreenLangs.js
++++ b/dist/theme/components/NavScreen/NavScreenLangs.js
+@@ -1,30 +1,49 @@
+-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+-import { useState } from "react";
++import { jsx, jsxs } from "react/jsx-runtime";
++import { useId, useRef, useState } from "react";
+ import { useLangsMenu } from "../Nav/hooks.js";
+ import "./NavScreenLangs.css";
+ import { useI18n } from "@rspress/core/runtime";
+ import { Link } from "@rspress/core/theme";
+ import clsx from "clsx";
+ import { SvgDown } from "./NavScreenMenuItem.js";
++// Rspress 2.1.3 uses a click-only row and clips the collapsed links.
++// Remove this patch when the default compact disclosure supports keyboard use.
+ function NavScreenLangs() {
+     const { items, activeValue } = useLangsMenu();
+     const [isOpen, setIsOpen] = useState(false);
+     const t = useI18n();
+-    return items.length > 1 ? /*#__PURE__*/ jsxs(Fragment, {
++    const panelId = useId();
++    const trigger = useRef(null);
++    return items.length > 1 ? /*#__PURE__*/ jsxs("div", {
++        className: "rp-nav-screen-langs-disclosure",
++        onKeyDown: (event) => {
++            if (event.key === 'Escape' && isOpen) {
++                event.preventDefault();
++                event.stopPropagation();
++                trigger.current?.focus();
++                setIsOpen(false);
++            }
++        },
+         children: [
+-            /*#__PURE__*/ jsxs("div", {
++            /*#__PURE__*/ jsxs("button", {
++                ref: trigger,
++                type: "button",
+                 className: "rp-nav-screen-langs",
+-                onClick: ()=>setIsOpen(!isOpen),
++                "aria-label": [activeValue, t('languagesText')].filter(Boolean).join(' · '),
++                "aria-expanded": isOpen,
++                "aria-controls": panelId,
++                onClick: () => setIsOpen(open => !open),
+                 children: [
+-                    /*#__PURE__*/ jsx("div", {
++                    /*#__PURE__*/ jsx("span", {
+                         className: "rp-nav-screen-langs__left",
+                         children: t('languagesText')
+                     }),
+-                    /*#__PURE__*/ jsxs("div", {
++                    /*#__PURE__*/ jsxs("span", {
+                         className: "rp-nav-screen-langs__right",
+                         children: [
+                             activeValue,
+                             /*#__PURE__*/ jsx(SvgDown, {
++                                "aria-hidden": true,
+                                 className: `rp-nav-screen-langs__icon ${isOpen ? 'rp-nav-screen-langs__icon--open' : ''}`
+                             })
+                         ]
+@@ -32,10 +51,13 @@ function NavScreenLangs() {
+                 ]
+             }),
+             /*#__PURE__*/ jsx("div", {
++                id: panelId,
++                inert: !isOpen,
+                 className: "rp-nav-screen-langs-group",
+                 style: {
+                     display: 'grid',
+                     gridTemplateRows: isOpen ? '1fr' : '0fr',
++                    visibility: isOpen ? 'visible' : 'hidden',
+                     transition: 'grid-template-rows 0.2s ease-out'
+                 },
+                 children: /*#__PURE__*/ jsx("div", {

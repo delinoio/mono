@@ -179,7 +179,7 @@ func openReplacement(t *testing.T, cfg Config, wait time.Duration) *Server {
 	t.Helper()
 	deadline := time.Now().Add(wait)
 	for {
-		replacement, err := newAfterRelease(cfg)
+		replacement, err := New(cfg)
 		if err == nil {
 			t.Cleanup(func() { replacement.Close() })
 			return replacement

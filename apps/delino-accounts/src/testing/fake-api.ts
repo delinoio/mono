@@ -715,8 +715,9 @@ export function createFakeApi({
         account.subscription.cancelAtPeriodEnd = true;
         return { subscription: subscription(account) };
       },
-      resumeSubscription(req) {
+      async resumeSubscription(req) {
         record("ResumeSubscription", req);
+        await awaitDeferredCall(api, "ResumeSubscription");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         account.subscription.cancelAtPeriodEnd = false;
         return { subscription: subscription(account) };
@@ -768,10 +769,21 @@ export function createFakeApi({
       async listInvoices(req) {
         record("ListInvoices", req);
         await api.gates.get("ListInvoices");
-        const { page, nextPageToken } = paginate(
-          load(req.billingAccountId, PAYMENT_ROLES).account.invoices,
-          req,
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // A stable sort keeps fixture order for equal timestamps. Invoices
+        // do not carry the credit grant ID that the server uses to break ties.
+        const invoices = account.invoices.toSorted(
+          ({ createTime: left }, { createTime: right }) => {
+            if (left === right) return 0;
+            if (left === undefined) return 1;
+            if (right === undefined) return -1;
+            if (left.seconds !== right.seconds) {
+              return left.seconds > right.seconds ? -1 : 1;
+            }
+            return right.nanos - left.nanos;
+          },
         );
+        const { page, nextPageToken } = paginate(invoices, req);
         return { invoices: page, nextPageToken };
       },
       async getInvoiceUrl(req) {

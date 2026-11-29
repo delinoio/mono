@@ -148,6 +148,17 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			}
 			continue
 		}
+		retired, err := e.orphaned(ctx, r)
+		if err != nil {
+			e.svc.Logger.WarnContext(ctx, "runner_orphan_check_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+			if !wait(e.timing.SandboxPoll) {
+				return
+			}
+			continue
+		}
+		if retired {
+			continue
+		}
 		client, _, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
 		if err != nil {
 			if r.State == runDeleting && connect.CodeOf(err) == connect.CodeFailedPrecondition {
@@ -159,9 +170,6 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			if !wait(e.timing.SandboxPoll) {
 				return
 			}
-			continue
-		}
-		if e.orphaned(ctx, r) {
 			continue
 		}
 		next := e.timing.SandboxPoll
@@ -205,22 +213,36 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 	}
 }
 
-// orphaned deletes a runner that was created for a request that ended
-// before the runner started its work (for example, a dev session that was
-// deleted while its sandbox was created). It reports whether it did.
-func (e *Engine) orphaned(ctx context.Context, r *Runner) bool {
-	if r.RequestID == "" || (r.State != runCreating && r.State != runPrep && r.State != runWarm) {
-		return false
+// orphaned starts cleanup when a runner's bound request ended or was purged.
+func (e *Engine) orphaned(ctx context.Context, r *Runner) (bool, error) {
+	if !hasStartupRequest(r) {
+		return false, nil
 	}
 	req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
-	if err != nil || !RequestTerminal(req.State) {
-		return false
+	switch {
+	case isCode(err, connect.CodeNotFound):
+		// Retention can purge the request before its runner finishes startup.
+	case err != nil:
+		return false, err
+	case !RequestTerminal(req.State):
+		return false, nil
 	}
-	if _, err := e.deleteRunner(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0); err != nil {
-		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		return false
-	}
-	return true
+	_, err = e.deleteRunnerMatching(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
+		return hasStartupRequest(cur) && cur.RequestID == r.RequestID
+	})
+	// Reload the runner even if its state changed before we could lock it.
+	return err == nil, err
+}
+
+func hasStartupRequest(r *Runner) bool {
+	return r.RequestID != "" && (r.State == runCreating || r.State == runPrep || r.State == runWarm)
+}
+
+// retireOrphanTx starts cleanup after a locked request lookup confirms that
+// retention purged the request. The driver resolves any missing sandbox ID.
+func (e *Engine) retireOrphanTx(ctx context.Context, tx pgx.Tx, r *Runner) (*Runner, error) {
+	retired, _, _, err := e.deleteLockedRunnerTx(ctx, tx, r, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0)
+	return retired, err
 }
 
 // stepCreating creates the sandbox with the stored request and key and
@@ -233,6 +255,20 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 		req, err := e.storedCreateRequest(ctx, r.ID)
 		if err != nil {
 			e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+			return e.timing.SandboxPoll
+		}
+		if !e.canReplayCreate(r) {
+			sb, err := e.findCreatedSandbox(ctx, client, r, req)
+			switch {
+			case err != nil:
+				e.logCreateLookupError(ctx, r, err)
+			case sb == nil:
+				if e.startFailed(ctx, r, createSandboxAbsent) == nil {
+					return 0
+				}
+			case e.applyCreate(ctx, r, sb, nil) == createOK:
+				return 0
+			}
 			return e.timing.SandboxPoll
 		}
 		sb, err := e.createSandbox(ctx, client, req)
@@ -331,9 +367,10 @@ func (e *Engine) checkRunnerGuestOS(ctx context.Context, r *Runner, sb *ownsandv
 func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner, preparing bool) (*Guest, error) {
 	g := &Guest{Client: client, Runner: r}
 	agent := r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	// Agent preparation uses the profile. Agent startup uses the request and
-	// its held claim, so it can start a warm runner without reloading the profile.
-	if r.RequestID != "" && (!agent || !preparing) {
+	// Agent preparation uses the profile and checks the bound request's
+	// deadline. Agent startup uses the request and its held claim, so it can
+	// start a warm runner without reloading the profile.
+	if r.RequestID != "" {
 		req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
 		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
 			return nil, fmt.Errorf("load request: %w", err)
@@ -375,6 +412,17 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 		return e.retryGuestRead(ctx, r, err)
 	}
 	if err := a.Prepare(ctx, g); err != nil {
+		if errors.Is(err, ErrPreparationExpired) {
+			_, err := e.EndAgentRequestForClaimPoller(ctx, g.Request.OrganizationID, g.Request.ID, RequestEnd{
+				State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
+			})
+			if err != nil {
+				e.svc.Logger.WarnContext(ctx, "request_update_failed", slog.String("request_id", g.Request.ID), slog.Any("error", err))
+				return e.timing.SandboxPoll
+			}
+			// The next driver pass cleans up the runner of the ended request.
+			return 0
+		}
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			e.startFailed(ctx, r, "prepare_failed")
@@ -751,14 +799,10 @@ func confirmSandboxDelete(ctx context.Context, client ownsandclient.Client, sand
 	return nil
 }
 
-// resolveCreate finds the sandbox of a runner that has no stored sandbox ID
-// before its deletion ends: the CreateSandbox response may have been lost,
-// or a call may still be in flight. It repeats CreateSandbox with the
-// stored request and key, which returns the sandbox of the key (OwnSand
-// serializes the calls of one key), or creates it when no call created it;
-// the caller then deletes it. It stores the sandbox ID and returns it, ""
-// when OwnSand created nothing for the key, and ok=false while the result
-// is uncertain (the driver tries again).
+// resolveCreate finds the sandbox of a runner whose ID was never stored.
+// A replay inside the key window can recover an in-flight creation. After
+// the window, only a complete list can establish that no live sandbox remains.
+// The caller retries when ok is false.
 func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client, r *Runner) (sandboxID string, ok bool) {
 	req, err := e.storedCreateRequest(ctx, r.ID)
 	if err != nil {
@@ -768,7 +812,32 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	if err := api.CheckTeardown(ctx); err != nil {
 		return "", false
 	}
-	sb, err := e.createSandbox(ctx, client, req)
+	var sb *ownsandv1.Sandbox
+	if e.canReplayCreate(r) {
+		sb, err = e.createSandbox(ctx, client, req)
+		if ownsand.IsBillingError(err) {
+			attempt, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+			sb, err = client.GetSandboxByCreateRequest(attempt, req)
+			cancel()
+			if err != nil {
+				e.logCreateLookupError(ctx, r, err)
+				return "", false
+			}
+			// An empty lookup does not prove that an earlier create failed.
+			if sb.GetSandboxId() == "" {
+				return "", false
+			}
+		}
+	} else {
+		sb, err = e.findCreatedSandbox(ctx, client, r, req)
+		if err != nil {
+			e.logCreateLookupError(ctx, r, err)
+			return "", false
+		}
+		if sb == nil {
+			return "", true
+		}
+	}
 	switch {
 	case err == nil:
 		if err := api.CheckTeardown(ctx); err != nil {
@@ -794,6 +863,8 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 	var orgID string
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
+		// A late GitHub registration can add cleanup while sandbox deletion
+		// is in flight. Keep the mark for terminal cleanup.
 		r, err := e.setRunnerTx(ctx, tx, runnerID, []sandrunv1.RunnerState{runDeleting}, runDeleted, "")
 		if r != nil {
 			orgID = r.OrganizationID
@@ -829,15 +900,29 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		if !sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
 			return nil
 		}
+		if (rejectedCreate || cause == createSandboxAbsent) && (cur.State != runCreating || cur.SandboxID != "") {
+			return nil
+		}
 		if rejectedCreate {
-			if cur.State != runCreating || cur.SandboxID != "" {
-				return nil
-			}
 			start, err := e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			if isCode(err, connect.CodeNotFound) {
+				r, err = e.retireOrphanTx(ctx, tx, cur)
+				return err
+			}
 			if err != nil {
 				return err
 			}
 			ended = start.expired
+		}
+		if cur.RequestID != "" && ended == nil && !cur.hasUnresolvedCursorStart() {
+			ended, err = e.finishStartFailureTx(ctx, tx, cur)
+			if isCode(err, connect.CodeNotFound) {
+				r, err = e.retireOrphanTx(ctx, tx, cur)
+				return err
+			}
+			if err != nil {
+				return err
+			}
 		}
 		// Keep registration removal and sandbox deletion pending for the
 		// reconciler if the inline cleanup fails.
@@ -852,17 +937,19 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			}
 			return err
 		}
-		if ended != nil || r.hasUnresolvedCursorStart() {
-			return nil
-		}
-		ended, err = e.finishStartFailureTx(ctx, tx, r)
-		return err
+		return nil
 	})
 	if err != nil || r == nil {
 		if err != nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failure_update_failed", slog.String("runner_id", runner.ID), slog.Any("error", err))
 		}
 		return err
+	}
+	if r.State == runDeleting {
+		e.ensureDriver(r.ID)
+		e.kickRunner(r.ID)
+		e.Kick(r.OrganizationID)
+		return nil
 	}
 	e.svc.Logger.WarnContext(ctx, "runner_start_failure", slog.String("runner_id", r.ID), slog.String("organization_id", r.OrganizationID), slog.String("cause", cause))
 	if warmStopped {
@@ -906,24 +993,26 @@ func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner)
 	return nil, e.requeueTx(ctx, tx, req.ID)
 }
 
-// cleanUpEnded removes any registration left by a failed start and deletes
-// the pending sandbox. Read the runner with the mark because a late
-// CreateSandbox response can set the sandbox ID after the caller reads it.
+// cleanUpEnded removes any pending registration and deletes the pending
+// sandbox. Read the runner with the mark because a late provider response
+// can record cleanup work after the caller reads the runner.
 func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error {
 	ctx, cancel := context.WithTimeout(ctx, e.timing.terminalCleanupTimeout())
 	defer cancel()
 
-	r, err := scanRunner(e.svc.DB.Pool.QueryRow(ctx, "SELECT "+runnerColumns+" FROM runners WHERE runner_id = $1 AND organization_id = $2 AND sandbox_cleanup", runnerID, orgID))
+	r, err := scanRunner(e.svc.DB.Pool.QueryRow(ctx, "SELECT "+runnerColumns+" FROM runners WHERE runner_id = $1 AND organization_id = $2 AND sandbox_cleanup AND state IN ($3, $4)",
+		runnerID, orgID, int16(runDeleted), int16(runFailed)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read pending runner cleanup: %w", err)
 	}
-	if r.EndReason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
-		if err := e.removeRegistration(ctx, r); err != nil {
-			return fmt.Errorf("remove registration before sandbox cleanup: %w", err)
-		}
+	if err := api.CheckTeardown(ctx); err != nil {
+		return err
+	}
+	if err := e.removeRegistration(ctx, r); err != nil {
+		return fmt.Errorf("remove registration before sandbox cleanup: %w", err)
 	}
 
 	client, _, err := e.links.ClientForRemoval(ctx, orgID)
@@ -950,8 +1039,22 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 	if err := api.CheckTeardown(ctx); err != nil {
 		return err
 	}
-	if _, err := api.OrganizationDeletionQuerier(ctx, e.svc.DB.Pool).Exec(ctx, "UPDATE runners SET sandbox_cleanup = false WHERE runner_id = $1 AND sandbox_cleanup", runnerID); err != nil {
+	q := api.OrganizationDeletionQuerier(ctx, e.svc.DB.Pool)
+	// Clear only the work this attempt observed. A provider response can
+	// add cleanup work even when the mark was already set.
+	tag, err := q.Exec(ctx, "UPDATE runners SET sandbox_cleanup = false WHERE runner_id = $1 AND sandbox_cleanup AND change_seq = $2",
+		r.ID, r.ChangeSeq)
+	if err != nil {
 		return fmt.Errorf("clear sandbox cleanup mark: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		var pending bool
+		if err := q.QueryRow(ctx, "SELECT EXISTS (SELECT FROM runners WHERE runner_id = $1 AND sandbox_cleanup)", r.ID).Scan(&pending); err != nil {
+			return fmt.Errorf("check sandbox cleanup mark: %w", err)
+		}
+		if pending {
+			return errors.New("runner cleanup changed during the attempt")
+		}
 	}
 	return nil
 }

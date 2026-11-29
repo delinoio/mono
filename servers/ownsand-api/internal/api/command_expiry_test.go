@@ -103,12 +103,8 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	svc := env.App.Service
 	c := org.OwnerClient
 	dev, agentA := setupAgent(t, env, org, nil)
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandboxID := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	sandboxID := createRunningSandboxOnDevice(t, org, dev)
+	secondID := createRunningSandboxOnDevice(t, org, dev)
 
 	// A command of channel A that A never answers.
 	withholdAll(agentA)
@@ -122,6 +118,7 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	// Replacement channel B closes A.
 	agentB := env.NewFakeAgent(dev)
 	agentB.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
+	agentB.SetSandbox(secondID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
 	withholdAll(agentB)
 	agentB.Connect()
 	select {
@@ -135,13 +132,13 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	agentB.WaitFor("state report ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateAck().GetStateReport() != nil })
 
 	// A command of channel B.
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
+	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: secondID})); err != nil {
 		t.Fatal(err)
 	}
 	if got := svc.PendingCommands(); got != 2 {
 		t.Fatalf("pending commands with both channels = %d, want 2", got)
 	}
-	commandB := waitPauseCommandID(t, agentB, sandboxID)
+	commandB := waitPauseCommandID(t, agentB, secondID)
 
 	// A's command expires; B's stays.
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
@@ -151,45 +148,52 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 		t.Fatalf("pending commands after the expiry = %d, want 1", got)
 	}
 	// B's result is applied.
-	paused := agentB.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
-	agentB.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
-		CommandId: commandB, Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: paused}},
-	}}})
-	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	sendPauseResult(agentB, commandB, secondID)
+	waitState(t, c, org.ID, secondID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	testenv.Eventually(t, "the result removed the record", func() bool { return svc.PendingCommands() == 0 })
 }
 
-// pauseWithLostResult pauses a running sandbox on a channel whose agent
+// resumeWithLostResult resumes a paused sandbox on a channel whose agent
 // withholds the result, then closes that channel and connects a replacement.
-// It returns the replacement agent, the pause command ID and the sandbox ID.
-func pauseWithLostResult(t *testing.T, env *testenv.Env, org *testenv.Org) (*testenv.FakeAgent, string, string) {
+// It returns the replacement agent, the resume command ID and the sandbox ID.
+func resumeWithLostResult(t *testing.T, env *testenv.Env, org *testenv.Org) (*testenv.FakeAgent, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	c := org.OwnerClient
-	dev, agentA := setupAgent(t, env, org, nil)
+	_, agentA := setupAgent(t, env, org, nil)
 	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	agentA.SendUpdate(agentA.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0))
+	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	withholdAll(agentA)
-	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
+	if _, err := c.Sandbox.ResumeSandbox(ctx, connect.NewRequest(&ownsandv1.ResumeSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
 		t.Fatal(err)
 	}
-	commandID := waitPauseCommandID(t, agentA, sandboxID)
+	commandID := agentA.WaitFor("resume command", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetResumeSandbox().GetSandboxId() == sandboxID
+	}).GetCommand().GetCommandId()
 	agentA.Close()
-	testenv.Eventually(t, "the close marked the pause command", func() bool { return countLogs(env, `"commands_marked_for_expiry":1`) == 1 })
-	agentB := env.NewFakeAgent(dev)
-	agentB.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
-	agentB.Connect()
-	return agentB, commandID, sandboxID
+	testenv.Eventually(t, "the close marked the resume command", func() bool { return countLogs(env, `"commands_marked_for_expiry":1`) == 1 })
+	// Reopen with the same agent state and revision counter.
+	agentA.Connect()
+	return agentA, commandID, sandboxID
 }
 
 func sendPauseResult(agent *testenv.FakeAgent, commandID, sandboxID string) {
 	paused := agent.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
 	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
 		CommandId: commandID, Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: paused}},
+	}}})
+}
+
+func sendResumeResult(agent *testenv.FakeAgent, commandID, sandboxID string) {
+	running := agent.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
+	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+		CommandId: commandID, Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: running}},
 	}}})
 }
 
@@ -201,17 +205,17 @@ func TestLateResultWithinGraceAppliesOnce(t *testing.T) {
 	timing := commandExpiryTiming()
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
-	agentB, commandID, sandboxID := pauseWithLostResult(t, env, org)
+	agentB, commandID, sandboxID := resumeWithLostResult(t, env, org)
 	env.Clock.Advance(api.DefaultCommandGrace - 10*time.Second)
 
-	sendPauseResult(agentB, commandID, sandboxID)
-	waitState(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	sendResumeResult(agentB, commandID, sandboxID)
+	waitState(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	if got := env.App.Service.PendingCommands(); got != 0 {
 		t.Fatalf("pending commands after the result = %d, want 0", got)
 	}
-	sendPauseResult(agentB, commandID, sandboxID)
+	sendResumeResult(agentB, commandID, sandboxID)
 	testenv.Eventually(t, "the repeat was ignored", func() bool { return countLogs(env, `"msg":"agent_command_result_unknown"`) == 1 })
-	// The create result and the first pause result are the only applied ones.
+	// The create result and the first resume result are the only applied ones.
 	if got := countLogs(env, `"msg":"agent_command_result"`); got != 2 {
 		t.Fatalf("applied results = %d, want 2", got)
 	}
@@ -226,20 +230,20 @@ func TestLostResultAfterGraceChangesNothing(t *testing.T) {
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
 	svc := env.App.Service
-	agentB, commandID, sandboxID := pauseWithLostResult(t, env, org)
+	agentB, commandID, sandboxID := resumeWithLostResult(t, env, org)
 	before := getSandbox(t, org.OwnerClient, org.ID, sandboxID)
 
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
 	testenv.Eventually(t, "the record expired", func() bool { return svc.PendingCommands() == 0 })
 	after := getSandbox(t, org.OwnerClient, org.ID, sandboxID)
-	if after.GetState() != before.GetState() || after.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || after.GetEndReason() != 0 {
+	if after.GetState() != before.GetState() || after.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || after.GetEndReason() != 0 {
 		t.Fatalf("the expiry changed the sandbox: before %v, after %v", before, after)
 	}
 
-	sendPauseResult(agentB, commandID, sandboxID)
+	sendResumeResult(agentB, commandID, sandboxID)
 	testenv.Eventually(t, "the late result was ignored", func() bool { return countLogs(env, `"msg":"agent_command_result_unknown"`) == 1 })
 	time.Sleep(200 * time.Millisecond)
-	if sb := getSandbox(t, org.OwnerClient, org.ID, sandboxID); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if sb := getSandbox(t, org.OwnerClient, org.ID, sandboxID); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("the ignored result changed the sandbox: %v", sb.GetState())
 	}
 }

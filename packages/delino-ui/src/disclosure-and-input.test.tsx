@@ -756,6 +756,85 @@ describe("Slider", () => {
       },
     );
 
+    test.each([
+      {
+        mode: "single-thumb",
+        value: 20,
+        incompatible: [30, 70],
+        suffix: [] as number[],
+      },
+      {
+        mode: "range",
+        value: [20, 80],
+        incompatible: 30,
+        suffix: [80],
+      },
+    ])(
+      "ignores incompatible $mode values without taking control after release",
+      async ({ value, incompatible, suffix }) => {
+        const onValueChange = rs.fn();
+        const { rerender, container } = render(price({ value, onValueChange }));
+        const originalThumbs = thumbs();
+        const first = originalThumbs[0];
+        first.focus();
+
+        const expectValue = (firstValue: number, changes: number) => {
+          const values = [firstValue, ...suffix];
+          const currentThumbs = thumbs();
+          expect(currentThumbs).toHaveLength(originalThumbs.length);
+          for (const [index, thumb] of currentThumbs.entries()) {
+            expect(thumb).toBe(originalThumbs[index]);
+          }
+          expect(document.activeElement).toBe(first);
+          expect(currentThumbs.map((thumb) => thumb.value)).toEqual(
+            values.map(String),
+          );
+          expect(container.querySelector("output")?.textContent).toBe(
+            values.join(" – "),
+          );
+          expect(formValue()).toBe(values.join("/"));
+          expect(onValueChange).toHaveBeenCalledTimes(changes);
+        };
+        const pressRight = async () => {
+          await act(async () => {
+            fireEvent.keyDown(first, { key: "ArrowRight" });
+          });
+        };
+
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(20, 0);
+        await pressRight();
+        expectValue(20, 1);
+
+        rerender(price({ onValueChange }));
+        await pressRight();
+        expectValue(21, 2);
+
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(21, 2);
+        await pressRight();
+        expectValue(22, 3);
+
+        rerender(price({ value, onValueChange }));
+        expectValue(20, 3);
+        await pressRight();
+        expectValue(20, 4);
+
+        rerender(price({ onValueChange }));
+        await pressRight();
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(21, 5);
+
+        rerender(price({ value: [], onValueChange }));
+        expect(thumbs()).toHaveLength(1);
+        expect(thumbs()[0]).not.toBe(first);
+        expect(document.activeElement).not.toBe(first);
+        expect(formValue()).toBe("0");
+        expect(container.querySelector("output")?.textContent).toBe("0");
+        expect(onValueChange).toHaveBeenCalledTimes(5);
+      },
+    );
+
     test("keeps the original range default as the native reset target on control release", async () => {
       const defaultValue = [10, 90];
       const { rerender } = render(price({ value: [20, 80], defaultValue }));

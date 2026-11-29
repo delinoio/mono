@@ -201,9 +201,10 @@ type vm struct {
 	// consoleIn is the write end of the guest console input pipe of the
 	// current VM configuration. It stays open and unused, so that the guest
 	// never reads an EOF from its console; stopVM closes it.
-	consoleIn *os.File
-	// stopMu serializes cleanup and the installation of each machine and its
-	// watcher, so cleanup always releases the pair it stopped.
+	consoleIn  *os.File
+	consoleOut *consoleDrain
+	// stopMu serializes cleanup with installation of the machine, its watcher,
+	// and the console pipes. It also protects consoleIn and consoleOut.
 	stopMu sync.Mutex
 }
 
@@ -550,6 +551,11 @@ func (r *Runtime) configure(v *vm, spec vmruntime.Spec, machineID []byte) (*vz.V
 // The returned abort releases the pipes when the caller does not use the
 // returned port after all; it must not be called otherwise.
 func (r *Runtime) attachConsole(v *vm) (*vz.VirtioConsoleDeviceSerialPortConfiguration, func(), error) {
+	v.stopMu.Lock()
+	defer v.stopMu.Unlock()
+	if v.consoleOut != nil {
+		return nil, nil, errors.New("vzrt: the previous console is still attached")
+	}
 	if v.console == nil {
 		return nil, nil, errors.New("vzrt: the console log is not open")
 	}
@@ -579,24 +585,17 @@ func (r *Runtime) attachConsole(v *vm) (*vz.VirtioConsoleDeviceSerialPortConfigu
 		inWrite.Close()
 		return nil, nil, err
 	}
-	v.mu.Lock()
-	previous := v.consoleIn
-	v.consoleIn = inWrite
-	v.mu.Unlock()
-	if previous != nil {
-		previous.Close()
-	}
-	go drainConsole(outRead, v.console)
+	drain := startConsoleDrain(outRead, v.console)
+	v.consoleIn, v.consoleOut = inWrite, drain
 	abort := func() {
-		// Closing the read end ends the drain; closing the write end of the
-		// input pipe releases it.
-		outRead.Close()
-		v.mu.Lock()
-		if v.consoleIn == inWrite {
-			v.consoleIn = nil
+		v.stopMu.Lock()
+		defer v.stopMu.Unlock()
+		if v.consoleOut != drain {
+			return
 		}
-		v.mu.Unlock()
 		inWrite.Close()
+		drain.abort()
+		v.consoleIn, v.consoleOut = nil, nil
 	}
 	return serial, abort, nil
 }
@@ -1020,12 +1019,15 @@ func StopVMForCleanup(primary error, machine *vz.VirtualMachine, exited <-chan s
 	return stopForCleanup(primary, vzMachine{machine}, exited, StopTimeout)
 }
 
-// stopVM stops the VM of v, if it runs, and then its network stack. It
-// returns an error, and keeps the VM handle and the network stack, when the
+// consoleDrainTimeout bounds the wait for the framework to close its pipe.
+const consoleDrainTimeout = time.Second
+
+// stopVM stops the VM of v, if it runs, then releases its network and console
+// pipes. It returns an error and keeps the VM handle and its resources when the
 // framework rejects the stop or the VM does not reach a terminal state in
 // time: the VM may still run then, so the caller must keep the sandbox state
-// and may call stopVM again. A VM that never started, or that an earlier call
-// already stopped, succeeds at once.
+// and may call stopVM again. Cleanup drains the console before a cold-boot
+// fallback can use the same log.
 func (r *Runtime) stopVM(v *vm) error {
 	v.stopMu.Lock()
 	defer v.stopMu.Unlock()
@@ -1043,8 +1045,6 @@ func (r *Runtime) stopVM(v *vm) error {
 	v.machine = nil
 	stack, conn := v.net, v.netConn
 	v.net, v.netConn = nil, nil
-	consoleIn := v.consoleIn
-	v.consoleIn = nil
 	v.mu.Unlock()
 	if stack != nil {
 		stack.Close()
@@ -1052,9 +1052,13 @@ func (r *Runtime) stopVM(v *vm) error {
 	if conn != nil {
 		conn.Close()
 	}
-	if consoleIn != nil {
-		consoleIn.Close()
+	if v.consoleIn != nil {
+		v.consoleIn.Close()
 	}
+	if v.consoleOut != nil && v.consoleOut.finish(consoleDrainTimeout) {
+		r.logger.Warn("console drain timed out", "sandbox_id", v.id, "timeout", consoleDrainTimeout)
+	}
+	v.consoleIn, v.consoleOut = nil, nil
 	return nil
 }
 

@@ -1584,6 +1584,156 @@ func TestSyncRestoresRevertedFileAfterManifestWriteFailure(t *testing.T) {
 	}
 }
 
+func TestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
+	needPOSIX(t)
+	t.Run("linux/retarget link", func(t *testing.T) {
+		testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_LINUX, false)
+	})
+	t.Run("linux/replace regular file", func(t *testing.T) {
+		testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_LINUX, true)
+	})
+	t.Run("macos/retarget link", func(t *testing.T) {
+		testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_MACOS, false)
+	})
+}
+
+func testSyncReplaysRevertedSymlinkUpdate(t *testing.T, guestOS sandrunv1.GuestOs, regular bool) {
+	t.Helper()
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, guestOS)
+	ws := ds.GetWorkspacePath()
+	const link = "link"
+	targets := map[string]string{"a.txt": "target A", "b.txt": "target B"}
+	a, b := "a.txt", "b.txt"
+	windows := guestOS == sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	var dir string
+	if windows {
+		a, b = filepath.Join(ws, a), filepath.Join(ws, b)
+		dir = newGitSymlinkPlaceholder(t, a)
+	} else {
+		dir = newRepo(t, map[string]string{link: "original file"}, nil, "")
+	}
+	for name, content := range targets {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local := filepath.Join(dir, link)
+	setLocalLink := func(target string) {
+		t.Helper()
+		if windows {
+			if err := os.WriteFile(local, []byte(target), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, local); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !regular && !windows {
+		setLocalLink(a)
+	}
+
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	initial, err := c.Sync(t.Context(), params)
+	if err != nil || initial == nil || initial.Uploaded != len(targets)+1 || len(initial.Warnings) != 0 {
+		t.Fatalf("initial sync = %+v, %v", initial, err)
+	}
+	before := guestManifest(t, ds)
+	sentinel := filepath.Join(ws, "guest-output")
+	if err := os.WriteFile(sentinel, []byte("build output"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkOriginal := func() {
+		t.Helper()
+		if regular {
+			fi, err := os.Lstat(filepath.Join(ws, link))
+			if err != nil || !fi.Mode().IsRegular() || readGuest(t, ds, link) != "original file" {
+				t.Fatalf("guest path should be the original regular file: %v, %v", fi, err)
+			}
+		} else if got, err := os.Readlink(filepath.Join(ws, link)); err != nil || got != a {
+			t.Fatalf("guest link = %q, %v, want %q", got, err, a)
+		}
+		if got := guestManifest(t, ds); !maps.Equal(got.Files, before.Files) {
+			t.Fatalf("manifest = %+v, want %+v", got, before)
+		}
+	}
+
+	setLocalLink(b)
+	pendingDenied := errors.New("pending write denied")
+	// The archive or Windows link list fits in one chunk. Deny the next write.
+	srv.Fail(writeProc, nil, connect.NewError(connect.CodePermissionDenied, pendingDenied))
+	execs := srv.Calls(execProc)
+	if res, err := c.Sync(t.Context(), params); res != nil || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), pendingDenied.Error()) {
+		t.Fatalf("sync with failed pending write = %+v, %v", res, err)
+	}
+	if got := srv.Calls(execProc) - execs; got != 2 {
+		t.Fatalf("exec count = %d, want lock and cleanup only", got)
+	}
+	checkOriginal()
+	checkPendingUpdates(t, ws)
+
+	manifestDenied := errors.New("manifest write denied")
+	srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+		env := req.GetEnv()
+		if env[guestEnvWorkspace] == ws && env[guestEnvLock] == "" {
+			srv.Fail(writeProc, connect.NewError(connect.CodePermissionDenied, manifestDenied))
+		}
+	}
+	if res, err := c.Sync(t.Context(), params); res != nil || connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), manifestDenied.Error()) {
+		t.Fatalf("sync with failed manifest write = %+v, %v", res, err)
+	}
+	srv.BeforeExec = nil
+	if got, err := os.Readlink(filepath.Join(ws, link)); err != nil || got != b {
+		t.Fatalf("guest link after failed publication = %q, %v, want %q", got, err, b)
+	}
+	if got := guestManifest(t, ds); !maps.Equal(got.Files, before.Files) {
+		t.Fatalf("manifest after failed publication = %+v, want %+v", got, before)
+	}
+	if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("lock after failed publication: %v", err)
+	}
+	checkPendingUpdates(t, ws, link)
+
+	if regular {
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(local, []byte("original file"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		setLocalLink(a)
+	}
+	fresh, err := New(Options{BaseURL: srv.URL, APIKey: srv.AccessToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := fresh.Sync(t.Context(), params)
+	if err != nil || res == nil || res.Uploaded != 1 || len(res.Warnings) != 0 {
+		t.Fatalf("sync after reverting local path = %+v, %v", res, err)
+	}
+	checkOriginal()
+	checkPendingUpdates(t, ws)
+	for name, content := range targets {
+		if got := readGuest(t, ds, name); got != content {
+			t.Errorf("guest target %q = %q, want %q", name, got, content)
+		}
+	}
+	if got := readGuest(t, ds, "guest-output"); got != "build output" {
+		t.Errorf("guest-only output = %q", got)
+	}
+	writes := srv.Calls(writeProc)
+	res, err = fresh.Sync(t.Context(), params)
+	if err != nil || res == nil || res.Uploaded != 0 || res.Skipped != len(targets)+1 || res.BytesSent != 0 || srv.Calls(writeProc) != writes {
+		t.Fatalf("unchanged sync after repair = %+v, %v", res, err)
+	}
+}
+
 func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 	needPOSIX(t)
 	for _, tc := range []struct {
@@ -3965,7 +4115,7 @@ func TestReplacePathRollback(t *testing.T) {
 				}
 				return os.Rename(from, to)
 			}
-			warning, err := replacePath(staged, dest, rename)
+			warning, err := replacePath(t.Context(), staged, dest, rename)
 			if warning != "" || !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("publication warning = %q, error = %v", warning, err)
 			}
@@ -3984,6 +4134,127 @@ func TestReplacePathRollback(t *testing.T) {
 			if contents, err := os.ReadFile(old); err != nil || string(contents) != "old" {
 				t.Fatalf("old content = %q, %v", contents, err)
 			}
+		})
+	}
+}
+
+func TestReplacePathSerializesPublication(t *testing.T) {
+	for _, spelling := range []string{"same path", "relative path", "parent symlink"} {
+		t.Run(spelling, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "result")
+			input := dest
+			switch spelling {
+			case "relative path":
+				wd, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				input, err = filepath.Rel(wd, dest)
+				if err != nil {
+					t.Skipf("cannot address the destination relative to the working directory: %v", err)
+				}
+			case "parent symlink":
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(parent, alias); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("cannot create a directory symlink: %v", err)
+					}
+					t.Fatal(err)
+				}
+				input = filepath.Join(alias, "result")
+			}
+			winnerDest, err := prepareDownloadDestination(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stagedDir := filepath.Join(parent, "staged-dir")
+			if err := os.Mkdir(stagedDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stagedFile := filepath.Join(parent, "staged-file")
+			stagedOther := filepath.Join(parent, "staged-other")
+			otherDest := filepath.Join(parent, "other")
+			for path, value := range map[string]string{dest: "old", stagedFile: "winner", stagedOther: "independent"} {
+				if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			synctest.Test(t, func(t *testing.T) {
+				paused := make(chan struct{})
+				resume := make(chan struct{})
+				dirDone := make(chan error, 1)
+				winnerDone := make(chan error, 1)
+				otherDone := make(chan error, 1)
+				canceledDone := make(chan error, 1)
+				publishErr := errors.New("directory publication failed")
+				go func() {
+					_, err := replacePath(t.Context(), stagedDir, dest, func(from, to string) error {
+						if from == stagedDir {
+							close(paused)
+							<-resume
+							return publishErr
+						}
+						return os.Rename(from, to)
+					})
+					dirDone <- err
+				}()
+				select {
+				case <-paused:
+				case err := <-dirDone:
+					t.Fatalf("directory publication did not reach the rename barrier: %v", err)
+				}
+				go func() {
+					_, err := replacePath(t.Context(), stagedFile, winnerDest, os.Rename)
+					winnerDone <- err
+				}()
+				go func() {
+					_, err := replacePath(t.Context(), stagedOther, otherDest, os.Rename)
+					otherDone <- err
+				}()
+				waitCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go func() {
+					_, err := replacePath(waitCtx, stagedFile, winnerDest, func(_, _ string) error {
+						return errors.New("canceled publication tried to rename a file")
+					})
+					canceledDone <- err
+				}()
+
+				synctest.Wait()
+				if len(winnerDone) != 0 {
+					t.Error("file publication completed before rollback")
+				}
+				if len(otherDone) == 0 {
+					t.Error("an independent destination could not publish during rollback")
+				}
+				cancel()
+				synctest.Wait()
+				if len(canceledDone) == 0 {
+					t.Error("a canceled publication kept waiting for rollback")
+				}
+				close(resume)
+
+				if err := <-canceledDone; !errors.Is(err, context.Canceled) {
+					t.Errorf("canceled publication error = %v, want context cancellation", err)
+				}
+				if err := <-dirDone; !errors.Is(err, publishErr) {
+					t.Errorf("directory publication error = %v, want %v", err, publishErr)
+				}
+				if err := <-winnerDone; err != nil {
+					t.Errorf("file publication error = %v", err)
+				}
+				if err := <-otherDone; err != nil {
+					t.Errorf("independent publication error = %v", err)
+				}
+				if content, err := os.ReadFile(dest); err != nil || string(content) != "winner" {
+					t.Errorf("destination = %q, %v, want winner", content, err)
+				}
+				if content, err := os.ReadFile(otherDest); err != nil || string(content) != "independent" {
+					t.Errorf("independent destination = %q, %v, want independent", content, err)
+				}
+			})
 		})
 	}
 }
@@ -4372,12 +4643,31 @@ func TestLinkOutcomeInSyncManifest(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	ws := ds.GetWorkspacePath()
 	dir := newRepo(t, nil, nil, "")
 	if err := os.Symlink("target", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
 
-	// Emulate the Windows command results on the fake POSIX guest.
+	// Start with a pending link that matches the last published manifest.
+	body, err := json.Marshal(manifest{
+		Version: manifestVersion, PathsValidated: true,
+		Files: map[string]manifestEntry{"link": localSymlink("link", "target").entry},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{
+		ws + manifestSuffix:            body,
+		ws + pendingUpdatesSuffix:      pathList([]string{"link"}, false),
+		filepath.Join(ws, "fail-link"): nil,
+	} {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Emulate Windows apply and fail the first attempt to recreate the link.
 	bin := t.TempDir()
 	script := `#!/bin/sh
 set -eu
@@ -4385,9 +4675,14 @@ if [ -n "${SANDRUN_SYNC_FORCE-}" ]; then
     mkdir "$SANDRUN_SYNC_LOCK"
 elif [ -n "${SANDRUN_SYNC_WORKSPACE-}" ]; then
     test -s "$SANDRUN_SYNC_LINK_LIST"
-    echo 'SANDRUN-LINK-FAILED link'
+    if [ -f "$SANDRUN_SYNC_WORKSPACE/fail-link" ]; then
+        rm "$SANDRUN_SYNC_WORKSPACE/fail-link"
+        echo 'SANDRUN-LINK-FAILED link'
+    else
+        ln -s target "$SANDRUN_SYNC_WORKSPACE/link"
+    fi
 else
-    rm -f "$SANDRUN_SYNC_LINK_LIST"
+    rm -f "$SANDRUN_SYNC_LINK_LIST" "$SANDRUN_SYNC_PENDING_UPDATES"
     rmdir "$SANDRUN_SYNC_LOCK"
 fi
 `
@@ -4402,6 +4697,14 @@ fi
 	}
 	if m := guestManifest(t, ds); len(m.Files) != 0 {
 		t.Fatalf("manifest contains the failed link: %+v", m)
+	}
+	checkPendingUpdates(t, ws)
+	res, err = c.Sync(t.Context(), params)
+	if err != nil || res == nil || res.Uploaded != 1 || len(res.Warnings) != 0 {
+		t.Fatalf("sync after a failed Windows link = %+v, %v", res, err)
+	}
+	if got := guestManifest(t, ds).Files["link"]; got != localSymlink("link", "target").entry {
+		t.Fatalf("manifest entry after retry = %+v", got)
 	}
 }
 

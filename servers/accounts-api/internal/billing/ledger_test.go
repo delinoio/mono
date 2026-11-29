@@ -5,6 +5,7 @@ package billing
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -146,6 +147,13 @@ func (f *fixture) tx(fn func(tx pgx.Tx) error) {
 	}
 }
 
+func (f *fixture) observedTx(fn func(pgx.Tx, *TxObservations) error) {
+	f.t.Helper()
+	if err := f.s.InObservedTx(f.t.Context(), fn); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 var txnSeq atomic.Int64
 
 func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string {
@@ -167,6 +175,18 @@ func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string 
 		f.t.Fatal(err)
 	}
 	return id
+}
+
+func (f *fixture) refund(accountID, grantID string, amount int64) {
+	f.t.Helper()
+	f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
+		acct, err := lockAccount(ctx(), tx, accountID)
+		if err != nil {
+			return err
+		}
+		_, err = f.s.removeCredit(ctx(), tx, observations, acct, grantID, "txn_refund", amount, f.s.timestamp())
+		return err
+	})
 }
 
 func (f *fixture) deduct(accountID string, amount int64) DeductionResult {
@@ -437,6 +457,81 @@ func TestLedgerExpiry(t *testing.T) {
 	)
 }
 
+func TestCreditExpiryObservationRequiresCommit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	old := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
+	f.clock.Advance(time.Hour)
+	young := f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.clock.Set(GrantExpireTime(f.clock.Now()))
+	logs := f.captureLogs()
+
+	type expiryLog struct {
+		Message   string `json:"msg"`
+		AccountID string `json:"billing_account_id"`
+		GrantID   string `json:"credit_grant_id"`
+		Amount    int64  `json:"amount_usd_micros"`
+		Balance   int64  `json:"balance_after_usd_micros"`
+	}
+	expiryLogs := func() []expiryLog {
+		t.Helper()
+		var events []expiryLog
+		decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+		for decoder.More() {
+			var event expiryLog
+			if err := decoder.Decode(&event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Message == "billing_credit_expired" {
+				events = append(events, event)
+			}
+		}
+		return events
+	}
+
+	// The worker tries to set the low-balance flag after expiring both grants.
+	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE credit_settings ADD CONSTRAINT reject_low_balance
+		CHECK (NOT low_balance_alerted)`); err != nil {
+		t.Fatal(err)
+	}
+	f.s.RunOnce(ctx())
+	if !strings.Contains(logs.String(), `"task":"expire_grants"`) ||
+		!strings.Contains(logs.String(), "reject_low_balance") {
+		t.Fatalf("expiry task did not hit the injected write failure: %s", logs)
+	}
+	purchases := []wantEntry{
+		{LedgerSubscriptionCredit, 10 * usd, 10 * usd},
+		{LedgerManualTopUp, 25 * usd, 35 * usd},
+	}
+	f.wantLedger(acct, purchases...)
+	if f.balance(acct) != 35*usd || f.remaining(old) != 10*usd || f.remaining(young) != 25*usd {
+		t.Fatal("expiry changed the stored balances after rollback")
+	}
+	if got := expiryLogs(); len(got) != 0 {
+		t.Fatalf("expiry events after rollback = %+v, want none", got)
+	}
+	t.Log("Rollback kept both grants and the 35000000 micro-USD account balance. Expiry events: 0.")
+
+	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE credit_settings DROP CONSTRAINT reject_low_balance`); err != nil {
+		t.Fatal(err)
+	}
+	f.s.RunOnce(ctx())
+	f.s.RunOnce(ctx())
+	f.wantLedger(acct, append(purchases, wantEntry{LedgerExpiry, -10 * usd, 25 * usd}, wantEntry{LedgerExpiry, -25 * usd, 0})...)
+	if f.balance(acct) != 0 || f.remaining(old) != 0 || f.remaining(young) != 0 {
+		t.Fatal("retry did not persist the expiry balances")
+	}
+	want := []expiryLog{
+		{"billing_credit_expired", acct, old, 10 * usd, 25 * usd},
+		{"billing_credit_expired", acct, young, 25 * usd, 0},
+	}
+	if got := expiryLogs(); !slices.Equal(got, want) {
+		t.Fatalf("expiry events after retry = %+v, want %+v", got, want)
+	}
+	t.Log("Retry committed both expiries. Each grant emitted one event, with balances of 25000000 and 0 micro-USD.")
+}
+
 func TestBalanceHidesDueExpiry(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -502,14 +597,7 @@ func TestBalanceIsOneSnapshot(t *testing.T) {
 		{"new grant", func(f *fixture, acct, _ string) { f.grant(acct, LedgerManualTopUp, 25_000_000) }, 40_000_000,
 			[]int64{10_000_000, 5_000_000, 25_000_000}},
 		{"refund", func(f *fixture, acct, first string) {
-			f.tx(func(tx pgx.Tx) error {
-				a, err := lockAccount(ctx(), tx, acct)
-				if err != nil {
-					return err
-				}
-				_, err = f.s.removeCredit(ctx(), tx, a, first, "txn_refund", 4_000_000, f.s.timestamp())
-				return err
-			})
+			f.refund(acct, first, 4_000_000)
 		}, 11_000_000, []int64{6_000_000, 5_000_000}},
 	}
 	for _, tc := range tests {
@@ -554,14 +642,7 @@ func TestBalanceWithoutUsableGrants(t *testing.T) {
 	// An account in debt has a negative balance and no grants.
 	debt := f.account()
 	grant := f.grant(debt, LedgerManualTopUp, 10_000_000)
-	f.tx(func(tx pgx.Tx) error {
-		a, err := lockAccount(ctx(), tx, debt)
-		if err != nil {
-			return err
-		}
-		_, err = f.s.removeCredit(ctx(), tx, a, grant, "txn_refund", 25_000_000, f.s.timestamp())
-		return err
-	})
+	f.refund(debt, grant, 25_000_000)
 	balance, grants, err = Balance(ctx(), f.db.Pool, debt, f.clock.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -630,14 +711,7 @@ func TestRefundPrefersPurchasedGrant(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	refunded := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
 
-	f.tx(func(tx pgx.Tx) error {
-		a, err := lockAccount(ctx(), tx, acct)
-		if err != nil {
-			return err
-		}
-		_, err = f.s.removeCredit(ctx(), tx, a, refunded, "txn_refund", 4*usd, f.s.timestamp())
-		return err
-	})
+	f.refund(acct, refunded, 4*usd)
 
 	if got := f.remaining(earlier); got != 25*usd {
 		t.Errorf("earlier grant remainder = %d, want %d", got, 25*usd)
@@ -664,14 +738,7 @@ func TestRefundMakesBalanceNegative(t *testing.T) {
 	second := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
 	f.deduct(acct, 20*usd)
 	// The refund exhausts both grants and leaves a negative balance.
-	f.tx(func(tx pgx.Tx) error {
-		a, err := lockAccount(ctx(), tx, acct)
-		if err != nil {
-			return err
-		}
-		_, err = f.s.removeCredit(ctx(), tx, a, first, "txn_refund", 25*usd, f.s.timestamp())
-		return err
-	})
+	f.refund(acct, first, 25*usd)
 	if f.remaining(first) != 0 || f.remaining(second) != 0 || f.balance(acct) != -10*usd {
 		t.Fatalf("after the refund: first %d, second %d, balance %d", f.remaining(first), f.remaining(second), f.balance(acct))
 	}

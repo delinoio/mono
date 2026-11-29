@@ -727,7 +727,17 @@ func (s *Service) finishBillingUnlink(ctx context.Context, orgID string, change 
 		s.Logger.WarnContext(ctx, "billing_unlink_pending", slog.String("organization_id", orgID), slog.String("detail", "delino-accounts is not configured"))
 		return
 	}
-	if err := s.Billing.UnlinkPending(context.WithoutCancel(ctx), orgID); err != nil {
+	parent := s.BillingUnlinkContext
+	if parent == nil {
+		parent = context.Background()
+	}
+	timeout := s.Timing.PostCommitUnlinkTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	attempt, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	if err := s.Billing.UnlinkPending(attempt, orgID); err != nil {
 		s.Logger.WarnContext(ctx, "billing_unlink_pending", slog.String("organization_id", orgID), slog.String("error", fmt.Sprint(err)))
 	}
 }

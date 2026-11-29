@@ -164,7 +164,7 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 				go create()
 				creatorPID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "INSERT INTO invitations "})
 				go change()
-				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: creatorPID, queryPrefix: "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE"})
+				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: creatorPID, queryPrefix: "SELECT user_id, membership_id::text, role FROM memberships"})
 			} else {
 				go change()
 				changePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "UPDATE invitations SET revoke_time"})

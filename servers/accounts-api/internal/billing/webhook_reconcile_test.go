@@ -143,7 +143,6 @@ func TestReconcilePendingAdjustmentsAfterOldReleaseGrant(t *testing.T) {
 func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	logs := f.captureAdjustmentLogs()
 	acct := f.account()
 	if code := f.webhook(paddle.EventAdjustmentCreated,
 		paddletest.Adjustment("adj_1", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
@@ -153,6 +152,7 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	if f.pendingCount() != 1 {
 		t.Fatalf("pending rows = %d", f.pendingCount())
 	}
+	logs := f.captureAdjustmentLogs()
 	pay := paddletest.Event("evt_pay_1", paddle.EventTransactionCompleted, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
 	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), pay)

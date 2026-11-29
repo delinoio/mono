@@ -286,6 +286,7 @@ interface AutoTopUpFormState {
   settingsKey: string;
   saveConfirmation?: { key: string; awaitingResponse: boolean };
   draft: AutoTopUpInput;
+  draftHasEdits: boolean;
 }
 
 function AutoTopUpForm({
@@ -303,17 +304,20 @@ function AutoTopUpForm({
   const [form, setForm] = useState<AutoTopUpFormState>(() => ({
     settingsKey,
     draft: autoTopUpDraft(settings),
+    draftHasEdits: false,
   }));
   const [errors, setErrors] = useState<AutoTopUpErrors>({});
   if (form.settingsKey !== settingsKey) {
     const confirmsSave = settingsKey === form.saveConfirmation?.key;
+    const preserveEdits = confirmsSave && form.draftHasEdits;
     setForm({
       settingsKey,
       // Keep identifying reads of the submission until its response arrives.
       saveConfirmation: form.saveConfirmation?.awaitingResponse
         ? form.saveConfirmation
         : undefined,
-      draft: confirmsSave ? form.draft : autoTopUpDraft(settings),
+      draft: preserveEdits ? form.draft : autoTopUpDraft(settings),
+      draftHasEdits: preserveEdits,
     });
     if (!confirmsSave) setErrors({});
   }
@@ -322,6 +326,7 @@ function AutoTopUpForm({
     setForm((current) => ({
       ...current,
       draft: { ...current.draft, ...edit },
+      draftHasEdits: true,
     }));
   };
 
@@ -353,18 +358,22 @@ function AutoTopUpForm({
           });
           const savedSettings = saved.settings ?? checked.value;
           const savedKey = autoTopUpSettingsKey(savedSettings);
-          setForm((current) => ({
-            ...current,
-            saveConfirmation:
-              savedKey === current.settingsKey
-                ? undefined
-                : { key: savedKey, awaitingResponse: false },
-            // Each edit creates a new draft, even if it restores an earlier value.
-            draft:
-              current.draft === draft
+          setForm((current) => {
+            // Canonicalize the submitted draft. If an independent read reset
+            // it, wait for a confirming read before replacing those values.
+            const draftIsSubmission = current.draft === draft;
+            return {
+              ...current,
+              saveConfirmation:
+                savedKey === current.settingsKey
+                  ? undefined
+                  : { key: savedKey, awaitingResponse: false },
+              draft: draftIsSubmission
                 ? autoTopUpDraft(savedSettings)
                 : current.draft,
-          }));
+              draftHasEdits: !draftIsSubmission && current.draftHasEdits,
+            };
+          });
         } catch (error) {
           setForm((current) =>
             current.saveConfirmation === pendingConfirmation

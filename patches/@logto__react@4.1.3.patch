@@ -1,0 +1,54 @@
+diff --git a/lib/hooks/index.d.ts b/lib/hooks/index.d.ts
+index 656ac65211ecc842a29c243fd8b21faa07bcf626..200197150f3d1ea4f1231025aa55bdefa7b92c6a 100644
+--- a/lib/hooks/index.d.ts
++++ b/lib/hooks/index.d.ts
+@@ -7,6 +7,7 @@ type Logto = {
+     isAuthenticated: boolean;
+     isLoading: boolean;
+     error?: Error;
++    signInOrThrow: LogtoClient['signIn'];
+ } & OptionalPromiseReturn<Pick<LogtoClient, 'getRefreshToken' | 'getAccessToken' | 'getAccessTokenClaims' | 'getOrganizationToken' | 'getOrganizationTokenClaims' | 'getIdToken' | 'getIdTokenClaims' | 'signOut' | 'fetchUserInfo' | 'clearAccessToken' | 'clearAllTokens'>> & Pick<LogtoClient, 'signIn'>;
+ declare const useHandleSignInCallback: (callback?: () => void) => {
+     isLoading: boolean;
+diff --git a/lib/hooks/index.js b/lib/hooks/index.js
+index 1e56129a72e1d1b52c2cb16749edbf65aa440f5c..53a37518bf07579e749183a7988f10ea2b691b1f 100644
+--- a/lib/hooks/index.js
++++ b/lib/hooks/index.js
+@@ -54,8 +54,9 @@ const useLogto = () => {
+     const { logtoClient, isAuthenticated, error, isLoading, setIsAuthenticated, setIsLoading } = useContext(LogtoContext);
+     const { handleError } = useErrorHandler();
+     const client = logtoClient ?? throwContextError();
+-    const proxy = useCallback((run, { trackLoading = true, resetLoadingState = true } = {}) => {
++    const proxy = useCallback((run, { trackLoading = true, resetLoadingState = true, rethrowError = false } = {}) => {
+         return async (...args) => {
++            let shouldResetLoading = resetLoadingState;
+             try {
+                 if (trackLoading) {
+                     setIsLoading(true);
+@@ -64,9 +65,14 @@ const useLogto = () => {
+             }
+             catch (error) {
+                 handleError(error, `Unexpected error occurred while calling ${run.name}.`);
++                if (rethrowError) {
++                    // A failed sign-in leaves the user on this page, so release its loading slot.
++                    shouldResetLoading = true;
++                    throw error;
++                }
+             }
+             finally {
+-                if (trackLoading && resetLoadingState) {
++                if (trackLoading && shouldResetLoading) {
+                     setIsLoading(false);
+                 }
+             }
+@@ -101,6 +107,10 @@ const useLogto = () => {
+             signIn: proxy(client.signIn.bind(client), {
+                 resetLoadingState: false,
+             }),
++            signInOrThrow: proxy(client.signIn.bind(client), {
++                resetLoadingState: false,
++                rethrowError: true,
++            }),
+             signOut: proxy(signOut),
+             fetchUserInfo: proxy(client.fetchUserInfo.bind(client)),
+             clearAccessToken: proxy(client.clearAccessToken.bind(client)),

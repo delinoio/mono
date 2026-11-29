@@ -106,8 +106,7 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
         if (loading === attempt) loading = undefined;
         throw error;
       }
-      // The caller left while Paddle.js loaded: the wait above is the second
-      // point at which a stale request can reach the overlay.
+      // The checkout can lose its permission or view while Paddle.js loads.
       if (signal?.aborted) return;
       onEvent = (name) => {
         if (name === "checkout.closed" || name === "checkout.completed") {

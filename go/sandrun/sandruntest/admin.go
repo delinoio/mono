@@ -386,11 +386,16 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("ownsand_api_key is required"))
 	}
 	targetID := req.Msg.GetOwnsandOrganizationId()
-	if existing := l.s.links[org]; existing != nil && existing.GetOwnsandOrganizationId() != targetID {
+	existing := l.s.links[org]
+	if existing != nil && existing.GetOwnsandOrganizationId() != targetID {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization is linked to another OwnSand organization; remove the link first"))
 	}
+	linkID := existing.GetOwnsandLinkId()
+	if linkID == "" {
+		linkID = l.s.newID()
+	}
 	link := &sandrunv1.OwnSandLink{
-		OrganizationId: org, OwnsandOrganizationId: targetID,
+		OwnsandLinkId: linkID, OrganizationId: org, OwnsandOrganizationId: targetID,
 		State: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, CredentialSet: true,
 		CredentialSetAt: timestamppb.Now(), CreateTime: timestamppb.Now(),
 	}
@@ -419,10 +424,21 @@ func (l *linkService) GetOwnSandLink(_ context.Context, req *connect.Request[san
 func (l *linkService) RemoveOwnSandLink(_ context.Context, req *connect.Request[sandrunv1.RemoveOwnSandLinkRequest]) (*connect.Response[sandrunv1.RemoveOwnSandLinkResponse], error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if l.s.links[req.Msg.GetOrganizationId()] == nil {
+	orgID := req.Msg.GetOrganizationId()
+	link := l.s.links[orgID]
+	if req.Msg.ExpectedOwnsandLinkId != nil {
+		expectedID, err := uuidv7.Parse(req.Msg.GetExpectedOwnsandLinkId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expected_ownsand_link_id: must be a UUID v7"))
+		}
+		if link.GetOwnsandLinkId() != expectedID.String() {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the OwnSand link changed; refresh and try again"))
+		}
+	}
+	if link == nil {
 		return nil, notFound("link")
 	}
-	delete(l.s.links, req.Msg.GetOrganizationId())
+	delete(l.s.links, orgID)
 	return connect.NewResponse(&sandrunv1.RemoveOwnSandLinkResponse{}), nil
 }
 

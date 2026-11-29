@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
 func TestSlots(t *testing.T) {
@@ -175,10 +177,25 @@ func newTestServer(t *testing.T, admin string, namespace int32) *server {
 func TestServerSlotsAreExclusive(t *testing.T) {
 	t.Parallel()
 	admin := adminURL(t)
+	// The allocator only needs the coordination database to exist.
+	otherAdmin, err := dbtesturl.Child(admin, "dbtestslot_other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("same admin database", func(t *testing.T) {
+		testExclusiveSlots(t, admin, admin)
+	})
+	t.Run("different admin databases", func(t *testing.T) {
+		testExclusiveSlots(t, admin, otherAdmin)
+	})
+}
+
+func testExclusiveSlots(t *testing.T, firstAdmin, secondAdmin string) {
+	t.Helper()
 	namespace := rand.Int32()
 	// Two slot connections stand in for two test processes.
-	a := newTestServer(t, admin, namespace)
-	b := newTestServer(t, admin, namespace)
+	a := newTestServer(t, firstAdmin, namespace)
+	b := newTestServer(t, secondAdmin, namespace)
 
 	// One session does not take a slot that it already holds again.
 	releaseA1, err := a.lock(t.Context())

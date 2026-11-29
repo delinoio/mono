@@ -31,7 +31,7 @@
   "devDependencies": {
     "@e2e-dev/web": "0.16.1",
     "@types/node": "24.19.2",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "ai": "7.0.177",
     "delino-i18n": "workspace:*",

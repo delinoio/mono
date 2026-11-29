@@ -305,7 +305,9 @@ func TestStateReportCreatesNoCopyRow(t *testing.T) {
 	})
 }
 
-const copyRecoveryRaceMinPoolConns = 4 // holder, two waiters, and observer
+const copyRecoveryRaceMinPoolConns = 3 // holder and two waiters
+
+const reportSnapshotLock = "SELECT snapshot_id::text, organization_id::text, state, export_state,%FROM snapshots%ORDER BY snapshot_id FOR UPDATE"
 
 func waitLockWaiters(t *testing.T, env *testenv.Env, want int) {
 	t.Helper()
@@ -349,34 +351,34 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 		_, agent2 := setupAgent(t, env, org, nil)
 		agent2.AddSnapshot(readySnapshotEntry(snapID))
 		before := waitForStartupReportLog(t, env, agent2.Device.ID)
-		tx, err := env.DB.Pool.Begin(context.Background())
+		ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+		defer cancel()
+		tx, err := env.DB.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-		if _, err := tx.Exec(context.Background(), "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID); err != nil {
+		t.Cleanup(func() { rollbackFixtureLock(t, tx) })
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID); err != nil {
 			t.Fatal(err)
 		}
 		return env, org, agent2, snapID, tx, before
 	}
-	deleteSnapshot := func(org *testenv.Org, snapID string) chan error {
-		done := make(chan error, 1)
-		go func() {
-			_, err := org.OwnerClient.Snapshot.DeleteSnapshot(context.Background(), connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-			done <- err
-		}()
-		return done
+	deleteSnapshot := func(t *testing.T, org *testenv.Org, snapID string) <-chan error {
+		t.Helper()
+		return startFixtureLockWorker(t, "DeleteSnapshot", func(ctx context.Context) error {
+			_, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
+			return err
+		})
 	}
 
 	t.Run("report commits first", func(t *testing.T) {
 		env, org, agent2, snapID, tx, before := setup(t)
+		holderPID := tx.Conn().PgConn().PID()
 		agent2.SendStateReport()
-		waitLockWaiters(t, env, 1)
-		done := deleteSnapshot(org, snapID)
-		waitLockWaiters(t, env, 2)
-		if err := tx.Commit(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		reportPID := waitForBlockedFixtureQuery(t, env, reportSnapshotLock, holderPID)
+		done := deleteSnapshot(t, org, snapID)
+		waitForBlockedFixtureQuery(t, env, snapshotDeletionLock, reportPID)
+		finishFixtureLock(t, "commit", tx.Commit)
 		if err := <-done; err != nil {
 			t.Fatalf("delete snapshot: %v", err)
 		}
@@ -396,13 +398,12 @@ func TestStateReportCopyRecoveryCommitOrder(t *testing.T) {
 
 	t.Run("deletion commits first", func(t *testing.T) {
 		env, org, agent2, snapID, tx, before := setup(t)
-		done := deleteSnapshot(org, snapID)
-		waitLockWaiters(t, env, 1)
+		holderPID := tx.Conn().PgConn().PID()
+		done := deleteSnapshot(t, org, snapID)
+		deletionPID := waitForBlockedFixtureQuery(t, env, snapshotDeletionLock, holderPID)
 		agent2.SendStateReport()
-		waitLockWaiters(t, env, 2)
-		if err := tx.Commit(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		waitForBlockedFixtureQuery(t, env, reportSnapshotLock, deletionPID)
+		finishFixtureLock(t, "commit", tx.Commit)
 		if err := <-done; err != nil {
 			t.Fatalf("delete snapshot: %v", err)
 		}
@@ -438,12 +439,10 @@ func reconcileAsync(t *testing.T, env *testenv.Env, deviceID, snapID string) <-c
 		t.Fatal(err)
 	}
 	report := &ownsandv1.StateReport{StateEpoch: epoch, Snapshots: []*ownsandv1.SnapshotStateEntry{readySnapshotEntry(snapID)}}
-	done := make(chan snapshotReportOutcome, 1)
-	go func() {
-		removed, err := env.App.Service.ReconcileStateReportForTest(context.Background(), deviceID, report)
-		done <- snapshotReportOutcome{removed: removed, err: err}
-	}()
-	return done
+	return startFixtureLockWorker(t, "state report", func(ctx context.Context) snapshotReportOutcome {
+		removed, err := env.App.Service.ReconcileStateReportForTest(ctx, deviceID, report)
+		return snapshotReportOutcome{removed: removed, err: err}
+	})
 }
 
 func waitSnapshotReport(t *testing.T, done <-chan snapshotReportOutcome) snapshotReportOutcome {
@@ -473,35 +472,19 @@ func waitSnapshotReport(t *testing.T, done <-chan snapshotReportOutcome) snapsho
 func TestStateReportCopyRecoveryWithOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	requireRacePoolCapacity(t, env.DB.Pool, copyRecoveryRaceMinPoolConns)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, _ = setupAgent(t, env, org, nil)
 	snapID := exportedSnapshot(t, org)
 	devB, _ := setupAgent(t, env, org, nil)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID); err != nil {
-		t.Fatal(err)
-	}
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID)
 	reported := reconcileAsync(t, env, devB.ID, snapID)
-	waitLockWaiters(t, env, 1)
-
-	deleteDone := make(chan error, 1)
-	go func() {
-		_, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-		deleteDone <- err
-	}()
-	// The deletion waits for the device row of B, or for the organization
-	// lock that the report holds.
-	waitLockWaiters(t, env, 2)
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reportPID := waitForBlockedFixtureQuery(t, env, reportDeviceLock, holder.Conn().PgConn().PID())
+	deleteDone := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
+		return deleteOrganizationWithContext(ctx, org)
+	})
+	waitForBlockedFixtureQuery(t, env, organizationUpdateLock, reportPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
 
 	waitSnapshotReport(t, reported)
 	select {
@@ -527,30 +510,22 @@ func TestStateReportCopyRecoveryWithOrganizationDeletion(t *testing.T) {
 func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, _ = setupAgent(t, env, org, nil)
 	snapID := exportedSnapshot(t, org)
 	devB, _ := setupAgent(t, env, org, nil)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID); err != nil {
-		t.Fatal(err)
-	}
+	holder := holdFixtureLock(t, env.DB.Pool, organizationUpdateLock, org.ID)
 	reported := reconcileAsync(t, env, devB.ID, snapID)
 	// The report waits for the organization lock, before any device lock.
-	waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
+	waitForBlockedFixtureQuery(t, env, organizationShareLock, holder.Conn().PgConn().PID())
 
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", holder.Commit)
 	if out := waitSnapshotReport(t, reported); !out.removed {
 		t.Fatal("the report that waited for the organization deletion was applied")
 	}

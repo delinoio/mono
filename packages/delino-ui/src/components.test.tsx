@@ -145,11 +145,12 @@ describe("Button", () => {
     expect(button.hasAttribute("data-full-width")).toBe(true);
   });
 
-  test("stays pending until the click handler's Promise settles", async () => {
+  test("announces explicit pending text and accepts another press after settlement", async () => {
     let finish: () => void = () => {};
     let presses = 0;
     render(
       <Button
+        pendingAnnouncement="Saving preferences"
         onClick={() => {
           presses += 1;
           return new Promise<void>((resolve) => {
@@ -167,11 +168,50 @@ describe("Button", () => {
     expect(presses).toBe(1);
     expect(button.hasAttribute("data-pending")).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Saving preferences")).toBeNull();
+    await waitFor(
+      () => {
+        const status = screen.getByRole("status");
+        expect(status.getAttribute("aria-live")).toBe("polite");
+        expect(status.textContent).toBe("Saving preferences");
+      },
+      { timeout: 3000 },
+    );
 
     await act(async () => {
       finish();
     });
     expect(button.hasAttribute("data-pending")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+
+    fireEvent.click(button);
+    expect(presses).toBe(2);
+    await act(async () => {
+      finish();
+    });
+  });
+
+  test("does not announce a synchronous click", async () => {
+    rs.useFakeTimers();
+    try {
+      const onClick = rs.fn();
+      render(
+        <Button pendingAnnouncement="Opening preferences" onClick={onClick}>
+          Open
+        </Button>,
+      );
+
+      const button = screen.getByRole("button", { name: "Open" });
+      fireEvent.click(button);
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(button.hasAttribute("aria-busy")).toBe(false);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.queryByText("Opening preferences")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   // The check is textual because happy-dom does not compute the cascade or
@@ -2575,6 +2615,142 @@ describe("Avatar", () => {
       if (alt) {
         expect(screen.getByRole("img", { name: alt })).toBe(image);
       }
+    },
+  );
+
+  test.each([
+    ["load", "loaded", "image-load"],
+    ["error", "error", "image-error"],
+  ] as const)(
+    "shows the named fallback during replacement before %s",
+    async (event, finalStatus, finalReason) => {
+      using complete = rs.spyOn(HTMLImageElement.prototype, "complete", "get");
+      complete.mockReturnValue(false);
+      const ref = React.createRef<HTMLSpanElement>();
+      const onStatusChange =
+        rs.fn<
+          NonNullable<
+            React.ComponentProps<typeof Avatar>["onLoadingStatusChange"]
+          >
+        >();
+      const avatar = (src: string) => (
+        <Avatar
+          alt="Ada Lovelace"
+          fallback="AL"
+          src={src}
+          ref={ref}
+          render={<span tabIndex={0} />}
+          onLoadingStatusChange={onStatusChange}
+        />
+      );
+      const original = "https://example.test/original.png";
+      const replacement = "https://example.test/replacement.png";
+      const { container, rerender } = render(avatar(original));
+      const host = ref.current!;
+      const image = container.querySelector("img")!;
+      await act(async () => {
+        fireEvent.load(image);
+        host.focus();
+      });
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(image);
+      onStatusChange.mockClear();
+
+      await act(async () => {
+        rerender(avatar(replacement));
+      });
+
+      const fallback = screen.getByRole("img", { name: "Ada Lovelace" });
+      expect(fallback.textContent).toBe("AL");
+      expect(image.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.queryAllByRole("img")).toEqual([fallback]);
+      expect(container.firstElementChild).toBe(host);
+      expect(ref.current).toBe(host);
+      expect(document.activeElement).toBe(host);
+
+      await act(async () => {
+        rerender(avatar(replacement));
+      });
+
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual([["loading", "src-change"]]);
+
+      await act(async () => {
+        fireEvent[event](image);
+      });
+
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual([
+        ["loading", "src-change"],
+        [finalStatus, finalReason],
+      ]);
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(
+        event === "load" ? image : fallback,
+      );
+      expect(image.hasAttribute("aria-hidden")).toBe(event === "error");
+    },
+  );
+
+  test.each(["cached", "canceled"] as const)(
+    "retains the loaded state when a replacement is %s",
+    async (scenario) => {
+      using complete = rs.spyOn(HTMLImageElement.prototype, "complete", "get");
+      using naturalWidth = rs.spyOn(
+        HTMLImageElement.prototype,
+        "naturalWidth",
+        "get",
+      );
+      complete.mockReturnValue(false);
+      naturalWidth.mockReturnValue(32);
+      let cancelLoading = false;
+      const onStatusChange = rs.fn<
+        NonNullable<
+          React.ComponentProps<typeof Avatar>["onLoadingStatusChange"]
+        >
+      >((status, details) => {
+        if (cancelLoading && status === "loading") {
+          details.cancel();
+        }
+      });
+      const avatar = (src: string) => (
+        <Avatar
+          alt="Ada Lovelace"
+          fallback="AL"
+          src={src}
+          onLoadingStatusChange={onStatusChange}
+        />
+      );
+      const { container, rerender } = render(
+        avatar("https://example.test/original.png"),
+      );
+      const image = container.querySelector("img")!;
+      await act(async () => {
+        fireEvent.load(image);
+      });
+      onStatusChange.mockClear();
+      complete.mockReturnValue(scenario === "cached");
+      cancelLoading = scenario === "canceled";
+
+      await act(async () => {
+        rerender(avatar("https://example.test/replacement.png"));
+      });
+
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(image);
+      expect(screen.queryByText("AL")).toBeNull();
+      expect(image.getAttribute("data-loading-status")).toBe("loaded");
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual(scenario === "canceled" ? [["loading", "src-change"]] : []);
     },
   );
 

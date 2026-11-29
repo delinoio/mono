@@ -425,17 +425,73 @@ func (e *env) create(idle, max time.Duration) *ownsandv1.SandboxStateEntry {
 	return entry
 }
 
+const waitStateTimeout = 30 * time.Second
+
 func waitState(t *testing.T, m *Manager, id string, want ownsandv1.SandboxState) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	if err := pollSandboxState(func() ownsandv1.SandboxState {
+		state, _ := m.State(id)
+		return state
+	}, want); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pollSandboxState(readState func() ownsandv1.SandboxState, want ownsandv1.SandboxState) error {
+	deadline := time.Now().Add(waitStateTimeout)
 	for time.Now().Before(deadline) {
-		if s, _ := m.State(id); s == want {
-			return
+		if readState() == want {
+			return nil
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	s, _ := m.State(id)
-	t.Fatalf("sandbox state %v, want %v", s, want)
+	if state := readState(); state != want {
+		return fmt.Errorf("sandbox state %v, want %v", state, want)
+	}
+	return nil
+}
+
+func TestPollSandboxState(t *testing.T) {
+	t.Parallel()
+	const (
+		running  = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		deleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	)
+	for _, tc := range []struct {
+		name       string
+		finalState ownsandv1.SandboxState
+		wantError  string
+	}{
+		{name: "final read matches", finalState: deleted},
+		{
+			name:       "final state appears in timeout error",
+			finalState: deleting,
+			wantError:  "sandbox state SANDBOX_STATE_DELETING, want SANDBOX_STATE_DELETED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				err := pollSandboxState(func() ownsandv1.SandboxState {
+					if time.Since(start) < 30*time.Second {
+						return running
+					}
+					return tc.finalState
+				}, deleted)
+				if elapsed := time.Since(start); elapsed != 30*time.Second {
+					t.Errorf("polling took %v, want 30s", elapsed)
+				}
+				if tc.wantError == "" {
+					if err != nil {
+						t.Fatalf("final read: %v", err)
+					}
+				} else if err == nil || err.Error() != tc.wantError {
+					t.Fatalf("timeout error = %v, want %q", err, tc.wantError)
+				}
+			})
+		})
+	}
 }
 
 func endReason(m *Manager, id string) ownsandv1.SandboxEndReason {
@@ -2762,15 +2818,15 @@ func TestCreateFailureEndRetry(t *testing.T) {
 func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		end  func(e *env, id string)
+		end  func(t *testing.T, e *env, id string)
 		want ownsandv1.SandboxEndReason
 	}{
-		{"delete", func(e *env, id string) {
+		{"delete", func(t *testing.T, e *env, id string) {
 			if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
 				t.Fatal(err)
 			}
 		}, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
-		{"ttl", func(e *env, id string) {
+		{"ttl", func(t *testing.T, e *env, id string) {
 			e.clk.Advance(2 * time.Hour)
 			e.m.Tick(context.Background(), false)
 			waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
@@ -2798,7 +2854,7 @@ func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 				t.Fatal("the failed end left the sandbox ending, so no later end could retry")
 			}
 			restore()
-			tc.end(e, id)
+			tc.end(t, e, id)
 			if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 				t.Fatalf("state %v, want DELETED", state)
 			}

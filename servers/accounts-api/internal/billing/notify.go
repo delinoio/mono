@@ -41,8 +41,8 @@ const (
 
 // enqueue records a notification in tx. The deduplication key makes it
 // unique: a repeated key records nothing, so a retried event never sends one
-// notification twice. The worker delivers it after the transaction commits.
-func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, accountID string, kind NotificationKind, key string, details map[string]string, now time.Time) error {
+// notification twice. The enqueue log and delivery follow commit.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, kind NotificationKind, key string, details map[string]string, now time.Time) error {
 	id, err := newID()
 	if err != nil {
 		return err
@@ -62,10 +62,12 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, accountID string, kind
 		return err
 	}
 	if tag.RowsAffected() > 0 {
-		s.logger.InfoContext(ctx, "billing_notification_queued",
-			slog.String("billing_account_id", accountID),
-			slog.String("kind", string(kind)),
-			slog.String("notification_id", id))
+		observations.pending = append(observations.pending, func() {
+			s.logger.InfoContext(ctx, "billing_notification_queued",
+				slog.String("billing_account_id", accountID),
+				slog.String("kind", string(kind)),
+				slog.String("notification_id", id))
+		})
 	}
 	return nil
 }
@@ -185,7 +187,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		return s.interruptedOr(ctx, n, err)
 	}
 	if deleted {
-		return s.abandonDeletedAccountNotice(ctx, n)
+		return s.abandonNotification(ctx, n)
 	}
 	if stale, err := s.staleTopUpFailure(ctx, n); err != nil {
 		return s.interruptedOr(ctx, n, err)
@@ -205,6 +207,9 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		})
 	}
 	if stop, err := s.checkSubscriptionFailure(ctx, n, nil); stop {
+		return err
+	}
+	if stop, err := s.checkOrganizationNotice(ctx, n, nil); stop {
 		return err
 	}
 	// Sort IDs above the saved boundary first, then wrap to the remaining
@@ -302,7 +307,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			case err != nil:
 				recipientErr = fmt.Errorf("read recipient eligibility: %w", err)
 			case accountDeleted:
-				return s.abandonDeletedAccountNotice(ctx, n)
+				return s.abandonNotification(ctx, n)
 			case !eligible:
 				continue
 			}
@@ -333,6 +338,9 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			}
 			if n.Kind == NotifyCreditExpiry && !recipientExpiry.After(s.timestamp()) {
 				return s.abandonCreditExpiryNotice(ctx, n, "credit_expired")
+			}
+			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted); stop {
+				return err
 			}
 			err = s.email.Send(ctx, msg)
 			switch {
@@ -381,12 +389,69 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	})
 }
 
-func (s *Service) abandonDeletedAccountNotice(ctx context.Context, n notification) error {
+func (s *Service) abandonNotification(ctx context.Context, n notification) error {
 	return s.settle(ctx, func(ctx context.Context) error {
 		_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL
 			WHERE notification_id = $1`, n.ID, s.timestamp())
 		return err
 	})
+}
+
+// checkOrganizationNotice confirms the block period at the start of a pass
+// and immediately before a send. Recovery can still commit after the final
+// read because the worker holds no lock across the provider call.
+func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, lastStarted *string) (stop bool, err error) {
+	if n.Kind != NotifyOrganizationBlocked && n.Kind != NotifyOrganizationSuspended {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return true, s.deferNotification(ctx, n, lastStarted)
+	}
+	reason, err := s.organizationNoticeSuppressionReason(ctx, n)
+	if ctx.Err() != nil {
+		return true, s.deferNotification(ctx, n, lastStarted)
+	}
+	if err != nil {
+		return true, s.settle(ctx, func(ctx context.Context) error {
+			return s.finish(ctx, n, err, 0)
+		})
+	}
+	if reason == "" {
+		return false, nil
+	}
+	if err := s.abandonNotification(ctx, n); err != nil {
+		return true, err
+	}
+	s.logger.InfoContext(ctx, "billing_notification_suppressed",
+		slog.String("billing_account_id", n.BillingAccountID),
+		slog.String("kind", string(n.Kind)),
+		slog.String("notification_id", n.ID),
+		slog.String("reason", reason))
+	return true, nil
+}
+
+func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n notification) (string, error) {
+	key, hasKind := strings.CutPrefix(n.DedupKey, string(n.Kind)+"/")
+	linkID, start, hasStart := strings.Cut(key, "/")
+	blockStart, err := strconv.ParseInt(start, 10, 64)
+	if !hasKind || !hasStart || !uuidv7.Valid(linkID) || err != nil || strconv.FormatInt(blockStart, 10) != start {
+		return "invalid_organization_notice_key", nil
+	}
+
+	var blockedSince time.Time
+	err = s.db.Pool.QueryRow(ctx, `SELECT blocked_since FROM organization_links
+		WHERE organization_link_id = $1 AND billing_account_id = $2 AND unlink_time IS NULL
+			AND billing_status IN ('blocked', 'suspended')`, linkID, n.BillingAccountID).Scan(&blockedSince)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "organization_block_not_current", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read organization block period: %w", err)
+	}
+	if blockedSince.UnixMicro() != blockStart {
+		return "organization_block_not_current", nil
+	}
+	return "", nil
 }
 
 // abandonCreditExpiryNotice retires the notice and keeps prior recipient records.
@@ -733,7 +798,7 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 		return err
 	}
 	for _, r := range refs {
-		err := s.db.InTx(ctx, func(tx pgx.Tx) error {
+		err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 			acct, err := lockAccount(ctx, tx, r.AccountID)
 			if err != nil {
 				return err
@@ -762,7 +827,7 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 			if acct.Deleted || remaining <= 0 {
 				return nil
 			}
-			return s.enqueue(ctx, tx, acct.ID, NotifyCreditExpiry, creditExpiryNotificationPrefix+r.GrantID, map[string]string{
+			return s.enqueue(ctx, tx, observations, acct.ID, NotifyCreditExpiry, creditExpiryNotificationPrefix+r.GrantID, map[string]string{
 				notifyDetailAmount:     fmt.Sprint(remaining),
 				notifyDetailExpireTime: expire.UTC().Format(time.RFC3339Nano),
 			}, fresh)
@@ -794,10 +859,10 @@ func (s *Service) ExpireGrants(ctx context.Context) error {
 			}
 			now := s.timestamp()
 			before := acct.Balance
-			if err := s.expireDue(ctx, tx, acct, now); err != nil {
+			if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 				return err
 			}
-			if _, err := s.afterDecrease(ctx, tx, acct, before, now, false); err != nil {
+			if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
 				return err
 			}
 			return s.syncStatuses(ctx, tx, observations, acct.ID, now)

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/delinoio/mono/internal/backoff"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
@@ -25,28 +26,23 @@ func (s *Service) createFailTimeout() time.Duration {
 // retryTransientDB runs fn until it succeeds, fails with an error that is
 // not transient (see isTransientDBError), or ctx ends. After a transient
 // error it logs event at warn level with attrs, the attempt number, the wait
-// and the error, waits with a doubling backoff that starts at
-// Timing.ExportApplyRetryBackoff and stops at exportApplyRetryBackoffMax,
-// and runs fn again. It returns the number of attempts and the error of the
-// last attempt. fn must be safe to repeat: a retry follows an attempt whose
-// commit outcome may be unknown, so fn applies guarded updates only.
+// and the error, then waits and runs fn again. The backoff step starts at
+// Timing.ExportApplyRetryBackoff and doubles up to exportApplyRetryBackoffMax.
+// Each wait is up to 20 percent shorter than its step. The function returns
+// the number of attempts and the last attempt's error. A retry can follow an
+// attempt whose commit outcome is unknown. Use guarded updates so fn is safe
+// to repeat.
 func (s *Service) retryTransientDB(ctx context.Context, event string, attrs []any, fn func(context.Context) error) (int, error) {
-	backoff := s.exportApplyRetryBackoff()
+	b := backoff.Backoff{Min: s.exportApplyRetryBackoff(), Max: exportApplyRetryBackoffMax}
 	for attempt := 1; ; attempt++ {
 		err := fn(ctx)
 		if err == nil || !isTransientDBError(err) || ctx.Err() != nil {
 			return attempt, err
 		}
-		s.Logger.WarnContext(ctx, event, append(append([]any(nil), attrs...), slog.Int("attempt", attempt), slog.Duration("backoff", backoff), slog.Any("error", err))...)
-		timer := time.NewTimer(backoff)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-		}
-		if backoff *= 2; backoff > exportApplyRetryBackoffMax {
-			backoff = exportApplyRetryBackoffMax
-		}
+		delay := b.Next()
+		s.Logger.WarnContext(ctx, event, append(append([]any(nil), attrs...), slog.Int("attempt", attempt), slog.Duration("backoff", delay), slog.Any("error", err))...)
+		// Run the final attempt even if the context ends during the wait.
+		_ = backoff.Sleep(ctx, delay)
 	}
 }
 
@@ -93,9 +89,9 @@ type resultApplyEvents struct {
 
 // applyResultWithRetry applies the result of a command that the server
 // removed from its command records before it applied it, and retries after a
-// transient database error (see isTransientDBError) with a doubling backoff
-// until the retry window (Timing.ExportApplyRetryWindow) ends or the channel
-// closes. A result that is lost here would strand its record in the state
+// transient database error (see isTransientDBError) with jittered exponential
+// backoff until the retry window (Timing.ExportApplyRetryWindow) ends or the
+// channel closes. A result that is lost here would strand its record in the state
 // that a live owner channel holds (EXPORTING, CREATING), which neither a
 // repeat request nor the owner's state report would release. A permanent
 // error is not retried; it ends the application like the end of the window.

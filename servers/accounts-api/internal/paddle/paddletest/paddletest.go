@@ -55,6 +55,8 @@ type rawResponse struct {
 type Server struct {
 	URL string
 
+	now func() time.Time
+
 	mu            sync.Mutex
 	requests      []Request
 	subscriptions map[string]*paddle.Subscription
@@ -67,7 +69,18 @@ type Server struct {
 
 // New starts a fake Paddle API that stops when the test ends.
 func New(t testing.TB) *Server {
-	s := &Server{subscriptions: map[string]*paddle.Subscription{}, transactions: map[string]*paddle.Transaction{}, failures: map[string]*Failure{}, raw: map[string]rawResponse{}}
+	return newServer(t, time.Now)
+}
+
+func newServer(t testing.TB, now func() time.Time) *Server {
+	t.Helper()
+	s := &Server{
+		now:           now,
+		subscriptions: map[string]*paddle.Subscription{},
+		transactions:  map[string]*paddle.Transaction{},
+		failures:      map[string]*Failure{},
+		raw:           map[string]rawResponse{},
+	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -105,8 +118,19 @@ func (s *Server) SetTransactionStatus(id, status string) {
 	defer s.mu.Unlock()
 	if txn, ok := s.transactions[id]; ok {
 		txn.Status = status
-		txn.UpdatedAt = time.Now().UTC()
+		txn.UpdatedAt = nextUpdateTime(s.now(), txn.CreatedAt, txn.UpdatedAt)
 	}
+}
+
+// nextUpdateTime advances by at least one microsecond even when the wall
+// clock repeats a reading or moves backward.
+func nextUpdateTime(now time.Time, previous ...time.Time) time.Time {
+	for _, timestamp := range previous {
+		if minimum := timestamp.Add(time.Microsecond); minimum.After(now) {
+			now = minimum
+		}
+	}
+	return now.UTC()
 }
 
 // Transaction returns a snapshot of the stored transaction.
@@ -149,11 +173,11 @@ func (s *Server) Fail(key string, f *Failure) {
 // with `{"data":null}` as the body to exercise malformed success responses.
 // Of the response rules that match the request method, the longest matching
 // literal path prefix wins. A failure set with Fail or FailCharges takes
-// precedence. An empty body removes the override.
+// precedence. A zero status removes the override.
 func (s *Server) Respond(key string, status int, body string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if body == "" {
+	if status == 0 {
 		delete(s.raw, key)
 		return
 	}
@@ -282,7 +306,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/transactions":
-		now := time.Now().UTC()
+		now := s.now().UTC()
 		mode, _ := body["collection_mode"].(string)
 		txn := paddle.Transaction{ID: s.NewID("txn"), Status: paddle.TransactionStatusDraft, CollectionMode: mode, CreatedAt: now, UpdatedAt: now}
 		if custom, ok := body["custom_data"].(map[string]any); ok {
@@ -322,7 +346,7 @@ func (s *Server) serveTransaction(w http.ResponseWriter, r *http.Request, id str
 		switch txn.Status {
 		case paddle.TransactionStatusDraft, paddle.TransactionStatusReady, paddle.TransactionStatusBilled, paddle.TransactionStatusPastDue:
 			txn.Status = paddle.TransactionStatusCanceled
-			txn.UpdatedAt = time.Now().UTC()
+			txn.UpdatedAt = nextUpdateTime(s.now(), txn.CreatedAt, txn.UpdatedAt)
 		default:
 			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"type": "request_error", "code": "transaction_immutable"}})
 			return
@@ -339,13 +363,13 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"type": "request_error", "code": "not_found"}})
 		return
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	switch {
 	case len(parts) == 2 && r.Method == http.MethodGet:
 	case len(parts) == 2 && r.Method == http.MethodPatch:
 		if v, present := body["scheduled_change"]; present && v == nil {
 			sub.ScheduledChange = nil
-			sub.UpdatedAt = now
+			sub.UpdatedAt = nextUpdateTime(now, sub.UpdatedAt)
 		}
 	case len(parts) == 3 && parts[2] == "cancel" && r.Method == http.MethodPost:
 		// Paddle documents only the success answer of a cancellation. The
@@ -369,7 +393,7 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 			}
 			sub.ScheduledChange = &paddle.ScheduledChange{Action: "cancel", EffectiveAt: at}
 		}
-		sub.UpdatedAt = now
+		sub.UpdatedAt = nextUpdateTime(now, sub.UpdatedAt)
 	case len(parts) == 3 && parts[2] == "charge" && r.Method == http.MethodPost:
 		if sub.Status == paddle.SubscriptionStatusPastDue {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": paddle.CodeUpdateWhenPastDue}})

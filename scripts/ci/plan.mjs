@@ -253,6 +253,13 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/package.json",
 ]);
 
+// The OwnSand macOS installer compiles and includes these files through cgo
+// on Darwin arm64.
+const goNativeInputs = new Set([
+  "cmds/ownsand-agent/internal/imagebuild/macos_install_darwin_arm64.m",
+  "cmds/ownsand-agent/internal/imagebuild/macos_install.h",
+]);
+
 // Go sources, module files, protobuf schema inputs and the inputs of the
 // OwnSand end-to-end suite select the repository Go checks.
 export function isGoInput(path) {
@@ -269,6 +276,7 @@ export function isGoInput(path) {
     path === ownsandApiLauncher ||
     path === workspaceNodeHelper ||
     path === golangciConfig ||
+    goNativeInputs.has(path) ||
     goTestInputs.has(path) ||
     goTestdata.test(path) ||
     // The Go tests of a task package read its embedded data files (for

@@ -26,7 +26,7 @@ import {
 } from "../components/ui.tsx";
 import { DEV_SESSION_LIMIT_MAX, devSessionLimitError } from "../forms.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
-import { displayName, useMembers } from "../members.ts";
+import { memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
@@ -197,6 +197,7 @@ function OwnerActions() {
         <MemberListStatus roster={roster} />
         <div className="inline-form">
           <Select
+            className="ownership-transfer-picker"
             disabled={!hasRoster}
             label={t("settings.transfer.newOwner")}
             placeholder={t("settings.transfer.placeholder")}
@@ -205,7 +206,7 @@ function OwnerActions() {
           >
             {candidates.map((m) => (
               <SelectOption key={m.userId} value={m.userId}>
-                {displayName(m)}
+                {memberIdentity(m)}
               </SelectOption>
             ))}
           </Select>
@@ -234,7 +235,7 @@ function OwnerActions() {
           if (!open) setTransferTarget(null);
         }}
         title={t("settings.transferDialog.title", {
-          name: candidate ? displayName(candidate) : "",
+          name: candidate ? memberIdentity(candidate) : "",
         })}
         description={t("settings.transferDialog.description")}
         confirmLabel={t("settings.transfer.title")}

@@ -139,6 +139,7 @@
   "common.openBilling": "Accéder à la facturation",
   "common.signInWithDelino": "Se connecter avec Delino",
   "common.language": "Langue",
+  "common.notifications": "Notifications",
   "common.goToOrganizations": "Accéder à vos organisations",
   "signIn.failed": "La connexion n’a pas pu être lancée. Vérifiez votre connexion réseau et réessayez.",
   "errors.refreshFailed": "La dernière actualisation a échoué. Cette page n’est peut-être pas à jour. {error}",

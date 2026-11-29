@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
@@ -191,6 +192,49 @@ describe("fake billing history pagination", () => {
       ["txn_inv0201"],
     );
     expect(last.nextPageToken).toBe("");
+  });
+
+  test("ListInvoices sorts newest first across pages and preserves insertion order for ties", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const [invoice] = account.invoices;
+    const older = timestampFromDate(new Date("2026-10-15T00:00:00Z"));
+    const newer = timestampFromDate(new Date("2026-11-01T00:00:00Z"));
+    account.invoices = [
+      { ...invoice, paddleTransactionId: "txn_old", createTime: older },
+      { ...invoice, paddleTransactionId: "txn_tie_b", createTime: newer },
+      {
+        ...invoice,
+        paddleTransactionId: "txn_latest",
+        createTime: { ...newer, nanos: 1 },
+      },
+      { ...invoice, paddleTransactionId: "txn_tie_a", createTime: newer },
+    ];
+    const credit = createClient(CreditService, api.transport);
+    const request = { billingAccountId: ACCOUNT_ID, pageSize: 2 };
+
+    const first = await credit.listInvoices(request);
+    expect(first.invoices.map((row) => row.paddleTransactionId)).toEqual([
+      "txn_latest",
+      "txn_tie_b",
+    ]);
+    expect(first.nextPageToken).not.toBe("");
+
+    const last = await credit.listInvoices({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(last.invoices.map((row) => row.paddleTransactionId)).toEqual([
+      "txn_tie_a",
+      "txn_old",
+    ]);
+    expect(last.nextPageToken).toBe("");
+    expect(account.invoices.map((row) => row.paddleTransactionId)).toEqual([
+      "txn_old",
+      "txn_tie_b",
+      "txn_latest",
+      "txn_tie_a",
+    ]);
   });
 
   test("ListUsageSummary keeps the configured month's rows and total across UTC rollover", async () => {

@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TxObservations holds transition telemetry for one transaction attempt.
+// TxObservations holds telemetry for one transaction attempt.
 // Its zero value is ready to use.
 type TxObservations struct {
 	pending []func()

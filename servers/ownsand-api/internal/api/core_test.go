@@ -23,12 +23,12 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -1225,7 +1225,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET name = 'secret-name', agent_version = '2.3.4', update_state = 2, update_target_version = '2.4.0',
-			pending_idle_since = now(), capabilities = '\x0a00', last_seen_time = now(), state_epoch = $2 WHERE device_id = $1`, d.ID, d.Epoch); err != nil {
+			update_offer_id = $2::text::uuid, pending_idle_since = now(), capabilities = '\x0a00', last_seen_time = now(), state_epoch = $2 WHERE device_id = $1`, d.ID, d.Epoch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1263,7 +1263,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	// A late capability report, update fields and built images on the
 	// tombstone cannot restore inventory.
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET capabilities = '\x0a00', update_state = 2, update_target_version = '9.9.9', name = 'late',
-		limit_vcpu_count = 16, last_seen_time = now() WHERE device_id = $1`, viaRPC.ID); err != nil {
+		limit_vcpu_count = 16, last_seen_time = now(), update_offer_id = $2 WHERE device_id = $1`, viaRPC.ID, viaRPC.Epoch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
@@ -1278,9 +1278,13 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 		var key []byte
 		var orgID string
 		var removeTime, expire *time.Time
-		if err := env.DB.Pool.QueryRow(ctx, "SELECT state, public_key, organization_id::text, remove_time, tombstone_expire_time FROM devices WHERE device_id = $1", id).
-			Scan(&state, &key, &orgID, &removeTime, &expire); err != nil {
+		var hasUpdateOffer bool
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT state, public_key, organization_id::text, remove_time, tombstone_expire_time, update_offer_id IS NOT NULL FROM devices WHERE device_id = $1", id).
+			Scan(&state, &key, &orgID, &removeTime, &expire, &hasUpdateOffer); err != nil {
 			t.Fatal(err)
+		}
+		if hasUpdateOffer {
+			t.Fatalf("tombstone %s holds an update offer", id)
 		}
 		if ownsandv1.DeviceState(state) != ownsandv1.DeviceState_DEVICE_STATE_REMOVED || len(key) != 32 || orgID != org.ID || removeTime == nil || expire == nil {
 			t.Fatalf("tombstone %s identity: state %d, key %d bytes, org %s, remove %v, expire %v", id, state, len(key), orgID, removeTime, expire)
@@ -1379,13 +1383,23 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 			}
 		}
 	}
-	// Allocation counts CREATING, RUNNING, PAUSED and DELETING sandboxes, and
-	// macOS guests separately; ended sandboxes do not count.
-	for _, st := range []int{1, 2, 3, 4, 5, 6} {
+	// Both active guest OSes contribute resources. Only active macOS guests
+	// contribute to the macOS guest count.
+	for _, sandbox := range []struct {
+		state   ownsandv1.SandboxState
+		guestOS ownsandv1.GuestOs
+	}{
+		{ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.GuestOs_GUEST_OS_LINUX},
+		{ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_DELETING, ownsandv1.GuestOs_GUEST_OS_LINUX},
+		{ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+	} {
 		id, _ := uuidv7.NewString()
 		if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
 			guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, created_by_kind, created_by_id, create_time)
-			VALUES ($1, $2, $3, $4, 2, 100, 1, 2, 2, 2, 1, 60000, 60000, now(), 1, 'alice', now())`, id, org.ID, dev.ID, st); err != nil {
+			VALUES ($1, $2, $3, $4, 2, 100, 1, $5, 2, 2, 1, 60000, 60000, now(), 1, 'alice', now())`, id, org.ID, dev.ID, sandbox.state, sandbox.guestOS); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1394,8 +1408,11 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := got.Msg.GetDevice().GetAllocation()
-	if a.GetVcpuCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 || a.GetMacosGuestCount() != 4 {
-		t.Fatalf("allocation = %v", a)
+	if a.GetVcpuCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 {
+		t.Errorf("allocation = %v, want 8 vCPUs, 400 MiB and 4 GiB", a)
+	}
+	if count := a.GetMacosGuestCount(); count != 2 {
+		t.Errorf("macOS guest count = %d, want 2", count)
 	}
 	var events int
 	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM control_events WHERE kind = 4 AND device_id = $1", dev.ID).Scan(&events)
