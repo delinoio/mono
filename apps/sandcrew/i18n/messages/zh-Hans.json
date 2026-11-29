@@ -120,6 +120,7 @@
   "credentials.error.fileTooLarge": "文件大小超过 64 KiB。",
   "credentials.error.notObject": "文件内容不是 JSON 对象。",
   "credentials.error.notJson": "文件内容不是有效的 JSON。",
+  "credentials.error.fileReadFailed": "无法读取文件。",
   "credentials.error.chooseFile": "请选择 auth.json 文件。",
   "credentials.error.enterValue": "请输入值。",
   "credentials.loading": "正在加载供应商凭据",

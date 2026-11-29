@@ -120,6 +120,7 @@
   "credentials.error.fileTooLarge": "Le fichier dépasse 64 Kio.",
   "credentials.error.notObject": "Le fichier ne contient pas un objet JSON.",
   "credentials.error.notJson": "Le fichier n’est pas au format JSON valide.",
+  "credentials.error.fileReadFailed": "Impossible de lire le fichier.",
   "credentials.error.chooseFile": "Sélectionnez le fichier auth.json.",
   "credentials.error.enterValue": "Saisissez la valeur.",
   "credentials.loading": "Chargement des identifiants des fournisseurs",

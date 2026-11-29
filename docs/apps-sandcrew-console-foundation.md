@@ -89,7 +89,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 - The console sends only the user's Logto access token for `https://sandcrew.api.delino.io` (scope `sandcrew:use`) and never receives credential or secret values.
 - The console treats agent output as untrusted content. Markdown renders without raw HTML. Links open with `rel="noopener noreferrer"`. Raw JSON displays the supplied text verbatim, including numeric tokens and malformed payloads.
 - Markdown renderer: `react-markdown` with `remark-gfm` (GitHub Flavored Markdown) in `src/markdown.tsx`. It drops raw HTML (`skipHtml`), keeps only `http`, `https` and `mailto` URLs in links and images, opens links with `rel="noopener noreferrer"` and renders message headings below the page headings.
-- Credential and secret forms use password fields (and a file input for the Codex `auth.json`), clear their values after a save and never show a value again. The console checks the `auth.json` file (a JSON object of at most 64 KiB) and the session secret name rules of the control plane before it sends them.
+- Credential and secret forms use password fields (and a file input for the Codex `auth.json`), clear their values after a save and never show a value again. The console rejects an `auth.json` file larger than 64 KiB before it reads the file. It shows a field error if the browser cannot read the current selection. The console checks that the selected bytes contain a JSON object of at most 64 KiB before it sends them. It also checks the names of session secrets against the control plane rules before it sends them.
 - No PostHog autocapture and no session recording. Product analytics are server-side only.
 
 ## Logging

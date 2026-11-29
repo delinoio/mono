@@ -406,6 +406,96 @@ describe("settings", () => {
     ).toEqual({ page: false, storage: false });
   });
 
+  for (const { scope, path, listLabel } of [
+    {
+      scope: "personal",
+      path: "settings",
+      listLabel: "Your vendor credentials",
+    },
+    {
+      scope: "organization",
+      path: "settings/organization",
+      listLabel: "Organization vendor credentials",
+    },
+  ]) {
+    test(`recovers from Codex file errors in ${scope} settings`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, `/orgs/${ACME}/${path}`);
+      await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
+      await screen.getByRole("combobox", "Kind").tap();
+      await screen.getByRole("option", "Codex auth.json").tap();
+
+      const selectFile = (mode: "oversized" | "unreadable" | "pending") =>
+        browser.evaluate((selection) => {
+          const input =
+            document.querySelector<HTMLInputElement>("#codex-auth-json")!;
+          const json = selection === "oversized" ? "{}".padEnd(65_537) : "{}";
+          const file = new File([json], "fixture.json", {
+            type: "application/json",
+          });
+          const read = file.arrayBuffer.bind(file);
+          let reads = 0;
+          file.arrayBuffer = async () => {
+            reads++;
+            if (selection === "unreadable") {
+              throw new DOMException(
+                "Synthetic read failure",
+                "NotReadableError",
+              );
+            }
+            if (selection === "pending") {
+              await new Promise<void>((resolve) => {
+                document.addEventListener(
+                  "release-fixture-read",
+                  () => resolve(),
+                  { once: true },
+                );
+              });
+            }
+            return read();
+          };
+          const transfer = new DataTransfer();
+          transfer.items.add(file);
+          input.files = transfer.files;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          return reads;
+        }, mode);
+
+      const save = screen.getByRole("button", "Save credential");
+      expect(await selectFile("oversized")).toBe(0);
+      const oversized = screen.getByText("The file is larger than 64 KiB.");
+      await expect(oversized).toBeVisible();
+      await save.tap();
+      await expect(oversized).toBeVisible();
+
+      await selectFile("unreadable");
+      const unreadable = screen.getByText("Could not read the file.");
+      await expect(unreadable).toBeVisible();
+      await save.tap();
+      await expect(unreadable).toBeVisible();
+      await app.screenshot(`codex-read-error-${scope}`);
+
+      await selectFile("pending");
+      await save.tap();
+      const chooseFile = screen.getByText("Choose the auth.json file.");
+      await expect(chooseFile).toBeVisible();
+      await browser.evaluate(() =>
+        document.dispatchEvent(new Event("release-fixture-read")),
+      );
+      await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
+      await expect(chooseFile).not.toBeVisible();
+      await app.screenshot(`codex-file-ready-${scope}`);
+
+      await save.tap();
+      await expect(screen.getByRole("list", listLabel)).toContainText(
+        "Codex auth.json · set",
+      );
+    });
+  }
+
   test("adds a session secret", async ({ app, browser, screen }) => {
     await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
     await screen.getByRole("button", "Add secret").tap();
