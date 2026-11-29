@@ -1804,6 +1804,8 @@ func codexAuthJSON(h *harness, start *sandcrewv1.BridgeStartConfig) {
 
 func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 	h := newHarness(t, codexAuthJSON)
+	var diagnostics syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
 	h.agent.modes = []string{"read-only", "workspace-write", "agent", "agent-full-access"}
 	h.agent.currentMode = "agent"
 	h.run()
@@ -1816,23 +1818,47 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 		t.Fatalf("codex launch %+v", launch)
 	}
 	authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
-	update := func(content string, revision uint64) {
+	waitForRevision := func(revision uint64) {
 		t.Helper()
-		if err := os.WriteFile(authFile, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
 		h.waitFor(idle, fmt.Sprintf("credential_update %d", revision), func(e *sandcrewv1.BridgeEvent) bool {
 			return e.GetCredentialUpdate().GetRevision() == revision
 		})
 	}
-	update(`{"tokens":"two"}`, 1)
+	if err := os.WriteFile(authFile, []byte(`{"tokens":"two"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(1)
 	// The same content with a new modification time is no change.
 	now := time.Now().Add(time.Minute)
 	if err := os.Chtimes(authFile, now, now); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	update(`{"tokens":"three, longer"}`, 2)
+	// Keep a partial write visible across multiple native poll ticks.
+	const firstPart = `{"tokens":"synthetic-partial`
+	const secondPart = `-complete"}`
+	auth, err := os.OpenFile(authFile, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.Close()
+	if _, err := auth.WriteString(firstPart); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(6 * h.cfg.CredentialInterval)
+	for _, event := range h.events() {
+		if event.GetCredentialUpdate().GetRevision() > 1 {
+			t.Fatal("the bridge published a revision during the partial write")
+		}
+	}
+	if _, err := auth.WriteString(secondPart); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(2)
+	time.Sleep(6 * h.cfg.CredentialInterval)
 	var updates []*sandcrewv1.BridgeEvent
 	for _, e := range h.events() {
 		if e.GetCredentialUpdate() != nil {
@@ -1847,7 +1873,10 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 			t.Fatalf("credential_update %v", e)
 		}
 	}
-	if strings.Contains(h.stdout.String(), "tokens") {
+	if strings.Contains(diagnostics.String(), "synthetic-partial") {
+		t.Fatal("bridge diagnostics contain auth.json content")
+	}
+	if strings.Contains(h.stdout.String(), "tokens") || strings.Contains(h.stdout.String(), "synthetic-partial") {
 		t.Fatal("stdout contains auth.json content")
 	}
 	h.checkLog()
