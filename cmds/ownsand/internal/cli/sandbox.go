@@ -835,7 +835,15 @@ func resolveMissingTarget(to string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !filepath.IsAbs(target) {
+		switch {
+		case filepath.IsAbs(target) || filepath.VolumeName(target) != "":
+			// The target already specifies its root or volume.
+		case len(target) > 0 && os.IsPathSeparator(target[0]):
+			// A Windows target with a leading separator and no volume starts
+			// at the root of the link's volume. Keep its components uncleaned
+			// so the next iteration can resolve them in order.
+			target = filepath.VolumeName(path) + target
+		default:
 			// path already has real directory components (see above). Prefix
 			// the target with that directory without cleaning it: filepath.Join
 			// would collapse "x/.." lexically, before the next iteration
