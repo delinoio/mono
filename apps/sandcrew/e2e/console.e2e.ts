@@ -42,12 +42,19 @@ describe("organization picker", () => {
     );
   });
 
-  test("returns to the picker from an organization without access", async ({
+  test("keeps the last-used organization after an unavailable bookmark", async ({
     app,
     browser,
     screen,
   }) => {
-    await signInAndOpen({ app, screen }, `/orgs/${UNKNOWN_ORG}/sessions`);
+    await signInAndOpen({ app, screen }, "/");
+    await screen.getByRole("link", /Northwind Labs/).tap();
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${NORTHWIND}/sessions$`));
+    await expect(
+      screen.getByRole("heading", "Sessions", { level: 1 }),
+    ).toBeVisible();
+
+    await app.open(`/orgs/${UNKNOWN_ORG}/sessions`);
 
     await expect(
       screen.getByText(
@@ -55,6 +62,38 @@ describe("organization picker", () => {
       ),
     ).toBeVisible();
     await expect(browser).toHaveURL(/\/$/);
+    await expect(
+      screen.getByRole("list", "Organizations").getByRole("link").first(),
+    ).toContainText(/Northwind Labs.*Last used/);
+  });
+
+  test("clears the last-used organization when it is unavailable", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate((organizationId) => {
+      window.localStorage.setItem(
+        "sandcrew.selected-organization",
+        organizationId,
+      );
+      return null;
+    }, UNKNOWN_ORG);
+
+    await app.open(`/orgs/${UNKNOWN_ORG}/sessions`);
+
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toBeVisible();
+    await expect(browser).toHaveURL(/\/$/);
+    await expect(
+      await browser.evaluate(() =>
+        window.localStorage.getItem("sandcrew.selected-organization"),
+      ),
+    ).toEqual(null);
   });
 });
 

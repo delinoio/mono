@@ -69,7 +69,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ### States and accessibility
 
-- Every view has empty, loading, error and permission states. A `not_found` for an organization that the user no longer belongs to returns to the organization picker, which explains that the user no longer has access. An organization route whose organization is not in the caller's list does the same.
+- Every view has empty, loading, error and permission states. A `not_found` for an organization that the user no longer belongs to returns to the organization picker, which explains that the user no longer has access. An organization route whose organization is not in the caller's list does the same. The console keeps the last-used organization unless the failed request identifies it or a successful organization list confirms it is absent.
 - The layout works down to 320 px wide.
 - Follows the Toss Design Guidelines. Dialogs close with `Esc`. A form with a single critical input focuses it.
 
