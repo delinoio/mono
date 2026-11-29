@@ -29,13 +29,14 @@ async function createSandbox(
   timeMs: number,
   team: string,
   deviceId: string | null,
-): Promise<{ id: string; team: string } | { code: Code }> {
+  idempotencyKey: string | null = "0193a000-0000-7000-8000-0000000000f1",
+): Promise<{ id: string; team: string } | { code: Code; message: string }> {
   const realNow = Date.now;
   Date.now = () => timeMs;
   try {
     const { sandbox } = await client.createSandbox({
       ...createRequest,
-      idempotencyKey: "0193a000-0000-7000-8000-0000000000f1",
+      idempotencyKey: idempotencyKey ?? undefined,
       idleTtl: { seconds: 600n },
       maxTtl: { seconds: 3600n },
       labels: { team },
@@ -44,7 +45,9 @@ async function createSandbox(
     if (!sandbox) throw new Error("CreateSandbox returned no sandbox");
     return { id: sandbox.sandboxId, team: sandbox.labels.team ?? "" };
   } catch (error) {
-    if (error instanceof ConnectError) return { code: error.code };
+    if (error instanceof ConnectError) {
+      return { code: error.code, message: error.rawMessage };
+    }
     throw error;
   } finally {
     Date.now = realNow;

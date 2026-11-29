@@ -1805,6 +1805,18 @@ export function createMockTransport(
         const req = canonicalizeCreateSandbox(rawReq);
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        if (req.idempotencyKey === "") {
+          throw new ConnectError(
+            "invalid idempotency_key: is required",
+            Code.InvalidArgument,
+          );
+        }
+        if (!UUID_V7.test(req.idempotencyKey)) {
+          throw new ConnectError(
+            "invalid idempotency_key: must be a canonical UUID v7",
+            Code.InvalidArgument,
+          );
+        }
         const idleTtlNanos = ttlNanos(req.idleTtl, "idle_ttl");
         const maxTtlNanos = ttlNanos(req.maxTtl, "max_ttl");
         if (maxTtlNanos > MAX_TTL_NANOS) {
