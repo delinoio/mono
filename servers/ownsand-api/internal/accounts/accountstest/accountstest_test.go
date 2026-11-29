@@ -4,6 +4,7 @@ package accountstest
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -68,22 +69,30 @@ func TestListManageableBillingAccountsPaginates(t *testing.T) {
 		admin  = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN
 		viewer = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_VIEWER
 	)
-	f := New(t, nil)
+	earlier := time.Date(2026, time.January, 1, 0, 0, 0, 2_000, time.UTC)
+	later := earlier.Add(time.Microsecond)
+	now := earlier
+	f := New(t, func() time.Time { return now })
 	type accountRow struct {
-		id   string
-		role accountsv1.BillingAccountRole
+		id         string
+		role       accountsv1.BillingAccountRole
+		createTime time.Time
 	}
 	var want [201]accountRow
-	for i := len(want); i >= 1; i-- {
+	for i := len(want); i >= 2; i-- {
 		id := fmt.Sprintf("019b76da-a800-7000-8000-%012d", i)
 		role := owner
 		if i%2 == 0 {
 			role = admin
 		}
-		want[i-1] = accountRow{id: id, role: role}
+		want[i-2] = accountRow{id: id, role: role, createTime: earlier}
 		f.AddAccount(id, "Manageable", map[string]accountsv1.BillingAccountRole{userID: role, otherUserID: role})
 	}
 	f.AddAccount("019b76da-a800-7000-8000-000000000202", "Viewable", map[string]accountsv1.BillingAccountRole{userID: viewer})
+	now = later
+	const newestID = "019b76da-a800-7000-8000-000000000001"
+	f.AddAccount(newestID, "Newest", map[string]accountsv1.BillingAccountRole{userID: owner, otherUserID: owner})
+	want[len(want)-1] = accountRow{id: newestID, role: owner, createTime: later}
 	client := f.Client()
 
 	checkPage := func(size int32, token string, rows []accountRow, wantNext bool) string {
@@ -102,6 +111,9 @@ func TestListManageableBillingAccountsPaginates(t *testing.T) {
 			if id, role := accounts[i].GetBillingAccountId(), accounts[i].GetCallerRole(); id != row.id || role != row.role {
 				t.Errorf("size %d row %d = (%q, %v); want (%q, %v)", size, i, id, role, row.id, row.role)
 			}
+			if got := accounts[i].GetCreateTime(); got == nil || !got.AsTime().Equal(row.createTime) {
+				t.Errorf("size %d row %d create_time = %v; want %v", size, i, got, row.createTime)
+			}
 		}
 		next := resp.Msg.GetNextPageToken()
 		if (next != "") != wantNext {
@@ -111,18 +123,35 @@ func TestListManageableBillingAccountsPaginates(t *testing.T) {
 	}
 
 	checkPage(0, "", want[:50], true)
-	checkPage(1, "", want[:1], true)
+	token := checkPage(1, "", want[:1], true)
+	for i := 1; i < len(want); i++ {
+		token = checkPage(1, token, want[i:i+1], i+1 < len(want))
+	}
 	checkPage(137, "", want[:137], true)
 	checkPage(200, "", want[:200], true)
 	next := checkPage(201, "", want[:200], true)
 	checkPage(math.MaxInt32, "", want[:200], true)
 	checkPage(201, next, want[200:], false)
 
-	resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
-		UserId: otherUserID, PageSize: 201, PageToken: next,
-	}))
-	if resp != nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("another user's token returned %v, %v; want no page and InvalidArgument", resp, err)
+	// Start an ID-ordered traversal with a token from the previous fixture.
+	legacy := base64.RawURLEncoding.EncodeToString([]byte(`{"rpc":"ListManageableBillingAccounts","scope":"fixture-user","after":"019b76da-a800-7000-8000-000000000001"}`))
+	legacyNext := checkPage(199, legacy, want[:199], true)
+	checkPage(199, legacyNext, want[199:200], false)
+
+	foreignRPC := base64.RawURLEncoding.EncodeToString([]byte(`{"rpc":"ListBillingAccounts","scope":"fixture-user","after":"019b76da-a800-7000-8000-000000000001","after_time":1767225600000002}`))
+	for _, tc := range []struct {
+		name, user, token string
+	}{
+		{"foreign user", otherUserID, next},
+		{"foreign RPC", userID, foreignRPC},
+		{"malformed token", userID, "invalid token"},
+	} {
+		resp, err := client.ListManageableBillingAccounts(t.Context(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
+			UserId: tc.user, PageSize: 1, PageToken: tc.token,
+		}))
+		if resp != nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("%s returned %v, %v; want no page and InvalidArgument", tc.name, resp, err)
+		}
 	}
 }
 
