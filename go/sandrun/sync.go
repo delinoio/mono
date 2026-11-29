@@ -232,10 +232,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		force = "1"
 	}
 	windows := osys == sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	cleanupEnv := map[string]string{guestEnvLock: lock, guestEnvPendingUpdates: ""}
-	if !windows {
-		cleanupEnv[guestEnvAliasReplace] = ""
-	}
+	cleanupEnv := map[string]string{guestEnvLock: lock, guestEnvPendingUpdates: "", guestEnvAliasReplace: ""}
 	lr, err := c.runGuest(ctx, s, opLock, map[string]string{
 		guestEnvLock: lock, guestEnvForce: force, guestEnvWorkspace: s.GetWorkspacePath(),
 	})
@@ -300,7 +297,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	applyEnv := map[string]string{
 		guestEnvWorkspace: s.GetWorkspacePath(), guestEnvStaleManifest: "",
-		guestEnvArchive: "", guestEnvDeletes: "", guestEnvReplaceFiles: "",
+		guestEnvArchive: "", guestEnvDeletes: "", guestEnvReplaceFiles: "", guestEnvAliasReplace: "",
 		guestEnvPrunes: "", guestEnvAliasPrunes: "", guestEnvLinks: "",
 	}
 
@@ -340,10 +337,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
-	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, osys == sandrunv1.GuestOs_GUEST_OS_MACOS)
-	if !windows {
-		applyEnv[guestEnvAliasReplace] = ""
-	}
+	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, windows || osys == sandrunv1.GuestOs_GUEST_OS_MACOS)
 	prunes, aliasPrunes := pruneDirs(deleted, changed, osys)
 	for _, list := range []struct {
 		suffix string
