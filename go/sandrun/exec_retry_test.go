@@ -223,52 +223,56 @@ func TestExecRetryBudgetWithoutProgress(t *testing.T) {
 		{name: "attach unavailable", attach: true, unavailable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
-				ev := retryStarted
-				if index%2 == 1 {
-					ev = retryKeepalive
+			// Five backoff delays must start in one recovery window. Fake time keeps
+			// the RPC round trips out of that window.
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+					ev := retryStarted
+					if index%2 == 1 {
+						ev = retryKeepalive
+					}
+					if err := send(ev); err != nil {
+						return err
+					}
+					if index > 0 && tc.unavailable {
+						return execRetryUnavailable()
+					}
+					return nil
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				defer cancel()
+				var events collected
+				var stdout, stderr int64
+				wantStarts := 1
+				var err error
+				if tc.attach {
+					stdout, stderr, wantStarts = 11, 3, 0
+					_, err = c.AttachExec(ctx, AttachParams{ExecID: "exec", StdoutOffset: stdout, StderrOffset: stderr, OnEvent: events.on})
+				} else {
+					_, err = c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}, OnEvent: events.on})
 				}
-				if err := send(ev); err != nil {
-					return err
+				se := requireExecRetryError(t, err, "exec", stdout, stderr, true)
+				if ctx.Err() != nil || events.started != wantStarts {
+					t.Fatalf("caller = %v, starts = %d, want active caller and %d starts", ctx.Err(), events.started, wantStarts)
 				}
-				if index > 0 && tc.unavailable {
-					return execRetryUnavailable()
+				if tc.unavailable && (!connect.IsWireError(se.Err) || connect.CodeOf(se.Err) != connect.CodeUnavailable) {
+					t.Fatalf("error = %v, want final Unavailable wire status", se.Err)
 				}
-				return nil
+				for index, call := range f.calls() {
+					want := execRetryCall{initial: !tc.attach && index == 0, id: "exec", stdout: stdout, stderr: stderr}
+					if call != want {
+						t.Fatalf("call %d = %+v, want %+v", index, call, want)
+					}
+				}
+				delays := f.delays(t)
+				t.Logf("RPCs = %d, planned delays = %v, final code = %s", len(f.calls()), delays, connect.CodeOf(se.Err))
+				if len(delays) < 5 {
+					t.Fatalf("delays = %v, want backoff doubling and then repeating at the cap", delays)
+				}
+				for i, want := range []time.Duration{25, 50, 100, 100} {
+					requireExecRetryDelay(t, delays[i], want*time.Millisecond)
+				}
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-			defer cancel()
-			var events collected
-			var stdout, stderr int64
-			wantStarts := 1
-			var err error
-			if tc.attach {
-				stdout, stderr, wantStarts = 11, 3, 0
-				_, err = c.AttachExec(ctx, AttachParams{ExecID: "exec", StdoutOffset: stdout, StderrOffset: stderr, OnEvent: events.on})
-			} else {
-				_, err = c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}, OnEvent: events.on})
-			}
-			se := requireExecRetryError(t, err, "exec", stdout, stderr, true)
-			if ctx.Err() != nil || events.started != wantStarts {
-				t.Fatalf("caller = %v, starts = %d, want active caller and %d starts", ctx.Err(), events.started, wantStarts)
-			}
-			if tc.unavailable && (!connect.IsWireError(se.Err) || connect.CodeOf(se.Err) != connect.CodeUnavailable) {
-				t.Fatalf("error = %v, want final Unavailable wire status", se.Err)
-			}
-			for index, call := range f.calls() {
-				want := execRetryCall{initial: !tc.attach && index == 0, id: "exec", stdout: stdout, stderr: stderr}
-				if call != want {
-					t.Fatalf("call %d = %+v, want %+v", index, call, want)
-				}
-			}
-			delays := f.delays(t)
-			t.Logf("RPCs = %d, planned delays = %v, final code = %s", len(f.calls()), delays, connect.CodeOf(se.Err))
-			if len(delays) < 5 {
-				t.Fatalf("delays = %v, want backoff doubling and then repeating at the cap", delays)
-			}
-			for i, want := range []time.Duration{25, 50, 100, 100} {
-				requireExecRetryDelay(t, delays[i], want*time.Millisecond)
-			}
 		})
 	}
 }
@@ -284,53 +288,57 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 		{name: "caller cancellation", cancelRPC: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			stopped := make(chan struct{})
-			c, f := newExecRetryFixture(t, func(rpcCtx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
-				if index == 0 {
-					if err := send(retryStarted); err != nil {
-						return err
+			// Fake time lets the stalled attach reach the handler before the
+			// recovery window ends, however slow the runner is.
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				stopped := make(chan struct{})
+				c, f := newExecRetryFixture(t, func(rpcCtx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+					if index == 0 {
+						if err := send(retryStarted); err != nil {
+							return err
+						}
+						if err := send(execRetryStdout(0, "abc")); err != nil {
+							return err
+						}
+						return execRetryUnavailable()
 					}
-					if err := send(execRetryStdout(0, "abc")); err != nil {
-						return err
+					if tc.sendFrame {
+						if err := send(retryKeepalive); err != nil {
+							return err
+						}
 					}
-					return execRetryUnavailable()
-				}
-				if tc.sendFrame {
-					if err := send(retryKeepalive); err != nil {
-						return err
+					if tc.cancelRPC {
+						cancel()
 					}
-				}
+					<-rpcCtx.Done()
+					close(stopped)
+					return rpcCtx.Err()
+				})
+				c.timing.retryBudget = 180 * time.Millisecond
+				start := time.Now()
+				_, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
+				se := requireExecRetryError(t, err, "exec", 3, 0, true)
 				if tc.cancelRPC {
-					cancel()
+					if !errors.Is(se.Err, context.Canceled) {
+						t.Fatalf("error = %v, want caller cancellation", se.Err)
+					}
+				} else if ctx.Err() != nil || !connect.IsWireError(se.Err) || connect.CodeOf(se.Err) != connect.CodeUnavailable {
+					t.Fatalf("caller = %v, error = %v, want active caller and original Unavailable status", ctx.Err(), se.Err)
 				}
-				<-rpcCtx.Done()
-				close(stopped)
-				return rpcCtx.Err()
+				select {
+				case <-stopped:
+				case <-time.After(time.Second):
+					t.Fatal("server did not observe cancellation of the stalled attach")
+				}
+				calls := f.calls()
+				if len(calls) != 2 || calls[0] != (execRetryCall{initial: true, id: "exec"}) ||
+					calls[1] != (execRetryCall{id: "exec", stdout: 3}) {
+					t.Fatalf("calls = %+v, want one exec and one attach at acknowledged offsets", calls)
+				}
+				t.Logf("stalled attach stopped in %s with error %v", time.Since(start), se.Err)
 			})
-			c.timing.retryBudget = 180 * time.Millisecond
-			start := time.Now()
-			_, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
-			se := requireExecRetryError(t, err, "exec", 3, 0, true)
-			if tc.cancelRPC {
-				if !errors.Is(se.Err, context.Canceled) {
-					t.Fatalf("error = %v, want caller cancellation", se.Err)
-				}
-			} else if ctx.Err() != nil || !connect.IsWireError(se.Err) || connect.CodeOf(se.Err) != connect.CodeUnavailable {
-				t.Fatalf("caller = %v, error = %v, want active caller and original Unavailable status", ctx.Err(), se.Err)
-			}
-			select {
-			case <-stopped:
-			case <-time.After(time.Second):
-				t.Fatal("server did not observe cancellation of the stalled attach")
-			}
-			calls := f.calls()
-			if len(calls) != 2 || calls[0] != (execRetryCall{initial: true, id: "exec"}) ||
-				calls[1] != (execRetryCall{id: "exec", stdout: 3}) {
-				t.Fatalf("calls = %+v, want one exec and one attach at acknowledged offsets", calls)
-			}
-			t.Logf("stalled attach stopped in %s with error %v", time.Since(start), se.Err)
 		})
 	}
 }
@@ -520,55 +528,59 @@ func TestExecRetryProgressResetsBackoff(t *testing.T) {
 		{name: "replayed output", event: execRetryStdout(1, "bc"), wantOffset: 3, wantBackoff: 100 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
-				switch index {
-				case 0:
-					if !tc.firstStart {
-						if err := send(retryStarted); err != nil {
+			// Three attaches and their backoff must end in one recovery window. Fake
+			// time keeps the RPC round trips out of that window.
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+					switch index {
+					case 0:
+						if !tc.firstStart {
+							if err := send(retryStarted); err != nil {
+								return err
+							}
+						}
+						if err := send(execRetryStdout(0, "abc")); err != nil {
 							return err
 						}
+					case 2:
+						if err := send(tc.event); err != nil {
+							return err
+						}
+					case 3:
+						return send(retryExited)
 					}
-					if err := send(execRetryStdout(0, "abc")); err != nil {
-						return err
-					}
-				case 2:
-					if err := send(tc.event); err != nil {
-						return err
-					}
-				case 3:
-					return send(retryExited)
+					return execRetryUnavailable()
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				var events collected
+				res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}, OnEvent: events.on})
+				if err != nil || res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 0 ||
+					res.StdoutOffset != tc.wantOffset || events.started != 1 {
+					t.Fatalf("result = %+v, error = %v, starts = %d", res, err, events.started)
 				}
-				return execRetryUnavailable()
+				want := []execRetryCall{
+					{initial: true, id: "exec"}, {id: "exec", stdout: 3}, {id: "exec", stdout: 3},
+					{id: "exec", stdout: tc.wantOffset},
+				}
+				calls := f.calls()
+				if len(calls) != len(want) {
+					t.Fatalf("calls = %+v, want %+v", calls, want)
+				}
+				for i, call := range calls {
+					if call != want[i] {
+						t.Fatalf("call %d = %+v, want %+v", i, call, want[i])
+					}
+				}
+				delays := f.delays(t)
+				t.Logf("planned delays = %v, final stdout offset = %d", delays, res.StdoutOffset)
+				if len(delays) != 3 {
+					t.Fatalf("delays = %v, want three", delays)
+				}
+				requireExecRetryDelay(t, delays[0], 25*time.Millisecond)
+				requireExecRetryDelay(t, delays[1], 50*time.Millisecond)
+				requireExecRetryDelay(t, delays[2], tc.wantBackoff)
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			var events collected
-			res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}, OnEvent: events.on})
-			if err != nil || res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 0 ||
-				res.StdoutOffset != tc.wantOffset || events.started != 1 {
-				t.Fatalf("result = %+v, error = %v, starts = %d", res, err, events.started)
-			}
-			want := []execRetryCall{
-				{initial: true, id: "exec"}, {id: "exec", stdout: 3}, {id: "exec", stdout: 3},
-				{id: "exec", stdout: tc.wantOffset},
-			}
-			calls := f.calls()
-			if len(calls) != len(want) {
-				t.Fatalf("calls = %+v, want %+v", calls, want)
-			}
-			for i, call := range calls {
-				if call != want[i] {
-					t.Fatalf("call %d = %+v, want %+v", i, call, want[i])
-				}
-			}
-			delays := f.delays(t)
-			t.Logf("planned delays = %v, final stdout offset = %d", delays, res.StdoutOffset)
-			if len(delays) != 3 {
-				t.Fatalf("delays = %v, want three", delays)
-			}
-			requireExecRetryDelay(t, delays[0], 25*time.Millisecond)
-			requireExecRetryDelay(t, delays[1], 50*time.Millisecond)
-			requireExecRetryDelay(t, delays[2], tc.wantBackoff)
 		})
 	}
 }
@@ -629,29 +641,34 @@ func TestExecRetryHealthyIdleRotation(t *testing.T) {
 }
 
 func TestExecRetryProgressLeavesStreamOpen(t *testing.T) {
-	budget := 160 * time.Millisecond
-	c, f := newExecRetryFixture(t, func(ctx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
-		if index == 0 {
-			return execRetryUnavailable()
+	// The attach must deliver its start before the recovery window that the
+	// first failure opened ends. Fake time keeps the RPC round trips out of
+	// that window.
+	synctest.Test(t, func(t *testing.T) {
+		budget := 160 * time.Millisecond
+		c, f := newExecRetryFixture(t, func(ctx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+			if index == 0 {
+				return execRetryUnavailable()
+			}
+			if index > 1 {
+				return connect.NewError(connect.CodeInternal, errors.New("unexpected extra attach"))
+			}
+			if err := send(retryStarted); err != nil {
+				return err
+			}
+			if err := sleep(ctx, budget+100*time.Millisecond); err != nil {
+				return err
+			}
+			return send(retryExited)
+		})
+		c.timing.retryBudget = budget
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
+		if err != nil || res.Kind != ExecResultExited || len(f.calls()) != 2 {
+			t.Fatalf("result = %+v, error = %v, calls = %+v", res, err, f.calls())
 		}
-		if index > 1 {
-			return connect.NewError(connect.CodeInternal, errors.New("unexpected extra attach"))
-		}
-		if err := send(retryStarted); err != nil {
-			return err
-		}
-		if err := sleep(ctx, budget+100*time.Millisecond); err != nil {
-			return err
-		}
-		return send(retryExited)
 	})
-	c.timing.retryBudget = budget
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
-	if err != nil || res.Kind != ExecResultExited || len(f.calls()) != 2 {
-		t.Fatalf("result = %+v, error = %v, calls = %+v", res, err, f.calls())
-	}
 }
 
 func TestExecInitialErrorAfterKeepalive(t *testing.T) {
