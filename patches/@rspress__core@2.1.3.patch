@@ -1,3 +1,15 @@
+diff --git a/dist/theme/components/Llms/LlmsHint.js b/dist/theme/components/Llms/LlmsHint.js
+index 8f7efac5a4e7f50330a567d03d58ec84c1e30fd6..915a3895bef4b809cfc0b4c63e69715936212509 100644
+--- a/dist/theme/components/Llms/LlmsHint.js
++++ b/dist/theme/components/Llms/LlmsHint.js
+@@ -52,6 +52,7 @@ function LlmsHint() {
+             }),
+             /*#__PURE__*/ jsx("div", {
+                 className: "rp-llms-hint",
++                "aria-hidden": "true",
+                 style: visuallyHiddenStyle,
+                 children: hintText
+             })
 diff --git a/dist/theme/components/Nav/NavMenu.css b/dist/theme/components/Nav/NavMenu.css
 index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37ab98a4c60 100644
 --- a/dist/theme/components/Nav/NavMenu.css

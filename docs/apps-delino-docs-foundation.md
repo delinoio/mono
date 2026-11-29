@@ -39,6 +39,7 @@ Each route also exists at `/<lang>` followed by its path in every other register
 
 - Build artifacts, relative to `apps/delino-docs/dist/`: one HTML file per route (`/` as `index.html`, `/guide/introduction` as `guide/introduction.html` and `/guide/getting-started` as `guide/getting-started.html`; the build does not emit `<route>/index.html` for the guide routes), the same files under `<lang>/` for the other languages, `404.html`, `sitemap.xml` with absolute `https://docs.delino.io` URLs, and `llms.txt` and `llms-full.txt` at the root and in each `<lang>/` directory.
 - Content pages advertise one Markdown alternate and a discovery hint for the page Markdown and the language's `llms.txt` and `llms-full.txt` bundles. The synthetic `404.html` keeps its home link and omits Markdown discovery.
+- The discovery hint stays in the HTML for automated readers. The version-pinned Rspress patch adds `aria-hidden="true"` to the hint so assistive technology skips it. Remove this change from the patch when Rspress hides the hint from assistive technology by default.
 - `docs/public/_headers` sets Cloudflare Pages response headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options: DENY`.
 - Rspress built-in full-text search is enabled. The index is generated at build time and is served as static assets; no AI search backend is used yet. If AI search is added, it must default to Cloudflare AI Search per repository defaults.
 
