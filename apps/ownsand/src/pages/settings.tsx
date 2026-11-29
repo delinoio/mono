@@ -26,7 +26,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -43,6 +43,7 @@ import {
 import { formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -241,7 +242,19 @@ function OwnerActions() {
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const terminalMembersError = isTerminalError(members.error);
-  const candidates = members.members.filter((m) => m.role !== Role.OWNER);
+  const candidates = useMemo(() => {
+    const eligible = members.members
+      .filter(({ role }) => role !== Role.OWNER)
+      .map(({ displayName, userId }) => ({
+        userId,
+        name: displayName || userId,
+      }));
+    const repeatedNames = repeatedLabels(eligible.map(({ name }) => name));
+    return eligible.map(({ userId, name }) => ({
+      userId,
+      label: repeatedNames.has(name) ? `${name} (${userId})` : name,
+    }));
+  }, [members.members]);
   const selectedMember = candidates.find((m) => m.userId === target);
   const hasCompleteRoster =
     members.isLoaded &&
@@ -282,7 +295,7 @@ function OwnerActions() {
               >
                 {candidates.map((m) => (
                   <SelectOption key={m.userId} value={m.userId}>
-                    {m.displayName || m.userId}
+                    {m.label}
                   </SelectOption>
                 ))}
               </Select>
@@ -319,7 +332,7 @@ function OwnerActions() {
           selectedMember === undefined
             ? t("ownership.title")
             : t("ownership.dialog.title", {
-                name: selectedMember.displayName || selectedMember.userId,
+                name: selectedMember.label,
               })
         }
         description={t("ownership.dialog.description")}

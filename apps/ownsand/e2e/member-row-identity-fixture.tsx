@@ -7,7 +7,10 @@ import {
   MemberService,
   type RemoveMemberRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
-import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import {
+  OrganizationService,
+  type TransferOwnershipRequest,
+} from "@delino/ownsand-protos/v1/organization_pb";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Console } from "../src/App.tsx";
@@ -26,6 +29,7 @@ const callerId = params.has("owner")
     ? "user-member-ada"
     : "user-admin-jun";
 const collisions = params.has("collisions");
+const transfer = params.has("transfer");
 const holdContinuation = params.has("hold-continuation");
 const mock = createMockTransport({
   userId: callerId,
@@ -52,10 +56,12 @@ const continuation = new Promise<void>((resolve) => {
 });
 const mutationLogKey = "ownsand-e2e-member-mutations";
 const leaveRequestsKey = "ownsand-e2e-leave-requests";
+const transferRequestKey = "ownsand-e2e-transfer-request";
 const leaveRefreshPathKey = "ownsand-e2e-leave-refresh-path";
 sessionStorage.setItem(mutationLogKey, "[]");
 sessionStorage.setItem(leaveRequestsKey, "[]");
 sessionStorage.removeItem(leaveRefreshPathKey);
+if (transfer) sessionStorage.removeItem(transferRequestKey);
 const memberMutations: string[] = [];
 const leaveRequests: { organizationId?: string; userId?: string }[] = [];
 const organizationRefresh = new Promise<void>((resolve) => {
@@ -123,6 +129,18 @@ const transport: typeof mock = {
       }
     }
     if (
+      transfer &&
+      method.parent.typeName === OrganizationService.typeName &&
+      method.name === OrganizationService.method.transferOwnership.name
+    ) {
+      const { organizationId, userId } = input as TransferOwnershipRequest;
+      sessionStorage.setItem(
+        transferRequestKey,
+        JSON.stringify({ organizationId, userId }),
+      );
+      input = { ...input, userId: mockIds.get(userId) ?? userId };
+    }
+    if (
       method.parent.typeName === OrganizationService.typeName &&
       method.name === OrganizationService.method.listOrganizations.name &&
       !collisions &&
@@ -167,7 +185,11 @@ function MemberIdentityFixture() {
   );
 }
 
-history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/members`);
+history.replaceState(
+  null,
+  "",
+  `/orgs/${MOCK_IDS.acme}/${transfer ? "settings" : "members"}`,
+);
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");
 createRoot(root).render(<MemberIdentityFixture />);
