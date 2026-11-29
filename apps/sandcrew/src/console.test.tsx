@@ -16,14 +16,21 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
-import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
+import {
+  GetOrganizationSettingsResponseSchema,
+  OrganizationSchema,
+  OrganizationService,
+  UpdateOrganizationSettingsResponseSchema,
+  type GetOrganizationSettingsResponse,
+} from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   SessionService,
   TranscriptEventSchema,
   type GetSessionResponse,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { create } from "@bufbuild/protobuf";
+import { create, isMessage } from "@bufbuild/protobuf";
+import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import {
@@ -1604,12 +1611,53 @@ describe("settings", () => {
   );
 
   test("compares edits with the latest save, even within one second", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
-    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const base = createMockTransport({ agentStepMs: 5 });
+    const saveSecond = 1_700_000_000n;
+    let completedSaves = 0;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        const message = response.message;
+        const isSave = isMessage(
+          message,
+          UpdateOrganizationSettingsResponseSchema,
+        );
+        if (isSave) completedSaves++;
+        if (
+          (isSave ||
+            isMessage(message, GetOrganizationSettingsResponseSchema)) &&
+          message.settings
+        ) {
+          message.settings = {
+            ...message.settings,
+            updateTime: create(TimestampSchema, {
+              // Start in the preceding second so the first save advances the baseline.
+              seconds: completedSaves === 0 ? saveSecond - 1n : saveSecond,
+              nanos: completedSaves,
+            }),
+          };
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const settingsKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganizationSettings,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "finite",
+    });
     const saves = () =>
       calls.filter((c) => c.method === "UpdateOrganizationSettings");
+    const delayField = () =>
+      screen.getByRole("textbox", { name: "Pause delay in minutes" });
+    const saveButton = () =>
+      screen.getByRole("button", { name: "Save settings" });
     const setDelay = async (minutes: string) => {
       const delay = await screen.findByRole("textbox", {
         name: "Pause delay in minutes",
@@ -1618,17 +1666,20 @@ describe("settings", () => {
       await act(async () => fireEvent.blur(delay));
     };
     const save = async (count: number) => {
-      await click(screen.getByRole("button", { name: "Save settings" }));
-      await waitFor(() => expect(saves()).toHaveLength(count));
-      await waitFor(() =>
-        expect(
-          (
-            screen.getByRole("button", {
-              name: "Save settings",
-            }) as HTMLButtonElement
-          ).disabled,
-        ).toBe(true),
-      );
+      expect(saveButton()).toHaveProperty("disabled", false);
+      await click(saveButton());
+      expect(saves()).toHaveLength(count);
+      await waitFor(() => {
+        const response =
+          queryClient.getQueryData<GetOrganizationSettingsResponse>(
+            settingsKey,
+          );
+        expect(response?.settings?.updateTime).toMatchObject({
+          seconds: saveSecond,
+          nanos: count,
+        });
+        expect(delayField()).toHaveProperty("disabled", false);
+      });
     };
     await setDelay("20");
     await save(1);
@@ -1639,7 +1690,9 @@ describe("settings", () => {
     await save(3);
     expect(saves()[2]!.input).toMatchObject({
       settings: { pauseDelay: { seconds: 1200n } },
+      updateMask: { paths: ["pause_delay"] },
     });
+    expect(saveButton()).toHaveProperty("disabled", true);
   });
 
   test("locks the settings while a save is pending", async () => {
