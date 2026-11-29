@@ -304,7 +304,7 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	}()
 
 	if err := h.sendConfiguration(conn.Context(), conn); err != nil {
-		return nil
+		return channelReadLimitError(context.Cause(conn.Context()))
 	}
 	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
 	for {
