@@ -134,6 +134,50 @@ describe("billing account pagination", () => {
     await app.screenshot("billing-first-page-terminal");
   });
 
+  for (const offline of [false, true]) {
+    const state = offline ? "paused" : "active";
+    test(`waits for the ${state} refresh before continuing`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`/billing-pagination.html${offline ? "?offline" : ""}`);
+      await expect(screen.getByRole("link", "Acme Owner")).toBeVisible();
+
+      const requests = () =>
+        browser.evaluate(() => window.billingPaginationFixture.requests());
+      const fetchStatus = () =>
+        browser.evaluate(() => window.billingPaginationFixture.fetchStatus());
+      if (offline) {
+        await expect.poll(fetchStatus).toBe("paused");
+        expect(await requests()).toEqual([]);
+        await browser.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+          return null;
+        });
+      }
+
+      try {
+        await expect.poll(requests).toEqual([""]);
+        await expect.poll(fetchStatus).toBe("fetching");
+        await app.screenshot(`billing-${state}-refresh-held`);
+      } finally {
+        await browser.evaluate(() =>
+          window.billingPaginationFixture.releaseRefresh(),
+        );
+      }
+      await expect(screen.getByRole("link", "Bravo Owner")).toBeVisible();
+      await expect(screen.getByText("Loading more")).toBeHidden();
+      expect(await requests()).toEqual(["", offline ? "cached" : "refreshed"]);
+      expect(
+        await browser.evaluate(() =>
+          window.billingPaginationFixture.reusedCachedData(),
+        ),
+      ).toBe(offline);
+      await app.screenshot(`billing-${state}-refresh-complete`);
+    });
+  }
+
   test("keeps loaded rows and retries the failed token", async ({
     app,
     browser,
