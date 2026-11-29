@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
 
@@ -247,6 +248,13 @@ func launcherEnv(parent []string, databaseURL string) []string {
 			strings.HasPrefix(name, "OTEL_") {
 			continue
 		}
+		// Signal tests do not need Accounts. Drop inherited settings to
+		// prevent outbound requests and startup errors from partial credentials.
+		switch name {
+		case config.EnvAccountsAPIOrigin, config.EnvLogtoTokenEndpoint,
+			config.EnvAccountsM2MClientID, config.EnvAccountsM2MClientSecret:
+			continue
+		}
 		env = append(env, kv)
 	}
 	return append(env,
@@ -266,7 +274,7 @@ func launcherEnv(parent []string, databaseURL string) []string {
 
 func TestLauncherEnv(t *testing.T) {
 	t.Parallel()
-	parent := []string{
+	base := []string{
 		"PATH=/fixture/bin",
 		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
 		"ADDR=127.0.0.1:8080",
@@ -279,7 +287,6 @@ func TestLauncherEnv(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_HEADERS=key=synthetic",
 		"OTEL_RESOURCE_ATTRIBUTES=service.name=fixture",
 	}
-	original := slices.Clone(parent)
 	want := []string{
 		"PATH=/fixture/bin",
 		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
@@ -290,11 +297,40 @@ func TestLauncherEnv(t *testing.T) {
 		"METRICS_ADDR=",
 		"LOG_LEVEL=info",
 	}
-	if got := launcherEnv(parent, "postgres://localhost/generated"); !slices.Equal(got, want) {
-		t.Errorf("launcher environment = %q, want %q", got, want)
+	cases := []struct {
+		name     string
+		accounts []string
+	}{
+		{name: "unset"},
+		{
+			name: "complete",
+			accounts: []string{
+				"ACCOUNTS_API_ORIGIN=http://127.0.0.1:9",
+				"LOGTO_TOKEN_ENDPOINT=http://127.0.0.1:9/oidc/token",
+				"ACCOUNTS_M2M_CLIENT_ID=synthetic-id",
+				"ACCOUNTS_M2M_CLIENT_SECRET=synthetic-secret",
+			},
+		},
+		{
+			name: "malformed origin with partial credentials",
+			accounts: []string{
+				"ACCOUNTS_API_ORIGIN=not-a-url",
+				"ACCOUNTS_M2M_CLIENT_ID=synthetic-id",
+			},
+		},
 	}
-	if !slices.Equal(parent, original) {
-		t.Errorf("parent environment = %q, want %q", parent, original)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parent := slices.Concat(base, tc.accounts)
+			original := slices.Clone(parent)
+			if got := launcherEnv(parent, "postgres://localhost/generated"); !slices.Equal(got, want) {
+				t.Errorf("launcher environment = %q, want %q", got, want)
+			}
+			if !slices.Equal(parent, original) {
+				t.Errorf("parent environment = %q, want %q", parent, original)
+			}
+		})
 	}
 }
 
