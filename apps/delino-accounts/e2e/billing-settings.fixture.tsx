@@ -2,6 +2,7 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   CreditService,
   type UpdateAlertSettingsRequest,
@@ -76,10 +77,11 @@ const fixture = {
     save.release();
     return null;
   },
-  finishRead(fail: boolean) {
+  finishRead(fail: boolean, threshold?: string) {
     if (fail) {
       confirmation.fail(new ConnectError("busy", Code.ResourceExhausted));
     } else {
+      if (threshold !== undefined) account.alertThreshold = BigInt(threshold);
       confirmation.release();
     }
     return null;
@@ -99,6 +101,15 @@ const fixture = {
   },
   savedThreshold() {
     return account.alertThreshold.toString();
+  },
+  async refreshAutoTopUp() {
+    await queryClient.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: CreditService.method.getAutoTopUpSettings,
+        cardinality: undefined,
+      }),
+    });
+    return null;
   },
   async refreshThreshold(micros: string) {
     account.alertThreshold = BigInt(micros);

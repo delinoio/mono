@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   createConnectQueryKey,
+  createQueryOptions,
   useMutation,
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryKey,
+  useQuery as useTanStackQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { Switch } from "delino-ui/switch";
 import { TextField } from "delino-ui/text-field";
@@ -426,8 +431,17 @@ function AutoTopUpForm({
 
 function AlertSection() {
   const { billingAccountId } = useBillingAccount();
-  const settings = useQuery(CreditService.method.getAlertSettings, {
-    billingAccountId,
+  const transport = useTransport();
+  const queryClient = useQueryClient();
+  const alertQuery = createQueryOptions(
+    CreditService.method.getAlertSettings,
+    { billingAccountId },
+    { transport },
+  );
+  const settings = useTanStackQuery({
+    ...alertQuery,
+    // Observe fetch completion when the threshold and timestamp stay the same.
+    notifyOnChangeProps: "all",
   });
   const { t } = useI18n();
   return settings.isPending ? (
@@ -453,7 +467,10 @@ function AlertSection() {
           settings.data.settings?.lowBalanceThresholdUsdMicros ??
           DEFAULT_ALERT_THRESHOLD_USD_MICROS
         }
-        fetchedAt={settings.dataUpdatedAt}
+        queryKey={alertQuery.queryKey}
+        readVersion={
+          queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
+        }
       />
     </>
   );
@@ -461,10 +478,12 @@ function AlertSection() {
 
 function AlertForm({
   fetchedThreshold,
-  fetchedAt,
+  queryKey,
+  readVersion,
 }: {
   fetchedThreshold: bigint;
-  fetchedAt: number;
+  queryKey: QueryKey;
+  readVersion: number;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -473,21 +492,19 @@ function AlertForm({
   const { lang, t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const [draft, setDraft] = useState<{ value: string }>();
-  const [lastRead, setLastRead] = useState<{
-    threshold: bigint;
-    fetchedAt: number;
-    savedThreshold?: bigint;
-  }>({ threshold: fetchedThreshold, fetchedAt });
+  const [savedThreshold, setSavedThreshold] = useState<{
+    value: bigint;
+    readVersion: number;
+  }>();
   const [error, setError] = useState<string>();
-  if (
-    lastRead.fetchedAt !== fetchedAt ||
-    lastRead.threshold !== fetchedThreshold
-  ) {
-    // A successful read replaces the saved response without clearing the draft.
-    setLastRead({ threshold: fetchedThreshold, fetchedAt });
+  const awaitingRead =
+    savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
+  if (savedThreshold !== undefined && !awaitingRead) {
+    setSavedThreshold(undefined);
   }
   const threshold =
-    draft?.value ?? toAmountInput(lastRead.savedThreshold ?? fetchedThreshold);
+    draft?.value ??
+    toAmountInput(awaitingRead ? savedThreshold.value : fetchedThreshold);
   return (
     <SettingsForm
       title={t("alert.title")}
@@ -505,11 +522,12 @@ function AlertForm({
           billingAccountId,
           settings: { lowBalanceThresholdUsdMicros: checked.value },
         });
-        setLastRead((current) => ({
-          ...current,
-          savedThreshold:
-            saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-        }));
+        // Snapshot the latest successful read before starting confirmation.
+        setSavedThreshold({
+          value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
+          readVersion:
+            queryClient.getQueryState(queryKey)?.dataUpdateCount ?? readVersion,
+        });
         // Each edit creates a separate draft, even if its text is the same.
         setDraft((latest) => (latest === draft ? undefined : latest));
         await invalidateServices(queryClient, CreditService);

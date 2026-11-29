@@ -144,6 +144,20 @@ describe("low-balance alert settings", () => {
       await expect(save).toBeDisabled();
       await expect(threshold).toHaveValue("25");
       await threshold.fill("30");
+      const capReadsBeforeRefresh = await browser.evaluate(() =>
+        window.capUsageFixture.readCount(),
+      );
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.refreshAutoTopUp(),
+      );
+      expect(
+        await browser.evaluate(() => window.capUsageFixture.readCount()),
+      ).toBe(capReadsBeforeRefresh + 1);
+      expect(
+        await browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      ).toBe(readsBeforeSave + 1);
+      await expect(save).toBeDisabled();
+      await expect(threshold).toHaveValue("30");
 
       await browser.evaluate(
         (fail) => window.alertSettingsFixture.finishRead(fail),
@@ -171,6 +185,45 @@ describe("low-balance alert settings", () => {
       ).toEqual(["20000000", "30000000"]);
     });
   }
+
+  test("a same-clock confirming read replaces the saved alert threshold", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 1000 });
+    await browser.addInitScript(() => {
+      const now = Date.now();
+      Date.now = () => now;
+    });
+    await app.open("/billing-settings");
+    await screen.getByRole("tab", "Settings").click();
+    const form = screen.getByRole("form", "Low-balance alert");
+    const threshold = form.getByRole("textbox", "Alert threshold (USD)");
+    const save = form.getByRole("button", "Save");
+    await expect(threshold).toHaveValue("10.00");
+    const readsBeforeSave = await browser.evaluate(() =>
+      window.alertSettingsFixture.holdSaveAndRead(),
+    );
+
+    await threshold.fill("20");
+    await save.click();
+    await browser.evaluate(() => window.alertSettingsFixture.releaseSave());
+    await expect
+      .poll(() =>
+        browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      )
+      .toBe(readsBeforeSave + 1);
+    await expect(threshold).toHaveValue("20.00");
+    await app.screenshot("alert-threshold-pending-confirmation");
+
+    await browser.evaluate(() =>
+      window.alertSettingsFixture.finishRead(false, "10000000"),
+    );
+    await expect(save).toBeEnabled();
+    await expect(threshold).toHaveValue("10.00");
+    await app.screenshot("alert-threshold-confirmed");
+  });
 
   test("an idle pristine form follows a changed alert threshold", async ({
     app,
