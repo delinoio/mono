@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // lockedBuffer is a log sink that the manager and the test goroutine share.
@@ -326,51 +326,98 @@ func TestSnapshotErrorsThatKeepTheSourceState(t *testing.T) {
 	})
 }
 
-// TestSnapshotPausedSourcePublicationFailureIsLogged checks that a source
-// state that cannot be published is logged with the sandbox ID and that the
-// snapshot stays failed.
-func TestSnapshotPausedSourcePublicationFailureIsLogged(t *testing.T) {
-	logs := &lockedBuffer{}
-	e := newEnvWithLogger(t, slog.New(slog.NewJSONHandler(logs, nil)))
-	e.rt.snapshotViaHelper = true
-	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
-	n := e.out.count()
-	snapID, _ := uuidv7.NewString()
+func TestSnapshotPausedSourceRecovery(t *testing.T) {
+	for _, fault := range []string{"revision", "record"} {
+		for _, recovery := range []string{"tick", "resume", "exit", "max TTL"} {
+			t.Run(fault+"/"+recovery, func(t *testing.T) {
+				logs := &lockedBuffer{}
+				e := newEnvWithLogger(t, slog.New(slog.NewJSONHandler(logs, nil)))
+				e.rt.snapshotViaHelper = true
+				running := e.create(10*time.Minute, 2*time.Hour)
+				id := running.GetSandboxId()
+				e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: running.GetRevision()})
+				n := e.out.count()
+				snapID, _ := uuidv7.NewString()
 
-	// A directory in place of agent.json makes the revision write fail, like
-	// in the idle report test; the capture itself does not use that file.
-	agentFile := e.st.Path(store.AgentFile)
-	savedAgentFile := agentFile + ".saved"
-	if err := os.Rename(agentFile, savedAgentFile); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(agentFile, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	restoreAgentFile := func() {
-		if _, err := os.Stat(savedAgentFile); err != nil {
-			return
-		}
-		if err := os.Remove(agentFile); err != nil {
-			t.Error(err)
-			return
-		}
-		if err := os.Rename(savedAgentFile, agentFile); err != nil {
-			t.Error(err)
-		}
-	}
-	t.Cleanup(restoreAgentFile)
+				var restore func()
+				if fault == "revision" {
+					restore = failRevisions(t, e.st)
+				} else {
+					blockRecord(t, e.st, id)
+					restore = func() { unblockRecord(t, e.st, id) }
+				}
+				e.rt.resumeErr = errors.New("resume rejected")
+				entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+				requireSnapshotFailedClean(t, e, snapID, entry, err)
+				if !strings.Contains(logs.String(), "could not be recorded as paused") || !strings.Contains(logs.String(), id) {
+					t.Fatalf("missing sandbox pause storage failure in log:\n%s", logs.String())
+				}
+				e.m.Tick(t.Context(), true)
+				report := e.m.StateReport(3, nil).GetSandboxes()
+				if e.out.count() != n || len(report) != 1 || !proto.Equal(report[0], running) {
+					t.Fatalf("pause surfaced before persistence: report %v, %d new updates", report, e.out.count()-n)
+				}
+				before := e.resumeCalls()
+				_, err = e.m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+				requireInternal(t, err)
+				if e.resumeCalls() != before {
+					t.Fatal("resume reached the runtime while pause persistence was failing")
+				}
 
-	e.rt.mu.Lock()
-	e.rt.resumeErr = errors.New("hcs: resume rejected")
-	e.rt.mu.Unlock()
-	entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
-	requireSnapshotFailedClean(t, e, snapID, entry, err)
-	if e.out.count() != n {
-		t.Fatal("a sandbox update was published although the revision write failed")
+				// The idle deadline passes during the storage fault. The live
+				// paused source remains subject to its maximum deadline.
+				e.clk.Advance(11 * time.Minute)
+				switch recovery {
+				case "exit":
+					e.rt.mu.Lock()
+					e.rt.vms[id].stop()
+					e.rt.mu.Unlock()
+				case "max TTL":
+					e.clk.Advance(2 * time.Hour)
+				}
+				restore()
+				switch recovery {
+				case "exit", "max TTL":
+					e.tickAndWait()
+					want := ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+					if recovery == "exit" {
+						want = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+						waitState(t, e.m, id, want)
+					}
+					if got := e.sandboxState(id); got != want {
+						t.Fatalf("after %s, state %v, want %v", recovery, got, want)
+					}
+					e.out.mu.Lock()
+					defer e.out.mu.Unlock()
+					for _, update := range e.out.entries {
+						if update.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+							t.Fatalf("published stale PAUSED after %s", recovery)
+						}
+					}
+				case "tick", "resume":
+					e.rt.resumeErr = nil
+					if recovery == "tick" {
+						e.m.Tick(t.Context(), false)
+						e.m.Tick(t.Context(), false)
+						paused := e.out.lastEntry(id)
+						if paused.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED ||
+							paused.GetRevision().GetCounter() <= running.GetRevision().GetCounter() ||
+							e.out.count() != n+1 || !proto.Equal(e.m.StateEntry(id), paused) {
+							t.Fatalf("recovery published %v and %d updates, want one newer PAUSED", paused, e.out.count()-n)
+						}
+						if rec := persistedRecord(t, e.st, id); rec.State != paused.GetState() || rec.Revision != paused.GetRevision().GetCounter() {
+							t.Fatalf("saved record %v does not match PAUSED update %v", rec, paused)
+						}
+					}
+					requireResumeReachesRuntime(t, e, id)
+					resumed := e.out.lastEntry(id)
+					if e.out.count() != n+2 || persistedState(t, e.st, id) != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
+						resumed.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+						t.Fatalf("resume published %v and %d updates, want PAUSED then RUNNING", resumed, e.out.count()-n)
+					}
+				}
+				requireNoSnapshot(t, e, snapID)
+			})
+		}
 	}
-	if !strings.Contains(logs.String(), "could not be recorded as paused") || !strings.Contains(logs.String(), id) {
-		t.Fatalf("no log with the sandbox ID %s and the publication failure:\n%s", id, logs.String())
-	}
-	restoreAgentFile()
 }
