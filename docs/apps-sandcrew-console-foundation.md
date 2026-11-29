@@ -10,7 +10,7 @@ This contract owns the SandCrew web console, component `sandcrew-console`, of [`
 - Deployment: static output on Cloudflare Pages through the [deployment workflow](repository-workflow-contract.md#deployment-workflow). The `deploy` field of `apps/sandcrew/package.json` names the Pages project `sandcrew-console`, and its `buildEnv` maps `PUBLIC_LOGTO_ENDPOINT` to `LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID` to `SANDCREW_CONSOLE_LOGTO_APP_ID`.
 - Server state: React Query with `@connectrpc/connect-query` and the TypeScript bindings of `@delino/sandcrew-protos`.
 - UI components: [`delino-ui`](packages-delino-ui-foundation.md) with light and dark themes.
-- Service worker: one service worker at the site root, only for Web Push. It caches nothing.
+- Service worker: one service worker at the site root, only for Web Push. Rsbuild emits the worker at `/sw.js` with the notification strings from the app catalogs. It caches nothing.
 - Development port: `127.0.0.1:13700` for `dev:app`, behind the portless name `sandcrew.delino` (`https://sandcrew.delino.localhost`), according to the [environment contract](repository-environment-contract.md#frontend-development-urls).
 - The console calls the control plane only through its absolute origin. It reads the origin from `PUBLIC_API_ORIGIN` and uses `https://sandcrew.api.delino.io` when the value is not set.
 - Authentication: a Logto single-page application (`@logto/react`) with the API resource `https://sandcrew.api.delino.io` and the scope `sandcrew:use`, which the console always requests. The auth bridge, the sign-in callback, the unreadable sign-in session guard and the `Unauthenticated` recovery follow the [SandRun console](apps-sandrun-console-foundation.md#interfaces-and-contracts).
@@ -68,6 +68,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 - User settings: vendor credentials per vendor (API key, Claude Code token from `claude setup-token`, or the Codex `auth.json` file), session secrets (name and value), and Web Push. Values are write-only: the page shows only kinds, names and times.
 - Web Push: a "Turn on notifications on this browser" button. The browser permission prompt appears only after the click, and the console asks for the permission before any request, because some browsers (Safari) show the prompt only while the click's transient activation lasts. The console then registers the service worker, subscribes with the VAPID public key of `GetWebPushConfig` and calls `RegisterPushSubscription` with a browser name such as "Firefox on Linux" as the label. The page lists the user's subscriptions and can delete them. A browser without the Push API shows that it does not support notifications, and a browser that blocks notifications for the site shows how to allow them instead of the button.
 - Organization settings (`owner` and `admin`): organization vendor credentials, allowed runner profiles (profiles that are not selectable are shown disabled with their reason), pause delay and paused-session retention (with "Unlimited").
+- Web Push notification copy: the service worker uses the effective console language for the generated title and body, including when all console tabs are closed. If it cannot read a supported preference, it uses the best supported browser language, then English. The title uses the server label when provided.
 - Notification click: opens the chat view of the session from the `organization_id` and `session_id` of the [push payload](servers-sandcrew-api-foundation.md#notifications), or focuses a window that shows it.
 
 ### States and accessibility
@@ -84,7 +85,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ## Storage
 
-- Logto session storage by the Logto browser SDK. The selected organization and the "My sessions" filter in `localStorage`, wrapped in error handling; the console works without them. The selected language is stored under the `localStorage` key `delino.language`.
+- Logto session storage by the Logto browser SDK. The selected organization and the "My sessions" filter in `localStorage`, wrapped in error handling; the console works without them. The selected language is stored under the `localStorage` key `delino.language`. The console also stores the effective language in same-origin IndexedDB for Web Push.
 - No transcript, credential or secret is stored in the browser beyond the React Query memory cache.
 
 ## Security

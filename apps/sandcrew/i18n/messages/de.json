@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "diesen Browser",
   "notifications.turnOff": "Deaktivieren",
   "notifications.turnOffTitle": "Benachrichtigungen für {browser} deaktivieren?",
-  "notifications.turnOffDescription": "SandCrew sendet keine Benachrichtigungen mehr an diesen Browser."
+  "notifications.turnOffDescription": "SandCrew sendet keine Benachrichtigungen mehr an diesen Browser.",
+  "push.turnEnded": "Der Agent wartet auf deine Eingabe.",
+  "push.permissionRequested": "Der Agent bittet um Erlaubnis.",
+  "push.deviceLost": "Die Sitzung wurde beendet, weil ihr Gerät verloren ging.",
+  "push.restoreFailed": "Die Sitzung wurde beendet, weil der gespeicherte Zustand nicht wiederhergestellt werden konnte.",
+  "push.pausedRetentionExpired": "Die Sitzung wurde beendet, weil die Aufbewahrungsfrist für pausierte Sitzungen abgelaufen ist.",
+  "push.bridgeUnsupported": "Die Sitzung wurde beendet, weil sie eine nicht unterstützte Version der Bridge verwendet.",
+  "push.attention": "Deine SandCrew-Sitzung erfordert deine Aufmerksamkeit."
 }

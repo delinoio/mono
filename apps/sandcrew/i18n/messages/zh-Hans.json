@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "此浏览器",
   "notifications.turnOff": "关闭",
   "notifications.turnOffTitle": "要关闭 {browser} 的通知吗？",
-  "notifications.turnOffDescription": "SandCrew 将停止向该浏览器发送通知。"
+  "notifications.turnOffDescription": "SandCrew 将停止向该浏览器发送通知。",
+  "push.turnEnded": "代理正在等待你的输入。",
+  "push.permissionRequested": "代理正在请求权限。",
+  "push.deviceLost": "设备已丢失，会话已结束。",
+  "push.restoreFailed": "无法恢复已保存的状态，会话已结束。",
+  "push.pausedRetentionExpired": "已暂停会话的保留期限已到，会话已结束。",
+  "push.bridgeUnsupported": "此会话使用了不受支持的桥接程序版本，已结束。",
+  "push.attention": "请查看你的 SandCrew 会话。"
 }

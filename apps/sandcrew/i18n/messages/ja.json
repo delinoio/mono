@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "このブラウザー",
   "notifications.turnOff": "オフにする",
   "notifications.turnOffTitle": "{browser}の通知をオフにしますか？",
-  "notifications.turnOffDescription": "SandCrewはそのブラウザーへの通知の送信を停止します。"
+  "notifications.turnOffDescription": "SandCrewはそのブラウザーへの通知の送信を停止します。",
+  "push.turnEnded": "エージェントが入力を待っています。",
+  "push.permissionRequested": "エージェントが権限を求めています。",
+  "push.deviceLost": "デバイスが失われたため、セッションが終了しました。",
+  "push.restoreFailed": "保存した状態を復元できなかったため、セッションが終了しました。",
+  "push.pausedRetentionExpired": "一時停止中のセッションの保持期間が過ぎたため、セッションが終了しました。",
+  "push.bridgeUnsupported": "サポートされていないバージョンのブリッジを使用しているため、セッションが終了しました。",
+  "push.attention": "SandCrew のセッションを確認してください。"
 }
