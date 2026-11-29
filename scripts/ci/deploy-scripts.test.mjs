@@ -1178,6 +1178,9 @@ function runRelease(
 
 const remoteGit = (remote, ...args) => git(remote, ...args);
 
+const remoteRefs = (remote) =>
+  remoteGit(remote, "for-each-ref", "--format=%(refname) %(objectname)");
+
 test("an empty plan publishes no changeset file artifact", { skip }, (t) => {
   const { work } = releaseFixture(t);
   const plan = planRelease(work);
@@ -1233,6 +1236,43 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
   );
   assert.match(result.summary, /`a@0.0.1`/);
 });
+
+test(
+  "release leaves all refs unchanged when the remote rejects a tag",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+    const before = remoteRefs(remote);
+    writeFileSync(
+      join(remote, "hooks/update"),
+      `#!/bin/sh
+if [ "$1" = "refs/tags/a@0.0.1" ]; then
+  echo "Fixture rejected refs/tags/a@0.0.1" >&2
+  exit 1
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const result = runRelease(work, sha, [
+      { name: "a", version: "0.0.1" },
+      { name: "b", version: "0.0.1" },
+    ]);
+    assert.match(result.stderr, /Fixture rejected refs\/tags\/a@0\.0\.1/);
+    assert.equal(
+      remoteRefs(remote),
+      before,
+      "the remote refs must match the snapshot",
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stdout,
+      /The push was rejected although main did not move\./,
+    );
+  },
+);
 
 test("release consumes none-only changesets without tags", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
@@ -1576,10 +1616,6 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
   }
   return { ...fixture, ...plan, sha, tag };
 }
-
-// Every ref of the remote, to prove that a recovery writes nothing.
-const remoteRefs = (remote) =>
-  remoteGit(remote, "for-each-ref", "--format=%(refname) %(objectname)");
 
 function runRecovery(t, state, { env = {}, responses } = {}) {
   const dir = scratch(t);
