@@ -42,11 +42,16 @@ export function Search() {
 export const Link = forwardRef<
   HTMLAnchorElement,
   ComponentProps<typeof BaseLink>
->(({ href, ...props }, ref) => {
+>(({ href, "aria-label": ariaLabel, ...props }, ref) => {
   const lang = useLang();
+  // Rspress 2.1.3 gives the 404 home link a fixed English label. Let its
+  // localized text name the link until Rspress removes that label.
+  const hasDefaultNotFoundLabel =
+    props.className === "rp-not-found__home-link" && ariaLabel === "go to home";
   return (
     <BaseLink
       {...props}
+      aria-label={hasDefaultNotFoundLabel ? undefined : ariaLabel}
       href={href === undefined ? undefined : localizeCrossSiteHref(href, lang)}
       ref={ref}
     />
