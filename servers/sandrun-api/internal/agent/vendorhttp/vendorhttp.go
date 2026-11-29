@@ -37,10 +37,12 @@ import (
 const (
 	// maxBody bounds a JSON response body.
 	maxBody = 4 << 20
-	// maxEventLine bounds one line of an event stream.
-	maxEventLine = 1 << 20
 	// maxEventData bounds the joined data lines of one event.
 	maxEventData = 1 << 20
+	// maxEventLine bounds one wire line while leaving room for the largest
+	// data field prefix, a leading BOM, CRLF, and one scanner lookahead byte.
+	// The decoded event data is still independently limited by maxEventData.
+	maxEventLine = maxEventData + len("data: ") + len("\uFEFF") + 2 + 1
 	// maxErrorBody bounds the body used to check for a known error code.
 	maxErrorBody = 64 << 10
 	// DefaultCallTimeout bounds one unary call when the caller's context has

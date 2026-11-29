@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -1148,6 +1149,56 @@ func TestCursorWatchReconnect(t *testing.T) {
 	}
 	if !strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_reconnect","organization_id"`) || !strings.Contains(w.env.Logs.String(), `"cause":"error"`) {
 		t.Fatal("the reconnect was not logged")
+	}
+}
+
+func TestCursorWatchSSEPayloadBoundary(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+
+	payload := func(req cursorfake.Request, extra int) string {
+		prefix := fmt.Sprintf(`{"id":%q,"createdAtMs":%d,"pad":"`, req.ID, req.CreatedAtMs)
+		return prefix + strings.Repeat("x", limit-len(prefix)-2+extra) + `"}`
+	}
+	frame := func(req cursorfake.Request, extra int) string {
+		return "event: created\r\nid: boundary\r\ndata: " + payload(req, extra) + "\r\n\r\n"
+	}
+
+	valid := w.cursor.AddRequest("bc-at-limit", false)
+	if len(payload(valid, 0)) != limit {
+		t.Fatal("valid fixture does not carry exactly 1 MiB")
+	}
+	if sent := w.cursor.SendRawToStreams(frame(valid, 0)); sent != 1 {
+		t.Fatalf("sent the valid frame to %d streams, want 1", sent)
+	}
+	eventually(t, "the 1 MiB event claim", func() bool { return w.cursor.ClaimCount(valid.ID) == 1 })
+	w.requestBySource(t, valid.ID)
+	if got := w.cursor.ClaimCount(valid.ID); got != 1 {
+		t.Fatalf("valid event claims = %d, want exactly 1", got)
+	}
+
+	overLimit := w.cursor.AddRequest("bc-over-limit", false)
+	afterError := w.cursor.AddRequest("bc-after-error", false)
+	w.cursor.ScriptPages(cursorfake.Page{StreamCursor: "cursor-after-boundary-error"})
+	_, _, streamCursors := w.cursor.WatchCalls()
+	reconnectLists := w.cursor.Lists()
+	raw := frame(overLimit, 1) + frame(afterError, 0)
+	if sent := w.cursor.SendRawToStreams(raw); sent != 1 {
+		t.Fatalf("sent the over-limit frames to %d streams, want 1", sent)
+	}
+	eventually(t, "a watcher reconnect after the parser error", func() bool {
+		_, _, cursors := w.cursor.WatchCalls()
+		return w.cursor.Lists() > reconnectLists && len(cursors) > len(streamCursors)
+	})
+	if got := w.cursor.ClaimCount(overLimit.ID); got != 0 {
+		t.Errorf("over-limit event claims = %d, want 0", got)
+	}
+	if got := w.cursor.ClaimCount(afterError.ID); got != 0 {
+		t.Errorf("event after the over-limit frame claims = %d, want 0", got)
+	}
+	if !strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_reconnect"`) || !strings.Contains(w.env.Logs.String(), `"cause":"error"`) {
+		t.Fatal("the parser error did not use the watcher reconnect path")
 	}
 }
 
