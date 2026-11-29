@@ -54,8 +54,8 @@ func Child(admin, name string) (string, error) {
 }
 
 func appendDatabase(query, name string) string {
-	if query == "" {
-		return "dbname=" + name
+	if query != "" && !strings.HasSuffix(query, "&") {
+		query += "&"
 	}
-	return query + "&dbname=" + name
+	return query + "dbname=" + name
 }
