@@ -507,6 +507,85 @@ func TestReportUsageRejectsBatchBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestReportUsageRejectsBalanceUnderflow(t *testing.T) {
+	t.Parallel()
+	const (
+		org     = "org-1"
+		user    = "owner"
+		account = "ba-1"
+		service = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+		meter   = accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC
+	)
+	start := time.Date(2026, time.March, 31, 22, 55, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	f := New(t, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+	f.AddAccount(account, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
+	client := f.Client()
+	ctx := t.Context()
+	if _, err := client.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+		Service: service, OrganizationId: org, BillingAccountId: account, UserId: user,
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mu.Lock()
+	f.accounts[account].balance = 0
+	f.mu.Unlock()
+
+	firstWindow := start.Add(5 * time.Minute)
+	secondWindow := start.Add(10 * time.Minute)
+	send := func(window time.Time) (*connect.Response[accountsv1.ReportUsageResponse], error) {
+		return client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{{
+			Service: service, OrganizationId: org, Meter: meter, WindowStart: timestamppb.New(window),
+			Quantity: 1, AmountUsdMicros: math.MaxInt64,
+		}}}))
+	}
+	elapsed.Store(int64(15 * time.Minute))
+
+	assertAccepted := func(window time.Time, duplicate bool) {
+		t.Helper()
+		resp, err := send(window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := &accountsv1.UsageReportResult{
+			Service: service, OrganizationId: org, Meter: meter, WindowStart: timestamppb.New(window),
+			Duplicate: duplicate, BillingAccountId: account,
+		}
+		if got := resp.Msg.GetResults(); len(got) != 1 || !proto.Equal(got[0], want) {
+			t.Fatalf("ReportUsage results = %v, want [%v]", got, want)
+		}
+	}
+	assertAccepted(firstWindow, false)
+	status := f.Status(org)
+	assertState := func() {
+		t.Helper()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if got := f.accounts[account].balance; got != -math.MaxInt64 {
+			t.Errorf("balance = %d, want %d", got, int64(-math.MaxInt64))
+		}
+		if got := f.links[org].status; !proto.Equal(got, status) {
+			t.Errorf("status = %v, want %v", got, status)
+		}
+		monthlyKey := usageKey{org: org, meter: meter, month: utcMonth(firstWindow)}
+		if want := [2]int64{1, math.MaxInt64}; len(f.usage) != 1 || f.usage[monthlyKey] != want {
+			t.Errorf("monthly usage = %v, want only %v for the first report", f.usage, want)
+		}
+		firstKey := usageReportKey{service: service, org: org, meter: meter, windowStart: firstWindow}
+		if want := (usageAttribution{billingAccountID: account}); len(f.reported) != 1 || f.reported[firstKey] != want {
+			t.Errorf("report identities = %v, want only %v for the first report", f.reported, want)
+		}
+	}
+	assertState()
+	if _, err := send(secondWindow); connect.CodeOf(err) != connect.CodeInternal {
+		t.Errorf("ReportUsage error = %v, want Internal", err)
+	}
+	assertState()
+	assertAccepted(firstWindow, true)
+	assertState()
+}
+
 func TestReportUsageFailureInjectionPrecedesValidation(t *testing.T) {
 	t.Parallel()
 	var reads atomic.Int64
