@@ -4101,32 +4101,67 @@ func TestLockSnapshotImportSerializesOneIDOnly(t *testing.T) {
 }
 
 func TestLockSnapshotImportWaitEndsWithItsContext(t *testing.T) {
-	e := newEnv(t)
-	id, _ := uuidv7.NewString()
-	unlock, err := e.m.LockSnapshotImport(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, err = e.m.LockSnapshotImport(ctx, id)
-	var ce *CommandError
-	if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-		t.Fatalf("canceled wait = %v", err)
-	}
-	// The canceled waiter does not break the holder's lock or leak its entry.
-	unlock()
-	e.m.mu.Lock()
-	left := len(e.m.importLocks)
-	e.m.mu.Unlock()
-	if left != 0 {
-		t.Fatalf("%d import locks remain after every release", left)
-	}
-	again, err := e.m.LockSnapshotImport(context.Background(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again()
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		id, _ := uuidv7.NewString()
+		unlock, err := e.m.LockSnapshotImport(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(unlock)
+
+		e.m.mu.Lock()
+		holder := e.m.importLocks[id]
+		e.m.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = e.m.LockSnapshotImport(ctx, id)
+		var ce *CommandError
+		if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+			t.Fatalf("timed-out wait = %v, want ABORTED", err)
+		}
+		if ctx.Err() != context.DeadlineExceeded {
+			t.Fatal("wait returned before its deadline")
+		}
+
+		e.m.mu.Lock()
+		current := e.m.importLocks[id]
+		e.m.mu.Unlock()
+		if holder == nil || current != holder {
+			t.Fatal("timed-out waiter removed or replaced the holder's import lock entry")
+		}
+
+		nextCtx, cancelNext := context.WithTimeout(t.Context(), time.Second)
+		defer cancelNext()
+		acquired := make(chan error, 1)
+		go func() {
+			release, err := e.m.LockSnapshotImport(nextCtx, id)
+			if err == nil {
+				release()
+			}
+			acquired <- err
+		}()
+
+		synctest.Wait()
+		select {
+		case err := <-acquired:
+			t.Fatalf("third import returned before the holder released the lock: %v", err)
+		default:
+		}
+
+		unlock()
+		if err := <-acquired; err != nil {
+			t.Fatalf("third import could not acquire the released lock: %v", err)
+		}
+
+		e.m.mu.Lock()
+		left := len(e.m.importLocks)
+		e.m.mu.Unlock()
+		if left != 0 {
+			t.Fatalf("%d import locks remain after every release", left)
+		}
+	})
 }
 
 func TestLockSnapshotImportCanceledContextAbortsWithFreeLock(t *testing.T) {
