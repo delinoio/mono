@@ -3419,6 +3419,7 @@ function setupVps(
   {
     old = [],
     oldByService = { [args[0]]: old },
+    oldAlias = `${args[0]}-old`,
     envFile = "LOG_LEVEL=info\n",
     route,
     deploymentUuid = vpsDeploymentUuid,
@@ -3526,8 +3527,8 @@ case "$1" in
       *) exit 1 ;;
     esac ;;
   network)
-    # The generic VPS fixture has no attached endpoints with upstream aliases.
-    [[ "$2" == inspect ]] || exit 1 ;;
+    [[ "$2" == inspect ]] || exit 1
+    printf "%s\\n" "\${STUB_ATTACHED_IDS:-}" ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3559,6 +3560,29 @@ case "$1" in
       if [[ "\${STUB_INVENTORY_REMAINS:-0}" == 1 || ! -f "$STUB_DIR/removed-$id" ]]; then echo "$id"; fi
     done ;;
   inspect)
+    if [[ "$2" == --type && "$4" != --format ]]; then
+      set -o pipefail
+      for id in "\${@:4}"; do
+        if [[ -f "$STUB_DIR/container-$id.json" ]]; then
+          cat "$STUB_DIR/container-$id.json"
+          continue
+        fi
+        [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" $id "* ]] || exit 1
+        image="${olderImage}"
+        for pair in \${STUB_OLD_IMAGES:-}; do
+          [[ "\${pair%%=*}" != "$id" ]] || image="\${pair#*=}"
+        done
+        name="$id"
+        [[ "$id" != old1 ]] || name="$STUB_OLD_ALIAS"
+        jq -n --arg id "$id" --arg name "$name" --arg image "$image" \\
+          --arg service "$STUB_INVENTORY_SERVICE" '{
+          Id: $id, Name: ("/" + $name), Image: ($image | split("@")[1]),
+          Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": "none"}},
+          NetworkSettings: {Networks: {delino: {Aliases: [$name]}}}
+        }'
+      done | jq -s .
+      exit
+    fi
     case "$3" in
       *State.Status*Image*) echo "running ${olderImage.split("@")[1]}" ;;
       *Config.Env*)
@@ -3594,6 +3618,27 @@ case "$1" in
     code="\${STUB_RUN_EXIT:-0}"
     [[ "\$1" == run ]] || code="\${STUB_CREATE_EXIT:-0}"
     [[ "\$code" == 0 ]] || echo "docker: Error response from daemon: OCI runtime create failed" >&2
+    if [[ "$code" == 0 ]]; then
+      image="\${@: -1}"
+      while (( $# > 1 )); do
+        case "$1" in
+          --name) name="$2" ;;
+          --network-alias) alias="$2" ;;
+          --label)
+            case "$2" in
+              io.delino.service=*) service="\${2#*=}" ;;
+              io.delino.env-snapshot=*) snapshot="\${2#*=}" ;;
+            esac ;;
+        esac
+        shift
+      done
+      jq -n --arg name "$name" --arg alias "$alias" --arg image "$image" \\
+        --arg service "$service" --arg snapshot "$snapshot" '{
+        Id: $name, Name: ("/" + $name), Image: ($image | split("@")[1]),
+        Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": $snapshot}},
+        NetworkSettings: {Networks: {delino: {Aliases: [$alias]}}}
+      }' > "$STUB_DIR/container-$name.json"
+    fi
     exit "\$code" ;;
   exec)
     if [[ "$4" == ownsand-rollback ]]; then
@@ -3688,7 +3733,9 @@ case "$1" in
   image)
     case "$2" in
       inspect)
-        if [[ "$4" == '{{.Id}}' ]]; then
+        if [[ "$4" == '{{json .Config.Env}}' ]]; then
+          echo '["PATH=/usr/bin"]'
+        elif [[ "$4" == '{{.Id}}' ]]; then
           echo "\${STUB_IMAGE_ID:-\${5##*@}}"
         elif [[ " \${STUB_UNLABELLED_IMAGES:-} " != *" $5 "* ]]; then
           case "$4" in
@@ -3740,6 +3787,7 @@ esac`,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
     STUB_DIR: dir,
     STUB_INVENTORY_SERVICE: args[0],
+    STUB_OLD_ALIAS: oldAlias,
     STUB_SEEDED_INVENTORY: Object.entries(oldByService)
       .map(([name, ids]) => `${name} ${ids.join(" ")}`)
       .join("\n"),
@@ -3867,7 +3915,9 @@ test(
     const second = runVps(t, undefined, {
       old: ["old1"],
       route,
+      oldAlias: route.match(upstream)[1].split(":")[0],
       deploymentUuid: secondUuid,
+      env: { STUB_OLD_IMAGES: `old1=${vpsImage}` },
     });
     assert.equal(second.status, 0, second.stderr);
     assert.ok(second.calls.some(isProxyLoad));
@@ -3922,7 +3972,8 @@ test(
   { skip: skipVps },
   (t) => {
     const legacyID = oldestImage.split("@")[1];
-    const route = "# old route\n";
+    const route =
+      "api.example.com {\n reverse_proxy accounts-api-old:8080\n}\n";
     const setup = setupVps(t, accountsArgs, {
       old: ["old1", "legacy"],
       state: `${oldestImage}\n`,
@@ -4422,7 +4473,7 @@ test(
         [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
         {
           old: ["old1"],
-          route: "api.example.com {\n\treverse_proxy before:8080\n}\n",
+          route: "api.example.com {\n\treverse_proxy sandrun-api-old:8080\n}\n",
           state: `${vpsImage}\n`,
           env: {
             STUB_UNLABELLED_IMAGES: olderImage,
@@ -4575,7 +4626,7 @@ const udpArgs = [
 
 const ownsandArgs = ["ownsand-api", ...udpArgs.slice(1)];
 const ownsandRoute =
-  "api.example.com {\n  reverse_proxy h2c://ownsand-old:8080\n}\n";
+  "api.example.com {\n  reverse_proxy ownsand-api-old:8080\n}\n";
 const ownsandCurrent = "state/ownsand-api.current";
 const ownsandSite = "caddy/sites/ownsand-api.caddy";
 
@@ -6632,6 +6683,7 @@ test(
     const result = await next.done;
     assert.equal(result.status, 0, result.stderr);
     assert.equal(setup.read("state/api.current"), `${concurrentImage}\n`);
+    assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
     assert.deepEqual(
       setup.calls().filter((call) => /^docker rm /.test(call)),
       ["docker rm old1", `docker rm ${retained}`],
@@ -6653,6 +6705,173 @@ test(
       activeDial(setup.dir),
       `api-${nextUuid.replaceAll("-", "")}:8080`,
     );
+  },
+);
+
+test(
+  "vps deploy records the live snapshot after an unconfirmed switch",
+  { skip: skipVps },
+  (t) => {
+    const hostnames = "api.example.com,relay.example.com";
+    const initial = `${olderImage}\n`;
+    const previous = `${oldestImage}\n`;
+    const b = snapshotArgs();
+    b[3] = hostnames;
+    b[5] = udpArgs[5];
+    const setup = setupVps(t, b, {
+      old: ["old1"],
+      route: oldApiRoute,
+      state: initial,
+      previous,
+    });
+    const lost = executeVps(
+      setup,
+      b,
+      { STUB_RELOAD: "lost-applied", STUB_ADMIN: "unavailable" },
+      undefined,
+      snapshotEnv,
+    );
+    assert.equal(lost.status, 1, lost.stderr);
+    assert.match(lost.stderr, /route switch for api is unresolved/);
+    assert.equal(activeDial(setup.dir, "relay.example.com"), expectedApiDial);
+    assert.equal(lost.read("state/api.current"), initial);
+    assert.equal(lost.read("state/api.previous"), previous);
+    let retained = lost.calls
+      .find((call) => call.startsWith("docker create "))
+      .split(" ")[3];
+
+    for (const byte of ["a", "b"]) {
+      writeFileSync(join(setup.dir, "id-source"), byte.repeat(32));
+      const retry = executeVps(setup, b, {
+        STUB_OLD_IDS: `old1 ${retained}`,
+        STUB_RUNNING_IDS: retained,
+      });
+      assert.equal(retry.status, 0, retry.stderr);
+      assert.equal(retry.read("state/api.current"), `${b[1]}\n${b[6]}\n`);
+      assert.equal(retry.read("state/api.previous"), initial);
+      retained = retry.calls
+        .find((call) => call.startsWith("docker create "))
+        .split(" ")[3];
+    }
+
+    const nextEnv = "LOG_LEVEL=trace\n";
+    const c = [...b];
+    c[6] = `sha256:${createHash("sha256").update(nextEnv).digest("hex")}`;
+    writeFileSync(join(setup.dir, "id-source"), "c".repeat(32));
+    const next = executeVps(
+      setup,
+      c,
+      {
+        STUB_OLD_IDS: retained,
+        STUB_RUNNING_IDS: retained,
+      },
+      undefined,
+      nextEnv,
+    );
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(next.read("state/api.current"), `${c[1]}\n${c[6]}\n`);
+    const record = next.read("state/api.previous");
+    assert.equal(record, `${b[1]}\n${b[6]}\n`);
+    retained = next.calls
+      .find((call) => call.startsWith("docker create "))
+      .split(" ")[3];
+
+    writeFileSync(join(setup.dir, "id-source"), "d".repeat(32));
+    const [image, env] = record.trimEnd().split("\n");
+    const rollback = executeVps(setup, [c[0], image, ...c.slice(2, 6), env], {
+      STUB_OLD_IDS: retained,
+      STUB_RUNNING_IDS: retained,
+    });
+    assert.equal(rollback.status, 0, rollback.stderr);
+    assert.equal(rollback.read("state/api.current"), record);
+    assert.equal(rollback.read("state/api.previous"), `${c[1]}\n${c[6]}\n`);
+    assert.equal(
+      activeDial(setup.dir, "relay.example.com"),
+      `api-${"d".repeat(32)}:8080`,
+    );
+  },
+);
+
+test(
+  "vps deploy verifies the outgoing legacy env before loading a route",
+  { skip: skipVps },
+  (t) => {
+    for (const scenario of [
+      "verified",
+      "ambiguous env",
+      "unreadable",
+      "ambiguous alias",
+      "stale ETag",
+    ]) {
+      const current = `${vpsImage}\n`;
+      const previous = `${oldestImage}\n`;
+      const oldEnv = "LOG_LEVEL=warn\n";
+      const hash = (content) =>
+        createHash("sha256").update(content).digest("hex");
+      const digest = hash(oldEnv);
+      const setup = setupVps(t, udpArgs, {
+        old: ["old1"],
+        route: oldApiRoute,
+        state: current,
+        previous,
+        prepare(root) {
+          const snapshots = join(root, "env/api");
+          mkdirSync(snapshots);
+          writeFileSync(join(snapshots, `${digest}.env`), oldEnv);
+          if (scenario === "ambiguous env") {
+            const duplicate = oldEnv.trimEnd();
+            writeFileSync(join(snapshots, `${hash(duplicate)}.env`), duplicate);
+          }
+        },
+      });
+      const old = {
+        Id: "old1",
+        Name: "/old1",
+        Image: olderImage.split("@")[1],
+        Config: {
+          Image: olderImage,
+          Labels: { "io.delino.service": "api" },
+          Env: ["PATH=/usr/bin", "ADDR=:8080", "LOG_LEVEL=warn"],
+        },
+        NetworkSettings: { Networks: { delino: { Aliases: ["api-old"] } } },
+      };
+      if (scenario !== "unreadable") {
+        writeFileSync(
+          join(setup.dir, "container-old1.json"),
+          JSON.stringify(old),
+        );
+      }
+      if (scenario === "ambiguous alias") {
+        writeFileSync(
+          join(setup.dir, "container-external.json"),
+          JSON.stringify({ ...old, Id: "external" }),
+        );
+      }
+      const result = executeVps(setup, udpArgs, {
+        STUB_INSPECT_IMAGE_FAIL: scenario === "unreadable" ? "old1" : "",
+        STUB_ATTACHED_IDS: scenario === "ambiguous alias" ? "external" : "",
+        STUB_CADDY_STALE: scenario === "stale ETag" ? "1" : "",
+      });
+      if (scenario === "verified") {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+          result.read("state/api.previous"),
+          `${olderImage}\nsha256:${digest}\n`,
+        );
+        continue;
+      }
+      assert.equal(result.status, 1, scenario);
+      assert.equal(
+        result.calls.some(isProxyLoad),
+        scenario === "stale ETag",
+        scenario,
+      );
+      assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute, scenario);
+      assert.equal(result.read("state/api.current"), current, scenario);
+      assert.equal(result.read("state/api.previous"), previous, scenario);
+      assert.ok(result.calls.includes("docker start old1"), scenario);
+      assert.ok(!result.calls.includes("docker rm old1"), scenario);
+    }
   },
 );
 
@@ -6888,11 +7107,17 @@ test(
     );
     // The second run is the direct rollback of the documentation: another
     // image of the same service while the first deployment still runs.
+    const running = setup
+      .calls()
+      .find((call) => call.startsWith("docker run "))
+      .match(/ --name (\S+)/)[1];
+    writeFileSync(join(setup.dir, "id-source"), "c".repeat(32));
     const second = await startContendingVps(
       t,
       setup,
       ["api", concurrentImage, "8080", "api.example.com", "http1", "none"],
       "api.lock",
+      { STUB_OLD_IDS: running },
     );
     assert.deepEqual(
       setup.calls().filter((call) => call.includes(concurrentImage)),
@@ -9223,6 +9448,7 @@ async function startPausedApiReload(
 ) {
   const setup = setupVps(t, apiArgs, {
     route,
+    old: route === oldApiRoute ? ["old1"] : [],
     stubs: { mv: loggingMv },
     prepare: (deployRoot) =>
       writeFileSync(join(deployRoot, "env", "worker.env"), "LOG_LEVEL=info\n"),
@@ -9294,7 +9520,7 @@ test(
       { name: "signal during the fresh probe", signal: "SIGTERM" },
     ]) {
       await t.test(name, async (t) => {
-        const route = "api.example.com {\n\treverse_proxy before:8080\n}\n";
+        const route = oldApiRoute;
         const state = `${olderImage}\n`;
         const previous = `${oldestImage}\n`;
         const args = [...httpArgs.slice(0, -1), udp];
@@ -9472,13 +9698,8 @@ test(
       await t.test(
         existing ? "replacement route and UDP recovery" : "first route",
         (t) => {
-          const workerEnv = existing
-            ? {
-                STUB_INVENTORY_SERVICE: workerArgs[0],
-                STUB_OLD_IDS: "worker-old",
-                STUB_RUNNING_IDS: "worker-old",
-              }
-            : {};
+          const workerEnv = {};
+          let workerContainer;
           const worker = existing
             ? [...workerArgs.slice(0, -1), "9001"]
             : workerArgs;
@@ -9497,6 +9718,14 @@ test(
               ...worker.slice(2),
             ]);
             assert.equal(seed.status, 0, seed.stderr);
+            workerContainer = seed.calls
+              .find((call) => call.startsWith("docker create "))
+              .match(/ --name (\S+)/)[1];
+            Object.assign(workerEnv, {
+              STUB_INVENTORY_SERVICE: worker[0],
+              STUB_OLD_IDS: workerContainer,
+              STUB_RUNNING_IDS: workerContainer,
+            });
           }
 
           const lost = executeVps(setup, apiArgs, {
@@ -9554,10 +9783,10 @@ test(
             ),
             existing
               ? [
-                  "docker stop --time 30 worker-old",
+                  `docker stop --time 30 ${workerContainer}`,
                   `docker start ${replacement}`,
                   `docker rm --force ${replacement}`,
-                  "docker start worker-old",
+                  `docker start ${workerContainer}`,
                 ]
               : [`docker rm --force ${replacement}`],
           );
@@ -9627,6 +9856,7 @@ const workerRelayArgs = [
 // the live configuration has both routes.
 function setupWorkerRelay(t) {
   const setup = setupVps(t, apiArgs, {
+    old: ["old1"],
     route: oldApiRoute,
     state: `${olderImage}\n`,
     prepare: (root) =>
