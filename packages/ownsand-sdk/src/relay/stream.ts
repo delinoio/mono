@@ -276,23 +276,21 @@ export async function* watchedRelayStream<T>(
         return;
       }
       lastActivity = clock.now();
-      if (
-        acceptanceBound &&
-        !stopDeadline.signal.aborted &&
-        acceptanceBound.isAccepted(result.value)
-      ) {
+      if (acceptanceBound && !stopDeadline.signal.aborted) {
         callerSignal?.throwIfAborted();
         const reason = call.signal.reason;
         if (reason instanceof AcceptanceDeadlineError) {
           throw reason;
         }
-        // The accepted frame can reach this handler before the deadline timer.
+        // A frame can reach this handler before the deadline timer fires.
         if (acceptanceBound.window.remainingMs() <= 0) {
           const error = new AcceptanceDeadlineError(acceptanceDeadlineMessage);
           call.abort(error);
           throw error;
         }
-        stopDeadline.abort();
+        if (acceptanceBound.isAccepted(result.value)) {
+          stopDeadline.abort();
+        }
       }
       holding = true;
       terminalYielded = isTerminal?.(result.value) === true;

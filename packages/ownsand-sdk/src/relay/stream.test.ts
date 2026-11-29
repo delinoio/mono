@@ -168,14 +168,17 @@ describe("relayCallWithDeadline caller signal listeners", () => {
 });
 
 describe("watchedRelayStream acceptance deadline", () => {
+  const frames = ["accepted", "keepalive", "data", "terminal"];
   test.each([
-    { elapsed: 59_999, canceled: false },
-    { elapsed: 60_000, canceled: false },
-    { elapsed: 60_001, canceled: false },
-    { elapsed: 60_000, canceled: true },
+    { frame: "accepted", elapsed: 59_999, canceled: false },
+    ...frames.flatMap((frame) => [
+      { frame, elapsed: 60_000, canceled: false },
+      { frame, elapsed: 60_001, canceled: false },
+      { frame, elapsed: 60_000, canceled: true },
+    ]),
   ])(
-    "handles acceptance at $elapsed ms before timer dispatch (canceled: $canceled)",
-    async ({ elapsed, canceled }) => {
+    "handles $frame at $elapsed ms before timer dispatch (canceled: $canceled)",
+    async ({ frame, elapsed, canceled }) => {
       const { clock, ctx } = setup();
       let now = 0;
       const clockWithoutTimerDispatch = {
@@ -189,7 +192,6 @@ describe("watchedRelayStream acceptance deadline", () => {
       const reason = new Error("caller stop");
       const reply = Promise.withResolvers<string>();
       let callSignal: AbortSignal | undefined;
-      let acceptedChecks = 0;
       const stream = watchedRelayStream(
         { ...ctx, clock: clockWithoutTimerDispatch },
         "g",
@@ -201,17 +203,14 @@ describe("watchedRelayStream acceptance deadline", () => {
         },
         {
           window,
-          isAccepted(value) {
-            acceptedChecks++;
-            return value === "accepted";
-          },
+          isAccepted: (value) => value === "accepted",
         },
       );
       const first = stream.next();
       now = elapsed;
       if (canceled) caller.abort(reason);
       expect(clock.now()).toBe(0);
-      reply.resolve("accepted");
+      reply.resolve(frame);
 
       if (canceled) {
         await expect(first).rejects.toBe(reason);
@@ -228,7 +227,6 @@ describe("watchedRelayStream acceptance deadline", () => {
         expect(callSignal?.aborted).toBe(false);
       }
       await expect(stream.next()).resolves.toMatchObject({ done: true });
-      expect(acceptedChecks).toBe(1);
       expect(count(caller.signal)).toBe(0);
     },
   );
