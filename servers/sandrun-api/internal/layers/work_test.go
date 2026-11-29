@@ -1711,6 +1711,18 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				t.Logf("OwnSand had %v until its deadline and observed %v. The runner, teardown target and credential remained available.", remaining, wantCause)
 
 				w.fake.SetDeleteHook(nil)
+				if scenario.name == "success" {
+					w.fake.SetSandboxState(w.osOrg, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETING)
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = true })
+					wantCode(t, "teardown while sandbox deletion is pending", teardown(t.Context()), connect.CodeUnavailable)
+					assertRunner(sandrunv1.RunnerState_RUNNER_STATE_DELETING)
+					var keptKey []byte
+					if err := pool.QueryRow(t.Context(), "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&keptKey); err != nil || !bytes.Equal(key, keptKey) {
+						t.Fatalf("pending deletion did not retain the link and key: %v", err)
+					}
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
+					t.Log("OwnSand returned DELETING without an RPC error. SandRun kept the runner's original sandbox ID and the OwnSand key.")
+				}
 				wantActive := 0
 				if scenario.retryCode != 0 {
 					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
@@ -1724,10 +1736,17 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				}
 				retry, cancelRetry := context.WithTimeout(t.Context(), watchdog)
 				defer cancelRetry()
+				beforeRetry := w.fake.Calls("DeleteSandbox")
+				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+					if id != sandboxID {
+						t.Errorf("retried sandbox ID = %s, want %s", id, sandboxID)
+					}
+					return nil
+				})
 				if err := teardown(retry); err != nil {
 					t.Fatalf("retry teardown: %v", err)
 				}
-				if calls, active := w.fake.Calls("DeleteSandbox"), w.fake.Active(w.osOrg); calls != 1 || active != wantActive {
+				if calls, active := w.fake.Calls("DeleteSandbox")-beforeRetry, w.fake.Active(w.osOrg); calls != 1 || active != wantActive {
 					t.Fatalf("retry made %d delete calls and left %d active sandboxes, want 1 and %d", calls, active, wantActive)
 				}
 				var orgExists, linkExists, profileExists bool
@@ -1754,9 +1773,13 @@ func TestDeleteSandboxRetry(t *testing.T) {
 		name        string
 		revokeKey   bool
 		activeAfter int
+		pending     ownsandv1.SandboxState
+		terminal    ownsandv1.SandboxState
 	}{
 		{name: "key revoked before retry", revokeKey: true, activeAfter: 1},
 		{name: "OwnSand recovers"},
+		{name: "deleting then deleted", pending: ownsandv1.SandboxState_SANDBOX_STATE_DELETING, terminal: ownsandv1.SandboxState_SANDBOX_STATE_DELETED},
+		{name: "unreachable then failed", pending: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE, terminal: ownsandv1.SandboxState_SANDBOX_STATE_FAILED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
@@ -1764,9 +1787,21 @@ func TestDeleteSandboxRetry(t *testing.T) {
 			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 			session := w.createSession(t, member, profileID)
 			session = w.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
-			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-				o.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))
+			sandboxID := w.runner(t, session.GetRunnerId()).GetOwnsandSandboxId()
+			w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+				if id != sandboxID {
+					t.Errorf("delete sandbox ID = %s, want %s", id, sandboxID)
+				}
+				return nil
 			})
+			if tc.pending != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+				w.fake.SetSandboxState(w.osOrg, sandboxID, tc.pending)
+				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = true })
+			} else {
+				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+					o.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))
+				})
+			}
 			_, err := member.DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
 				OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(),
 			}))
@@ -1776,9 +1811,13 @@ func TestDeleteSandboxRetry(t *testing.T) {
 
 			eventually(t, "a deletion retry after the RPC", func() bool { return w.fake.Calls("DeleteSandbox") >= 2 })
 			before := w.runner(t, session.GetRunnerId())
-			if before.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || before.GetOwnsandSandboxId() == "" ||
+			if before.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || before.GetOwnsandSandboxId() != sandboxID ||
 				before.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
-				t.Fatalf("runner after unavailable error: %v", before)
+				t.Fatalf("runner after incomplete delete: %v", before)
+			}
+			if tc.pending != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+				t.Logf("OwnSand returned %s on repeated calls. The runner stayed DELETING with the original sandbox ID.", tc.pending)
+				w.fake.SetSandboxState(w.osOrg, sandboxID, tc.terminal)
 			}
 			if tc.revokeKey {
 				w.fake.RevokeKey(w.osOrg)
@@ -2093,8 +2132,8 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					var keptKey []byte
 					err := pool.QueryRow(ctx, `SELECT r.sandbox_cleanup, l.removing, l.api_key_ciphertext
 						FROM organizations o JOIN runners r USING (organization_id) JOIN ownsand_links l USING (organization_id)
-						WHERE o.organization_id = $1 AND r.runner_id = $2`,
-						w.org.ID, runnerID).Scan(&pending, &removing, &keptKey)
+						WHERE o.organization_id = $1 AND r.runner_id = $2 AND r.ownsand_sandbox_id = $3`,
+						w.org.ID, runnerID, sandboxID).Scan(&pending, &removing, &keptKey)
 					if err != nil || !pending || removing || !bytes.Equal(key, keptKey) {
 						t.Fatalf("teardown did not retain the organization, pending runner and key: pending=%v removing=%v same key=%v err=%v",
 							pending, removing, bytes.Equal(key, keptKey), err)
@@ -2108,6 +2147,27 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 
 				wantActive := 0
 				switch scenario {
+				case "retry":
+					w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+						if id != sandboxID {
+							t.Errorf("retried sandbox ID = %s, want %s", id, sandboxID)
+						}
+						return nil
+					})
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+						o.DeleteError = nil
+						o.DeletePending = true
+					})
+					for _, state := range []ownsandv1.SandboxState{
+						ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+						ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE,
+					} {
+						w.fake.SetSandboxState(w.osOrg, sandboxID, state)
+						wantCode(t, "teardown while terminal runner's sandbox reports "+state.String(), remove(), connect.CodeUnavailable)
+						assertRetained()
+						t.Logf("OwnSand returned %s. Teardown kept the cleanup mark and the OwnSand key.", state)
+					}
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
 				case "already removed":
 					w.fake.EndSandbox(w.osOrg, sandboxID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 					setDeleteError(connect.NewWireError(connect.CodeNotFound, errors.New("sandbox already removed")))
@@ -2130,8 +2190,6 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					if _, err := pool.Exec(ctx, "DROP TRIGGER refuse_cleanup ON runners"); err != nil {
 						t.Fatal(err)
 					}
-				default:
-					setDeleteError(nil)
 				}
 				if err := remove(); err != nil {
 					t.Fatal(err)
