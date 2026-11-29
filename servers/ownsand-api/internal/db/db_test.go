@@ -3,10 +3,13 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"reflect"
 	"slices"
@@ -229,6 +232,60 @@ func embeddedVersions(t *testing.T) []int64 {
 		versions = append(versions, v)
 	}
 	return versions
+}
+
+func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	// Force migration 4 to fail after migrations 2 and 3 have committed.
+	if _, err := d.Pool.Exec(ctx, "ALTER TABLE snapshots ADD COLUMN export_command_id uuid"); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	err = d.Migrate(ctx, logger)
+	var partial *goose.PartialError
+	if !errors.As(err, &partial) || partial.Failed.Source.Version != 4 ||
+		!strings.Contains(err.Error(), "SQLSTATE 42701") {
+		t.Fatalf("Migrate error = %v, want a duplicate column error for migration 4", err)
+	}
+
+	rows, err := d.Pool.Query(ctx, "SELECT version_id FROM goose_db_version WHERE is_applied ORDER BY version_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{0, 1, 2, 3}; !slices.Equal(versions, want) {
+		t.Errorf("recorded versions = %v, want %v", versions, want)
+	}
+
+	var logged []int64
+	decoder := json.NewDecoder(&logs)
+	for decoder.More() {
+		var record struct {
+			Message string `json:"msg"`
+			Version int64  `json:"version"`
+		}
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Message == "db_migration_applied" {
+			logged = append(logged, record.Version)
+		}
+	}
+	if want := []int64{2, 3}; !slices.Equal(logged, want) {
+		t.Errorf("logged migration versions = %v, want %v", logged, want)
+	}
 }
 
 func TestEmbeddedMigrationsLoadWithoutDatabase(t *testing.T) {

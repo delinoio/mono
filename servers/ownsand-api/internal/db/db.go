@@ -170,6 +170,11 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	} else {
 		results, err = provider.UpTo(ctx, maxVersion)
 	}
+	// Goose reports committed results through PartialError if a later migration fails.
+	var partial *goose.PartialError
+	if errors.As(err, &partial) {
+		results = partial.Applied
+	}
 	for _, r := range results {
 		if r.Error != nil {
 			continue
