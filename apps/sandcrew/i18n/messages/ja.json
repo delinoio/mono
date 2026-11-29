@@ -209,6 +209,7 @@
   "newSession.noCredential": "{vendor} の認証情報が、あなたにも組織にもありません。セッションを開始する前に、API キーまたはトークンを追加してください。",
   "newSession.addCredential": "個人設定で認証情報を追加",
   "newSession.runnerProfile": "ランナープロファイル",
+  "newSession.error.runnerProfile": "このランナープロファイルは利用できなくなりました。別のプロファイルを選択してください。",
   "newSession.loadingOptions": "エージェントのオプションを読み込み中",
   "newSession.error.options": "エージェントのオプションを読み込めませんでした。",
   "newSession.mode": "モード",

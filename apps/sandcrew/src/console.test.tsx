@@ -23,6 +23,7 @@ import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import {
   GetOrganizationSettingsResponseSchema,
+  ListRunnerProfilesResponseSchema,
   OrganizationSchema,
   OrganizationService,
   UpdateOrganizationSettingsResponseSchema,
@@ -675,11 +676,13 @@ describe("new-session form", () => {
     const create = calls.find((c) => c.method === "CreateSession")!.input as {
       firstMessage: string;
       label: string;
+      runnerProfileId: string;
       sessionSecretIds: string[];
       configOptions: { configOptionId: string; valueId: string }[];
     };
     expect(create.firstMessage).toBe("Clone the repository");
     expect(create.label).toBe("Clone");
+    expect(create.runnerProfileId).toBe(MOCK_IDS.linuxProfile);
     expect(create.sessionSecretIds).toHaveLength(1);
     expect(create.configOptions).toEqual([
       expect.objectContaining({ configOptionId: "model", valueId: "opus" }),
@@ -687,6 +690,144 @@ describe("new-session form", () => {
     expect(
       await screen.findByText("I read your message: Clone the repository"),
     ).toBeTruthy();
+  });
+
+  test.each([
+    {
+      change: "missing",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+    {
+      change: "disallowed",
+      selectedId: MOCK_IDS.linuxProfile,
+      selectedName: "Linux 4 vCPU",
+      replacementId: MOCK_IDS.macosProfile,
+      replacementName: "macOS 4 vCPU",
+    },
+    {
+      change: "unselectable",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+  ])(
+    "requires a replacement when an explicit profile becomes $change",
+    async ({
+      change,
+      selectedId,
+      selectedName,
+      replacementId,
+      replacementName,
+    }) => {
+      const mock = createMockTransport({ agentStepMs: 5 });
+      const otherAdmin = createClient(OrganizationService, mock);
+      let reorder = false;
+      let changed = false;
+      const { transport, calls } = recording({
+        ...mock,
+        async unary(method, ...rest) {
+          const response = await mock.unary(method, ...rest);
+          if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+            const profiles = response.message.profiles;
+            if (reorder) profiles.reverse();
+            if (changed && change === "missing") {
+              response.message.profiles = profiles.filter(
+                (profile) => profile.runnerProfileId !== selectedId,
+              );
+            }
+            if (changed && change === "unselectable") {
+              const profile = profiles.find(
+                (profile) => profile.runnerProfileId === selectedId,
+              );
+              if (profile) profile.selectable = false;
+            }
+          }
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      const refresh = () =>
+        act(() => invalidateServices(queryClient, OrganizationService));
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+      const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message",
+      });
+      const label = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Label (optional)",
+      });
+      const picker = screen.getByRole("combobox", { name: "Runner profile" });
+      await type(message, "Keep this message");
+      await type(label, "Keep this label");
+      expect(picker.textContent).toContain("Linux 4 vCPU");
+      await choose(picker, selectedName);
+
+      reorder = true;
+      await refresh();
+      expect(picker.textContent).toContain(selectedName);
+
+      changed = true;
+      if (change === "disallowed") {
+        await otherAdmin.updateOrganizationSettings({
+          organizationId: ACME,
+          settings: { allowedRunnerProfileIds: [replacementId] },
+          updateMask: { paths: ["allowed_runner_profile_ids"] },
+        });
+      }
+      await refresh();
+
+      const start = screen.getByRole("button", { name: "Start session" });
+      expect(
+        await screen.findByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeTruthy();
+      expect(picker.textContent).toBe("");
+      expect(start).toHaveProperty("disabled", true);
+      expect(message.value).toBe("Keep this message");
+      expect(label.value).toBe("Keep this label");
+      await act(async () => fireEvent.submit(start.closest("form")!));
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual(
+        [],
+      );
+
+      await choose(picker, replacementName);
+      await click(start);
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+        {
+          method: "CreateSession",
+          input: expect.objectContaining({
+            runnerProfileId: replacementId,
+            firstMessage: "Keep this message",
+            label: "Keep this label",
+          }),
+        },
+      ]);
+    },
+  );
+
+  test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
+    const transport = createMockTransport();
+    const organization = createClient(OrganizationService, transport);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await screen.findByRole("button", { name: "Start session" });
+    await organization.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: { allowedRunnerProfileIds: [] },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
+    await act(() => invalidateServices(queryClient, OrganizationService));
+
+    expect(
+      await screen.findByRole("link", {
+        name: "Go to the organization settings",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
   });
 
   test("submits only the selected secrets that remain after a refresh", async () => {

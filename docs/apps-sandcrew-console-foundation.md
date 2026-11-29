@@ -46,11 +46,12 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 ### New-session form
 
 - Fields: vendor, runner profile (only the allowed and selectable profiles), first message (the single critical input, focused when the form opens), optional label, session secrets (none preselected), and the model and mode when `GetAgentOptions` returns options for the vendor.
+- The first eligible runner profile is the default until the user chooses a profile. Selecting the displayed default counts as a choice. A refresh keeps an explicit choice by ID. If that profile becomes ineligible and other eligible profiles remain, the picker clears its displayed value, asks the user to choose an available profile, and blocks session creation until the user chooses a replacement or the original profile becomes eligible again. The form keeps the draft.
 - A successful refresh clears selections for session secrets that are no longer listed. The form keeps the other selections and uses the last successful list during a refresh failure.
 - If `GetAgentOptions` fails, the form shows an inline error with a retry for the selected vendor. Users can keep editing the draft and start a session with the agent defaults. A successful empty response leaves the optional controls hidden.
 - Without a vendor credential for the selected vendor (user or organization), the form explains it and links to the settings.
 - When `CreateSession` fails with `resource_exhausted` for the SandRun session limit, the form shows the server message: delete a session or ask an administrator.
-- When no runner profile is allowed, the form tells members to ask an administrator and shows `owner` and `admin` a link to the organization settings.
+- When no runner profile is eligible, the form tells members to ask an administrator and shows `owner` and `admin` a link to the organization settings.
 
 ### Chat view
 

@@ -153,6 +153,8 @@ export interface MockTransportOptions {
   failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
+  /** Simulates an administrator disallowing a profile outside the current page. */
+  disallowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
   /** Simulates a lost SendMessage response after the mock accepts the input. */
@@ -985,15 +987,17 @@ export function createMockTransport(
     session.ownerUserId === MOCK_USER
       ? session
       : create(SessionSchema, { ...session, agent: undefined });
-  const profilesOf = (org: OrgState): RunnerProfile[] =>
-    org.profiles.map((p) =>
+  const profilesOf = (org: OrgState): RunnerProfile[] => {
+    const disallowedId = options.disallowedRunnerProfile?.();
+    return org.profiles.map((p) =>
       create(RunnerProfileSchema, {
         ...p,
-        allowed: org.settings.allowedRunnerProfileIds.includes(
-          p.runnerProfileId,
-        ),
+        allowed:
+          p.runnerProfileId !== disallowedId &&
+          org.settings.allowedRunnerProfileIds.includes(p.runnerProfileId),
       }),
     );
+  };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);

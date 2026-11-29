@@ -14,6 +14,8 @@ import ptBR from "../i18n/messages/pt-BR.json";
 const ACME = "0194c000-0000-7000-8000-000000000001";
 const NORTHWIND = "0194c000-0000-7000-8000-000000000002";
 const GLOBEX = "0194c000-0000-7000-8000-000000000003";
+const LINUX_PROFILE = "0194c100-0000-7000-8000-000000000001";
+const MACOS_PROFILE = "0194c100-0000-7000-8000-000000000002";
 const UNKNOWN_ORG = "0194c000-0000-7000-8000-0000000000ff";
 const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
@@ -852,6 +854,77 @@ describe("new-session form", () => {
     );
     await app.screenshot("newest-session-first");
   });
+
+  for (const { selected, disallowedId, replacement, screenshot } of [
+    {
+      selected: "macOS 4 vCPU",
+      disallowedId: MACOS_PROFILE,
+      replacement: "Linux 4 vCPU",
+      screenshot: "new-session-stale-macos-profile",
+    },
+    {
+      selected: "Linux 4 vCPU",
+      disallowedId: LINUX_PROFILE,
+      replacement: "macOS 4 vCPU",
+      screenshot: "new-session-stale-explicit-default-profile",
+    },
+  ]) {
+    test(`requires a replacement when ${selected} becomes unavailable`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `/orgs/${ACME}/sessions/new`;
+      await signInAndOpen({ app, screen }, path);
+      const message = screen.getByLabel("First message");
+      const label = screen.getByLabel("Label (optional)");
+      const picker = screen.getByRole("combobox", "Runner profile");
+      const start = screen.getByRole("button", "Start session");
+      await expect(message).toBeFocused();
+      await browser.keyboard.type("Keep this message");
+      await label.tap();
+      await browser.keyboard.type("Keep this label");
+      await expect(picker).toContainText("Linux 4 vCPU");
+      await picker.tap();
+      await screen.getByRole("option", selected).tap();
+
+      await browser.evaluate(async (id) => {
+        sessionStorage.setItem("sandcrew.mock-disallowed-runner-profile", id);
+        // Age the query before simulating a return to the tab.
+        const now = Date.now;
+        Date.now = () => now() + 11_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      }, disallowedId);
+
+      await expect(
+        screen.getByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeVisible();
+      await expect(picker).toHaveAttribute("aria-invalid", "true");
+      await expect(start).toBeDisabled();
+      await expect(message).toHaveValue("Keep this message");
+      await expect(label).toHaveValue("Keep this label");
+      await app.screenshot(screenshot);
+
+      await picker.tap();
+      await expect(screen.getByRole("option", selected)).toHaveCount(0);
+      await screen.getByRole("option", replacement).tap();
+      await start.tap();
+      await expect(browser).toHaveURL(
+        new RegExp(`/orgs/${ACME}/sessions/[0-9a-f-]{36}$`),
+      );
+      await expect(
+        screen.getByText("I read your message: Keep this message"),
+      ).toBeVisible();
+    });
+  }
 
   test("keeps the remaining selected secret when the list refreshes", async ({
     app,
