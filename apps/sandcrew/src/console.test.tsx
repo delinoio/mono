@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { TransportProvider } from "@connectrpc/connect-query";
-import { Role } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  createConnectQueryKey,
+  TransportProvider,
+} from "@connectrpc/connect-query";
+import {
+  Role,
+  SessionEndReason,
+  SessionState,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
+  SessionService,
   TranscriptEventSchema,
+  type GetSessionResponse,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
@@ -89,6 +98,7 @@ function renderConsole(
   path: string,
   options: {
     mock?: MockTransportOptions;
+    queryClient?: QueryClient;
     transport?: Transport;
     signedIn?: boolean;
   } = {},
@@ -102,7 +112,7 @@ function renderConsole(
       <Console
         config={config}
         transport={transport}
-        queryClient={testQueryClient()}
+        queryClient={options.queryClient ?? testQueryClient()}
       />
     </AuthContextProvider>,
   );
@@ -906,6 +916,51 @@ describe("chat view", () => {
     await waitFor(() =>
       expect(window.location.pathname).not.toContain(MOCK_IDS.endedSession),
     );
+  });
+
+  test("focuses the restart message when an open chat ends and keeps later focus", async () => {
+    const queryClient = testQueryClient();
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(chatPath, { queryClient, transport });
+    await screen.findByRole("textbox", { name: "Message" });
+    const sessionKey = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: { organizationId: ACME, sessionId: MOCK_IDS.activeSession },
+      transport,
+      cardinality: "finite",
+    });
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === "GetSession")).toHaveLength(
+        2,
+      );
+      expect(queryClient.getQueryState(sessionKey)?.fetchStatus).toBe("idle");
+    });
+    const response = queryClient.getQueryData<GetSessionResponse>(sessionKey)!;
+    await act(async () => {
+      queryClient.setQueryData<GetSessionResponse>(sessionKey, {
+        ...response,
+        session: {
+          ...response.session!,
+          state: SessionState.ENDED,
+          endReason: SessionEndReason.AGENT_EXITED,
+        },
+      });
+    });
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const restartMessage = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    });
+    expect(document.activeElement).toBe(restartMessage);
+
+    const restart = within(ended).getByRole("button", {
+      name: "Start new session from transcript",
+    });
+    restart.focus();
+    await click(restart);
+    expect(
+      within(ended).getByText("Enter the first message of the new session."),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(restart);
   });
 
   test("stays on another page when a restart finishes after the user left", async () => {

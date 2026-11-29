@@ -264,9 +264,16 @@ describe("chat view", () => {
     );
     const ended = screen.getByRole("region", "Session ended");
     await expect(ended).toContainText("The agent exited.");
-    await ended.getByLabel("First message of the new session").tap();
+    await expect(
+      ended.getByLabel("First message of the new session"),
+    ).toBeFocused();
+    await app.screenshot("ended-session-restart-focus");
     await browser.keyboard.type("Continue with the changelog");
-    await ended.getByRole("button", "Start new session from transcript").tap();
+    await browser.keyboard.press("Tab");
+    await expect(
+      ended.getByRole("button", "Start new session from transcript"),
+    ).toBeFocused();
+    await browser.keyboard.press("Enter");
 
     await expect(
       screen.getByText("I read your message: Continue with the changelog"),
