@@ -61,10 +61,11 @@ func TestHelperHoldLock(t *testing.T) {
 func startLockHelper(t *testing.T, dir string, skipLock bool) (release func() error) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldLock$")
-	cmd.Env = append(os.Environ(), envHelperDir+"="+dir)
+	skipLockValue := ""
 	if skipLock {
-		cmd.Env = append(cmd.Env, envHelperSkipLock+"=1")
+		skipLockValue = "1"
 	}
+	cmd.Env = append(cmd.Environ(), envHelperDir+"="+dir, envHelperSkipLock+"="+skipLockValue)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +157,7 @@ func contenderAcquires(t *testing.T, dir string) bool {
 // releases it, so the parent may be delayed arbitrarily after the helper
 // announces the lock.
 func TestLockExcludesOtherProcesses(t *testing.T) {
+	t.Setenv(envHelperSkipLock, "1")
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
 		t.Fatal(err)
@@ -166,6 +168,9 @@ func TestLockExcludesOtherProcesses(t *testing.T) {
 	}
 	if err := release(); err != nil {
 		t.Fatalf("helper failed: %v", err)
+	}
+	if !contenderAcquires(t, s.Dir) {
+		t.Fatal("a contender could not take the lock after the helper exited")
 	}
 	if err := s.Delete(); err != nil {
 		t.Fatal(err)
