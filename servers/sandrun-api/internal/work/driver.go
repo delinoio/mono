@@ -263,13 +263,33 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 	return min(e.timing.SandboxPoll, 2*time.Second)
 }
 
-func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner) *Guest {
+func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner, preparing bool) (*Guest, error) {
 	g := &Guest{Client: client, Runner: r}
-	if r.RequestID != "" {
-		g.Request, _ = e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
+	agent := r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+	// Agent preparation uses the profile. Agent startup uses the request and
+	// its held claim, so it can start a warm runner without reloading the profile.
+	if r.RequestID != "" && (!agent || !preparing) {
+		req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
+		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
+			return nil, fmt.Errorf("load request: %w", err)
+		}
+		g.Request = req
 	}
-	g.Profile, _ = e.profiles.Get(ctx, e.svc.DB.Pool, r.OrganizationID, r.ProfileID)
-	return g
+	if !agent || preparing {
+		p, err := e.profiles.Get(ctx, e.svc.DB.Pool, r.OrganizationID, r.ProfileID)
+		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
+			return nil, fmt.Errorf("load runner profile: %w", err)
+		}
+		g.Profile = p
+	}
+	return g, nil
+}
+
+func (e *Engine) retryGuestRead(ctx context.Context, r *Runner, err error) time.Duration {
+	if ctx.Err() == nil {
+		e.svc.Logger.WarnContext(ctx, "runner_guest_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+	}
+	return e.timing.SandboxPoll
 }
 
 // stepPreparing runs Adapter.Prepare, then starts the work or makes the
@@ -280,7 +300,11 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 		e.startFailed(ctx, r, "no_adapter")
 		return 0
 	}
-	if err := a.Prepare(ctx, e.guest(ctx, client, r)); err != nil {
+	g, err := e.guest(ctx, client, r, true)
+	if err != nil {
+		return e.retryGuestRead(ctx, r, err)
+	}
+	if err := a.Prepare(ctx, g); err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			e.startFailed(ctx, r, "prepare_failed")
@@ -290,7 +314,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	if r.RequestID != "" || !a.BindsAtDispatch() {
 		return e.stepStart(ctx, client, r)
 	}
-	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
 			return err
 		}
@@ -310,7 +334,10 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 // stepStart runs Adapter.Start (lifecycle step 3).
 func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
 	a := e.adapters[r.Kind]
-	g := e.guest(ctx, client, r)
+	g, err := e.guest(ctx, client, r, false)
+	if err != nil {
+		return e.retryGuestRead(ctx, r, err)
+	}
 	if r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
 		req, err := e.storedCreateRequest(ctx, r.ID)
 		if err == nil {
