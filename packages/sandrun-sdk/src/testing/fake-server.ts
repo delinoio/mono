@@ -73,14 +73,27 @@ export function fakeServer(
 export class RecordingClock implements Clock {
   readonly sleeps: number[] = [];
   #now = Date.UTC(2026, 0, 1);
+  #onNow: (() => void) | undefined;
 
   now(): number {
+    this.#onNow?.();
+    this.#onNow = undefined;
     return this.#now;
+  }
+
+  nextNow(): Promise<void> {
+    return new Promise((resolve) => {
+      this.#onNow = resolve;
+    });
+  }
+
+  advance(ms: number): void {
+    this.#now += ms;
   }
 
   async sleep(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     this.sleeps.push(ms);
-    this.#now += ms;
+    this.advance(ms);
   }
 }

@@ -37,7 +37,7 @@ const SESSION = "0193a000-0000-7000-8000-0000000000f1";
 const EXEC = "0193a000-0000-7000-8000-0000000000e1";
 
 type EventInit = MessageInitShape<typeof DevSessionExecEventSchema>["event"];
-type Script = (EventInit | ConnectError)[];
+type Script = (EventInit | ConnectError | (() => void | Promise<void>))[];
 
 const text = new TextEncoder();
 const out = (offset: number, data: string): EventInit => ({
@@ -119,6 +119,10 @@ function execServer(exec: Script, attaches: Script[]) {
     for (const step of script) {
       if (step instanceof ConnectError) {
         throw step;
+      }
+      if (typeof step === "function") {
+        await step();
+        continue;
       }
       yield { event: { event: step } } as { event: DevSessionExecEvent };
     }
@@ -393,10 +397,124 @@ describe("exec helper", () => {
     expect(clock.sleeps).toEqual([]);
   });
 
-  test("continues after an explicitly empty attach script", async () => {
+  test.each([
+    { name: "empty", script: [] },
+    { name: "keepalive-only", script: [keepalive] },
+    { name: "replayed start", script: [started] },
+  ])(
+    "backs off to the cap after short clean ends ($name)",
+    async ({ script }) => {
+      const delays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+      const { server, execs, attachRequests } = execServer(
+        [started],
+        [...delays.map(() => script), [exited(0)]],
+      );
+      const clock = new RecordingClock();
+      const events: string[] = [];
+      for await (const event of client(server.fetch, clock).execDevSession(
+        execInput,
+      )) {
+        events.push(describeEvent(event));
+        if (event.kind === ExecEventKind.Reattached) {
+          expect(event.cause).toBeUndefined();
+        }
+      }
+
+      expect(clock.sleeps).toEqual(delays);
+      expect(events).toEqual([
+        "started",
+        ...Array.from({ length: delays.length + 1 }, () => "reattach 0 0"),
+        "exited 0",
+      ]);
+      expect(execs).toHaveLength(1);
+      expect(attachRequests).toEqual(
+        Array.from({ length: delays.length + 1 }, () =>
+          expect.objectContaining({
+            execId: execs[0]!.execId,
+            stdoutOffset: 0n,
+            stderrOffset: 0n,
+          }),
+        ),
+      );
+    },
+  );
+
+  test.each([
+    {
+      marker: "keepalive",
+      event: keepalive,
+      idleMs: 119_999,
+      delays: [1_000, 2_000, 4_000, 8_000],
+    },
+    {
+      marker: "keepalive",
+      event: keepalive,
+      idleMs: 120_000,
+      delays: [1_000, 2_000, 1_000],
+    },
+    {
+      marker: "replayed start",
+      event: started,
+      idleMs: 120_000,
+      delays: [1_000, 2_000, 1_000],
+    },
+  ])(
+    "paces a clean end after $idleMs ms from the first $marker",
+    async ({ event, idleMs, delays }) => {
+      const clock = new RecordingClock();
+      let markerReceived: Promise<void>;
+      const { server, execs, attachRequests } = execServer(
+        [started],
+        [
+          [keepalive],
+          [keepalive],
+          [
+            () => {
+              markerReceived = clock.nextNow();
+            },
+            event,
+            async () => {
+              // The server can read ahead. Wait for the client to timestamp the marker.
+              await markerReceived;
+              clock.advance(idleMs);
+            },
+            keepalive,
+          ],
+          [new ConnectError("relay restarting", Code.Unavailable)],
+          [exited(0)],
+        ],
+      );
+
+      const events: string[] = [];
+      for await (const event of client(server.fetch, clock).execDevSession(
+        execInput,
+      )) {
+        events.push(describeEvent(event));
+      }
+
+      expect(clock.sleeps).toEqual(delays);
+      expect(events).toEqual([
+        "started",
+        ...Array.from({ length: 5 }, () => "reattach 0 0"),
+        "exited 0",
+      ]);
+      expect(execs).toHaveLength(1);
+      expect(attachRequests).toEqual(
+        Array.from({ length: 5 }, () =>
+          expect.objectContaining({
+            execId: execs[0]!.execId,
+            stdoutOffset: 0n,
+            stderrOffset: 0n,
+          }),
+        ),
+      );
+    },
+  );
+
+  test("attaches immediately and resets the backoff after clean ends with progress", async () => {
     const { server, execs, attachRequests } = execServer(
-      [started],
-      [[], [exited(0)]],
+      [started, out(0, "a"), err(0, "e")],
+      [[], [keepalive], [out(1, "b")], [], [exited(0)]],
     );
     const clock = new RecordingClock();
     const events: string[] = [];
@@ -406,15 +524,29 @@ describe("exec helper", () => {
       events.push(describeEvent(event));
     }
 
+    expect(clock.sleeps).toEqual([1_000, 2_000, 1_000]);
     expect(events).toEqual([
       "started",
-      "reattach 0 0",
-      "reattach 0 0",
+      "stdout 0 a",
+      "stderr 0 e",
+      "reattach 1 1",
+      "reattach 1 1",
+      "reattach 1 1",
+      "stdout 1 b",
+      "reattach 2 1",
+      "reattach 2 1",
       "exited 0",
     ]);
     expect(execs).toHaveLength(1);
-    expect(attachRequests).toHaveLength(2);
-    expect(clock.sleeps).toEqual([]);
+    expect(attachRequests).toEqual(
+      [1n, 1n, 1n, 2n, 2n].map((stdoutOffset) =>
+        expect.objectContaining({
+          execId: execs[0]!.execId,
+          stdoutOffset,
+          stderrOffset: 1n,
+        }),
+      ),
+    );
   });
 
   test("continues with AttachDevSessionExec after each stream end and reports lost output", async () => {
@@ -475,7 +607,7 @@ describe("exec helper", () => {
       [execId, 3n, 0n],
       [execId, 5n, 1n],
     ]);
-    // A clean end continues at once; a failure waits for the backoff.
+    // The first stream made progress. Only the failed stream needs a delay.
     expect(clock.sleeps).toEqual([1000]);
   });
 
@@ -563,7 +695,7 @@ describe("exec helper", () => {
       expect(await events.next()).toEqual({ done: true, value: undefined });
       expect(closes).toBe(1);
       expect(attaches).toBe(source === "attach" ? 1 : 0);
-      expect(clock.sleeps).toEqual([]);
+      expect(clock.sleeps).toEqual(source === "attach" ? [1_000] : []);
     },
   );
 
@@ -687,7 +819,7 @@ describe("exec helper", () => {
       expect(await events.next()).toEqual({ done: true, value: undefined });
       expect(closes).toBe(1);
       expect(attach).toHaveBeenCalledTimes(source === "attach" ? 1 : 0);
-      expect(clock.sleeps).toEqual([]);
+      expect(clock.sleeps).toEqual(source === "attach" ? [1_000] : []);
     },
   );
 
@@ -1350,10 +1482,11 @@ describe("exec helper", () => {
           }
         },
       };
-      const events = execDevSession(caller, {
-        ...execInput,
-        signal: abort.signal,
-      });
+      const events = execDevSession(
+        caller,
+        { ...execInput, signal: abort.signal },
+        { clock: new RecordingClock() },
+      );
       if (source === "attach") {
         expect((await events.next()).value).toMatchObject({
           kind: ExecEventKind.Reattached,
@@ -1468,10 +1601,11 @@ describe("exec helper", () => {
         });
       },
     };
-    const events = execDevSession(caller, {
-      ...execInput,
-      signal: abort.signal,
-    });
+    const events = execDevSession(
+      caller,
+      { ...execInput, signal: abort.signal },
+      { clock: new RecordingClock() },
+    );
     expect((await events.next()).value).toMatchObject({
       kind: ExecEventKind.Reattached,
     });
@@ -1480,29 +1614,34 @@ describe("exec helper", () => {
     expect(attaches).toBe(0);
   });
 
-  test("does not emit Reattached when the signal aborts as backoff ends", async () => {
-    const abort = new AbortController();
-    const sleeping = Promise.withResolvers<void>();
-    const backoff = Promise.withResolvers<void>();
-    const caller = execCaller(async function* () {
-      throw new ConnectError("relay restarting", Code.Unavailable);
-    });
-    const clock = {
-      now: () => 0,
-      sleep() {
-        sleeping.resolve();
-        return backoff.promise;
-      },
-    };
-    const events = execDevSession(
-      caller,
-      { ...execInput, signal: abort.signal },
-      { clock },
-    );
-    const next = events.next();
-    await sleeping.promise;
-    backoff.resolve();
-    abort.abort();
-    expect(await next).toEqual({ done: true, value: undefined });
-  });
+  test.each(["clean", "retryable"])(
+    "does not emit Reattached when the signal aborts as backoff ends after a %s stream end",
+    async (end) => {
+      const abort = new AbortController();
+      const sleeping = Promise.withResolvers<void>();
+      const backoff = Promise.withResolvers<void>();
+      const caller = execCaller(async function* () {
+        if (end === "retryable") {
+          throw new ConnectError("relay restarting", Code.Unavailable);
+        }
+      });
+      const clock = {
+        now: () => 0,
+        sleep() {
+          sleeping.resolve();
+          return backoff.promise;
+        },
+      };
+      const events = execDevSession(
+        caller,
+        { ...execInput, signal: abort.signal },
+        { clock },
+      );
+      const next = events.next();
+      await sleeping.promise;
+      backoff.resolve();
+      abort.abort();
+      expect(await next).toEqual({ done: true, value: undefined });
+    },
+  );
 });
