@@ -35,7 +35,8 @@ const defaultPathExt = ".com;.exe;.bat;.cmd"
 
 // lookPathIn finds the program that a bare name selects in the PATH of env,
 // like exec.LookPath does for the PATH of the process. The current
-// directory is searched first, then each directory of PATH. In each
+// directory is searched first unless env contains
+// NoDefaultCurrentDirectoryInExePath. Then it searches each PATH entry. In each
 // directory a regular file of exactly that name is a match when the name has
 // an extension; then name plus each PATHEXT extension in order is tried. A
 // missing program returns an error that wraps exec.ErrNotFound. A relative
@@ -57,7 +58,10 @@ func lookPathIn(name string, env []string) (string, error) {
 		}
 		exts = append(exts, e)
 	}
-	relative, _ := findInDir(filepath.Join(".", name), exts)
+	var relative string
+	if _, disabled := envValue(env, "NoDefaultCurrentDirectoryInExePath", envKeyFold); !disabled {
+		relative, _ = findInDir(filepath.Join(".", name), exts)
+	}
 	for _, dir := range filepath.SplitList(pathValue) {
 		if dir == "" {
 			continue

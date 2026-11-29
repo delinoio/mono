@@ -103,6 +103,38 @@ func TestLookPathInWindows(t *testing.T) {
 		}
 	})
 
+	t.Run("implicit lookup disabled by the effective environment", func(t *testing.T) {
+		t.Chdir(dir)
+		other := t.TempDir()
+		touch(t, other, "mytool.exe", "mytool.cmd")
+
+		cases := []struct {
+			name    string
+			path    string
+			setting string
+			want    string
+			wantErr error
+		}{
+			{"setting absent", other, "", "mytool.cmd", exec.ErrDot},
+			{"setting present", other, "NoDefaultCurrentDirectoryInExePath=1", filepath.Join(other, "mytool.cmd"), nil},
+			{"setting empty with folded key", other, "nodefaultcurrentdirectoryinexepath=", filepath.Join(other, "mytool.cmd"), nil},
+			{"setting present with explicit dot", ".;" + other, "NoDefaultCurrentDirectoryInExePath=1", "mytool.cmd", exec.ErrDot},
+			{"setting present without a PATH match", empty, "NoDefaultCurrentDirectoryInExePath=1", "", exec.ErrNotFound},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := []string{"Path=" + tc.path, "PATHEXT=.CMD;.EXE"}
+				if tc.setting != "" {
+					env = append(env, tc.setting)
+				}
+				got, err := lookPathIn("mytool", env)
+				if got != tc.want || !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %q, %v; want %q, %v", got, err, tc.want, tc.wantErr)
+				}
+			})
+		}
+	})
+
 	t.Run("relative request match without an implicit match", func(t *testing.T) {
 		t.Chdir(empty)
 		const sub = "bin"
