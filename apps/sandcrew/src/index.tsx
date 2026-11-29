@@ -40,6 +40,8 @@ async function start() {
     import.meta.env.PUBLIC_SANDCREW_MOCK_API === "true" &&
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
+          sessionRefreshFixture: () =>
+            mockSetting("sandcrew.mock-session-refresh"),
           responseDelayMs: mockResponseDelayMs(),
           singleRowListPages:
             mockSetting("sandcrew.mock-single-row-list-pages") === "true",

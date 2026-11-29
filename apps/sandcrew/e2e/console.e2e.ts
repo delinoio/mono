@@ -54,6 +54,39 @@ async function openWithSingleRowPages(
   await app.open(path);
 }
 
+async function reconnectWithSessionRefreshFixture(
+  browser: WebFixtures["browser"],
+  fixture: "chat" | "list" | "quiet-list",
+) {
+  await browser.evaluate(async (scenario) => {
+    const frames = () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await frames();
+    sessionStorage.setItem("sandcrew.mock-session-refresh", scenario);
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }, fixture);
+}
+
+async function releaseSessionSnapshot(browser: WebFixtures["browser"]) {
+  await browser.evaluate(async () => {
+    window.dispatchEvent(new Event("sandcrew:release-session-snapshot"));
+    // Let the local transport and the query observer deliver the response.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    return null;
+  });
+}
+
 function measureListTitle(text: string) {
   const title = Array.from(document.querySelectorAll(".list-title")).find(
     (element) => element.textContent === text,
@@ -399,6 +432,42 @@ describe("session list", () => {
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
     await expect(list).toContainText("unless it resumes");
+  });
+
+  test("keeps a streamed deletion when a list refresh completes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    const removed = list.getByRole("link", "Fix the flaky upload test");
+    await expect(removed).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "list");
+
+    await expect(removed).toHaveCount(0);
+
+    await releaseSessionSnapshot(browser);
+
+    await expect(list).toContainText("Updated while offline");
+    await expect(removed).toHaveCount(0);
+    await app.screenshot("list-refresh-after-streamed-deletion");
+  });
+
+  test("shows missed list changes after a quiet reconnect", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "quiet-list");
+
+    await expect(list).toContainText("Updated while offline");
+    await app.screenshot("list-refresh-after-quiet-reconnect");
   });
 
   test("wraps a maximum-length session label inside its row", async ({
@@ -1065,6 +1134,28 @@ describe("chat view", () => {
     await expect(failure).toHaveCount(0);
     await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
     await app.screenshot("paused-send-after-retry");
+  });
+
+  test("keeps the ended chat when an older running snapshot arrives", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const composer = screen.getByRole("textbox", "Message", { exact: true });
+    await expect(composer).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "chat");
+
+    const ended = screen.getByRole("region", "Session ended");
+    await expect(ended).toBeVisible();
+    await releaseSessionSnapshot(browser);
+    await expect(ended).toBeVisible();
+    await expect(composer).toHaveCount(0);
+    await app.screenshot("ended-chat-after-stale-session-refresh");
   });
 
   test("starts a new session from the transcript of an ended session", async ({

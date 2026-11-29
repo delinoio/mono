@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { InfiniteData } from "@tanstack/react-query";
 import {
   createConnectQueryKey,
-  useInfiniteQuery,
+  createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { createClient } from "@connectrpc/connect";
+import { createClient, type Transport } from "@connectrpc/connect";
 import {
   type ListSessionsResponse,
   type Session,
   SessionService,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "delino-ui/segmented-control";
-import { useEffect, useState } from "react";
-import { invalidateServices, SESSION_PAGE_SIZE } from "../api.ts";
+import { useEffect, useMemo, useState } from "react";
+import { SESSION_PAGE_SIZE } from "../api.ts";
 import {
   scheduledDeletionText,
   SessionStateBadge,
@@ -65,6 +68,81 @@ export function updateSessionPages(
   return { data: found ? { ...data, pages } : data, found };
 }
 
+function createSessionListOptions(
+  transport: Transport,
+  organizationId: string,
+  filter: SessionFilter,
+) {
+  const options = createInfiniteQueryOptions(
+    SessionService.method.listSessions,
+    {
+      organizationId,
+      pageSize: SESSION_PAGE_SIZE,
+      pageToken: "",
+      owner:
+        filter === SessionFilter.Mine
+          ? { case: "ownedByCaller", value: true }
+          : { case: undefined },
+    },
+    {
+      transport,
+      pageParamKey: "pageToken",
+      getNextPageParam: (last) => last.nextPageToken || undefined,
+    },
+  );
+
+  // Query gives all pages in a fetch one signal. Keep the changes until Query
+  // commits the whole result, including any older pages carried into Load more.
+  let snapshot:
+    | {
+        signal: AbortSignal;
+        isPending: () => boolean;
+        lastPage?: ListSessionsResponse;
+        changes: Map<string, Session | undefined>;
+      }
+    | undefined;
+  return {
+    recordChange(sessionId: string, session: Session | undefined) {
+      if (snapshot?.isPending()) snapshot.changes.set(sessionId, session);
+    },
+    queryOptions: {
+      ...options,
+      async queryFn(context: Parameters<typeof options.queryFn>[0]) {
+        if (snapshot?.signal !== context.signal) {
+          const { signal, client, queryKey } = context;
+          snapshot = {
+            signal,
+            isPending: () => {
+              const status = client.getQueryState(queryKey)?.fetchStatus;
+              return (
+                !signal.aborted && status !== undefined && status !== "idle"
+              );
+            },
+            changes: new Map(),
+          };
+        }
+        const pending = snapshot;
+        const page = await options.queryFn(context);
+        pending.lastPage = page;
+        return page;
+      },
+      structuralSharing(oldData: unknown, newData: unknown) {
+        let data = newData as SessionPages;
+        // Only a fetch result contains a page returned by queryFn. Stream
+        // writes go through this callback too, and keep the pending changes.
+        const pending = snapshot;
+        if (pending?.lastPage && data.pages.includes(pending.lastPage)) {
+          snapshot = undefined;
+          for (const [sessionId, session] of pending.changes) {
+            data = updateSessionPages(data, sessionId, session).data ?? data;
+          }
+        }
+        return options.structuralSharing(oldData, data);
+      },
+    },
+  };
+}
+
 /**
  * Keeps the cached session lists of an organization current with
  * WatchSessions while the page is visible. A new session reloads the list.
@@ -78,33 +156,34 @@ function useWatchSessions(
   organizationId: string,
   userId: string | undefined,
   filter: SessionFilter,
+  lists: Record<SessionFilter, ReturnType<typeof createSessionListOptions>>,
 ) {
   const transport = useTransport();
   const queryClient = useQueryClient();
   const visible = usePageVisible();
   const key = `${organizationId}:${filter}`;
+  const queryKey = createConnectQueryKey({
+    schema: SessionService.method.listSessions,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
+  });
   return useStream(
     async (signal, onLive) => {
       const client = createClient(SessionService, transport);
-      let reconciled = false;
       let live = false;
       for await (const response of client.watchSessions(
         { organizationId },
         { signal },
       )) {
+        if (signal.aborted) return;
         // Only a response confirms the subscription; marking the stream
         // live earlier would reset the reconnect backoff on every attempt.
         if (!live) {
           live = true;
           onLive();
-        }
-        if (!reconciled) {
-          reconciled = true;
           void queryClient.invalidateQueries({
-            queryKey: createConnectQueryKey({
-              schema: SessionService.method.listSessions,
-              cardinality: "infinite",
-            }),
+            queryKey,
             // A failed load keeps its error and retry until the user acts.
             predicate: (query) => query.state.data !== undefined,
           });
@@ -115,26 +194,21 @@ function useWatchSessions(
         }
         const sessionId = event.value.sessionId;
         const next = event.case === "session" ? event.value : undefined;
+        for (const list of Object.values(lists)) {
+          list.recordChange(sessionId, next);
+        }
         let found = false;
-        queryClient.setQueriesData<SessionPages>(
-          {
-            queryKey: createConnectQueryKey({
-              schema: SessionService.method.listSessions,
-              cardinality: "infinite",
-            }),
-          },
-          (data) => {
-            const result = updateSessionPages(data, sessionId, next);
-            found ||= result.found;
-            return result.data;
-          },
-        );
+        queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
+          const result = updateSessionPages(data, sessionId, next);
+          found ||= result.found;
+          return result.found ? result.data : undefined;
+        });
         if (
           !found &&
           next !== undefined &&
           (filter === SessionFilter.All || next.ownerUserId === userId)
         ) {
-          void invalidateServices(queryClient, SessionService);
+          void queryClient.invalidateQueries({ queryKey });
         }
       }
     },
@@ -148,26 +222,27 @@ export function SessionListPage() {
   const { navigate } = useRouter();
   const { t } = useI18n();
   const [filter, setFilter] = useState(readSessionFilter);
-  const list = useInfiniteQuery(
-    SessionService.method.listSessions,
-    {
-      organizationId,
-      pageSize: SESSION_PAGE_SIZE,
-      pageToken: "",
-      owner:
-        filter === SessionFilter.Mine
-          ? { case: "ownedByCaller", value: true }
-          : { case: undefined },
-    },
-    {
-      pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
-    },
+  const transport = useTransport();
+  const lists = useMemo(
+    () => ({
+      [SessionFilter.Mine]: createSessionListOptions(
+        transport,
+        organizationId,
+        SessionFilter.Mine,
+      ),
+      [SessionFilter.All]: createSessionListOptions(
+        transport,
+        organizationId,
+        SessionFilter.All,
+      ),
+    }),
+    [organizationId, transport],
   );
+  const list = useInfiniteQuery(lists[filter].queryOptions);
   useEffect(() => {
     leaveOnNotFound(list.error);
   }, [list.error, leaveOnNotFound]);
-  const watch = useWatchSessions(organizationId, userId, filter);
+  const watch = useWatchSessions(organizationId, userId, filter, lists);
 
   return (
     <>
