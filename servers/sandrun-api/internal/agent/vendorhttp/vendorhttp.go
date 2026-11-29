@@ -300,7 +300,15 @@ func (c *Client) Stream(ctx context.Context, op, path string, query url.Values, 
 	if err != nil || mediaType != "text/event-stream" {
 		return fmt.Errorf("%s %s: expected Content-Type text/event-stream", c.Vendor, op)
 	}
-	err = ReadEvents(resp.Body, fn)
+	err = ReadEvents(resp.Body, func(event Event) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := fn(event); err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
