@@ -79,9 +79,10 @@ check_plan() {
 # of `vps_env_payload` (the base64 env file) and then the deploy script from
 # standard input. The variable is not exported. The seventh argument names the
 # SHA-256 digest of the env file, which `vps-deploy.sh` checks before it
-# stores the snapshot.
+# stores the snapshot. The fourth argument is the `hostnames` field of the
+# plan: every host name of the server, comma-separated, the primary first.
 deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" name dir version service hostname port upstreamProtocol udpPorts
+  require_targets SERVERS "${SERVERS:-}" name dir version service hostnames port upstreamProtocol udpPorts
   if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
     echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
     exit 1
@@ -94,9 +95,9 @@ deploy_servers() {
   source "$here/changeset-plan.sh"
   validate_changeset_plan
   echo "## Servers" >> "$summary"
-  local name dir version service hostname port protocol udp_ports ref digest image
+  local name dir version service hostnames port protocol udp_ports ref digest image origins
   local env_content env_digest env_payload
-  while IFS=$'\t' read -r -u 3 name dir version service hostname port protocol udp_ports; do
+  while IFS=$'\t' read -r -u 3 name dir version service hostnames port protocol udp_ports; do
     echo "::group::Deploy $name@$version to VPS service $service"
     # Read the configuration first, so that a missing or invalid secret stops
     # the run before the image push. The Infisical folder mirrors the package
@@ -124,11 +125,13 @@ deploy_servers() {
     # Base64 has no quote, so the single-quoted assignment holds it verbatim.
     { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
       ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
-        "$service" "$image" "$port" "$hostname" "$protocol" "$udp_ports" "$env_digest"
+        "$service" "$image" "$port" "$hostnames" "$protocol" "$udp_ports" "$env_digest"
     env_payload=""
     echo "::endgroup::"
-    echo "- $name@$version: VPS service \`$service\` at \`https://$hostname\`, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
-  done 3< <(jq -r '.[] | [.name, .dir, .version, .service, .hostname, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
+    # `hostnames` is the comma-separated list of the plan, the primary first.
+    origins="\`https://${hostnames//,/\`, \`https://}\`"
+    echo "- $name@$version: VPS service \`$service\` at $origins, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
+  done 3< <(jq -r '.[] | [.name, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
 }
 
 # Prints the build environment of one site as NUL-terminated `NAME=value`

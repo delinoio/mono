@@ -166,6 +166,7 @@ test("deployables follow workspace dependency order within each kind", () => {
     target: DeployTarget.VPS,
     service: "api-svc",
     hostname: "api-svc.example.com",
+    hostnames: "api-svc.example.com",
     port: "8080",
     upstreamProtocol: UpstreamProtocol.Http1,
     udpPorts: "none",
@@ -210,6 +211,20 @@ test("two deployables with the same destination fail", () => {
     ],
     [
       "servers",
+      vps("one", { additionalHostnames: ["edge.example.com"] }),
+      vps("two", { hostname: "edge.example.com" }),
+      /one and two both deploy to vps-hostname:edge\.example\.com/,
+    ],
+    [
+      "servers",
+      vps("one", { additionalHostnames: ["edge.example.com"] }),
+      vps("two", {
+        additionalHostnames: ["relay.example.com", "edge.example.com"],
+      }),
+      /one and two both deploy to vps-hostname:edge\.example\.com/,
+    ],
+    [
+      "servers",
       vps("one", { udpPorts: [3478, 3479] }),
       vps("two", { udpPorts: [3479] }),
       /one and two both deploy to vps-udp:3479/,
@@ -245,6 +260,57 @@ test("a VPS server passes its upstream protocol and UDP ports to the deploy loop
   );
 });
 
+test("a VPS server passes every host name to the deploy loop, the primary first", () => {
+  const servers = [
+    pkg("servers/one", {
+      name: "one",
+      deploy: vps("one", {
+        additionalHostnames: ["relay.example.com", "edge.example.com"],
+      }),
+    }),
+    pkg("servers/two", { name: "two", deploy: vps("two") }),
+  ];
+  const result = plan(status(["one", "1.0.0"], ["two", "1.0.0"]), servers);
+  assert.deepEqual(
+    result.servers.map((d) => [d.name, d.hostname, d.hostnames]),
+    [
+      [
+        "one",
+        "one.example.com",
+        "one.example.com,relay.example.com,edge.example.com",
+      ],
+      ["two", "two.example.com", "two.example.com"],
+    ],
+  );
+});
+
+test("deploy.additionalHostnames is allowed only for the vps target", () => {
+  const cases = [
+    [
+      "apps/web",
+      {
+        target: DeployTarget.CloudflarePages,
+        project: "web",
+        additionalHostnames: ["web.example.com"],
+      },
+    ],
+    [
+      "cmds/tool",
+      {
+        target: DeployTarget.GithubRelease,
+        additionalHostnames: ["tool.example.com"],
+      },
+    ],
+  ];
+  for (const [dir, deploy] of cases) {
+    assert.throws(
+      () => plan(status(), [pkg(dir, { name: "one", deploy })]),
+      /one: deploy\.additionalHostnames is allowed only for the vps target/,
+      dir,
+    );
+  }
+});
+
 test("two VPS services may use the same container port", () => {
   const servers = [
     pkg("servers/one", { name: "one", deploy: vps("one") }),
@@ -274,6 +340,42 @@ test("invalid VPS service names, host names and ports fail", () => {
     [{ hostname: "*.example.com" }, /deploy\.hostname must be/],
     [{ hostname: "api example.com" }, /deploy\.hostname must be/],
     [{ hostname: ["api.example.com"] }, /deploy\.hostname is required/],
+    [
+      { additionalHostnames: [] },
+      /deploy\.additionalHostnames must be a nonempty list of different lowercase fully qualified host names other than deploy\.hostname/,
+    ],
+    [
+      { additionalHostnames: "edge.example.com" },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [{ additionalHostnames: null }, /deploy\.additionalHostnames must be/],
+    [{ additionalHostnames: {} }, /deploy\.additionalHostnames must be/],
+    [{ additionalHostnames: [""] }, /deploy\.additionalHostnames must be/],
+    [{ additionalHostnames: [42] }, /deploy\.additionalHostnames must be/],
+    [
+      { additionalHostnames: ["localhost"] },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [
+      { additionalHostnames: ["Edge.example.com"] },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [
+      { additionalHostnames: ["*.example.com"] },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [
+      { additionalHostnames: ["edge.example.com,relay.example.com"] },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [
+      { additionalHostnames: ["edge.example.com", "edge.example.com"] },
+      /deploy\.additionalHostnames must be/,
+    ],
+    [
+      { additionalHostnames: ["api.example.com"] },
+      /deploy\.additionalHostnames must be/,
+    ],
     [{ port: undefined }, /deploy\.port must be an integer from 1024 to 65535/],
     [{ port: "8080" }, /deploy\.port must be/],
     [{ port: 80 }, /deploy\.port must be/],
@@ -314,6 +416,8 @@ test("invalid VPS service names, host names and ports fail", () => {
     { service: "a" },
     { service: "api-2" },
     { hostname: "a-b.c.example" },
+    { additionalHostnames: ["a-b.c.example"] },
+    { additionalHostnames: ["edge.example.com", "relay.example.com"] },
     { port: 1024 },
     { port: 65535 },
     { upstreamProtocol: UpstreamProtocol.Http1 },
@@ -1399,7 +1503,7 @@ test("repository deployables use the documented targets", () => {
     result.servers.map((d) => [
       d.name,
       d.service,
-      d.hostname,
+      d.hostnames,
       d.port,
       d.upstreamProtocol,
       d.udpPorts,
