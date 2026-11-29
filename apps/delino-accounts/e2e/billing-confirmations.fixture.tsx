@@ -8,14 +8,17 @@ import {
 import {
   CreditService,
   type Subscription,
+  SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createRoot } from "react-dom/client";
 import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
+import { PaddleEnvironment } from "../src/config.ts";
+import { createPaddleCheckout } from "../src/paddle.tsx";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   ACCOUNT_ID,
@@ -47,6 +50,64 @@ api.userId = params.has("owner")
     ? VIEWER
     : ADMIN;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const holdStage = params.get("checkout");
+const checkout =
+  holdStage === null
+    ? undefined
+    : createPaddleCheckout({
+        clientToken: "test_fixture",
+        environment: PaddleEnvironment.Sandbox,
+      });
+const openedTransactions: string[] = [];
+const responseReady = deferred<void>();
+const releaseResponse = deferred<void>();
+const scriptReady = deferred<HTMLScriptElement>();
+let holdFirstStart = holdStage === "response";
+let paddleEvent: ((event: { name: string }) => void) | undefined;
+const transport: Transport = {
+  ...api.transport,
+  async unary(method, ...args) {
+    const response = api.transport.unary(method, ...args);
+    if (
+      method.parent.typeName !== CreditService.typeName ||
+      method.name !== "StartSubscription" ||
+      !holdFirstStart
+    ) {
+      return response;
+    }
+    holdFirstStart = false;
+    const started = await response;
+    responseReady.resolve();
+    await releaseResponse.promise;
+    return started;
+  },
+};
+if (checkout !== undefined) {
+  api.accounts.get(ACCOUNT_ID)!.subscription = {
+    status: SubscriptionStatus.NONE,
+    cancelAtPeriodEnd: false,
+  };
+  const appendChild = document.head.appendChild.bind(document.head);
+  document.head.appendChild = function <T extends Node>(node: T): T {
+    if (
+      node instanceof HTMLScriptElement &&
+      node.src === "https://cdn.paddle.com/paddle/v2/paddle.js"
+    ) {
+      scriptReady.resolve(node);
+      return node;
+    }
+    return appendChild(node);
+  };
+}
+
 const initialLanguage = await loadInitialLanguage();
 const root = createRoot(document.getElementById("root")!);
 function render(userId: string | undefined) {
@@ -57,9 +118,9 @@ function render(userId: string | undefined) {
       >
         <Accounts
           config={ACCOUNTS_CONFIG}
-          transport={api.transport}
+          transport={transport}
           queryClient={queryClient}
-          checkout={undefined}
+          checkout={checkout}
         />
       </AuthContextProvider>
     </I18nProvider>,
@@ -68,6 +129,42 @@ function render(userId: string | undefined) {
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
 const fixture = {
+  waitForStartResponse() {
+    return responseReady.promise;
+  },
+  releaseStartResponse() {
+    releaseResponse.resolve();
+  },
+  async waitForPaddleScript() {
+    await scriptReady.promise;
+  },
+  async loadPaddle() {
+    const script = await scriptReady.promise;
+    Object.assign(window, {
+      PaddleBillingV1: {
+        Environment: { set() {} },
+        Initialize(options: { eventCallback: typeof paddleEvent }) {
+          paddleEvent = options.eventCallback;
+        },
+        Checkout: {
+          open({ transactionId }: { transactionId: string }) {
+            openedTransactions.push(transactionId);
+          },
+        },
+      },
+    });
+    script.dispatchEvent(new Event("load"));
+  },
+  completeCheckout() {
+    paddleEvent?.({ name: "checkout.completed" });
+  },
+  checkoutState() {
+    return {
+      openedTransactions,
+      balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
+        .length,
+    };
+  },
   holdResume() {
     resume = deferNextCall(api, "ResumeSubscription");
   },

@@ -429,3 +429,117 @@ describe("subscription Resume pending announcement", () => {
     });
   }
 });
+
+describe("subscription checkout after a role refresh", () => {
+  for (const stage of ["response", "script"] as const) {
+    test(`abandons checkout when payment access is revoked during the ${stage} wait`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?checkout=${stage}`);
+      const start = screen.getByRole("button", "Start subscription");
+      const continueCheckout = screen.getByRole("button", "Continue checkout");
+      const readState = () =>
+        browser.evaluate(() => window.billingConfirmations.checkoutState());
+      await expect(start).toBeEnabled();
+      const initialBalanceReads = (await readState()).balanceReads;
+      await start.click();
+      await browser.evaluate(async (stage) => {
+        if (stage === "response") {
+          await window.billingConfirmations.waitForStartResponse();
+        } else {
+          await window.billingConfirmations.waitForPaddleScript();
+        }
+        return null;
+      }, stage);
+
+      await browser.evaluate(async (roles) => {
+        await window.billingConfirmations.setRoles(roles);
+        return null;
+      }, toViewer);
+      await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+      await expect(start).toBeHidden();
+      await expect(continueCheckout).toBeHidden();
+      await browser.evaluate(async (stage) => {
+        if (stage === "response") {
+          window.billingConfirmations.releaseStartResponse();
+        } else {
+          await window.billingConfirmations.loadPaddle();
+        }
+        return null;
+      }, stage);
+
+      await expect(
+        screen.getByText("Waiting for payment", { exact: true }),
+      ).toBeVisible();
+      if (stage === "script") {
+        // Deliver an event through the real adapter's SDK callback. An
+        // abandoned attempt must not have installed a callback to refresh.
+        const beforeEvent = await readState();
+        await browser.evaluate(() => {
+          window.billingConfirmations.completeCheckout();
+          return null;
+        });
+        expect(await readState()).toEqual(beforeEvent);
+      }
+      expect((await readState()).balanceReads).toBeGreaterThan(
+        initialBalanceReads,
+      );
+      expect((await readState()).openedTransactions).toEqual([]);
+      await app.screenshot(`checkout-viewer-${stage}`);
+
+      await browser.evaluate(async (roles) => {
+        await window.billingConfirmations.setRoles(roles);
+        return null;
+      }, toAdmin);
+      await expect(continueCheckout).toBeEnabled();
+      expect((await readState()).openedTransactions).toEqual([]);
+      await continueCheckout.click();
+      if (stage === "response") {
+        await browser.evaluate(async () => {
+          await window.billingConfirmations.loadPaddle();
+          return null;
+        });
+      }
+      await expect(continueCheckout).toBeEnabled();
+      const openedState = await readState();
+      expect(openedState.openedTransactions).toEqual(["txn_checkout1"]);
+      await browser.evaluate(() => {
+        window.billingConfirmations.completeCheckout();
+        return null;
+      });
+      expect((await readState()).balanceReads).toBeGreaterThan(
+        openedState.balanceReads,
+      );
+      await app.screenshot(`checkout-fresh-attempt-${stage}`);
+    });
+  }
+
+  test("finishes a pending checkout when Owner becomes Admin", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?owner&checkout=response`);
+    await screen.getByRole("button", "Start subscription").click();
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.waitForStartResponse();
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, transferToAdmin);
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    await browser.evaluate(async () => {
+      window.billingConfirmations.releaseStartResponse();
+      await window.billingConfirmations.loadPaddle();
+      return null;
+    });
+    await expect(screen.getByRole("button", "Continue checkout")).toBeEnabled();
+    expect(
+      await browser.evaluate(
+        () => window.billingConfirmations.checkoutState().openedTransactions,
+      ),
+    ).toEqual(["txn_checkout1"]);
+    await app.screenshot("checkout-permission-retained");
+  });
+});

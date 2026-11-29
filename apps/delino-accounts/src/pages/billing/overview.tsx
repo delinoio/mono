@@ -5,7 +5,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
@@ -294,27 +294,32 @@ function SubscriptionCard() {
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
 
-  // One controller per mounted view of this billing account. Leaving the
-  // view aborts it, so a subscription start whose response arrives later does
-  // not open a checkout for an account the user no longer looks at. The
-  // controller is created in the effect so that StrictMode's extra
-  // setup and cleanup leaves a live controller for the mounted view.
-  const viewAbort = useRef<AbortController | undefined>(undefined);
-  useEffect(() => {
+  // End the checkout lifetime as soon as a committed view loses payment
+  // access, changes accounts, or unmounts. Each lifetime owns its repeat guard.
+  const checkoutScope = useRef<
+    { controller: AbortController; starting: boolean } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (!canPay) return;
     const controller = new AbortController();
-    viewAbort.current = controller;
-    return () => controller.abort();
-  }, [billingAccountId]);
+    checkoutScope.current = { controller, starting: false };
+    return () => {
+      checkoutScope.current = undefined;
+      controller.abort();
+    };
+  }, [billingAccountId, canPay]);
 
   const startCheckout = async () => {
+    const scope = checkoutScope.current;
+    if (checkout === undefined || scope === undefined || scope.starting) return;
+    scope.starting = true;
+    const { signal } = scope.controller;
     setStartError(undefined);
-    if (checkout === undefined) return;
-    const signal = viewAbort.current?.signal;
     try {
       const res = await start.mutateAsync({ billingAccountId });
       // A stale request still refreshes the reads of its own account.
       await refresh();
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       // Read the stored subscription status again when checkout closes.
       await checkout.open(
         res.paddleTransactionId,
@@ -323,7 +328,9 @@ function SubscriptionCard() {
         lang,
       );
     } catch (error) {
-      if (!signal?.aborted) setStartError(error);
+      if (!signal.aborted) setStartError(error);
+    } finally {
+      scope.starting = false;
     }
   };
 
