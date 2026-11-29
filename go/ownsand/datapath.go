@@ -124,11 +124,15 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 	if c.p2p.setupDone != nil {
 		c.p2p.setupDone()
 	}
-	// A session that the setup produced after Close is closed and never
-	// installed.
+	// Check the handle and the caller before publishing a successful setup.
 	d.mu.Lock()
 	closed := d.closed
 	if err == nil && !closed {
+		if callerErr := ctx.Err(); callerErr != nil {
+			d.mu.Unlock()
+			sess.close()
+			return nil, callerErr
+		}
 		d.sess = sess
 		d.inUse = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER
 	}
