@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -362,8 +363,9 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 //
 // On Unix, regular files and explicitly archived directories receive the
 // ordinary permission bits from their headers, regardless of the umask.
-// Directory modes are applied after extraction and link validation. An
-// implicit directory without its own header keeps mode 0700.
+// Directory modes are applied after extraction and link validation. If
+// multiple headers resolve to the same directory, the last header sets its
+// mode. An implicit directory without its own header keeps mode 0700.
 func ReadTar(r io.Reader, dir string) error {
 	return ReadTarContext(context.Background(), r, dir)
 }
@@ -382,7 +384,12 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	// A later entry can turn a path component of an earlier link into
 	// another link, so the links are resolved once, after the last entry.
 	var links []string
-	dirs := make(map[string]dirMode)
+	type tarDirMode struct {
+		dirMode
+		order int
+	}
+	dirs := make(map[string]tarDirMode)
+	var dirHeaderOrder int
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -405,8 +412,11 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 				return err
 			}
 			if runtime.GOOS != "windows" {
-				// A repeated directory header supplies the final mode.
-				dirs[tarDirectoryModeKey(name)] = dirMode{path: name, perm: mode}
+				dirHeaderOrder++
+				dirs[tarDirectoryModeKey(name)] = tarDirMode{
+					dirMode: dirMode{path: name, perm: mode},
+					order:   dirHeaderOrder,
+				}
 			}
 		case tar.TypeReg:
 			parent := "."
@@ -457,7 +467,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	// Resolve every deferred path before applying final modes. A symbolic
 	// link can make a child path look shallower than the directory that
 	// contains it, so archive-name depth is not sufficient for ordering.
-	resolvedDirs := make([]dirMode, 0, len(dirs))
+	resolvedDirs := make(map[string]tarDirMode, len(dirs))
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -466,15 +476,19 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		if err != nil {
 			return err
 		}
-		resolvedDirs = append(resolvedDirs, dirMode{path: path, perm: dir.perm})
+		// Distinct archive names can resolve to the same path.
+		if previous, ok := resolvedDirs[path]; !ok || dir.order > previous.order {
+			dir.path = path
+			resolvedDirs[path] = dir
+		}
 	}
 	// A tar can list a directory after its children. Apply the deepest
 	// modes first so that every parent stays searchable until its children
 	// have their final modes.
-	slices.SortFunc(resolvedDirs, func(a, b dirMode) int {
+	sortedDirs := slices.SortedFunc(maps.Values(resolvedDirs), func(a, b tarDirMode) int {
 		return tarDirectoryDepth(b.path) - tarDirectoryDepth(a.path)
 	})
-	for _, dir := range resolvedDirs {
+	for _, dir := range sortedDirs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

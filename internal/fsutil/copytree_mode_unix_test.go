@@ -285,6 +285,56 @@ func TestReadTarUsesLastModeForEquivalentDirectoryNames(t *testing.T) {
 	}
 }
 
+func TestReadTarUsesLastModeForResolvedDirectoryPaths(t *testing.T) {
+	requireSymlinks(t)
+	const direct = "real/deep/target/"
+	for _, tc := range []struct {
+		name  string
+		first string
+		last  string
+		alias string
+	}{
+		{name: "alias first", first: "shortcut/target/", last: direct, alias: "shortcut/target"},
+		{name: "alias last", first: direct, last: "shortcut/target/", alias: "shortcut/target"},
+		{name: "parent component", first: "shortcut/../deep/target/", last: direct, alias: "shortcut/../deep/target"},
+		{name: "single header", last: direct, alias: "shortcut/target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := t.TempDir()
+			t.Cleanup(func() { makeDirsWritable(dst) })
+			entries := []tarEntry{
+				{hdr: tar.Header{Name: "real/deep/", Typeflag: tar.TypeDir, Mode: 0o400}},
+				{hdr: tar.Header{Name: "shortcut", Typeflag: tar.TypeSymlink, Linkname: "real/deep"}},
+			}
+			if tc.first != "" {
+				entries = append(entries, tarEntry{hdr: tar.Header{Name: tc.first, Typeflag: tar.TypeDir, Mode: 0}})
+			}
+			entries = append(entries, tarEntry{hdr: tar.Header{Name: tc.last, Typeflag: tar.TypeDir, Mode: 0o711}})
+			if err := ReadTar(buildTar(t, entries), dst); err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Join(dst, "real", "deep")
+			requireMode(t, parent, 0o400)
+			if err := os.Chmod(parent, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(parent, "target")
+			requireMode(t, target, 0o711)
+			info, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias, err := os.Stat(dst + string(filepath.Separator) + tc.alias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(info, alias) {
+				t.Fatal("direct and alias paths resolved to different directories")
+			}
+		})
+	}
+}
+
 func TestReadTarKeepsParentComponentsInDirectoryModePaths(t *testing.T) {
 	requireSymlinks(t)
 	dst := t.TempDir()
