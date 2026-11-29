@@ -138,7 +138,15 @@ type Option func(*app.Options)
 // no test database is configured.
 func New(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, false, opts...)
+	return newEnv(t, nil, false, opts...)
+}
+
+// NewWithClock starts a control plane with a clock supplied by the caller.
+// Use it when another fixture needs the same clock before the app starts.
+// A nil clock selects a new clock.
+func NewWithClock(t testing.TB, clock *Clock, opts ...Option) *Env {
+	t.Helper()
+	return newEnv(t, clock, false, opts...)
 }
 
 // NewWithoutPeriodicRevocationSweep starts a control plane whose background
@@ -146,17 +154,19 @@ func New(t testing.TB, opts ...Option) *Env {
 // Deferred enqueues retry only on explicit sweeps.
 func NewWithoutPeriodicRevocationSweep(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, true, opts...)
+	return newEnv(t, nil, true, opts...)
 }
 
 type withoutPeriodicRevocationSweep struct{ api.DataPathHooks }
 
 func (withoutPeriodicRevocationSweep) SweepExpired(context.Context) {}
 
-func newEnv(t testing.TB, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
+func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
 	t.Helper()
 	database := dbtest.New(t)
-	clock := NewClock()
+	if clock == nil {
+		clock = NewClock()
+	}
 	logs := &SafeBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	// Generous limits so tests are not rate-limited unless they test it.
