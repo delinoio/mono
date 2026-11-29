@@ -409,10 +409,24 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		if amountErr == nil && paid > 0 {
 			granted = min(paid, SubscriptionCreditUSDMicros)
 		}
-		if _, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
+		var grantID string
+		if grantID, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
 			Kind: LedgerSubscriptionCredit, Amount: granted, PaddleTransactionID: txn.ID, ExpireTime: expireTime,
 		}, now); err != nil {
 			return out, err
+		}
+		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
+			(source == accountSourceCheckout || source == accountSourceSubscription) {
+			invoiceID, err := newID()
+			if err != nil {
+				return out, err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO zero_credit_subscription_invoices
+				(invoice_id, billing_account_id, paddle_transaction_id, create_time)
+				VALUES ($1, $2, $3, $4) ON CONFLICT (paddle_transaction_id) DO NOTHING`,
+				invoiceID, accountID, txn.ID, now); err != nil {
+				return out, fmt.Errorf("record zero-credit subscription invoice: %w", err)
+			}
 		}
 		attrs := []slog.Attr{
 			slog.String("paddle_event_id", ev.EventID),

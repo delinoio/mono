@@ -401,7 +401,7 @@ func (h *CreditHandler) ListInvoices(ctx context.Context, req *connect.Request[a
 	if len(invoices) > size {
 		invoices = invoices[:size]
 		last := invoices[size-1]
-		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: accountID, After: last.CreditGrantID, AfterTime: last.CreateTime.UnixMicro()})
+		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: accountID, After: last.ID, AfterTime: last.CreateTime.UnixMicro()})
 	}
 	for _, i := range invoices {
 		resp.Invoices = append(resp.Invoices, i.Proto())
