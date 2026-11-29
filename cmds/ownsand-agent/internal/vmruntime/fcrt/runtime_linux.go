@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,11 @@ const (
 	readyTimeout = 60 * time.Second
 	// exitTimeout bounds the wait for a killed firecracker process to end.
 	exitTimeout = 10 * time.Second
+)
+
+const (
+	snapshotPauseRecoveryTimeout        = 6 * time.Second
+	snapshotPauseRecoveryRequestTimeout = 2 * time.Second
 )
 
 // Runtime runs Firecracker microVMs.
@@ -256,6 +262,15 @@ type vm struct {
 func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
+
+func (v *vm) hasExited() bool {
+	select {
+	case <-v.Exited():
+		return true
+	default:
+		return false
+	}
+}
 
 // path returns a socket path inside the VM directory that fits the unix
 // socket path limit: /proc/self/fd/<dir fd>/<name> when the full path is
@@ -623,18 +638,18 @@ func (r *Runtime) lookup(id string) (*vm, error) {
 	return v, nil
 }
 
-func (r *Runtime) setState(ctx context.Context, m vmruntime.VM, state string, paused bool) error {
-	v, err := r.lookup(m.SandboxID())
-	if err != nil {
-		return err
-	}
+func (v *vm) setState(ctx context.Context, state vmAPIState) error {
 	if err := v.api.call(ctx, http.MethodPatch, "/vm", vmState{State: state}); err != nil {
 		return err
 	}
+	v.setPaused(state == vmStatePaused)
+	return nil
+}
+
+func (v *vm) setPaused(paused bool) {
 	v.mu.Lock()
 	v.paused = paused
 	v.mu.Unlock()
-	return nil
 }
 
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
@@ -646,7 +661,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	r.syncBeforePause(ctx, v)
-	return r.setState(ctx, m, "Paused", true)
+	return v.setState(ctx, vmStatePaused)
 }
 
 func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
@@ -657,7 +672,50 @@ func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
 
 // Resume continues the vCPUs.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
-	return r.setState(ctx, m, "Resumed", false)
+	v, err := r.lookup(m.SandboxID())
+	if err != nil {
+		return err
+	}
+	return v.setState(ctx, vmStateResumed)
+}
+
+// recoverSnapshotPause reconciles a pause for which Firecracker did not
+// return an acknowledgement. Each request gets only part of the recovery
+// budget so a stalled read leaves time to resume and verify the result.
+func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.SnapshotInfo {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotPauseRecoveryTimeout)
+	defer cancel()
+	readState := func() (vmAPIState, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+		defer cancel()
+		return v.api.state(reqCtx)
+	}
+
+	if v.hasExited() {
+		return vmruntime.SnapshotInfo{}
+	}
+	state, initialErr := readState()
+	if state == vmStateRunning || v.hasExited() {
+		return vmruntime.SnapshotInfo{}
+	}
+
+	reqCtx, cancelResume := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+	resumeErr := v.setState(reqCtx, vmStateResumed)
+	cancelResume()
+	if resumeErr == nil || v.hasExited() {
+		return vmruntime.SnapshotInfo{}
+	}
+	state, stateErr := readState()
+	if state == vmStateRunning || v.hasExited() {
+		return vmruntime.SnapshotInfo{}
+	}
+	r.logger.Error("recovery after lost snapshot pause reply failed", "sandbox_id", v.id,
+		"initial_state_error", initialErr, "resume_error", resumeErr, "state", state, "state_error", stateErr)
+	if state == vmStatePaused {
+		v.setPaused(true)
+		return vmruntime.SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}
+	}
+	return vmruntime.SnapshotInfo{}
 }
 
 // Snapshot writes the disk and, for NONE sandboxes, the memory state.
@@ -684,7 +742,12 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		// Firecracker can pause the VM before it replies. Let the request
 		// finish within the API client timeout so cancellation cannot hide
 		// a successful pause that we need to undo.
-		if err := r.setState(context.WithoutCancel(ctx), m, "Paused", true); err != nil {
+		if err := v.setState(context.WithoutCancel(ctx), vmStatePaused); err != nil {
+			// Client.Do returns a URL error when the request fails to get
+			// an HTTP response. Firecracker may already have paused the VM.
+			if _, uncertain := errors.AsType[*url.Error](err); uncertain {
+				return r.recoverSnapshotPause(ctx, v), err
+			}
 			return vmruntime.SnapshotInfo{}, err
 		}
 		defer func() {

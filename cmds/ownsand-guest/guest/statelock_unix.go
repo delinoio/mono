@@ -111,3 +111,7 @@ func tryLockFile(f *os.File) (bool, error) {
 		}
 	}
 }
+
+func closeStateLockFile(f *os.File) {
+	_ = f.Close()
+}

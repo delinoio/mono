@@ -18,7 +18,6 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -484,13 +483,7 @@ func TestServeOversizeFrameEndsStreamWhileExecRuns(t *testing.T) {
 		t.Fatalf("first frame %v", f)
 	}
 
-	// 3 MiB is above the 1 MiB plus 128 KiB receive limit of the handler.
-	oversize := datapath.MustNewFrame(2, testSandbox, &ownsandv1.ReadFileRequest{
-		SandboxId: testSandbox, ReadId: newID(t), Path: strings.Repeat("a", 3<<20),
-	})
-	// The server may reset the stream before the whole frame is written, so
-	// a send error is not a failure; the receive below decides.
-	_ = s.s.Send(&ownsandv1.ServeRequest{Frame: oversize})
+	s.sendOversizeFrame()
 	start := time.Now()
 	var err error
 	for err == nil {
