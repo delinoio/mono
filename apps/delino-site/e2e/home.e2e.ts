@@ -155,6 +155,47 @@ describe("languages", () => {
   });
 });
 
+describe("localized header navigation", () => {
+  for (const { route, headerName } of [
+    { route: "/", headerName: /^Navigation menu$/ },
+    { route: "/ko/", headerName: /^탐색 메뉴$/ },
+  ]) {
+    for (const { width, tabCount, panelSelector } of [
+      { width: 768, tabCount: 2, panelSelector: ".rp-nav-screen--open" },
+      {
+        width: 769,
+        tabCount: 4,
+        panelSelector: ".site-nav-popover .rp-hover-group",
+      },
+    ]) {
+      test(`activates the named header button on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const trigger = screen.getByRole("button", headerName);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+        for (let step = 0; step < tabCount; step++) {
+          await browser.keyboard.press("Tab");
+        }
+        await expect(trigger).toBeFocused();
+        await app.screenshot("localized-header-navigation-focused");
+
+        await browser.keyboard.press("Enter");
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(browser.locator(panelSelector)).toBeVisible();
+        await app.screenshot("localized-header-navigation-open");
+      });
+    }
+  }
+});
+
 describe("compact navigation focus", () => {
   function readTriggerOutline(selector: string) {
     const trigger = document.querySelector<HTMLButtonElement>(selector);
@@ -192,7 +233,7 @@ describe("compact navigation focus", () => {
         await app.open("/");
         await browser.mouse.move(10, 200);
 
-        const trigger = screen.getByRole("button", "Menu");
+        const trigger = screen.getByRole("button", /^Navigation menu$/);
         await expect(trigger).toBeVisible();
         for (let step = 0; step < tabCount; step++) {
           await browser.keyboard.press("Tab");
@@ -279,7 +320,7 @@ describe("appearance switch", () => {
       const toggle = screen.getByRole("button", "Dark mode");
       async function tabToToggle() {
         if (width < 1440) {
-          const trigger = screen.getByRole("button", "Menu");
+          const trigger = screen.getByRole("button", /^Navigation menu$/);
           await expect(trigger).toBeVisible();
           await tabTo(browser, ".rp-nav-hamburger");
           await expect(trigger).toBeFocused();
@@ -379,7 +420,7 @@ describe("appearance switch", () => {
   }) => {
     await browser.setViewport({ width: 1024, height: 900 });
     await app.open("/");
-    const trigger = screen.getByRole("button", "Menu");
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
     const toggle = screen.getByRole("button", "Dark mode");
 
     await expect(trigger).toBeVisible();
