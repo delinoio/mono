@@ -669,6 +669,10 @@ func normalizeListProfileID(value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
+	return normalizeRunnerProfileID(value)
+}
+
+func normalizeRunnerProfileID(value string) (string, error) {
 	id, err := uuidv7.Parse(value)
 	if err != nil {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: must be a UUID v7"))

@@ -114,6 +114,14 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if err != nil {
 		return nil, err
 	}
+	profileID := req.Msg.GetRunnerProfileId()
+	if profileID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: is required"))
+	}
+	profileID, err = normalizeRunnerProfileID(profileID)
+	if err != nil {
+		return nil, err
+	}
 	if utf8.RuneCountInString(req.Msg.GetLabel()) > 100 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("label has more than 100 characters"))
 	}
@@ -124,7 +132,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	}
 	var prof *sandrunv1.RunnerProfile
 	for _, p := range s.profiles {
-		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetRunnerProfileId() == req.Msg.GetRunnerProfileId() && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetRunnerProfileId() == profileID && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			prof = p
 		}
 	}
