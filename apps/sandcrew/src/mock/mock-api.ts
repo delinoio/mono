@@ -73,6 +73,7 @@ import {
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
 import { compareTimestamps } from "../format.ts";
+import { secretNameError } from "../session-secret.ts";
 
 /**
  * An in-browser fake of the SandCrew control plane for the development
@@ -1321,10 +1322,7 @@ export function createMockTransport(
       async setSessionSecret(req) {
         await respond();
         orgFor(req.organizationId);
-        if (
-          !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(req.name) ||
-          /^SANDCREW_/i.test(req.name)
-        ) {
+        if (secretNameError(req.name) !== undefined) {
           throw new ConnectError(
             "the secret name is not valid",
             Code.InvalidArgument,

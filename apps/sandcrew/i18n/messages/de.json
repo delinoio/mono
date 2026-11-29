@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "Profil {id} fehlt",
   "orgSettings.missingProfileHelp": "Das Profil wurde in SandRun gelöscht. Heben Sie die Auswahl auf, um es aus der Liste zu entfernen.",
   "secrets.error.namePattern": "Verwenden Sie 1 bis 128 Buchstaben, Ziffern und Unterstriche. Das erste Zeichen muss ein Buchstabe oder Unterstrich sein.",
-  "secrets.error.nameReserved": "Namen, die mit SANDCREW_ beginnen, sind reserviert.",
+  "secrets.error.nameReserved": "Dieser Name für eine Umgebungsvariable ist reserviert. Wähle einen anderen Namen.",
   "secrets.error.valueTooLarge": "Der Wert ist größer als 32 KiB.",
   "notifications.unsupported": "Dieser Browser unterstützt keine Benachrichtigungen.",
   "notifications.notGranted": "Benachrichtigungen sind für diese Website nicht erlaubt. Erlauben Sie sie in den Browsereinstellungen und versuchen Sie es erneut.",

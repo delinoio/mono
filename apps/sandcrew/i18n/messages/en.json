@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "Missing profile {id}",
   "orgSettings.missingProfileHelp": "The profile was deleted in SandRun. Clear it to remove it from the list.",
   "secrets.error.namePattern": "Use 1 to 128 letters, digits and underscores, starting with a letter or an underscore.",
-  "secrets.error.nameReserved": "Names that start with SANDCREW_ are reserved.",
+  "secrets.error.nameReserved": "This environment variable name is reserved. Choose a different name.",
   "secrets.error.valueTooLarge": "The value is larger than 32 KiB.",
   "notifications.unsupported": "This browser does not support notifications.",
   "notifications.notGranted": "Notifications are not allowed for this site. Allow them in the browser settings and try again.",
