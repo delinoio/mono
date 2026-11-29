@@ -169,9 +169,9 @@ type Manager struct {
 	// nothing clears it, because the removal notice is final (a failed
 	// removal retries in the same process or after a restart that sets the
 	// fence again). While it is set, fresh creates, ordinary deletes,
-	// periodic sandbox ends, snapshot captures and snapshot imports cannot
-	// start. imports counts the imports that passed BeginSnapshotImport and
-	// have yet to end.
+	// periodic sandbox ends, pauses, resumes, snapshot captures and snapshot
+	// imports cannot start. imports counts the imports that passed
+	// BeginSnapshotImport and have yet to end.
 	// importsDrained is closed and cleared when the count reaches zero
 	// while RemoveAll waits for it.
 	removing       bool
@@ -1254,7 +1254,20 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	if !pause {
 		from, to = to, from
 	}
+	// Removal waits on cmdMu for any command admitted before its fence.
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox command was canceled: %v", err)
+	}
+	if m.removing {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
+	}
+	if m.sandboxes[id] != sb {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "sandbox is unknown on this device")
+	}
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
 	if state == to && sb.pauseResumeSavePending {
 		defer m.mu.Unlock()
