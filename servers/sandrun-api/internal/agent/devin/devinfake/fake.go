@@ -11,6 +11,7 @@ package devinfake
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -56,7 +57,7 @@ type entry struct {
 	Phase         string
 	AcceptorID    string
 	SessionStatus string
-	EmptyLookup   bool
+	LookupBody    *string
 }
 
 func (e *entry) object(outpost string) map[string]any {
@@ -178,8 +179,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 				return
 			}
-			if e.EmptyLookup {
+			if e.LookupBody != nil {
 				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, *e.LookupBody)
 				return
 			}
 			writeJSON(w, http.StatusOK, e.object(f.OutpostID))
@@ -333,9 +335,19 @@ func (f *Fake) SetSessionStatusSilently(sid, status string) {
 
 // SetEmptyLookup controls whether a queue-entry lookup returns a bodyless 200.
 func (f *Fake) SetEmptyLookup(sid string, empty bool) {
+	if empty {
+		f.SetLookupBody(sid, new(""))
+		return
+	}
+	f.SetLookupBody(sid, nil)
+}
+
+// SetLookupBody replaces the JSON of a successful queue-entry lookup.
+// A nil body restores the normal response.
+func (f *Fake) SetLookupBody(sid string, body *string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.entries[sid].EmptyLookup = empty
+	f.entries[sid].LookupBody = body
 }
 
 // Forget removes a session without a watch event, so that reading its

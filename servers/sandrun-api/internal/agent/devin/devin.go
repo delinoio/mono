@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -335,7 +336,17 @@ func (v *Vendor) entry(ctx context.Context, c *vendorhttp.Client, sid string) (*
 	if err := c.Do(ctx, "get_queue_entry", http.MethodGet, "/opbeta/outposts/devins/"+url.PathEscape(sid), nil, nil, &e); err != nil {
 		return nil, err
 	}
-	return &e, nil
+	if e.Metadata.SessionID == "" || e.Metadata.SessionID != sid {
+		return nil, errors.New("DEVIN get_queue_entry: invalid queue entry: missing or mismatched session ID")
+	}
+	switch {
+	case e.Status.Phase == "pending" && e.Status.AcceptorID == "":
+		return &e, nil
+	case e.Status.Phase == "claimed" && strings.TrimSpace(e.Status.AcceptorID) != "" && strings.TrimSpace(e.Status.SessionStatus) != "":
+		return &e, nil
+	default:
+		return nil, errors.New("DEVIN get_queue_entry: invalid queue entry: incomplete or inconsistent status")
+	}
 }
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's
