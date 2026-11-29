@@ -658,7 +658,7 @@ def database_settings(line):
     legacy_key = "RECLAIM_LEGACY_OWNSAND_REMOVALS"
     for entry in json.loads(line):
         key, sep, value = entry.partition("=")
-        if key in ("DATABASE_URL", legacy_key) or key.startswith("PG"):
+        if key in ("DATABASE_URL", "DIRECT_DATABASE_URL", legacy_key) or key.startswith("PG"):
             if not sep or key in settings:
                 raise ValueError
             settings[key] = value

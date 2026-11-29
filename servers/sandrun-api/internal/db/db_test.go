@@ -10,10 +10,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -36,37 +39,118 @@ func TestOpenInvalidDatabaseURL(t *testing.T) {
 func TestOpenDatabaseURLSessionAffinity(t *testing.T) {
 	const prefix = "postgres://sandrun:fixture-password@"
 	const suffix = "/sandrun?sslmode=disable"
-	const pooledError = "DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)"
+	const pooledError = "DATABASE_URL requires a session-preserving PostgreSQL endpoint unless DIRECT_DATABASE_URL is set (use the PlanetScale direct primary endpoint on port 5432)"
+	const directPooledError = "DIRECT_DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)"
+	const pooledEndpoint = "example.horizon.psdb.cloud:6432"
 	for _, tc := range []struct {
 		name     string
 		endpoint string
-		pooled   bool
+		direct   string
+		want     string
 	}{
-		{name: "pooled primary", endpoint: "example.horizon.psdb.cloud:6432", pooled: true},
-		{name: "pooled fallback", endpoint: "127.0.0.1:5432,example.horizon.psdb.cloud:6432", pooled: true},
-		{name: "uppercase absolute hostname", endpoint: "EXAMPLE.HORIZON.PSDB.CLOUD.:6432", pooled: true},
+		{name: "pooled primary", endpoint: pooledEndpoint, want: pooledError},
+		{name: "pooled fallback", endpoint: "127.0.0.1:5432,example.horizon.psdb.cloud:6432", want: pooledError},
+		{name: "uppercase absolute hostname", endpoint: "EXAMPLE.HORIZON.PSDB.CLOUD.:6432", want: pooledError},
 		{name: "direct PlanetScale", endpoint: "example.horizon.psdb.cloud:5432"},
 		{name: "direct loopback", endpoint: "127.0.0.1:5432"},
 		{name: "different DNS label", endpoint: "example.otherpsdb.cloud:6432"},
 		{name: "different DNS suffix", endpoint: "example.psdb.cloud.invalid:6432"},
+		{name: "pooled primary with direct URL", endpoint: pooledEndpoint, direct: "example.horizon.psdb.cloud:5432"},
+		{name: "pooled direct URL", endpoint: pooledEndpoint, direct: pooledEndpoint, want: directPooledError},
+		{name: "pooled direct URL fallback", endpoint: "127.0.0.1:5432", direct: "127.0.0.1:5432,example.horizon.psdb.cloud:6432", want: directPooledError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A canceled context keeps accepted endpoints from reaching the network.
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			database, err := db.Open(ctx, prefix+tc.endpoint+suffix)
+			direct := ""
+			if tc.direct != "" {
+				direct = prefix + tc.direct + suffix
+			}
+			database, err := db.OpenWithDirect(ctx, prefix+tc.endpoint+suffix, direct)
 			if database != nil {
 				database.Close()
-				t.Fatal("Open returned a database with a canceled context")
+				t.Fatal("OpenWithDirect returned a database with a canceled context")
 			}
-			if tc.pooled {
-				if err == nil || err.Error() != pooledError {
-					t.Fatalf("Open error = %v, want %q", err, pooledError)
+			if tc.want != "" {
+				if err == nil || err.Error() != tc.want {
+					t.Fatalf("OpenWithDirect error = %v, want %q", err, tc.want)
 				}
 			} else if !errors.Is(err, context.Canceled) {
-				t.Fatalf("Open error = %v, want context canceled", err)
+				t.Fatalf("OpenWithDirect error = %v, want context canceled", err)
 			}
 		})
+	}
+}
+
+func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
+	database, err := db.OpenWithDirect(t.Context(), "postgres://sandrun@127.0.0.1:1/sandrun",
+		"postgres://sandrun:fixture-password@127.0.0.1:badport/sandrun")
+	if database != nil {
+		database.Close()
+		t.Fatal("OpenWithDirect returned a database for a malformed direct URL")
+	}
+	const want = "parse direct database url: invalid connection string"
+	if err == nil || err.Error() != want {
+		t.Fatalf("OpenWithDirect error = %v, want %q", err, want)
+	}
+	if errors.Unwrap(err) != nil {
+		t.Fatal("OpenWithDirect error wraps the parser error")
+	}
+}
+
+// withApplicationName returns databaseURL with the application_name option.
+func withApplicationName(databaseURL, name string) string {
+	separator := "?"
+	if strings.Contains(databaseURL, "?") {
+		separator = "&"
+	}
+	return databaseURL + separator + "application_name=" + name
+}
+
+func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
+	// Version 9 needs a quiesced upgrade from an older schema, so start after it.
+	url := dbtest.NewURLAtVersion(t, 9)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	// The pool connects to the admin database, so the migrations reach the
+	// test database only through the direct URL.
+	d, err := db.OpenWithDirect(ctx, withApplicationName(dbtest.URL(t), "sandrun_pool"), withApplicationName(url, "sandrun_direct"))
+	if err != nil {
+		t.Fatalf("OpenWithDirect() error = %v", err)
+	}
+	defer d.Close()
+	conn, err := d.ConnectSession(ctx)
+	if err != nil {
+		t.Fatalf("ConnectSession() error = %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for _, tc := range []struct {
+		name string
+		q    interface {
+			QueryRow(context.Context, string, ...any) pgx.Row
+		}
+		want string
+	}{{"pool", d.Pool, "sandrun_pool"}, {"session", conn, "sandrun_direct"}} {
+		var got string
+		if err := tc.q.QueryRow(ctx, "SELECT current_setting('application_name')").Scan(&got); err != nil {
+			t.Fatalf("read %s application_name: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s application_name = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("Migrate() error = %v", err)
+	}
+	var version int64
+	if err := conn.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+		t.Fatalf("read migration version: %v", err)
+	}
+	if version <= 9 {
+		t.Errorf("migration version = %d, want the latest migration", version)
 	}
 }
 

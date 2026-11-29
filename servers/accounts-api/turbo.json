@@ -7,6 +7,7 @@
         "ADDR",
         "LOG_LEVEL",
         "DATABASE_URL",
+        "DIRECT_DATABASE_URL",
         "RUN_MIGRATIONS",
         "LOGTO_ISSUER",
         "LOGTO_AUDIENCE",

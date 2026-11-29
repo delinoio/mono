@@ -35,6 +35,27 @@ func baseEnv(t *testing.T) map[string]string {
 	}
 }
 
+func TestLoadDirectDatabaseURL(t *testing.T) {
+	env := baseEnv(t)
+	env[EnvDirectDatabaseURL] = " \t"
+	cfg, err := Load(lookup(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DirectDatabaseURL != "" {
+		t.Fatalf("DirectDatabaseURL = %q, want empty", cfg.DirectDatabaseURL)
+	}
+
+	env[EnvDatabaseURL] = "postgres://sandrun@db.example:6432/sandrun"
+	env[EnvDirectDatabaseURL] = " postgres://sandrun@db.example:5432/sandrun\n"
+	if cfg, err = Load(lookup(env)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DatabaseURL != "postgres://sandrun@db.example:6432/sandrun" || cfg.DirectDatabaseURL != "postgres://sandrun@db.example:5432/sandrun" {
+		t.Fatalf("DatabaseURL = %q, DirectDatabaseURL = %q", cfg.DatabaseURL, cfg.DirectDatabaseURL)
+	}
+}
+
 func TestDefaults(t *testing.T) {
 	cfg, err := Load(lookup(baseEnv(t)))
 	if err != nil {

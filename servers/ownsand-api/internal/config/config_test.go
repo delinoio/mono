@@ -37,6 +37,27 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadDirectDatabaseURL(t *testing.T) {
+	v := minimal()
+	v[EnvDirectDatabaseURL] = " \t"
+	cfg, err := Load(env(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DirectDatabaseURL != "" {
+		t.Fatalf("DirectDatabaseURL = %q, want empty", cfg.DirectDatabaseURL)
+	}
+
+	v[EnvDatabaseURL] = "postgres://db.example:6432/ownsand"
+	v[EnvDirectDatabaseURL] = " postgres://db.example:5432/ownsand\n"
+	if cfg, err = Load(env(v)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DatabaseURL != "postgres://db.example:6432/ownsand" || cfg.DirectDatabaseURL != "postgres://db.example:5432/ownsand" {
+		t.Fatalf("DatabaseURL = %q, DirectDatabaseURL = %q", cfg.DatabaseURL, cfg.DirectDatabaseURL)
+	}
+}
+
 func TestLoadValues(t *testing.T) {
 	v := minimal()
 	v[EnvAddr] = "0.0.0.0:8080"

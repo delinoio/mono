@@ -48,35 +48,95 @@ const migrationTimeZone = "UTC"
 
 // DB is the Postgres pool of the control plane.
 type DB struct {
+	// Pool serves requests and background work. Its URL can point to a
+	// transaction pooler such as PgBouncer when a direct URL is set.
 	Pool *pgxpool.Pool
+	// session is the separate pool on the direct URL. It is nil when no
+	// direct URL is set; SessionPool then returns Pool.
+	session *pgxpool.Pool
 }
 
-// Open connects to Postgres and checks the connection.
+// minimumPoolConns is the smallest accepted pool_max_conns of the request
+// pool. A sandbox ordering lock holds one connection while its callback and
+// agent result reconciliation use the pool.
+const minimumPoolConns = 2
+
+// Open connects to Postgres and checks the connection. Session advisory locks
+// and migrations use the same pool, so url must keep each client connection
+// on one PostgreSQL server session. See OpenWithDirect.
 func Open(ctx context.Context, url string) (*DB, error) {
+	return OpenWithDirect(ctx, url, "")
+}
+
+// OpenWithDirect connects to Postgres and checks the connections. When
+// directURL is not empty, it opens a second pool on directURL for the work
+// that needs a stable PostgreSQL server session, and url can point to a
+// transaction pooler such as PgBouncer. An empty directURL uses the pool of
+// url for that work too.
+func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// The parser error can contain secrets from the connection string.
 		return nil, errors.New("parse database url: invalid connection string")
 	}
-	// A sandbox ordering lock holds one connection while its callback and
-	// agent result reconciliation use the pool.
-	const minimumPoolConns = 2
+	var directCfg *pgxpool.Config
+	if directURL != "" {
+		if directCfg, err = pgxpool.ParseConfig(directURL); err != nil {
+			return nil, errors.New("parse direct database url: invalid connection string")
+		}
+	}
 	if cfg.MaxConns < minimumPoolConns {
 		return nil, fmt.Errorf("DATABASE_URL pool_max_conns must be at least %d", minimumPoolConns)
 	}
+	pool, err := openPool(ctx, cfg, "database")
+	if err != nil {
+		return nil, err
+	}
+	d := &DB{Pool: pool}
+	if directCfg != nil {
+		session, err := openPool(ctx, directCfg, "direct database")
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+		d.session = session
+	}
+	return d, nil
+}
+
+// openPool creates a pool and checks one connection. name labels the errors.
+func openPool(ctx context.Context, cfg *pgxpool.Config, name string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
+		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
+		return nil, fmt.Errorf("ping %s: %w", name, err)
 	}
-	return &DB{Pool: pool}, nil
+	return pool, nil
 }
 
-// Close closes the pool.
-func (d *DB) Close() { d.Pool.Close() }
+// SessionPool returns the pool for the work that needs one PostgreSQL server
+// session for the lifetime of a client connection: session advisory locks
+// (sandbox ordering) and migrations. It is Pool when no direct URL is set.
+func (d *DB) SessionPool() *pgxpool.Pool {
+	if d.session != nil {
+		return d.session
+	}
+	return d.Pool
+}
+
+// SeparateSession reports whether SessionPool is a pool of its own.
+func (d *DB) SeparateSession() bool { return d.session != nil }
+
+// Close closes the pools.
+func (d *DB) Close() {
+	if d.session != nil {
+		d.session.Close()
+	}
+	d.Pool.Close()
+}
 
 // Querier is implemented by the pool and by transactions.
 type Querier interface {
@@ -146,9 +206,10 @@ func (d *DB) Migrate(ctx context.Context, logger *slog.Logger) error {
 // tests use it to build a database at an older schema version and then
 // apply the later migrations through the normal runner.
 func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion int64) error {
-	// The migration connections are separate from the pool, so the session
-	// time zone does not change the sessions that serve requests.
-	connConfig := d.Pool.Config().ConnConfig.Copy()
+	// The migration connections are separate from the pools, so the session
+	// time zone does not change the sessions that serve requests. They use
+	// the session endpoint, because goose holds a session advisory lock.
+	connConfig := d.SessionPool().Config().ConnConfig.Copy()
 	connConfig.RuntimeParams["timezone"] = migrationTimeZone
 	sqlDB := stdlib.OpenDB(*connConfig)
 	defer func() { _ = sqlDB.Close() }()

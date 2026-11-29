@@ -63,29 +63,55 @@ const watchTransactionVersion int64 = 9
 // ErrQuiescedV9UpgradeRequired means that the database has pre-v9 history.
 var ErrQuiescedV9UpgradeRequired = errors.New("migration v9 requires maintenance: stop all SandRun processes using this database, confirm their transactions have ended, then run sandrun-api migrate-quiesced-v9")
 
-var errPlanetScaleTransactionPooler = errors.New("DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)")
+var (
+	errPlanetScaleTransactionPooler       = errors.New("DATABASE_URL requires a session-preserving PostgreSQL endpoint unless DIRECT_DATABASE_URL is set (use the PlanetScale direct primary endpoint on port 5432)")
+	errPlanetScaleDirectTransactionPooler = errors.New("DIRECT_DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)")
+)
 
 // DB is the Postgres pool of the control plane.
 type DB struct {
+	// Pool serves requests and background work. Its URL can point to a
+	// transaction pooler such as PgBouncer when a direct URL is set.
 	Pool *pgxpool.Pool
+	// direct is the connection configuration of a separate session-preserving
+	// endpoint. When it is nil, the session connections use the Pool
+	// configuration.
+	direct *pgx.ConnConfig
 }
 
-// Open connects to Postgres and checks the connection.
+// Open connects to Postgres and checks the connection. Session advisory locks
+// and migrations use the same endpoint, so url must keep each client
+// connection on one PostgreSQL server session. See OpenWithDirect.
 func Open(ctx context.Context, url string) (*DB, error) {
+	return OpenWithDirect(ctx, url, "")
+}
+
+// OpenWithDirect connects to Postgres and checks the connections. The pool
+// uses url. Migrations and the dedicated connections of ConnectSession use
+// directURL when it is not empty, so url can point to a transaction pooler
+// such as PgBouncer. An empty directURL uses url for them too.
+func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// The parser error can contain secrets from the connection string.
 		return nil, errors.New("parse database url: invalid connection string")
 	}
-	// Organization deletion holds a session advisory lock across transactions,
-	// even when startup migrations are disabled.
-	if isPlanetScaleTransactionPooler(cfg.ConnConfig.Host, cfg.ConnConfig.Port) {
-		return nil, errPlanetScaleTransactionPooler
-	}
-	for _, fallback := range cfg.ConnConfig.Fallbacks {
-		if isPlanetScaleTransactionPooler(fallback.Host, fallback.Port) {
-			return nil, errPlanetScaleTransactionPooler
+	var direct *pgx.ConnConfig
+	if directURL != "" {
+		// pgxpool keeps the pool_* options out of the runtime parameters
+		// that pgx.ParseConfig would send to PostgreSQL.
+		directCfg, err := pgxpool.ParseConfig(directURL)
+		if err != nil {
+			return nil, errors.New("parse direct database url: invalid connection string")
 		}
+		direct = directCfg.ConnConfig
+		if isPlanetScaleTransactionPoolerConfig(direct) {
+			return nil, errPlanetScaleDirectTransactionPooler
+		}
+	} else if isPlanetScaleTransactionPoolerConfig(cfg.ConnConfig) {
+		// Organization deletion holds a session advisory lock across
+		// transactions, even when startup migrations are disabled.
+		return nil, errPlanetScaleTransactionPooler
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -95,12 +121,51 @@ func Open(ctx context.Context, url string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &DB{Pool: pool}, nil
+	d := &DB{Pool: pool, direct: direct}
+	if direct != nil {
+		conn, err := d.ConnectSession(ctx)
+		if err != nil {
+			pool.Close()
+			return nil, fmt.Errorf("ping direct database: %w", err)
+		}
+		_ = conn.Close(ctx)
+	}
+	return d, nil
+}
+
+// isPlanetScaleTransactionPoolerConfig reports whether the primary host or a
+// fallback host of cfg is a PlanetScale PgBouncer endpoint.
+func isPlanetScaleTransactionPoolerConfig(cfg *pgx.ConnConfig) bool {
+	if isPlanetScaleTransactionPooler(cfg.Host, cfg.Port) {
+		return true
+	}
+	for _, fallback := range cfg.Fallbacks {
+		if isPlanetScaleTransactionPooler(fallback.Host, fallback.Port) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPlanetScaleTransactionPooler(host string, port uint16) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	return port == 6432 && (host == "psdb.cloud" || strings.HasSuffix(host, ".psdb.cloud"))
+}
+
+// sessionConfig returns the connection configuration of the
+// session-preserving endpoint.
+func (d *DB) sessionConfig() *pgx.ConnConfig {
+	if d.direct != nil {
+		return d.direct
+	}
+	return d.Pool.Config().ConnConfig
+}
+
+// ConnectSession opens a dedicated connection outside the pool to the
+// session-preserving endpoint. Use it for session advisory locks and for work
+// that must not wait for a pooled connection. The caller closes it.
+func (d *DB) ConnectSession(ctx context.Context) (*pgx.Conn, error) {
+	return pgx.ConnectConfig(ctx, d.sessionConfig())
 }
 
 // Close closes the pool.
@@ -167,8 +232,9 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 
 func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64, quiesced bool) error {
 	// The migration connections are separate from the pool, so the session
-	// time zone does not change the sessions that serve requests.
-	connConfig := d.Pool.Config().ConnConfig.Copy()
+	// time zone does not change the sessions that serve requests. They use
+	// the session endpoint, because goose holds a session advisory lock.
+	connConfig := d.sessionConfig().Copy()
 	connConfig.RuntimeParams["timezone"] = migrationTimeZone
 	sqlDB := stdlib.OpenDB(*connConfig)
 	defer func() { _ = sqlDB.Close() }()

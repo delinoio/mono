@@ -343,6 +343,28 @@ func TestLoadBillingDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadDirectDatabaseURL(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{EnvDirectDatabaseURL: " \t"}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DirectDatabaseURL != "" {
+		t.Errorf("DirectDatabaseURL = %q, want empty", cfg.DirectDatabaseURL)
+	}
+
+	const direct = "postgres://accounts@db.example:5432/accounts"
+	cfg, err = Load(lookupFrom(map[string]string{
+		EnvDatabaseURL:       "postgres://accounts@db.example:6432/accounts",
+		EnvDirectDatabaseURL: " " + direct + "\n",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DatabaseURL != "postgres://accounts@db.example:6432/accounts" || cfg.DirectDatabaseURL != direct {
+		t.Errorf("DatabaseURL = %q, DirectDatabaseURL = %q", cfg.DatabaseURL, cfg.DirectDatabaseURL)
+	}
+}
+
 func TestLoadBillingOverrides(t *testing.T) {
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvRunMigrations:           "false",

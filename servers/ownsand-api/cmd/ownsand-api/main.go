@@ -130,7 +130,7 @@ func run() (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals...)
 	defer stop()
 
-	database, err := db.Open(ctx, cfg.DatabaseURL)
+	database, err := db.OpenWithDirect(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 	if err != nil {
 		return err
 	}

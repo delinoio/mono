@@ -3446,6 +3446,8 @@ case "$1" in
         for container in "\${@:4}"; do
           if [[ "$container" == old1 && "\${STUB_SANDRUN_DB_MISMATCH:-}" == 1 ]]; then
             echo '["DATABASE_URL=postgres://local/other-password-marker"]'
+          elif [[ "$container" == old1 && "\${STUB_SANDRUN_DIRECT_DB_MISMATCH:-}" == 1 ]]; then
+            echo '["DATABASE_URL=postgres://local/password-marker","DIRECT_DATABASE_URL=postgres://direct/password-marker"]'
           else
             echo '["DATABASE_URL=postgres://local/password-marker"]'
           fi
@@ -4203,6 +4205,11 @@ test(
     for (const [allowlisted, extraEnv, diagnostic] of [
       [false, {}, /has no verified OwnSand removal capability/],
       [true, { STUB_SANDRUN_DB_MISMATCH: "1" }, /matching database settings/],
+      [
+        true,
+        { STUB_SANDRUN_DIRECT_DB_MISMATCH: "1" },
+        /matching database settings/,
+      ],
       [
         true,
         { STUB_SANDRUN_FENCE_RESULT: "tokens-remain" },

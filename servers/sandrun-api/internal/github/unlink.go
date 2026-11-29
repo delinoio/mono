@@ -35,8 +35,9 @@ func (l *Layer) retireUnlinkRunners(ctx context.Context, lockTx pgx.Tx, inst *In
 		if conn == nil {
 			// Use a separate connection so each retirement can commit without
 			// releasing the installation lock. The pool can be full of
-			// transactions waiting for that lock.
-			conn, err = pgx.ConnectConfig(ctx, l.svc.DB.Pool.Config().ConnConfig)
+			// transactions waiting for that lock. A transaction pooler can be
+			// full of them too, so connect to the session endpoint.
+			conn, err = l.svc.DB.ConnectSession(ctx)
 			if err != nil {
 				return retired, nil, err
 			}

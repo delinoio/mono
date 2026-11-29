@@ -91,8 +91,9 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	// for the same claim, including across a lease handover. Separate it
 	// from the transaction lock used by request insertion. Use a dedicated
 	// session so closing it releases the lock and provider I/O takes no pool
-	// slot or row lock.
-	conn, err := pgx.ConnectConfig(checkCtx, l.svc.DB.Pool.Config().ConnConfig)
+	// slot or row lock. The session endpoint keeps the lock on one server
+	// session, which a transaction pooler does not.
+	conn, err := l.svc.DB.ConnectSession(checkCtx)
 	if err != nil {
 		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
 		return
