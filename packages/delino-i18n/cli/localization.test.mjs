@@ -105,13 +105,15 @@ test("new locales use registry entries and reject traversal or duplicate languag
   const data = await project(t);
   const path = join(data.root, "i18n/locales.json");
   const registry = JSON.parse(await readFile(path, "utf8"));
-  registry.locales.push({ lang: "pt-BR", label: "Portuguese" });
-  await writeJson(path, registry);
-  let next = await loadProject(data.root);
-  assert.equal(
-    await generate(next, async (_locale, input) => input, "pt-BR"),
-    1,
+  registry.locales.push(
+    { lang: "pt-BR", label: "Portuguese" },
+    { lang: "zh-Hans", label: "Simplified Chinese" },
   );
+  await writeJson(path, registry);
+  const next = await loadProject(data.root);
+  const translate = async (_locale, input) => input;
+  assert.equal(await generate(next, translate, "pt-BR"), 1);
+  assert.equal(await generate(next, translate, "zh-Hans"), 1);
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
   registry.locales.push({ lang: "../../secret", label: "Invalid" });
   await writeJson(path, registry);
@@ -120,6 +122,23 @@ test("new locales use registry entries and reject traversal or duplicate languag
   registry.locales.push(registry.locales[0]);
   await writeJson(path, registry);
   await assert.rejects(loadProject(data.root), /Invalid or duplicate/u);
+});
+
+test("registry rejects tags that Intl cannot use before reading catalogs", async (t) => {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "en-12", label: "Invalid" },
+    ],
+  });
+  await writeJson(join(root, "i18n/messages/en-12.json"), {
+    greeting: "Hello",
+  });
+  await assert.rejects(loadProject(root), {
+    message: "Invalid language tag in registry: en-12",
+  });
 });
 
 test("failed inference or invalid output does not write translations or fingerprints", async (t) => {

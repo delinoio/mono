@@ -34,6 +34,8 @@ Each participating app owns these files:
 - `i18n/state.json`: the SHA-256 fingerprint of the source text of each translated unit, per language. The tool writes it.
 - `docs/<lang>/`: for Rspress apps, the Markdown pages. `docs/en/` is the source. Target directories are generated.
 
+The CLI validates every registry tag with `Intl.getCanonicalLocales` before it reads any catalog. It also rejects tags that are unsafe in catalog paths and duplicate registry entries. It uses each accepted tag as written for paths and language selection.
+
 Placeholders use `{name}`. A plural group is a set of keys `<base>.<category>`, where the category is an `Intl.PluralRules` category (`zero`, `one`, `two`, `few`, `many`, `other`); the source catalog defines the categories that English needs (`one` and `other`) and `<base>.other` is required. The tool translates each key of a group as the form for that grammatical number.
 
 The registry can declare English-only coverage with `sourceOnly`: `pages` (exact Markdown paths relative to `docs/en/`), `messages` (exact source keys) and `sections` (exact Markdown paths mapped to section IDs that are delimited by standalone `<!-- i18n:source-only <id> -->` and `<!-- i18n:end -->` lines). Use it only when the owning product contract requires English-only content. Unknown, duplicate or removed declarations fail. With `sourceOnly`, the tool validates absolute document links against the discovered routes.
