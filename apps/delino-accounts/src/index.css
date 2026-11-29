@@ -475,6 +475,10 @@ h2 {
     flex-wrap: wrap;
   }
 
+  .topbar-links {
+    flex-wrap: wrap;
+  }
+
   .list-amount {
     align-items: flex-start;
   }
