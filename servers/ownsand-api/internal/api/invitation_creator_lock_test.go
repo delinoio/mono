@@ -122,6 +122,72 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 	}
 }
 
+func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"removal", "demotion"} {
+		t.Run(change, func(t *testing.T) {
+			env := testenv.New(t)
+			org := env.NewOrg("alice")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			admin := env.User(org.Admin)
+			expiring := createMemberInvitation(t, ctx, admin, org.ID, ownsandv1.Role_ROLE_MEMBER).GetInvitation()
+			env.Clock.Advance(time.Minute)
+			live := createMemberInvitation(t, ctx, admin, org.ID, ownsandv1.Role_ROLE_MEMBER).GetInvitation()
+
+			holder := beginInvitationLockFixture(t, env, ctx)
+			var expiry time.Time
+			if err := holder.QueryRow(ctx, "SELECT expire_time FROM invitations WHERE invitation_id = $1 FOR UPDATE",
+				expiring.GetInvitationId()).Scan(&expiry); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				if change == "removal" {
+					_, err := org.OwnerClient.Member.RemoveMember(ctx, connect.NewRequest(&ownsandv1.RemoveMemberRequest{
+						OrganizationId: org.ID, UserId: org.Admin,
+					}))
+					done <- err
+					return
+				}
+				_, err := org.OwnerClient.Member.UpdateMemberRole(ctx, connect.NewRequest(&ownsandv1.UpdateMemberRoleRequest{
+					OrganizationId: org.ID, UserId: org.Admin, Role: ownsandv1.Role_ROLE_MEMBER,
+				}))
+				done <- err
+			}()
+			awaitInvitationLock(t, ctx, env.DB.Pool, holder.Conn().PgConn().PID(), "%invitations%")
+			env.Clock.StepWall(expiry.Sub(env.Clock.Now()))
+			if err := holder.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+
+			for _, inv := range []struct {
+				id   string
+				live bool
+			}{
+				{expiring.GetInvitationId(), false},
+				{live.GetInvitationId(), true},
+			} {
+				var revoked *time.Time
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT revoke_time FROM invitations WHERE invitation_id = $1", inv.id).Scan(&revoked); err != nil {
+					t.Fatal(err)
+				}
+				audits := countRows(t, env, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2 AND target_id = $3",
+					org.ID, int16(ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_REVOKED), inv.id)
+				if !inv.live && (revoked != nil || audits != 0) {
+					t.Errorf("expired invitation: revoke_time = %v, revocation events = %d, want NULL and zero", revoked, audits)
+				}
+				if inv.live && (revoked == nil || !revoked.Equal(expiry) || audits != 1) {
+					t.Errorf("live invitation: revoke_time = %v, revocation events = %d, want %v and one", revoked, audits, expiry)
+				}
+			}
+		})
+	}
+}
+
 func beginInvitationLockFixture(t *testing.T, env *testenv.Env, ctx context.Context) pgx.Tx {
 	t.Helper()
 	holder, err := env.DB.Pool.Begin(ctx)
