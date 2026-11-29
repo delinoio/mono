@@ -137,3 +137,13 @@ func (p *DataPlane) SetAfterWriteResponseDequeuedForTest(fn func(caller, call co
 func (p *DataPlane) HandleEventForTest(ctx context.Context, e events.Event, generation uint64) {
 	p.HandleEvent(ctx, e, channelGenerations{first: generation, last: generation})
 }
+
+// SetDataPathSender replaces enqueue for session offers and relay grants.
+// Nil restores hub.Conn.Send.
+func (p *DataPlane) SetDataPathSender(fn func(context.Context, *hub.Conn, *ownsandv1.AgentEnvelope) error) {
+	if fn == nil {
+		p.dataPathSender.Store(nil)
+		return
+	}
+	p.dataPathSender.Store(&fn)
+}
