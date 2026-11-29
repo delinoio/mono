@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -329,7 +330,7 @@ func TestSnapshotErrorsThatKeepTheSourceState(t *testing.T) {
 func TestSnapshotPausedSourceRecovery(t *testing.T) {
 	for _, fault := range []string{"revision", "record"} {
 		for _, recovery := range []string{"tick", "resume", "exit", "max TTL"} {
-			t.Run(fault+"/"+recovery, func(t *testing.T) {
+			testRecovery := func(t *testing.T) {
 				logs := &lockedBuffer{}
 				e := newEnvWithLogger(t, slog.New(slog.NewJSONHandler(logs, nil)))
 				e.rt.snapshotViaHelper = true
@@ -369,9 +370,14 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 				e.clk.Advance(11 * time.Minute)
 				switch recovery {
 				case "exit":
-					e.rt.mu.Lock()
-					e.rt.vms[id].stop()
-					e.rt.mu.Unlock()
+					e.stopVM(id)
+					// Let the exit watcher attempt its write while the fault is
+					// active. Windows cannot remove the agent.json fixture
+					// directory while the store has it open for reading.
+					synctest.Wait()
+					if !strings.Contains(logs.String(), "record lost sandbox failed") {
+						t.Fatalf("missing VM exit storage failure in log:\n%s", logs.String())
+					}
 				case "max TTL":
 					e.clk.Advance(2 * time.Hour)
 				}
@@ -382,7 +388,6 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 					want := ownsandv1.SandboxState_SANDBOX_STATE_DELETED
 					if recovery == "exit" {
 						want = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
-						waitState(t, e.m, id, want)
 					}
 					if got := e.sandboxState(id); got != want {
 						t.Fatalf("after %s, state %v, want %v", recovery, got, want)
@@ -417,6 +422,9 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 					}
 				}
 				requireNoSnapshot(t, e, snapID)
+			}
+			t.Run(fault+"/"+recovery, func(t *testing.T) {
+				synctest.Test(t, testRecovery)
 			})
 		}
 	}
