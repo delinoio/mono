@@ -355,6 +355,59 @@ describe("new-session form", () => {
     await app.screenshot("newest-session-first");
   });
 
+  test("keeps the remaining selected secret when the list refreshes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+    await screen.getByRole("button", "Add secret").tap();
+    await expect(screen.getByLabel("Name")).toBeFocused();
+    await browser.keyboard.type("BUILD_TOKEN");
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("fixture-value");
+    await screen.getByRole("button", "Save secret").tap();
+    await expect(screen.getByRole("list", "Session secrets")).toContainText(
+      "BUILD_TOKEN",
+    );
+
+    await expect(
+      screen.getByRole("dialog", "Add a session secret"),
+    ).toBeHidden();
+    await screen.getByRole("link", "New session").tap();
+    await expect(screen.getByLabel("First message")).toBeFocused();
+    await browser.keyboard.type("Build");
+    const removed = screen.getByRole("checkbox", "GITHUB_TOKEN");
+    const kept = screen.getByRole("checkbox", "BUILD_TOKEN");
+    await removed.tap();
+    await kept.tap();
+    await expect(removed).toBeChecked();
+    await expect(kept).toBeChecked();
+
+    await browser.evaluate(async () => {
+      window.sessionStorage.setItem(
+        "sandcrew.mock-removed-session-secret",
+        "GITHUB_TOKEN",
+      );
+      // Expire the query's freshness before simulating a return to the tab.
+      const now = Date.now;
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        Date.now = now;
+      }
+      return null;
+    });
+    await expect(removed).toBeHidden();
+    await expect(kept).toBeChecked();
+    await app.screenshot("new-session-refreshed-secrets");
+
+    await screen.getByRole("button", "Start session").tap();
+    await expect(screen.getByText("I read your message: Build")).toBeVisible();
+  });
+
   test("retries agent options and preserves the draft and selections", async ({
     app,
     browser,

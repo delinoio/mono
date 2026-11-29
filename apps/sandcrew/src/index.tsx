@@ -42,6 +42,8 @@ async function start() {
           responseDelayMs: mockResponseDelayMs(),
           failAgentOptions: () =>
             mockSetting("sandcrew.mock-agent-options-fail") === "true",
+          removedSessionSecret: () =>
+            mockSetting("sandcrew.mock-removed-session-secret"),
         })
       : undefined;
   // Load the selected catalog before the first render, so the first render

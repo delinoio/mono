@@ -82,6 +82,20 @@ export function SessionNewPage() {
   );
   const modes = options.data?.availableModes ?? [];
 
+  const availableSecretIds = new Set(
+    secrets.data?.map((secret) => secret.sessionSecretId),
+  );
+  const selectedSecretIds = [...secretIds].filter((id) =>
+    availableSecretIds.has(id),
+  );
+  // React Query retains the last successful list during a failed refresh.
+  if (
+    secrets.data !== undefined &&
+    selectedSecretIds.length !== secretIds.size
+  ) {
+    setSecretIds(new Set(selectedSecretIds));
+  }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (create.isPending || selectedProfile === undefined) return;
@@ -104,7 +118,7 @@ export function SessionNewPage() {
         runnerProfileId: selectedProfile.runnerProfileId,
         firstMessage: text,
         label: trimmedLabel,
-        sessionSecretIds: [...secretIds],
+        sessionSecretIds: selectedSecretIds,
         modeId,
         configOptions: Object.entries(optionValues)
           .filter(([, valueId]) => valueId !== AGENT_DEFAULT)
