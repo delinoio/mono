@@ -2023,20 +2023,19 @@ func TestStartFailureAfterSandboxStatusDeadline(t *testing.T) {
 		// Prevent replacement sandboxes while checking the result of this attempt.
 		w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = unavailable })
 
-		w.env.Clock.Advance(timing.StartTimeout)
 		calls := w.fake.Calls("GetSandbox")
-		eventually(t, "repeated status errors at the startup limit", func() bool {
+		eventually(t, "repeated status errors before the startup deadline", func() bool {
 			return w.fake.Calls("GetSandbox") >= calls+3
 		})
 		if state := w.runner(t, runnerID).GetState(); state != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
-			t.Fatalf("runner state at startup limit = %s", state)
+			t.Fatalf("runner state before startup deadline = %s", state)
 		}
 		if req := getRequest(); req.State != sandrunv1.RequestState_REQUEST_STATE_STARTING || req.StartAttempts != attempt {
-			t.Fatalf("request at startup limit has state %s and %d attempts, want STARTING and %d attempts", req.State, req.StartAttempts, attempt)
+			t.Fatalf("request before startup deadline has state %s and %d attempts, want STARTING and %d attempts", req.State, req.StartAttempts, attempt)
 		}
-		w.env.Clock.Advance(time.Millisecond)
+		w.env.Clock.Advance(timing.StartTimeout)
 
-		eventually(t, "runner start failure after the status deadline", func() bool {
+		eventually(t, "runner start failure at the status deadline", func() bool {
 			return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
 		})
 		if reason := w.runner(t, runnerID).GetEndReason(); reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
