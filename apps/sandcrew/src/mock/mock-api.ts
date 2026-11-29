@@ -128,6 +128,8 @@ export interface MockTransportOptions {
   failFirstSessionList?: boolean;
   /** Fails every ListOrganizations call with this code. */
   failOrganizations?: Code;
+  /** Fails GetAgentOptions while the browser test holds the failure. */
+  failAgentOptions?: () => boolean;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
   /**
@@ -1583,6 +1585,9 @@ export function createMockTransport(
       async getAgentOptions(req) {
         await respond();
         orgFor(req.organizationId);
+        if (options.failAgentOptions?.()) {
+          throw new ConnectError("agent options unavailable", Code.Unavailable);
+        }
         return req.vendor === AgentVendor.CLAUDE_CODE
           ? {
               availableModes: CLAUDE_MODES,

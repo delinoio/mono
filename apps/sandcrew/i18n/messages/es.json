@@ -209,6 +209,7 @@
   "newSession.addCredential": "Añadir una credencial en tu configuración",
   "newSession.runnerProfile": "Perfil de ejecución",
   "newSession.loadingOptions": "Cargando las opciones del agente",
+  "newSession.error.options": "No se pudieron cargar las opciones del agente.",
   "newSession.mode": "Modo",
   "newSession.label": "Etiqueta (opcional)",
   "newSession.labelHelp": "Te ayuda a encontrar la sesión en la lista.",

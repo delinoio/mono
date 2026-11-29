@@ -209,6 +209,7 @@
   "newSession.addCredential": "Ajouter un identifiant dans vos paramètres",
   "newSession.runnerProfile": "Profil d’exécution",
   "newSession.loadingOptions": "Chargement des options de l’agent",
+  "newSession.error.options": "Impossible de charger les options de l’agent.",
   "newSession.mode": "Mode",
   "newSession.label": "Libellé (facultatif)",
   "newSession.labelHelp": "Vous aide à retrouver la session dans la liste.",

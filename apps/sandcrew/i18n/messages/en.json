@@ -209,6 +209,7 @@
   "newSession.addCredential": "Add a credential in your settings",
   "newSession.runnerProfile": "Runner profile",
   "newSession.loadingOptions": "Loading agent options",
+  "newSession.error.options": "Could not load agent options.",
   "newSession.mode": "Mode",
   "newSession.label": "Label (optional)",
   "newSession.labelHelp": "Helps you find the session in the list.",

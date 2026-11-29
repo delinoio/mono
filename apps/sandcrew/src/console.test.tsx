@@ -5,6 +5,7 @@ import {
   TransportProvider,
 } from "@connectrpc/connect-query";
 import {
+  AgentVendor,
   Role,
   SessionEndReason,
   SessionState,
@@ -448,6 +449,41 @@ describe("new-session form", () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
+  });
+
+  test("retries the current vendor and clears the error for an empty reply", async () => {
+    let failOptions = true;
+    const { transport, calls } = recording(
+      createMockTransport({ failAgentOptions: () => failOptions }),
+    );
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await screen.findByText(/Could not load agent options/);
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    failOptions = false;
+    await click(retry);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(),
+    );
+    expect(
+      calls
+        .filter((call) => call.method === "GetAgentOptions")
+        .map((call) => call.input),
+    ).toEqual([
+      expect.objectContaining({ vendor: AgentVendor.CLAUDE_CODE }),
+      expect.objectContaining({ vendor: AgentVendor.OPENAI_CODEX }),
+      expect.objectContaining({ vendor: AgentVendor.OPENAI_CODEX }),
+    ]);
+    expect(
+      screen.queryByRole("status", { name: "Loading agent options" }),
+    ).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
   });
 
   test("focuses the first message and starts a session with the selected secret", async () => {
