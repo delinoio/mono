@@ -184,9 +184,12 @@ if [ "$FAKE_PHASE" = fd ]; then
   exit 0
 fi
 if [ "$FAKE_PHASE" = build ]; then
-  echo "$$" > "$MARKER_DIR/go.pid"
+  [ -n "$FAKE_STUBBORN" ] && trap '' TERM
+  echo "$$" > "$MARKER_DIR/go.pid.tmp" &&
+    mv "$MARKER_DIR/go.pid.tmp" "$MARKER_DIR/go.pid" || exit 1
   sleep 300 &
-  echo "$!" > "$MARKER_DIR/descendant.pid"
+  echo "$!" > "$MARKER_DIR/descendant.pid.tmp" &&
+    mv "$MARKER_DIR/descendant.pid.tmp" "$MARKER_DIR/descendant.pid" || exit 1
   wait
   exit 0
 fi
