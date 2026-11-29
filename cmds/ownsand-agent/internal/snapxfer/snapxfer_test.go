@@ -781,48 +781,76 @@ func TestExportReturnsTheContextErrorWhenItIsCancelledDuringTheResponseRead(t *t
 // after the final upload: a context that is done by then must not turn into
 // a successful export.
 func TestExportFailsWhenTheContextIsDoneAfterTheLastPart(t *testing.T) {
-	b := newBucket(t)
 	src := t.TempDir()
-	os.WriteFile(filepath.Join(src, "disk"), []byte(strings.Repeat("snapshot-", 100)), 0o600)
+	const disk = "snapshot disk contents"
+	if err := os.WriteFile(filepath.Join(src, "disk"), []byte(disk), 0o600); err != nil {
+		t.Fatalf("write snapshot fixture disk: %v", err)
+	}
+	b := newBucket(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	progressSeen := false
+	logger := slog.New(recordHandler{
+		Handler: quietLogger().Handler(),
+		handle: func(record slog.Record) {
+			if record.Message != "snapshot export progress" {
+				return
+			}
+			if progressSeen {
+				t.Fatal("export reported progress for more than one part")
+			}
+			progressSeen = true
+			b.mu.Lock()
+			archive, uploaded := b.objects["/snap/1"]
+			count := len(b.objects)
+			b.mu.Unlock()
+			if !uploaded || count != 1 {
+				t.Fatalf("bucket has %d parts and part 1 present = %t, want only part 1", count, uploaded)
+			}
+			reader := tar.NewReader(bytes.NewReader(archive))
+			header, err := reader.Next()
+			if err != nil {
+				t.Fatalf("read uploaded tar header: %v", err)
+			}
+			if header.Name != "disk" || header.Typeflag != tar.TypeReg {
+				t.Fatalf("uploaded tar entry = %q (type %d), want regular file disk", header.Name, header.Typeflag)
+			}
+			if got, err := io.ReadAll(reader); err != nil || string(got) != disk {
+				t.Fatalf("uploaded disk = %q, %v, want %q", got, err, disk)
+			}
+			if _, err := reader.Next(); err != io.EOF {
+				t.Fatalf("read end of uploaded tar: %v, want EOF", err)
+			}
+			// Export logs progress after its in-loop cancellation check.
+			cancel()
+		},
+	})
 	tr := &Transfer{
-		HTTP:    &http.Client{Transport: cancelAfterResponse{base: b.srv.Client().Transport, cancel: cancel}},
+		HTTP:    b.srv.Client(),
 		URLs:    b,
-		Logger:  quietLogger(),
+		Logger:  logger,
 		TempDir: t.TempDir(),
 	}
-	if _, _, err := tr.Export(ctx, "snap", src, 1<<30); !errors.Is(err, context.Canceled) {
+	parts, size, err := tr.Export(ctx, "snap", src, 1<<30)
+	if !progressSeen {
+		t.Fatalf("export returned before reporting upload progress: %v", err)
+	}
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-}
-
-// cancelAfterResponse cancels the context once the server has answered, so
-// the cancellation lands after the upload completed.
-type cancelAfterResponse struct {
-	base   http.RoundTripper
-	cancel context.CancelFunc
-}
-
-func (c cancelAfterResponse) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := c.base.RoundTrip(req)
-	if err == nil {
-		resp.Body = &cancelOnEOF{ReadCloser: resp.Body, cancel: c.cancel}
+	if parts != nil || size != 0 {
+		t.Fatalf("parts = %v, size = %d, want nil parts and zero size", parts, size)
 	}
-	return resp, err
 }
 
-type cancelOnEOF struct {
-	io.ReadCloser
-	cancel context.CancelFunc
+type recordHandler struct {
+	slog.Handler
+	handle func(slog.Record)
 }
 
-func (c *cancelOnEOF) Read(p []byte) (int, error) {
-	n, err := c.ReadCloser.Read(p)
-	if err == io.EOF {
-		c.cancel()
-	}
-	return n, err
+func (h recordHandler) Handle(_ context.Context, record slog.Record) error {
+	h.handle(record)
+	return nil
 }
 
 func TestImportStopsWhenTheContextIsDone(t *testing.T) {
