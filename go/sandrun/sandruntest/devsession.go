@@ -327,8 +327,12 @@ func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Req
 	if err != nil {
 		return err
 	}
-	if len(req.Msg.GetCommand()) == 0 || req.Msg.GetExecId() == "" {
+	command := req.Msg.GetCommand()
+	if len(command) == 0 || req.Msg.GetExecId() == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("exec_id and command are required"))
+	}
+	if command[0] == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid command: the program is required"))
 	}
 	if timeout := req.Msg.GetTimeout(); timeout != nil && (timeout.CheckValid() != nil || timeout.AsDuration() <= 0) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid timeout: must be greater than zero"))
