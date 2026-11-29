@@ -23,7 +23,7 @@ import (
 // CopyTree copies the regular files, directories and symbolic links of src
 // into dst, which must not exist yet. Every copied file and directory ends
 // with the permission bits of its source, whatever the umask of the process
-// is; see CopyTreeContext.
+// is. On Windows, each symbolic link keeps its source file or directory type.
 func CopyTree(src, dst string) error {
 	return CopyTreeContext(context.Background(), src, dst)
 }
@@ -78,7 +78,7 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			return copySymlink(link, target, info)
 		case info.Mode().IsRegular():
 			return copyFile(ctx, path, target, info.Mode().Perm())
 		}
