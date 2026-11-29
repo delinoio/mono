@@ -400,7 +400,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 		if !asyncFailure {
 			return nil
 		}
-		return s.enqueue(ctx, tx, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
+		return s.enqueue(ctx, tx, observations, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
 			notifyDetailPaymentScope: notifyScopeTopUp,
 			notifyDetailTopUpID:      t.ID,
 			notifyDetailTopUpKind:    string(t.Kind),
@@ -424,7 +424,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 		WHERE billing_account_id = $1`, acct.ID, count, turnOff, now); err != nil {
 		return err
 	}
-	if err := s.enqueue(ctx, tx, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
+	if err := s.enqueue(ctx, tx, observations, acct.ID, NotifyPaymentFailed, "payment_failed/top_up/"+t.ID, map[string]string{
 		notifyDetailPaymentScope: notifyScopeTopUp,
 		notifyDetailTopUpID:      t.ID,
 		notifyDetailTopUpKind:    string(t.Kind),
@@ -443,7 +443,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObse
 			slog.String("top_up_id", t.ID),
 			slog.Int("consecutive_failures", int(count)))
 	})
-	return s.enqueue(ctx, tx, acct.ID, NotifyAutoTopUpDisabled, "auto_top_up_disabled/"+t.ID, map[string]string{
+	return s.enqueue(ctx, tx, observations, acct.ID, NotifyAutoTopUpDisabled, "auto_top_up_disabled/"+t.ID, map[string]string{
 		notifyDetailAmount: fmt.Sprint(t.Amount),
 	}, now)
 }

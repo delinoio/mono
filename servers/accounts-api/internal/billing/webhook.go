@@ -519,7 +519,7 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			slog.String("billing_account_id", accountID),
 			slog.String("paddle_subscription_id", txn.SubscriptionID),
 			slog.String("paddle_transaction_id", txn.ID))
-		if err := s.enqueue(ctx, tx, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
+		if err := s.enqueue(ctx, tx, observations, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
 			map[string]string{
 				notifyDetailPaymentScope:   notifyScopeSubscription,
 				notifyDetailSubscriptionID: txn.SubscriptionID,
@@ -708,7 +708,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	amount := min(adj.Amount, original-refunded)
 	var entryID *string
 	if amount > 0 {
-		id, err := s.removeCredit(ctx, tx, acct, grantID, adj.TransactionID, amount, now)
+		id, err := s.removeCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
 		if err != nil {
 			return false, err
 		}

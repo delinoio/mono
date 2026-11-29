@@ -176,8 +176,8 @@ func TestNotificationEligibilityReadFailure(t *testing.T) {
 			acct := f.account()
 			admin, owner := f.resendRecipients(acct)
 			const key = "low_balance/test"
-			f.tx(func(tx pgx.Tx) error {
-				return f.s.enqueue(t.Context(), tx, acct, NotifyLowBalance, key, nil, f.clock.Now())
+			f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
+				return f.s.enqueue(t.Context(), tx, observations, acct, NotifyLowBalance, key, nil, f.clock.Now())
 			})
 			var id string
 			if err := f.db.Pool.QueryRow(t.Context(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`, key).Scan(&id); err != nil {
@@ -345,7 +345,7 @@ func TestNotificationDeadlineResumesAfterLastStartedRecipient(t *testing.T) {
 			acct := f.account()
 			key := "low_balance/test"
 			now := f.clock.Now()
-			f.tx(func(tx pgx.Tx) error {
+			f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
 				if _, err := tx.Exec(t.Context(), `DELETE FROM billing_account_members WHERE billing_account_id = $1`, acct); err != nil {
 					return err
 				}
@@ -354,7 +354,7 @@ func TestNotificationDeadlineResumesAfterLastStartedRecipient(t *testing.T) {
 						($1, 'd', 'admin', $2), ($1, 'viewer', 'viewer', $2)`, acct, now); err != nil {
 					return err
 				}
-				return f.s.enqueue(t.Context(), tx, acct, NotifyLowBalance, key, nil, now)
+				return f.s.enqueue(t.Context(), tx, observations, acct, NotifyLowBalance, key, nil, now)
 			})
 			var id string
 			if err := f.db.Pool.QueryRow(t.Context(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`, key).Scan(&id); err != nil {

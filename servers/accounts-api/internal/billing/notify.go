@@ -41,8 +41,8 @@ const (
 
 // enqueue records a notification in tx. The deduplication key makes it
 // unique: a repeated key records nothing, so a retried event never sends one
-// notification twice. The worker delivers it after the transaction commits.
-func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, accountID string, kind NotificationKind, key string, details map[string]string, now time.Time) error {
+// notification twice. The enqueue log and delivery follow commit.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, kind NotificationKind, key string, details map[string]string, now time.Time) error {
 	id, err := newID()
 	if err != nil {
 		return err
@@ -62,10 +62,12 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, accountID string, kind
 		return err
 	}
 	if tag.RowsAffected() > 0 {
-		s.logger.InfoContext(ctx, "billing_notification_queued",
-			slog.String("billing_account_id", accountID),
-			slog.String("kind", string(kind)),
-			slog.String("notification_id", id))
+		observations.pending = append(observations.pending, func() {
+			s.logger.InfoContext(ctx, "billing_notification_queued",
+				slog.String("billing_account_id", accountID),
+				slog.String("kind", string(kind)),
+				slog.String("notification_id", id))
+		})
 	}
 	return nil
 }
@@ -732,7 +734,7 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 		return err
 	}
 	for _, r := range refs {
-		err := s.db.InTx(ctx, func(tx pgx.Tx) error {
+		err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 			acct, err := lockAccount(ctx, tx, r.AccountID)
 			if err != nil {
 				return err
@@ -761,7 +763,7 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 			if acct.Deleted || remaining <= 0 {
 				return nil
 			}
-			return s.enqueue(ctx, tx, acct.ID, NotifyCreditExpiry, creditExpiryNotificationPrefix+r.GrantID, map[string]string{
+			return s.enqueue(ctx, tx, observations, acct.ID, NotifyCreditExpiry, creditExpiryNotificationPrefix+r.GrantID, map[string]string{
 				notifyDetailAmount:     fmt.Sprint(remaining),
 				notifyDetailExpireTime: expire.UTC().Format(time.RFC3339Nano),
 			}, fresh)
@@ -796,7 +798,7 @@ func (s *Service) ExpireGrants(ctx context.Context) error {
 			if err := s.expireDue(ctx, tx, acct, now); err != nil {
 				return err
 			}
-			if _, err := s.afterDecrease(ctx, tx, acct, before, now, false); err != nil {
+			if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
 				return err
 			}
 			return s.syncStatuses(ctx, tx, observations, acct.ID, now)

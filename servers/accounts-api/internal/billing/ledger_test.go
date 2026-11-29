@@ -146,6 +146,13 @@ func (f *fixture) tx(fn func(tx pgx.Tx) error) {
 	}
 }
 
+func (f *fixture) observedTx(fn func(pgx.Tx, *TxObservations) error) {
+	f.t.Helper()
+	if err := f.s.InObservedTx(f.t.Context(), fn); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 var txnSeq atomic.Int64
 
 func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string {
@@ -502,12 +509,12 @@ func TestBalanceIsOneSnapshot(t *testing.T) {
 		{"new grant", func(f *fixture, acct, _ string) { f.grant(acct, LedgerManualTopUp, 25_000_000) }, 40_000_000,
 			[]int64{10_000_000, 5_000_000, 25_000_000}},
 		{"refund", func(f *fixture, acct, first string) {
-			f.tx(func(tx pgx.Tx) error {
+			f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
 				a, err := lockAccount(ctx(), tx, acct)
 				if err != nil {
 					return err
 				}
-				_, err = f.s.removeCredit(ctx(), tx, a, first, "txn_refund", 4_000_000, f.s.timestamp())
+				_, err = f.s.removeCredit(ctx(), tx, observations, a, first, "txn_refund", 4_000_000, f.s.timestamp())
 				return err
 			})
 		}, 11_000_000, []int64{6_000_000, 5_000_000}},
@@ -554,12 +561,12 @@ func TestBalanceWithoutUsableGrants(t *testing.T) {
 	// An account in debt has a negative balance and no grants.
 	debt := f.account()
 	grant := f.grant(debt, LedgerManualTopUp, 10_000_000)
-	f.tx(func(tx pgx.Tx) error {
+	f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
 		a, err := lockAccount(ctx(), tx, debt)
 		if err != nil {
 			return err
 		}
-		_, err = f.s.removeCredit(ctx(), tx, a, grant, "txn_refund", 25_000_000, f.s.timestamp())
+		_, err = f.s.removeCredit(ctx(), tx, observations, a, grant, "txn_refund", 25_000_000, f.s.timestamp())
 		return err
 	})
 	balance, grants, err = Balance(ctx(), f.db.Pool, debt, f.clock.Now())
@@ -630,12 +637,12 @@ func TestRefundPrefersPurchasedGrant(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	refunded := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
 
-	f.tx(func(tx pgx.Tx) error {
+	f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
 		a, err := lockAccount(ctx(), tx, acct)
 		if err != nil {
 			return err
 		}
-		_, err = f.s.removeCredit(ctx(), tx, a, refunded, "txn_refund", 4*usd, f.s.timestamp())
+		_, err = f.s.removeCredit(ctx(), tx, observations, a, refunded, "txn_refund", 4*usd, f.s.timestamp())
 		return err
 	})
 
@@ -664,12 +671,12 @@ func TestRefundMakesBalanceNegative(t *testing.T) {
 	second := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
 	f.deduct(acct, 20*usd)
 	// The refund exhausts both grants and leaves a negative balance.
-	f.tx(func(tx pgx.Tx) error {
+	f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
 		a, err := lockAccount(ctx(), tx, acct)
 		if err != nil {
 			return err
 		}
-		_, err = f.s.removeCredit(ctx(), tx, a, first, "txn_refund", 25*usd, f.s.timestamp())
+		_, err = f.s.removeCredit(ctx(), tx, observations, a, first, "txn_refund", 25*usd, f.s.timestamp())
 		return err
 	})
 	if f.remaining(first) != 0 || f.remaining(second) != 0 || f.balance(acct) != -10*usd {
