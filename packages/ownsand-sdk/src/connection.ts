@@ -583,7 +583,7 @@ function loggingInterceptor(
       res = await next(req);
     } catch (error) {
       let code: string;
-      if (req.stream && req.service === RelayService && req.signal.aborted) {
+      if (req.signal.aborted && (!req.stream || req.service === RelayService)) {
         // Connect classifies the linked abort reason after this catch.
         const reason: unknown = req.signal.reason;
         code =
