@@ -4,12 +4,14 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { constants, tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
 import { linuxCefCli } from "./tauri-debian-cli.mjs";
@@ -272,14 +274,56 @@ function preserveClears(base, override, additions) {
   return patch;
 }
 
+function signalProcessGroup(group, signal) {
+  try {
+    process.kill(-group, signal);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+    return false;
+  }
+}
+
+function hasLiveProcessGroupMembers(group) {
+  // kill(-group, 0) also sees zombies. The wrapper cannot reap orphaned
+  // grandchildren, and zombies can no longer use the staging files.
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    let stat;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (error) {
+      // A process may exit during the scan, or hidepid may hide other users.
+      if (!["ENOENT", "ESRCH", "EACCES"].includes(error.code)) throw error;
+      continue;
+    }
+    const [state, , processGroup] = stat
+      .slice(stat.lastIndexOf(")") + 2)
+      .split(" ", 4);
+    if (Number(processGroup) === group && state !== "Z" && state !== "X") {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function stopProcessGroup(group, signal) {
+  if (!signalProcessGroup(group, signal)) return;
+  const forceAt = performance.now() + 1000;
+  while (hasLiveProcessGroupMembers(group)) {
+    if (performance.now() >= forceAt && signal !== "SIGKILL") {
+      signal = "SIGKILL";
+      signalProcessGroup(group, signal);
+    }
+    await delay(25);
+  }
+}
+
 async function runPatchedCli(cli, args, options) {
-  const child = spawn(cli, args, options);
-  let interrupted;
-  const onSignal = (signal) => {
-    interrupted ??= signal;
-    // Terminal Ctrl-C already reaches the CLI in the shared process group.
-    if (signal === "SIGTERM" && !child.killed) child.kill(signal);
-  };
+  // The Linux CLI runs hooks in child shells. Own their process group so
+  // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
+  const child = spawn(cli, args, { ...options, detached: true });
+  const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   try {
@@ -287,9 +331,15 @@ async function runPatchedCli(cli, args, options) {
     child.on("error", (error) => {
       failure = error;
     });
-    const [code, signal] = await new Promise((resolve) => {
-      child.once("close", (code, signal) => resolve([code, signal]));
+    const closed = new Promise((resolve) => {
+      child.once("close", (code, signal) => resolve({ code, signal }));
     });
+    const result = await Promise.race([closed, cancellation]);
+    const interrupted = typeof result === "string" ? result : undefined;
+    if (interrupted && child.pid !== undefined) {
+      await stopProcessGroup(child.pid, interrupted);
+    }
+    const { code, signal } = await closed;
     if (failure) throw failure;
     const stoppingSignal = interrupted ?? signal;
     return stoppingSignal ? 128 + constants.signals[stoppingSignal] : code;
