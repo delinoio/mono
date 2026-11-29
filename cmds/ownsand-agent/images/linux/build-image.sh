@@ -39,7 +39,9 @@ out_dir="${out_dir%$'\n.'}"
 # Docker Desktop already needs access to the output directory.
 stage="$(mktemp -d "$out_dir/.ownsand-image-stage.XXXXXX")"
 outputs=(vmlinux vmlinux.config rootfs.ext4)
-publish_lock="$out_dir/.ownsand-image-publish.lock"
+# Share the final-directory lock with build-kernel.sh. The nested kernel build
+# publishes into its own private destination inside the image stage.
+publish_lock="$out_dir/.ownsand-kernel-publish.lock"
 publishing=false
 
 cleanup() {
@@ -103,7 +105,7 @@ host_arch="$(go env GOHOSTARCH)"
 
 if [ ! -L "$publish_lock" ] && [ -d "$publish_lock" ]; then
   echo "legacy image publication lock directory: $publish_lock" >&2
-  echo "Confirm no older image builder is active before removing the empty directory with rmdir." >&2
+  echo "Confirm no older builder is active before removing the empty directory with rmdir." >&2
   exit 1
 fi
 if [ -L "$publish_lock" ] || { [ -e "$publish_lock" ] && [ ! -f "$publish_lock" ]; }; then
