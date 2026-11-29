@@ -1,6 +1,7 @@
 {
   "nav.docs": "Docs",
   "nav.darkMode": "Dark mode",
+  "nav.menuLabel": "Navigation menu",
   "theme.languagesText": "Languages",
   "theme.themeText": "Theme",
   "theme.versionsText": "Versions",

@@ -8,11 +8,15 @@ import {
   DialogTitle as DialogTitlePart,
   DialogTrigger as DialogTriggerPart,
 } from "@ui-sdk/react/dialog";
-import { renderElement } from "@ui-sdk/react/primitive";
+import { mergeProps, renderElement } from "@ui-sdk/react/primitive";
 import * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
-import { PanelAutoFocus, PanelAutoFocusContext } from "./panel-autofocus.ts";
+import {
+  getDialogAutoFocusTarget,
+  PanelAutoFocus,
+  PanelAutoFocusContext,
+} from "./panel-autofocus.ts";
 
 export { createDialogController } from "@ui-sdk/react/dialog";
 export type { DialogController } from "@ui-sdk/react/dialog";
@@ -110,15 +114,24 @@ function DialogAutoFocusScope({
 /** The dialog panel, centered over a dimmed page. */
 export function DialogContent({
   className,
+  initialFocus = "auto",
+  ref,
   render,
   ...props
 }: DialogContentProps) {
+  const contentRef = React.useRef<HTMLDivElement>(null);
   return (
     <>
       <DialogBackdrop className="dui-dialog-backdrop" />
       <DialogContentPart
         className={mergeClassName("dui-dialog-content", className)}
         {...props}
+        ref={mergeProps({ ref }, { ref: contentRef }).ref}
+        initialFocus={
+          initialFocus === "auto"
+            ? () => getDialogAutoFocusTarget(contentRef.current)
+            : initialFocus
+        }
         render={(elementProps, state) => (
           <DialogAutoFocusScope open={state.open}>
             {renderElement("div", elementProps, render, state)}

@@ -129,15 +129,104 @@ describe("languages", () => {
 
     // The menu shows the native label of the selected language and lists the
     // other languages as links to the same page in that language.
-    const menu = browser.locator(
-      ".rp-nav__others > .rp-nav-menu__item > .rp-nav-menu__item__container",
-    );
-    await expect(menu).toHaveText("한국어");
-    await menu.hover();
-    await expect(screen.getByRole("link", "English")).toHaveAttribute(
-      "href",
-      "/",
-    );
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await trigger.hover();
+    await expect(english).toHaveAttribute("href", "/");
+    await browser.mouse.move(10, 200);
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.mouse.move(10, 200);
+    await browser.mouse.down();
+    await browser.mouse.up();
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await english.click();
+    await expect(browser).toHaveURL("/");
+  });
+
+  test("selects English with the desktop language button", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/ko/");
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(english).not.toBeVisible();
+
+    for (let step = 0; step < 15; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches(
+              ".rp-nav-menu__languages-trigger",
+            ) ?? false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(english).not.toBeVisible();
+
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await browser.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL("/");
+    await expect(
+      screen.getByRole("button", "English · Languages", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("keeps unopened compact language navigation hidden", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const width of [768, 1280]) {
+      await browser.setViewport({ width, height: 900 });
+      await app.open("/ko/");
+      await expect(browser.locator(".rp-home-hero__title-brand")).toBeVisible();
+      await expect(
+        screen.getByRole("button", "한국어 · 언어", { exact: true }),
+      ).not.toBeVisible();
+      await expect(
+        screen.getByRole("link", "English", { exact: true }),
+      ).not.toBeVisible();
+    }
   });
 
   test("keeps the selected language in links to the documentation site", async ({
@@ -153,6 +242,47 @@ describe("languages", () => {
       browser.locator(".rp-home-hero__action.rp-button--brand"),
     ).toHaveAttribute("href", "https://docs.delino.io/ko/");
   });
+});
+
+describe("localized header navigation", () => {
+  for (const { route, headerName } of [
+    { route: "/", headerName: /^Navigation menu$/ },
+    { route: "/ko/", headerName: /^탐색 메뉴$/ },
+  ]) {
+    for (const { width, tabCount, panelSelector } of [
+      { width: 768, tabCount: 2, panelSelector: ".rp-nav-screen--open" },
+      {
+        width: 769,
+        tabCount: 4,
+        panelSelector: ".site-nav-popover .rp-hover-group",
+      },
+    ]) {
+      test(`activates the named header button on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const trigger = screen.getByRole("button", headerName);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+        for (let step = 0; step < tabCount; step++) {
+          await browser.keyboard.press("Tab");
+        }
+        await expect(trigger).toBeFocused();
+        await app.screenshot("localized-header-navigation-focused");
+
+        await browser.keyboard.press("Enter");
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(browser.locator(panelSelector)).toBeVisible();
+        await app.screenshot("localized-header-navigation-open");
+      });
+    }
+  }
 });
 
 describe("compact navigation focus", () => {
@@ -192,7 +322,7 @@ describe("compact navigation focus", () => {
         await app.open("/");
         await browser.mouse.move(10, 200);
 
-        const trigger = screen.getByRole("button", "Menu");
+        const trigger = screen.getByRole("button", /^Navigation menu$/);
         await expect(trigger).toBeVisible();
         for (let step = 0; step < tabCount; step++) {
           await browser.keyboard.press("Tab");
@@ -245,6 +375,10 @@ describe("compact navigation focus", () => {
       await expect(header.getByRole("link", name)).toBeFocused();
     }
     await browser.keyboard.press("Tab");
+    await expect(
+      header.getByRole("button", "English · Languages", { exact: true }),
+    ).toBeFocused();
+    await browser.keyboard.press("Tab");
     await expect(header.getByRole("button", "Dark mode")).toBeFocused();
     await browser.keyboard.press("Tab");
     await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
@@ -279,7 +413,7 @@ describe("appearance switch", () => {
       const toggle = screen.getByRole("button", "Dark mode");
       async function tabToToggle() {
         if (width < 1440) {
-          const trigger = screen.getByRole("button", "Menu");
+          const trigger = screen.getByRole("button", /^Navigation menu$/);
           await expect(trigger).toBeVisible();
           await tabTo(browser, ".rp-nav-hamburger");
           await expect(trigger).toBeFocused();
@@ -379,7 +513,7 @@ describe("appearance switch", () => {
   }) => {
     await browser.setViewport({ width: 1024, height: 900 });
     await app.open("/");
-    const trigger = screen.getByRole("button", "Menu");
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
     const toggle = screen.getByRole("button", "Dark mode");
 
     await expect(trigger).toBeVisible();
