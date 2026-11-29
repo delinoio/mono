@@ -24,6 +24,7 @@ const (
 	EnvAddr                     = "ADDR"
 	EnvLogLevel                 = "LOG_LEVEL"
 	EnvDatabaseURL              = "DATABASE_URL"
+	EnvDirectDatabaseURL        = "DIRECT_DATABASE_URL"
 	EnvLogtoIssuer              = "LOGTO_ISSUER"
 	EnvLogtoJWKSURL             = "LOGTO_JWKS_URL"
 	EnvLogtoJWKSFile            = "LOGTO_JWKS_FILE"
@@ -189,9 +190,14 @@ type Accounts struct {
 // Config is the validated server configuration. It holds secrets; never log
 // it as a whole.
 type Config struct {
-	Addr        string
-	LogLevel    LogLevel
+	Addr     string
+	LogLevel LogLevel
+	// DatabaseURL is the Postgres URL of the request pool. It can point to a
+	// transaction pooler such as PgBouncer when DirectDatabaseURL is set.
 	DatabaseURL string
+	// DirectDatabaseURL is the session-preserving Postgres URL for session
+	// advisory locks and migrations. Empty means DatabaseURL.
+	DirectDatabaseURL string
 	// RunMigrations applies the embedded migrations at startup.
 	RunMigrations bool
 
@@ -276,6 +282,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s is required", EnvDatabaseURL)
 	}
+	cfg.DirectDatabaseURL = get(EnvDirectDatabaseURL)
 	if v := get(EnvRunMigrations); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {

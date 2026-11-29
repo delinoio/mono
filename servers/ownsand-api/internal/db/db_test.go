@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -62,6 +63,102 @@ func TestOpenRejectsSingleConnectionPool(t *testing.T) {
 	const want = "DATABASE_URL pool_max_conns must be at least 2"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Open error = %v, want %q", err, want)
+	}
+}
+
+func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
+	database, err := db.OpenWithDirect(t.Context(), "postgres://test@127.0.0.1:1/test",
+		"postgres://test:synthetic-password@127.0.0.1:badport/test")
+	if database != nil {
+		database.Close()
+		t.Fatal("OpenWithDirect returned a pool for a malformed direct database URL")
+	}
+	const want = "parse direct database url: invalid connection string"
+	if err == nil || err.Error() != want {
+		t.Errorf("OpenWithDirect did not return %q", want)
+	}
+	if errors.Unwrap(err) != nil {
+		t.Error("OpenWithDirect wrapped the parser error")
+	}
+}
+
+// withApplicationName returns databaseURL with the application_name option.
+func withApplicationName(databaseURL, name string) string {
+	separator := "?"
+	if strings.Contains(databaseURL, "?") {
+		separator = "&"
+	}
+	return databaseURL + separator + "application_name=" + name
+}
+
+func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
+	url := dbtest.NewURLAtVersion(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	// The request pool connects to the admin database, so the migrations
+	// reach the test database only through the direct URL.
+	d, err := db.OpenWithDirect(ctx, withApplicationName(dbtest.URL(t), "ownsand_pool"), withApplicationName(url, "ownsand_direct"))
+	if err != nil {
+		t.Fatalf("OpenWithDirect() error = %v", err)
+	}
+	defer d.Close()
+	if !d.SeparateSession() {
+		t.Fatal("SeparateSession() = false with a direct URL")
+	}
+	for _, tc := range []struct {
+		pool *pgxpool.Pool
+		want string
+	}{{d.Pool, "ownsand_pool"}, {d.SessionPool(), "ownsand_direct"}} {
+		var got string
+		if err := tc.pool.QueryRow(ctx, "SELECT current_setting('application_name')").Scan(&got); err != nil {
+			t.Fatalf("read application_name: %v", err)
+		}
+		if got != tc.want {
+			t.Errorf("application_name = %q, want %q", got, tc.want)
+		}
+	}
+
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatalf("Migrate() error = %v", err)
+	}
+	var version int64
+	if err := d.SessionPool().QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+		t.Fatalf("read migration version: %v", err)
+	}
+	if version <= 1 {
+		t.Errorf("migration version = %d, want the latest migration", version)
+	}
+
+	shared, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer shared.Close()
+	if shared.SeparateSession() {
+		t.Error("SeparateSession() = true without a direct URL")
+	}
+}
+
+func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
+	url := dbtest.NewURL(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	database, err := db.OpenWithDirect(ctx, url, "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
+	if database != nil {
+		database.Close()
+		t.Fatal("OpenWithDirect returned a database with an unreachable direct URL")
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "ping direct database: ") {
+		t.Fatalf("OpenWithDirect error = %v, want a direct ping error", err)
 	}
 }
 

@@ -83,6 +83,7 @@ const expectedPassThroughEnv = {
     "BILLING_WRITE_OWNER_UNLINKS",
     "CORS_ORIGINS",
     "DATABASE_URL",
+    "DIRECT_DATABASE_URL",
     "LOGTO_AUDIENCE",
     "LOGTO_ISSUER",
     "LOGTO_JWKS_FILE",
