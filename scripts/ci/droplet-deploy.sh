@@ -968,39 +968,94 @@ proxy_admin() {
     --silent --show-error --noproxy '*' --max-time 20 "$@" http://127.0.0.1:2019/config/
 }
 
-# Match the exact site and its single upstream in the Caddyfile adapter's
-# host -> subroute -> reverse_proxy structure. An unfamiliar shape cannot
-# prove that this deployment is serving.
-config_serves() {
-  local config="$1" hostname="$2" dial="$3"
-  python3 -c '
+# With two configs, check the candidate route and compare the targets outside
+# this deployment's hostname. With one, verify the active route after a lost load.
+check_proxy_routes() {
+  local hostname="$1" dial="$2"
+  shift 2
+  # JSON cannot contain a literal NUL. Pass the configs on stdin so they do
+  # not count against the OS command argument size limit.
+  printf '%s\0' "$@" | python3 -c '
 import json
 import sys
 
-hostname, dial = sys.argv[1:]
-try:
-    servers = json.load(sys.stdin)["apps"]["http"]["servers"]
-    sites = [
-        route
-        for server in servers.values()
-        for route in server.get("routes", [])
-        if route.get("match") == [{"host": [hostname]}]
-    ]
-    [site] = sites
+def site_routes(config):
+    servers = config.get("apps", {}).get("http", {}).get("servers", {})
+    routes = []
+    for server in servers.values():
+        server_routes = server.get("routes", [])
+        if not isinstance(server_routes, list):
+            raise ValueError("expected a list of server routes")
+        routes.extend(server_routes)
+    return routes
+
+def upstream_dial(site):
     [subroute] = site["handle"]
     [route] = subroute["routes"]
     [proxy] = route["handle"]
     [upstream] = proxy["upstreams"]
-    serving = (
-        subroute["handler"] == "subroute"
-        and not route.get("match")
-        and proxy["handler"] == "reverse_proxy"
-        and upstream["dial"] == dial
-    )
+    dial = upstream["dial"]
+    if (
+        subroute["handler"] != "subroute"
+        or route.get("match")
+        or proxy["handler"] != "reverse_proxy"
+        or proxy.get("dynamic_upstreams")
+        or not isinstance(dial, str)
+        or not dial
+    ):
+        raise ValueError("expected a single reverse-proxy upstream")
+    return dial
+
+def other_targets(routes, hostname):
+    targets = {}
+    for site in routes:
+        # The shared Caddyfile imports one generated site per hostname.
+        # Reject other shapes because they can overlap a managed hostname.
+        [matcher] = site["match"]
+        [host] = matcher["host"]
+        if not isinstance(host, str) or not host or matcher != {"host": [host]}:
+            raise ValueError("expected a route for one hostname")
+        if host != hostname:
+            if host in targets:
+                raise ValueError(f"duplicate route for {host!r}")
+            targets[host] = upstream_dial(site)
+    return targets
+
+hostname, dial = sys.argv[1:]
+candidate, *active = sys.stdin.read().removesuffix("\0").split("\0")
+try:
+    routes = site_routes(json.loads(candidate))
+    [site] = [route for route in routes if route.get("match") == [{"host": [hostname]}]]
+    serves = upstream_dial(site) == dial
 except (KeyError, TypeError, ValueError, AttributeError):
-    serving = False
-sys.exit(0 if serving else 1)
-' "$hostname" "$dial" <<< "$config"
+    serves = False
+
+if not serves:
+    if active:
+        print(f"::error::the adapted Caddy configuration does not select {dial} for {hostname}.", file=sys.stderr)
+    sys.exit(1)
+if not active:
+    sys.exit(0)
+
+try:
+    candidate_targets = other_targets(routes, hostname)
+    active_targets = other_targets(site_routes(json.loads(active[0])), hostname)
+except (KeyError, TypeError, ValueError, AttributeError):
+    sys.exit("::error::could not compare managed hostname targets in the adapted and live Caddy configurations.")
+
+changed = [
+    host
+    for host in sorted(candidate_targets.keys() | active_targets.keys())
+    if candidate_targets.get(host) != active_targets.get(host)
+]
+for host in changed:
+    print(
+        f"::error::the adapted Caddy configuration changes the route for {host!r}. "
+        "Retry that service deployment or rollback before retrying this switch.",
+        file=sys.stderr,
+    )
+sys.exit(1 if changed else 0)
+' "$hostname" "$dial"
 }
 
 # Switches the route under the proxy lock. Status 0 confirms the replacement,
@@ -1053,19 +1108,21 @@ write_route() {
     rm -f "$pending"
     return 1
   fi
-  local candidate http_status active etag etag_pattern='^"/config/ [0-9a-f]+"$'
+  local candidate http_status active snapshot etag etag_pattern='^"/config/ [0-9a-f]+"$'
   # Adapt while the proxy lock is held and pass the resulting JSON by value.
   # A delayed Docker exec must not read a later deployment's route files.
-  if ! candidate="$(timeout --signal=KILL 25s docker exec "$proxy" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile)" ||
-    ! config_serves "$candidate" "$hostname" "$upstream:$port"; then
-    echo "::error::the adapted Caddy configuration does not select $upstream:$port for $hostname." >&2
-  # Caddy checks the tag under its config lock before applying the POST.
-  # Each successful switch uses a unique alias, which changes the tag and
-  # prevents a delayed load from bringing back a removed upstream.
-  elif ! etag="$(proxy_admin "$proxy" no --fail --output /dev/null --write-out '%header{etag}')" ||
-    [[ ! "$etag" =~ $etag_pattern ]]; then
-    echo "::error::could not read the current Caddy configuration tag for $service." >&2
-  else
+  if ! candidate="$(timeout --signal=KILL 25s docker exec "$proxy" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile)"; then
+    echo "::error::could not adapt the Caddy configuration for $service." >&2
+  # Read the body and tag together so the conditional POST can only apply to
+  # the configuration whose other routes we checked. The tag is on the last
+  # line, including when the JSON body spans several lines.
+  elif ! snapshot="$(proxy_admin "$proxy" no --fail --write-out '\n%header{etag}')" ||
+    [[ "$snapshot" != *$'\n'* || ! "${snapshot##*$'\n'}" =~ $etag_pattern ]]; then
+    echo "::error::could not read the live Caddy configuration and tag for $service." >&2
+  elif check_proxy_routes "$hostname" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}"; then
+    etag="${snapshot##*$'\n'}"
+    # Each successful switch uses a unique alias, which changes the tag and
+    # prevents a delayed load from bringing back a removed upstream.
     http_status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
       --header 'Content-Type: application/json' \
       --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
@@ -1080,7 +1137,7 @@ write_route() {
         ;;
       *)
         if ! active="$(proxy_admin "$proxy" no --fail)" ||
-          ! config_serves "$active" "$hostname" "$upstream:$port"; then
+          ! check_proxy_routes "$hostname" "$upstream:$port" "$active"; then
           # The previous upstream could still be visible before the POST applies.
           # Preserve both deployments until a later conditional switch succeeds.
           return 2

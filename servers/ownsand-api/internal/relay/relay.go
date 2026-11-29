@@ -807,7 +807,7 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 		return err
 	}
 	if probe := c.execSend.Load(); probe.matches(of.frame) {
-		recordExecSendTime(probe.enqueued)
+		recordExecSendTime(probe.enqueued, time.Now())
 	}
 	return nil
 }

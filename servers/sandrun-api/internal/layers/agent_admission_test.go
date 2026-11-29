@@ -144,20 +144,24 @@ const (
 	admissionDelayRollback
 )
 
-// admissionProxy relays the PG wire protocol to the real database. For one
-// admission COMMIT it can discard the server's reply or keep the server
+// admissionProxy relays the PG wire protocol to the real database. After a
+// matching statement, it can discard the COMMIT reply or keep the server
 // transaction open after the client connection drops.
 type admissionProxy struct {
-	ctx     context.Context
-	fault   admissionFault
-	armed   atomic.Bool
-	proceed chan struct{}
-	finish  func()
+	ctx              context.Context
+	fault            admissionFault
+	commitAfterQuery string
+	armed            atomic.Bool
+	proceed          chan struct{}
+	finish           func()
 }
 
 func newAdmissionProxy(t *testing.T, fault admissionFault) *admissionProxy {
 	proceed := make(chan struct{})
-	p := &admissionProxy{ctx: t.Context(), fault: fault, proceed: proceed, finish: sync.OnceFunc(func() { close(proceed) })}
+	p := &admissionProxy{
+		ctx: t.Context(), fault: fault, commitAfterQuery: "INSERT INTO agent_claims",
+		proceed: proceed, finish: sync.OnceFunc(func() { close(proceed) }),
+	}
 	p.armed.Store(fault != admissionNoFault)
 	return p
 }
@@ -231,16 +235,16 @@ func (p *admissionProxy) relay(driver, postgres net.Conn) {
 			}
 		}
 	}()
-	isAdmission := false
+	matchedQuery := false
 	for {
 		msg, err := readPGFrame(driver, true)
 		if err != nil {
 			return
 		}
-		if msg[0] == 'P' && bytes.Contains(msg, []byte("INSERT INTO agent_claims")) {
-			isAdmission = true
+		if msg[0] == 'P' && bytes.Contains(msg, []byte(p.commitAfterQuery)) {
+			matchedQuery = true
 		}
-		if isAdmission && msg[0] == 'Q' && string(msg[5:]) == "commit\x00" && p.armed.CompareAndSwap(true, false) {
+		if matchedQuery && msg[0] == 'Q' && string(msg[5:]) == "commit\x00" && p.armed.CompareAndSwap(true, false) {
 			dropAck.Store(true)
 			if p.fault != admissionDropAck {
 				_ = driver.Close()

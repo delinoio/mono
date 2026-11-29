@@ -119,8 +119,9 @@ case "$1" in
     echo "new$count $name $service \${args[\${#args[@]}-1]}" >> "$containers"
     echo "new$count" ;;
   exec)
+    active="$STUB_DIR/active-caddy.json"
     if [[ "$2" == -i ]]; then
-      cat > /dev/null
+      cat > "$active"
       printf '%s' 200
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       awk '/^[a-z0-9.-]+ [{]$/ { host = $1 } /reverse_proxy / { print host, $2 }' "$DROPLET_ROOT"/caddy/sites/*.caddy |
@@ -136,7 +137,10 @@ for line in sys.stdin:
 print(json.dumps({"apps": {"http": {"servers": {"srv0": {"routes": routes}}}}}))
 '
     else
-      printf '%s' '"/config/ abcd"'
+      cat "$active"
+      if [[ "$*" == *'%header{etag}'* ]]; then
+        printf '\\n%s' '"/config/ abcd"'
+      fi
     fi ;;
   rm)
     force=""; target="$2"
@@ -161,6 +165,7 @@ function setup(t, { services = ["api"], serving = false, route, state } = {}) {
   mkdirSync(join(deployRoot, "state"), { recursive: true });
   writeFileSync(join(dir, "calls.log"), "");
   writeFileSync(join(dir, "containers"), "");
+  writeFileSync(join(dir, "active-caddy.json"), "{}");
   for (const service of services) {
     writeFileSync(
       join(deployRoot, "env", `${service}.env`),
