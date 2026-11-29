@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation } from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -17,7 +17,7 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { useAgentIntegrations } from "../api.ts";
+import { resetWorkLists, useAgentIntegrations } from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -108,8 +108,17 @@ export function ProfilesPage() {
       ),
     [integrations, integrationsUnavailable, t],
   );
+  const transport = useTransport();
   const remove = useMutation(RunnerProfileService.method.deleteRunnerProfile, {
-    onSuccess: () => refreshRunnerProfiles(queryClient),
+    transport,
+    onMutate: () => transport,
+    onSuccess: async (_, { organizationId }, issuingTransport) => {
+      if (organizationId === undefined) return;
+      await Promise.all([
+        refreshRunnerProfiles(queryClient),
+        resetWorkLists(queryClient, issuingTransport, organizationId),
+      ]);
+    },
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
   const [deleting, setDeleting] = useState<RunnerProfile>();
@@ -158,7 +167,7 @@ export function ProfilesPage() {
               {profiles.map((p) => (
                 <li key={p.runnerProfileId} className="list-row">
                   <div className="list-main">
-                    <span className="list-title">
+                    <span className="list-title profile-title">
                       {p.name} · {t(labels.workloadKind[p.workloadKind])} ·{" "}
                       {guestOsName(p.guestOs, t)}
                     </span>

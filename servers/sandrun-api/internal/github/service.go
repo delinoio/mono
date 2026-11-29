@@ -152,7 +152,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		return nil, api.ErrPrecondition("the GitHub organization has no Default runner group")
 	}
 	var out *Installation
-	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+	err = db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
+		return s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	}, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
@@ -161,19 +163,23 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 			return err
 		}
 		if existing != nil {
-			if existing.OrganizationID == c.OrganizationID {
-				return api.ErrAlreadyExists("the installation is already linked to this organization")
-			}
-			return api.ErrAlreadyExists("the installation is linked to another SandRun organization")
+			return installationLinkConflict(existing, c.OrganizationID)
 		}
 		now := s.NowUTC()
 		out, err = scanInstallation(tx.QueryRow(ctx, `INSERT INTO github_installations (installation_id, organization_id, github_installation_id, github_account_login,
 			github_account_id, state, github_runner_group_id, runner_group_name, linked_by_user_id, create_time, update_time)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING `+installationColumns,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+			ON CONFLICT (github_installation_id) DO NOTHING RETURNING `+installationColumns,
 			api.NewID(), c.OrganizationID, ghID, found.Account.Login, found.Account.ID, int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE),
 			group.ID, group.Name, c.UserID, now))
-		if db.IsUniqueViolation(err) {
-			return api.ErrAlreadyExists("the installation is linked to another SandRun organization")
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The winning insert can commit after this INSERT takes its snapshot.
+			// Read the owner in a separate statement with a fresh snapshot.
+			existing, err := l.byGitHubID(ctx, tx, ghID, lockUpdate)
+			if err != nil {
+				return err
+			}
+			return installationLinkConflict(existing, c.OrganizationID)
 		}
 		if err != nil {
 			return err
@@ -190,6 +196,17 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		slog.Int64("github_installation_id", ghID), slog.Int64("github_runner_group_id", group.ID))
 	s.WorkChanged(c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.LinkGitHubInstallationResponse{Installation: out.proto()}), nil
+}
+
+func installationLinkConflict(existing *Installation, organizationID string) error {
+	switch {
+	case existing == nil:
+		return api.ErrAlreadyExists("the installation was linked by a concurrent request; start the installation again")
+	case existing.OrganizationID == organizationID:
+		return api.ErrAlreadyExists("the installation is already linked to this organization")
+	default:
+		return api.ErrAlreadyExists("the installation is linked to another SandRun organization")
+	}
 }
 
 // installStateError checks live state and issuer membership in one snapshot.

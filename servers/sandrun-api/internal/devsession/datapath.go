@@ -121,6 +121,25 @@ func resultEvent(res *ownsand.ExecResult) (*sandrunv1.DevSessionExecEvent, strin
 	return &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_SandboxEnded{SandboxEnded: &sandrunv1.DevSessionExecSandboxEnded{Reason: reason}}}, "sandbox_ended"
 }
 
+type execCompletionKey struct {
+	organizationID string
+	sessionID      string
+	execID         string
+}
+
+// claimExecCompletion returns true for the first observation of a terminal result.
+func (h *Handler) claimExecCompletion(key execCompletionKey) bool {
+	if _, loaded := h.execCompletions.LoadOrStore(key, struct{}{}); loaded {
+		return false
+	}
+	// A relay can start near the end of OwnSand's retention window and
+	// still hold the result while a write blocks until the response deadline.
+	time.AfterFunc(execResultRetention+h.timing.StreamLimit+h.timing.WriteGracePeriod, func() {
+		h.execCompletions.Delete(key)
+	})
+	return true
+}
+
 type responseControllerKey struct{}
 
 func (h *Handler) startRelay(ctx context.Context, start time.Time) (context.Context, context.CancelFunc, error) {
@@ -209,7 +228,9 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 		return ownsandError(err)
 	}
 	final, result := resultEvent(res)
-	h.e.Metrics().DevSessionExec(strings.TrimPrefix(sess.guestOS.String(), "GUEST_OS_"), result)
+	if h.claimExecCompletion(execCompletionKey{organizationID: sess.req.OrganizationID, sessionID: sess.req.ID, execID: execID}) {
+		h.e.Metrics().DevSessionExec(strings.TrimPrefix(sess.guestOS.String(), "GUEST_OS_"), result)
+	}
 	attrs := []any{slog.String("result", result), slog.Int64("duration_ms", time.Since(start).Milliseconds()), slog.Bool("timed_out", res.TimedOut)}
 	if res.ExitCode != nil {
 		attrs = append(attrs, slog.Int64("exit_code", *res.ExitCode))

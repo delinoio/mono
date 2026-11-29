@@ -1202,10 +1202,14 @@ type ReplaceDeviceLimitsRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	DeviceId       string                 `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	// Every value must be present.
-	Limits        *DeviceLimitsInput `protobuf:"bytes,3,opt,name=limits,proto3" json:"limits,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The three capacity values must be present in both modes.
+	Limits *DeviceLimitsInput `protobuf:"bytes,3,opt,name=limits,proto3" json:"limits,omitempty"`
+	// When true, omit limits.vcpu_overcommit_percent. The server keeps the
+	// percentage in effect when it writes the new limits. When false, the
+	// request must supply limits.vcpu_overcommit_percent.
+	PreserveVcpuOvercommit bool `protobuf:"varint,4,opt,name=preserve_vcpu_overcommit,json=preserveVcpuOvercommit,proto3" json:"preserve_vcpu_overcommit,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ReplaceDeviceLimitsRequest) Reset() {
@@ -1257,6 +1261,13 @@ func (x *ReplaceDeviceLimitsRequest) GetLimits() *DeviceLimitsInput {
 		return x.Limits
 	}
 	return nil
+}
+
+func (x *ReplaceDeviceLimitsRequest) GetPreserveVcpuOvercommit() bool {
+	if x != nil {
+		return x.PreserveVcpuOvercommit
+	}
+	return false
 }
 
 type ReplaceDeviceLimitsResponse struct {
@@ -1772,11 +1783,12 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x127\n" +
 	"\x06limits\x18\x03 \x01(\v2\x1f.delino.ownsand.v1.DeviceLimitsR\x06limits\"O\n" +
 	"\x1aUpdateDeviceLimitsResponse\x121\n" +
-	"\x06device\x18\x01 \x01(\v2\x19.delino.ownsand.v1.DeviceR\x06device\"\xa0\x01\n" +
+	"\x06device\x18\x01 \x01(\v2\x19.delino.ownsand.v1.DeviceR\x06device\"\xda\x01\n" +
 	"\x1aReplaceDeviceLimitsRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12<\n" +
-	"\x06limits\x18\x03 \x01(\v2$.delino.ownsand.v1.DeviceLimitsInputR\x06limits\"P\n" +
+	"\x06limits\x18\x03 \x01(\v2$.delino.ownsand.v1.DeviceLimitsInputR\x06limits\x128\n" +
+	"\x18preserve_vcpu_overcommit\x18\x04 \x01(\bR\x16preserveVcpuOvercommit\"P\n" +
 	"\x1bReplaceDeviceLimitsResponse\x121\n" +
 	"\x06device\x18\x01 \x01(\v2\x19.delino.ownsand.v1.DeviceR\x06device\"[\n" +
 	"\x13RemoveDeviceRequest\x12'\n" +

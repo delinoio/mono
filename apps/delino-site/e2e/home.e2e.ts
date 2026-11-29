@@ -83,8 +83,14 @@ describe("home", () => {
   test(
     "presents the product features",
     { tags: ["agent"] },
-    async ({ app, agent }) => {
+    async ({ app, agent, browser }) => {
       await app.open("/");
+      // The development server renders the page in the browser after
+      // `app.open` returns. Without this wait, the judge can observe the page
+      // before the cards exist and report the assertion as inconclusive.
+      await expect(
+        browser.locator(".rp-home-feature__title").first(),
+      ).toBeVisible();
 
       await agent.assert("the page lists three feature cards");
     },
@@ -734,19 +740,53 @@ describe("brand colors", () => {
       }
       const style = getComputedStyle(link);
       const background = kit.resolve("--rp-c-bg");
+      if (background.a !== 1) {
+        throw new Error("--rp-c-bg must be opaque");
+      }
       const text = kit.parse(style.color);
       const border = kit.parse(style.borderTopColor);
       const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
       return {
         hovered: link.matches(":hover"),
+        animating: link.getAnimations().length > 0,
         color: join(text),
         borderColor: join(border),
         brandDark: join(kit.resolve("--rp-c-brand-dark")),
-        brandLight: join(kit.resolve("--rp-c-brand-light")),
-        textRatio: kit.ratio(text, background),
-        borderRatio: kit.ratio(border, background),
+        textRatio: kit.ratio(kit.over(text, background), background),
+        borderRatio: kit.ratio(kit.over(border, background), background),
       };
     };
+
+  const readSettledNotFoundLink = async (browser: WebFixtures["browser"]) => {
+    await expect
+      .poll(async () => {
+        const { hovered, animating } =
+          await browser.evaluate(readNotFoundLink());
+        return hovered && !animating;
+      })
+      .toBe(true);
+    return browser.evaluate(readNotFoundLink());
+  };
+
+  const overrideNotFoundLink = (
+    browser: WebFixtures["browser"],
+    text: string,
+    border: string,
+  ) =>
+    browser.evaluate(
+      ({ text, border }) => {
+        const link = document.querySelector<HTMLElement>(
+          ".rp-not-found__home-link",
+        );
+        if (!link) {
+          throw new Error("The 404 home link is missing");
+        }
+        link.style.color = text;
+        link.style.borderColor = border;
+        return true;
+      },
+      { text, border },
+    );
 
   test("keeps brand text at 4.5:1 or more on every dark surface", async ({
     app,
@@ -785,59 +825,44 @@ describe("brand colors", () => {
     expect(dark.brandDarker).toBe(light.brandDarker);
   });
 
-  // Rspress paints the 404 home link hover (text and border) with
-  // `--rp-c-brand-dark`, which stays unchanged for the hero gradient. The
-  // theme overrides the hover in dark mode, so it must stay readable there.
-  test("keeps the 404 home link hover readable in dark mode", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/this-route-does-not-exist");
-    await browser.evaluate(installColorKit());
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
+  // Rspress uses the dark brand blue in light mode. Our dark theme uses the
+  // light brand blue to keep the text and border visible on the dark page.
+  for (const mode of ["light", "dark"] as const) {
+    test(`keeps the 404 home link hover readable in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/this-route-does-not-exist");
+      await browser.evaluate(installColorKit());
+      await browser.evaluate((dark) => {
+        document.documentElement.classList.toggle("rp-dark", dark);
+        return true;
+      }, mode === "dark");
+
+      // The visible text is "Take me home". The aria-label names the link.
+      await screen.getByRole("link", "go to home").hover();
+      const stock = await readSettledNotFoundLink(browser);
+      const brand = mode === "dark" ? "163,180,255" : stock.brandDark;
+      expect(stock.color).toBe(brand);
+      expect(stock.borderColor).toBe(brand);
+      expect(stock.textRatio).toBeGreaterThanOrEqual(4.5);
+      expect(stock.borderRatio).toBeGreaterThanOrEqual(3);
+
+      const translucentBrand = `rgba(${brand}, 0.01)`;
+      await overrideNotFoundLink(browser, translucentBrand, "");
+      const textOverride = await readSettledNotFoundLink(browser);
+      expect(textOverride.color).toBe(brand);
+      expect(textOverride.textRatio).toBeLessThan(4.5);
+      expect(textOverride.borderRatio).toBeGreaterThanOrEqual(3);
+
+      await overrideNotFoundLink(browser, "", translucentBrand);
+      const borderOverride = await readSettledNotFoundLink(browser);
+      expect(borderOverride.borderColor).toBe(brand);
+      expect(borderOverride.borderRatio).toBeLessThan(3);
+      expect(borderOverride.textRatio).toBeGreaterThanOrEqual(4.5);
     });
-
-    // The link text is "Take me home"; its accessible name is the aria-label.
-    await screen.getByRole("link", "go to home").hover();
-    // Rspress transitions the link colors for 0.3s, so wait for the end value.
-    await expect
-      .poll(async () => {
-        const hovered = await browser.evaluate(readNotFoundLink());
-        return hovered.hovered && hovered.color === hovered.brandLight;
-      })
-      .toBe(true);
-    const hovered = await browser.evaluate(readNotFoundLink());
-
-    expect(hovered.color).toBe("163,180,255");
-    expect(hovered.borderColor).toBe("163,180,255");
-    expect(hovered.textRatio).toBeGreaterThanOrEqual(4.5);
-    expect(hovered.borderRatio).toBeGreaterThanOrEqual(3);
-  });
-
-  test("keeps the 404 home link hover on the brand blue in light mode", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/this-route-does-not-exist");
-    await browser.evaluate(installColorKit());
-
-    await screen.getByRole("link", "go to home").hover();
-    await expect
-      .poll(async () => {
-        const hovered = await browser.evaluate(readNotFoundLink());
-        return hovered.hovered && hovered.color === hovered.brandDark;
-      })
-      .toBe(true);
-    const hovered = await browser.evaluate(readNotFoundLink());
-
-    expect(hovered.color).toBe(hovered.brandDark);
-    expect(hovered.borderColor).toBe(hovered.brandDark);
-    expect(hovered.textRatio).toBeGreaterThanOrEqual(4.5);
-  });
+  }
 
   // Rspress mixes a translucent hover background into the overview group
   // title and paints the hovered title text with `--rp-c-brand`.

@@ -1318,7 +1318,7 @@ func TestDeleteSandboxNow(t *testing.T) {
 			}
 
 			// Give the lease to another instance so only the RPC can delete the sandbox.
-			w.env.App.Lease.Release()
+			w.env.StopBackground()
 			other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 			if held, err := other.TryAcquire(ctx); err != nil || !held {
 				t.Fatalf("could not hand off the lease: held=%v, err=%v", held, err)
@@ -1362,7 +1362,7 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	// Park the lease to isolate the inline attempt from reconciliation.
-	w.env.App.Lease.Release()
+	w.env.StopBackground()
 	other := lease.Lease{DB: w.env.DB, InstanceID: "other-instance"}
 	if held, err := other.TryAcquire(t.Context()); err != nil || !held {
 		t.Fatalf("could not park the lease: held=%v, err=%v", held, err)
@@ -1426,8 +1426,11 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	}
 
 	other.Release()
-	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	assertAttemptTimedOut()
+	if !replica.App.Lease.Held() {
+		t.Fatal("replica did not hold the lease after the cleanup retry timed out")
+	}
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETING)
 
 	w.fake.SetDeleteHook(nil)
@@ -1854,16 +1857,16 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	// A warm runner fails once and stays in backoff on the fixture clock.
 	w.createProfile(t, devProfileProto("warm", 1, 0))
 	inline := nextAttempt()
-	leaseReleased := make(chan struct{})
+	backgroundStopped := make(chan struct{})
 	go func() {
-		defer close(leaseReleased)
-		w.env.App.Lease.Release()
+		defer close(backgroundStopped)
+		w.env.StopBackground()
 	}()
 	assertAttemptEnded(inline, context.Canceled)
 	select {
-	case <-leaseReleased:
+	case <-backgroundStopped:
 	case <-time.After(5 * time.Second):
-		t.Fatal("cleanup blocked lease release")
+		t.Fatal("cleanup blocked background shutdown")
 	}
 
 	pool := w.env.DB.Pool
@@ -1882,7 +1885,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("lease cancellation lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed cancellation during lease release. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed cancellation during background shutdown. The cleanup mark and sandbox remained.")
 
 	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, WorkTiming: &timing}, &layers.Layers{}))
 	retry := nextAttempt()
@@ -1890,7 +1893,7 @@ func TestStartFailureCleanupRetryAfterCancellationAndTimeout(t *testing.T) {
 	if !replica.App.Lease.Held() || !checkPending() || w.fake.Active(w.osOrg) != 1 {
 		t.Fatal("the deadline lost the lease, lost the cleanup mark or deleted the sandbox")
 	}
-	t.Log("OwnSand observed the cleanup deadline while SandRun held the lease. The cleanup mark and sandbox remained.")
+	t.Log("OwnSand observed the cleanup deadline while the replica held the lease. The cleanup mark and sandbox remained.")
 
 	close(allowDelete)
 	eventually(t, "cleanup completed", func() bool { return !checkPending() && w.fake.Active(w.osOrg) == 0 })

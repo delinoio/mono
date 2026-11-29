@@ -1975,6 +1975,7 @@ test("main writes GitHub outputs and a summary", () => {
   try {
     const statusPath = join(dir, "status.json");
     const outputPath = join(dir, "output");
+    const idsPath = join(dir, "changeset-ids.json");
     const summaryPath = join(dir, "summary");
     writeFileSync(
       statusPath,
@@ -1983,7 +1984,7 @@ test("main writes GitHub outputs and a summary", () => {
     writeFileSync(outputPath, "");
     writeFileSync(summaryPath, "");
     main({
-      argv: [statusPath],
+      argv: [statusPath, idsPath],
       env: { GITHUB_OUTPUT: outputPath, GITHUB_STEP_SUMMARY: summaryPath },
       repoRoot: root,
     });
@@ -1997,8 +1998,12 @@ test("main writes GitHub outputs and a summary", () => {
         ]),
     );
     assert.equal(outputs.has_changesets, "true");
-    assert.deepEqual(JSON.parse(outputs.changesets), ["change"]);
-    assert.deepEqual(JSON.parse(outputs.consumed_changesets), ["change"]);
+    assert.ok(!Object.hasOwn(outputs, "changesets"));
+    assert.ok(!Object.hasOwn(outputs, "consumed_changesets"));
+    assert.deepEqual(JSON.parse(readFileSync(idsPath, "utf8")), {
+      changesets: ["change"],
+      consumedChangesets: ["change"],
+    });
     assert.equal(outputs.has_servers, "true");
     assert.equal(outputs.has_static_sites, "false");
     assert.equal(outputs.has_binaries, "false");

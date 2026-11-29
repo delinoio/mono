@@ -1196,6 +1196,107 @@ func TestDeleteBillingAccount(t *testing.T) {
 	}
 }
 
+func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	const addr = "guest@example.com"
+
+	rpcCtx, cancel := context.WithTimeout(t.Context(), 3*lockObservationTimeout)
+	defer cancel()
+	tx, err := env.DB.Pool.Begin(rpcCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackLockHolder(t, tx)
+	var holderPID int
+	if err := tx.QueryRow(rpcCtx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended('invitation_rate_email:' || $1::text, 0))`, addr)
+
+	invited := make(chan error, 1)
+	go func() {
+		_, err := owner.Client.CreateInvitation(rpcCtx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
+			BillingAccountId: accountID, Email: addr, Role: roleViewer,
+		}))
+		invited <- err
+	}()
+	// CreateInvitation takes the account row lock before the recipient lock.
+	waitForRPC := func(observation, query string, done <-chan error) {
+		t.Helper()
+		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, observation, query, func(waiting int) (bool, error) {
+			select {
+			case err := <-done:
+				return false, fmt.Errorf("RPC returned (%v) before its lock wait was observed", err)
+			default:
+				return waiting == 1, nil
+			}
+		}, holderPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(observation)
+	}
+	waitForRPC("observed CreateInvitation waiting for the recipient lock", `SELECT count(*)
+		FROM pg_stat_activity inviter
+		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
+		AND $1 = ANY(pg_blocking_pids(inviter.pid))`, invited)
+
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := owner.Client.DeleteBillingAccount(rpcCtx, connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{
+			BillingAccountId: accountID,
+		}))
+		deleted <- err
+	}()
+	waitForRPC("observed DeleteBillingAccount waiting for CreateInvitation", `SELECT count(*)
+		FROM pg_stat_activity inviter JOIN pg_stat_activity deleter
+		ON inviter.pid = ANY(pg_blocking_pids(deleter.pid))
+		WHERE inviter.datname = current_database() AND inviter.wait_event = 'advisory'
+		AND $1 = ANY(pg_blocking_pids(inviter.pid)) AND deleter.wait_event_type = 'Lock'`, deleted)
+
+	env.Clock.Advance(time.Minute)
+	if err := tx.Commit(rpcCtx); err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []<-chan error{invited, deleted} {
+		select {
+		case err := <-done:
+			wantCode(t, err, 0)
+		case <-rpcCtx.Done():
+			t.Fatalf("RPC did not finish after releasing the recipient lock: %v", rpcCtx.Err())
+		}
+	}
+
+	var createTime, revokeTime, deleteTime, updateTime, auditTime time.Time
+	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT i.create_time, i.revoke_time, b.delete_time, b.update_time, a.create_time
+		FROM billing_accounts b JOIN billing_account_invitations i USING (billing_account_id)
+		JOIN billing_audit_events a USING (billing_account_id)
+		WHERE b.billing_account_id = $1 AND i.email_key = $2 AND a.kind = $3`,
+		accountID, addr, string(api.AuditBillingAccountDeleted)).Scan(&createTime, &revokeTime, &deleteTime, &updateTime, &auditTime); err != nil {
+		t.Fatal(err)
+	}
+	if !revokeTime.After(createTime) {
+		t.Errorf("invitation revoked at %v, want a time after creation at %v", revokeTime, createTime)
+	}
+	if !deleteTime.Equal(revokeTime) || !updateTime.Equal(revokeTime) || !auditTime.Equal(revokeTime) {
+		t.Errorf("account deletion at %v, account update at %v, and audit at %v must match invitation revocation at %v",
+			deleteTime, updateTime, auditTime, revokeTime)
+	}
+	t.Logf("persisted times: invitation created=%s revoked=%s account deleted=%s updated=%s deletion audit=%s",
+		createTime, revokeTime, deleteTime, updateTime, auditTime)
+
+	var members int
+	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT count(*) FROM billing_account_members WHERE billing_account_id = $1`, accountID).Scan(&members); err != nil {
+		t.Fatal(err)
+	}
+	if members != 0 {
+		t.Errorf("%d memberships remain after deletion", members)
+	}
+}
+
 func TestAuditEvents(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
