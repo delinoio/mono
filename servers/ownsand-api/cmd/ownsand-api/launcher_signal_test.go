@@ -34,7 +34,7 @@ const (
 	// launcher allows it a long build on a cold cache) plus the server start.
 	launcherHealthTimeout = 120 * time.Second
 	// launcherDrainTimeout bounds the wait for the launcher to exit after
-	// SIGTERM before the test escalates to SIGKILL.
+	// a stop signal before the test escalates to SIGKILL.
 	launcherDrainTimeout = 20 * time.Second
 	// launcherKillTimeout bounds the wait for the launcher to be reaped after
 	// the teardown sent SIGKILL.
@@ -46,9 +46,6 @@ const (
 	// launcherTrackInterval is how often the fixture records the launcher's
 	// descendants for the teardown.
 	launcherTrackInterval = 250 * time.Millisecond
-	// statusSigterm is 128 + SIGTERM, the status the launcher reports when a
-	// forwarded SIGTERM stops the server.
-	statusSigterm = 143
 )
 
 // lockedBuffer collects the launcher output from two pipes.
@@ -493,14 +490,23 @@ func takeAdminSnapshot(t *testing.T, admin string) adminSnapshot {
 	return snap
 }
 
-// TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase runs the real
-// launcher, which builds and runs the real server, against a database that
-// the test generated with dbtest. It owns that database, so the
-// administration database is not written, and it checks that the service
-// becomes healthy on loopback and that SIGTERM drains it with status 143.
-// It skips without OWNSAND_TEST_DATABASE_URL, without node and go on the path,
-// and on Windows (build constraint).
+func TestLauncherForwardsSIGQUITToServerOnGeneratedDatabase(t *testing.T) {
+	checkLauncherSignal(t, syscall.SIGQUIT, 131)
+}
+
 func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
+	checkLauncherSignal(t, syscall.SIGTERM, 143)
+}
+
+func TestLauncherForwardsSIGINTToServerOnGeneratedDatabase(t *testing.T) {
+	checkLauncherSignal(t, syscall.SIGINT, 130)
+}
+
+// checkLauncherSignal runs the real launcher against a generated database and
+// waits for loopback health before it sends the stop signal. It also checks
+// that the server did not change the administration database.
+func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int) {
+	t.Helper()
 	admin := dbtest.URL(t)
 	for _, tool := range []string{"node", "go"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -523,16 +529,16 @@ func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
 	if err := launcher.waitHealthy(launcherHealthTimeout); err != nil {
 		t.Fatal(err)
 	}
-	if err := launcher.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("send SIGTERM to the launcher: %v", err)
+	if err := launcher.cmd.Process.Signal(stopSignal); err != nil {
+		t.Fatalf("send %v to the launcher: %v", stopSignal, err)
 	}
 	select {
 	case <-launcher.done:
 	case <-time.After(launcherDrainTimeout):
-		t.Fatalf("the launcher did not exit within %s after SIGTERM:\n%s", launcherDrainTimeout, launcher.output)
+		t.Fatalf("the launcher did not exit within %s after %v:\n%s", launcherDrainTimeout, stopSignal, launcher.output)
 	}
-	if code := launcher.cmd.ProcessState.ExitCode(); code != statusSigterm {
-		t.Fatalf("launcher exit status = %d, want %d:\n%s", code, statusSigterm, launcher.output)
+	if code := launcher.cmd.ProcessState.ExitCode(); code != exitStatus {
+		t.Fatalf("launcher exit status = %d, want %d:\n%s", code, exitStatus, launcher.output)
 	}
 	if !strings.Contains(launcher.output.String(), "server_shutdown_completed") {
 		t.Fatalf("the output has no server_shutdown_completed record:\n%s", launcher.output)
@@ -544,6 +550,7 @@ func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
 			before.tables, after.tables, before.migrationsRows, after.migrationsRows)
 	}
 	assertLauncherTelemetryDisabled(t, launcher.output.String())
+	t.Logf("loopback health check passed, server logged server_shutdown_completed, launcher exited %d", exitStatus)
 }
 
 // processAlive reports whether pid is a live process. A zombie that nobody has
