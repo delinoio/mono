@@ -313,6 +313,7 @@ function seed(
   userId: string,
   runnerProfileCount: number,
   agentIntegrationPageSize: number | undefined,
+  fillAcmeRoster: boolean,
 ) {
   const orgs = new Map<string, OrgState>();
   const devicePools = new Map<string, DeviceCapacity[]>();
@@ -328,7 +329,8 @@ function seed(
     member(MOCK_IDS.acme, OTHER_MEMBER, Role.MEMBER, ""),
   );
   // Fill the first page and give the console one more member to load.
-  for (let index = acme.members.length; index < 200; index++) {
+  const filledLength = fillAcmeRoster ? 200 : acme.members.length;
+  for (let index = acme.members.length; index < filledLength; index++) {
     acme.members.push(
       member(
         MOCK_IDS.acme,
@@ -893,6 +895,12 @@ export interface MockTransportOptions {
   runnerProfileCount?: number;
   /** Fail the first Acme roster continuation for retry tests. Default: true. */
   failFirstAcmeMemberContinuation?: boolean;
+  /**
+   * Fill the first Acme roster page with generated members, so that Nora Lee
+   * is on a second page. With `false`, the roster has only its four named
+   * members on one page. Default: true.
+   */
+  fillAcmeRoster?: boolean;
   /** Caps integration pages and seeds a profile that uses the second page. */
   agentIntegrationPageSize?: number;
   /** Adds work fixtures to seeded organizations without changing the defaults. */
@@ -923,6 +931,7 @@ export function createMockTransport(
     userId,
     options.runnerProfileCount ?? 3,
     options.agentIntegrationPageSize,
+    options.fillAcmeRoster ?? true,
   );
   for (const {
     organizationId,
