@@ -1383,13 +1383,23 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 			}
 		}
 	}
-	// Allocation counts CREATING, RUNNING, PAUSED and DELETING sandboxes, and
-	// macOS guests separately; ended sandboxes do not count.
-	for _, st := range []int{1, 2, 3, 4, 5, 6} {
+	// Both active guest OSes contribute resources. Only active macOS guests
+	// contribute to the macOS guest count.
+	for _, sandbox := range []struct {
+		state   ownsandv1.SandboxState
+		guestOS ownsandv1.GuestOs
+	}{
+		{ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.GuestOs_GUEST_OS_LINUX},
+		{ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_DELETING, ownsandv1.GuestOs_GUEST_OS_LINUX},
+		{ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+		{ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.GuestOs_GUEST_OS_MACOS},
+	} {
 		id, _ := uuidv7.NewString()
 		if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
 			guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, created_by_kind, created_by_id, create_time)
-			VALUES ($1, $2, $3, $4, 2, 100, 1, 2, 2, 2, 1, 60000, 60000, now(), 1, 'alice', now())`, id, org.ID, dev.ID, st); err != nil {
+			VALUES ($1, $2, $3, $4, 2, 100, 1, $5, 2, 2, 1, 60000, 60000, now(), 1, 'alice', now())`, id, org.ID, dev.ID, sandbox.state, sandbox.guestOS); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1398,8 +1408,11 @@ func TestDeviceLimitsAndAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := got.Msg.GetDevice().GetAllocation()
-	if a.GetVcpuCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 || a.GetMacosGuestCount() != 4 {
-		t.Fatalf("allocation = %v", a)
+	if a.GetVcpuCount() != 8 || a.GetMemoryMib() != 400 || a.GetDiskGib() != 4 {
+		t.Errorf("allocation = %v, want 8 vCPUs, 400 MiB and 4 GiB", a)
+	}
+	if count := a.GetMacosGuestCount(); count != 2 {
+		t.Errorf("macOS guest count = %d, want 2", count)
 	}
 	var events int
 	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM control_events WHERE kind = 4 AND device_id = $1", dev.ID).Scan(&events)
