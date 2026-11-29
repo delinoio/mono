@@ -3,6 +3,7 @@
 package netstack
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -1062,6 +1063,105 @@ func TestTCPFlowLimit(t *testing.T) {
 	d.Close()
 	if got := rd.tcp.Load(); got != 3 {
 		t.Fatalf("host dials = %d, want 3", got)
+	}
+}
+
+func TestUDPForwarderPacketReferences(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		requestNIC tcpip.NICID
+		admit      bool
+		read       bool
+	}{
+		{name: "rejected", requestNIC: nicID},
+		{name: "endpoint error", requestNIC: nicID + 1, admit: true},
+		{name: "first datagram read", requestNIC: nicID, admit: true, read: true},
+		{name: "endpoint closed with queued datagram", requestNIC: nicID, admit: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			n, _ := newLimitedNetwork(t, flowLimits{}, nil, nil)
+			id := stack.TransportEndpointID{
+				LocalAddress:  tcpip.AddrFrom4([4]byte{203, 0, 113, 10}),
+				LocalPort:     9000,
+				RemoteAddress: tcpip.AddrFrom4(n.opts.Link.Guest.As4()),
+				RemotePort:    9001,
+			}
+			const payload = "first datagram"
+			released := false
+			pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+				ReserveHeaderBytes: header.IPv4MinimumSize + header.UDPMinimumSize,
+				Payload:            buffer.MakeWithData([]byte(payload)),
+				OnRelease:          func() { released = true },
+			})
+			releasePacket := sync.OnceFunc(pkt.DecRef)
+			defer releasePacket()
+			pkt.NICID = test.requestNIC
+			pkt.NetworkProtocolNumber = ipv4.ProtocolNumber
+			pkt.RXChecksumValidated = true
+			udpLength := header.UDPMinimumSize + len(payload)
+			header.UDP(pkt.TransportHeader().Push(header.UDPMinimumSize)).Encode(&header.UDPFields{
+				SrcPort: id.RemotePort,
+				DstPort: id.LocalPort,
+				Length:  uint16(udpLength),
+			})
+			header.IPv4(pkt.NetworkHeader().Push(header.IPv4MinimumSize)).Encode(&header.IPv4Fields{
+				TotalLength: uint16(header.IPv4MinimumSize + udpLength),
+				Protocol:    uint8(udp.ProtocolNumber),
+				SrcAddr:     id.RemoteAddress,
+				DstAddr:     id.LocalAddress,
+			})
+
+			var wq waiter.Queue
+			var ep tcpip.Endpoint
+			defer func() {
+				if ep != nil {
+					ep.Close()
+				}
+			}()
+			handled := withUDPForwarderRequest(n.stack, id, pkt, func(r *udp.ForwarderRequest) bool {
+				if got := pkt.ReadRefs(); got != 2 {
+					t.Fatalf("packet references during callback = %d, want 2", got)
+				}
+				if !test.admit {
+					return false
+				}
+				var err tcpip.Error
+				ep, err = r.CreateEndpoint(&wq)
+				if test.requestNIC != nicID {
+					if err == nil {
+						t.Fatal("CreateEndpoint succeeded on an unknown NIC")
+					}
+					return true
+				}
+				if err != nil {
+					t.Fatalf("CreateEndpoint: %v", err)
+				}
+				return true
+			})
+			if handled != test.admit {
+				t.Fatalf("handled = %t, want %t", handled, test.admit)
+			}
+			if got := pkt.ReadRefs(); got != 1 {
+				t.Fatalf("packet references after callback = %d, want 1", got)
+			}
+			releasePacket()
+			if !released {
+				t.Fatal("packet still referenced after caller released it")
+			}
+			if ep != nil && ep.Readiness(waiter.EventIn)&waiter.EventIn == 0 {
+				t.Fatal("first datagram missing from the endpoint queue")
+			}
+			if test.read {
+				var buf bytes.Buffer
+				if _, err := ep.Read(&buf, tcpip.ReadOptions{}); err != nil {
+					t.Fatalf("read first datagram: %v", err)
+				}
+				if got := buf.String(); got != payload {
+					t.Fatalf("first datagram = %q, want %q", got, payload)
+				}
+			}
+		})
 	}
 }
 
