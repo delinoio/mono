@@ -47,6 +47,7 @@ import type {
 import {
   CreateSandboxRequestSchema,
   SandboxSourceSchema,
+  SandboxService,
   type CreateSandboxRequest,
   type CreateSandboxResponse,
   type GetSandboxResponse,
@@ -338,6 +339,12 @@ declare global {
   }
 }
 
+declare global {
+  interface Window {
+    pauseBillingSandbox?: () => Promise<void>;
+  }
+}
+
 export function createMockTransport(): Transport {
   if (sessionStorage.getItem("ownsand-e2e-agent-policy") === "true") {
     const transport = createBaseMock();
@@ -596,6 +603,16 @@ export function createMockTransport(): Transport {
   const base = lastKnownStateCase
     ? withLastKnownState(organizationMock, lastKnownStateCase.lastKnownState)
     : organizationMock;
+  if (billingSeed === "suspended") {
+    // The console hides Pause for an already paused sandbox. Simulate a
+    // caller that invokes PauseSandbox directly against the same transport.
+    window.pauseBillingSandbox = async () => {
+      await createClient(SandboxService, base).pauseSandbox({
+        organizationId: MOCK_IDS.acme,
+        sandboxId: MOCK_IDS.runningSandbox,
+      });
+    };
+  }
   const earlierAcceptance = createRouterTransport((router) => {
     router.rpc(MemberService.method.acceptInvitation, () => ({
       organization: { organizationId: MOCK_IDS.acme },

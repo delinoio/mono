@@ -426,3 +426,99 @@ describe("billing usage refresh", () => {
     await app.screenshot("billing-admin-usage-without-status-account-id");
   });
 });
+
+describe("sandbox billing recovery", () => {
+  for (const { name, account, takePause, suspended, state } of [
+    {
+      name: "funded-recovery",
+      account: "Acme Robotics billing · Owner",
+      takePause: false,
+      suspended: false,
+      state: "Running",
+    },
+    {
+      name: "caller-pause-takeover",
+      account: "Acme Robotics billing · Owner",
+      takePause: true,
+      suspended: false,
+      state: "Paused",
+    },
+    {
+      name: "nonpaying-relink",
+      account: "Research lab credits · Admin",
+      takePause: false,
+      suspended: true,
+      state: "Paused",
+    },
+  ]) {
+    test(name, async ({ app, browser, screen }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-billing-status-seed", "suspended");
+        return true;
+      });
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      const banner = screen.getByRole(
+        "region",
+        "This organization is suspended",
+      );
+      await expect(banner).toBeVisible();
+
+      if (takePause) {
+        await browser.evaluate(async () => {
+          await window.pauseBillingSandbox!();
+          return true;
+        });
+      }
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      await billing.getByRole("button", "Unlink billing account").tap();
+      const confirmUnlink = screen.getByRole(
+        "alertdialog",
+        "Unlink Research lab credits?",
+      );
+      await confirmUnlink.getByRole("button", "Unlink billing account").tap();
+      await expect(confirmUnlink).toBeHidden();
+      const backdrop = browser.locator(".dui-dialog-backdrop");
+      await expect(backdrop).toHaveCount(0);
+      await billing.getByRole("button", settingsLink).tap();
+      const dialog = screen.getByRole("dialog", settingsLink);
+      await dialog.getByRole("radio", account).tap();
+      await dialog.getByRole("button", "Link").tap();
+      await expect(dialog).toBeHidden();
+      await expect(backdrop).toHaveCount(0);
+      if (suspended) {
+        await expect(banner).toBeVisible();
+      } else {
+        await expect(banner).toBeHidden();
+      }
+
+      const sandboxList = screen.getByRole("link", "Sandboxes", {
+        exact: true,
+      });
+      await sandboxList.tap();
+      const sandboxes = [
+        ["0193a000…00a1", state],
+        ["0193a000…00a2", "Paused"],
+      ] as const;
+      for (const [id, expected] of sandboxes) {
+        await expect(
+          screen
+            .getByRole("row", new RegExp(id))
+            .getByText(expected, { exact: true }),
+        ).toBeVisible();
+      }
+      await app.screenshot(`sandbox-billing-${name}-list`);
+
+      for (const [id, expected] of sandboxes) {
+        await screen.getByRole("link", id).tap();
+        await expect(screen.getByText(expected, { exact: true })).toBeVisible();
+        await app.screenshot(`sandbox-billing-${name}-${id.slice(-4)}`);
+        await sandboxList.tap();
+      }
+    });
+  }
+});
