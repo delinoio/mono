@@ -218,7 +218,11 @@ export function InvalidLinkBanner({
   const link = useQuery(OwnSandLinkService.method.getOwnSandLink, {
     organizationId,
   });
-  if (link.data?.link?.state !== OwnSandLinkState.INVALID) return null;
+  if (
+    showsFullError(link) ||
+    link.data?.link?.state !== OwnSandLinkState.INVALID
+  )
+    return null;
   return (
     <section
       className="link-banner"

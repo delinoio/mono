@@ -17,7 +17,7 @@ import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
-import { Empty } from "./ui.tsx";
+import { Empty, showsFullError } from "./ui.tsx";
 
 /** The steps of the first setup, in the order of the console contract. */
 export enum SetupStep {
@@ -146,6 +146,7 @@ function useSetupGuidance(organizationId: string) {
     organizationId,
     pageSize: 1,
   });
+  if (showsFullError(link)) return undefined;
   const linkState = link.data && (link.data.link?.state ?? null);
   const step = nextSetupStep({
     linkState,
