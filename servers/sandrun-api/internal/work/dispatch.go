@@ -504,8 +504,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		r.sponsorRequestID = req.ID
 	}
 	// The dispatcher owns the first CreateSandbox call and applies its
-	// result before the driver can retry. A duplicate rejection can bind
-	// a queued request to the runner that already failed its start.
+	// result before the driver can retry.
 	stored := false
 	e.initialCreates.Store(r.ID, struct{}{})
 	defer func() {
@@ -690,18 +689,8 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 		e.dropRunner(ctx, r, true)
 		return createFailed
 	case rejected(err, connect.CodeInvalidArgument), rejected(err, connect.CodeNotFound), rejected(err, connect.CodePermissionDenied):
-		// OwnSand rejected the request (for example, an unknown template):
-		// a start failure that counts as an attempt.
-		berr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			var err error
-			start, err = e.bindStartTx(ctx, tx, r, r.RequestID)
-			return err
-		})
-		if berr != nil {
-			e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", berr))
-		} else if start.expired != nil {
-			e.releaseClaim(ctx, start.expired)
-		}
+		// The failure and any bound start attempt commit together. On
+		// rollback the driver retries with the stored request and key.
 		e.startFailed(ctx, r, createSandboxRejected)
 		return createFailed
 	default:

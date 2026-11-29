@@ -742,6 +742,7 @@ func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 // MaxStartAttempts. An unresolved Cursor start keeps its request bound until
 // sandbox cleanup confirms the end.
 func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) error {
+	rejectedCreate := cause == createSandboxRejected
 	var r *Runner
 	var ended *Request
 	var warmStopped bool
@@ -756,6 +757,16 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		if !sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
 			return nil
 		}
+		if rejectedCreate {
+			if cur.State != runCreating || cur.SandboxID != "" {
+				return nil
+			}
+			start, err := e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			if err != nil {
+				return err
+			}
+			ended = start.expired
+		}
 		// Keep registration removal and sandbox deletion pending for the
 		// reconciler if the inline cleanup fails.
 		r, err = e.updateLockedRunnerTx(ctx, tx, cur, runFailed, "end_reason = $4, sandbox_cleanup = $5",
@@ -765,11 +776,11 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		}
 		if r.RequestID == "" {
 			if r.warmProfileRevision != "" {
-				warmStopped, err = e.recordWarmFailure(ctx, tx, r, cause == createSandboxRejected)
+				warmStopped, err = e.recordWarmFailure(ctx, tx, r, rejectedCreate)
 			}
 			return err
 		}
-		if r.hasUnresolvedCursorStart() {
+		if ended != nil || r.hasUnresolvedCursorStart() {
 			return nil
 		}
 		ended, err = e.finishStartFailureTx(ctx, tx, r)
