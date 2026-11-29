@@ -3,7 +3,13 @@
 package layers_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +19,8 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
 func TestGetCapacityRunnerCounts(t *testing.T) {
@@ -124,4 +132,166 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("recovered", checkCapacity)
+}
+
+const capacityKeyRejected = "OwnSand rejected the API key used for this capacity request."
+
+type capacityListDevicesFactory struct {
+	*ownsandfake.Fake
+	beforeList func(context.Context, string) error
+}
+
+func (f capacityListDevicesFactory) New(orgID, key string) (ownsandclient.Client, error) {
+	client, err := f.Fake.New(orgID, key)
+	if err != nil {
+		return nil, err
+	}
+	return capacityListDevicesClient{Client: client, beforeList: func(ctx context.Context) error {
+		return f.beforeList(ctx, key)
+	}}, nil
+}
+
+type capacityListDevicesClient struct {
+	ownsandclient.Client
+	beforeList func(context.Context) error
+}
+
+func (c capacityListDevicesClient) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error) {
+	if err := c.beforeList(ctx); err != nil {
+		return nil, err
+	}
+	return c.Client.ListDevices(ctx)
+}
+
+func TestGetCapacityRejectsOldKeyAfterReplacement(t *testing.T) {
+	t.Parallel()
+	fake := ownsandfake.New()
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var gateOldKey atomic.Bool
+	factory := capacityListDevicesFactory{Fake: fake, beforeList: func(ctx context.Context, key string) error {
+		if key != ownsandKey('a') || !gateOldKey.CompareAndSwap(true, false) {
+			return nil
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	w := newWorkWorldWithProvider(t, devsession.Timing{}, fake, factory)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	member := w.env.User(w.org.Member)
+	getCapacity := func() (*connect.Response[sandrunv1.GetCapacityResponse], error) {
+		return member.Work.GetCapacity(ctx, connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID}))
+	}
+
+	done := make(chan error, 1)
+	gateOldKey.Store(true)
+	go func() {
+		_, err := getCapacity()
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("capacity request finished before OwnSand key replacement: %v", err)
+	case <-ctx.Done():
+		t.Fatal("capacity request did not reach OwnSand")
+	}
+
+	fake.AddOrg(w.osOrg, ownsandKey('b'))
+	fake.SetDevices(w.osOrg, &ownsandv1.Device{DeviceId: "replacement-device"})
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('b')); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		assertCapacityError(t, err, connect.CodeFailedPrecondition, capacityKeyRejected)
+	case <-ctx.Done():
+		t.Fatal("capacity request did not return after key replacement")
+	}
+	assertCapacityLinkState(t, w, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
+	resp, err := getCapacity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if devices := resp.Msg.GetDevices(); len(devices) != 1 || devices[0].GetOwnsandDeviceId() != "replacement-device" {
+		t.Fatalf("capacity with replacement key returned %v", devices)
+	}
+}
+
+func TestGetCapacityOwnSandErrors(t *testing.T) {
+	t.Parallel()
+	active := sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
+	invalid := sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID
+	const unavailable = "OwnSand is unavailable; try again"
+	for _, tc := range []struct {
+		name        string
+		upstream    connect.Code
+		wantCode    connect.Code
+		wantMessage string
+		wantState   sandrunv1.OwnSandLinkState
+		failWrite   bool
+	}{
+		{"current key rejected", connect.CodeUnauthenticated, connect.CodeFailedPrecondition, capacityKeyRejected, invalid, false},
+		{"invalidation write fails", connect.CodeUnauthenticated, connect.CodeFailedPrecondition, capacityKeyRejected, active, true},
+		{"unavailable", connect.CodeUnavailable, connect.CodeUnavailable, unavailable, active, false},
+		{"deadline exceeded", connect.CodeDeadlineExceeded, connect.CodeUnavailable, unavailable, active, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := ownsandfake.New()
+			var injectError atomic.Bool
+			factory := capacityListDevicesFactory{Fake: fake, beforeList: func(context.Context, string) error {
+				if injectError.Load() {
+					return connect.NewWireError(tc.upstream, errors.New("injected ListDevices error"))
+				}
+				return nil
+			}}
+			w := newWorkWorldWithProvider(t, devsession.Timing{}, fake, factory)
+			if tc.failWrite {
+				// Let the link stay readable while PostgreSQL rejects the INVALID state.
+				query := fmt.Sprintf("ALTER TABLE ownsand_links ADD CONSTRAINT reject_invalidation CHECK (state <> %d)", invalid)
+				if _, err := w.env.DB.Pool.Exec(t.Context(), query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			injectError.Store(true)
+			_, err := w.env.User(w.org.Member).Work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{
+				OrganizationId: w.org.ID,
+			}))
+			assertCapacityError(t, err, tc.wantCode, tc.wantMessage)
+			assertCapacityLinkState(t, w, tc.wantState)
+			if tc.failWrite && !strings.Contains(w.env.Logs.String(), `"msg":"ownsand_link_invalidate_failed"`) {
+				t.Fatal("missing warning for failed OwnSand link invalidation")
+			}
+		})
+	}
+}
+
+func assertCapacityError(t *testing.T, err error, code connect.Code, message string) {
+	t.Helper()
+	wantCode(t, "get capacity", err, code)
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Message() != message {
+		t.Fatalf("capacity error = %v, want message %q", err, message)
+	}
+}
+
+func assertCapacityLinkState(t *testing.T, w *workWorld, state sandrunv1.OwnSandLinkState) {
+	t.Helper()
+	resp, err := w.env.User(w.org.Member).OwnSandLink.GetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{
+		OrganizationId: w.org.ID,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resp.Msg.GetLink().GetState(); got != state {
+		t.Fatalf("link state = %v, want %v", got, state)
+	}
 }
