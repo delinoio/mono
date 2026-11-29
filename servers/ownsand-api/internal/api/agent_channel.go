@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -305,27 +306,63 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	if err := h.sendConfiguration(conn.Context(), conn); err != nil {
 		return nil
 	}
-	timer := time.NewTimer(h.Timing.HeartbeatTimeout)
-	defer timer.Stop()
+	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
 	for {
 		select {
 		case env := <-inbound:
-			if env.GetHeartbeat() != nil {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(h.Timing.HeartbeatTimeout)
+			if env.GetHeartbeat() != nil && !refreshHeartbeat() {
+				<-conn.Done()
+				return channelReadLimitError(context.Cause(conn.Context()))
 			}
 			h.handleEnvelope(conn.Context(), conn, env)
-		case <-timer.C:
-			log.InfoContext(ctx, "agent_channel_heartbeat_timeout")
-			conn.Close(errors.New("no heartbeat for the heartbeat timeout"))
 		case <-conn.Done():
 			return channelReadLimitError(context.Cause(conn.Context()))
 		}
+	}
+}
+
+var errHeartbeatTimeout = errors.New("no heartbeat for the heartbeat timeout")
+
+// startHeartbeatWatchdog closes conn even while the dispatch loop is blocked
+// processing an envelope. The returned function refreshes the deadline only
+// if the dispatch loop accepts a heartbeat before it expires.
+func startHeartbeatWatchdog(conn *hub.Conn, log *slog.Logger, timeout time.Duration) func() bool {
+	var mu sync.Mutex
+	deadline := time.Now().Add(timeout)
+	timer := time.NewTimer(time.Until(deadline))
+	go func() {
+		defer timer.Stop()
+		for {
+			select {
+			case <-conn.Done():
+				return
+			case <-timer.C:
+			}
+			mu.Lock()
+			if remaining := time.Until(deadline); remaining > 0 {
+				// A heartbeat moved the deadline after the timer was armed.
+				timer.Reset(remaining)
+				mu.Unlock()
+				continue
+			}
+			mu.Unlock()
+			// Once the deadline passes, refresh cannot extend it.
+			conn.Close(errHeartbeatTimeout)
+			if context.Cause(conn.Context()) == errHeartbeatTimeout {
+				log.InfoContext(conn.Context(), "agent_channel_heartbeat_timeout")
+			}
+			return
+		}
+	}()
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if !now.Before(deadline) || conn.Context().Err() != nil {
+			return false
+		}
+		deadline = now.Add(timeout)
+		return true
 	}
 }
 

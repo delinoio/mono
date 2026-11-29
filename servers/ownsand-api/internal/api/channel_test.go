@@ -485,15 +485,66 @@ func TestCreateRejectedByAgent(t *testing.T) {
 	}
 }
 
-func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
+func TestHeartbeatTimeoutDuringDeviceRowWait(t *testing.T) {
 	t.Parallel()
-	timing := api.Timing{HeartbeatTimeout: 400 * time.Millisecond, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: time.Second}
-	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	const heartbeatTimeout = 2 * time.Second
+	env := testenv.New(t, func(o *app.Options) { o.Timing.HeartbeatTimeout = heartbeatTimeout })
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
-	// A second channel of the same device replaces the first; the close of
-	// the old channel does not change the device state.
+	channelHub := env.App.Service.Hub
+	conn := channelHub.Live(dev.ID)
+	if conn == nil {
+		t.Fatal("the reconciled channel is not live")
+	}
+
+	release := holdDeviceLock(t, env, dev.ID)
+	agent.Heartbeat(1)
+	agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 1
+	})
+	waitForLockWaiter(t, env, "UPDATE devices SET last_seen_time", "RETURNING state")
+	t.Log("received the heartbeat acknowledgement and observed its PostgreSQL row-lock wait")
+
+	select {
+	case <-conn.Done():
+	case <-time.After(2 * heartbeatTimeout):
+		t.Fatal("the channel stayed open past the heartbeat deadline while its update waited for the device row lock")
+	}
+	if cause := context.Cause(conn.Context()); cause == nil || cause.Error() != "no heartbeat for the heartbeat timeout" {
+		t.Fatalf("channel close cause = %v, want heartbeat timeout", cause)
+	}
+	if channelHub.Live(dev.ID) != nil {
+		t.Fatal("the expired channel is still live")
+	}
+	t.Log("the channel closed with the heartbeat timeout cause and left live routing while the row was still locked")
+	// The cleanup still needs the row lock. The peer has neither closed the
+	// stream nor sent another envelope.
+	waitForLockWaiter(t, env, "FROM devices WHERE device_id", "FOR UPDATE")
+	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+		t.Fatalf("device state while the row is locked = %v, want ONLINE", state)
+	}
+
+	release()
+	testenv.Eventually(t, "device offline after the lock is released", func() bool {
+		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
+	})
+	select {
+	case <-agent.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent stream stayed open after cleanup")
+	}
+	t.Log("the device reached OFFLINE and the stream ended after the row lock was released")
+}
+
+func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
+	t.Parallel()
+	const heartbeatTimeout = 2 * time.Second
+	env := testenv.New(t, func(o *app.Options) { o.Timing.HeartbeatTimeout = heartbeatTimeout })
+	org := env.NewOrg("alice")
+	dev, agent := setupAgent(t, env, org, nil)
+	old := env.App.Service.Hub.Live(dev.ID)
+
+	// The old channel closes before its own heartbeat deadline.
 	agent2 := env.NewFakeAgent(dev)
 	agent2.Connect()
 	select {
@@ -501,24 +552,61 @@ func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the replaced channel stayed open")
 	}
-	for i := 0; i < 3; i++ {
-		agent2.Heartbeat(uint64(i))
-		time.Sleep(200 * time.Millisecond)
+	if cause := context.Cause(old.Context()); cause == nil || cause.Error() != "replaced by a newer agent channel" {
+		t.Fatalf("old channel close cause = %v, want replacement", cause)
 	}
-	d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-	if d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
-		t.Fatalf("device after replacement = %v", d.Msg.GetDevice().GetState())
+
+	current := env.App.Service.Hub.Live(dev.ID)
+	agent2.Heartbeat(1)
+	agent2.WaitFor("first heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 1
+	})
+	// The first heartbeat was accepted before its acknowledgement arrived.
+	firstDeadlineUpperBound := time.Now().Add(heartbeatTimeout)
+
+	time.Sleep(heartbeatTimeout / 2)
+	secondSent := time.Now()
+	agent2.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
+		Heartbeat: &ownsandv1.Heartbeat{
+			Sequence:            2,
+			UpdateState:         ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE,
+			UpdateTargetVersion: "1.2.3",
+		},
+	}})
+	agent2.WaitFor("second heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 2
+	})
+	testenv.Eventually(t, "the second heartbeat state is stored", func() bool {
+		var target string
+		if err := env.DB.Pool.QueryRow(t.Context(), "SELECT update_target_version FROM devices WHERE device_id = $1", dev.ID).Scan(&target); err != nil {
+			t.Fatal(err)
+		}
+		return target == "1.2.3"
+	})
+
+	// The replacement stays live beyond both the old channel's deadline and
+	// the deadline for its own first heartbeat.
+	time.Sleep(time.Until(firstDeadlineUpperBound.Add(25 * time.Millisecond)))
+	if live := env.App.Service.Hub.Live(dev.ID); live != current {
+		t.Fatal("the replacement closed before its refreshed deadline")
 	}
-	// No heartbeat: the server closes the channel and marks the device
-	// offline.
+	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+		t.Fatalf("device after replacement = %v, want ONLINE", state)
+	}
+
 	select {
-	case <-agent2.Closed():
-	case <-time.After(5 * time.Second):
-		t.Fatal("no heartbeat timeout")
+	case <-current.Done():
+		if time.Since(secondSent) < heartbeatTimeout {
+			t.Fatal("the replacement closed before the second heartbeat's deadline")
+		}
+	case <-time.After(2 * heartbeatTimeout):
+		t.Fatal("the replacement stayed open after the second heartbeat's deadline")
+	}
+	if cause := context.Cause(current.Context()); cause == nil || cause.Error() != "no heartbeat for the heartbeat timeout" {
+		t.Fatalf("replacement close cause = %v, want heartbeat timeout", cause)
 	}
 	testenv.Eventually(t, "device offline", func() bool {
-		d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-		return d.Msg.GetDevice().GetState() == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
+		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
 	})
 }
 
