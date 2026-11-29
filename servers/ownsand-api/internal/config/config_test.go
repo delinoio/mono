@@ -349,13 +349,16 @@ func TestLoadSTUNRateBurst(t *testing.T) {
 }
 
 func TestLoadSTUNURLs(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, urls string
 		ok         bool
 	}{
 		{"hostname and port", "stun:localhost:13478", true},
-		{"hostname default port", "stun:example.com", true},
+		{"hostname default port", "stun:stun.example.test", true},
 		{"bracketed IPv6", "stun:[::1]:3478", true},
+		{"bracketed IPv6 default port", "stun:[::1]", true},
 		{"list", "stun:a:3478, stun:[::1]:3478", true},
 		{"empty", "", false},
 		{"whitespace only", " \t\n\v\f\r", false},
@@ -364,6 +367,11 @@ func TestLoadSTUNURLs(t *testing.T) {
 		{"hostless", "stun:", false},
 		{"hostless after valid", "stun:a:3478, stun:", false},
 		{"hostless with port", "stun::3478", false},
+		{"path after host", "stun:stun.example.test/ice", false},
+		{"trailing slash", "stun:stun.example.test/", false},
+		{"path before port", "stun:stun.example.test/ice:3478", false},
+		{"path after port", "stun:stun.example.test:3478/ice", false},
+		{"path in list", "stun:example.com, stun:stun.example.test/ice", false},
 		{"query", "stun:a:3478?transport=udp", false},
 		{"turn", "turn:a:3478", false},
 		{"stuns", "stuns:a:5349", false},
@@ -382,7 +390,7 @@ func TestLoadSTUNURLs(t *testing.T) {
 			if tc.ok != (err == nil) {
 				t.Fatalf("Load(%q) err = %v, want ok=%v", tc.urls, err, tc.ok)
 			}
-			if want := EnvSTUNURLs + " must list stun: URLs with a host"; err != nil && err.Error() != want {
+			if want := EnvSTUNURLs + " must list stun: URLs with a host and no path"; err != nil && err.Error() != want {
 				t.Fatalf("error = %q, want %q (no URL echo)", err, want)
 			}
 		})

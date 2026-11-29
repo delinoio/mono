@@ -359,13 +359,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.STUNURLs = nil
 		for _, u := range splitList(v) {
 			if !validSTUNURL(u) {
-				return Config{}, fmt.Errorf("%s must list stun: URLs with a host", EnvSTUNURLs)
+				return Config{}, fmt.Errorf("%s must list stun: URLs with a host and no path", EnvSTUNURLs)
 			}
 			cfg.STUNURLs = append(cfg.STUNURLs, u)
 		}
 		// An explicit list must contain at least one URL after trimming and splitting.
 		if len(cfg.STUNURLs) == 0 {
-			return Config{}, fmt.Errorf("%s must list stun: URLs with a host", EnvSTUNURLs)
+			return Config{}, fmt.Errorf("%s must list stun: URLs with a host and no path", EnvSTUNURLs)
 		}
 	}
 	if v := get(EnvRelayOrigin); v != "" {
@@ -555,7 +555,8 @@ func validateR2Endpoint(value string) error {
 // WebRTC accepts and that names a host. A hostless or otherwise malformed URL
 // would be published to agents and make their peer connection setup fail.
 func validSTUNURL(u string) bool {
-	if !strings.HasPrefix(u, "stun:") {
+	// Pion can treat a slash in an opaque STUN URL as part of the host.
+	if !strings.HasPrefix(u, "stun:") || strings.ContainsRune(u, '/') {
 		return false
 	}
 	uri, err := pionstun.ParseURI(u)
