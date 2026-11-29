@@ -75,6 +75,7 @@ async function capture(stream) {
 // The command PID and direct signal target belong to the command. Group
 // signals go through the owner, including after the command has exited.
 export function startProcessGroup(command, args, { cwd, env } = {}) {
+  const cwdPath = cwd instanceof URL ? fileURLToPath(cwd) : cwd;
   const owner = fork(fileURLToPath(import.meta.url), [], {
     detached: true,
     execArgv: [],
@@ -166,7 +167,7 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     type: "start",
     command,
     args,
-    options: { cwd: cwd instanceof URL ? fileURLToPath(cwd) : cwd, env },
+    options: { cwd: cwdPath, env },
   });
 
   let reaping;

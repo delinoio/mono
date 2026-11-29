@@ -185,6 +185,54 @@ test(
 );
 
 test(
+  "rejects an invalid working directory URL without keeping the caller alive",
+  { skip },
+  () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+          import assert from "node:assert/strict";
+          import { startProcessGroup } from ${JSON.stringify(helperUrl)};
+
+          assert.throws(
+            () => startProcessGroup(process.execPath, [], {
+              cwd: new URL("https://example.invalid/"),
+            }),
+            { code: "ERR_INVALID_URL_SCHEME" },
+          );
+        `,
+      ],
+      { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL" },
+    );
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
+test(
+  "runs and reaps a command with a file URL working directory",
+  { skip },
+  async (t) => {
+    const { done } = spawnProcessGroup(
+      t,
+      process.execPath,
+      ["-e", "process.stdout.write(process.cwd())"],
+      { cwd: new URL(".", import.meta.url) },
+    );
+
+    assert.deepEqual(await done, {
+      status: 0,
+      stdout: import.meta.dirname,
+      stderr: "",
+    });
+  },
+);
+
+test(
   "reports a command spawn failure and still reaps its owner",
   { skip },
   async () => {
