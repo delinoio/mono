@@ -101,7 +101,9 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 	defer database.Close()
 	if cfg.RunMigrations {
 		if err := database.Migrate(ctx, logger); err != nil {
-			if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
+			// Goose's lock retry can return the signal cause, which Go 1.26
+			// does not match against context.Canceled.
+			if ctx.Err() == context.Canceled && (errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx))) {
 				return nil
 			}
 			return err
