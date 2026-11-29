@@ -1894,6 +1894,12 @@ func TestExecPassEnvGuestPrecedence(t *testing.T) {
 
 func TestPassEnvValuesNeverInResults(t *testing.T) {
 	needPOSIX(t)
+	// The fake guest inherits the test process environment. Setenv registers
+	// cleanup so the original value is restored after the test.
+	t.Setenv("MISSING_TOKEN", "")
+	if err := os.Unsetenv("MISSING_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
 	const secret = "s3cr3t-value-for-test"
 	env := map[string]string{"NPM_TOKEN": secret, "EMPTY_TOKEN": ""}
 	h := newHarness(t, Config{
@@ -1904,7 +1910,7 @@ func TestPassEnvValuesNeverInResults(t *testing.T) {
 	var r execResult
 	text, isErr := h.call("exec", map[string]any{
 		"session_id": id,
-		"command":    []string{"sh", "-c", `test "$NPM_TOKEN" = "` + secret + `" && echo ok; test -z "$MISSING_TOKEN" && echo unset`},
+		"command":    []string{"sh", "-c", `test "$NPM_TOKEN" = "` + secret + `" && echo ok; test -z "${MISSING_TOKEN+x}" && echo unset`},
 		"env": map[string]string{
 			"NPM_TOKEN":     "agent-value",
 			"MISSING_TOKEN": "agent-missing-value",
