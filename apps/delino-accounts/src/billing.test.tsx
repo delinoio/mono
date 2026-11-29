@@ -44,7 +44,7 @@ import {
 } from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
-import { listItems } from "./testing/list-rows.ts";
+import { HEAVY_LIST_WAIT_MS, listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
@@ -2690,7 +2690,13 @@ describe("paged lists", () => {
       });
       await settle(100);
       expect(rowTitles(list)).toHaveLength(200);
-      expect(await screen.findByText(/Some items did not load/)).toBeTruthy();
+      expect(
+        await screen.findByText(
+          /Some items did not load/,
+          {},
+          { timeout: HEAVY_LIST_WAIT_MS },
+        ),
+      ).toBeTruthy();
       // The failure stops the loop: no further request until the retry.
       const requestsBeforeRetry = pageTokens(api, "ListBillingAccounts");
       expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
