@@ -76,6 +76,8 @@ type Agent interface {
 	// SetConfigOption sets a configuration option and returns the new
 	// option list. value is a value ID, or a bool for boolean options.
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
+	// InputClosed reports whether the agent can no longer handle input.
+	InputClosed() bool
 	// Done is closed when the agent process ended.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
@@ -184,6 +186,10 @@ var killGrace = 5 * time.Second
 // waitDelay bounds the stderr copy after the exit of the adapter.
 const waitDelay = 2 * time.Second
 
+// stdoutExitGrace lets a normal process exit reach Wait after stdout EOF.
+// Include the time Cmd.Wait can spend draining stderr after reaping the adapter.
+const stdoutExitGrace = waitDelay + 250*time.Millisecond
+
 // groupPollInterval is the interval at which Kill checks whether the
 // process group still has processes after the leader exited.
 const groupPollInterval = 50 * time.Millisecond
@@ -253,6 +259,9 @@ type ACPAgent struct {
 	exited chan struct{}
 	done   chan struct{}
 	exit   Exit
+
+	stopOnce sync.Once
+	stopping chan struct{}
 }
 
 // ACPOptions configure an ACPAgent.
@@ -276,9 +285,14 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		authMethodID: opts.AuthMethodID,
 		exited:       make(chan struct{}),
 		done:         make(chan struct{}),
+		stopping:     make(chan struct{}),
 	}
 	a.conn = acp.NewConn(process.Stdout(), process.Stdin(), connHandler{a})
-	go a.watchConn()
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		a.watchConn()
+	}()
 	go func() {
 		exit := process.Wait()
 		close(a.exited)
@@ -296,6 +310,8 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 			case <-time.After(drainTimeout):
 			}
 		}
+		// A connection error must reach the bridge before agent_exited.
+		<-watchDone
 		a.exit = exit
 		a.conn.Close()
 		close(a.done)
@@ -303,19 +319,31 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 	return a
 }
 
-// watchConn stops the agent when the ACP connection fails while the
-// process runs, for example after a message larger than the size limit:
-// the stream position is lost, so no later message can be read, and the
-// session would accept prompts that never reach the agent.
+// watchConn stops a running agent when the ACP stream becomes unusable.
 func (a *ACPAgent) watchConn() {
-	<-a.conn.Done()
-	err := a.conn.Err()
-	if err == nil || errors.Is(err, io.EOF) {
+	select {
+	case <-a.exited:
 		return
+	case <-a.conn.Done():
+	}
+	err := a.conn.Err()
+	if errors.Is(err, io.EOF) {
+		// Normal exit can close stdout before Wait returns. The bridge
+		// stops admitting input as soon as the reader ends.
+		timer := time.NewTimer(stdoutExitGrace)
+		defer timer.Stop()
+		select {
+		case <-a.exited:
+			return
+		case <-a.stopping:
+			return
+		case <-timer.C:
+		}
 	}
 	select {
 	case <-a.exited:
-		// The bridge closed stdout after the exit (drainTimeout).
+		return
+	case <-a.stopping:
 		return
 	default:
 	}
@@ -413,6 +441,19 @@ func (a *ACPAgent) SetConfigOption(ctx context.Context, configID string, value a
 	return resp.ConfigOptions, nil
 }
 
+// InputClosed implements Agent.
+func (a *ACPAgent) InputClosed() bool {
+	select {
+	case <-a.exited:
+		return true
+	case <-a.stopping:
+		return true
+	default:
+		// The reader records the error before it releases pending calls.
+		return a.conn.Err() != nil
+	}
+}
+
 // Done implements Agent.
 func (a *ACPAgent) Done() <-chan struct{} { return a.done }
 
@@ -424,8 +465,11 @@ func (a *ACPAgent) Exit() Exit {
 
 // Stop implements Agent.
 func (a *ACPAgent) Stop() {
-	_ = a.process.Stdin().Close()
-	a.process.Kill()
+	a.stopOnce.Do(func() {
+		close(a.stopping)
+		_ = a.process.Stdin().Close()
+		a.process.Kill()
+	})
 }
 
 func (a *ACPAgent) session() string {
