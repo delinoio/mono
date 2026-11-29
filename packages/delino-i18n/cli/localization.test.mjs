@@ -598,6 +598,46 @@ test("generation and the offline check protect indented and nested Markdown fenc
   assert.match(invalidLink.stderr, /Translation changed protected links/u);
 });
 
+test("generation and the offline check preserve multiline spans after escaped backticks", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  const source = [
+    "An escaped \\` precedes `first line",
+    "literal one [Example](/guide/)`.",
+    "",
+    "An escaped \\``` leaves a two-backtick opener",
+    "literal two [Example](/guide/) ` \\``.",
+    "",
+    "See [Guide](/guide/).",
+    "",
+  ].join("\n");
+  const expected = source.replace("[Guide](/guide/)", "[Guide](/ko/guide/)");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePath, source);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(await readFile(targetPath, "utf8"), expected);
+
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  for (const line of ["literal one", "literal two"]) {
+    await writeFile(targetPath, expected.replace(line, "changed"));
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(invalid.stderr, /Translation changed protected code spans/u);
+  }
+  await writeFile(targetPath, expected);
+  const intact = check();
+  assert.equal(intact.status, 0, intact.stderr);
+});
+
 test("fenced boundaries isolate multiline code spans and adjacent prose", () => {
   const source = [
     "Unmatched ` [Before](/guide/)",

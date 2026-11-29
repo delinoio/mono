@@ -98,18 +98,26 @@ function scanInlineCode(text, start, end, ranges) {
     if (paragraphIndex % 2 === 0) {
       const runs = [...paragraph.matchAll(/`+/gu)];
       const nextByLength = new Map();
-      const closingRuns = new Array(runs.length);
+      const spans = new Array(runs.length);
       for (let index = runs.length - 1; index >= 0; index--) {
-        const length = runs[index][0].length;
-        closingRuns[index] = nextByLength.get(length);
-        nextByLength.set(length, index);
+        const { 0: run, index: offset } = runs[index];
+        let escapeStart = offset;
+        while (paragraph[escapeStart - 1] === "\\") escapeStart--;
+        // Outside a span, a backslash escapes just the first backtick.
+        // Inside a span, the full run can close it even after a backslash.
+        const escaped = (offset - escapeStart) % 2;
+        const closeIndex = nextByLength.get(run.length - escaped);
+        if (closeIndex !== undefined)
+          spans[index] = { offset: offset + escaped, closeIndex };
+        nextByLength.set(run.length, index);
       }
       for (let index = 0; index < runs.length; index++) {
-        const closeIndex = closingRuns[index];
-        if (closeIndex === undefined) continue;
+        const span = spans[index];
+        if (!span) continue;
+        const { offset, closeIndex } = span;
         const close = runs[closeIndex];
         ranges.push({
-          start: start + runs[index].index,
+          start: start + offset,
           end: start + close.index + close[0].length,
           fenced: false,
         });
