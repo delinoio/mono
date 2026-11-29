@@ -129,11 +129,6 @@ function assertWorkflowEvents(workflow) {
   assert.deepEqual(events.sort(), Object.values(ComparisonEvent).sort());
 }
 
-test("comparison events are the CI.yml triggers", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  assertWorkflowEvents(workflow);
-});
-
 test("the trigger check ignores event order, nested settings, and comments", () => {
   const workflow = `name: CI
 on: # Workflow triggers
@@ -603,13 +598,60 @@ test("main() fails before resolving when a publication target is unset", (t) => 
   }
 });
 
-test("CI resolves the comparison with this script and never reads the payload base", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  const step = workflow.slice(
-    workflow.indexOf("      - name: Resolve affected comparison\n"),
-    workflow.indexOf("      - name: Select affected validation\n"),
+function assertWorkflowComparisonStep(workflow) {
+  const text = workflow.replaceAll("\r\n", "\n");
+  const start = text.indexOf("      - name: Resolve affected comparison\n");
+  assert.ok(start >= 0, "Expected CI to resolve the affected comparison");
+  const end = text.indexOf("      - name: Select affected validation\n", start);
+  assert.ok(
+    end > start,
+    "Expected CI to select validation after the comparison",
   );
-  assert.match(step, /^        id: comparison$/mu);
-  assert.match(step, /^        run: node scripts\/ci\/comparison\.mjs$/mu);
-  assert.doesNotMatch(workflow, /github\.event\.pull_request\.base\b/u);
-});
+
+  const step = text.slice(start, end);
+  assert.match(
+    step,
+    /^        id: comparison$/mu,
+    "Expected the comparison ID",
+  );
+  assert.match(
+    step,
+    /^        run: node scripts\/ci\/comparison\.mjs$/mu,
+    "Expected the comparison command",
+  );
+  assert.doesNotMatch(text, /github\.event\.pull_request\.base\b/u);
+}
+
+const ciWorkflow = readFileSync(
+  join(root, ".github/workflows/CI.yml"),
+  "utf8",
+).replaceAll("\r\n", "\n");
+for (const [name, lineEnding] of [
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+]) {
+  const workflow = ciWorkflow.replaceAll("\n", lineEnding);
+
+  test(`comparison events are the CI.yml triggers (${name})`, () => {
+    assertWorkflowEvents(workflow);
+    const missingEvent = workflow.replace(`  pull_request:${lineEnding}`, "");
+    assert.throws(() => assertWorkflowEvents(missingEvent), {
+      operator: "deepStrictEqual",
+      message: /pull_request/u,
+    });
+  });
+
+  test(`CI resolves the comparison with this script and never reads the payload base (${name})`, () => {
+    assertWorkflowComparisonStep(workflow);
+    for (const [line, error] of [
+      ["        id: comparison", /Expected the comparison ID/u],
+      [
+        "        run: node scripts/ci/comparison.mjs",
+        /Expected the comparison command/u,
+      ],
+    ]) {
+      const missingLine = workflow.replace(`${line}${lineEnding}`, "");
+      assert.throws(() => assertWorkflowComparisonStep(missingLine), error);
+    }
+  });
+}
