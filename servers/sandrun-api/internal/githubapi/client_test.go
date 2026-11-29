@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -480,6 +481,120 @@ func TestOAuth(t *testing.T) {
 	}
 	if got := c.InstallURL("s t"); got != f.Server.URL+"/apps/sandrun-test/installations/new?state=s+t" {
 		t.Fatalf("install url = %s", got)
+	}
+}
+
+func TestFakeUserInstallationsPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddCode("pagination-code", "octo")
+	token, err := c.ExchangeCode(t.Context(), "pagination-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.AddInstallation(102, "private", "Organization", "someone")
+	if list, err := c.UserInstallations(t.Context(), token); err != nil || len(list) != 0 {
+		t.Fatalf("empty listing: got %d installations, error %v", len(list), err)
+	}
+	for id := int64(101); id >= 1; id-- {
+		f.AddInstallation(id, fmt.Sprintf("org-%d", id), "Organization", "octo")
+	}
+	f.SetSuspended(101, true)
+
+	list, err := c.UserInstallations(t.Context(), token)
+	if err != nil || len(list) != 101 {
+		t.Fatalf("got %d installations, error %v, want 101 installations", len(list), err)
+	}
+	if last := list[100]; last.ID != 101 || last.SuspendedAt == nil {
+		t.Errorf("last installation = %+v, want suspended installation 101", last)
+	}
+	if calls := f.Calls("list_user_installations"); calls != 3 {
+		t.Errorf("list requests = %d, want 1 for the empty list and 2 for 101 installations", calls)
+	}
+	checkFakeListPages(t, f, "/user/installations", token, "installations")
+}
+
+func TestFakeRunnerGroupsPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	inst := f.AddInstallation(1, "acme", "Organization")
+	f.Update(func() { inst.Groups = nil })
+	if list, err := c.RunnerGroups(t.Context(), 1, "acme"); err != nil || len(list) != 0 {
+		t.Fatalf("empty listing: got %d runner groups, error %v", len(list), err)
+	}
+	f.Update(func() {
+		for id := int64(1); id <= 101; id++ {
+			inst.Groups = append(inst.Groups, githubapi.RunnerGroup{ID: id, Name: fmt.Sprintf("group-%d", id)})
+		}
+	})
+
+	list, err := c.RunnerGroups(t.Context(), 1, "acme")
+	if err != nil || len(list) != 101 {
+		t.Fatalf("got %d runner groups, error %v, want 101 runner groups", len(list), err)
+	}
+	if last := list[100]; last.ID != 101 || last.Name != "group-101" {
+		t.Errorf("last runner group = %+v, want group-101", last)
+	}
+	if calls := f.Calls("list_runner_groups"); calls != 3 {
+		t.Errorf("list requests = %d, want 1 for the empty list and 2 for 101 runner groups", calls)
+	}
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
+}
+
+func checkFakeListPages(t *testing.T, f *githubfake.Fake, path, token, listKey string) {
+	t.Helper()
+	for _, tt := range []struct {
+		query string
+		first int64
+		count int
+	}{
+		{query: "page=1&per_page=100", first: 1, count: 100},
+		{query: "page=2&per_page=100", first: 101, count: 1},
+		{query: "page=3&per_page=100"},
+		{query: fmt.Sprintf("page=%d&per_page=100", math.MaxInt)},
+		{query: "page=2&per_page=2", first: 3, count: 2},
+		{query: "", first: 1, count: 30},
+		{query: "page=0&per_page=-1", first: 1, count: 30},
+		{query: "page=1&per_page=101", first: 1, count: 100},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+path+"?"+tt.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := f.Server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			var envelope map[string]json.RawMessage
+			if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+				t.Fatal(err)
+			}
+			var total int
+			if err := json.Unmarshal(envelope["total_count"], &total); err != nil || total != 101 {
+				t.Errorf("total_count = %d, error %v, want 101", total, err)
+			}
+			var items []struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal(envelope[listKey], &items); err != nil || items == nil || len(items) != tt.count {
+				t.Fatalf("%s = %s, error %v, want an array of %d items", listKey, envelope[listKey], err, tt.count)
+			}
+			for i, item := range items {
+				if want := tt.first + int64(i); item.ID != want {
+					t.Fatalf("item %d ID = %d, want %d", i, item.ID, want)
+				}
+			}
+		})
 	}
 }
 
