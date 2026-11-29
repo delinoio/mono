@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -162,6 +163,66 @@ func TestRecoveryWithCachedRemoteBlockStart(t *testing.T) {
 			f.statuses.ApplyReportStatuses(t.Context(), []*accountsv1.OrganizationBillingStatus{next})
 			check()
 		})
+	}
+}
+
+func TestPollUsesLastAllowedSequenceForLegacyBlock(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	first := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, first)
+	f.addOrg(t, org1)
+	f.link(t, org1, accountA)
+	f.fake.SetAccountStatus(accountA, remoteBlocked, first)
+	f.poll(t)
+	cachedSequence := f.load(t, org1).Sequence
+
+	// Simulate a cached block that predates the remote block start column.
+	if _, err := f.db.Pool.Exec(ctx, `UPDATE organization_billing SET remote_blocked_since = NULL
+		WHERE organization_id = $1`, org1); err != nil {
+		t.Fatal(err)
+	}
+
+	f.clock.Advance(time.Hour)
+	f.fake.SetAccountStatus(accountA, remoteAllowed, time.Time{})
+	recoverySequence := f.fake.Status(org1).GetSequence()
+	f.fake.SetAccountStatus(accountA, remoteAllowed, time.Time{})
+	f.clock.Advance(time.Hour)
+	second := f.clock.Now()
+	f.fake.SetAccountStatus(accountA, remoteBlocked, second)
+
+	client := f.fake.Client()
+	resp, err := client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{
+		Service: billing.ServiceID, AfterSequence: cachedSequence,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := resp.Msg.GetStatuses()
+	if len(statuses) != 1 || statuses[0].GetStatus() != remoteBlocked || statuses[0].GetLastAllowedSequence() != recoverySequence {
+		t.Fatalf("latest statuses = %v, want one blocked status with recovery sequence %d", statuses, recoverySequence)
+	}
+
+	f.poll(t)
+	st := f.load(t, org1)
+	if st.Phase != billing.PhaseBlocked || st.Sequence != statuses[0].GetSequence() ||
+		!equalTime(st.BlockedSince, second) || !st.SuspendTime().Equal(second.Add(billing.SuspendAfter)) {
+		t.Fatalf("polled status = %+v, want new block interval starting at %v", st, second)
+	}
+
+	if _, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{
+		Service: billing.ServiceID, OrganizationId: org1,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	link, err := client.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+		Service: billing.ServiceID, OrganizationId: org1, BillingAccountId: accountA, UserId: owner, OrganizationName: "org",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := link.Msg.GetStatus(); got.GetStatus() != remoteBlocked || got.GetLastAllowedSequence() != 0 {
+		t.Fatalf("new link status = %v, want a blocked status with no recorded recovery", got)
 	}
 }
 
