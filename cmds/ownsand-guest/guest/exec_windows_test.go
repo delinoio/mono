@@ -3,9 +3,11 @@
 package guest
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +18,49 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+func TestProcessChildren(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		firstErr error
+		nextErr  error
+		want     []uint32
+		wantErr  error
+	}{
+		{name: "empty snapshot", firstErr: windows.ERROR_NO_MORE_FILES},
+		{name: "complete snapshot", nextErr: windows.ERROR_NO_MORE_FILES, want: []uint32{20}},
+		{name: "first entry fails", firstErr: windows.ERROR_ACCESS_DENIED, wantErr: windows.ERROR_ACCESS_DENIED},
+		{name: "next entry fails", nextErr: windows.ERROR_INVALID_HANDLE, wantErr: windows.ERROR_INVALID_HANDLE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const parent = 10
+			first := func(_ windows.Handle, e *windows.ProcessEntry32) error {
+				e.ProcessID = 20
+				e.ParentProcessID = parent
+				return tc.firstErr
+			}
+			next := func(_ windows.Handle, _ *windows.ProcessEntry32) error {
+				if tc.firstErr != nil {
+					t.Fatal("enumeration continued after Process32First returned an error")
+				}
+				return tc.nextErr
+			}
+			children, err := processChildren(0, first, next)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("processChildren error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil && children != nil {
+				t.Fatalf("processChildren returned partial results with an error: %v", children)
+			}
+			if !slices.Equal(children[parent], tc.want) {
+				t.Fatalf("children[%d] = %v, want %v", parent, children[parent], tc.want)
+			}
+		})
+	}
+}
 
 // TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
 // checks that terminate ends both through the job object.
