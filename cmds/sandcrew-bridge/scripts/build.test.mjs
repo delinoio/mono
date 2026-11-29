@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -54,6 +54,25 @@ test("arguments and environment set the version", () => {
   assert.throws(() => parseArgs(["--version", "1 -X x=y"], {}));
   assert.throws(() => parseArgs(["--unknown", "x"], {}));
   assert.throws(() => parseArgs(["--commit"], {}));
+});
+
+test("the output option requires a directory value", () => {
+  const error = { message: "build: unknown or incomplete argument --out" };
+  assert.throws(() => parseArgs(["--out"], {}), error);
+  assert.throws(() => parseArgs(["--out", ""], {}), error);
+});
+
+test("the output option selects a custom directory or defaults to package dist", () => {
+  const defaults = parseArgs([], {});
+  assert.equal(defaults.out, join(packageDir, "dist"));
+  assert.equal(defaults.customOut, false);
+
+  const absolute = join(packageDir, "custom-output");
+  for (const out of [absolute, "custom-output"]) {
+    const options = parseArgs(["--out", out], {});
+    assert.equal(options.out, resolve(out));
+    assert.equal(options.customOut, true);
+  }
 });
 
 test("the build rejects a nonempty custom output directory before building", (t) => {
