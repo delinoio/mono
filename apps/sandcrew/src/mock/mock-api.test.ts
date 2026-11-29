@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
-import { StopReason } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  BridgeErrorKind,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
   CredentialScope,
@@ -150,6 +153,116 @@ test("defaults to 50 rows and caps mock lists at 200 rows", async () => {
   });
   expect(last.subscriptions.map((row) => row.label)).toEqual(labels.slice(200));
   expect(last.nextPageToken).toBe("");
+});
+
+test("resolves mock startup options before the first turn", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10 }),
+    );
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check startup options",
+    };
+    const advertised = await client.getAgentOptions(request);
+    const plan = advertised.availableModes.find(
+      (mode) => mode.modeId === "plan",
+    );
+    const model = advertised.configOptions.find(
+      (option) => option.configOptionId === "model",
+    );
+    const opus = model?.values.find((value) => value.valueId === "opus");
+    if (!plan || !model || !opus) throw new Error("Expected Plan and Opus");
+    const startingOptions = {
+      modeId: plan.modeId,
+      configOptions: [
+        { configOptionId: model.configOptionId, valueId: opus.valueId },
+      ],
+    };
+    const unsupportedModel = {
+      configOptionId: model.configOptionId,
+      valueId: "unknown",
+    };
+
+    for (const { options, modeId, modelId, rejections } of [
+      {
+        options: startingOptions,
+        modeId: "plan",
+        modelId: "opus",
+        rejections: 0,
+      },
+      { options: {}, modeId: "default", modelId: "sonnet", rejections: 0 },
+      {
+        options: {
+          modeId: "unknown",
+          configOptions: startingOptions.configOptions,
+        },
+        modeId: "default",
+        modelId: "opus",
+        rejections: 1,
+      },
+      {
+        options: {
+          modeId: plan.modeId,
+          configOptions: [
+            unsupportedModel,
+            { configOptionId: "unknown", valueId: opus.valueId },
+          ],
+        },
+        modeId: "plan",
+        modelId: "sonnet",
+        rejections: 2,
+      },
+    ]) {
+      const { session } = await client.createSession({
+        ...request,
+        ...options,
+      });
+      if (!session) throw new Error("Expected a created session");
+      const identity = {
+        organizationId: request.organizationId,
+        sessionId: session.sessionId,
+      };
+      await rs.advanceTimersByTimeAsync(20);
+      const { session: started } = await client.getSession(identity);
+      expect(started?.agent?.currentModeId).toBe(modeId);
+      expect(started?.agent?.configOptions).toMatchObject([
+        { configOptionId: "model", currentValueId: modelId },
+      ]);
+
+      const { events } = await client.listSessionEvents(identity);
+      const firstTurn = events.findIndex(
+        ({ event }) => event.case === "userMessageChunk",
+      );
+      expect(firstTurn).toBeGreaterThan(0);
+      const startup = events.slice(0, firstTurn).map(({ event }) => event);
+      expect(
+        startup.find((event) => event.case === "modeChanged"),
+      ).toMatchObject({
+        value: { currentModeId: modeId },
+      });
+      expect(
+        startup.find((event) => event.case === "configOptions"),
+      ).toMatchObject({
+        value: {
+          options: [{ configOptionId: "model", currentValueId: modelId }],
+        },
+      });
+      const errors = startup.filter((event) => event.case === "bridgeError");
+      expect(errors.map(({ value }) => value.kind)).toEqual(
+        Array.from(
+          { length: rejections },
+          () => BridgeErrorKind.OPTION_REJECTED,
+        ),
+      );
+    }
+  } finally {
+    rs.useRealTimers();
+  }
 });
 
 test("lists mock sessions newest first across continuation pages", async () => {

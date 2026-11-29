@@ -483,6 +483,14 @@ describe("new-session form", () => {
 
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Clone the repository and run the tests");
+    const mode = screen.getByRole("combobox", "Mode");
+    const model = screen.getByRole("combobox", "Model");
+    await mode.tap();
+    await screen.getByRole("option", "Plan").tap();
+    await model.tap();
+    await screen.getByRole("option", "Opus").tap();
+    await expect(mode).toContainText("Plan");
+    await expect(model).toContainText("Opus");
     await app.screenshot("new-session-form");
     await screen.getByRole("button", "Start session").tap();
 
@@ -494,6 +502,13 @@ describe("new-session form", () => {
         "I read your message: Clone the repository and run the tests",
       ),
     ).toBeVisible();
+
+    await screen.getByRole("button", "Mode and model").tap();
+    const options = screen.getByRole("dialog", "Mode and model");
+    await expect(options.getByRole("combobox", "Mode")).toContainText("Plan");
+    await expect(options.getByRole("combobox", "Model")).toContainText("Opus");
+    await app.screenshot("chat-starting-options");
+    await browser.keyboard.press("Escape");
 
     const sessionPath = await browser.evaluate(() => window.location.pathname);
     await screen.getByRole("link", "Sessions").tap();
@@ -636,6 +651,15 @@ describe("new-session form", () => {
     await expect(
       screen.getByText("I read your message: Start with agent defaults"),
     ).toBeVisible();
+    await screen.getByRole("button", "Mode and model").tap();
+    const options = screen.getByRole("dialog", "Mode and model");
+    await expect(options.getByRole("combobox", "Mode")).toContainText(
+      "Default",
+    );
+    await expect(options.getByRole("combobox", "Model")).toContainText(
+      "Sonnet",
+    );
+    await app.screenshot("chat-default-starting-options");
   });
 
   test("shows the SandRun session limit message", async ({
