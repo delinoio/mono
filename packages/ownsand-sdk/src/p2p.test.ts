@@ -2427,8 +2427,7 @@ describe("peer-to-peer data path", () => {
 
     /** A promise that a test resolves by hand. */
     function gate() {
-      let open!: () => void;
-      const promise = new Promise<void>((resolve) => (open = resolve));
+      const { promise, resolve: open } = Promise.withResolvers<void>();
       return { promise, open };
     }
 

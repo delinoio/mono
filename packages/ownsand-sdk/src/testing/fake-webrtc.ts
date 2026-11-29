@@ -208,8 +208,7 @@ export function fakeWebRtc(
     }
   >();
   for (const method of options.hold ?? []) {
-    let open!: () => void;
-    const gate = new Promise<void>((resolve) => (open = resolve));
+    const { promise: gate, resolve: open } = Promise.withResolvers<void>();
     holds.set(method, { released: false, waiting: 0, gate, open });
   }
   /** Waits for the release of `method` when a test holds it. */
