@@ -1422,6 +1422,36 @@ export function createMockTransport(
         }
         next.updateTime = timestampFromMs(now());
         org.settings = next;
+
+        const retention = next.pausedSessionRetention?.retention;
+        if (
+          paths.includes("paused_session_retention") &&
+          retention?.case === "duration"
+        ) {
+          for (const record of sessions.values()) {
+            const { organizationId, state, pausedAt, scheduledDeletionTime } =
+              record.session;
+            if (
+              organizationId !== req.organizationId ||
+              state !== SessionState.PAUSED ||
+              pausedAt === undefined
+            ) {
+              continue;
+            }
+
+            const deadline = {
+              ...pausedAt,
+              seconds: pausedAt.seconds + retention.value.seconds,
+            };
+            // Keep an earlier deadline that the console may already have shown.
+            if (
+              scheduledDeletionTime === undefined ||
+              compareTimestamps(deadline, scheduledDeletionTime) < 0
+            ) {
+              setState(record, state, { scheduledDeletionTime: deadline });
+            }
+          }
+        }
         return { settings: next };
       },
       async listRunnerProfiles(req) {
