@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  createConnectQueryKey,
   createQueryOptions,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
@@ -44,7 +42,7 @@ import {
   DEFAULT_ALERT_THRESHOLD_USD_MICROS,
   TOP_UP_MAX_USD_MICROS,
 } from "../../forms.ts";
-import { formatCount } from "../../format.ts";
+import { formatCount, utcMonthOf } from "../../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   type AutoTopUpSettings,
@@ -198,29 +196,45 @@ function AutoTopUpSection() {
   const { billingAccountId } = useBillingAccount();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const schema = CreditService.method.getAutoTopUpSettings;
-  const settings = useQuery(schema, { billingAccountId });
-  const { refetch } = settings;
-  const { year, month } = useCurrentUtcMonth();
-  const currentMonth = year * 12 + month;
+  const { queryKey, queryFn } = createQueryOptions(
+    CreditService.method.getAutoTopUpSettings,
+    { billingAccountId },
+    { transport },
+  );
+  const currentMonth = useCurrentUtcMonth();
   const previousMonth = useRef(currentMonth);
+  const settings = useTanStackQuery({
+    queryKey,
+    queryFn: async (context) => {
+      // A read that finishes after midnight can still contain last month's usage.
+      const requestedMonth = utcMonthOf(new Date());
+      const response = await queryFn(context);
+      return { requestedMonth, settings: response.settings };
+    },
+    refetchOnMount: ({ state }) => {
+      const requestedMonth = state.data?.requestedMonth;
+      if (
+        requestedMonth &&
+        (requestedMonth.year !== currentMonth.year ||
+          requestedMonth.month !== currentMonth.month)
+      ) {
+        return "always";
+      }
+      return true;
+    },
+  });
+  const { refetch } = settings;
   const { t } = useI18n();
 
   useEffect(() => {
     if (previousMonth.current === currentMonth) return;
     previousMonth.current = currentMonth;
-    const queryKey = createConnectQueryKey({
-      schema,
-      transport,
-      input: { billingAccountId },
-      cardinality: "finite",
-    });
     // Refetch replaces a pending refresh but would reuse a pending first read.
     if (queryClient.getQueryData(queryKey) === undefined) {
       void queryClient.cancelQueries({ queryKey, exact: true });
     }
     void refetch();
-  }, [billingAccountId, currentMonth, queryClient, refetch, schema, transport]);
+  }, [currentMonth, queryClient, queryKey, refetch]);
 
   return settings.isPending ? (
     <section className="section" aria-label={t("autoTopUp.title")}>
