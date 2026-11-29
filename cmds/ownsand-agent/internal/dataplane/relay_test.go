@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -659,8 +661,9 @@ func TestRelayUnusedAttachGrantReleasedAtIdle(t *testing.T) {
 // continues and its grant is released only when the exec ends.
 func TestRelayErrorFrameFromControlPlaneEndsTheStreamQuietly(t *testing.T) {
 	t.Parallel()
-	e := newRelayEnv(t, Timing{}, RelayLimits{})
-	req := e.execReq("/bin/sh", "-c", "sleep 1; echo done")
+	gate := filepath.Join(t.TempDir(), "release")
+	e := newRelayEnv(t, Timing{KeepaliveInterval: time.Hour}, RelayLimits{})
+	req := e.execReq("/bin/sh", "-c", `until [ -f "$1" ]; do sleep 0.05; done; echo done`, "sh", gate)
 	g := e.execGrant(req)
 	rc := e.conn()
 	e.openOK(rc, 1, g.GetGrantId())
@@ -668,28 +671,40 @@ func TestRelayErrorFrameFromControlPlaneEndsTheStreamQuietly(t *testing.T) {
 	if f := rc.nextOn(1); f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("expected the accepted notice, got %v", f)
 	}
+	if f := rc.nextOn(1); f.GetExecEvent().GetStarted() == nil {
+		t.Fatalf("expected the exec start, got %v", f)
+	}
 	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.ErrorDetail{
 		Code: ownsandv1.ErrorCode_ERROR_CODE_UNIMPLEMENTED, Message: "unknown frame kind 99 on stream 1"}))
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, "the error to close the stream", func() bool {
+		r := e.dp.relay
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.conn != nil && r.conn.streams[1] == nil
+	})
 	if e.ch.released(g.GetGrantId()) {
 		t.Fatal("the grant was released while the exec still ran")
 	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "grant release after the exec ended", func() bool { return e.ch.released(g.GetGrantId()) })
-	for {
-		select {
-		case f := <-rc.frames:
-			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE {
-				continue
-			}
-			if f.GetError() != nil || f.GetSessionEnd() != nil || f.GetRelayStreamClose() != nil {
-				t.Fatalf("the agent replied to the error frame: %v", f)
-			}
-			if ev := f.GetExecEvent(); ev.GetStdout() != nil || ev.GetExited() != nil {
-				t.Fatalf("the agent kept forwarding output to the ended stream: %v", f)
-			}
-		default:
-			return
+	if !e.d.ExecEnded(req.GetExecId()) {
+		t.Fatal("the grant was released before the exec ended")
+	}
+
+	// The rejection uses the same writer and reader as any reply to the error.
+	// Its stream ID distinguishes it from every frame of the ended stream.
+	e.open(rc, 2, g.GetGrantId(), 64<<20)
+	select {
+	case f := <-rc.frames:
+		if f.GetStreamId() != 2 || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
+			t.Fatalf("unexpected relay frame before the stream-open rejection: %v", f)
 		}
+	case <-rc.ctx.Done():
+		t.Fatal("relay connection closed before the stream-open rejection")
+	case <-time.After(10 * time.Second):
+		t.Fatal("no stream-open rejection from the agent")
 	}
 }
 
