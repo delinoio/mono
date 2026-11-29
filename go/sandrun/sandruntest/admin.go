@@ -281,6 +281,11 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 		return nil, err
 	}
 	s.orgs = slices.DeleteFunc(s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == orgID })
+	s.profiles = slices.DeleteFunc(s.profiles, func(profile *sandrunv1.RunnerProfile) bool {
+		return profile.GetOrganizationId() == orgID
+	})
+	delete(s.links, orgID)
+	delete(s.linkKeys, orgID)
 	execScopes := make(map[string]*sessionExecs)
 	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
 		if record.session.GetOrganizationId() != orgID {
