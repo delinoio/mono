@@ -2315,7 +2315,7 @@ describe("ToastRegion", () => {
 
   // happy-dom cannot evaluate `env()` or logical insets, so this checks the
   // stylesheet source: the package rules sit in a higher cascade layer than the
-  // UI SDK defaults and must keep the safe-area terms and logical edges.
+  // UI SDK defaults and must keep the safe-area terms and logical margins.
   describe("region offsets", () => {
     test("keeps the bottom and top offsets clear of the safe area", () => {
       expect(block(".dui-toast-region")).toContain(
@@ -2326,41 +2326,25 @@ describe("ToastRegion", () => {
       );
     });
 
-    test("follows the writing direction for start and end alignment", () => {
-      const start = block('.dui-toast-region[data-align="start"]');
-      const end = block('.dui-toast-region[data-align="end"]');
-      expect(start).toContain(
-        "inset-inline-start: calc(16px + env(safe-area-inset-left, 0px))",
+    test("uses the safe-area inset for each physical edge", () => {
+      const aligned = block(
+        '.dui-toast-region:is([data-align="start"], [data-align="end"])',
       );
-      expect(end).toContain(
-        "inset-inline-end: calc(16px + env(safe-area-inset-right, 0px))",
+      expect(aligned).toContain(
+        "left: calc(16px + env(safe-area-inset-left, 0px))",
       );
-      // The physical reset must come first so the logical edge wins in RTL.
-      expect(start.indexOf("left: auto")).toBeGreaterThanOrEqual(0);
-      expect(start.indexOf("left: auto")).toBeLessThan(
-        start.indexOf("inset-inline-start"),
+      expect(aligned).toContain(
+        "right: calc(16px + env(safe-area-inset-right, 0px))",
       );
-      expect(end.indexOf("left: auto")).toBeGreaterThanOrEqual(0);
-      expect(end.indexOf("left: auto")).toBeLessThan(
-        end.indexOf("inset-inline-end"),
-      );
-      expect(start).not.toMatch(/\bleft:\s*16px/);
-      expect(end).not.toMatch(/\bright:\s*16px/);
+      expect(aligned).toContain("translate: none");
     });
 
-    test("clears the safe-area inset of the anchored edge in right-to-left text", () => {
-      expect(block('.dui-toast-region[data-align="start"]:dir(rtl)')).toContain(
-        "inset-inline-start: calc(16px + env(safe-area-inset-right, 0px))",
-      );
-      expect(block('.dui-toast-region[data-align="end"]:dir(rtl)')).toContain(
-        "inset-inline-end: calc(16px + env(safe-area-inset-left, 0px))",
-      );
-      // The left-to-right rules keep their own-side insets.
+    test("follows the computed direction for start and end alignment", () => {
       expect(block('.dui-toast-region[data-align="start"]')).toContain(
-        "env(safe-area-inset-left, 0px)",
+        "margin-inline-end: auto",
       );
       expect(block('.dui-toast-region[data-align="end"]')).toContain(
-        "env(safe-area-inset-right, 0px)",
+        "margin-inline-start: auto",
       );
     });
 
