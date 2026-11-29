@@ -874,10 +874,11 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 // A delete or a TTL end that took over (sb.ending, or a record that left
 // CREATING) keeps control of the teardown: publishRunning commits
 // nothing more and returns ABORTED, and that end stops the VM after the create
-// released sb.cmdMu. When the attempts are used up and the create can claim
-// teardown, it ends the sandbox as CREATE_FAILED, which stops the VM. When
-// that end fails too, the sandbox stays tracked with its VM, ending cleared,
-// so that a TTL tick, a delete or the VM exit ends it later.
+// released sb.cmdMu. When the attempts run out or the context ends before
+// a retry, the create claims teardown if it still owns the sandbox and ends
+// it as CREATE_FAILED, which stops the VM. If teardown fails, the manager
+// clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
+// tick, a delete or the VM exit can end it later.
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
 	id := sb.rec.SandboxID
 	attempts := max(m.runningAttempts, 1)
@@ -890,6 +891,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 		if !live() {
 			m.mu.Unlock()
 			lastErr = errSandboxGone
+			break
+		}
+		if attempt > 1 && ctx.Err() != nil {
+			m.mu.Unlock()
 			break
 		}
 		rec := sb.rec

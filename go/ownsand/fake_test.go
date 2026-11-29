@@ -1155,10 +1155,14 @@ type fakeAgent struct {
 
 	// writeSizeDelta shifts the size in a completed write acknowledgement.
 	writeSizeDelta int64
-	watchers       []chan struct{}
-	writeReqs      []*ownsandv1.WriteFileRequest
-	readReqs       []*ownsandv1.ReadFileRequest
-	execReqs       []*ownsandv1.ExecRequest
+
+	// mutateWriteReply changes the wire reply without changing the stored outcome.
+	mutateWriteReply func(attempt int, res *ownsandv1.WriteFileResponse)
+
+	watchers  []chan struct{}
+	writeReqs []*ownsandv1.WriteFileRequest
+	readReqs  []*ownsandv1.ReadFileRequest
+	execReqs  []*ownsandv1.ExecRequest
 }
 
 type fakeReadSnapshot struct {
@@ -1383,6 +1387,16 @@ func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.writeReqs = append(a.writeReqs, proto.Clone(req).(*ownsandv1.WriteFileRequest))
+	res, err := a.applyWrite(req, grantDigest)
+	if err == nil && a.mutateWriteReply != nil {
+		res = proto.CloneOf(res)
+		a.mutateWriteReply(len(a.writeReqs), res)
+	}
+	return res, err
+}
+
+// applyWrite updates an operation under a.mu.
+func (a *fakeAgent) applyWrite(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
 	w := a.writes[req.GetWriteId()]
 	if w == nil {
 		if req.GetPath() == "" {

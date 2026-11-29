@@ -84,8 +84,8 @@ function scratch(t) {
 
 // A `gh` stub that answers `gh api <path> [--jq <filter>]` from a JSON map of
 // path prefix to a list of responses. Each response is used once, and the
-// last one repeats. A response is {body, stderr?} for success or {error}
-// for failure.
+// last one repeats. A response is {body, stderr?} for JSON, {raw} for raw
+// stdout or {error} for failure.
 function stubGh(dir, responses) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
@@ -104,7 +104,7 @@ const dir = ${JSON.stringify(dir)};
 const args = process.argv.slice(2);
 const path = args[1];
 if (process.env.GH_STUB_ARGS_LOG) fs.appendFileSync(process.env.GH_STUB_ARGS_LOG, path + "\\n");
-const jq = args.includes("--jq") ? args[args.indexOf("--jq") + 1] : ".";
+const jq = args.includes("--jq") ? args[args.indexOf("--jq") + 1] : null;
 const responses = JSON.parse(fs.readFileSync(dir + "/responses.json", "utf8"));
 const calls = JSON.parse(fs.readFileSync(dir + "/calls.json", "utf8"));
 const key = Object.keys(responses).find((prefix) => path.startsWith(prefix));
@@ -116,7 +116,8 @@ const list = responses[key];
 const response = list[Math.min(count, list.length - 1)];
 if (response.error) { process.stderr.write(response.error + "\\n"); process.exit(1); }
 if (response.stderr) process.stderr.write(response.stderr + "\\n");
-process.stdout.write(execFileSync("jq", ["-r", jq], { input: JSON.stringify(response.body) }));
+const body = response.raw ?? JSON.stringify(response.body);
+process.stdout.write(jq === null ? body : execFileSync("jq", ["-r", jq], { input: body }));
 `,
   );
   chmodSync(stub, 0o755);
@@ -133,7 +134,7 @@ function writeChangesetPlan(dir, sha, blobs, consumedBlobs = blobs) {
   return file;
 }
 
-function runGuard(
+function guardFixture(
   t,
   responses,
   blobs,
@@ -144,28 +145,29 @@ function runGuard(
     [`repos/owner/repo/compare/${sha}...main`]: [{ body: { status: "ahead" } }],
     ...responses,
   });
-  const result = spawnSync("bash", [guard], {
-    encoding: "utf8",
-    env: {
-      ...baseEnv,
-      PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-      CHANGESET_PLAN_FILE: planFile ?? writeChangesetPlan(dir, sha, blobs),
-      REPOSITORY: "owner/repo",
-      WORKFLOW: "deploy.yml",
-      GITHUB_RUN_NUMBER: "7",
-      RUNS_ONLY: String(runsOnly),
-      SHA: sha,
-      GH_TOKEN: "token",
-      CHECK_RETRY_DELAY: "0",
-      GH_STUB_ARGS_LOG: join(dir, "args.log"),
-    },
+  const env = {
+    ...baseEnv,
+    PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+    CHANGESET_PLAN_FILE: planFile ?? writeChangesetPlan(dir, sha, blobs),
+    REPOSITORY: "owner/repo",
+    WORKFLOW: "deploy.yml",
+    GITHUB_RUN_NUMBER: "7",
+    RUNS_ONLY: String(runsOnly),
+    SHA: sha,
+    GH_TOKEN: "token",
+    CHECK_RETRY_DELAY: "0",
+    GH_STUB_ARGS_LOG: join(dir, "args.log"),
+  };
+  writeFileSync(env.GH_STUB_ARGS_LOG, "");
+  return () => ({
+    ...spawnSync("bash", [guard], { encoding: "utf8", env }),
+    calls: JSON.parse(readFileSync(join(dir, "calls.json"), "utf8")),
+    args: readFileSync(env.GH_STUB_ARGS_LOG, "utf8"),
   });
-  const calls = JSON.parse(readFileSync(join(dir, "calls.json"), "utf8"));
-  const args = readFileSync(join(dir, "args.log"), {
-    encoding: "utf8",
-    flag: "a+",
-  });
-  return { ...result, calls, args };
+}
+
+function runGuard(t, responses, blobs, options) {
+  return guardFixture(t, responses, blobs, options)();
 }
 
 function requestedPages(args, endpoint) {
@@ -222,15 +224,20 @@ function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
 const runHistoryLimitError =
   /Could not verify the plan: GitHub's workflow run history limit of 1,000 results .* Start a new deployment/;
 
-const changeset = (id, ...list) => ({
-  // The guard lists the `.changeset` directory once; a {body: {sha}}
-  // response becomes a listing that contains `<id>.md` with that blob.
-  "repos/owner/repo/contents/.changeset": list.map((response) =>
-    response.body
-      ? { body: [{ name: `${id}.md`, type: "file", sha: response.body.sha }] }
-      : response,
-  ),
+const trees = "repos/owner/repo/git/trees";
+const rootTree = `${trees}/main`;
+const treeSha = "d".repeat(40);
+const changesetTree = `${trees}/${treeSha}`;
+const rootSha = "e".repeat(40);
+const treeEntry = (path, sha, type = "blob") => ({ path, sha, type });
+const treeResponse = (sha, tree) => ({ body: { sha, tree, truncated: false } });
+const mainTreeResponse = (sha = treeSha, mainSha = rootSha) =>
+  treeResponse(mainSha, [treeEntry(".changeset", sha, "tree")]);
+const changesetTrees = (entries) => ({
+  [rootTree]: [mainTreeResponse()],
+  [changesetTree]: [treeResponse(treeSha, entries)],
 });
+const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -264,7 +271,7 @@ test("guard passes a current plan", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"], [6, "completed"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -291,17 +298,9 @@ test(
         [`repos/owner/repo/compare/${plannedSha}...main`]: [
           { body: { status: "ahead" }, stderr },
         ],
-        "repos/owner/repo/contents/.changeset/a.md": [
-          { body: { sha: blobA }, stderr },
-        ],
-        "repos/owner/repo/contents/.changeset": [
-          {
-            body: Array.from({ length: 1000 }, (_, i) => ({
-              name: `other-${i}.md`,
-              sha: blobNew,
-            })),
-            stderr,
-          },
+        [rootTree]: [{ ...mainTreeResponse(), stderr }],
+        [changesetTree]: [
+          { ...treeResponse(treeSha, [treeEntry("a.md", blobA)]), stderr },
         ],
       },
       { a: blobA },
@@ -322,7 +321,7 @@ test("guard ignores a newer run that waits in the queue", { skip }, (t) => {
     t,
     {
       ...runs([8, "pending"], [7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -334,7 +333,7 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
     t,
     {
       ...runs([9, "completed"], [8, "pending"], [7, "completed"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -355,7 +354,7 @@ test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
         [7, "in_progress"],
       ),
       ...jobs(8),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -372,7 +371,7 @@ test(
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
         ...jobs(8, "2026-11-18T00:00:00Z", null),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -401,7 +400,7 @@ test("guard reads further pages until it reaches this run", { skip }, (t) => {
         [7, "in_progress"],
       ]),
       ...jobsOfCancelled,
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -428,7 +427,7 @@ test(
         t,
         {
           ...runHistoryAtLimit(),
-          ...changeset("a", { body: { sha: blobA } }),
+          ...changeset("a", blobA),
         },
         { a: blobA },
         { runsOnly },
@@ -450,7 +449,7 @@ test(
       t,
       {
         ...runHistoryAtLimit([6, "completed", "success"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -467,7 +466,7 @@ test(
       t,
       {
         ...runs([8, "pending"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -502,7 +501,7 @@ test("guard lists only runs on main", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -519,7 +518,7 @@ test(
       {
         ...runs([8, "queued", null, 2], [7, "in_progress"]),
         ...jobs(8, "2026-11-18T00:00:00Z"),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -540,7 +539,7 @@ test(
       {
         ...runs([8, "pending", null, 2], [7, "in_progress"]),
         ...jobs(8),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -558,7 +557,7 @@ test("guard reports a rewound main as stale", { skip }, (t) => {
           { body: { status: compare } },
         ],
         ...runs([7, "in_progress"]),
-        ...changeset("a", { body: { sha: blobA } }),
+        ...changeset("a", blobA),
       },
       { a: blobA },
     );
@@ -573,7 +572,7 @@ test("guard reads every jobs page of a cancelled newer run", { skip }, (t) => {
     {
       ...runs([8, "completed", "cancelled"], [7, "in_progress"]),
       ...jobPages(8, Array(100).fill(null), ["2026-11-18T00:00:00Z"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -663,83 +662,160 @@ test("guard annotates an unset or malformed run number", { skip }, (t) => {
 });
 
 test(
-  "guard lists .changeset once for many planned changesets",
+  "guard bounds repeated reads with more than 1,000 changesets",
   { skip },
   (t) => {
-    const ids = Array.from({ length: 150 }, (_, i) => `c${i}`);
+    const ids = Array.from({ length: 1086 }, (_, i) => `c${i}`);
     const blobs = Object.fromEntries(ids.map((id) => [id, blobA]));
-    const result = runGuard(
+    const run = guardFixture(
       t,
       {
         ...runs([7, "in_progress"]),
-        "repos/owner/repo/contents/.changeset": [
-          {
-            body: ids.map((id) => ({
-              name: `${id}.md`,
-              type: "file",
-              sha: blobA,
-            })),
-          },
-        ],
+        ...changesetTrees([
+          treeEntry("README.md", blobNew),
+          treeEntry("nested", blobNew, "tree"),
+          ...ids.map((id) => treeEntry(`${id}.md`, blobA)),
+        ]),
       },
       blobs,
     );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 1);
+    const requests = [
+      "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1",
+      `repos/owner/repo/compare/${plannedSha}...main?per_page=100`,
+      rootTree,
+      changesetTree,
+    ];
+    for (let count = 1; count <= 11; count++) {
+      const result = run();
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /all 1086 planned changesets are unchanged/);
+      assert.deepEqual(
+        result.args.trim().split("\n"),
+        Array.from({ length: count }, () => requests).flat(),
+      );
+    }
   },
 );
 
-test("guard looks up a planned file beyond a full listing", { skip }, (t) => {
-  const others = Array.from({ length: 1000 }, (_, i) => ({
-    name: `other-${i}.md`,
-    type: "file",
-    sha: blobNew,
-  }));
-  for (const [file, expected] of [
-    [{ body: { sha: blobA } }, 0],
-    [{ error: "gh: Not Found (HTTP 404)" }, 1],
-  ]) {
-    const result = runGuard(
-      t,
-      {
-        ...runs([7, "in_progress"]),
-        // The specific file comes first: the stub matches by prefix.
-        "repos/owner/repo/contents/.changeset/a.md": [file],
-        "repos/owner/repo/contents/.changeset": [{ body: others }],
-      },
-      { a: blobA },
-    );
-    assert.equal(result.status, expected, result.stdout + result.stderr);
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset/a.md"], 1);
-  }
+test("guard resolves main again on the next check", { skip }, (t) => {
+  const otherTree = `${trees}/${blobNew}`;
+  const run = guardFixture(
+    t,
+    {
+      ...runs([7, "in_progress"]),
+      ...changeset("a", blobA),
+      [rootTree]: [
+        mainTreeResponse(),
+        mainTreeResponse(blobNew, "f".repeat(40)),
+      ],
+      [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blobNew)])],
+    },
+    { a: blobA },
+  );
+  const current = run();
+  assert.equal(current.status, 0, current.stdout + current.stderr);
+  const stale = run();
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.startsWith(trees)),
+    [rootTree, changesetTree, rootTree, otherTree],
+  );
 });
 
 test(
-  "guard counts subdirectories when it detects a full listing",
+  "guard rejects invalid responses from either tree lookup",
   { skip },
   (t) => {
-    const entries = [
-      { name: "nested", type: "dir", sha: blobNew },
-      ...Array.from({ length: 999 }, (_, i) => ({
-        name: `other-${i}.md`,
-        type: "file",
-        sha: blobNew,
-      })),
-    ];
+    for (const [path, sha, lookup] of [
+      [rootTree, rootSha, /root tree on main/],
+      [changesetTree, treeSha, /\.changeset tree on main/],
+    ]) {
+      const entry = treeEntry(".changeset", treeSha, "tree");
+      for (const [response, message] of [
+        [{ raw: "invalid JSON" }, /parse error/],
+        [{ raw: "{} {}" }, /expected one Git tree object/],
+        [{ body: [] }, /expected one Git tree object/],
+        [{ body: { sha, tree: [] } }, /invalid Git tree response/],
+        [
+          { body: { sha, tree: {}, truncated: false } },
+          /invalid Git tree response/,
+        ],
+        [{ body: { sha, tree: [], truncated: true } }, /Git tree is truncated/],
+        [treeResponse("invalid", []), /invalid Git tree response/],
+        [
+          treeResponse(sha, [treeEntry("nested/file.md", blobA)]),
+          /invalid Git tree entry/,
+        ],
+        [
+          treeResponse(sha, [{ ...entry, sha: null }]),
+          /invalid Git tree entry/,
+        ],
+        [
+          treeResponse(sha, [{ ...entry, type: null }]),
+          /invalid Git tree entry/,
+        ],
+        [treeResponse(sha, [entry, entry]), /duplicate Git tree paths/],
+      ]) {
+        const result = runGuard(
+          t,
+          {
+            ...runs([7, "in_progress"]),
+            ...changeset("a", blobA),
+            [path]: [response],
+          },
+          { a: blobA },
+        );
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stdout, /Could not read/);
+        assert.match(result.stdout, lookup);
+        assert.match(result.stdout, message);
+        assert.doesNotMatch(result.stdout, /plan is stale/);
+        assert.equal(result.calls[path], 1);
+      }
+    }
+  },
+);
+
+test("guard rejects a subtree that returns the wrong SHA", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([7, "in_progress"]),
+      ...changeset("a", blobA),
+      [changesetTree]: [treeResponse(blobNew, [treeEntry("a.md", blobA)])],
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /Could not read the \.changeset tree on main .*Git tree SHA does not match/,
+  );
+});
+
+test("guard reports a missing changeset directory as stale", { skip }, (t) => {
+  for (const entries of [[], [treeEntry(".changeset", blobA)]]) {
     const result = runGuard(
       t,
       {
         ...runs([7, "in_progress"]),
-        "repos/owner/repo/contents/.changeset/zzz.md": [
-          { body: { sha: blobA } },
-        ],
-        "repos/owner/repo/contents/.changeset": [{ body: entries }],
+        [rootTree]: [treeResponse(rootSha, entries)],
       },
-      { zzz: blobA },
+      { a: blobA },
     );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-  },
-);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stdout,
+      /plan is stale: the .changeset directory is no longer on main/,
+    );
+    assert.equal(result.calls[rootTree], 1);
+    assert.equal(result.calls[changesetTree], undefined);
+  }
+});
 
 test(
   "guard stops an upload after main changed package manifests",
@@ -772,7 +848,7 @@ test(
             { body: { status: "ahead", files } },
           ],
           ...runs([7, "in_progress"]),
-          ...changeset("a", { body: { sha: blobA } }),
+          ...changeset("a", blobA),
         },
         { a: blobA },
       );
@@ -790,7 +866,7 @@ test("guard allows unrelated changes on main", { skip }, (t) => {
         { body: { status: "ahead", files: [{ filename: "docs/x.md" }] } },
       ],
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobA } }),
+      ...changeset("a", blobA),
     },
     { a: blobA },
   );
@@ -798,20 +874,19 @@ test("guard allows unrelated changes on main", { skip }, (t) => {
 });
 
 test("guard reports a released changeset as stale", { skip }, (t) => {
-  const result = runGuard(
-    t,
-    {
-      ...runs([7, "in_progress"]),
-      ...changeset("a", { error: "gh: Not Found (HTTP 404)" }),
-    },
-    { a: blobA },
-  );
-  assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md is no longer on main/,
-  );
-  assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 1);
+  for (const entries of [[], [treeEntry("a.md", blobA, "tree")]]) {
+    const result = runGuard(
+      t,
+      { ...runs([7, "in_progress"]), ...changesetTrees(entries) },
+      { a: blobA },
+    );
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stdout,
+      /plan is stale: .changeset\/a.md is no longer on main/,
+    );
+    assert.equal(result.calls[changesetTree], 1);
+  }
 });
 
 test("guard reports an edited changeset as stale", { skip }, (t) => {
@@ -819,7 +894,7 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset("a", { body: { sha: blobNew } }),
+      ...changeset("a", blobNew),
     },
     { a: blobA },
   );
@@ -830,43 +905,48 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
   );
 });
 
-test(
-  "guard reports other API errors as errors after retries",
-  { skip },
-  (t) => {
-    const result = runGuard(
-      t,
-      {
-        ...runs([7, "in_progress"]),
-        ...changeset("a", { error: "gh: Bad credentials (HTTP 401)" }),
-      },
-      { a: blobA },
-    );
-    assert.equal(result.status, 1);
-    assert.doesNotMatch(result.stdout, /plan is stale/);
-    assert.match(
-      result.stdout,
-      /Could not list .changeset on main: gh: Bad credentials \(HTTP 401\)/,
-    );
-    assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 3);
-  },
-);
+test("guard reports lookup errors from either tree", { skip }, (t) => {
+  for (const [path, lookup] of [
+    [rootTree, /Could not read the root tree on main/],
+    [changesetTree, /Could not read the \.changeset tree on main/],
+  ]) {
+    for (const [error, attempts] of [
+      ["gh: Forbidden (HTTP 403)", 3],
+      ["gh: Not Found (HTTP 404)", 1],
+    ]) {
+      const result = runGuard(
+        t,
+        {
+          ...runs([7, "in_progress"]),
+          ...changeset("a", blobA),
+          [path]: [{ error }],
+        },
+        { a: blobA },
+      );
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(result.stdout, /plan is stale/);
+      assert.match(result.stdout, lookup);
+      assert.ok(result.stdout.includes(error));
+      assert.equal(result.calls[path], attempts);
+    }
+  }
+});
 
 test("guard retries a transient API error", { skip }, (t) => {
   const result = runGuard(
     t,
     {
       ...runs([7, "in_progress"]),
-      ...changeset(
-        "a",
+      ...changeset("a", blobA),
+      [changesetTree]: [
         { error: "gh: Server Error (HTTP 502)" },
-        { body: { sha: blobA } },
-      ),
+        treeResponse(treeSha, [treeEntry("a.md", blobA)]),
+      ],
     },
     { a: blobA },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.calls["repos/owner/repo/contents/.changeset"], 2);
+  assert.equal(result.calls[changesetTree], 2);
 });
 
 // --- deploy-release.sh -----------------------------------------------------
@@ -2647,36 +2727,28 @@ test(
     }
     const planFile = download(1);
 
-    // Exercise the individual lookup path with a planned entry omitted from
-    // a full listing. The guard's 1,000-entry boundary has its own fixture.
+    // Exercise the real guard and upload loop with a large artifact.
     const omitted = plannedIds.at(-1);
-    const contents = "repos/owner/repo/contents/.changeset";
-    const individual = `${contents}/${omitted}.md`;
     const listing = Object.entries(pending)
       .filter(([id]) => id !== omitted)
-      .map(([id, blob]) => ({ name: `${id}.md`, type: "file", sha: blob }));
-    const responses = (file) => ({
+      .map(([id, blob]) => treeEntry(`${id}.md`, blob));
+    const responses = (entries) => ({
       ...runs([7, "in_progress"]),
       [`repos/owner/repo/compare/${sha}...main`]: [
         { body: { status: "identical" } },
       ],
-      [individual]: [file],
-      [contents]: [{ body: listing }],
+      ...changesetTrees([...listing, ...entries]),
     });
-    const verified = runGuard(
-      t,
-      responses({ body: { sha: pending[omitted] } }),
-      null,
-      { planFile, sha },
-    );
+    const unchanged = [treeEntry(`${omitted}.md`, pending[omitted])];
+    const verified = runGuard(t, responses(unchanged), null, { planFile, sha });
     assert.equal(verified.status, 0, verified.stdout + verified.stderr);
     assert.match(verified.stdout, /all 1686 planned changesets are unchanged/);
-    assert.equal(verified.calls[individual], 1);
+    assert.equal(verified.calls[changesetTree], 1);
 
     for (const [entry, failure] of [
-      [{ body: { sha: pending[omitted] } }, null],
-      [{ body: { sha: blobNew } }, /changed on main after planning/],
-      [{ error: "gh: Not Found (HTTP 404)" }, /is no longer on main/],
+      [unchanged, null],
+      [[treeEntry(`${omitted}.md`, blobNew)], /changed on main after planning/],
+      [[], /is no longer on main/],
     ]) {
       const result = runTargets(t, "static-sites", {
         guardResponses: responses(entry),

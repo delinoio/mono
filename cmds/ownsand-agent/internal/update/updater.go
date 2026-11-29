@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -146,6 +147,9 @@ type Updater struct {
 	creating       int
 	transfers      int
 	wake           chan struct{}
+	// withdrawalCleanup holds paths withdrawn from installation admission
+	// whose files still need removal. Only eligible withdrawals retry them.
+	withdrawalCleanup []string
 	// issued is the last order handed out by NextOrder; applied is the order
 	// of the newest update or withdrawal command that took effect. Commands
 	// run in their own goroutines, so the order is what lets a late older
@@ -639,11 +643,33 @@ func (u *Updater) WithdrawOrdered(order uint64) error {
 	}
 	u.applied = order
 	previous, target := u.state, u.target
-	u.clearPendingLocked()
+	if u.artifact != "" {
+		u.withdrawalCleanup = append(u.withdrawalCleanup, u.artifact)
+		u.artifact = ""
+	}
 	u.state, u.target = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, ""
+	err := u.removeWithdrawnArtifactsLocked()
 	u.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	u.opts.Logger.Info("agent update withdrawn", "previous_update_state", previous.String(), "withdrawn_target_version", target)
 	return nil
+}
+
+func (u *Updater) removeWithdrawnArtifactsLocked() error {
+	var cleanupErr error
+	u.withdrawalCleanup = slices.DeleteFunc(u.withdrawalCleanup, func(path string) bool {
+		if err := os.Remove(filepath.Clean(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			u.opts.Logger.Warn("withdrawn update artifact removal failed", "path", path, "error", err)
+			if cleanupErr == nil {
+				cleanupErr = fmt.Errorf("update: remove withdrawn artifact: %w", err)
+			}
+			return false
+		}
+		return true
+	})
+	return cleanupErr
 }
 
 type manifestRejectReason string
@@ -763,8 +789,17 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) ([]
 // TryInstall installs a verified update when the device is idle and no
 // create or snapshot transfer runs. It reports whether it installed.
 func (u *Updater) TryInstall() (bool, error) {
+	return u.tryInstall(context.Background())
+}
+
+func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 	u.mu.Lock()
 	if u.removing || u.artifact == "" || u.installDone != nil || u.creating > 0 || u.transfers > 0 || (u.opts.Busy != nil && u.opts.Busy()) {
+		u.mu.Unlock()
+		return false, nil
+	}
+	// This check is the admission boundary. An admitted install runs to completion.
+	if ctx.Err() != nil {
 		u.mu.Unlock()
 		return false, nil
 	}
@@ -834,7 +869,7 @@ func (u *Updater) Run(ctx context.Context) {
 		case <-t.C:
 		case <-u.wake:
 		}
-		if _, err := u.TryInstall(); err != nil {
+		if _, err := u.tryInstall(ctx); err != nil {
 			u.opts.Logger.Error("agent update installation failed", "error", err)
 		}
 	}
