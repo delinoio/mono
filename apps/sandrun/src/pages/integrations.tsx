@@ -104,7 +104,7 @@ function credentialText(
 
 type OwnSandLinkDialog =
   | { kind: "link" | "stale-replacement" }
-  | { kind: "replace"; ownsandOrganizationId: string };
+  | { kind: "replace"; target: OwnSandLinkIdentity };
 
 type OwnSandLinkIdentity = Pick<
   OwnSandLink,
@@ -182,6 +182,19 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     key?: MessageKey;
   }>({});
   const [removalTarget, setRemovalTarget] = useState<OwnSandLinkIdentity>();
+  const getCachedLink = () => {
+    const { queryKey } = createQueryOptions(
+      getLink,
+      { organizationId },
+      { transport },
+    );
+    return queryClient.getQueryData<GetOwnSandLinkResponse>(queryKey)?.link;
+  };
+  const markReplacementStale = () => {
+    setDialog({ kind: "stale-replacement" });
+    setApiKey("");
+    setErrors({});
+  };
   const close = () => {
     setDialog(undefined);
     // Credential inputs are cleared, so the value exists only until it is sent.
@@ -203,11 +216,9 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     // Only a returned link result can invalidate a replacement target.
     dialog?.kind === "replace" &&
     link.data !== undefined &&
-    current?.ownsandOrganizationId !== dialog.ownsandOrganizationId
+    !isSameOwnSandLink(dialog.target, current)
   ) {
-    setDialog({ kind: "stale-replacement" });
-    setApiKey("");
-    setErrors({});
+    markReplacementStale();
   }
   const replacementUnavailable = dialog?.kind === "stale-replacement";
   const replacing = dialog?.kind === "replace" || replacementUnavailable;
@@ -277,7 +288,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                     onClick={() =>
                       setDialog({
                         kind: "replace",
-                        ownsandOrganizationId: current.ownsandOrganizationId,
+                        target: current,
                       })
                     }
                   >
@@ -317,9 +328,17 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
             dialog.kind === "stale-replacement"
           )
             return;
+          // A refresh may update the cache before React displays the result.
+          if (
+            dialog.kind === "replace" &&
+            !isSameOwnSandLink(dialog.target, getCachedLink())
+          ) {
+            markReplacementStale();
+            return;
+          }
           const org =
             dialog.kind === "replace"
-              ? dialog.ownsandOrganizationId
+              ? dialog.target.ownsandOrganizationId
               : ownsandOrg.trim();
           const found: typeof errors = {};
           if (org === "") found.org = "integrations.ownSand.dialog.orgRequired";
@@ -382,14 +401,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
         onConfirm={async () => {
           if (!admin || removalTarget === undefined) return;
           // A refresh may update the cache before React displays the result.
-          const { queryKey } = createQueryOptions(
-            getLink,
-            { organizationId },
-            { transport },
-          );
-          const latest =
-            queryClient.getQueryData<GetOwnSandLinkResponse>(queryKey);
-          if (!isSameOwnSandLink(removalTarget, latest?.link)) {
+          if (!isSameOwnSandLink(removalTarget, getCachedLink())) {
             setRemovalTarget(undefined);
             return;
           }

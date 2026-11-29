@@ -23,6 +23,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "credential-replacement-fixture":
         "./e2e/credential-replacement-fixture.ts",
       "direct-action-fixture": "./e2e/direct-action-fixture.tsx",
+      "ownsand-replacement-fixture": "./e2e/ownsand-replacement-fixture.tsx",
       "leave-organization-fixture": "./e2e/leave-organization-fixture.tsx",
       "runner-group-fixture": "./e2e/runner-group-fixture.tsx",
       "runner-profile-update-mask-fixture":
