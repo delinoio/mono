@@ -255,8 +255,14 @@ h2 {
   font-weight: 600;
 }
 
+.list-main > .list-title,
 .list-link > .list-title {
   overflow-wrap: anywhere;
+}
+
+.list-main + .row-actions {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .list-actions {
