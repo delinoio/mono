@@ -29,10 +29,8 @@ func TestSendCommandEndedContextQueuesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("sendCommand = %v, want context.Canceled", err)
 	}
-	select {
-	case env := <-conn.Outbound():
-		t.Fatalf("a command was queued for an ended context: %v", env)
-	default:
+	if n := conn.PendingOutbound(); n != 0 {
+		t.Fatalf("queued envelopes = %d, want 0", n)
 	}
 	if n := s.commands.len(); n != 0 {
 		t.Fatalf("pending command records = %d, want 0", n)

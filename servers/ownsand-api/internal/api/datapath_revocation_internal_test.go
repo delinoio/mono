@@ -26,9 +26,13 @@ func TestDeferredRevocationInitialEnqueueInFlight(t *testing.T) {
 		ctx := t.Context()
 		conn := p.S.Hub.Register(ctx, "device", "org")
 		defer p.S.Hub.Unregister(conn)
-		for range cap(conn.Outbound()) {
-			if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{}); err != nil {
+		for {
+			queued, err := p.S.Hub.TrySend(conn.DeviceID, conn.Generation, &ownsandv1.AgentEnvelope{})
+			if err != nil {
 				t.Fatal(err)
+			}
+			if !queued {
+				break
 			}
 		}
 		r := &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: "session"}}
@@ -53,12 +57,13 @@ func TestDeferredRevocationInitialEnqueueInFlight(t *testing.T) {
 		time.Sleep(time.Second)
 		synctest.Wait()
 		checkDelivery(revocationDeferred)
-		<-conn.Outbound()
+		conn.ReceiveOutbound()
 		p.SweepExpired(ctx)
 		p.SweepExpired(ctx)
 		var queued []string
-		for len(conn.Outbound()) > 0 {
-			if r := (<-conn.Outbound()).GetSessionRevocation(); r != nil {
+		for conn.PendingOutbound() > 0 {
+			env, _ := conn.ReceiveOutbound()
+			if r := env.GetSessionRevocation(); r != nil {
 				queued = append(queued, r.GetRevocationId())
 			}
 		}
@@ -79,7 +84,7 @@ func TestDeferredRevocationTerminalCleanup(t *testing.T) {
 		{"replacement", func(t *testing.T, p *DataPlane, conn *hub.Conn, _ *time.Time, _ time.Time) {
 			replacement := p.S.Hub.Register(t.Context(), conn.DeviceID, conn.OrganizationID)
 			p.SweepExpired(t.Context())
-			if len(replacement.Outbound()) != 0 {
+			if replacement.PendingOutbound() != 0 {
 				t.Error("the replacement channel got a revocation of the old generation")
 			}
 			p.S.Hub.Unregister(replacement)
@@ -108,7 +113,7 @@ func TestDeferredRevocationTerminalCleanup(t *testing.T) {
 			if n := p.PendingRevocations(); n != 0 {
 				t.Fatalf("pending revocations after terminal cleanup = %d, want 0", n)
 			}
-			if len(conn.Outbound()) != 0 {
+			if conn.PendingOutbound() != 0 {
 				t.Fatal("a terminal revocation was queued")
 			}
 		})
@@ -136,7 +141,7 @@ func TestPeerSessionPeriodicSweep(t *testing.T) {
 	if len(p.sessions) != 1 || p.sessions["pending"] == nil {
 		t.Fatalf("the later sweeps must keep only the pending offer: %v", p.sessions)
 	}
-	if len(conn.Outbound()) != 0 || p.PendingRevocations() != 0 {
+	if conn.PendingOutbound() != 0 || p.PendingRevocations() != 0 {
 		t.Fatal("expiry cleanup must not send revocations")
 	}
 

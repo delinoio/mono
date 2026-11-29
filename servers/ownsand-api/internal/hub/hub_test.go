@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -57,14 +58,9 @@ func TestSendWaitsForADrainingWriter(t *testing.T) {
 	conn := h.Register(context.Background(), "device", "org")
 	const total = outboundQueue*3 + 7
 	got := make(chan uint64, total)
-	// The hub does not close the outbound channel when the connection ends,
-	// so the reader must be stopped and joined explicitly. Otherwise it
-	// outlives the test, on a pass and on an early failure alike. got holds
-	// every envelope, so the reader never blocks on it.
-	stop := make(chan struct{})
 	done := make(chan struct{})
 	t.Cleanup(func() {
-		close(stop)
+		conn.Close(ErrChannelClosed)
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
@@ -74,13 +70,12 @@ func TestSendWaitsForADrainingWriter(t *testing.T) {
 	go func() {
 		defer close(done)
 		for {
-			select {
-			case <-stop:
+			env, ok := conn.ReceiveOutbound()
+			if !ok {
 				return
-			case env := <-conn.Outbound():
-				time.Sleep(100 * time.Microsecond)
-				got <- env.GetHeartbeatAck().GetSequence()
 			}
+			time.Sleep(100 * time.Microsecond)
+			got <- env.GetHeartbeatAck().GetSequence()
 		}
 	}()
 	for i := 0; i < total; i++ {
@@ -143,10 +138,8 @@ func TestSendRejectsEndedContextWithRoom(t *testing.T) {
 	if err := conn.Send(expired, ack(2)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("send with an expired context = %v, want context.DeadlineExceeded", err)
 	}
-	select {
-	case env := <-conn.Outbound():
-		t.Fatalf("an envelope was queued for an ended context: %v", env)
-	default:
+	if n := conn.PendingOutbound(); n != 0 {
+		t.Fatalf("queued envelopes = %d, want 0", n)
 	}
 	select {
 	case <-conn.Done():
@@ -156,6 +149,88 @@ func TestSendRejectsEndedContextWithRoom(t *testing.T) {
 	// The channel still accepts a Send with a live context.
 	if err := conn.Send(context.Background(), ack(3)); err != nil {
 		t.Fatalf("send after the rejected sends: %v", err)
+	}
+}
+
+// gatedDoneContext holds the sender just before its full-queue select.
+type gatedDoneContext struct {
+	context.Context
+	proceed <-chan struct{}
+}
+
+func (c gatedDoneContext) Done() <-chan struct{} {
+	<-c.proceed
+	return c.Context.Done()
+}
+
+func TestSendAdmissionAfterFullQueue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"cancel before admission", context.Canceled},
+		{"close before admission", ErrChannelClosed},
+		{"cancel after admission", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := New()
+				conn := h.Register(t.Context(), "device", "org")
+				for i := range outboundQueue {
+					if err := conn.Send(t.Context(), ack(uint64(i))); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				proceed := make(chan struct{})
+				result := make(chan error, 1)
+				go func() { result <- conn.Send(gatedDoneContext{ctx, proceed}, ack(outboundQueue)) }()
+				synctest.Wait()
+				// Free a slot while the producer is still evaluating its
+				// select. The slot and cancellation can then both be ready.
+				if tc.want == context.Canceled {
+					cancel()
+				}
+				conn.ReceiveOutbound()
+				if tc.want == ErrChannelClosed {
+					conn.Close(ErrChannelClosed)
+				}
+				close(proceed)
+				if err := <-result; !errors.Is(err, tc.want) {
+					t.Fatalf("send = %v, want %v", err, tc.want)
+				}
+				cancel()
+				if tc.want == ErrChannelClosed {
+					if got := conn.PendingOutbound(); got != outboundQueue-1 {
+						t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue-1)
+					}
+					return
+				}
+				// An admitted envelope remains queued after cancellation.
+				// A rejected send returns its slot to the next producer.
+				if tc.want == context.Canceled {
+					if ok, err := h.TrySend(conn.DeviceID, conn.Generation, ack(outboundQueue+1)); err != nil || !ok {
+						t.Fatalf("TrySend after cancellation = %v, %v", ok, err)
+					}
+				}
+				for i := 1; i < outboundQueue; i++ {
+					env, ok := conn.ReceiveOutbound()
+					if !ok || env.GetHeartbeatAck().GetSequence() != uint64(i) {
+						t.Fatalf("envelope %d = %v, want the original queued envelope", i, env)
+					}
+				}
+				wantSeq := uint64(outboundQueue)
+				if tc.want == context.Canceled {
+					wantSeq++
+				}
+				env, ok := conn.ReceiveOutbound()
+				if !ok || env.GetHeartbeatAck().GetSequence() != wantSeq || conn.PendingOutbound() != 0 {
+					t.Fatalf("last envelope = %v, want sequence %d and an empty queue", env, wantSeq)
+				}
+			})
+		})
 	}
 }
 
