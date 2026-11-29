@@ -164,21 +164,33 @@ const expectedPassThroughEnv = {
   ],
 };
 
-// Workspace directories named by the patterns of `pnpm-workspace.yaml`.
+// Workspace directories named explicitly or by a single-level workspace glob.
 function workspaceDirectories(base, manifest) {
-  const parents = [
-    ...manifest.matchAll(
-      /^[ \t]*-[ \t]*(["']?)([^*"'\s]+)\/\*\1(?:[ \t]+#.*)?[ \t]*\r?$/gm,
+  const packages = manifest
+    .split(/^(?=\w)/m)
+    .find((section) => section.startsWith("packages:"));
+  assert.ok(packages, "pnpm-workspace.yaml has no packages block");
+  const entries = [
+    ...packages.matchAll(
+      /^[ \t]*-[ \t]*(["']?)([^*"'\s]+?)(\/\*)?\1(?:[ \t]+#.*)?[ \t]*\r?$/gm,
     ),
-  ].map((match) => match[2]);
-  assert.ok(parents.length > 0, "pnpm-workspace.yaml lists no workspace globs");
-  return parents.flatMap((parent) =>
-    existsSync(join(base, parent))
-      ? readdirSync(join(base, parent), { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => `${parent}/${entry.name}`)
-      : [],
+  ];
+  assert.ok(
+    entries.length > 0,
+    "pnpm-workspace.yaml lists no workspace entries",
   );
+  return entries.flatMap(([, , directory, wildcard]) => {
+    if (!wildcard) {
+      return [directory];
+    }
+    const parent = join(base, directory);
+    if (!existsSync(parent)) {
+      return [];
+    }
+    return readdirSync(parent, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `${directory}/${entry.name}`);
+  });
 }
 
 // Copy only the files that define the workspace graph and the task
@@ -306,9 +318,10 @@ test("dev tasks pass only their documented variables through strict mode", (t) =
   assert.deepEqual(devTaskProblems(cwd), []);
 });
 
+const appsEntry = /^  - (["']?)apps\/\*\1(?:[ \t]+#.*)?[ \t]*\r?$/m;
+
 test("workspace glob comments preserve the app configs and dev tasks", async (t) => {
   const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-  const appsEntry = /^  - (["']?)apps\/\*\1(?:[ \t]+#.*)?[ \t]*\r?$/m;
   assert.match(manifest, appsEntry);
   for (const glob of ["apps/*", '"apps/*"']) {
     await t.test(glob, (t) => {
@@ -336,6 +349,31 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
       assert.deepEqual(devTaskProblems(cwd), []);
     });
   }
+});
+
+test("an explicit workspace entry reaches dev pass-through validation", (t) => {
+  const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+  assert.match(manifest, appsEntry);
+  const appDirectories = workspaceDirectories(root, manifest).filter(
+    (directory) => directory.startsWith("apps/"),
+  );
+  const entries = appDirectories.map((directory) =>
+    directory === "apps/delidev"
+      ? `  - '${directory}' # desktop app`
+      : `  - ${directory}`,
+  );
+  const cwd = copyTurboConfiguration(
+    t,
+    manifest.replace(appsEntry, entries.join("\n")),
+  );
+  const file = join(cwd, "apps/delidev/turbo.json");
+  const config = JSON.parse(readFileSync(file, "utf8"));
+  config.tasks.dev.passThroughEnv.push("ADDR");
+  writeFileSync(file, JSON.stringify(config));
+
+  assert.deepEqual(devTaskProblems(cwd), [
+    'delidev#dev passThroughEnv is ["ADDR","TAURI_DEV_HOST"], expected ["TAURI_DEV_HOST"]',
+  ]);
 });
 
 test("adding a global pass-through entry fails and names the root setting", (t) => {
