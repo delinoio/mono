@@ -358,6 +358,7 @@ function Invitations() {
                 <Button
                   variant={ButtonVariant.Secondary}
                   size={ButtonSize.Small}
+                  pendingAnnouncement={t("common.loading")}
                   onClick={async () => {
                     try {
                       await revoke.mutateAsync({

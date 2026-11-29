@@ -29,10 +29,11 @@ import (
 func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m *metrics.Metrics, timing Timing, watch WatchQueueTiming) *Engine {
 	e := New(r.Service, links, profiles, m, timing)
 	watch = WatchQueueTiming{
-		Keepalive:  cmp.Or(watch.Keepalive, watchKeepalive),
-		Lifetime:   cmp.Or(watch.Lifetime, watchLifetime),
-		WriteGrace: cmp.Or(watch.WriteGrace, watchWriteGrace),
-		Poll:       cmp.Or(watch.Poll, watchPoll),
+		StreamsPerUser: cmp.Or(watch.StreamsPerUser, watchStreamsPerUser),
+		Keepalive:      cmp.Or(watch.Keepalive, watchKeepalive),
+		Lifetime:       cmp.Or(watch.Lifetime, watchLifetime),
+		WriteGrace:     cmp.Or(watch.WriteGrace, watchWriteGrace),
+		Poll:           cmp.Or(watch.Poll, watchPoll),
 	}
 	h := &Handler{e: e, watch: watch}
 	opts := r.HandlerOptions()
