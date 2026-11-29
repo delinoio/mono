@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Brings the `caddy` reverse proxy container of the shared DigitalOcean
-# Droplet to the running state with the pinned image. `provision.sh` runs it
+# Brings the `caddy` reverse proxy container of the shared VPS to the
+# running state with the pinned image. `provision.sh` runs it
 # as root after it writes the Caddyfile; it can run again at any time:
 #
 #   start-caddy.sh <image> <provisioning-root> <network>
@@ -53,7 +53,7 @@ fi
 caddy_image="$1"
 root="$2"
 network="$3"
-# The network and bind mounts belong to the Droplet's system daemon.
+# The network and bind mounts belong to the VPS's system daemon.
 unset DOCKER_CONTEXT
 docker_command=(docker --host unix:///var/run/docker.sock)
 logs_command="DOCKER_CONTEXT= ${docker_command[*]} logs caddy"
@@ -149,7 +149,7 @@ from pathlib import Path
 
 
 def service_routes(config):
-    # Provisioning imports the site form written by droplet-deploy.sh. The
+    # Provisioning imports the site form written by vps-deploy.sh. The
     # adapter emits no HTTP app when there are no sites.
     servers = config.get("apps", {}).get("http", {}).get("servers", {})
     sites = {}
@@ -286,7 +286,7 @@ fi
 if [[ "$current_image" != "$caddy_image" || "$current_log_driver" != "local" ]]; then
   # Obtain the pinned image before the old container goes away. `docker run`
   # would pull it implicitly, but only after the removal, so an unreachable
-  # registry would leave the Droplet without a proxy. When the pull fails,
+  # registry would leave the VPS without a proxy. When the pull fails,
   # `set -e` ends the script here with the pull diagnostic and the old
   # container keeps running.
   "${docker_command[@]}" image inspect "$caddy_image" > /dev/null 2>&1 || "${docker_command[@]}" pull "$caddy_image"

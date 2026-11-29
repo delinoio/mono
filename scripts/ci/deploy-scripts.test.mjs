@@ -3,7 +3,7 @@
 // Fixtures for the shell steps of `.github/workflows/deploy.yml`:
 // `check-pending-changesets.sh` (against a stubbed `gh`),
 // `deploy-provider.sh` and `deploy-targets.sh` (against stubbed CLIs),
-// `droplet-deploy.sh` (against stubbed `docker` and stubbed or real `curl`),
+// `vps-deploy.sh` (against stubbed `docker` and stubbed or real `curl`),
 // `provision.sh` (against stubbed host commands),
 // `start-caddy.sh` (against a stubbed `docker`),
 // `configure-docker-logs.sh` (against stubbed `docker`, `dockerd` and
@@ -45,8 +45,8 @@ const baseEnv = isolateGitEnvironment({ ...process.env });
 const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
-const dropletEnv = { ...baseEnv };
-delete dropletEnv.DROPLET_STOP_TIMEOUT;
+const vpsEnv = { ...baseEnv };
+delete vpsEnv.VPS_STOP_TIMEOUT;
 const provider = join(root, "scripts/ci/deploy-provider.sh");
 // The scripts need Bash 4.4 or newer (`mapfile`, empty arrays under `set -u`);
 // macOS ships Bash 3.2.
@@ -2474,7 +2474,7 @@ ${pnpmBody}`,
     "ssh",
     `n=$(ls "$STUB_DIR" | grep -c '^remote-' || true); cat > "$STUB_DIR/remote-$n.sh"\n${sshBody}`,
   );
-  writeFileSync(join(dir, "ssh_config"), "Host droplet\n");
+  writeFileSync(join(dir, "ssh_config"), "Host vps\n");
   const guardStub = shellStub(
     bin,
     "guard",
@@ -2542,8 +2542,8 @@ esac`,
       CHANGESET_PLAN_FILE: writeChangesetPlan(dir, blobA, { a: blobA }),
       DEPLOY_PROVIDER: providerStub,
       REAL_DEPLOY_PROVIDER: provider,
-      DROPLET_REGISTRY: "ghcr.io/delinoio/mono",
-      DROPLET_SSH_CONFIG: join(dir, "ssh_config"),
+      VPS_REGISTRY: "ghcr.io/delinoio/mono",
+      VPS_SSH_CONFIG: join(dir, "ssh_config"),
       SERVERS: JSON.stringify([
         {
           name: "api",
@@ -2852,8 +2852,8 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
     servers.summary,
     [
       "## Servers",
-      `- api@1.0.0: Droplet service \`api\` at \`https://api.example.com\`, image \`${registry}/api@${digest}\``,
-      `- worker@1.0.0: Droplet service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\``,
+      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, image \`${registry}/api@${digest}\``,
+      `- worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\``,
       "",
     ].join("\n"),
   );
@@ -3101,18 +3101,18 @@ test(
       `docker push --quiet ${registry}/api:${sha}`,
       `docker buildx imagetools inspect ${registry}/api:${sha} --format {{json .Manifest}}`,
       "guard ",
-      `ssh -F ${result.dir}/ssh_config droplet bash -s -- api ${registry}/api@${digest} 8080 api.example.com h2c 3478`,
+      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com h2c 3478`,
       `docker load --quiet --input ${result.dir}/servers/worker.tar.gz`,
       `docker tag worker:${sha} ${registry}/worker-svc:${sha}`,
       `docker push --quiet ${registry}/worker-svc:${sha}`,
       `docker buildx imagetools inspect ${registry}/worker-svc:${sha} --format {{json .Manifest}}`,
       "guard ",
-      `ssh -F ${result.dir}/ssh_config droplet bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none`,
+      `ssh -F ${result.dir}/ssh_config vps bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none`,
     ]);
     // The remote side receives the deploy script on standard input.
     assert.equal(
       readFileSync(join(result.dir, "remote-0.sh"), "utf8"),
-      readFileSync(join(root, "scripts/ci/droplet-deploy.sh"), "utf8"),
+      readFileSync(join(root, "scripts/ci/vps-deploy.sh"), "utf8"),
     );
   },
 );
@@ -3141,11 +3141,11 @@ test(
   { skip },
   (t) => {
     for (const [env, message] of [
-      [{ DROPLET_REGISTRY: "" }, /DROPLET_REGISTRY is not/],
-      [{ DROPLET_REGISTRY: "ghcr.io" }, /DROPLET_REGISTRY is not/],
-      [{ DROPLET_REGISTRY: "Registry/x y" }, /DROPLET_REGISTRY is not/],
-      [{ DROPLET_SSH_CONFIG: "" }, /DROPLET_SSH_CONFIG is not/],
-      [{ DROPLET_SSH_CONFIG: "/nonexistent" }, /DROPLET_SSH_CONFIG is not/],
+      [{ VPS_REGISTRY: "" }, /VPS_REGISTRY is not/],
+      [{ VPS_REGISTRY: "ghcr.io" }, /VPS_REGISTRY is not/],
+      [{ VPS_REGISTRY: "Registry/x y" }, /VPS_REGISTRY is not/],
+      [{ VPS_SSH_CONFIG: "" }, /VPS_SSH_CONFIG is not/],
+      [{ VPS_SSH_CONFIG: "/nonexistent" }, /VPS_SSH_CONFIG is not/],
     ]) {
       const result = runTargets(t, "servers", { env });
       assert.equal(result.status, 1, JSON.stringify(env));
@@ -3188,9 +3188,9 @@ test("targets reject an empty or malformed target list", { skip }, (t) => {
   }
 });
 
-// --- droplet-deploy.sh -----------------------------------------------------
+// --- vps-deploy.sh -----------------------------------------------------
 
-// droplet-deploy.sh serializes deployments with util-linux `flock`.
+// vps-deploy.sh serializes deployments with util-linux `flock`.
 const realFlock = spawnSync("sh", ["-c", "command -v flock"], {
   encoding: "utf8",
 }).stdout?.trim();
@@ -3198,27 +3198,20 @@ const hasPgrep = spawnSync("sh", ["-c", "command -v pgrep"]).status === 0;
 const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 const isProxyLoad = (call) => call.startsWith("docker exec -i ");
-const dropletDeploy = join(root, "scripts/ci/droplet-deploy.sh");
-const skipDroplet =
+const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
+const skipVps =
   skip ||
   (!realFlock && "flock is not installed") ||
   (!hasPython && "python3 is not installed") ||
   deadlineSkipReason();
-const dropletDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-const dropletImage = `ghcr.io/delinoio/mono/api@sha256:${"e".repeat(64)}`;
-const httpArgs = [
-  "api",
-  dropletImage,
-  "8080",
-  "api.example.com",
-  "http1",
-  "none",
-];
+const vpsDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+const vpsImage = `ghcr.io/delinoio/mono/api@sha256:${"e".repeat(64)}`;
+const httpArgs = ["api", vpsImage, "8080", "api.example.com", "http1", "none"];
 
 const accountsArgs = ["accounts-api", ...httpArgs.slice(1)];
 const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 
-// Runs droplet-deploy.sh the way deploy-targets.sh does (`bash -s` with the
+// Runs vps-deploy.sh the way deploy-targets.sh does (`bash -s` with the
 // script on standard input) against stubbed `docker` and `curl`. `old` lists
 // the IDs of running containers of the service. Stub behavior:
 //   STUB_STATUS   `docker inspect` container status (default running).
@@ -3262,14 +3255,14 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_ADDRESS overrides the replacement's inspected address.
 // `stubs` adds stub commands (name -> shell body) that shadow system tools, and
 // `prepare(deployRoot)` changes the scratch state before the run.
-function setupDroplet(
+function setupVps(
   t,
   args = httpArgs,
   {
     old = [],
     envFile = "LOG_LEVEL=info\n",
     route,
-    deploymentUuid = dropletDeploymentUuid,
+    deploymentUuid = vpsDeploymentUuid,
     state,
     previous,
     stubs = {},
@@ -3283,7 +3276,7 @@ function setupDroplet(
   mkdirSync(join(deployRoot, "env"), { recursive: true });
   mkdirSync(join(deployRoot, "caddy", "sites"), { recursive: true });
   writeFileSync(join(dir, "calls.log"), "");
-  // The deployment identifier that droplet-deploy.sh reads (a fixed UUID, and
+  // The deployment identifier that vps-deploy.sh reads (a fixed UUID, and
   // a file that exists on every platform).
   writeFileSync(join(dir, "id-source"), `${deploymentUuid}\n`);
   // `null` leaves the env file out.
@@ -3415,7 +3408,7 @@ case "$1" in
     esac ;;
   run|create)
     if [[ "\${STUB_REQUIRE_CAP_ACTIVE:-0}" == 1 ]]; then
-      [[ "$(cat "$DROPLET_ROOT/state/accounts-api.cap-accounting")" == active ]] || exit 1
+      [[ "$(cat "$VPS_ROOT/state/accounts-api.cap-accounting")" == active ]] || exit 1
     fi
     code="\${STUB_RUN_EXIT:-0}"
     [[ "\$1" == run ]] || code="\${STUB_CREATE_EXIT:-0}"
@@ -3462,7 +3455,7 @@ case "$1" in
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
       shopt -s nullglob
-      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' /dev/null "$DROPLET_ROOT"/caddy/sites/*.caddy |
+      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' /dev/null "$VPS_ROOT"/caddy/sites/*.caddy |
         jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" '{apps: {
           tls: {automation: {policies: [{issuers: [{email: $email}]}]}},
           http: {servers: {srv0: {routes: [inputs | split(" ") |
@@ -3495,7 +3488,7 @@ case "$1" in
     fi ;;
   stop)
     if [[ -n "\${STUB_STATE_ON_STOP:-}" && "$4" == old1 ]]; then
-      [[ "$(cat "$DROPLET_ROOT/state/api.current")" == "$STUB_STATE_ON_STOP" ]] || exit 1
+      [[ "$(cat "$VPS_ROOT/state/api.current")" == "$STUB_STATE_ON_STOP" ]] || exit 1
     fi
     for pattern in \${STUB_STOP_FAIL:-}; do
       [[ "$4" != $pattern ]] || exit 1
@@ -3552,32 +3545,28 @@ esac`,
   const calls = () =>
     readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n");
   const spawnEnv = (env = {}) => ({
-    ...dropletEnv,
+    ...vpsEnv,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
     STUB_DIR: dir,
-    DROPLET_ROOT: deployRoot,
-    DROPLET_ID_SOURCE: join(dir, "id-source"),
-    DROPLET_HEALTH_TIMEOUT: "3",
+    VPS_ROOT: deployRoot,
+    VPS_ID_SOURCE: join(dir, "id-source"),
+    VPS_HEALTH_TIMEOUT: "3",
     ...env,
   });
   return { dir, bin, deployRoot, read, calls, spawnEnv };
 }
 
-function runDroplet(
-  t,
-  args = httpArgs,
-  { env = {}, watchdog, ...options } = {},
-) {
-  const setup = setupDroplet(t, args, options);
-  return executeDroplet(setup, args, env, watchdog);
+function runVps(t, args = httpArgs, { env = {}, watchdog, ...options } = {}) {
+  const setup = setupVps(t, args, options);
+  return executeVps(setup, args, env, watchdog);
 }
 
-function executeDroplet(setup, args, env, watchdog) {
+function executeVps(setup, args, env, watchdog) {
   writeFileSync(join(setup.dir, "calls.log"), "");
   const start = performance.now();
   const result = spawnSync("bash", ["-s", "--", ...args], {
     encoding: "utf8",
-    input: readFileSync(dropletDeploy, "utf8"),
+    input: readFileSync(vpsDeploy, "utf8"),
     env: setup.spawnEnv(env),
     timeout: watchdog,
     killSignal: "SIGKILL",
@@ -3595,10 +3584,10 @@ const commands = (calls) =>
   calls.map((call) => call.split(" ").slice(0, 2).join(" "));
 
 test(
-  "droplet deploy starts, checks, routes and then stops the old container",
-  { skip: skipDroplet },
+  "vps deploy starts, checks, routes and then stops the old container",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, { old: ["old1"] });
+    const result = runVps(t, undefined, { old: ["old1"] });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(commands(result.calls), [
       "docker pull",
@@ -3624,7 +3613,7 @@ test(
     // The replacement joins a unique alias, never the alias of the running
     // container, so the live route cannot reach it before the health check.
     const alias = run.match(/--network-alias (\S+)/)[1];
-    assert.equal(alias, `api-${dropletDeploymentUuid.replaceAll("-", "")}`);
+    assert.equal(alias, `api-${vpsDeploymentUuid.replaceAll("-", "")}`);
     assert.ok(!/--network-alias api /.test(run), run);
     for (const part of [
       `--network delino --network-alias ${alias}`,
@@ -3632,7 +3621,7 @@ test(
       "--restart unless-stopped",
       "/srv/env/api.env",
       "--env ADDR=:8080",
-      dropletImage,
+      vpsImage,
     ]) {
       assert.ok(run.includes(part), `${part} in ${run}`);
     }
@@ -3649,34 +3638,34 @@ test(
     assert.match(route, /^api\.example\.com \{$/m);
     assert.equal(route.includes(`reverse_proxy ${alias}:8080 {`), true, route);
     assert.ok(!/reverse_proxy api:/.test(route), route);
-    assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
   },
 );
 
 test(
-  "droplet deploy switches the route to the new alias on every deployment",
-  { skip: skipDroplet },
+  "vps deploy switches the route to the new alias on every deployment",
+  { skip: skipVps },
   (t) => {
     const routePath = "caddy/sites/api.caddy";
     const upstream = /^[ \t]+reverse_proxy (\S+)/m;
-    const first = runDroplet(t);
+    const first = runVps(t);
     assert.equal(first.status, 0, first.stderr);
     const route = first.read(routePath);
     assert.equal(
       route?.match(upstream)?.[1],
-      `api-${dropletDeploymentUuid.replaceAll("-", "")}:8080`,
+      `api-${vpsDeploymentUuid.replaceAll("-", "")}:8080`,
     );
 
     // Seed the first route and deploy the same image with a new identifier.
     const secondUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
-    const second = runDroplet(t, undefined, {
+    const second = runVps(t, undefined, {
       old: ["old1"],
       route,
       deploymentUuid: secondUuid,
     });
     assert.equal(second.status, 0, second.stderr);
     assert.ok(second.calls.some(isProxyLoad));
-    assert.equal(second.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(second.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(
       second.read(routePath)?.match(upstream)?.[1],
       `api-${secondUuid.replaceAll("-", "")}:8080`,
@@ -3685,10 +3674,10 @@ test(
 );
 
 test(
-  "droplet deploy keeps the alias of a long service name a valid DNS label",
-  { skip: skipDroplet },
+  "vps deploy keeps the alias of a long service name a valid DNS label",
+  { skip: skipVps },
   (t) => {
-    const deploymentId = dropletDeploymentUuid.replaceAll("-", "");
+    const deploymentId = vpsDeploymentUuid.replaceAll("-", "");
     const cases = [
       ["a".repeat(63), "a".repeat(30)],
       [`${"b".repeat(29)}-${"c".repeat(33)}`, "b".repeat(29)],
@@ -3697,9 +3686,9 @@ test(
       ["api", "api"],
     ];
     for (const [service, expectedPrefix] of cases) {
-      const result = runDroplet(
+      const result = runVps(
         t,
-        [service, dropletImage, "8080", "api.example.com", "http1", "none"],
+        [service, vpsImage, "8080", "api.example.com", "http1", "none"],
         { old: ["old1"] },
       );
       assert.equal(result.status, 0, `${service}: ${result.stderr}`);
@@ -3724,11 +3713,11 @@ const accountsCapDate = {
 
 test(
   "Accounts cap cutover drains every old container before the new UTC month and rejects legacy rollback",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
     const legacyID = oldestImage.split("@")[1];
     const route = "# old route\n";
-    const setup = setupDroplet(t, accountsArgs, {
+    const setup = setupVps(t, accountsArgs, {
       old: ["old1", "legacy"],
       state: `${oldestImage}\n`,
       route,
@@ -3740,8 +3729,8 @@ test(
       STUB_UNLABELLED_IMAGES: `${legacyID} ${oldestImage}`,
       STUB_REQUIRE_CAP_ACTIVE: "1",
     };
-    const drainEnv = { ...december, DROPLET_ACCOUNTS_CAP_CUTOVER: "drain" };
-    const rejected = executeDroplet(setup, accountsArgs, december);
+    const drainEnv = { ...december, VPS_ACCOUNTS_CAP_CUTOVER: "drain" };
+    const rejected = executeVps(setup, accountsArgs, december);
     assert.equal(rejected.status, 1, rejected.stderr);
     assert.match(
       rejected.stderr,
@@ -3750,7 +3739,7 @@ test(
     assert.ok(!rejected.calls.some((call) => /^docker (run|stop) /.test(call)));
     assert.equal(rejected.read(accountsCapState), undefined);
 
-    const stopFailed = executeDroplet(setup, accountsArgs, {
+    const stopFailed = executeVps(setup, accountsArgs, {
       ...drainEnv,
       STUB_STOP_FAIL: "legacy",
     });
@@ -3764,7 +3753,7 @@ test(
       !stopFailed.calls.some((call) => /^docker (run|start) /.test(call)),
     );
 
-    const unconfirmed = executeDroplet(setup, accountsArgs, {
+    const unconfirmed = executeVps(setup, accountsArgs, {
       ...drainEnv,
       STUB_INVENTORY_REMAINS: "1",
     });
@@ -3778,14 +3767,14 @@ test(
       !unconfirmed.calls.some((call) => /^docker (run|start) /.test(call)),
     );
 
-    const drained = executeDroplet(setup, accountsArgs, drainEnv);
+    const drained = executeVps(setup, accountsArgs, drainEnv);
     assert.equal(drained.status, 0, drained.stderr);
     assert.equal(drained.read(accountsCapState), "drained 2026-12\n");
     assert.equal(drained.read("caddy/sites/accounts-api.caddy"), route);
 
-    const tooEarly = executeDroplet(setup, accountsArgs, {
+    const tooEarly = executeVps(setup, accountsArgs, {
       ...december,
-      DROPLET_ACCOUNTS_CAP_SAFE_MONTH: "2026-11",
+      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-11",
     });
     assert.equal(tooEarly.status, 1, tooEarly.stderr);
     assert.match(tooEarly.stderr, /wait for a new UTC month/);
@@ -3793,7 +3782,7 @@ test(
     assert.equal(tooEarly.read(accountsCapState), "drained 2026-12\n");
 
     const january = { ...december, STUB_CAP_MONTH: "2027-01" };
-    const startupFailed = executeDroplet(setup, accountsArgs, {
+    const startupFailed = executeVps(setup, accountsArgs, {
       ...january,
       STUB_RUN_EXIT: "1",
     });
@@ -3808,7 +3797,7 @@ test(
       `${oldestImage}\n`,
     );
 
-    const rollback = executeDroplet(
+    const rollback = executeVps(
       setup,
       ["accounts-api", oldestImage, ...accountsArgs.slice(2)],
       january,
@@ -3820,37 +3809,34 @@ test(
     );
     assert.equal(rollback.read(accountsCapState), "active\n");
 
-    const activated = executeDroplet(setup, accountsArgs, january);
+    const activated = executeVps(setup, accountsArgs, january);
     assert.equal(activated.status, 0, activated.stderr);
-    assert.equal(
-      activated.read("state/accounts-api.current"),
-      `${dropletImage}\n`,
-    );
+    assert.equal(activated.read("state/accounts-api.current"), `${vpsImage}\n`);
   },
 );
 
 test(
   "Accounts cap cutover accepts a reviewed UTC month only after the drain",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const setup = setupDroplet(t, accountsArgs, { stubs: accountsCapDate });
+    const setup = setupVps(t, accountsArgs, { stubs: accountsCapDate });
     const env = { STUB_CAP_MONTH: "2027-01" };
-    const reviewed = { ...env, DROPLET_ACCOUNTS_CAP_SAFE_MONTH: "2027-01" };
-    const beforeDrain = executeDroplet(setup, accountsArgs, reviewed);
+    const reviewed = { ...env, VPS_ACCOUNTS_CAP_SAFE_MONTH: "2027-01" };
+    const beforeDrain = executeVps(setup, accountsArgs, reviewed);
     assert.equal(beforeDrain.status, 1, beforeDrain.stderr);
     assert.match(beforeDrain.stderr, /run the Accounts API drain/);
 
-    const drain = { ...env, DROPLET_ACCOUNTS_CAP_CUTOVER: "drain" };
-    const drained = executeDroplet(setup, accountsArgs, drain);
+    const drain = { ...env, VPS_ACCOUNTS_CAP_CUTOVER: "drain" };
+    const drained = executeVps(setup, accountsArgs, drain);
     assert.equal(drained.status, 0, drained.stderr);
-    const nextMonth = executeDroplet(setup, accountsArgs, {
+    const nextMonth = executeVps(setup, accountsArgs, {
       ...drain,
       STUB_CAP_MONTH: "2027-02",
     });
     assert.equal(nextMonth.status, 0, nextMonth.stderr);
     assert.equal(nextMonth.read(accountsCapState), "drained 2027-01\n");
 
-    const activated = executeDroplet(setup, accountsArgs, reviewed);
+    const activated = executeVps(setup, accountsArgs, reviewed);
     assert.equal(activated.status, 0, activated.stderr);
     assert.equal(activated.read(accountsCapState), "active\n");
   },
@@ -3858,9 +3844,9 @@ test(
 
 test(
   "Accounts deploys and rolls back verified compatible images with the normal route order",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const first = runDroplet(t, accountsArgs, {
+    const first = runVps(t, accountsArgs, {
       old: ["old1"],
       state: `${olderImage}\n`,
       env: { STUB_UNLABELLED_IMAGES: olderImage.split("@")[1] },
@@ -3883,14 +3869,14 @@ test(
     assert.equal(first.read(accountsCapState), "active\n");
     assert.equal(first.read("state/accounts-api.previous"), `${olderImage}\n`);
 
-    const rollback = runDroplet(
+    const rollback = runVps(
       t,
       ["accounts-api", olderImage, ...httpArgs.slice(2)],
       {
         old: ["old1"],
         state: first.read("state/accounts-api.current"),
         previous: first.read("state/accounts-api.previous"),
-        env: { DROPLET_STOP_TIMEOUT: "00075" },
+        env: { VPS_STOP_TIMEOUT: "00075" },
       },
     );
     assert.equal(rollback.status, 0, rollback.stderr);
@@ -3899,16 +3885,13 @@ test(
       rollback.read("state/accounts-api.current"),
       `${olderImage}\n`,
     );
-    assert.equal(
-      rollback.read("state/accounts-api.previous"),
-      `${dropletImage}\n`,
-    );
+    assert.equal(rollback.read("state/accounts-api.previous"), `${vpsImage}\n`);
   },
 );
 
 test(
-  "droplet deploy rejects invalid Accounts stop timeouts before any change",
-  { skip: skipDroplet },
+  "vps deploy rejects invalid Accounts stop timeouts before any change",
+  { skip: skipVps },
   (t) => {
     for (const timeout of [
       "",
@@ -3922,11 +3905,11 @@ test(
       "9223372037",
       "18446744073709551676",
     ]) {
-      const result = runDroplet(t, accountsArgs, {
-        env: { DROPLET_STOP_TIMEOUT: timeout },
+      const result = runVps(t, accountsArgs, {
+        env: { VPS_STOP_TIMEOUT: timeout },
       });
       assert.equal(result.status, 1, JSON.stringify(timeout));
-      assert.match(result.stderr, /DROPLET_STOP_TIMEOUT for accounts-api/);
+      assert.match(result.stderr, /VPS_STOP_TIMEOUT for accounts-api/);
       assert.deepEqual(result.calls, [""]);
       assert.equal(result.read("state/accounts-api.lock"), undefined);
       assert.equal(result.read("caddy/sites/accounts-api.caddy"), undefined);
@@ -3935,15 +3918,15 @@ test(
 );
 
 test(
-  "droplet deploy stops failed Accounts replacements without changing the serving route",
-  { skip: skipDroplet },
+  "vps deploy stops failed Accounts replacements without changing the serving route",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
     for (const [env, timeout] of [
       [{ STUB_HEALTHY: "0" }, 60],
-      [{ STUB_RELOAD: "1", DROPLET_STOP_TIMEOUT: "75" }, 75],
+      [{ STUB_RELOAD: "1", VPS_STOP_TIMEOUT: "75" }, 75],
     ]) {
-      const result = runDroplet(t, accountsArgs, {
+      const result = runVps(t, accountsArgs, {
         route,
         old: ["old1"],
         state: `${olderImage}\n`,
@@ -3982,10 +3965,10 @@ test(
 );
 
 test(
-  "droplet deploy leaves an Accounts replacement when its graceful stop fails",
-  { skip: skipDroplet },
+  "vps deploy leaves an Accounts replacement when its graceful stop fails",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, accountsArgs, {
+    const result = runVps(t, accountsArgs, {
       old: ["old1"],
       env: { STUB_RELOAD: "1", STUB_STOP_FAIL: "accounts-api-*" },
     });
@@ -4005,25 +3988,21 @@ test(
 );
 
 test(
-  "droplet deploy publishes the SandRun route and image state before stopping the outgoing container",
-  { skip: skipDroplet },
+  "vps deploy publishes the SandRun route and image state before stopping the outgoing container",
+  { skip: skipVps },
   (t) => {
     for (const [image, current, env, timeout] of [
-      [dropletImage, olderImage, {}, 80],
-      [olderImage, dropletImage, {}, 80],
-      [olderImage, dropletImage, { DROPLET_STOP_TIMEOUT: "00090" }, 90],
+      [vpsImage, olderImage, {}, 80],
+      [olderImage, vpsImage, {}, 80],
+      [olderImage, vpsImage, { VPS_STOP_TIMEOUT: "00090" }, 90],
     ]) {
-      const result = runDroplet(
-        t,
-        [sandrunArgs[0], image, ...httpArgs.slice(2)],
-        {
-          old: ["old1"],
-          state: `${current}\n`,
-          previous: `${image}\n`,
-          env,
-          stubs: { mv: 'exec /bin/mv "$@"' },
-        },
-      );
+      const result = runVps(t, [sandrunArgs[0], image, ...httpArgs.slice(2)], {
+        old: ["old1"],
+        state: `${current}\n`,
+        previous: `${image}\n`,
+        env,
+        stubs: { mv: 'exec /bin/mv "$@"' },
+      });
       assert.equal(result.status, 0, result.stderr);
       const reload = result.calls.findIndex((call) =>
         call.startsWith("docker exec caddy "),
@@ -4052,22 +4031,22 @@ test(
 );
 
 test(
-  "droplet deploy rejects invalid SandRun stop timeouts before any change",
-  { skip: skipDroplet },
+  "vps deploy rejects invalid SandRun stop timeouts before any change",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
     for (const timeout of ["", "79", "80s", "9223372037"]) {
-      const result = runDroplet(t, sandrunArgs, {
+      const result = runVps(t, sandrunArgs, {
         old: ["old1"],
         route,
         state: `${olderImage}\n`,
         previous: `${oldestImage}\n`,
-        env: { DROPLET_STOP_TIMEOUT: timeout },
+        env: { VPS_STOP_TIMEOUT: timeout },
       });
       assert.equal(result.status, 1, JSON.stringify(timeout));
       assert.match(
         result.stderr,
-        /DROPLET_STOP_TIMEOUT for sandrun-api must be a whole number of seconds from 80 to 9223372036/,
+        /VPS_STOP_TIMEOUT for sandrun-api must be a whole number of seconds from 80 to 9223372036/,
       );
       assert.deepEqual(result.calls, [""]);
       assert.equal(result.read("state/sandrun-api.lock"), undefined);
@@ -4083,15 +4062,15 @@ test(
 );
 
 test(
-  "droplet deploy stops failed SandRun replacements and preserves the serving route and state",
-  { skip: skipDroplet },
+  "vps deploy stops failed SandRun replacements and preserves the serving route and state",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
     for (const [env, timeout, diagnostic] of [
       [{ STUB_HEALTHY: "0" }, 80, /did not pass the health check/],
       [{ STUB_RELOAD: "1" }, 80, /the route of sandrun-api was not switched/],
       [
-        { STUB_RELOAD: "1", DROPLET_STOP_TIMEOUT: "0009223372036" },
+        { STUB_RELOAD: "1", VPS_STOP_TIMEOUT: "0009223372036" },
         9223372036,
         /the route of sandrun-api was not switched/,
       ],
@@ -4101,7 +4080,7 @@ test(
         /the route of sandrun-api was not switched/,
       ],
     ]) {
-      const result = runDroplet(t, sandrunArgs, {
+      const result = runVps(t, sandrunArgs, {
         route,
         old: ["old1"],
         state: `${olderImage}\n`,
@@ -4138,7 +4117,7 @@ test(
 
 test(
   "SandRun verifies legacy targets and never switches on a failed removal proof",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
     const route = "api.example.com {\n\treverse_proxy before:8080\n}\n";
     const env = { STUB_UNLABELLED_IMAGES: olderImage };
@@ -4161,13 +4140,13 @@ test(
         /could not verify OwnSand removal state/,
       ],
     ]) {
-      const result = runDroplet(
+      const result = runVps(
         t,
         [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
         {
           old: ["old1"],
           route,
-          state: `${dropletImage}\n`,
+          state: `${vpsImage}\n`,
           env: { ...env, ...extraEnv },
           prepare(root) {
             if (allowlisted) {
@@ -4183,10 +4162,7 @@ test(
       assert.match(result.stderr, diagnostic);
       assert.doesNotMatch(result.stderr, /password-marker/);
       assert.equal(result.read("caddy/sites/sandrun-api.caddy"), route);
-      assert.equal(
-        result.read("state/sandrun-api.current"),
-        `${dropletImage}\n`,
-      );
+      assert.equal(result.read("state/sandrun-api.current"), `${vpsImage}\n`);
       assert.ok(
         !result.calls.some((call) => call.startsWith("docker exec -i caddy")),
       );
@@ -4199,7 +4175,7 @@ test(
 
 test(
   "SandRun keeps the pre-lease fence through cutover and on an unresolved route",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
     for (const [reload, stopFail, cancels, retired] of [
       ["0", "", false, true],
@@ -4207,13 +4183,13 @@ test(
       ["lost", "", false, false],
       ["0", "old1", false, false],
     ]) {
-      const result = runDroplet(
+      const result = runVps(
         t,
         [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
         {
           old: ["old1"],
           route: "api.example.com {\n\treverse_proxy before:8080\n}\n",
-          state: `${dropletImage}\n`,
+          state: `${vpsImage}\n`,
           env: {
             STUB_UNLABELLED_IMAGES: olderImage,
             STUB_RELOAD: reload,
@@ -4249,9 +4225,9 @@ test(
 
 test(
   "SandRun resumes teardown only after retiring the pre-lease container",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, sandrunArgs, {
+    const result = runVps(t, sandrunArgs, {
       old: ["old1"],
       env: { STUB_SANDRUN_STATUS: "fenced" },
     });
@@ -4266,11 +4242,11 @@ test(
 
 for (const destination of ["current", "previous"]) {
   test(
-    `droplet deploy rejects a directory at the ${destination} image state destination`,
-    { skip: skipDroplet },
+    `vps deploy rejects a directory at the ${destination} image state destination`,
+    { skip: skipVps },
     (t) => {
       const path = `state/api.${destination}`;
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         old: ["old1"],
         state: destination === "previous" ? `${olderImage}\n` : undefined,
         prepare(deployRoot) {
@@ -4280,12 +4256,12 @@ for (const destination of ["current", "previous"]) {
 
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.ok(
-        result.stderr.includes(`the route of api now serves ${dropletImage}`),
+        result.stderr.includes(`the route of api now serves ${vpsImage}`),
         result.stderr,
       );
       assert.match(result.stderr, /state files .* were not updated/);
       assert.ok(result.calls.some(isProxyLoad), result.calls.join("\n"));
-      const alias = `api-${dropletDeploymentUuid.replaceAll("-", "")}`;
+      const alias = `api-${vpsDeploymentUuid.replaceAll("-", "")}`;
       assert.match(
         result.read("caddy/sites/api.caddy"),
         new RegExp(`reverse_proxy ${alias}:8080`),
@@ -4303,14 +4279,14 @@ for (const destination of ["current", "previous"]) {
 }
 
 test(
-  "droplet deploy keeps the previous image for a rollback",
-  { skip: skipDroplet },
+  "vps deploy keeps the previous image for a rollback",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       state: `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(
       result.read("state/api.previous"),
       `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`,
@@ -4319,15 +4295,15 @@ test(
 );
 
 test(
-  "droplet deploy proxies h2c to a server with the h2c upstream protocol",
-  { skip: skipDroplet },
+  "vps deploy proxies h2c to a server with the h2c upstream protocol",
+  { skip: skipVps },
   (t) => {
-    const http1 = runDroplet(t);
+    const http1 = runVps(t);
     assert.equal(http1.status, 0, http1.stderr);
     assert.ok(!http1.read("caddy/sites/api.caddy").includes("transport"));
-    const result = runDroplet(t, [
+    const result = runVps(t, [
       "api",
-      dropletImage,
+      vpsImage,
       "8080",
       "api.example.com",
       "h2c",
@@ -4339,7 +4315,7 @@ test(
     assert.equal(
       result.read("caddy/sites/api.caddy"),
       [
-        "# Written by scripts/ci/droplet-deploy.sh for api. Do not edit.",
+        "# Written by scripts/ci/vps-deploy.sh for api. Do not edit.",
         "api.example.com {",
         `\treverse_proxy ${alias}:8080 {`,
         "\t\tlb_try_duration 10s",
@@ -4356,7 +4332,7 @@ test(
 
 const udpArgs = [
   "api",
-  dropletImage,
+  vpsImage,
   "8080",
   "api.example.com",
   "h2c",
@@ -4371,7 +4347,7 @@ const ownsandSite = "caddy/sites/ownsand-api.caddy";
 
 test(
   "OwnSand refuses an unverified rollback target or automatic fallback before changing serving state",
-  { skip: skipDroplet },
+  { skip: skipVps },
   async (t) => {
     const legacyId = olderImage.split("@")[1];
     const cases = [
@@ -4383,23 +4359,19 @@ test(
       ],
       [
         "running fallback",
-        dropletImage,
+        vpsImage,
         legacyId,
         /OwnSand fallback container old1 .* no verified/,
       ],
     ];
     for (const [name, target, unlabelled, diagnostic] of cases) {
       await t.test(name, (t) => {
-        const result = runDroplet(
-          t,
-          ["ownsand-api", target, ...udpArgs.slice(2)],
-          {
-            old: ["old1"],
-            route: ownsandRoute,
-            state: `${olderImage}\n`,
-            env: { STUB_UNLABELLED_IMAGES: unlabelled },
-          },
-        );
+        const result = runVps(t, ["ownsand-api", target, ...udpArgs.slice(2)], {
+          old: ["old1"],
+          route: ownsandRoute,
+          state: `${olderImage}\n`,
+          env: { STUB_UNLABELLED_IMAGES: unlabelled },
+        });
         assert.equal(result.status, 1, result.stdout);
         assert.match(result.stderr, diagnostic);
         assert.ok(
@@ -4416,13 +4388,13 @@ test(
 
 test(
   "OwnSand accepts a reviewed fallback digest only if it resolves to the running image",
-  { skip: skipDroplet },
+  { skip: skipVps },
   async (t) => {
     for (const matches of [true, false]) {
       await t.test(
         matches ? "matching image ID" : "different image ID",
         (t) => {
-          const result = runDroplet(t, ownsandArgs, {
+          const result = runVps(t, ownsandArgs, {
             old: ["old1"],
             route: ownsandRoute,
             state: `${olderImage}\n`,
@@ -4437,7 +4409,7 @@ test(
             },
             env: {
               STUB_UNLABELLED_IMAGES: olderImage.split("@")[1],
-              ...(matches ? {} : { STUB_IMAGE_ID: dropletImage.split("@")[1] }),
+              ...(matches ? {} : { STUB_IMAGE_ID: vpsImage.split("@")[1] }),
             },
           });
           assert.equal(
@@ -4451,7 +4423,7 @@ test(
           );
           assert.equal(
             result.read(ownsandCurrent),
-            `${matches ? dropletImage : olderImage}\n`,
+            `${matches ? vpsImage : olderImage}\n`,
           );
         },
       );
@@ -4461,15 +4433,15 @@ test(
 
 test(
   "OwnSand restores a compatible UDP fallback on replacement failure and accepts it as a rollback target",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
     const options = {
       old: ["old1"],
       route: ownsandRoute,
       state: `${olderImage}\n`,
-      previous: `${dropletImage}\n`,
+      previous: `${vpsImage}\n`,
     };
-    const failed = runDroplet(t, ownsandArgs, {
+    const failed = runVps(t, ownsandArgs, {
       ...options,
       env: { STUB_START_FAIL: "ownsand-api-*" },
     });
@@ -4480,10 +4452,10 @@ test(
     assert.equal(failed.read(ownsandSite), ownsandRoute);
     assert.equal(failed.read(ownsandCurrent), `${olderImage}\n`);
 
-    const rollback = runDroplet(t, ownsandArgs, options);
+    const rollback = runVps(t, ownsandArgs, options);
     assert.equal(rollback.status, 0, rollback.stderr);
     assert.ok(rollback.calls.some(isProxyLoad));
-    assert.equal(rollback.read(ownsandCurrent), `${dropletImage}\n`);
+    assert.equal(rollback.read(ownsandCurrent), `${vpsImage}\n`);
     assert.equal(
       rollback.read("state/ownsand-api.previous"),
       `${olderImage}\n`,
@@ -4492,10 +4464,10 @@ test(
 );
 
 test(
-  "droplet deploy stops the old container before it starts a replacement with UDP ports",
-  { skip: skipDroplet },
+  "vps deploy stops the old container before it starts a replacement with UDP ports",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, udpArgs, { old: ["old1"] });
+    const result = runVps(t, udpArgs, { old: ["old1"] });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(commands(result.calls), [
       "docker pull",
@@ -4532,7 +4504,7 @@ test(
       "--label io.delino.service=api",
       "--restart unless-stopped",
       "--env ADDR=:8080",
-      dropletImage,
+      vpsImage,
     ]) {
       assert.ok(create.includes(part), `${part} in ${create}`);
     }
@@ -4545,13 +4517,13 @@ test(
       result.calls.find((call) => call.startsWith("docker start")),
       `docker start ${name}`,
     );
-    assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
   },
 );
 
 test(
-  "droplet deploy starts the old container again when a replacement with UDP ports fails",
-  { skip: skipDroplet },
+  "vps deploy starts the old container again when a replacement with UDP ports fails",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
     for (const [label, env, message] of [
@@ -4571,7 +4543,7 @@ test(
         /route of api was not switched; the previous containers were started again/,
       ],
     ]) {
-      const result = runDroplet(t, udpArgs, {
+      const result = runVps(t, udpArgs, {
         old: ["old1"],
         route,
         state: `${olderImage}\n`,
@@ -4585,7 +4557,7 @@ test(
       assert.equal(result.read("caddy/sites/api.caddy"), route, label);
       assert.equal(result.read("state/api.current"), `${olderImage}\n`, label);
     }
-    const stopFailed = runDroplet(t, udpArgs, {
+    const stopFailed = runVps(t, udpArgs, {
       old: ["old1"],
       env: { STUB_STOP_FAIL: "old1" },
     });
@@ -4604,7 +4576,7 @@ test(
       !stopFailed.calls.some((call) => /^docker start api-/.test(call)),
     );
     // A previous container that does not start again is named.
-    const restartFailed = runDroplet(t, udpArgs, {
+    const restartFailed = runVps(t, udpArgs, {
       old: ["old1"],
       env: { STUB_HEALTHY: "0", STUB_START_FAIL: "old1" },
     });
@@ -4617,9 +4589,9 @@ test(
 );
 
 test(
-  "droplet deploy cleans up an HTTP replacement on a pre-switch signal",
+  "vps deploy cleans up an HTTP replacement on a pre-switch signal",
   {
-    skip: skipDroplet,
+    skip: skipVps,
   },
   async (t) => {
     for (const {
@@ -4644,15 +4616,15 @@ test(
         const route = first ? undefined : "# old route\n";
         const state = first ? undefined : `${olderImage}\n`;
         const previous = first ? undefined : `${oldestImage}\n`;
-        const setup = setupDroplet(t, args, {
+        const setup = setupVps(t, args, {
           old: first ? [] : ["old1"],
           route,
           state,
           previous,
           stubs: { curl: blockingCurl },
         });
-        const run = startDroplet(t, setup, args, {
-          DROPLET_STOP_TIMEOUT: "75",
+        const run = startVps(t, setup, args, {
+          VPS_STOP_TIMEOUT: "75",
           STUB_BLOCK: launching ? "" : "1",
           STUB_BLOCK_ON: launching ? "run *" : "",
           STUB_STOP_FAIL: stopFails ? "accounts-api-*" : "",
@@ -4712,8 +4684,8 @@ test(
 );
 
 test(
-  "droplet deploy removes only the UDP replacement on a signal during docker create",
-  { skip: skipDroplet },
+  "vps deploy removes only the UDP replacement on a signal during docker create",
+  { skip: skipVps },
   async (t) => {
     const route = "# old route\n";
     const state = `${olderImage}\n`;
@@ -4724,13 +4696,13 @@ test(
       ["SIGHUP", 129],
     ]) {
       await t.test(signal, async (t) => {
-        const setup = setupDroplet(t, udpArgs, {
+        const setup = setupVps(t, udpArgs, {
           old: ["old1"],
           route,
           state,
           previous,
         });
-        const run = startDroplet(t, setup, udpArgs, {
+        const run = startVps(t, setup, udpArgs, {
           STUB_BLOCK_ON: "create *",
         });
         const created = join(setup.dir, "created-replacement");
@@ -4777,8 +4749,8 @@ test(
 // arrives while the replacement waits for it; Bash runs its trap when that
 // foreground command returns, so the test releases the check after the signal.
 test(
-  "droplet deploy starts the old container again when a signal ends a replacement with UDP ports before the route switch",
-  { skip: skipDroplet },
+  "vps deploy starts the old container again when a signal ends a replacement with UDP ports before the route switch",
+  { skip: skipVps },
   async (t) => {
     const route = "# old route\n";
     for (const [signal, status] of [
@@ -4786,13 +4758,13 @@ test(
       ["SIGINT", 130],
       ["SIGHUP", 129],
     ]) {
-      const setup = setupDroplet(t, udpArgs, {
+      const setup = setupVps(t, udpArgs, {
         old: ["old1", "old2"],
         route,
         state: `${olderImage}\n`,
         stubs: { curl: blockingCurl },
       });
-      const run = startDroplet(t, setup, udpArgs, { STUB_BLOCK: "1" });
+      const run = startVps(t, setup, udpArgs, { STUB_BLOCK: "1" });
       await waitFor(
         () => setup.calls().some((call) => call.startsWith("curl")),
         `${signal}: the health check of the replacement`,
@@ -4821,14 +4793,14 @@ test(
 );
 
 test(
-  "droplet deploy names a previous container that does not start again after a signal",
-  { skip: skipDroplet },
+  "vps deploy names a previous container that does not start again after a signal",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, udpArgs, {
+    const setup = setupVps(t, udpArgs, {
       old: ["old1"],
       stubs: { curl: blockingCurl },
     });
-    const run = startDroplet(t, setup, udpArgs, {
+    const run = startVps(t, setup, udpArgs, {
       STUB_BLOCK: "1",
       STUB_START_FAIL: "old1",
     });
@@ -4848,16 +4820,16 @@ test(
 );
 
 test(
-  "droplet deploy keeps the replacement when a signal arrives during the route switch",
-  { skip: skipDroplet },
+  "vps deploy keeps the replacement when a signal arrives during the route switch",
+  { skip: skipVps },
   async (t) => {
     const route = "# old route\n";
-    const setup = setupDroplet(t, udpArgs, {
+    const setup = setupVps(t, udpArgs, {
       old: ["old1"],
       route,
       state: `${olderImage}\n`,
     });
-    const run = startDroplet(t, setup, udpArgs, {
+    const run = startVps(t, setup, udpArgs, {
       STUB_BLOCK_ON: "exec -i *",
     });
     await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
@@ -4870,7 +4842,7 @@ test(
     // The route names the replacement, which stays; the previous containers
     // stay stopped and the state files name the replacement.
     assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
     assert.ok(!calls.some((call) => call.startsWith("docker rm --force")));
     assert.ok(!calls.some((call) => call === "docker start old1"));
@@ -4878,16 +4850,16 @@ test(
 );
 
 test(
-  "droplet deploy restores the previous containers when a signal arrives during a failed route switch",
-  { skip: skipDroplet },
+  "vps deploy restores the previous containers when a signal arrives during a failed route switch",
+  { skip: skipVps },
   async (t) => {
     const route = "# old route\n";
-    const setup = setupDroplet(t, udpArgs, {
+    const setup = setupVps(t, udpArgs, {
       old: ["old1"],
       route,
       state: `${olderImage}\n`,
     });
-    const run = startDroplet(t, setup, udpArgs, {
+    const run = startVps(t, setup, udpArgs, {
       STUB_BLOCK_ON: "exec -i *",
       STUB_RELOAD: "1",
     });
@@ -4904,10 +4876,10 @@ test(
 );
 
 test(
-  "droplet deploy publishes the HTTP route and image state before honoring a signal",
-  { skip: skipDroplet },
+  "vps deploy publishes the HTTP route and image state before honoring a signal",
+  { skip: skipVps },
   async (t) => {
-    const alias = `api-${dropletDeploymentUuid.replaceAll("-", "")}`;
+    const alias = `api-${vpsDeploymentUuid.replaceAll("-", "")}`;
     for (const phase of ["reload", "state publication"]) {
       for (const [signal, status] of [
         ["SIGTERM", 143],
@@ -4916,7 +4888,7 @@ test(
       ]) {
         await t.test(`${signal} during ${phase}`, async (t) => {
           const duringReload = phase === "reload";
-          const setup = setupDroplet(t, httpArgs, {
+          const setup = setupVps(t, httpArgs, {
             old: ["old1"],
             route: "# old route\n",
             state: `${olderImage}\n`,
@@ -4930,7 +4902,7 @@ fi
 exec /bin/mv "$@"`,
                 },
           });
-          const run = startDroplet(t, setup, httpArgs, {
+          const run = startVps(t, setup, httpArgs, {
             STUB_BLOCK_ON: duringReload ? "exec -i *" : "",
           });
           await waitFor(
@@ -4963,7 +4935,7 @@ exec /bin/mv "$@"`,
               .read("caddy/sites/api.caddy")
               .includes(`reverse_proxy ${alias}:8080`),
           );
-          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
           assert.ok(
             !setup
@@ -4977,20 +4949,20 @@ exec /bin/mv "$@"`,
 );
 
 test(
-  "droplet deploy finishes HTTP route failure handling before honoring a signal",
-  { skip: skipDroplet },
+  "vps deploy finishes HTTP route failure handling before honoring a signal",
+  { skip: skipVps },
   async (t) => {
     for (const route of ["# old route\n", undefined]) {
       await t.test(route ? "existing route" : "first deployment", async (t) => {
         const state = route ? `${olderImage}\n` : undefined;
         const previous = route ? `${oldestImage}\n` : undefined;
-        const setup = setupDroplet(t, httpArgs, {
+        const setup = setupVps(t, httpArgs, {
           old: route ? ["old1"] : [],
           route,
           state,
           previous,
         });
-        const run = startDroplet(t, setup, httpArgs, {
+        const run = startVps(t, setup, httpArgs, {
           STUB_BLOCK_ON: "exec -i *",
           STUB_RELOAD: "1",
         });
@@ -5016,15 +4988,15 @@ test(
 );
 
 test(
-  "droplet deploy does not start the old container again when a signal arrives after the route switch",
-  { skip: skipDroplet },
+  "vps deploy does not start the old container again when a signal arrives after the route switch",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, udpArgs, {
+    const setup = setupVps(t, udpArgs, {
       old: ["old1"],
       state: `${olderImage}\n`,
     });
     // `docker rm old1` is the cleanup after the route switch.
-    const run = startDroplet(t, setup, udpArgs, { STUB_BLOCK_ON: "rm old1" });
+    const run = startVps(t, setup, udpArgs, { STUB_BLOCK_ON: "rm old1" });
     await waitFor(
       () => setup.calls().some((call) => call === "docker rm old1"),
       "the cleanup of the previous container",
@@ -5041,7 +5013,7 @@ test(
     const calls = setup.calls();
     assert.ok(!calls.some((call) => call === "docker start old1"));
     assert.ok(!calls.some((call) => call.startsWith("docker rm --force")));
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
   },
 );
 
@@ -5049,8 +5021,8 @@ const olderImage = `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}`;
 const oldestImage = `ghcr.io/delinoio/mono/api@sha256:${"1".repeat(64)}`;
 
 test(
-  "droplet deploy records the image and fails when the cleanup of an old container fails",
-  { skip: skipDroplet },
+  "vps deploy records the image and fails when the cleanup of an old container fails",
+  { skip: skipVps },
   (t) => {
     const cases = [
       {
@@ -5067,7 +5039,7 @@ test(
       },
     ];
     for (const { name, env, failed, message } of cases) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         old: ["old1", "old2"],
         state: `${olderImage}\n`,
         previous: `${oldestImage}\n`,
@@ -5083,7 +5055,7 @@ test(
       );
       // The route serves the replacement, so the state names it, and the
       // image that served before it is the one to roll back to.
-      assert.equal(result.read("state/api.current"), `${dropletImage}\n`, name);
+      assert.equal(result.read("state/api.current"), `${vpsImage}\n`, name);
       assert.equal(result.read("state/api.previous"), `${olderImage}\n`, name);
       assert.match(result.read("caddy/sites/api.caddy"), /reverse_proxy api-/);
       // The failure of one container does not skip the next one.
@@ -5110,10 +5082,10 @@ const imageCalls = (calls) =>
   calls.filter((call) => call.startsWith("docker image"));
 
 test(
-  "droplet deploy removes the image of a removed old container after the removal",
-  { skip: skipDroplet },
+  "vps deploy removes the image of a removed old container after the removal",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, { old: ["old1"] });
+    const result = runVps(t, undefined, { old: ["old1"] });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     // The image is read before the container goes, removed after it, and the
     // prune of dangling images still runs last.
@@ -5128,13 +5100,13 @@ test(
 );
 
 test(
-  "droplet deploy removes no image when the old container ran the new image",
-  { skip: skipDroplet },
+  "vps deploy removes no image when the old container ran the new image",
+  { skip: skipVps },
   (t) => {
     // A retry of the same image after a failed cleanup.
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1"],
-      env: { STUB_OLD_IMAGES: `old1=${dropletImage}` },
+      env: { STUB_OLD_IMAGES: `old1=${vpsImage}` },
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(imageCalls(result.calls), ["docker image prune --force"]);
@@ -5142,10 +5114,10 @@ test(
 );
 
 test(
-  "droplet deploy removes each distinct old image once",
-  { skip: skipDroplet },
+  "vps deploy removes each distinct old image once",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1", "old2", "old3"],
       env: {
         STUB_OLD_IMAGES: `old1=${olderImage} old2=${oldestImage} old3=${olderImage}`,
@@ -5168,10 +5140,10 @@ test(
 );
 
 test(
-  "droplet deploy still succeeds and prunes when the removal of an old image fails",
-  { skip: skipDroplet },
+  "vps deploy still succeeds and prunes when the removal of an old image fails",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1"],
       state: `${olderImage}\n`,
       env: { STUB_IMAGE_RM_FAIL: olderImage },
@@ -5185,7 +5157,7 @@ test(
     );
     assert.ok(!result.stderr.includes("::error::"), result.stderr);
     assert.equal(result.calls.at(-1), "docker image prune --force");
-    assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
     assert.match(
       result.stdout,
       /api runs .* behind https:\/\/api\.example\.com/,
@@ -5194,12 +5166,12 @@ test(
 );
 
 test(
-  "droplet deploy keeps the image of an old container that it could not remove or inspect",
-  { skip: skipDroplet },
+  "vps deploy keeps the image of an old container that it could not remove or inspect",
+  { skip: skipVps },
   (t) => {
     // old1 stays (its removal fails), so its image stays; old2 shares that
     // image. old3 has an unreadable image and old4 has its own image.
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1", "old2", "old3", "old4"],
       env: {
         STUB_RM_FAIL: "old1",
@@ -5225,11 +5197,11 @@ test(
 );
 
 test(
-  "droplet deploy removes the old image of a service with UDP ports",
-  { skip: skipDroplet },
+  "vps deploy removes the old image of a service with UDP ports",
+  { skip: skipVps },
   (t) => {
     // The previous containers are already stopped when the cleanup starts.
-    const result = runDroplet(t, udpArgs, { old: ["old1"] });
+    const result = runVps(t, udpArgs, { old: ["old1"] });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(imageCalls(result.calls), [
       `docker image rm ${olderImage}`,
@@ -5243,8 +5215,8 @@ test(
 );
 
 test(
-  "droplet deploy keeps the previous image after an interrupted state write",
-  { skip: skipDroplet },
+  "vps deploy keeps the previous image after an interrupted state write",
+  { skip: skipVps },
   (t) => {
     // An interrupted earlier attempt left `current` empty or missing while
     // `previous` still names the image that served before it. Recording the
@@ -5253,12 +5225,12 @@ test(
       ["empty current", ""],
       ["missing current", undefined],
     ]) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         state,
         previous: `${olderImage}\n`,
       });
       assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-      assert.equal(result.read("state/api.current"), `${dropletImage}\n`, name);
+      assert.equal(result.read("state/api.current"), `${vpsImage}\n`, name);
       assert.equal(result.read("state/api.previous"), `${olderImage}\n`, name);
       // The temporary files of the atomic writes do not stay behind.
       assert.deepEqual(
@@ -5273,18 +5245,18 @@ test(
 );
 
 test(
-  "droplet deploy keeps the previous image when a retry finishes a failed cleanup",
-  { skip: skipDroplet },
+  "vps deploy keeps the previous image when a retry finishes a failed cleanup",
+  { skip: skipVps },
   (t) => {
     // The first attempt switched the route and recorded the image, but could
     // not stop the old container. The retry deploys the same image again.
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1", "old2"],
-      state: `${dropletImage}\n`,
+      state: `${vpsImage}\n`,
       previous: `${olderImage}\n`,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(result.read("state/api.previous"), `${olderImage}\n`);
     for (const id of ["old1", "old2"]) {
       assert.ok(
@@ -5300,11 +5272,11 @@ test(
 );
 
 test(
-  "droplet deploy keeps both state files when the health check or the proxy reload fails",
-  { skip: skipDroplet },
+  "vps deploy keeps both state files when the health check or the proxy reload fails",
+  { skip: skipVps },
   (t) => {
     for (const env of [{ STUB_HEALTHY: "0" }, { STUB_RELOAD: "1" }]) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         old: ["old1"],
         state: `${olderImage}\n`,
         previous: `${oldestImage}\n`,
@@ -5324,10 +5296,10 @@ test(
 );
 
 test(
-  "droplet deploy fails before it starts a container when the container list cannot be read",
-  { skip: skipDroplet },
+  "vps deploy fails before it starts a container when the container list cannot be read",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1"],
       env: { STUB_PS_EXIT: "1" },
     });
@@ -5341,11 +5313,11 @@ test(
 );
 
 test(
-  "droplet deploy removes an unhealthy container and keeps the old one",
-  { skip: skipDroplet },
+  "vps deploy removes an unhealthy container and keeps the old one",
+  { skip: skipVps },
   (t) => {
     for (const env of [{ STUB_HEALTHY: "0" }, { STUB_STATUS: "exited" }]) {
-      const result = runDroplet(t, undefined, { old: ["old1"], env });
+      const result = runVps(t, undefined, { old: ["old1"], env });
       const label = JSON.stringify(env);
       assert.equal(result.status, 1, label);
       assert.match(result.stderr, /did not pass the health check/, label);
@@ -5371,8 +5343,8 @@ test(
 );
 
 test(
-  "droplet deploy preserves the start failure and serving state when replacement cleanup fails",
-  { skip: skipDroplet },
+  "vps deploy preserves the start failure and serving state when replacement cleanup fails",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
     const options = {
@@ -5386,7 +5358,7 @@ test(
       ["log read fails", { STUB_LOGS: "1" }],
       ["forced removal fails", { STUB_FORCE_RM_FAIL: "api-*" }],
     ]) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         ...options,
         env: { STUB_RUN_EXIT: "125", ...env },
       });
@@ -5452,11 +5424,11 @@ test(
 );
 
 test(
-  "droplet deploy removes the replacement and stops nothing when docker create fails",
-  { skip: skipDroplet },
+  "vps deploy removes the replacement and stops nothing when docker create fails",
+  { skip: skipVps },
   (t) => {
     const route = "# old route\n";
-    const result = runDroplet(t, udpArgs, {
+    const result = runVps(t, udpArgs, {
       old: ["old1"],
       route,
       state: `${olderImage}\n`,
@@ -5483,8 +5455,8 @@ test(
 );
 
 test(
-  "droplet deploy validates the decimal health timeout before the UDP handoff",
-  { skip: skipDroplet },
+  "vps deploy validates the decimal health timeout before the UDP handoff",
+  { skip: skipVps },
   (t) => {
     const options = {
       old: ["old1"],
@@ -5501,14 +5473,14 @@ test(
       "9223372037",
       "999999999999999999999999",
     ]) {
-      const result = runDroplet(t, udpArgs, {
+      const result = runVps(t, udpArgs, {
         ...options,
-        env: { DROPLET_HEALTH_TIMEOUT: timeout },
+        env: { VPS_HEALTH_TIMEOUT: timeout },
       });
       assert.equal(result.status, 1, timeout);
       assert.match(
         result.stderr,
-        /DROPLET_HEALTH_TIMEOUT must be a whole number of seconds/,
+        /VPS_HEALTH_TIMEOUT must be a whole number of seconds/,
         timeout,
       );
       assert.deepEqual(result.calls, [""], timeout);
@@ -5525,9 +5497,9 @@ test(
       );
     }
 
-    const zero = runDroplet(t, udpArgs, {
+    const zero = runVps(t, udpArgs, {
       ...options,
-      env: { DROPLET_HEALTH_TIMEOUT: "000" },
+      env: { VPS_HEALTH_TIMEOUT: "000" },
     });
     assert.equal(zero.status, 1);
     assert.match(zero.stderr, /did not pass the health check within 0 seconds/);
@@ -5542,9 +5514,9 @@ test(
       [undefined, 120],
       ["", 120],
     ]) {
-      const result = runDroplet(t, udpArgs, {
+      const result = runVps(t, udpArgs, {
         ...options,
-        env: { DROPLET_HEALTH_TIMEOUT: timeout, STUB_STATUS: "exited" },
+        env: { VPS_HEALTH_TIMEOUT: timeout, STUB_STATUS: "exited" },
         stubs: { timeout: 'shift 2; exec "$@"' },
       });
       assert.equal(result.status, 1, timeout);
@@ -5562,19 +5534,19 @@ test(
 );
 
 test(
-  "droplet deploy preserves the serving route and image state when a probe outlives the deadline",
-  { skip: skipDroplet },
+  "vps deploy preserves the serving route and image state when a probe outlives the deadline",
+  { skip: skipVps },
   (t) => {
     for (const args of [httpArgs, udpArgs]) {
       const route = "# old route\n";
       const current = `${olderImage}\n`;
       const previous = `${oldestImage}\n`;
-      const result = runDroplet(t, args, {
+      const result = runVps(t, args, {
         old: ["old1"],
         route,
         state: current,
         previous,
-        env: { DROPLET_HEALTH_TIMEOUT: "1" },
+        env: { VPS_HEALTH_TIMEOUT: "1" },
         stubs: { curl: "trap '' TERM; sleep 2; printf 200" },
         watchdog: 3000,
       });
@@ -5602,17 +5574,17 @@ test(
 );
 
 test(
-  "droplet deploy bounds both inspections and the retry pause by the remaining health budget",
-  { skip: skipDroplet },
+  "vps deploy bounds both inspections and the retry pause by the remaining health budget",
+  { skip: skipVps },
   (t) => {
     for (const env of [
       { STUB_BLOCK_ON: "inspect*State.Status*" },
       { STUB_BLOCK_ON: "inspect*NetworkSettings*" },
       { STUB_HTTP_CODE: "503" },
     ]) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         env: {
-          DROPLET_HEALTH_TIMEOUT: "1",
+          VPS_HEALTH_TIMEOUT: "1",
           STUB_BLOCK_IGNORES_TERM: "1",
           ...env,
         },
@@ -5643,11 +5615,11 @@ test(
 );
 
 test(
-  "droplet deploy shares the deadline across a slow inspection and probe",
-  { skip: skipDroplet },
+  "vps deploy shares the deadline across a slow inspection and probe",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
-      env: { DROPLET_HEALTH_TIMEOUT: "1", STUB_STATUS_DELAY: "0.6" },
+    const result = runVps(t, undefined, {
+      env: { VPS_HEALTH_TIMEOUT: "1", STUB_STATUS_DELAY: "0.6" },
       stubs: { curl: "sleep 0.6; printf 204" },
       watchdog: 2600,
     });
@@ -5662,11 +5634,11 @@ test(
 );
 
 test(
-  "droplet deploy rejects a 2xx response observed after the deadline",
-  { skip: skipDroplet },
+  "vps deploy rejects a 2xx response observed after the deadline",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
-      env: { DROPLET_HEALTH_TIMEOUT: "1" },
+    const result = runVps(t, undefined, {
+      env: { VPS_HEALTH_TIMEOUT: "1" },
       stubs: {
         // Simulate the command returning before its timer is handled.
         timeout: 'shift 2; exec "$@"',
@@ -5683,54 +5655,50 @@ test(
   },
 );
 
-test(
-  "droplet deploy accepts only a 2xx health status",
-  { skip: skipDroplet },
-  (t) => {
-    for (const code of ["200", "204"]) {
-      const result = runDroplet(t, undefined, {
-        old: ["old1"],
-        env: { STUB_HTTP_CODE: code, DROPLET_HEALTH_TIMEOUT: "7" },
-        stubs: {
-          timeout: 'exec "$(PATH="${PATH#*:}" command -v timeout)" "$@"',
-        },
-      });
-      assert.equal(result.status, 0, code + result.stdout + result.stderr);
-      assert.ok(result.calls.some((call) => call.startsWith("docker stop")));
-      assert.ok(
-        result.calls.some((call) =>
-          call.startsWith("timeout --signal=KILL 5.00s curl "),
-        ),
-      );
-    }
-    for (const code of ["302", "307", "404", "500", "000"]) {
-      const result = runDroplet(t, undefined, {
-        old: ["old1"],
-        env: { STUB_HTTP_CODE: code },
-      });
-      assert.equal(result.status, 1, code);
-      assert.match(result.stderr, /did not pass the health check/, code);
-      assert.ok(
-        result.calls.some((call) => call.startsWith("docker rm --force api-")),
-        code,
-      );
-      assert.ok(
-        !result.calls.some((call) => call.startsWith("docker stop")),
-        code,
-      );
-      assert.equal(result.read("caddy/sites/api.caddy"), undefined, code);
-      assert.equal(result.read("state/api.current"), undefined, code);
-    }
-  },
-);
+test("vps deploy accepts only a 2xx health status", { skip: skipVps }, (t) => {
+  for (const code of ["200", "204"]) {
+    const result = runVps(t, undefined, {
+      old: ["old1"],
+      env: { STUB_HTTP_CODE: code, VPS_HEALTH_TIMEOUT: "7" },
+      stubs: {
+        timeout: 'exec "$(PATH="${PATH#*:}" command -v timeout)" "$@"',
+      },
+    });
+    assert.equal(result.status, 0, code + result.stdout + result.stderr);
+    assert.ok(result.calls.some((call) => call.startsWith("docker stop")));
+    assert.ok(
+      result.calls.some((call) =>
+        call.startsWith("timeout --signal=KILL 5.00s curl "),
+      ),
+    );
+  }
+  for (const code of ["302", "307", "404", "500", "000"]) {
+    const result = runVps(t, undefined, {
+      old: ["old1"],
+      env: { STUB_HTTP_CODE: code },
+    });
+    assert.equal(result.status, 1, code);
+    assert.match(result.stderr, /did not pass the health check/, code);
+    assert.ok(
+      result.calls.some((call) => call.startsWith("docker rm --force api-")),
+      code,
+    );
+    assert.ok(
+      !result.calls.some((call) => call.startsWith("docker stop")),
+      code,
+    );
+    assert.equal(result.read("caddy/sites/api.caddy"), undefined, code);
+    assert.equal(result.read("state/api.current"), undefined, code);
+  }
+});
 
-const skipRealCurlDroplet =
-  skipDroplet ||
+const skipRealCurlVps =
+  skipVps ||
   (spawnSync("curl", ["--version"]).status !== 0 && "curl is not installed");
 
 test(
-  "droplet deploy probes the replacement directly despite HTTP proxy settings",
-  { skip: skipRealCurlDroplet },
+  "vps deploy probes the replacement directly despite HTTP proxy settings",
+  { skip: skipRealCurlVps },
   async (t) => {
     for (const [name, response, noProxy] of [
       ["200 with an empty bypass list", 200, ""],
@@ -5764,7 +5732,7 @@ test(
         const route = "# old route\n";
         const current = `${olderImage}\n`;
         const previous = `${oldestImage}\n`;
-        const setup = setupDroplet(t, args, {
+        const setup = setupVps(t, args, {
           old: ["old1"],
           route,
           state: current,
@@ -5773,7 +5741,7 @@ test(
             curl: 'exec "$(PATH="${PATH#*:}" command -v curl)" --disable "$@"',
           },
         });
-        const result = await startDroplet(t, setup, args, {
+        const result = await startVps(t, setup, args, {
           STUB_ADDRESS: "127.0.0.1",
           http_proxy: `http://127.0.0.1:${proxy.address().port}`,
           NO_PROXY: noProxy,
@@ -5789,7 +5757,7 @@ test(
             setup.read("caddy/sites/api.caddy"),
             /reverse_proxy api-/,
           );
-          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), current);
         } else {
           assert.equal(result.status, 1, result.stdout + result.stderr);
@@ -5810,8 +5778,8 @@ test(
 );
 
 test(
-  "droplet deploy ignores curl defaults when probing replacement health",
-  { skip: skipRealCurlDroplet },
+  "vps deploy ignores curl defaults when probing replacement health",
+  { skip: skipRealCurlVps },
   async (t) => {
     const curlHome = scratch(t);
     writeFileSync(join(curlHome, ".curlrc"), "location\n");
@@ -5839,7 +5807,7 @@ test(
         args[2] = String(port);
         const current = `${olderImage}\n`;
         const previous = `${oldestImage}\n`;
-        const setup = setupDroplet(t, args, {
+        const setup = setupVps(t, args, {
           old: ["old1"],
           route: oldApiRoute,
           state: current,
@@ -5848,9 +5816,9 @@ test(
             curl: 'exec "$(PATH="${PATH#*:}" command -v curl)" "$@"',
           },
         });
-        const result = await startDroplet(t, setup, args, {
+        const result = await startVps(t, setup, args, {
           CURL_HOME: curlHome,
-          DROPLET_HEALTH_TIMEOUT: "4",
+          VPS_HEALTH_TIMEOUT: "4",
           STUB_ADDRESS: "127.0.0.1",
         }).done;
         const calls = setup.calls();
@@ -5879,9 +5847,9 @@ test(
           assert.equal(result.status, 0, output);
           assert.equal(
             route?.match(/reverse_proxy (\S+)/)?.[1],
-            `api-${dropletDeploymentUuid.replaceAll("-", "")}:${port}`,
+            `api-${vpsDeploymentUuid.replaceAll("-", "")}:${port}`,
           );
-          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), current);
           assert.ok(calls.some(isProxyLoad));
           assert.ok(calls.includes("docker rm old1"));
@@ -5892,11 +5860,11 @@ test(
 );
 
 test(
-  "droplet deploy restores the route when the proxy rejects it",
-  { skip: skipDroplet },
+  "vps deploy restores the route when the proxy rejects it",
+  { skip: skipVps },
   (t) => {
     const previous = "# old route\nold.example.com {\n}\n";
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       old: ["old1"],
       route: previous,
       env: { STUB_RELOAD: "1" },
@@ -5912,14 +5880,14 @@ test(
     );
     assert.ok(!result.calls.some((call) => call.startsWith("docker stop")));
     // Without a previous route, the new route file is removed.
-    const first = runDroplet(t, undefined, { env: { STUB_RELOAD: "1" } });
+    const first = runVps(t, undefined, { env: { STUB_RELOAD: "1" } });
     assert.equal(first.status, 1);
     assert.equal(first.read("caddy/sites/api.caddy"), undefined);
   },
 );
 
 const oldApiRoute = "api.example.com {\n\treverse_proxy api-old:8080\n}\n";
-const expectedApiDial = `api-${dropletDeploymentUuid.replaceAll("-", "")}:8080`;
+const expectedApiDial = `api-${vpsDeploymentUuid.replaceAll("-", "")}:8080`;
 const activeDial = (dir, hostname = "api.example.com") =>
   JSON.parse(
     readFileSync(join(dir, "active-caddy.json"), "utf8"),
@@ -5928,25 +5896,25 @@ const activeDial = (dir, hostname = "api.example.com") =>
   )?.handle[0].routes[0].handle[0].upstreams[0].dial;
 
 test(
-  "droplet deploy confirms a replacement from Caddy after losing the load result",
-  { skip: skipDroplet },
+  "vps deploy confirms a replacement from Caddy after losing the load result",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, httpArgs, {
+    const setup = setupVps(t, httpArgs, {
       old: ["old1"],
       route: oldApiRoute,
       state: `${olderImage}\n`,
       previous: `${oldestImage}\n`,
     });
-    const run = startDroplet(t, setup, httpArgs, {
+    const run = startVps(t, setup, httpArgs, {
       STUB_RELOAD: "lost-applied",
-      STUB_STATE_ON_STOP: dropletImage,
+      STUB_STATE_ON_STOP: vpsImage,
     });
     const result = await run.done;
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Confirmed the active reverse proxy route/);
     assert.equal(activeDial(setup.dir), expectedApiDial);
     assert.ok(setup.read("caddy/sites/api.caddy").includes(expectedApiDial));
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
     assert.deepEqual(
       setup.calls().filter((call) => /^docker rm /.test(call)),
@@ -5956,18 +5924,18 @@ test(
 );
 
 test(
-  "droplet deploy preserves both deployments when it cannot confirm a lost load",
-  { skip: skipDroplet },
+  "vps deploy preserves both deployments when it cannot confirm a lost load",
+  { skip: skipVps },
   async (t) => {
     for (const admin of ["active", "unavailable", "wrong-host", "wrong-port"]) {
       await t.test(admin, async (t) => {
-        const setup = setupDroplet(t, udpArgs, {
+        const setup = setupVps(t, udpArgs, {
           old: ["old1"],
           route: oldApiRoute,
           state: `${olderImage}\n`,
           previous: `${oldestImage}\n`,
         });
-        const run = startDroplet(t, setup, udpArgs, {
+        const run = startVps(t, setup, udpArgs, {
           STUB_RELOAD: "lost",
           STUB_ADMIN: admin,
         });
@@ -5983,7 +5951,7 @@ test(
         );
         assert.equal(
           setup.read(
-            `caddy/sites/api.caddy.previous.${dropletDeploymentUuid.replaceAll("-", "")}`,
+            `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
           ),
           oldApiRoute,
         );
@@ -6000,16 +5968,16 @@ test(
 );
 
 test(
-  "droplet deploy can switch after a lost load and fences the delayed request",
-  { skip: skipDroplet },
+  "vps deploy can switch after a lost load and fences the delayed request",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, udpArgs, {
+    const setup = setupVps(t, udpArgs, {
       old: ["old1"],
       route: oldApiRoute,
       state: `${olderImage}\n`,
       previous: `${oldestImage}\n`,
     });
-    const first = startDroplet(t, setup, udpArgs, { STUB_RELOAD: "lost" });
+    const first = startVps(t, setup, udpArgs, { STUB_RELOAD: "lost" });
     assert.equal((await first.done).status, 1);
     const retained = setup
       .calls()
@@ -6021,7 +5989,7 @@ test(
     const nextUuid = "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
     writeFileSync(join(setup.dir, "id-source"), nextUuid);
     const nextArgs = [udpArgs[0], concurrentImage, ...udpArgs.slice(2)];
-    const next = startDroplet(t, setup, nextArgs, {
+    const next = startVps(t, setup, nextArgs, {
       STUB_OLD_IDS: `old1 ${retained}`,
       STUB_RUNNING_IDS: retained,
     });
@@ -6053,8 +6021,8 @@ test(
 );
 
 test(
-  "droplet deploy fails and keeps the route when a route step fails",
-  { skip: skipDroplet },
+  "vps deploy fails and keeps the route when a route step fails",
+  { skip: skipVps },
   (t) => {
     const previous = "# old route\nold.example.com {\n}\n";
     const current = `ghcr.io/delinoio/mono/api@sha256:${"0".repeat(64)}\n`;
@@ -6085,7 +6053,7 @@ test(
       },
     ];
     for (const { name, message, stubs, prepare } of cases) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         old: ["old1"],
         route: previous,
         state: current,
@@ -6118,15 +6086,15 @@ test(
 );
 
 test(
-  "droplet deploy fails and keeps the route directory when it blocks a UDP deployment",
-  { skip: skipDroplet },
+  "vps deploy fails and keeps the route directory when it blocks a UDP deployment",
+  { skip: skipVps },
   (t) => {
     const current = `${olderImage}\n`;
     const previous = `${oldestImage}\n`;
     const sentinel = "keep this file\n";
     const sites = "caddy/sites";
     const route = `${sites}/api.caddy`;
-    const result = runDroplet(t, udpArgs, {
+    const result = runVps(t, udpArgs, {
       old: ["old1"],
       state: current,
       previous,
@@ -6161,13 +6129,13 @@ test(
 );
 
 test(
-  "droplet deploy prints the replacement logs before it removes it when the route fails",
-  { skip: skipDroplet },
+  "vps deploy prints the replacement logs before it removes it when the route fails",
+  { skip: skipVps },
   (t) => {
     // A failing `docker logs` must neither stop the cleanup nor change the
     // verdict.
     for (const logs of ["0", "1"]) {
-      const result = runDroplet(t, undefined, {
+      const result = runVps(t, undefined, {
         old: ["old1"],
         env: { STUB_RELOAD: "1", STUB_LOGS: logs },
       });
@@ -6187,15 +6155,15 @@ test(
   },
 );
 
-// Starts droplet-deploy.sh without waiting for it, for the fixtures that run
+// Starts vps-deploy.sh without waiting for it, for the fixtures that run
 // several deployments at once. The promise resolves with the exit status and
 // the output; the process and its process group are killed when the test ends,
 // so that a blocked stub does not keep the test runner alive after a failure.
-function startDroplet(t, setup, args, env = {}) {
+function startVps(t, setup, args, env = {}) {
   const { child, done } = spawnProcessGroup(t, "bash", ["-s", "--", ...args], {
     env: setup.spawnEnv(env),
   });
-  child.stdin.end(readFileSync(dropletDeploy, "utf8"));
+  child.stdin.end(readFileSync(vpsDeploy, "utf8"));
   return { child, done };
 }
 
@@ -6210,7 +6178,7 @@ async function waitFor(condition, what) {
 }
 
 // The contender must encounter the held lock before the test releases it.
-async function startContendingDroplet(t, setup, args, lockName, env = {}) {
+async function startContendingVps(t, setup, args, lockName, env = {}) {
   const bin = join(setup.dir, "lock-probe-bin");
   const marker = join(setup.dir, "lock-contended");
   mkdirSync(bin);
@@ -6231,7 +6199,7 @@ fi
 exec "$STUB_REAL_FLOCK" "$@"`,
   );
 
-  const run = startDroplet(t, setup, args, {
+  const run = startVps(t, setup, args, {
     PATH: `${bin}${delimiter}${setup.spawnEnv().PATH}`,
     STUB_EXPECTED_LOCK: join(setup.deployRoot, "state", lockName),
     STUB_REAL_FLOCK: realFlock,
@@ -6264,17 +6232,17 @@ printf 200`;
 const concurrentImage = `ghcr.io/delinoio/mono/api@sha256:${"f".repeat(64)}`;
 
 test(
-  "droplet deploy serializes concurrent deployments of one service",
-  { skip: skipDroplet },
+  "vps deploy serializes concurrent deployments of one service",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, undefined, {
+    const setup = setupVps(t, undefined, {
       old: ["old1"],
       stubs: { curl: blockingCurl },
     });
-    const first = startDroplet(
+    const first = startVps(
       t,
       setup,
-      ["api", dropletImage, "8080", "api.example.com", "http1", "none"],
+      ["api", vpsImage, "8080", "api.example.com", "http1", "none"],
       { STUB_BLOCK: "1" },
     );
     // The first run holds the lock once it waits for its health check.
@@ -6284,7 +6252,7 @@ test(
     );
     // The second run is the direct rollback of the documentation: another
     // image of the same service while the first deployment still runs.
-    const second = await startContendingDroplet(
+    const second = await startContendingVps(
       t,
       setup,
       ["api", concurrentImage, "8080", "api.example.com", "http1", "none"],
@@ -6319,7 +6287,7 @@ test(
       2,
     );
     assert.equal(setup.read("state/api.current"), `${concurrentImage}\n`);
-    assert.equal(setup.read("state/api.previous"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.previous"), `${vpsImage}\n`);
     assert.equal(setup.read("caddy/sites/api.caddy.new"), undefined);
     assert.deepEqual(readdirSync(join(setup.deployRoot, "caddy/sites")), [
       "api.caddy",
@@ -6328,17 +6296,17 @@ test(
 );
 
 test(
-  "droplet deploy gives up without a change when the lock stays held",
-  { skip: skipDroplet },
+  "vps deploy gives up without a change when the lock stays held",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, undefined, {
+    const setup = setupVps(t, undefined, {
       old: ["old1"],
       stubs: { curl: blockingCurl },
     });
-    const first = startDroplet(
+    const first = startVps(
       t,
       setup,
-      ["api", dropletImage, "8080", "api.example.com", "http1", "none"],
+      ["api", vpsImage, "8080", "api.example.com", "http1", "none"],
       { STUB_BLOCK: "1" },
     );
     await waitFor(
@@ -6346,11 +6314,11 @@ test(
       "the first deployment to reach its health check",
     );
     const before = setup.calls();
-    const second = await startDroplet(
+    const second = await startVps(
       t,
       setup,
       ["api", concurrentImage, "8080", "api.example.com", "http1", "none"],
-      { DROPLET_LOCK_TIMEOUT: "1" },
+      { VPS_LOCK_TIMEOUT: "1" },
     ).done;
     assert.equal(second.status, 1);
     assert.match(
@@ -6360,15 +6328,15 @@ test(
     assert.deepEqual(setup.calls(), before);
     writeFileSync(join(setup.dir, "release"), "");
     assert.equal((await first.done).status, 0);
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
   },
 );
 
 test(
-  "droplet deploy does not make deployments of different services wait",
-  { skip: skipDroplet },
+  "vps deploy does not make deployments of different services wait",
+  { skip: skipVps },
   async (t) => {
-    const setup = setupDroplet(t, undefined, {
+    const setup = setupVps(t, undefined, {
       old: ["old1"],
       stubs: { curl: blockingCurl },
       prepare: (deployRoot) =>
@@ -6377,17 +6345,17 @@ test(
           "LOG_LEVEL=info\n",
         ),
     });
-    const first = startDroplet(
+    const first = startVps(
       t,
       setup,
-      ["api", dropletImage, "8080", "api.example.com", "http1", "none"],
+      ["api", vpsImage, "8080", "api.example.com", "http1", "none"],
       { STUB_BLOCK: "1" },
     );
     await waitFor(
       () => setup.calls().some((call) => call.startsWith("curl")),
       "the first deployment to reach its health check",
     );
-    const other = await startDroplet(t, setup, [
+    const other = await startVps(t, setup, [
       "worker",
       concurrentImage,
       "9000",
@@ -6403,10 +6371,10 @@ test(
 );
 
 test(
-  "droplet deploy fails before any change when the lock file cannot be opened",
-  { skip: skipDroplet },
+  "vps deploy fails before any change when the lock file cannot be opened",
+  { skip: skipVps },
   (t) => {
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       // A directory in the place of the lock file.
       prepare: (deployRoot) => {
         mkdirSync(join(deployRoot, "state", "api.lock"), { recursive: true });
@@ -6419,17 +6387,13 @@ test(
 );
 
 test(
-  "droplet deploy rejects bad arguments and configuration before any change",
-  { skip: skipDroplet },
+  "vps deploy rejects bad arguments and configuration before any change",
+  { skip: skipVps },
   (t) => {
-    const image = dropletImage;
+    const image = vpsImage;
     for (const [args, options, message] of [
-      [["api", image, "8080"], {}, /usage: droplet-deploy\.sh/],
-      [
-        ["api", image, "8080", "api.example.com"],
-        {},
-        /usage: droplet-deploy\.sh/,
-      ],
+      [["api", image, "8080"], {}, /usage: vps-deploy\.sh/],
+      [["api", image, "8080", "api.example.com"], {}, /usage: vps-deploy\.sh/],
       [
         ["api", image, "8080", "api.example.com", "h2", "none"],
         {},
@@ -6514,14 +6478,14 @@ test(
         /sets ADDR/,
       ],
     ]) {
-      const result = runDroplet(t, args, options);
+      const result = runVps(t, args, options);
       const label = JSON.stringify([args, options]);
       assert.notEqual(result.status, 0, label);
       assert.match(result.stderr, message, label);
       assert.deepEqual(result.calls, [""], label);
     }
     // A 63-character label is the longest valid one and passes validation.
-    const valid = runDroplet(
+    const valid = runVps(
       t,
       ["api", image, "8080", `${"a".repeat(63)}.example.com`, "http1", "none"],
       {},
@@ -6579,10 +6543,7 @@ function provisionFixture(
   const dockerCalls = join(dir, "docker-calls");
   const route = join(dir, "caddy", "sites", "api.caddy");
   const dockerEnv = provisioningDockerEnv(dir, endpoint);
-  const source = readFileSync(
-    join(root, "scripts/droplet/provision.sh"),
-    "utf8",
-  );
+  const source = readFileSync(join(root, "scripts/vps/provision.sh"), "utf8");
   // Keep privileged writes in the fixture and bypass the root check.
   writeFileSync(
     provision,
@@ -6719,7 +6680,7 @@ touch "$2/caddy-started"
           PROVISION_APT_STATUS: String(aptStatus),
           PROVISION_NETWORK_MISSING: String(networkMissing),
           PROVISION_DAEMON_DOWN: String(daemonDown),
-          DROPLET_PROXY_LOCK_TIMEOUT: "0",
+          VPS_PROXY_LOCK_TIMEOUT: "0",
           ...env,
         },
       },
@@ -6914,8 +6875,8 @@ test(
     ]);
     await waitFor(() => existsSync(ready), "the proxy lock to be held");
     const run = fixture.start({
-      DROPLET_PROXY_LOCK_TIMEOUT: "",
-      DROPLET_LOCK_TIMEOUT: "20",
+      VPS_PROXY_LOCK_TIMEOUT: "",
+      VPS_LOCK_TIMEOUT: "20",
     });
     await waitForLockWait(run, "provisioning to wait for the proxy lock");
     assert.deepEqual(fixture.calls(), [queryDockerUnit]);
@@ -6975,7 +6936,7 @@ test(
 
 // --- start-caddy.sh --------------------------------------------------------
 
-const startCaddy = join(root, "scripts/droplet/start-caddy.sh");
+const startCaddy = join(root, "scripts/vps/start-caddy.sh");
 const caddyImage = `caddy:2.11.9@sha256:${"c".repeat(64)}`;
 
 // Runs start-caddy.sh against a stubbed `docker`. Stub behavior:
@@ -7250,7 +7211,7 @@ function reloadCaddyUnderLock(setup, env = {}) {
 
 test(
   "start-caddy blocks a retained route after a lost load until deployment reconciles it",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
     const oldState = {
       old: ["old1"],
@@ -7259,12 +7220,12 @@ test(
       previous: `${oldestImage}\n`,
     };
     for (const existing of [true, false]) {
-      const setup = setupDroplet(t, httpArgs, existing ? oldState : {});
-      const lost = executeDroplet(setup, httpArgs, { STUB_RELOAD: "lost" });
+      const setup = setupVps(t, httpArgs, existing ? oldState : {});
+      const lost = executeVps(setup, httpArgs, { STUB_RELOAD: "lost" });
       assert.equal(lost.status, 1, lost.stderr);
       assert.match(lost.stderr, /route switch for api is unresolved/);
       const site = "caddy/sites/api.caddy";
-      const backup = `${site}.previous.${dropletDeploymentUuid.replaceAll("-", "")}`;
+      const backup = `${site}.previous.${vpsDeploymentUuid.replaceAll("-", "")}`;
       const paths = [site, backup, "state/api.current", "state/api.previous"];
       const before = paths.map(setup.read);
       const liveFile = join(setup.dir, "active-caddy.json");
@@ -7292,11 +7253,11 @@ test(
 
       const retryUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
       writeFileSync(join(setup.dir, "id-source"), `${retryUuid}\n`);
-      const retry = executeDroplet(setup, httpArgs, {}, undefined);
+      const retry = executeVps(setup, httpArgs, {}, undefined);
       assert.equal(retry.status, 0, retry.stderr);
       const dial = `api-${retryUuid.replaceAll("-", "")}:8080`;
       assert.equal(activeDial(setup.dir), dial);
-      assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+      assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
       assert.equal(
         setup.read("state/api.previous"),
         existing ? oldState.state : undefined,
@@ -7326,9 +7287,9 @@ test(
 
 test(
   "start-caddy blocks removal of a live service route",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const setup = setupDroplet(t, httpArgs, { route: oldApiRoute });
+    const setup = setupVps(t, httpArgs, { route: oldApiRoute });
     rmSync(join(setup.deployRoot, "caddy/sites/api.caddy"));
     mkdirSync(join(setup.deployRoot, "state"));
     const result = reloadCaddyUnderLock(setup);
@@ -7346,9 +7307,9 @@ test(
 
 test(
   "start-caddy fails closed on an unusable candidate or live snapshot",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const setup = setupDroplet(t, httpArgs, {
+    const setup = setupVps(t, httpArgs, {
       route: oldApiRoute,
       state: `${olderImage}\n`,
     });
@@ -7406,9 +7367,9 @@ test(
 
 test(
   "start-caddy rejects a stale tag without applying the candidate",
-  { skip: skipDroplet },
+  { skip: skipVps },
   (t) => {
-    const setup = setupDroplet(t, httpArgs, {
+    const setup = setupVps(t, httpArgs, {
       route: oldApiRoute,
       state: `${olderImage}\n`,
     });
@@ -7732,7 +7693,7 @@ test("start-caddy rejects bad usage before any change", { skip }, (t) => {
 
 // --- configure-docker-logs.sh ----------------------------------------------
 
-const configureLogs = join(root, "scripts/droplet/configure-docker-logs.sh");
+const configureLogs = join(root, "scripts/vps/configure-docker-logs.sh");
 
 // The configuration and the stub daemon's driver persist across runs.
 function logsFixture(
@@ -8386,11 +8347,11 @@ test("start-caddy rejects a bad readiness setting", { skip }, (t) => {
 });
 
 // The proxy lock `state/.proxy.lock` serializes the route change and the
-// proxy reload of every service on the Droplet. The tests below pause the
+// proxy reload of every service on the VPS. The tests below pause the
 // first deployment inside the admin POST (STUB_BLOCK_ON, released by the
 // `release-docker` file) and start the deployment of another service.
 const skipProxyLock =
-  skipDroplet || (!hasPgrep && "pgrep is not installed (procps is missing)");
+  skipVps || (!hasPgrep && "pgrep is not installed (procps is missing)");
 // Waits until the run waits for the proxy lock: its `flock` child process is
 // alive only while the lock is held by another process, because the service
 // lock of the run was free.
@@ -8412,14 +8373,7 @@ const workerArgs = [
   "http1",
   "none",
 ];
-const apiArgs = [
-  "api",
-  dropletImage,
-  "8080",
-  "api.example.com",
-  "http1",
-  "none",
-];
+const apiArgs = ["api", vpsImage, "8080", "api.example.com", "http1", "none"];
 
 // A `mv` stub that records its calls (like every stub) and then runs the real
 // `mv`, so that a test can see when a route file is restored.
@@ -8428,13 +8382,13 @@ const loggingMv = 'exec "$(command -v -p mv)" "$@"';
 // Starts the deployment of `api` and pauses it inside the proxy reload, with
 // the route of `api` already installed. Returns the setup and the run.
 async function startPausedApiReload(t, env = {}) {
-  const setup = setupDroplet(t, apiArgs, {
+  const setup = setupVps(t, apiArgs, {
     route: "# previous api route\n",
     stubs: { mv: loggingMv },
     prepare: (deployRoot) =>
       writeFileSync(join(deployRoot, "env", "worker.env"), "LOG_LEVEL=info\n"),
   });
-  const first = startDroplet(t, setup, apiArgs, {
+  const first = startVps(t, setup, apiArgs, {
     STUB_BLOCK_ON: "exec -i *",
     ...env,
   });
@@ -8446,13 +8400,13 @@ async function startPausedApiReload(t, env = {}) {
 }
 
 test(
-  "droplet deploy cleans up an HTTP replacement on a signal while waiting for the proxy lock",
-  { skip: skipDroplet },
+  "vps deploy cleans up an HTTP replacement on a signal while waiting for the proxy lock",
+  { skip: skipVps },
   async (t) => {
     const route = "# old route\n";
     const state = `${olderImage}\n`;
     const previous = `${oldestImage}\n`;
-    const setup = setupDroplet(t, httpArgs, {
+    const setup = setupVps(t, httpArgs, {
       old: ["old1"],
       route,
       state,
@@ -8467,7 +8421,7 @@ test(
       ready,
     ]);
     await waitFor(() => existsSync(ready), "the proxy lock to be held");
-    const run = await startContendingDroplet(t, setup, httpArgs, ".proxy.lock");
+    const run = await startContendingVps(t, setup, httpArgs, ".proxy.lock");
     run.child.kill("SIGTERM");
     lock.child.stdin.end("release\n");
     assert.equal((await lock.done).status, 0);
@@ -8490,8 +8444,8 @@ test(
 );
 
 test(
-  "droplet deploy checks replacement health again after acquiring the proxy lock",
-  { skip: skipDroplet },
+  "vps deploy checks replacement health again after acquiring the proxy lock",
+  { skip: skipVps },
   async (t) => {
     for (const { name, udp = "none", code, blockStatus, signal } of [
       { name: "HTTP replacement becomes unhealthy", code: "503" },
@@ -8505,7 +8459,7 @@ test(
         const state = `${olderImage}\n`;
         const previous = `${oldestImage}\n`;
         const args = [...httpArgs.slice(0, -1), udp];
-        const setup = setupDroplet(t, args, {
+        const setup = setupVps(t, args, {
           old: ["old1"],
           route,
           state,
@@ -8530,14 +8484,14 @@ cat "$response"`,
           ready,
         ]);
         await waitFor(() => existsSync(ready), "the proxy lock to be held");
-        const run = await startContendingDroplet(
+        const run = await startContendingVps(
           t,
           setup,
           args,
           ".proxy.lock",
           blockStatus
             ? {
-                DROPLET_HEALTH_TIMEOUT: "1",
+                VPS_HEALTH_TIMEOUT: "1",
                 STUB_BLOCK_ON: "inspect*State.Status*",
                 STUB_BLOCK_AFTER_PROXY_WAIT: "1",
                 STUB_BLOCK_IGNORES_TERM: "1",
@@ -8597,7 +8551,7 @@ cat "$response"`,
               calls.lastIndexOf(probes[1]),
           );
           assert.notEqual(setup.read(routePath), route);
-          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(setup.read("state/api.previous"), state);
           assert.ok(calls.includes("docker rm old1"));
           return;
@@ -8638,11 +8592,11 @@ cat "$response"`,
 );
 
 test(
-  "droplet deploy serializes the route changes and proxy reloads of different services",
-  { skip: skipDroplet },
+  "vps deploy serializes the route changes and proxy reloads of different services",
+  { skip: skipVps },
   async (t) => {
     const { setup, first } = await startPausedApiReload(t);
-    const second = await startContendingDroplet(
+    const second = await startContendingVps(
       t,
       setup,
       workerArgs,
@@ -8665,15 +8619,15 @@ test(
       setup.read("caddy/sites/worker.caddy"),
       /worker\.example\.com/,
     );
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
     assert.equal(setup.read("state/worker.current"), `${concurrentImage}\n`);
     assert.equal(setup.calls().filter(isProxyLoad).length, 2);
   },
 );
 
 test(
-  "droplet deploy blocks another service from activating an unresolved route",
-  { skip: skipDroplet },
+  "vps deploy blocks another service from activating an unresolved route",
+  { skip: skipVps },
   async (t) => {
     for (const existing of [true, false]) {
       await t.test(
@@ -8685,7 +8639,7 @@ test(
           const worker = existing
             ? [...workerArgs.slice(0, -1), "9001"]
             : workerArgs;
-          const setup = setupDroplet(t, apiArgs, {
+          const setup = setupVps(t, apiArgs, {
             route: existing ? oldApiRoute : undefined,
             state: existing ? `${olderImage}\n` : undefined,
             previous: existing ? `${oldestImage}\n` : undefined,
@@ -8694,7 +8648,7 @@ test(
             },
           });
           if (existing) {
-            const seed = executeDroplet(setup, [
+            const seed = executeVps(setup, [
               worker[0],
               olderImage,
               ...worker.slice(2),
@@ -8702,7 +8656,7 @@ test(
             assert.equal(seed.status, 0, seed.stderr);
           }
 
-          const lost = executeDroplet(setup, apiArgs, {
+          const lost = executeVps(setup, apiArgs, {
             STUB_RELOAD: "lost",
             STUB_OLD_IDS: existing ? "old1" : "",
           });
@@ -8712,7 +8666,7 @@ test(
             .find((call) => call.startsWith("docker run "))
             .match(/ --name (\S+)/)[1];
           const apiSite = "caddy/sites/api.caddy";
-          const backupSuffix = `.previous.${dropletDeploymentUuid.replaceAll("-", "")}`;
+          const backupSuffix = `.previous.${vpsDeploymentUuid.replaceAll("-", "")}`;
           const backup = apiSite + backupSuffix;
           const paths = [
             apiSite,
@@ -8733,7 +8687,7 @@ test(
           assert.match(before[0], /reverse_proxy api-/);
           assert.equal(before[1], existing ? oldApiRoute : undefined);
 
-          const rejected = executeDroplet(setup, worker, workerEnv);
+          const rejected = executeVps(setup, worker, workerEnv);
           assert.equal(rejected.status, 1, rejected.stderr);
           assert.match(
             rejected.stderr,
@@ -8767,15 +8721,15 @@ test(
 
           const uuid = "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
           writeFileSync(join(setup.dir, "id-source"), uuid);
-          const recovered = executeDroplet(setup, apiArgs, {
+          const recovered = executeVps(setup, apiArgs, {
             STUB_OLD_IDS: existing ? `old1 ${retained}` : retained,
-            STUB_STATE_ON_STOP: dropletImage,
+            STUB_STATE_ON_STOP: vpsImage,
           });
           assert.equal(recovered.status, 0, recovered.stderr);
           const apiDial = `api-${uuid.replaceAll("-", "")}:8080`;
           assert.equal(activeDial(setup.dir), apiDial);
           assert.equal(activeDial(setup.dir, worker[3]), workerDial);
-          assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
           assert.equal(
             setup.read("state/api.previous"),
             existing ? `${olderImage}\n` : undefined,
@@ -8783,7 +8737,7 @@ test(
           assert.equal(setup.read(backup), undefined);
           assert.ok(recovered.calls.includes(`docker rm ${retained}`));
 
-          const retry = executeDroplet(setup, worker, workerEnv);
+          const retry = executeVps(setup, worker, workerEnv);
           assert.equal(retry.status, 0, retry.stderr);
           assert.equal(
             setup.read("state/worker.current"),
@@ -8801,17 +8755,17 @@ test(
 );
 
 test(
-  "droplet deploy blocks removal of another live route",
-  { skip: skipDroplet },
+  "vps deploy blocks removal of another live route",
+  { skip: skipVps },
   (t) => {
-    const setup = setupDroplet(t, apiArgs, {
+    const setup = setupVps(t, apiArgs, {
       route: oldApiRoute,
       prepare: (root) => {
         rmSync(join(root, "caddy/sites/api.caddy"));
         writeFileSync(join(root, "env/worker.env"), "LOG_LEVEL=info\n");
       },
     });
-    const result = executeDroplet(setup, workerArgs);
+    const result = executeVps(setup, workerArgs);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /changes the route for 'api\.example\.com'/);
     assert.ok(!result.calls.some(isProxyLoad));
@@ -8821,8 +8775,8 @@ test(
 );
 
 test(
-  "droplet deploy rejects the route when the live Caddy snapshot cannot be checked",
-  { skip: skipDroplet },
+  "vps deploy rejects the route when the live Caddy snapshot cannot be checked",
+  { skip: skipVps },
   (t) => {
     for (const [snapshot, diagnostic] of [
       ["unavailable", /could not read the live Caddy configuration and tag/],
@@ -8830,7 +8784,7 @@ test(
       ["invalid-json", /could not compare managed hostname targets/],
       ["unknown-routes", /could not compare managed hostname targets/],
     ]) {
-      const result = runDroplet(t, apiArgs, {
+      const result = runVps(t, apiArgs, {
         route: oldApiRoute,
         state: `${olderImage}\n`,
         env: { STUB_ADMIN_SNAPSHOT: snapshot },
@@ -8853,13 +8807,13 @@ test(
 );
 
 test(
-  "droplet deploy restores a rejected route before another service adapts the Caddyfile",
-  { skip: skipDroplet },
+  "vps deploy restores a rejected route before another service adapts the Caddyfile",
+  { skip: skipVps },
   async (t) => {
     const { setup, first } = await startPausedApiReload(t, {
       STUB_RELOAD: "1",
     });
-    const second = await startContendingDroplet(
+    const second = await startContendingVps(
       t,
       setup,
       workerArgs,
@@ -8895,12 +8849,12 @@ test(
 );
 
 test(
-  "droplet deploy changes no route when the proxy lock stays held",
-  { skip: skipDroplet },
+  "vps deploy changes no route when the proxy lock stays held",
+  { skip: skipVps },
   async (t) => {
     const { setup, first } = await startPausedApiReload(t);
-    const second = await startDroplet(t, setup, workerArgs, {
-      DROPLET_PROXY_LOCK_TIMEOUT: "1",
+    const second = await startVps(t, setup, workerArgs, {
+      VPS_PROXY_LOCK_TIMEOUT: "1",
     }).done;
     assert.equal(second.status, 1, second.stderr);
     assert.match(
@@ -8923,16 +8877,16 @@ test(
     writeFileSync(join(setup.dir, "release-docker"), "");
     assert.equal((await first.done).status, 0);
     assert.match(setup.read("caddy/sites/api.caddy"), /api\.example\.com/);
-    assert.equal(setup.read("state/api.current"), `${dropletImage}\n`);
+    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
   },
 );
 
 test(
-  "droplet deploy changes no route when the proxy lock file cannot be opened",
-  { skip: skipDroplet },
+  "vps deploy changes no route when the proxy lock file cannot be opened",
+  { skip: skipVps },
   (t) => {
     const route = "# previous api route\n";
-    const result = runDroplet(t, undefined, {
+    const result = runVps(t, undefined, {
       route,
       // A directory in the place of the proxy lock file.
       prepare: (deployRoot) => {

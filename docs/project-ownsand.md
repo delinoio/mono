@@ -14,7 +14,7 @@ Success criterion: on one Linux, one macOS and one Windows device, an organizati
 
 Paths marked `planned` do not exist yet. Create each path, its workspace membership and its validation scripts in the change that starts its runtime implementation.
 
-- `servers/ownsand-api/`: Go control plane on the shared DigitalOcean Droplet, served at `https://ownsand.api.delino.io`. It also serves the relay fallback of the data path and STUN on UDP port 3478.
+- `servers/ownsand-api/`: Go control plane on the shared VPS, served at `https://ownsand.api.delino.io`. It also serves the relay fallback of the data path and STUN on UDP port 3478.
 - `cmds/ownsand-agent/`: Go device agent that runs on each enrolled host.
 - `cmds/ownsand-guest/`: Go helper that runs inside each sandbox guest and serves exec and file requests from the device agent.
 - `cmds/ownsand/`: Go command-line interface for people and programs.
@@ -24,7 +24,7 @@ Paths marked `planned` do not exist yet. Create each path, its workspace members
 - `packages/ownsand-sdk/`: TypeScript SDK (workspace package `ownsand-sdk`, not published).
 - `go/ownsand/`: Go SDK: the client in the package root and the shared data path packages in its subpackages. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
 
-The project has one hosted server deployable (the control plane on the shared DigitalOcean Droplet), one static site (the web console) and three distributed programs (the device agent, the guest helper and the CLI). The project has no `crates` paths.
+The project has one hosted server deployable (the control plane on the shared VPS), one static site (the web console) and three distributed programs (the device agent, the guest helper and the CLI). The project has no `crates` paths.
 
 ## Domain Contract Documents
 
@@ -41,7 +41,7 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 | Component ID      | Path                        | Kind                  | Production origin or distribution              |
 | ----------------- | --------------------------- | --------------------- | ---------------------------------------------- |
-| `ownsand-api`     | `servers/ownsand-api/`      | Droplet server        | `https://ownsand.api.delino.io`                |
+| `ownsand-api`     | `servers/ownsand-api/`      | VPS server            | `https://ownsand.api.delino.io`                |
 | `ownsand-console` | `apps/ownsand/`             | Cloudflare Pages site | `https://ownsand.delino.io`                    |
 | `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary   | GitHub Release, signed manifest, self-updating |
 | `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary   | Installed into each guest image                |
@@ -54,10 +54,10 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 - The public API is OwnSand's own Connect RPC API in the protobuf package `delino.ownsand.v1`. It is not compatible with the E2B API. The [protos contract](protos-ownsand-api-contract.md) owns every service, message and enum.
 - Every business flow between components uses Connect RPC or the protobuf framing that the protos contract defines. Plain HTTP endpoints are limited to operational endpoints such as health checks.
-- Hosting facts: `ownsand-api` runs as a Docker container on the shared DigitalOcean Droplet. The Caddy reverse proxy on the Droplet terminates TLS and proxies to the container over HTTP/2 without TLS (h2c), and keeps long-lived streams; the [control plane contract](servers-ownsand-api-foundation.md#runtime-and-language) records the requirements of the route. The container publishes UDP port 3478 for STUN, so the [deployment workflow](repository-workflow-contract.md#droplet) stops the old container before it starts the new one.
+- Hosting facts: `ownsand-api` runs as a Docker container on the shared VPS. The Caddy reverse proxy on the VPS terminates TLS and proxies to the container over HTTP/2 without TLS (h2c), and keeps long-lived streams; the [control plane contract](servers-ownsand-api-foundation.md#runtime-and-language) records the requirements of the route. The container publishes UDP port 3478 for STUN, so the [deployment workflow](repository-workflow-contract.md#vps) stops the old container before it starts the new one.
 - Public RPCs that callers reach through `https://ownsand.api.delino.io`, including the relay RPCs, must be unary or server-streaming, so that clients without client or bidirectional streams can use them. Client-streaming RPCs are not used, because browser clients cannot send them. Only the device-facing `RelayAgentService.Connect` and `AgentService.Channel` (a recorded Connect bidirectional stream; only its WebSocket fallback stays open) are bidirectional and need HTTP/2 from end to end. Relay server streams send keepalive events and normally rotate before 14 minutes. The control plane enforces a response-write deadline for stalled readers. See [Relay streams](servers-ownsand-api-foundation.md#relay-streams) for both deadlines and the [protos contract](protos-ownsand-api-contract.md#exec) for resumption. The [control plane contract](servers-ownsand-api-foundation.md#agent-channel) records the transport of the long-lived agent channel.
 - Exec streams and file transfers use a peer-to-peer WebRTC data channel between the caller (SDK or CLI) and the device agent when ICE succeeds. The control plane does the signaling. When the peer-to-peer connection fails, the caller gets a relay grant from the control plane and uses the relay RPCs of the control plane, which forward the same frames to the agent over the agent's relay connection. The relay does not store payloads.
-- Traffic placement: traffic whose volume grows with sandbox content (exec output and file contents) uses the peer-to-peer path first. The relay carries it only as a fallback, on a separate relay connection, never on the agent channel, so that content does not delay commands, heartbeats and revocations. Relay traffic leaves the Droplet once, toward the caller for exec output and file reads, or toward the agent for file writes. DigitalOcean bills Droplet outbound transfer beyond the pooled allowance at $0.01 per GiB and does not bill inbound transfer ([DigitalOcean bandwidth billing](https://docs.digitalocean.com/platform/billing/bandwidth/)), and the relay shares the Droplet with the other servers, so the [relay limits](servers-ownsand-api-foundation.md#relay-streams) bound its share. A new data flow whose volume grows with sandbox content must use the peer-to-peer path, the relay or R2 signed URLs, never the API RPCs or the agent channel.
+- Traffic placement: traffic whose volume grows with sandbox content (exec output and file contents) uses the peer-to-peer path first. The relay carries it only as a fallback, on a separate relay connection, never on the agent channel, so that content does not delay commands, heartbeats and revocations. Relay traffic leaves the VPS once, toward the caller for exec output and file reads, or toward the agent for file writes. Hosting providers can bill outbound transfer of the VPS beyond an included allowance, and the relay shares the VPS with the other servers, so the [relay limits](servers-ownsand-api-foundation.md#relay-streams) bound its share. A new data flow whose volume grows with sandbox content must use the peer-to-peer path, the relay or R2 signed URLs, never the API RPCs or the agent channel.
 - The control plane authorizes each relay use with a relay grant: it authorizes the caller with a Logto access token or an API key, and sends the grant to the agent on the agent channel. Each relay RPC carries the caller's own credential and the grant ID, and the agent's relay connection uses the device session credential, so the relay adds no credential. The agent admits new relay streams only for live grants and ends admitted streams under the [agent contract](cmds-ownsand-agent-foundation.md#data-path) rules, so revocation does not depend only on the control plane's relay check. The [control plane contract](servers-ownsand-api-foundation.md#relay-authentication) owns relay authentication.
 
 ### Identity and access
@@ -100,7 +100,7 @@ Status: recorded decisions. Metering, usage reporting, the status sync, enforcem
 
 | Meter (stable ID)                          | Unit price            | Measurement                                                                                                                                                                                                             |
 | ------------------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Relay egress (`ownsand.relay_egress`)      | $0.09 / GiB           | Wire bytes, framing included, that the relay sends out of the Droplet: toward the caller for exec output and file reads, and toward the agent for file writes.                                                          |
+| Relay egress (`ownsand.relay_egress`)      | $0.09 / GiB           | Wire bytes, framing included, that the relay sends out of the VPS: toward the caller for exec output and file reads, and toward the agent for file writes.                                                              |
 | R2 snapshot storage (`ownsand.r2_storage`) | $0.03 / GiB-month     | Stored bytes of the organization's exported snapshots, sampled once in each 5-minute window and counted as GiB-hours. 1 GiB-month = 730 GiB-hours.                                                                      |
 | Class A RPC (`ownsand.class_a_rpc`)        | $4.50 / million calls | Create, Delete, Update, Replace, Revoke, Remove, Pause, Resume, Export, Transfer, Accept and Enroll calls, plus the data path starts `Exec`, `AttachExec`, `ReadFile`, `WriteFile`, `OpenSession` and `AuthorizeRelay`. |
 | Class B RPC (`ownsand.class_b_rpc`)        | $0.36 / million calls | `Get*`, `List*` and `GetIceServers`.                                                                                                                                                                                    |
@@ -190,7 +190,6 @@ The cross-component suite in `servers/ownsand-api/e2e/` (package `e2e`, licensed
 - [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md)
 - [project-sandrun.md](project-sandrun.md): a consumer of the public API that runs GitHub Actions jobs and coding-agent sessions on OwnSand devices.
 - [project-sandcrew.md](project-sandcrew.md): a coding-agent session product on SandRun dev sessions that needs the long-lived sandbox capabilities.
-- [DigitalOcean bandwidth billing](https://docs.digitalocean.com/platform/billing/bandwidth/)
 - [repository-defaults.md](repository-defaults.md)
 - [repository-auth-contract.md](repository-auth-contract.md)
 - [repository-billing-contract.md](repository-billing-contract.md)

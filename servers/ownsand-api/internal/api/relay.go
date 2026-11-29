@@ -774,7 +774,7 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	cctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	// Relay egress toward the agent: the WriteFile request frame leaves the
-	// Droplet on the agent's relay connection.
+	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
 	egress := func(n int64) { h.S.recordUsage(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, n) }
 	if err := h.sendRequest(cctx, c, datapath.MustNewFrame(0, "", m), deadline, egress, 0); err != nil {
