@@ -1811,11 +1811,13 @@ describe("OwnSand link", () => {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
     let createTime = { seconds: 1_700_000_000n, nanos: 0 };
+    let linkId: string = MOCK_IDS.ownsandAcmeLink;
     const readLink = rs.fn(() => {
       if (target === undefined) return {};
       return {
         link: {
           organizationId: MOCK_IDS.acme,
+          ownsandLinkId: linkId,
           ownsandOrganizationId: target,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
@@ -1856,6 +1858,10 @@ describe("OwnSand link", () => {
       async refresh(next: string | undefined, creationNanos = 0) {
         target = next;
         createTime = { ...createTime, nanos: creationNanos };
+        linkId =
+          next === MOCK_IDS.ownsandAcme && creationNanos === 0
+            ? MOCK_IDS.ownsandAcmeLink
+            : MOCK_IDS.ownsandNorthwindLink;
         await act(() => invalidateServices(queryClient, OwnSandLinkService));
       },
     };
@@ -2075,7 +2081,12 @@ describe("OwnSand link", () => {
       await click(remove);
       const fresh = await screen.findByRole("alertdialog");
       await click(within(fresh).getByRole("button", { name: "Remove link" }));
-      expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+      expect(removals).toMatchObject([
+        {
+          organizationId: MOCK_IDS.acme,
+          expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        },
+      ]);
     },
   );
 
@@ -2088,7 +2099,12 @@ describe("OwnSand link", () => {
     const dialog = await screen.findByRole("alertdialog");
     await click(within(dialog).getByRole("button", { name: "Remove link" }));
     expect(await screen.findByText("OwnSand is not linked")).toBeTruthy();
-    expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+    expect(removals).toMatchObject([
+      {
+        organizationId: MOCK_IDS.acme,
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+      },
+    ]);
   });
 });
 

@@ -2,7 +2,12 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import { create, type DescMethodUnary } from "@bufbuild/protobuf";
-import { createRouterTransport, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
 import { createQueryOptions } from "@connectrpc/connect-query";
 import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
 import {
@@ -18,11 +23,13 @@ import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
 const queryClient = createQueryClient();
 const mock = createMockTransport();
-const { getOwnSandLink, setOwnSandLink } = OwnSandLinkService.method;
+const { getOwnSandLink, setOwnSandLink, removeOwnSandLink } =
+  OwnSandLinkService.method;
 const writes: string[] = [];
 function linkResponse(
   ownsandOrganizationId: string | undefined,
   createdAt: bigint,
+  ownsandLinkId: string,
 ) {
   return create(GetOwnSandLinkResponseSchema, {
     link:
@@ -30,6 +37,7 @@ function linkResponse(
         ? undefined
         : {
             organizationId: MOCK_IDS.acme,
+            ownsandLinkId,
             ownsandOrganizationId,
             state: OwnSandLinkState.ACTIVE,
             credentialSet: true,
@@ -38,15 +46,37 @@ function linkResponse(
   });
 }
 
-let response = linkResponse(MOCK_IDS.ownsandAcme, 1_700_000_000n);
+const createdAt = 1_700_000_000n;
+let response = linkResponse(
+  MOCK_IDS.ownsandAcme,
+  createdAt,
+  MOCK_IDS.ownsandAcmeLink,
+);
+const replacementId = "0193b000-0000-7000-8000-0000000000a3";
+const removals: (string | null)[] = [];
 const fixture = createRouterTransport((router) => {
   router.rpc(getOwnSandLink, () => response);
+  router.rpc(removeOwnSandLink, ({ expectedOwnsandLinkId }) => {
+    removals.push(expectedOwnsandLinkId ?? null);
+    if (response.link?.ownsandLinkId !== expectedOwnsandLinkId) {
+      throw new ConnectError(
+        "the OwnSand link changed; refresh and try again",
+        Code.FailedPrecondition,
+      );
+    }
+    response = create(GetOwnSandLinkResponseSchema);
+    return {};
+  });
   router.rpc(setOwnSandLink, ({ ownsandOrganizationId }) => {
     writes.push(ownsandOrganizationId);
     return { link: response.link };
   });
 });
-const methods = new Set<DescMethodUnary>([getOwnSandLink, setOwnSandLink]);
+const methods = new Set<DescMethodUnary>([
+  getOwnSandLink,
+  setOwnSandLink,
+  removeOwnSandLink,
+]);
 const transport: Transport = {
   ...mock,
   unary: (method, ...args) =>
@@ -59,8 +89,16 @@ const { queryKey } = createQueryOptions(
 );
 
 function cacheRefresh(ownsandOrganizationId: string | undefined) {
-  response = linkResponse(ownsandOrganizationId, 1_700_000_001n);
+  response = linkResponse(ownsandOrganizationId, createdAt + 1n, replacementId);
   queryClient.setQueryData(queryKey, response);
+}
+
+function relinkWithoutRefresh() {
+  response = linkResponse(MOCK_IDS.ownsandAcme, createdAt, replacementId);
+}
+
+function refreshLink() {
+  return queryClient.refetchQueries({ queryKey, exact: true });
 }
 
 declare global {
@@ -68,11 +106,22 @@ declare global {
     sandrunOwnSandReplacementFixture: {
       cacheRefresh: typeof cacheRefresh;
       writes: typeof writes;
+      removals: typeof removals;
+      replacementId: typeof replacementId;
+      relinkWithoutRefresh: typeof relinkWithoutRefresh;
+      refreshLink: typeof refreshLink;
     };
   }
 }
 
-window.sandrunOwnSandReplacementFixture = { cacheRefresh, writes };
+window.sandrunOwnSandReplacementFixture = {
+  cacheRefresh,
+  writes,
+  removals,
+  replacementId,
+  relinkWithoutRefresh,
+  refreshLink,
+};
 window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/integrations`);
 createRoot(document.getElementById("root")!).render(
   <MockAuthProvider>

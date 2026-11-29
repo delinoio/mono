@@ -155,6 +155,8 @@ export const MOCK_IDS = {
   globex: "0193b000-0000-7000-8000-000000000004",
   ownsandAcme: "0193a000-0000-7000-8000-000000000001",
   ownsandNorthwind: "0193a000-0000-7000-8000-000000000002",
+  ownsandAcmeLink: "0193b000-0000-7000-8000-0000000000a1",
+  ownsandNorthwindLink: "0193b000-0000-7000-8000-0000000000a2",
   linuxProfile: "0193b000-0000-7000-8000-0000000000b1",
   codexProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
@@ -347,6 +349,7 @@ function seed(
   );
   acme.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.acme,
+    ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
     ownsandOrganizationId: MOCK_IDS.ownsandAcme,
     state: OwnSandLinkState.ACTIVE,
     credentialSet: true,
@@ -745,6 +748,7 @@ function seed(
   );
   northwind.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.northwind,
+    ownsandLinkId: MOCK_IDS.ownsandNorthwindLink,
     ownsandOrganizationId: MOCK_IDS.ownsandNorthwind,
     state: OwnSandLinkState.INVALID,
     credentialSet: true,
@@ -1519,6 +1523,7 @@ export function createMockTransport(
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
           credentialSetAt: ts(),
+          ownsandLinkId: org.link?.ownsandLinkId ?? uuidV7(),
           createTime: org.link?.createTime ?? ts(),
         });
         audit(
@@ -1536,6 +1541,19 @@ export function createMockTransport(
       removeOwnSandLink(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        if (req.expectedOwnsandLinkId !== undefined) {
+          const expectedId = req.expectedOwnsandLinkId.toLowerCase();
+          if (!isUuidV7(expectedId))
+            throw new ConnectError(
+              "invalid expected_ownsand_link_id: must be a UUID v7",
+              Code.InvalidArgument,
+            );
+          if (org.link?.ownsandLinkId !== expectedId)
+            throw new ConnectError(
+              "the OwnSand link changed; refresh and try again",
+              Code.FailedPrecondition,
+            );
+        }
         if (org.link === undefined)
           throw new ConnectError("OwnSand link not found", Code.NotFound);
         const requestsOnNewlyDeletedRunners = new Set<string>();

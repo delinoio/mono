@@ -33,8 +33,10 @@ type OwnSandLink struct {
 	CredentialSet         bool                   `protobuf:"varint,4,opt,name=credential_set,json=credentialSet,proto3" json:"credential_set,omitempty"`
 	CredentialSetAt       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=credential_set_at,json=credentialSetAt,proto3" json:"credential_set_at,omitempty"`
 	CreateTime            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Stable across key rotation. A new link has a new UUID v7.
+	OwnsandLinkId string `protobuf:"bytes,7,opt,name=ownsand_link_id,json=ownsandLinkId,proto3" json:"ownsand_link_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OwnSandLink) Reset() {
@@ -107,6 +109,13 @@ func (x *OwnSandLink) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *OwnSandLink) GetOwnsandLinkId() string {
+	if x != nil {
+		return x.OwnsandLinkId
+	}
+	return ""
 }
 
 type SetOwnSandLinkRequest struct {
@@ -306,8 +315,10 @@ func (x *GetOwnSandLinkResponse) GetLink() *OwnSandLink {
 type RemoveOwnSandLinkRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// If present, remove only the link with this UUID v7.
+	ExpectedOwnsandLinkId *string `protobuf:"bytes,2,opt,name=expected_ownsand_link_id,json=expectedOwnsandLinkId,proto3,oneof" json:"expected_ownsand_link_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RemoveOwnSandLinkRequest) Reset() {
@@ -343,6 +354,13 @@ func (*RemoveOwnSandLinkRequest) Descriptor() ([]byte, []int) {
 func (x *RemoveOwnSandLinkRequest) GetOrganizationId() string {
 	if x != nil {
 		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *RemoveOwnSandLinkRequest) GetExpectedOwnsandLinkId() string {
+	if x != nil && x.ExpectedOwnsandLinkId != nil {
+		return *x.ExpectedOwnsandLinkId
 	}
 	return ""
 }
@@ -387,7 +405,7 @@ var File_delino_sandrun_v1_ownsand_link_proto protoreflect.FileDescriptor
 
 const file_delino_sandrun_v1_ownsand_link_proto_rawDesc = "" +
 	"\n" +
-	"$delino/sandrun/v1/ownsand_link.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x02\n" +
+	"$delino/sandrun/v1/ownsand_link.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfd\x02\n" +
 	"\vOwnSandLink\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x17ownsand_organization_id\x18\x02 \x01(\tR\x15ownsandOrganizationId\x129\n" +
@@ -395,7 +413,8 @@ const file_delino_sandrun_v1_ownsand_link_proto_rawDesc = "" +
 	"\x0ecredential_set\x18\x04 \x01(\bR\rcredentialSet\x12F\n" +
 	"\x11credential_set_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0fcredentialSetAt\x12;\n" +
 	"\vcreate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xa0\x01\n" +
+	"createTime\x12&\n" +
+	"\x0fownsand_link_id\x18\a \x01(\tR\rownsandLinkId\"\xa0\x01\n" +
 	"\x15SetOwnSandLinkRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x17ownsand_organization_id\x18\x02 \x01(\tR\x15ownsandOrganizationId\x12&\n" +
@@ -405,9 +424,11 @@ const file_delino_sandrun_v1_ownsand_link_proto_rawDesc = "" +
 	"\x15GetOwnSandLinkRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\"L\n" +
 	"\x16GetOwnSandLinkResponse\x122\n" +
-	"\x04link\x18\x01 \x01(\v2\x1e.delino.sandrun.v1.OwnSandLinkR\x04link\"C\n" +
+	"\x04link\x18\x01 \x01(\v2\x1e.delino.sandrun.v1.OwnSandLinkR\x04link\"\x9e\x01\n" +
 	"\x18RemoveOwnSandLinkRequest\x12'\n" +
-	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\"\x1b\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12<\n" +
+	"\x18expected_ownsand_link_id\x18\x02 \x01(\tH\x00R\x15expectedOwnsandLinkId\x88\x01\x01B\x1b\n" +
+	"\x19_expected_ownsand_link_id\"\x1b\n" +
 	"\x19RemoveOwnSandLinkResponse2\xd2\x02\n" +
 	"\x12OwnSandLinkService\x12e\n" +
 	"\x0eSetOwnSandLink\x12(.delino.sandrun.v1.SetOwnSandLinkRequest\x1a).delino.sandrun.v1.SetOwnSandLinkResponse\x12e\n" +
@@ -463,6 +484,7 @@ func file_delino_sandrun_v1_ownsand_link_proto_init() {
 		return
 	}
 	file_delino_sandrun_v1_common_proto_init()
+	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
