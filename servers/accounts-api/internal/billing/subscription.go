@@ -484,7 +484,7 @@ type AccountClosure struct {
 // (or failed_precondition when Paddle rejects the cancellation), so the billing
 // account stays as it was. The caller can use the returned details after tx
 // commits.
-func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string) (AccountClosure, error) {
+func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (AccountClosure, error) {
 	now := s.timestamp()
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
@@ -500,7 +500,7 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string)
 		}
 	}
 	if sub.PaddleSubscriptionID != "" && sub.Status != SubscriptionCanceled {
-		if err := s.cancelSubscriptionNow(ctx, tx, acct, sub, now); err != nil {
+		if err := s.cancelSubscriptionNow(ctx, tx, observations, acct, sub, now); err != nil {
 			return AccountClosure{}, err
 		}
 	}
@@ -562,7 +562,7 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, accountID string)
 // the account with the Paddle status `canceled`. An empty entity, another
 // subscription or another status fails the deletion with unavailable, and the
 // caller changes no local row.
-func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, acct *accountState, sub Subscription, now time.Time) error {
+func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, now time.Time) error {
 	entity, err := s.paddle.CancelSubscription(ctx, sub.PaddleSubscriptionID, paddle.EffectiveImmediately)
 	switch outcome := paddle.Classify(err); outcome {
 	case paddle.OutcomeOK:
@@ -584,11 +584,16 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, acct *ac
 				return unavailable("the payment provider is unavailable; try again later")
 			}
 			if current.ID == sub.PaddleSubscriptionID && current.Status == paddle.SubscriptionStatusCanceled {
-				s.logger.InfoContext(ctx, "billing_subscription_cancellation_reconciled",
-					slog.String("billing_account_id", acct.ID),
-					slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
-					slog.String("paddle_error_code", paddle.ErrorCode(err)))
-				return s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription")
+				if err := s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription"); err != nil {
+					return err
+				}
+				observations.pending = append(observations.pending, func() {
+					s.logger.InfoContext(ctx, "billing_subscription_cancellation_reconciled",
+						slog.String("billing_account_id", acct.ID),
+						slog.String("paddle_subscription_id", sub.PaddleSubscriptionID),
+						slog.String("paddle_error_code", paddle.ErrorCode(err)))
+				})
+				return nil
 			}
 		}
 		s.logger.WarnContext(ctx, "billing_paddle_call_failed",
