@@ -53,6 +53,11 @@ func TestStreamRecvContextWinsAtHandoff(t *testing.T) {
 			s.endErr = errors.New("session ended")
 			close(s.done)
 		}},
+		{name: "failed stream and ended session with queued frame", ready: func(s *p2pSession, st *p2pStream) {
+			st.ch <- datapath.MustNewFrame(st.id, "", &ownsandv1.ErrorDetail{Message: "queued"})
+			st.fail(&errInvalidFrame{cause: datapath.ErrMalformedFrame})
+			s.end(&errSessionEnded{})
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -235,18 +240,18 @@ func TestStreamRecvCanceledContextSkipsQueuedFrames(t *testing.T) {
 // failure or the end of the session, and then the failure or end error.
 func TestStreamRecvDrainsQueuedFramesForActiveContext(t *testing.T) {
 	t.Parallel()
-	failErr := errors.New("stream failed")
-	endErr := errors.New("session ended")
+	failErr := &errInvalidFrame{cause: errors.New("invalid response")}
+	endErr := &errSessionEnded{}
 	tests := []struct {
-		name    string
-		setup   func(s *p2pSession, st *p2pStream)
-		wantErr error
+		name      string
+		streamErr error
+		endErr    error
+		wantErr   error
 	}{
-		{name: "failed stream", wantErr: failErr, setup: func(s *p2pSession, st *p2pStream) { st.fail(failErr) }},
-		{name: "ended session", wantErr: endErr, setup: func(s *p2pSession, st *p2pStream) {
-			s.endErr = endErr
-			close(s.done)
-		}},
+		{name: "failed stream", streamErr: failErr, wantErr: failErr},
+		{name: "ended session", endErr: endErr, wantErr: endErr},
+		{name: "failed stream and ended session", streamErr: failErr, endErr: endErr, wantErr: failErr},
+		{name: "stream overrun", streamErr: errStreamOverrun, wantErr: errStreamOverrun},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,15 +264,22 @@ func TestStreamRecvDrainsQueuedFramesForActiveContext(t *testing.T) {
 			for _, f := range want {
 				st.ch <- f
 			}
-			tt.setup(s, st)
+			if tt.streamErr != nil {
+				st.fail(tt.streamErr)
+			}
+			if tt.endErr != nil {
+				s.end(tt.endErr)
+			}
 			for i, w := range want {
 				f, err := st.recvUntilHandleClose(t.Context(), handleDone)
 				if err != nil || f != w {
 					t.Fatalf("recv %d = (%v, %v), want the queued frame", i, f, err)
 				}
 			}
-			if f, err := st.recvUntilHandleClose(t.Context(), handleDone); f != nil || !errors.Is(err, tt.wantErr) {
-				t.Fatalf("recv after drain = (%v, %v), want (nil, %v)", f, err, tt.wantErr)
+			for i := range 32 {
+				if f, err := st.recvUntilHandleClose(t.Context(), handleDone); f != nil || err != tt.wantErr {
+					t.Fatalf("recv after drain %d = (%v, %v), want (nil, %v)", i, f, err, tt.wantErr)
+				}
 			}
 		})
 	}

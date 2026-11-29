@@ -139,6 +139,32 @@ test("rejects unknown and foreign mock audit event IDs as page tokens", async ()
   }
 });
 
+test.each([
+  { fillAcmeRoster: true, firstPage: 200, nextPageToken: "200" },
+  { fillAcmeRoster: false, firstPage: 4, nextPageToken: "" },
+])(
+  "seeds the Acme roster with fillAcmeRoster: $fillAcmeRoster",
+  async ({ fillAcmeRoster, firstPage, nextPageToken }) => {
+    const members = createClient(
+      MemberService,
+      createMockTransport({ fillAcmeRoster }),
+    );
+    const page = await members.listMembers({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 200,
+    });
+    expect(page.members).toHaveLength(firstPage);
+    expect(page.nextPageToken).toBe(nextPageToken);
+    if (fillAcmeRoster) return;
+    expect(page.members.map(({ userId, role }) => ({ userId, role }))).toEqual([
+      { userId: MOCK_USER, role: Role.OWNER },
+      { userId: "mock-user-ada", role: Role.ADMIN },
+      { userId: "mock-user-lin", role: Role.MEMBER },
+      { userId: "mock-user-nora", role: Role.MEMBER },
+    ]);
+  },
+);
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = createMockTransport();
   const organizationId = MOCK_IDS.acme;

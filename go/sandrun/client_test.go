@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"slices"
@@ -535,6 +536,100 @@ func TestWatchQueueReconnects(t *testing.T) {
 			t.Fatalf("terminal watch error = %v, want code %v", err, connect.CodeNotFound)
 		}
 	})
+}
+
+func TestWatchQueueContextAtGapDispatch(t *testing.T) {
+	t.Parallel()
+
+	handlerErr := errors.New("stop at gap")
+	for _, tc := range []struct {
+		name      string
+		reconnect func(context.Context, context.CancelFunc)
+		wantErr   error
+		wantKinds []QueueEventKind
+	}{
+		{
+			name:      "canceled_in_logger",
+			reconnect: func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			wantErr:   context.Canceled,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
+		},
+		{
+			name:      "deadline_in_logger",
+			reconnect: func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			wantErr:   context.DeadlineExceeded,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
+		},
+		{
+			name:      "canceled_in_callback",
+			reconnect: func(context.Context, context.CancelFunc) {},
+			wantErr:   handlerErr,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete, QueueEventGap},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := sandruntest.New()
+			t.Cleanup(srv.Close)
+			org := srv.AddOrganization("test").GetOrganizationId()
+			srv.WatchEventLimit = 1 // The empty snapshot has only its completion marker.
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			var reconnectLogs int
+			logger := slog.New(watchReconnectLogHandler{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				onReconnect: func(logCtx context.Context) {
+					reconnectLogs++
+					if err := logCtx.Err(); err != nil {
+						t.Errorf("context at reconnect log entry = %v, want active", err)
+					}
+					tc.reconnect(logCtx, cancel)
+				},
+			})
+			client, err := New(Options{BaseURL: srv.URL, APIKey: srv.AccessToken, Logger: logger})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var kinds []QueueEventKind
+			err = client.WatchQueue(ctx, org, func(event QueueEvent) error {
+				kinds = append(kinds, event.Kind)
+				if event.Kind != QueueEventGap {
+					return nil
+				}
+				if err := ctx.Err(); err != nil {
+					t.Errorf("context at gap callback entry = %v, want active", err)
+				}
+				const initial = time.Second
+				if event.Err != nil || event.RetryIn < initial-initial/5 || event.RetryIn > initial {
+					t.Errorf("gap = {Err: %v, RetryIn: %v}, want a clean end and the initial backoff with jitter", event.Err, event.RetryIn)
+				}
+				cancel()
+				return handlerErr
+			})
+			if err != tc.wantErr {
+				t.Errorf("WatchQueue = %v, want exact error %v", err, tc.wantErr)
+			}
+			if !slices.Equal(kinds, tc.wantKinds) {
+				t.Errorf("events = %v, want %v", kinds, tc.wantKinds)
+			}
+			if calls := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure); calls != 1 || reconnectLogs != 1 {
+				t.Errorf("watch RPCs = %d, reconnect logs = %d, want one each", calls, reconnectLogs)
+			}
+		})
+	}
+}
+
+type watchReconnectLogHandler struct {
+	slog.Handler
+	onReconnect func(context.Context)
+}
+
+func (h watchReconnectLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "sandrun watch queue reconnects" {
+		h.onReconnect(ctx)
+	}
+	return nil
 }
 
 func TestBackoffBounds(t *testing.T) {
