@@ -174,6 +174,21 @@ export class DataPathSelector {
     const run = () => {
       this.#open(controller.signal).then(
         (session) => {
+          if (session !== undefined) {
+            const { signal } = controller;
+            if (!signal.aborted) {
+              // The logger can cancel the last waiter or close the handle.
+              // Keep the session private until the callback returns.
+              this.#log(DataPathTransport.PEER_TO_PEER);
+            }
+            if (signal.aborted) {
+              clear();
+              session.close();
+              reject(signal.reason);
+              return;
+            }
+            this.#session = session;
+          }
           clear();
           resolve(session);
         },
@@ -225,17 +240,7 @@ export class DataPathSelector {
 
   async #open(signal: AbortSignal): Promise<PeerSession | undefined> {
     try {
-      const session = await PeerSession.open(this.#ctx, this.#Peer!, signal);
-      if (signal.aborted || this.peerCloseSignal.aborted) {
-        // The setup finished at the moment that its last caller aborted or
-        // the handle closed. The close aborts the setup signal too; the
-        // handle close check is a second guard so a session never outlives it.
-        session.close();
-        throw signal.aborted ? signal.reason : this.peerCloseSignal.reason;
-      }
-      this.#session = session;
-      this.#log(DataPathTransport.PEER_TO_PEER);
-      return session;
+      return await PeerSession.open(this.#ctx, this.#Peer!, signal);
     } catch (error) {
       if (signal.aborted) {
         // Every caller aborted, or the handle closed. The cancelled setup is
