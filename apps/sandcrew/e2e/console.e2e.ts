@@ -150,6 +150,49 @@ async function expectWrappedChatTitle({
   expect(layout.fitsHeading).toBe(true);
 }
 
+describe("notification sign-in", () => {
+  test("returns to the session transcript after sign-in", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await app.open(path);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen
+        .getByRole("region", "Transcript")
+        .getByText(/I cloned the repository/),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe(path);
+    await app.screenshot("notification-session-after-sign-in");
+
+    await app.open("/callback");
+    await expect(
+      screen.getByRole("heading", "Organizations", { level: 1 }),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+
+  test("returns to the picker when the organization is inaccessible", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`/orgs/${UNKNOWN_ORG}/sessions/${ACTIVE_SESSION}`);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toBeVisible();
+    await expect(screen.getByRole("region", "Transcript")).toHaveCount(0);
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+});
+
 describe("organization picker", () => {
   test("lists the SandRun organizations and links to the SandRun console", async ({
     app,

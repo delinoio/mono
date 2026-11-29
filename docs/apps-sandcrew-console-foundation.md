@@ -72,7 +72,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 - Organization settings (`owner` and `admin`): organization vendor credentials, allowed runner profiles (profiles that are not selectable are shown disabled with their reason), pause delay and paused-session retention (with "Unlimited").
 - When organization settings refresh, the form updates untouched fields and retains unsaved edits for that organization. A value that matches the latest saved value no longer counts as an edit. A successful save uses the confirmed values even if the follow-up refresh fails.
 - Web Push notification copy: the service worker uses the effective console language for the generated title and body, including when all console tabs are closed. If it cannot read a supported preference, it uses the best supported browser language, then English. The title uses the server label when provided.
-- Notification click: opens the chat view of the session from the `organization_id` and `session_id` of the [push payload](servers-sandcrew-api-foundation.md#notifications), or focuses a window that shows it.
+- Notification click: opens the chat view of the session from the `organization_id` and `session_id` of the [push payload](servers-sandcrew-api-foundation.md#notifications), or focuses a window that shows it. If sign-in is required, the console saves the chat destination for that attempt in the current tab. A successful callback consumes the destination and replaces the callback address with the chat path. With no valid destination, the callback returns to the organization picker. The restored path goes through the same organization and session access checks as any other chat path.
 
 ### States and accessibility
 
