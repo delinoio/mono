@@ -117,11 +117,16 @@ export function Console({
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider onNavigate={clearInvitationOnLeave}>
-        <ToastRegion />
+        <Toasts />
         <Routes config={config} />
       </RouterProvider>
     </ApiProviders>
   );
+}
+
+function Toasts() {
+  const { t } = useI18n();
+  return <ToastRegion aria-label={t("common.notifications")} />;
 }
 
 const NOT_CONFIGURED: Auth = {

@@ -383,6 +383,8 @@ describe("Web Push language", () => {
       screen.getByRole("combobox", ko["common.language"]),
     ).toBeEnabled();
 
+    await expect(screen.getByRole("region", "알림")).toHaveCount(0);
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(0);
     expect(await readStoredLanguage()).toBe("ko");
   });
 });

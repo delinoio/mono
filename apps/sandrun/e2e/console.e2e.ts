@@ -1391,6 +1391,7 @@ describe("organization settings", () => {
         .getByRole("region", "Notifications")
         .getByText("The dev session limit is saved."),
     ).toBeVisible();
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(1);
     await expect(input).toHaveValue("4");
     await expect(save).toBeDisabled();
     await input.fill("4");

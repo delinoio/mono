@@ -70,6 +70,7 @@
   "enum.inputRejection.noActiveTurn": "進行中のターンがありません",
   "enum.inputRejection.unsupported": "未対応",
   "common.language": "言語",
+  "common.notifications": "通知",
   "common.decrease": "減らす",
   "common.increase": "増やす",
   "common.cancel": "キャンセル",
