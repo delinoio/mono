@@ -39,7 +39,11 @@ pg_verifybackup /path/to/plain-backup
 ```
 
 ## PITR (Point-in-Time Recovery)
-Requires base backup + continuous WAL archiving. Restores to any timestamp, transaction, or named restore point. Without PITR: restore only to backup time (potentially lose hours). With PITR: RPO = minutes. `archive_command` must return 0 ONLY when file is safely stored—premature 0 = data loss risk. `wal_level` must be `replica` or `logical` (not `minimal`).
+Requires base backup + continuous WAL archiving. Restores to any timestamp, transaction, or named restore point. Without PITR: restore only to backup time (potentially lose hours). For archive-based PITR, assess the recovery point objective (RPO) using the measured delay from transaction commit to durable storage of the WAL needed to recover that commit. `archive_command` must return 0 ONLY when file is safely stored—premature 0 = data loss risk. `wal_level` must be `replica` or `logical` (not `minimal`).
+
+PostgreSQL archives only completed WAL segments. With the default `archive_timeout = 0`, a low-write primary can leave committed transactions in an unfinished segment for a long time. If the primary loses its local WAL, recovery from the archive can only reach the latest point covered by a continuous sequence of durably archived WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT)
+
+A positive `archive_timeout` can force a switch after the configured interval if there has been database activity. When there has been WAL activity since the last switch, `pg_switch_wal()` can complete the current segment immediately. A switch makes the completed segment eligible for archiving. Monitor `pg_stat_archiver` for failures and verify when the required WAL reaches durable archive storage. If delivery fails, the archive recovery point stays at the last point covered by durable WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT) · [PostgreSQL backup control functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-BACKUP)
 
 ## WAL Archiving
 `archive_mode=on` plus an `archive_command` (or `archive_library`) that honors this contract. Prefer a dedicated archiver (pgBackRest, WAL-G or Barman) over a hand-written one-liner. **Do not use `test ! -f /archive/%f && cp %p /archive/%f`**: `cp` returning does not mean the data is durable, and the existence check treats every retry as a failure, even when an earlier attempt copied identical bytes, so archiving can stall on a file that is already stored. A custom archive script must follow these steps.
@@ -61,7 +65,9 @@ Requires base backup + continuous WAL archiving. Restores to any timestamp, tran
 | WAL-G | Cloud-native, S3/GCS/Azure |
 
 ## RPO/RTO
-Logical only: RPO = backup interval (hours); RTO = hours. PITR: RPO = minutes; RTO = hours. Synchronous replication: RPO = 0; RTO = seconds to minutes (failover).
+- Logical only: RPO = backup interval (hours). RTO = hours.
+- Archive-based PITR: Assess RPO from the measured commit-to-durable-archive delay, including the wait for WAL segment completion and any delay in archive delivery. RTO = hours.
+- Synchronous replication: RPO = 0. RTO = seconds to minutes (failover).
 
 ## Operational Rules
 - [Verify physical backup integrity](#verify-a-physical-backup) with `pg_verifybackup` (PG 13+)
