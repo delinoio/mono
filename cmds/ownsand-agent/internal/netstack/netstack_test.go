@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -701,20 +702,26 @@ func allowAllFilter(t *testing.T, logger *slog.Logger) *netpolicy.Filter {
 func newLimitedNetwork(t *testing.T, limits flowLimits, logger *slog.Logger,
 	dial func(ctx context.Context, network, address string) (net.Conn, error)) (*Network, *guest) {
 	t.Helper()
-	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	return newTestNetwork(t, Options{Logger: logger, dial: dial, limits: limits})
+}
+
+func newTestNetwork(t *testing.T, opts Options) (*Network, *guest) {
+	t.Helper()
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	link, _ := netpolicy.LinkFor(1)
-	mac, _ := RandomMAC()
-	n, err := New(Options{SandboxID: "test", Link: link, GuestMAC: mac, Filter: allowAllFilter(t, logger),
-		Logger: logger, dial: dial, limits: limits})
+	opts.Link, _ = netpolicy.LinkFor(1)
+	opts.GuestMAC, _ = RandomMAC()
+	opts.SandboxID = "test"
+	opts.Filter = allowAllFilter(t, opts.Logger)
+	n, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(n.Close)
 	agentSide, guestSide := net.Pipe()
 	go n.Serve(context.Background(), agentSide, FramingLengthPrefixed)
-	return n, newGuest(t, link, mac, guestSide)
+	return n, newGuest(t, opts.Link, opts.GuestMAC, guestSide)
 }
 
 // silentTCPServer accepts connections and never writes. The receiver owns
@@ -1536,7 +1543,7 @@ func TestFlowSlotReleasedOnEveryPath(t *testing.T) {
 // A slot returns once however often release is called.
 func TestFlowSlotReleaseIsIdempotent(t *testing.T) {
 	logger, _ := newCaptureLogger()
-	l := newFlowLimiter(logger, flowLimits{maxTCPConns: 1, maxUDPFlows: 1}, time.Now)
+	l := newFlowLimiter(logger, flowRejectMessage, 1, 1, time.Now)
 	release, ok := l.acquire(TransportTCP)
 	if !ok {
 		t.Fatal("first acquire failed")
@@ -1657,7 +1664,7 @@ func (c *fakeClock) advance(d time.Duration) {
 func TestFlowRejectLogRateLimit(t *testing.T) {
 	logger, records := newCaptureLogger()
 	clock := &fakeClock{now: time.Unix(1000, 0)}
-	l := newFlowLimiter(logger.With("sandbox_id", "sb"), flowLimits{maxTCPConns: 1, maxUDPFlows: 2}, clock.Now)
+	l := newFlowLimiter(logger.With("sandbox_id", "sb"), flowRejectMessage, 1, 2, clock.Now)
 	if _, ok := l.acquire(TransportTCP); !ok {
 		t.Fatal("first TCP acquire failed")
 	}
@@ -1715,4 +1722,429 @@ func TestFlowRejectLogRateLimit(t *testing.T) {
 		t.Fatalf("%d records for UDP after the interval, want 4", len(got))
 	}
 	check(got[3], "udp", 3, 2)
+}
+
+type testDNSResolver struct {
+	net.Resolver
+	stop    context.Context
+	calls   chan string
+	answers chan struct{}
+}
+
+func newTestDNSResolver(t *testing.T, block bool) *testDNSResolver {
+	r := &testDNSResolver{stop: t.Context(), calls: make(chan string, 32)}
+	if block {
+		r.answers = make(chan struct{}, 4)
+	}
+	return r
+}
+
+func (r *testDNSResolver) LookupIPAddr(ctx context.Context, name string) ([]net.IPAddr, error) {
+	r.calls <- name
+	if r.answers != nil {
+		select {
+		case <-r.answers:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-r.stop.Done():
+			return nil, r.stop.Err()
+		}
+	}
+	return []net.IPAddr{{IP: net.IPv4(203, 0, 113, 1)}}, nil
+}
+
+func (r *testDNSResolver) waitForLookup(t *testing.T) {
+	t.Helper()
+	select {
+	case name := <-r.calls:
+		if name != "test.example." {
+			t.Fatalf("resolver name = %q, want test.example.", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the resolver did not receive the query")
+	}
+}
+
+func dnsGateway(n *Network) string {
+	return netip.AddrPortFrom(n.opts.Link.Gateway, 53).String()
+}
+
+func dialDNSTCP(t *testing.T, n *Network, g *guest) net.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := g.dial(ctx, dnsGateway(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func sendDNSQuery(t *testing.T, conn net.Conn, transport Transport, id uint16) error {
+	t.Helper()
+	// One IN A question for test.example.
+	query := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+		4, 't', 'e', 's', 't', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1}
+	binary.BigEndian.PutUint16(query, id)
+	if transport == TransportTCP {
+		query = append([]byte{0, byte(len(query))}, query...)
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	_, err := conn.Write(query)
+	return err
+}
+
+func readDNSReply(conn net.Conn, transport Transport, timeout time.Duration) ([]byte, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	if transport == TransportTCP {
+		var size [2]byte
+		if _, err := io.ReadFull(conn, size[:]); err != nil {
+			return nil, err
+		}
+		reply := make([]byte, binary.BigEndian.Uint16(size[:]))
+		_, err := io.ReadFull(conn, reply)
+		return reply, err
+	}
+	reply := make([]byte, 512)
+	n, err := conn.Read(reply)
+	return reply[:n], err
+}
+
+func dnsTimedOut(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func checkDNSReply(t *testing.T, reply []byte, id uint16, rcode byte) {
+	t.Helper()
+	if len(reply) < dnsHeaderSize || binary.BigEndian.Uint16(reply) != id || reply[2]&0x80 == 0 || reply[3]&0x0f != rcode {
+		t.Fatalf("invalid DNS response for ID %d and RCODE %d: %x", id, rcode, reply)
+	}
+	if rcode == 0 && (binary.BigEndian.Uint16(reply[6:]) != 1 || !net.IP(reply[len(reply)-4:]).Equal(net.IPv4(203, 0, 113, 1))) {
+		t.Fatalf("DNS response lacks the expected A record: %x", reply)
+	}
+}
+
+func TestDNSUDPQueryLimit(t *testing.T) {
+	resolver := newTestDNSResolver(t, true)
+	n, g := newTestNetwork(t, Options{limits: flowLimits{maxDNSUDPQueries: 2}, dnsUpstream: resolver})
+	warmUp(t, g)
+	conn := g.dialUDP(t, dnsGateway(n))
+	for _, id := range []uint16{1, 2, 3} {
+		if err := sendDNSQuery(t, conn, TransportUDP, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolver.waitForLookup(t)
+	resolver.waitForLookup(t)
+	if _, err := readDNSReply(conn, TransportUDP, 500*time.Millisecond); !dnsTimedOut(err) {
+		t.Fatalf("UDP read while DNS slots are full = %v, want a timeout", err)
+	}
+	select {
+	case <-resolver.calls:
+		t.Fatal("the third UDP query reached the resolver")
+	default:
+	}
+	resolver.answers <- struct{}{}
+	reply, err := readDNSReply(conn, TransportUDP, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reply) < dnsHeaderSize {
+		t.Fatalf("short DNS reply: %x", reply)
+	}
+	id := binary.BigEndian.Uint16(reply)
+	if id != 1 && id != 2 {
+		t.Fatalf("reply ID = %d, want 1 or 2", id)
+	}
+	checkDNSReply(t, reply, id, 0)
+	waitFor(t, "one UDP DNS slot to return", func() bool { return n.dnsLimiter.inUse(TransportUDP) == 1 })
+
+	if err := sendDNSQuery(t, conn, TransportUDP, 4); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+}
+
+func TestDNSUDPSlotExpires(t *testing.T) {
+	resolver := newTestDNSResolver(t, true)
+	n, g := newTestNetwork(t, Options{dnsUpstream: resolver, limits: flowLimits{
+		maxDNSUDPQueries: 1, dnsUDPQueryTimeout: 200 * time.Millisecond, dnsLookupTimeout: time.Hour,
+	}})
+	warmUp(t, g)
+	conn := g.dialUDP(t, dnsGateway(n))
+	if err := sendDNSQuery(t, conn, TransportUDP, 1); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+	time.Sleep(400 * time.Millisecond)
+	if err := sendDNSQuery(t, conn, TransportUDP, 2); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+	if got := n.dnsLimiter.inUse(TransportUDP); got != 1 {
+		t.Fatalf("UDP DNS slots after expiry and readmission = %d, want 1", got)
+	}
+}
+
+func TestDNSUDPReplyReleasesOwnSlot(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	limiter := newFlowLimiter(slog.New(slog.NewTextHandler(io.Discard, nil)), dnsRejectMessage, 2, 2, clock.Now)
+	bind := func() *net.UDPConn {
+		t.Helper()
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	server, guest := bind(), bind()
+	conn := &dnsPacketConn{PacketConn: server, limiter: limiter, timeout: time.Second, now: clock.Now,
+		queries: make(map[*dnsQueryAddr]dnsQueryLease)}
+	read := func(payload []byte) net.Addr {
+		t.Helper()
+		if _, err := guest.WriteToUDP(payload, server.LocalAddr().(*net.UDPAddr)); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		n, addr, err := conn.ReadFrom(make([]byte, dnsHeaderSize))
+		if err != nil || n != len(payload) {
+			t.Fatalf("received %d bytes, %v, want %d bytes", n, err, len(payload))
+		}
+		return addr
+	}
+	expectSlots := func(want int) {
+		t.Helper()
+		if got := limiter.inUse(TransportUDP); got != want {
+			t.Fatalf("UDP DNS slots = %d, want %d", got, want)
+		}
+	}
+	var packet [dnsHeaderSize]byte
+	read(packet[:dnsHeaderSize-1])
+	expectSlots(0)
+	packet[1] = 1
+	first := read(packet[:])
+	clock.advance(500 * time.Millisecond)
+	second := read(packet[:])
+	expectSlots(2)
+	reply := func(addr net.Addr, id byte) {
+		t.Helper()
+		packet[1], packet[2] = id, 0x80
+		if _, err := conn.WriteTo(packet[:], addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply(second, 2)
+	expectSlots(2)
+	clock.advance(500 * time.Millisecond)
+	reply(first, 1)
+	expectSlots(1)
+	packet[2] = 0
+	current := read(packet[:])
+	expectSlots(2)
+	reply(second, 1)
+	reply(second, 1)
+	expectSlots(1)
+	reply(current, 1)
+	expectSlots(0)
+}
+
+func TestDNSTCPConnLimit(t *testing.T) {
+	resolver := newTestDNSResolver(t, false)
+	n, g := newTestNetwork(t, Options{limits: flowLimits{maxDNSTCPConns: 2}, dnsUpstream: resolver})
+	first := dialDNSTCP(t, n, g)
+	dialDNSTCP(t, n, g)
+	waitFor(t, "two TCP DNS connections", func() bool { return n.dnsLimiter.inUse(TransportTCP) == 2 })
+
+	extra := dialDNSTCP(t, n, g)
+	if _, err := readDNSReply(extra, TransportTCP, 2*time.Second); err == nil || dnsTimedOut(err) {
+		t.Fatalf("read on the third TCP DNS connection = %v, want a closed connection", err)
+	}
+	first.Close()
+	waitFor(t, "one TCP DNS slot to return", func() bool { return n.dnsLimiter.inUse(TransportTCP) == 1 })
+	conn := dialDNSTCP(t, n, g)
+	if err := sendDNSQuery(t, conn, TransportTCP, 5); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := readDNSReply(conn, TransportTCP, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDNSReply(t, reply, 5, 0)
+}
+
+func TestDNSTCPDeadline(t *testing.T) {
+	resolver := newTestDNSResolver(t, false)
+	const lifetime = 300 * time.Millisecond
+	start := time.Now()
+	n, g := newTestNetwork(t, Options{limits: flowLimits{dnsTCPDeadline: lifetime}, dnsUpstream: resolver})
+	conn := dialDNSTCP(t, n, g)
+	for id := uint16(1); ; id++ {
+		err := sendDNSQuery(t, conn, TransportTCP, id)
+		if err == nil {
+			var reply []byte
+			reply, err = readDNSReply(conn, TransportTCP, time.Second)
+			if err == nil {
+				checkDNSReply(t, reply, id, 0)
+			}
+		}
+		if err != nil {
+			if id < 3 || dnsTimedOut(err) {
+				t.Fatalf("TCP connection ended at query %d: %v", id, err)
+			}
+			break
+		}
+		if time.Since(start) > lifetime+time.Second {
+			t.Fatal("active TCP connection outlived its absolute deadline")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	waitFor(t, "the TCP DNS slot after the deadline", func() bool { return n.dnsLimiter.inUse(TransportTCP) == 0 })
+}
+
+func TestDNSTCPDeadlineDuringLookup(t *testing.T) {
+	resolver := newTestDNSResolver(t, true)
+	n, g := newTestNetwork(t, Options{dnsUpstream: resolver, limits: flowLimits{
+		dnsTCPDeadline: time.Second, dnsLookupTimeout: time.Hour,
+	}})
+	conn := dialDNSTCP(t, n, g)
+	if err := sendDNSQuery(t, conn, TransportTCP, 6); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+	if _, err := readDNSReply(conn, TransportTCP, 3*time.Second); err == nil || dnsTimedOut(err) {
+		t.Fatalf("TCP read = %v, want closure during the lookup", err)
+	}
+	resolver.answers <- struct{}{}
+	waitFor(t, "the TCP DNS slot after the lookup", func() bool { return n.dnsLimiter.inUse(TransportTCP) == 0 })
+}
+
+func TestDNSCloseReleasesSlots(t *testing.T) {
+	resolver := newTestDNSResolver(t, true)
+	n, g := newTestNetwork(t, Options{dnsUpstream: resolver, limits: flowLimits{dnsLookupTimeout: time.Hour}})
+	conns := map[Transport]net.Conn{
+		TransportTCP: dialDNSTCP(t, n, g),
+		TransportUDP: g.dialUDP(t, dnsGateway(n)),
+	}
+	for transport, conn := range conns {
+		if err := sendDNSQuery(t, conn, transport, 6); err != nil {
+			t.Fatal(err)
+		}
+		resolver.waitForLookup(t)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		n.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("network close did not cancel pending DNS lookups")
+	}
+	for transport := range conns {
+		if got := n.dnsLimiter.inUse(transport); got != 0 {
+			t.Errorf("%s DNS slots after shutdown = %d, want 0", transport, got)
+		}
+	}
+}
+
+func TestDNSLookupTimeout(t *testing.T) {
+	resolver := newTestDNSResolver(t, true)
+	n, g := newTestNetwork(t, Options{limits: flowLimits{dnsLookupTimeout: 200 * time.Millisecond}, dnsUpstream: resolver})
+	warmUp(t, g)
+	conn := g.dialUDP(t, dnsGateway(n))
+	if err := sendDNSQuery(t, conn, TransportUDP, 6); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+	reply, err := readDNSReply(conn, TransportUDP, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDNSReply(t, reply, 6, 3) // NXDOMAIN is the DNS handler's existing lookup error response.
+	waitFor(t, "the timed-out UDP DNS slot", func() bool { return n.dnsLimiter.inUse(TransportUDP) == 0 })
+}
+
+func TestDNSLimitsSeparateFromFlows(t *testing.T) {
+	tcpSink, _ := silentTCPServer(t)
+	udpSink := udpEchoSink(t)
+	dialer := &routeDial{tcpAddr: tcpSink.Addr().String(), udpAddr: udpSink.LocalAddr().String()}
+	resolver := newTestDNSResolver(t, true)
+	limits := flowLimits{maxDNSUDPQueries: 1, maxDNSTCPConns: 1}
+	n, g := newTestNetwork(t, Options{limits: limits, dnsUpstream: resolver, dial: dialer.dial})
+	conn := dialDNSTCP(t, n, g)
+	waitFor(t, "the TCP DNS slot", func() bool { return n.dnsLimiter.inUse(TransportTCP) == 1 })
+	if err := sendDNSQuery(t, g.dialUDP(t, dnsGateway(n)), TransportUDP, 7); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+	if err := sendDNSQuery(t, conn, TransportTCP, 8); err != nil {
+		t.Fatal(err)
+	}
+	resolver.waitForLookup(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	flow, err := g.dial(ctx, "203.0.113.10:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer flow.Close()
+	if !echoed(t, g.dialUDP(t, "203.0.113.10:9000"), 2*time.Second) {
+		t.Fatal("full DNS transports blocked a new UDP flow")
+	}
+	if dialer.tcp.Load() != 1 || dialer.udp.Load() != 1 {
+		t.Fatalf("forwarder dials: TCP = %d, UDP = %d, want one each", dialer.tcp.Load(), dialer.udp.Load())
+	}
+
+	n2, g2 := newTestNetwork(t, Options{limits: limits, dnsUpstream: newTestDNSResolver(t, false)})
+	tcp2 := dialDNSTCP(t, n2, g2)
+	for transport, conn := range map[Transport]net.Conn{TransportTCP: tcp2, TransportUDP: g2.dialUDP(t, dnsGateway(n2))} {
+		if err := sendDNSQuery(t, conn, transport, 9); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := readDNSReply(conn, transport, 2*time.Second)
+		if err != nil {
+			t.Fatalf("%s DNS on the second network: %v", transport, err)
+		}
+		checkDNSReply(t, reply, 9, 0)
+	}
+}
+
+func TestDNSRejectLogRateLimit(t *testing.T) {
+	logger, records := newCaptureLogger()
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	limiter := newFlowLimiter(logger.With("sandbox_id", "sb"), dnsRejectMessage, 1, 1, clock.Now)
+	limiter.acquire(TransportUDP)
+	limiter.acquire(TransportTCP)
+	for i := 0; i < 100; i++ {
+		if _, ok := limiter.acquire(TransportUDP); ok {
+			t.Fatal("admission beyond the UDP DNS limit")
+		}
+	}
+	limiter.acquire(TransportTCP)
+	clock.advance(5 * time.Second)
+	limiter.acquire(TransportUDP)
+
+	got := records()
+	if len(got) != 3 {
+		t.Fatalf("DNS rejection records = %d, want 3", len(got))
+	}
+	for i, want := range []map[string]any{
+		{"transport": "udp", "rejected": int64(1), "limit": int64(1), "sandbox_id": "sb"},
+		{"transport": "tcp", "rejected": int64(1), "limit": int64(1), "sandbox_id": "sb"},
+		{"transport": "udp", "rejected": int64(100), "limit": int64(1), "sandbox_id": "sb"},
+	} {
+		if got[i].level != slog.LevelWarn || got[i].message != "sandbox DNS service at capacity; rejected queries" || !maps.Equal(got[i].attrs, want) {
+			t.Fatalf("record %d = %+v, want DNS rejection warning with %v", i, got[i], want)
+		}
+	}
 }

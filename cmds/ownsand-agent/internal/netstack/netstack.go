@@ -106,7 +106,11 @@ const (
 // flowRejectLogInterval is the minimum time between two rejection log
 // records of one transport. Rejections in between only increase the count
 // that the next record reports.
-const flowRejectLogInterval = 5 * time.Second
+const (
+	flowRejectLogInterval = 5 * time.Second
+	flowRejectMessage     = "sandbox network stack at capacity; rejected flows"
+	dnsRejectMessage      = "sandbox DNS service at capacity; rejected queries"
+)
 
 func init() {
 	// gvisor-tap-vsock logs through logrus; the agent logs through slog
@@ -130,12 +134,14 @@ type Options struct {
 	Logger *slog.Logger
 	// dial opens host connections; tests replace it.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
-	// limits override the admission limits and idle times; tests set it and
+	// limits override the admission limits and timeouts; tests set it and
 	// production leaves it zero, which selects the defaults.
 	limits flowLimits
+	// dnsUpstream replaces the system resolver in tests.
+	dnsUpstream dnsResolver
 }
 
-// flowLimits holds the admission limits and idle times of one sandbox
+// flowLimits holds the admission limits and timeouts of one sandbox
 // network. A zero field selects its default.
 type flowLimits struct {
 	maxUDPFlows int
@@ -144,7 +150,12 @@ type flowLimits struct {
 	udpIdle time.Duration
 	// tcpHalfCloseIdle ends a TCP connection whose one direction has ended
 	// once the other direction carried no data for this long.
-	tcpHalfCloseIdle time.Duration
+	tcpHalfCloseIdle   time.Duration
+	maxDNSUDPQueries   int
+	maxDNSTCPConns     int
+	dnsUDPQueryTimeout time.Duration
+	dnsLookupTimeout   time.Duration
+	dnsTCPDeadline     time.Duration
 }
 
 func (l flowLimits) withDefaults() flowLimits {
@@ -159,6 +170,21 @@ func (l flowLimits) withDefaults() flowLimits {
 	}
 	if l.tcpHalfCloseIdle <= 0 {
 		l.tcpHalfCloseIdle = tcpHalfCloseIdleTimeout
+	}
+	if l.maxDNSUDPQueries <= 0 {
+		l.maxDNSUDPQueries = netpolicy.DefaultDNSMaxUDPQueries
+	}
+	if l.maxDNSTCPConns <= 0 {
+		l.maxDNSTCPConns = netpolicy.DefaultDNSMaxTCPConns
+	}
+	if l.dnsUDPQueryTimeout <= 0 {
+		l.dnsUDPQueryTimeout = dnsUDPQueryTimeout
+	}
+	if l.dnsLookupTimeout <= 0 {
+		l.dnsLookupTimeout = dnsLookupTimeout
+	}
+	if l.dnsTCPDeadline <= 0 {
+		l.dnsTCPDeadline = netpolicy.DefaultDNSTCPDeadline
 	}
 	return l
 }
@@ -182,21 +208,22 @@ type flowSlots struct {
 	rejected int
 }
 
-// flowLimiter bounds the concurrent guest flows of one sandbox network, with
+// flowLimiter bounds concurrent work for one sandbox network, with
 // separate slots per transport, and logs rejections at most once per
 // flowRejectLogInterval per transport. It never logs a destination or any
 // payload. The clock is injected so tests can drive the log interval.
 type flowLimiter struct {
-	logger *slog.Logger
-	now    func() time.Time
-	mu     sync.Mutex
-	slots  map[Transport]*flowSlots
+	logger  *slog.Logger
+	message string
+	now     func() time.Time
+	mu      sync.Mutex
+	slots   map[Transport]*flowSlots
 }
 
-func newFlowLimiter(logger *slog.Logger, limits flowLimits, now func() time.Time) *flowLimiter {
-	return &flowLimiter{logger: logger, now: now, slots: map[Transport]*flowSlots{
-		TransportTCP: {limit: limits.maxTCPConns},
-		TransportUDP: {limit: limits.maxUDPFlows},
+func newFlowLimiter(logger *slog.Logger, message string, maxTCP, maxUDP int, now func() time.Time) *flowLimiter {
+	return &flowLimiter{logger: logger, message: message, now: now, slots: map[Transport]*flowSlots{
+		TransportTCP: {limit: maxTCP},
+		TransportUDP: {limit: maxUDP},
 	}}
 }
 
@@ -239,7 +266,7 @@ func (l *flowLimiter) reject(t Transport, limit int) {
 	s.logged = true
 	s.last = now
 	l.mu.Unlock()
-	l.logger.Warn("sandbox network stack at capacity; rejected flows",
+	l.logger.Warn(l.message,
 		slog.String("transport", string(t)),
 		slog.Int("rejected", count),
 		slog.Int("limit", limit))
@@ -274,7 +301,7 @@ type Network struct {
 	sw     *tap.Switch
 	dns    *dns.Server
 	dhcp   *dhcp.Server
-	udpLn  *gonet.UDPConn
+	udpLn  *dnsPacketConn
 	tcpLn  *gonet.TCPListener
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -287,6 +314,8 @@ type Network struct {
 	pendingTCP map[*pendingTCP]struct{}
 	// limiter bounds the guest TCP connections and UDP flows.
 	limiter *flowLimiter
+	// dnsLimiter bounds gateway DNS work independently of forwarded flows.
+	dnsLimiter *flowLimiter
 }
 
 // RandomMAC returns a random locally administered unicast MAC address.
@@ -361,7 +390,8 @@ func New(opts Options) (*Network, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Network{opts: opts, logger: opts.Logger.With("sandbox_id", opts.SandboxID), stack: s, sw: sw,
 		ctx: ctx, cancel: cancel, conns: map[io.Closer]bool{}, pendingTCP: make(map[*pendingTCP]struct{})}
-	n.limiter = newFlowLimiter(n.logger, opts.limits, time.Now)
+	n.limiter = newFlowLimiter(n.logger, flowRejectMessage, opts.limits.maxTCPConns, opts.limits.maxUDPFlows, time.Now)
+	n.dnsLimiter = newFlowLimiter(n.logger, dnsRejectMessage, opts.limits.maxDNSTCPConns, opts.limits.maxDNSUDPQueries, time.Now)
 
 	tcpFwd := tcp.NewForwarder(s, 0, maxInFlightTCP, func(r *tcp.ForwarderRequest) { n.forwardTCP(r) })
 	pendingDrops := s.Stats().TCP.ForwardMaxInFlightDrop
@@ -415,8 +445,21 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 		udpLn.Close()
 		return fmt.Errorf("netstack: DNS TCP listener: %w", err)
 	}
-	n.udpLn, n.tcpLn = udpLn, tcpLn
-	server, err := dns.New(udpLn, tcpLn, nil)
+	limits := n.opts.limits
+	dnsUDP := &dnsPacketConn{
+		PacketConn: udpLn,
+		limiter:    n.dnsLimiter,
+		timeout:    limits.dnsUDPQueryTimeout,
+		now:        time.Now,
+		queries:    make(map[*dnsQueryAddr]dnsQueryLease),
+	}
+	n.udpLn, n.tcpLn = dnsUDP, tcpLn
+	dnsTCP := &dnsListener{Listener: tcpLn, limiter: n.dnsLimiter, timeout: limits.dnsTCPDeadline}
+	upstream := n.opts.dnsUpstream
+	if upstream == nil {
+		upstream = &net.Resolver{PreferGo: false}
+	}
+	server, err := dns.NewWithUpstreamResolver(dnsUDP, dnsTCP, nil, timeoutResolver{ctx: n.ctx, upstream: upstream, timeout: limits.dnsLookupTimeout})
 	if err != nil {
 		return fmt.Errorf("netstack: DNS server: %w", err)
 	}
