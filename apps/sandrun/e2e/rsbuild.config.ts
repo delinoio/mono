@@ -22,6 +22,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       index: "./src/index.tsx",
       "credential-replacement-fixture":
         "./e2e/credential-replacement-fixture.ts",
+      "github-setup-visit-fixture": "./e2e/github-setup-visit-fixture.tsx",
       "direct-action-fixture": "./e2e/direct-action-fixture.tsx",
       "ownsand-replacement-fixture": "./e2e/ownsand-replacement-fixture.tsx",
       "leave-organization-fixture": "./e2e/leave-organization-fixture.tsx",
