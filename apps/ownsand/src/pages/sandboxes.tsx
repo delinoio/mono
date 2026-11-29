@@ -566,7 +566,7 @@ function CreateSandboxDialog({
                   : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
                 memory: memoryDraft.current?.hasFraction()
                   ? Number.NaN
-                  : memory,
+                  : (memoryDraft.current?.valueBelowMin() ?? memory),
                 disk: diskDraft.current?.hasFraction()
                   ? Number.NaN
                   : (diskDraft.current?.valueBelowMin() ?? disk),
@@ -732,6 +732,7 @@ function CreateSandboxDialog({
           onValueChange={setMemory}
           draftRef={memoryDraft}
           min={256}
+          preserveBelowMin="zero"
           // `step` is also the grid that Enter and blur snap the typed value
           // to, so 256 here would turn 1000 into 1,024. The arrow keys and
           // buttons move by 1 and Shift moves by 256.

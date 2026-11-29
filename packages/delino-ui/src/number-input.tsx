@@ -66,8 +66,11 @@ export type NumberInputProps = Omit<
   draftRef?: React.Ref<NumberInputDraft>;
   /** Keeps typed integers outside `min` or `max` on Enter and blur. */
   integerBoundsDraftRef?: React.Ref<NumberInputIntegerBoundsDraft>;
-  /** With `draftRef`, keeps typed values below `min` for form validation. */
-  preserveBelowMin?: boolean;
+  /**
+   * With `draftRef`, keeps typed values below `min` for form validation.
+   * Set to "zero" to keep only zero below the minimum.
+   */
+  preserveBelowMin?: boolean | "zero";
   /**
    * Preserves nonempty drafts outside the bounds or without a numeric value.
    * Use with draftRef for a plain decimal field that requires whole numbers.
@@ -96,16 +99,6 @@ function hasFraction(text: string, value: number | null, locale: string) {
   return Boolean(
     parseNumber(fraction.replaceAll(formatter.format(0), ""), locale),
   );
-}
-
-function valueBelowMin(
-  input: HTMLInputElement,
-  locale: string,
-  min: number | undefined,
-) {
-  if (min === undefined) return null;
-  const value = parseNumber(input.value, locale);
-  return value !== null && value < min ? value : null;
 }
 
 function isOutsideBounds(
@@ -188,7 +181,23 @@ export function NumberInput({
   const { min, max, locale, format } = rootProps;
   const draftMin =
     draftRef && (preserveBelowMin || validateDraftBounds) ? min : undefined;
-  const negativeDraftMin = integerBoundsDraftRef ? min : draftMin;
+  const negativeDraftMin =
+    integerBoundsDraftRef ||
+    (draftRef && (preserveBelowMin === true || validateDraftBounds))
+      ? min
+      : undefined;
+  const valueBelowMin = useCallback(
+    (input: HTMLInputElement) => {
+      if (draftMin === undefined) return null;
+      const value = parseNumber(input.value, draftLocale(input, locale));
+      return value !== null &&
+        value < draftMin &&
+        (preserveBelowMin !== "zero" || value === 0)
+        ? value
+        : null;
+    },
+    [draftMin, locale, preserveBelowMin],
+  );
   useEffect(() => {
     const input = inputRef.current;
     if (!input || negativeDraftMin === undefined || negativeDraftMin < 0)
@@ -243,14 +252,12 @@ export function NumberInput({
         inputRef.current !== null && checkDraft(inputRef.current, false),
       valueBelowMin: () => {
         const input = inputRef.current;
-        return input
-          ? valueBelowMin(input, draftLocale(input, locale), draftMin)
-          : null;
+        return input ? valueBelowMin(input) : null;
       },
       isInvalid: () =>
         inputRef.current !== null && checkDraft(inputRef.current),
     }),
-    [checkDraft, draftMin, locale],
+    [checkDraft, valueBelowMin],
   );
   useImperativeHandle(
     integerBoundsDraftRef,
@@ -266,9 +273,7 @@ export function NumberInput({
   const keepDraft = (input: HTMLInputElement) =>
     (integerBoundsDraftRef &&
       outOfRangeInteger(input, locale, min, max) !== null) ||
-    (validateDraft &&
-      (valueBelowMin(input, draftLocale(input, locale), draftMin) !== null ||
-        checkDraft(input)));
+    (validateDraft && (valueBelowMin(input) !== null || checkDraft(input)));
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const hasDescription =
