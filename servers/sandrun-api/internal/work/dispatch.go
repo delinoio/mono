@@ -132,8 +132,8 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			}
 		}
 		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision)
-		if res == createLinkChanged {
-			// The next pass loads the current client and queue.
+		if res == createLinkChanged || res == createProfileChanged {
+			// The next pass reloads the link, profiles and queue.
 			return nil
 		}
 		if res == createUnavailable && !reclaimed {
@@ -450,6 +450,7 @@ const (
 	createSkipped
 	createWarmDeferred
 	createLinkChanged
+	createProfileChanged
 	// createStalled: the call reached CreateTimeout (an uncertain result).
 	createStalled
 )
@@ -543,14 +544,15 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			if err := e.allowWarmCreate(ctx, tx, r); err != nil {
 				return err
 			}
-		} else if !bind {
-			// Pool runners remain unbound even when queued work prompts
-			// their creation. Deletion must see their reservations too.
-			if err := profile.LockShare(ctx, tx, p.OrganizationID, p.ID); err != nil {
-				if isCode(err, connect.CodeNotFound) {
-					return errSkip
-				}
+		} else {
+			// Hold the profile lock through reservation so updates and
+			// deletion serialize with both binding and pool demand.
+			current, err := profile.LockShareRevision(ctx, tx, p.OrganizationID, p.ID, p.WarmRevision)
+			if err != nil {
 				return err
+			}
+			if !current {
+				return errDispatchProfileChanged
 			}
 		}
 		if req != nil {
@@ -589,6 +591,9 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 	if errors.Is(err, errLinkChanged) {
 		return createLinkChanged
 	}
+	if errors.Is(err, errDispatchProfileChanged) {
+		return createProfileChanged
+	}
 	if errors.Is(err, errWarmDeferred) {
 		return createWarmDeferred
 	}
@@ -620,8 +625,9 @@ func (e *Engine) storedCreateRequest(ctx context.Context, runnerID string) (*own
 }
 
 var (
-	errSkip        = errors.New("skip")
-	errLinkChanged = errors.New("OwnSand link credential revision changed")
+	errSkip                   = errors.New("skip")
+	errLinkChanged            = errors.New("OwnSand link credential revision changed")
+	errDispatchProfileChanged = errors.New("runner profile revision changed")
 )
 
 // applyCreate applies a CreateSandbox result to a stored CREATING runner.

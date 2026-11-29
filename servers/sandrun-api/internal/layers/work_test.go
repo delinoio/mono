@@ -251,6 +251,148 @@ func (f *dispatchLinkFactory) New(orgID, key string) (ownsandclient.Client, erro
 	return client, afterNew()
 }
 
+func TestDispatchDemandAfterProfileUpdate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		kind   sandrunv1.WorkloadKind
+		source work.Source
+		pool   string
+	}{
+		{"binding", sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, work.SourceDevSession, ""},
+		{"pool", sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, work.SourceGitHub, "123"},
+	} {
+		for _, update := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/update=%t", tc.name, update), func(t *testing.T) {
+				timing := testenv.FastWorkTiming()
+				timing.CreateTimeout = 15 * time.Second
+				w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+				w.env.StopBackground()
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				first := w.createProfile(t, devProfileProto("first", 0, sandrunv1.Priority_PRIORITY_HIGH))
+				w.createSession(t, w.env.User(w.org.Owner), first)
+				target := devProfileProto("target", 0, sandrunv1.Priority_PRIORITY_NORMAL)
+				target.WorkloadKind = tc.kind
+				if tc.pool != "" {
+					target.WorkspacePath = ""
+				}
+				profileID := w.createProfile(t, target)
+				database := w.env.DB
+				p, err := w.l.Profiles.Get(ctx, database.Pool, w.org.ID, profileID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				requestID := api.NewID()
+				if err := database.InTx(ctx, func(tx pgx.Tx) error {
+					_, _, err := w.l.Engine.CreateRequest(ctx, tx, work.NewRequest{
+						Profile: p, Source: tc.source, PoolKey: tc.pool, RequestID: requestID, OwnerUserID: w.org.Owner,
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				last := w.createProfile(t, devProfileProto("last", 0, sandrunv1.Priority_PRIORITY_LOW))
+				w.createSession(t, w.env.User(w.org.Owner), last)
+
+				// The first create starts after the pass loads all profiles and
+				// commits the first reservation. Hold it during the target edit.
+				started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var calls []*ownsandv1.CreateSandboxRequest
+				w.fake.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
+					calls = append(calls, req)
+					if len(calls) == 1 {
+						close(started)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return nil
+				})
+				go func() {
+					defer close(done)
+					w.l.Engine.Pass(ctx, w.org.ID)
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+				select {
+				case <-started:
+				case <-ctx.Done():
+					t.Fatal("first create did not start")
+				}
+
+				wantVCPU, wantWorkspace := target.Resources.VcpuCount, target.WorkspacePath
+				if update {
+					wantVCPU = 4
+					in := &sandrunv1.RunnerProfile{Resources: &sandrunv1.Resources{VcpuCount: wantVCPU}}
+					paths := []string{"resources.vcpu_count"}
+					if tc.pool == "" {
+						wantWorkspace = "/home/dev/updated"
+						in.WorkspacePath = wantWorkspace
+						paths = append(paths, "workspace_path")
+					}
+					_, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+						OrganizationId: w.org.ID, RunnerProfileId: profileID, Profile: in, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+					}))
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				close(release)
+				<-done
+
+				if update {
+					var runnerCount int
+					if err := database.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE organization_id = $1 AND runner_profile_id <> $2", w.org.ID, first).Scan(&runnerCount); err != nil {
+						t.Fatal(err)
+					}
+					if runnerCount != 0 || len(calls) != 1 {
+						t.Fatalf("stale pass: %d later runner rows, %d total create calls", runnerCount, len(calls))
+					}
+					req, err := w.l.Engine.GetRequest(ctx, database.Pool, w.org.ID, requestID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED || req.RunnerID != "" || req.StartAttempts != 0 {
+						t.Fatalf("stale pass: target state %s, runner %q, attempts %d", req.State, req.RunnerID, req.StartAttempts)
+					}
+					w.l.Engine.Pass(ctx, w.org.ID)
+				}
+
+				if len(calls) != 3 || calls[0].GetLabels()[ownsandclient.LabelRunnerProfileID] != first ||
+					calls[1].GetLabels()[ownsandclient.LabelRunnerProfileID] != profileID || calls[2].GetLabels()[ownsandclient.LabelRunnerProfileID] != last {
+					t.Fatalf("expected one create per profile in queue order, got %v", calls)
+				}
+				var bound, sponsor, pool, workspace string
+				var raw []byte
+				if err := database.Pool.QueryRow(ctx, `SELECT coalesce(request_id::text, ''), coalesce(sponsor_request_id::text, ''),
+					coalesce(pool_key, ''), workspace_path, create_request FROM runners WHERE runner_id = $1`,
+					calls[1].GetLabels()[ownsandclient.LabelRunnerID]).Scan(&bound, &sponsor, &pool, &workspace, &raw); err != nil {
+					t.Fatal(err)
+				}
+				wantBound, wantSponsor := requestID, ""
+				if tc.pool != "" {
+					wantBound, wantSponsor = "", requestID
+				}
+				if bound != wantBound || sponsor != wantSponsor || pool != tc.pool || workspace != wantWorkspace {
+					t.Fatalf("target reservation: bound %q, sponsor %q, pool %q, workspace %q", bound, sponsor, pool, workspace)
+				}
+				var stored ownsandv1.CreateSandboxRequest
+				if err := proto.Unmarshal(raw, &stored); err != nil {
+					t.Fatal(err)
+				}
+				if stored.GetResources().GetVcpuCount() != wantVCPU || !proto.Equal(&stored, calls[1]) {
+					t.Fatalf("target create request: stored %v, sent %v, want %d vCPUs in both", &stored, calls[1], wantVCPU)
+				}
+			})
+		}
+	}
+}
+
 func TestWarmReservationDuringProfileDeletion(t *testing.T) {
 	t.Parallel()
 	t.Run("stale dispatch cannot reserve", func(t *testing.T) {
