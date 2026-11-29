@@ -915,14 +915,30 @@ describe("settings", () => {
     });
   }
 
-  test("adds a session secret", async ({ app, browser, screen }) => {
+  test("rejects a reserved name and saves an ordinary session secret", async ({
+    app,
+    browser,
+    screen,
+  }) => {
     await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
     await screen.getByRole("button", "Add secret").tap();
-    await expect(screen.getByLabel("Name")).toBeFocused();
-    await browser.keyboard.type("NPM_TOKEN");
+    const name = screen.getByLabel("Name");
+    const save = screen.getByRole("button", "Save secret");
+    await expect(name).toBeFocused();
+    await browser.keyboard.type("Codex_home");
     await screen.getByLabel("Value").tap();
     await browser.keyboard.type("npm-e2e-secret");
-    await screen.getByRole("button", "Save secret").tap();
+    await save.tap();
+    await expect(
+      screen.getByText(
+        "This environment variable name is reserved. Choose a different name.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("reserved-session-secret-name");
+
+    await name.tap();
+    await name.fill("NPM_TOKEN");
+    await save.tap();
 
     await expect(screen.getByRole("list", "Session secrets")).toContainText(
       "NPM_TOKEN",

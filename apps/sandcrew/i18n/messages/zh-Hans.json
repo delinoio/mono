@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "配置 {id} 不存在",
   "orgSettings.missingProfileHelp": "此配置已在 SandRun 中删除。清除该项即可将其从列表中移除。",
   "secrets.error.namePattern": "请输入 1 至 128 个字母、数字或下划线，且必须以字母或下划线开头。",
-  "secrets.error.nameReserved": "以 SANDCREW_ 开头的名称为保留名称。",
+  "secrets.error.nameReserved": "此环境变量名称已保留。请选择其他名称。",
   "secrets.error.valueTooLarge": "值超过 32 KiB。",
   "notifications.unsupported": "此浏览器不支持通知。",
   "notifications.notGranted": "此网站未获通知权限。请在浏览器设置中允许通知后重试。",

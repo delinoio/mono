@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "Perfil {id} não encontrado",
   "orgSettings.missingProfileHelp": "O perfil foi excluído no SandRun. Limpe a seleção para removê-lo da lista.",
   "secrets.error.namePattern": "Use de 1 a 128 caracteres: letras, números e sublinhados. Comece com uma letra ou um sublinhado.",
-  "secrets.error.nameReserved": "Nomes que começam com SANDCREW_ são reservados.",
+  "secrets.error.nameReserved": "Este nome de variável de ambiente é reservado. Escolha outro nome.",
   "secrets.error.valueTooLarge": "O valor excede 32 KiB.",
   "notifications.unsupported": "Este navegador não oferece suporte a notificações.",
   "notifications.notGranted": "As notificações não estão permitidas para este site. Permita-as nas configurações do navegador e tente novamente.",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
@@ -12,6 +12,7 @@ import {
   ToolKind,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { OrganizationSettingsSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   type ListSessionsResponse,
@@ -31,14 +32,15 @@ import { canManageOrganization, visibleSections } from "./components/shell.tsx";
 import { AuthMode, readConsoleConfig, REQUIRED_API_SCOPE } from "./config.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
+import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { updateSessionPages } from "./pages/session-list.tsx";
 import {
   draftFromSettings,
   settingsUpdate,
   validateDraft,
 } from "./pages/settings-organization.tsx";
-import { secretNameError } from "./pages/settings-user.tsx";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
+import { secretNameError } from "./session-secret.ts";
 import {
   readSelectedOrganization,
   readSessionFilter,
@@ -649,15 +651,47 @@ describe("credentials and secrets", () => {
     );
   });
 
-  test("checks session secret names", () => {
+  test("checks session secret name syntax and length", () => {
     expect(secretNameError("GITHUB_TOKEN")).toBeUndefined();
+    expect(secretNameError("CODEX_HOME_OVERRIDE")).toBeUndefined();
     expect(secretNameError("_x1")).toBeUndefined();
-    expect(secretNameError("1X")).toBeDefined();
-    expect(secretNameError("A-B")).toBeDefined();
-    expect(secretNameError("SANDCREW_TOKEN")).toBe(
-      "secrets.error.nameReserved",
-    );
-    expect(secretNameError("A".repeat(129))).toBeDefined();
+    expect(secretNameError("A".repeat(128))).toBeUndefined();
+    expect(secretNameError("1X")).toBe("secrets.error.namePattern");
+    expect(secretNameError("A-B")).toBe("secrets.error.namePattern");
+    expect(secretNameError("A".repeat(129))).toBe("secrets.error.namePattern");
+  });
+
+  test("rejects reserved names in validation and direct mock calls", async () => {
+    const client = createClient(CredentialService, createMockTransport());
+    const reservedNames = [
+      "SANDCREW_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "CODEX_HOME",
+      "IS_SANDBOX",
+    ];
+    const request = { organizationId: MOCK_IDS.acme, value: "fixture-value" };
+    for (const reservedName of reservedNames) {
+      for (const name of [
+        reservedName,
+        reservedName.toLowerCase(),
+        reservedName[0] + reservedName.slice(1).toLowerCase(),
+      ]) {
+        expect(secretNameError(name)).toBe("secrets.error.nameReserved");
+        await expect(
+          client.setSessionSecret({ ...request, name }),
+        ).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+        });
+      }
+    }
+
+    const ordinaryName = "CODEX_HOME_OVERRIDE";
+    await expect(
+      client.setSessionSecret({ ...request, name: ordinaryName }),
+    ).resolves.toMatchObject({ secret: { name: ordinaryName } });
   });
 });
 

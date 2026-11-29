@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "Profil introuvable : {id}",
   "orgSettings.missingProfileHelp": "Ce profil a été supprimé dans SandRun. Désélectionnez-le pour le retirer de la liste.",
   "secrets.error.namePattern": "Utilisez de 1 à 128 caractères : lettres, chiffres ou tirets bas. Commencez par une lettre ou un tiret bas.",
-  "secrets.error.nameReserved": "Les noms commençant par SANDCREW_ sont réservés.",
+  "secrets.error.nameReserved": "Ce nom de variable d’environnement est réservé. Choisissez un autre nom.",
   "secrets.error.valueTooLarge": "La valeur dépasse 32 Kio.",
   "notifications.unsupported": "Ce navigateur ne prend pas en charge les notifications.",
   "notifications.notGranted": "Les notifications ne sont pas autorisées pour ce site. Autorisez-les dans les paramètres du navigateur, puis réessayez.",

@@ -33,6 +33,7 @@ import {
 import { formatTime } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { usePushSubscriptions, useSessionSecrets } from "../queries.ts";
+import { secretNameError } from "../session-secret.ts";
 import {
   browserLabel,
   type PushEnvironment,
@@ -44,25 +45,8 @@ import {
   subscribeToPush,
 } from "../web-push.ts";
 
-/** Valid session secret names. */
-export const SECRET_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-
 /** The largest session secret value, in bytes. */
-export const MAX_SECRET_VALUE_BYTES = 32 * 1024;
-
-/**
- * Checks a session secret name. Returns the catalog key of an error message,
- * or undefined.
- */
-export function secretNameError(name: string): MessageKey | undefined {
-  if (!SECRET_NAME_PATTERN.test(name)) {
-    return "secrets.error.namePattern";
-  }
-  if (name.toUpperCase().startsWith("SANDCREW_")) {
-    return "secrets.error.nameReserved";
-  }
-  return undefined;
-}
+const MAX_SECRET_VALUE_BYTES = 32 * 1024;
 
 /** Catalog keys of the opt-in failures that the user can act on. */
 const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {

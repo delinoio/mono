@@ -1436,19 +1436,25 @@ describe("settings", () => {
   );
 
   test("adds a session secret and shows only its name", async () => {
-    renderConsole(`/orgs/${ACME}/settings`);
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(await screen.findByRole("button", { name: "Add secret" }));
     const dialog = await screen.findByRole("dialog");
     const name = within(dialog).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(document.activeElement).toBe(name));
-    await type(name, "SANDCREW_X");
     await type(within(dialog).getByLabelText("Value"), "super-secret");
-    await click(within(dialog).getByRole("button", { name: "Save secret" }));
-    expect(
-      await within(dialog).findByText(
-        "Names that start with SANDCREW_ are reserved.",
-      ),
-    ).toBeTruthy();
+    for (const reservedName of ["sAndcrew_X", "  Codex_home  "]) {
+      await type(name, reservedName);
+      await click(within(dialog).getByRole("button", { name: "Save secret" }));
+      expect(
+        await within(dialog).findByText(
+          "This environment variable name is reserved. Choose a different name.",
+        ),
+      ).toBeTruthy();
+      expect(
+        calls.filter((call) => call.method === "SetSessionSecret"),
+      ).toHaveLength(0);
+    }
     await type(name, "NPM_TOKEN");
     await click(within(dialog).getByRole("button", { name: "Save secret" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1456,6 +1462,9 @@ describe("settings", () => {
     await waitFor(() =>
       expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
     );
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
   });

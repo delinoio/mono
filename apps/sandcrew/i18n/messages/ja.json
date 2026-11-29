@@ -297,7 +297,7 @@
   "orgSettings.missingProfile": "プロファイル {id} が見つかりません",
   "orgSettings.missingProfileHelp": "このプロファイルは SandRun で削除されました。選択を解除すると、リストから削除されます。",
   "secrets.error.namePattern": "英字、数字、アンダースコアを使って 1～128 文字で入力してください。先頭は英字またはアンダースコアにしてください。",
-  "secrets.error.nameReserved": "SANDCREW_ で始まる名前は予約されています。",
+  "secrets.error.nameReserved": "この環境変数名は予約されています。別の名前を選んでください。",
   "secrets.error.valueTooLarge": "値が 32 KiB を超えています。",
   "notifications.unsupported": "このブラウザーは通知に対応していません。",
   "notifications.notGranted": "このサイトの通知は許可されていません。ブラウザーの設定で許可してから、もう一度お試しください。",
