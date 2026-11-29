@@ -900,22 +900,73 @@ describe("chat view", () => {
     });
   }
 
-  test("fits a 320 px wide screen", async ({ app, browser, screen }) => {
+  test("wraps tool locations and plan entries at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longPath =
+      "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
+    await browser.emulateMedia({ reducedMotion: "reduce" });
     await browser.setViewport({ width: 320, height: 720 });
     await signInAndOpen(
       { app, screen },
       `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
     );
-    await expect(screen.getByRole("region", "Transcript")).toBeVisible();
-    await expect(
-      screen.getByRole("heading", "Fix the flaky upload test", { level: 1 }),
-    ).toBeVisible();
-    await app.screenshot("chat-view-320px");
 
-    const overflow = await browser.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(overflow).toBeLessThanOrEqual(0);
+    const tool = screen.getByRole("article", "Tool call: Edit upload_test.go");
+    await tool.getByRole("button", "Input and output").tap();
+    await expect(
+      tool.getByText(`${longPath}:12`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      tool.getByText("uploader/upload_test.go:12", { exact: true }),
+    ).toBeVisible();
+
+    const plan = screen.getByRole("article", "Plan", { exact: true });
+    const shortEntry = plan.getByRole("listitem").first();
+    const longEntry = plan.getByRole("listitem").nth(1);
+    await expect(shortEntry).toContainText("Clone the repository");
+    await expect(longEntry).toContainText(`Fix the race in ${longPath}`);
+
+    const layout = await browser.evaluate((path) => {
+      function measureRows(selector: string) {
+        return Array.from(document.querySelectorAll(selector), (row) => {
+          const range = document.createRange();
+          range.selectNodeContents(row);
+          const bounds = row.getBoundingClientRect();
+          const lines = Array.from(range.getClientRects());
+          return {
+            containsLongPath: row.textContent?.includes(path),
+            lineCount: new Set(lines.map((line) => line.top)).size,
+            textFits: lines.every(
+              (line) => line.left >= bounds.left && line.right <= bounds.right,
+            ),
+          };
+        });
+      }
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        tool: measureRows(".chat-tool-locations li"),
+        plan: measureRows(".chat-plan li"),
+      };
+    }, longPath);
+
+    for (const rows of [layout.tool, layout.plan]) {
+      expect(
+        rows.some((row) => row.containsLongPath && row.lineCount > 1),
+      ).toBe(true);
+      expect(
+        rows.some((row) => !row.containsLongPath && row.lineCount > 0),
+      ).toBe(true);
+      expect(rows.every((row) => row.lineCount > 0 && row.textFits)).toBe(true);
+    }
+    expect(layout.documentWidth).toBe(320);
+
+    await tool.getByText(`${longPath}:12`, { exact: true }).scrollIntoView();
+    await app.screenshot("chat-tool-locations-320px");
+    await longEntry.scrollIntoView();
+    await app.screenshot("chat-plan-320px");
   });
 });
 

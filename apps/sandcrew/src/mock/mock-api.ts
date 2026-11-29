@@ -121,6 +121,9 @@ export const MOCK_IDS = {
 export const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
+const LONG_UPLOAD_TEST_PATH =
+  "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
+
 /** The message of the SandRun session limit (control plane contract). */
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
@@ -508,7 +511,7 @@ export function createMockTransport(
               status: PlanEntryStatus.COMPLETED,
             },
             {
-              content: "Fix the race in the upload test",
+              content: `Fix the race in ${LONG_UPLOAD_TEST_PATH}`,
               priority: PlanEntryPriority.HIGH,
               status: PlanEntryStatus.IN_PROGRESS,
             },
@@ -598,7 +601,10 @@ export function createMockTransport(
               },
             },
           ],
-          locations: [{ path: "uploader/upload_test.go", line: 12 }],
+          locations: [
+            { path: "uploader/upload_test.go", line: 12 },
+            { path: LONG_UPLOAD_TEST_PATH, line: 12 },
+          ],
           rawInput: '{"path":"uploader/upload_test.go"}',
         },
       },
