@@ -1766,18 +1766,44 @@ func TestCursorWatchReconnectExpiredCursor(t *testing.T) {
 func TestCursorWindowsNeedsGitBash(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	// Allow one sandbox after recording the queue time. Withhold capacity
+	// again so a retry cannot race the requeue assertions.
+	var allowCreate atomic.Bool
+	noCapacity := connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	w.fake.SetCreateHook(func(context.Context) error {
+		if allowCreate.CompareAndSwap(true, false) {
+			return nil
+		}
+		return noCapacity
+	})
 	w.guest.mu.Lock()
 	w.guest.installCode = 14
 	w.guest.mu.Unlock()
+	const queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	w.cursor.AddRequest("bc-win", true)
 	req := w.requestBySource(t, "bc-win")
-	eventually(t, "prepare failure logged", func() bool {
-		return strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image")
+	if req.GetState() != queued || req.GetStartAttempts() != 0 || req.GetQueuedAt() == nil {
+		t.Fatalf("initial request must be queued with a timestamp and no start attempts: %v", req)
+	}
+	originalQueueTime := req.GetQueuedAt().AsTime()
+	w.env.Clock.Advance(time.Minute)
+	allowCreate.Store(true)
+
+	var requeued *sandrunv1.Request
+	eventually(t, "the request requeues after one failed start", func() bool {
+		requeued = w.request(t, req.GetRequestId())
+		return requeued.GetState() == queued && requeued.GetStartAttempts() == 1
 	})
-	eventually(t, "start attempts", func() bool { return w.request(t, req.GetRequestId()).GetStartAttempts() >= 1 })
+	if got := requeued.GetQueuedAt().AsTime(); requeued.GetQueuedAt() == nil || !got.Equal(originalQueueTime) {
+		t.Fatalf("queue time after the failed start = %v, want %v", requeued.GetQueuedAt(), originalQueueTime)
+	}
+	if !strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image") {
+		t.Fatal("the preparation failure did not report missing Git Bash")
+	}
 	if !strings.Contains(w.guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
 		t.Fatal("no Windows install script")
 	}
+	t.Logf("After one failed Windows start, the request returned to QUEUED with its original timestamp %s", originalQueueTime)
 }
 
 func TestCursorPreparationTimeoutFailsRunner(t *testing.T) {
