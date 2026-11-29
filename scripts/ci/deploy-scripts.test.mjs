@@ -3364,7 +3364,8 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 
 // Runs vps-deploy.sh the way deploy-targets.sh does (`bash -s` with the
 // script on standard input) against stubbed `docker` and `curl`. `old` lists
-// the IDs of running containers of the service. Stub behavior:
+// the IDs of running containers of the setup service. Use `oldByService` to
+// seed a shared inventory for multiple services. Stub behavior:
 //   STUB_STATUS   `docker inspect` container status (default running).
 //   STUB_HEALTHY  `curl` completes a request when 1 (default 1); otherwise it
 //                 fails with a transport error and no status.
@@ -3374,7 +3375,8 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 it and loses the result, lost leaves the load pending.
 //   STUB_ADMIN    unavailable fails the verification read after a lost load.
 //   STUB_ADMIN_SNAPSHOT fails or corrupts the live config and tag read.
-//   STUB_OLD_IDS and STUB_RUNNING_IDS   override the two container lists.
+//   STUB_OLD_IDS and STUB_RUNNING_IDS override the two container lists for
+//   STUB_INVENTORY_SERVICE, which defaults to the setup service.
 //   STUB_STATE_ON_STOP expected image state when the named old container stops.
 //   STUB_LOGS     exit code of `docker logs` (default 0).
 //   STUB_STOP_FAIL  space-separated container name or ID patterns that
@@ -3411,6 +3413,7 @@ function setupVps(
   args = httpArgs,
   {
     old = [],
+    oldByService = { [args[0]]: old },
     envFile = "LOG_LEVEL=info\n",
     route,
     deploymentUuid = vpsDeploymentUuid,
@@ -3521,12 +3524,28 @@ case "$1" in
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
     [[ "$*" != *"--filter name="* ]] || exit 0
-    if [[ "$2" == --quiet && -n "\${STUB_RUNNING_IDS:-}" ]]; then
+    inventory_mode="$2"
+    inventory_service=
+    while (( $# > 1 )); do
+      if [[ "$1" == --filter && "$2" == label=io.delino.service=* ]]; then
+        inventory_service="\${2#label=io.delino.service=}"
+        break
+      fi
+      shift
+    done
+    [[ -n "$inventory_service" ]] || exit 0
+    if [[ "$inventory_service" == "$STUB_INVENTORY_SERVICE" && "$inventory_mode" == --quiet && -n "\${STUB_RUNNING_IDS:-}" ]]; then
       ids="$STUB_RUNNING_IDS"
-    elif [[ -n "\${STUB_OLD_IDS:-}" ]]; then
+    elif [[ "$inventory_service" == "$STUB_INVENTORY_SERVICE" && -n "\${STUB_OLD_IDS:-}" ]]; then
       ids="$STUB_OLD_IDS"
     else
-      ids="${old.join(" ")}"
+      ids=
+      while read -r seeded_service seeded_ids; do
+        if [[ "$seeded_service" == "$inventory_service" ]]; then
+          ids="$seeded_ids"
+          break
+        fi
+      done <<< "$STUB_SEEDED_INVENTORY"
     fi
     for id in $ids; do
       if [[ "\${STUB_INVENTORY_REMAINS:-0}" == 1 || ! -f "$STUB_DIR/removed-$id" ]]; then echo "$id"; fi
@@ -3711,6 +3730,10 @@ esac`,
     ...vpsEnv,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
     STUB_DIR: dir,
+    STUB_INVENTORY_SERVICE: args[0],
+    STUB_SEEDED_INVENTORY: Object.entries(oldByService)
+      .map(([name, ids]) => `${name} ${ids.join(" ")}`)
+      .join("\n"),
     VPS_ROOT: deployRoot,
     VPS_ID_SOURCE: join(dir, "id-source"),
     VPS_HEALTH_TIMEOUT: "3",
@@ -6898,37 +6921,53 @@ test(
   "vps deploy does not make deployments of different services wait",
   { skip: skipVps },
   async (t) => {
-    const setup = setupVps(t, undefined, {
-      old: ["old1"],
-      stubs: { curl: blockingCurl },
-      prepare: (deployRoot) =>
-        writeFileSync(
-          join(deployRoot, "env", "worker.env"),
-          "LOG_LEVEL=info\n",
-        ),
-    });
-    const first = startVps(
-      t,
-      setup,
-      ["api", vpsImage, "8080", "api.example.com", "http1", "none"],
-      { STUB_BLOCK: "1" },
-    );
-    await waitFor(
-      () => setup.calls().some((call) => call.startsWith("curl")),
-      "the first deployment to reach its health check",
-    );
-    const other = await startVps(t, setup, [
-      "worker",
-      concurrentImage,
-      "9000",
-      "worker.example.com",
-      "http1",
-      "none",
-    ]).done;
-    assert.equal(other.status, 0, other.stderr);
-    assert.equal(setup.read("state/worker.current"), `${concurrentImage}\n`);
-    writeFileSync(join(setup.dir, "release"), "");
-    assert.equal((await first.done).status, 0);
+    for (const existing of [true, false]) {
+      await t.test(
+        existing ? "existing worker" : "first worker deploy",
+        async (t) => {
+          const setup = setupVps(t, apiArgs, {
+            oldByService: existing
+              ? { api: ["old1"], worker: ["worker-old"] }
+              : { api: ["old1"] },
+            stubs: { curl: blockingCurl },
+            prepare: (deployRoot) =>
+              writeFileSync(
+                join(deployRoot, "env/worker.env"),
+                "LOG_LEVEL=info\n",
+              ),
+          });
+          const cleanupCalls = () =>
+            setup.calls().filter((call) => /^docker (stop|rm) /.test(call));
+          const workerCleanup = existing
+            ? ["docker stop --time 30 worker-old", "docker rm worker-old"]
+            : [];
+          const api = startVps(t, setup, apiArgs, { STUB_BLOCK: "1" });
+          await waitFor(
+            () => setup.calls().some((call) => call.startsWith("curl")),
+            "the API deployment to reach its health check",
+          );
+
+          const worker = await startVps(t, setup, workerArgs).done;
+          assert.equal(worker.status, 0, worker.stderr);
+          assert.equal(
+            setup.read("state/worker.current"),
+            `${concurrentImage}\n`,
+          );
+          assert.equal(setup.read("state/api.current"), undefined);
+          assert.deepEqual(cleanupCalls(), workerCleanup);
+
+          writeFileSync(join(setup.dir, "release"), "");
+          const result = await api.done;
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+          assert.deepEqual(cleanupCalls(), [
+            ...workerCleanup,
+            "docker stop --time 30 old1",
+            "docker rm old1",
+          ]);
+        },
+      );
+    }
   },
 );
 
@@ -9344,7 +9383,11 @@ test(
         existing ? "replacement route and UDP recovery" : "first route",
         (t) => {
           const workerEnv = existing
-            ? { STUB_OLD_IDS: "worker-old", STUB_RUNNING_IDS: "worker-old" }
+            ? {
+                STUB_INVENTORY_SERVICE: workerArgs[0],
+                STUB_OLD_IDS: "worker-old",
+                STUB_RUNNING_IDS: "worker-old",
+              }
             : {};
           const worker = existing
             ? [...workerArgs.slice(0, -1), "9001"]
