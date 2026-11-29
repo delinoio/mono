@@ -139,3 +139,35 @@ func TestDefaultReleaseManifestURLMatchesThePackageManifest(t *testing.T) {
 		t.Fatalf("package.json deploy.updateManifest.publicUrl = %q, DefaultReleaseManifestURL = %q", got, DefaultReleaseManifestURL)
 	}
 }
+
+func TestRunAPIURLReplacesTheLegacyAPIHost(t *testing.T) {
+	if DefaultAPIURL != "https://ownsand-relay.api.delino.io" {
+		t.Fatalf("DefaultAPIURL = %q", DefaultAPIURL)
+	}
+	for _, tc := range []struct {
+		saved    string
+		migrated bool
+	}{
+		{LegacyAPIURL, true},
+		{"https://ownsand.api.delino.io/", true},
+		{"https://OwnSand.API.delino.io", true},
+		{"https://ownsand.api.delino.io:443", true},
+		{DefaultAPIURL, false},
+		{"http://ownsand.api.delino.io", false},
+		{"https://ownsand.api.delino.io:8443", false},
+		{"https://ownsand.api.delino.io/v1", false},
+		{"https://ownsand.api.delino.io?x", false},
+		{"https://user@ownsand.api.delino.io", false},
+		{"http://127.0.0.1:18300", false},
+		{"", false},
+	} {
+		got, migrated := RunAPIURL(tc.saved)
+		want := tc.saved
+		if tc.migrated {
+			want = DefaultAPIURL
+		}
+		if got != want || migrated != tc.migrated {
+			t.Errorf("RunAPIURL(%q) = %q, %v; want %q, %v", tc.saved, got, migrated, want, tc.migrated)
+		}
+	}
+}
