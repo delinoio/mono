@@ -1928,6 +1928,7 @@ export function createMockTransport(
           s.state !== SandboxState.FAILED
         ) {
           s.state = SandboxState.DELETED;
+          delete s.lastKnownState;
           s.endReason = SandboxEndReason.DELETED_BY_CALLER;
           s.endTime = ts();
         }

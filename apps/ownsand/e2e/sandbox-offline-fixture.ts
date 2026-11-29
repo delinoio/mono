@@ -40,6 +40,45 @@ async function tryOfflineSandboxTransition(
   throw new Error(`${method} unexpectedly succeeded`);
 }
 
+function readEnd(record: Sandbox | undefined) {
+  if (!record) return null;
+  return {
+    state: record.state,
+    endReason: record.endReason ?? null,
+    endTimeMs: record.endTime ? timestampMs(record.endTime) : null,
+    hasLastKnownState: isFieldSet(record, SandboxSchema.field.lastKnownState),
+  };
+}
+
+async function deleteOfflineSandbox() {
+  const sandboxes = createClient(SandboxService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const sandboxId = MOCK_IDS.unreachableSandbox;
+  const request = { organizationId, sandboxId };
+
+  const { sandbox: before } = await sandboxes.getSandbox(request);
+  if (!before)
+    throw new Error("GetSandbox returned no sandbox before deletion");
+  const { state, lastKnownState } = before;
+
+  const { sandbox: deleted } = await sandboxes.deleteSandbox(request);
+  const reply = readEnd(deleted);
+  const { sandbox: detail } = await sandboxes.getSandbox(request);
+  const { sandboxes: ended } = await sandboxes.listSandboxes({
+    organizationId,
+    includeEnded: true,
+  });
+  const { sandbox: repeated } = await sandboxes.deleteSandbox(request);
+
+  return {
+    before: { state, lastKnownState: lastKnownState ?? null },
+    reply,
+    detail: readEnd(detail),
+    ended: readEnd(ended.find((sandbox) => sandbox.sandboxId === sandboxId)),
+    repeated: readEnd(repeated),
+  };
+}
+
 async function removeOfflineSandboxDevice() {
   const transport = createMockTransport({ userId: "user-admin-jun" });
   const devices = createClient(DeviceService, transport);
@@ -67,15 +106,6 @@ async function removeOfflineSandboxDevice() {
   });
   const defaults = await sandboxes.listSandboxes({ organizationId });
   const findSeededSandbox = (s: Sandbox) => s.sandboxId === sandboxId;
-  const readEnd = (record: Sandbox | undefined) => {
-    if (!record) return null;
-    return {
-      state: record.state,
-      endReason: record.endReason ?? null,
-      endTimeMs: record.endTime ? timestampMs(record.endTime) : null,
-      hasLastKnownState: isFieldSet(record, SandboxSchema.field.lastKnownState),
-    };
-  };
 
   return {
     before: { state, lastKnownState: lastKnownState ?? null },
@@ -92,8 +122,10 @@ declare global {
   interface Window {
     tryOfflineSandboxTransition: typeof tryOfflineSandboxTransition;
     removeOfflineSandboxDevice: typeof removeOfflineSandboxDevice;
+    deleteOfflineSandbox: typeof deleteOfflineSandbox;
   }
 }
 
 window.tryOfflineSandboxTransition = tryOfflineSandboxTransition;
 window.removeOfflineSandboxDevice = removeOfflineSandboxDevice;
+window.deleteOfflineSandbox = deleteOfflineSandbox;
