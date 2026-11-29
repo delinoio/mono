@@ -8973,9 +8973,12 @@ const loggingMv = 'exec "$(command -v -p mv)" "$@"';
 
 // Starts the deployment of `api` and pauses it inside the proxy reload, with
 // the route of `api` already installed. Returns the setup and the run.
-async function startPausedApiReload(t, env = {}) {
+async function startPausedApiReload(
+  t,
+  { env = {}, route = "# previous api route\n" } = {},
+) {
   const setup = setupVps(t, apiArgs, {
-    route: "# previous api route\n",
+    route,
     stubs: { mv: loggingMv },
     prepare: (deployRoot) =>
       writeFileSync(join(deployRoot, "env", "worker.env"), "LOG_LEVEL=info\n"),
@@ -9477,7 +9480,8 @@ test(
   { skip: skipVps },
   async (t) => {
     const { setup, first } = await startPausedApiReload(t, {
-      STUB_RELOAD: "1",
+      env: { STUB_RELOAD: "1" },
+      route: oldApiRoute,
     });
     const second = await startContendingVps(
       t,
@@ -9486,7 +9490,7 @@ test(
       ".proxy.lock",
     );
     // The rejected route of the first run is still installed while it reloads.
-    assert.match(setup.read("caddy/sites/api.caddy"), /api\.example\.com/);
+    assert.ok(setup.read("caddy/sites/api.caddy").includes(expectedApiDial));
     writeFileSync(join(setup.dir, "release-docker"), "");
     const [firstResult, secondResult] = await Promise.all([
       first.done,
@@ -9495,22 +9499,39 @@ test(
     assert.equal(firstResult.status, 1, firstResult.stderr);
     assert.match(firstResult.stderr, /rejected the route of api/);
     assert.equal(secondResult.status, 0, secondResult.stderr);
-    assert.equal(setup.read("caddy/sites/api.caddy"), "# previous api route\n");
+    assert.equal(setup.read("caddy/sites/api.caddy"), oldApiRoute);
     assert.match(
       setup.read("caddy/sites/worker.caddy"),
       /worker\.example\.com/,
     );
     const calls = setup.calls();
-    const restored = calls.findIndex(
-      (call) => call.includes("mv -f") && call.includes("api.caddy.previous"),
+    const apiRoutePath = join(setup.deployRoot, "caddy/sites/api.caddy");
+    const deploymentId = vpsDeploymentUuid.replaceAll("-", "");
+    const restoreApiRoute = `mv -f ${apiRoutePath}.previous.${deploymentId} ${apiRoutePath}`;
+    const adapt =
+      "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile";
+    const proxySteps = calls.flatMap((call) => {
+      if (call === restoreApiRoute) return ["restore API route"];
+      if (call === adapt) return ["adapt Caddyfile"];
+      if (isProxyLoad(call)) return ["post Caddy configuration"];
+      return [];
+    });
+    assert.deepEqual(
+      proxySteps,
+      [
+        "adapt Caddyfile",
+        "post Caddy configuration",
+        "restore API route",
+        "adapt Caddyfile",
+        "post Caddy configuration",
+      ],
+      calls.join("\n"),
     );
-    const execs = calls
-      .map((call, index) => (isProxyLoad(call) ? index : -1))
-      .filter((index) => index >= 0);
-    assert.equal(execs.length, 2, calls.join("\n"));
-    // The restore of the rejected route happens before the second reload,
-    // which adapts the Caddyfile with every route file.
-    assert.ok(restored >= 0 && restored < execs[1], calls.join("\n"));
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+    assert.equal(
+      activeDial(setup.dir, "worker.example.com"),
+      `worker-${deploymentId}:9000`,
+    );
   },
 );
 
