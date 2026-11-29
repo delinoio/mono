@@ -1547,14 +1547,24 @@ func TestAcceptInvitationBeforeExpiryRecordsAcceptanceTime(t *testing.T) {
 	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
 	token := env.InvitationToken(invitee.Email)
 
-	env.Directory.SetOnUser(func() { env.Clock.Advance(time.Hour) })
+	var holder <-chan lockHolderResult
+	env.Directory.SetOnUser(func() {
+		env.Directory.SetOnUser(nil)
+		holder = holdAccountLock(env, accountID, func() { env.Clock.Advance(time.Hour) })
+	})
 	resp, err := accept(invitee, token)
 	env.Directory.SetOnUser(nil)
+	if holder == nil {
+		t.Fatal("the directory hook did not run, so no lock was held")
+	}
+	if res := <-holder; res.waitErr != nil || res.commitErr != nil {
+		t.Fatalf("lock holder: wait error %v, release error %v", res.waitErr, res.commitErr)
+	}
 	if err != nil {
 		t.Fatalf("AcceptInvitation: %v", err)
 	}
 	if !resp.Msg.GetMember().GetCreateTime().AsTime().After(inv.GetCreateTime().AsTime().Add(time.Hour)) {
-		t.Fatalf("member create time %v does not include the lookup delay after %v",
+		t.Fatalf("member create time %v does not include the lock wait after %v",
 			resp.Msg.GetMember().GetCreateTime().AsTime(), inv.GetCreateTime().AsTime())
 	}
 	var memberTime, acceptTime time.Time

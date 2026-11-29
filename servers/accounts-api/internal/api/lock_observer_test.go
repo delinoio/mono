@@ -28,7 +28,7 @@ func observeLockWaiters(pool *pgxpool.Pool, timeout time.Duration, observation, 
 	if err != nil {
 		return fmt.Errorf("%s: connect to PostgreSQL: %w", observation, err)
 	}
-	defer func() { _ = conn.Close(waitCtx) }()
+	defer closeLockObserver(conn)
 
 	for waitCtx.Err() == nil {
 		var waiting int
@@ -45,6 +45,12 @@ func observeLockWaiters(pool *pgxpool.Pool, timeout time.Duration, observation, 
 		pauseBetweenPolls(waitCtx)
 	}
 	return fmt.Errorf("%s: %w", observation, waitCtx.Err())
+}
+
+func closeLockObserver(conn *pgx.Conn) {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancel()
+	_ = conn.Close(cleanupCtx)
 }
 
 func waitForLockWaiterCount(t *testing.T, pool *pgxpool.Pool, lockName string, n int, query string) {
