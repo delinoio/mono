@@ -16,6 +16,10 @@ import (
 )
 
 func lockWindowsISO(ctx context.Context, path string) (func(), error) {
+	return lockWindowsISOWithContention(ctx, path, nil)
+}
+
+func lockWindowsISOWithContention(ctx context.Context, path string, onContention func()) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -29,7 +33,7 @@ func lockWindowsISO(ctx context.Context, path string) (func(), error) {
 		return nil, fmt.Errorf("open the ISO lock directory: %w", err)
 	}
 	defer windows.CloseHandle(directory)
-	return lockISOFile(ctx, dir, path)
+	return lockISOFile(ctx, dir, path, onContention)
 }
 
 // openISOLockDirectory gives elevated builders the same directory across
@@ -108,7 +112,7 @@ func matchesISOLockDirectoryACL(actual, expected *windows.SECURITY_DESCRIPTOR) b
 	return true
 }
 
-func lockISOFile(ctx context.Context, dir, path string) (func(), error) {
+func lockISOFile(ctx context.Context, dir, path string, onContention func()) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -139,6 +143,9 @@ func lockISOFile(ctx context.Context, dir, path string) (func(), error) {
 		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 			windows.CloseHandle(handle)
 			return nil, fmt.Errorf("lock the file: %w", err)
+		}
+		if onContention != nil {
+			onContention()
 		}
 		select {
 		case <-ctx.Done():
