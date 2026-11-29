@@ -289,12 +289,13 @@ func newRelay(d *DataPlane) *relay {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &relay{d: d, limits: d.opts.Limits.withDefaults(), grants: map[string]*grant{}, wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	if d.opts.HTTP != nil {
-		base := d.opts.HTTP.Transport
+		hc := *d.opts.HTTP
+		base := hc.Transport
 		if base == nil {
 			base = http.DefaultTransport
 		}
-		hc := &http.Client{Transport: countingTransport{base: base}}
-		r.client = ownsandv1connect.NewRelayAgentServiceClient(hc, d.opts.APIURL, connect.WithReadMaxBytes(datapath.MaxFrameSize+(64<<10)))
+		hc.Transport = countingTransport{base: base}
+		r.client = ownsandv1connect.NewRelayAgentServiceClient(&hc, d.opts.APIURL, connect.WithReadMaxBytes(datapath.MaxFrameSize+(64<<10)))
 	}
 	go r.housekeeping()
 	return r
