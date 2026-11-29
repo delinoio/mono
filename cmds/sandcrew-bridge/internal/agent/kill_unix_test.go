@@ -5,14 +5,13 @@
 package agent
 
 import (
-	"bufio"
 	"errors"
 	"io"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/procgroup"
 )
 
 // TestKillEndsAToolThatIgnoresSIGTERM starts a leader that exits on SIGTERM
@@ -23,43 +22,45 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 	killGrace = 300 * time.Millisecond
 	defer func() { killGrace = old }()
 
-	// Ignored signals stay ignored across exec, so sleep ignores SIGTERM.
-	// The child prints its PID after the trap is set, and the inner sh
-	// becomes the sleep with the same PID. Like a tool that the adapter
-	// starts with its own pipes, the child does not keep the agent's
-	// stderr.
-	script := `(trap '' TERM; exec sh -c 'echo $$; exec sleep 60 2>/dev/null') & wait`
+	// The tool signals readiness after it ignores SIGTERM. The ignore
+	// survives exec. The leader closes its stdout writer before waiting,
+	// so only the tool holds the pipe open after the leader exits.
+	script := `(trap '' TERM; printf .; exec sleep 60 2>/dev/null) & exec 1>&-; wait`
 	process, err := ExecProcess("sh", []string{"-c", script}, t.TempDir(), nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, err := bufio.NewReader(process.Stdout()).ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil {
-		t.Fatal(err)
-	}
+	leader := process.(*execProcess)
+	stdout := leader.stdout
+	defer stdout.Close()
+	defer func() {
+		if t.Failed() {
+			_ = procgroup.Signal(leader.cmd.Process, syscall.SIGKILL)
+		}
+	}()
+
 	waited := make(chan Exit, 1)
 	go func() { waited <- process.Wait() }()
+	if err := stdout.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var ready [1]byte
+	if _, err := io.ReadFull(stdout, ready[:]); err != nil {
+		t.Fatalf("tool did not signal readiness: %v", err)
+	}
+
 	process.Kill()
 	select {
 	case <-waited:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Wait did not return after Kill")
 	}
-	// The orphaned child is reaped by init after the SIGKILL.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := syscall.Kill(child, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
-			syscall.Kill(child, syscall.SIGKILL)
-			t.Fatalf("the child %d that ignores SIGTERM still runs after Kill (kill 0: %v)", child, err)
-		}
-		time.Sleep(20 * time.Millisecond)
+	// Exit closes the tool's stdout writer even if the tool remains
+	// unreaped. A running tool keeps the pipe open until the deadline.
+	if err := stdout.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdout.Read(ready[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF from tool stdout after Kill, got %v", err)
 	}
 }
