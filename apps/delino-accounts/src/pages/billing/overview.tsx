@@ -284,6 +284,7 @@ function SubscriptionCard() {
   });
   const [canceling, setCanceling] = useState(false);
   const [startError, setStartError] = useState<unknown>();
+  const [startingCheckout, setStartingCheckout] = useState(false);
   const canPay = can(role, Permission.ManagePayments);
   const sub = subscription.data?.subscription;
   const status = sub?.status ?? SubscriptionStatus.NONE;
@@ -295,11 +296,13 @@ function SubscriptionCard() {
   if (canceling && !cancelOpen) setCanceling(false);
 
   // End the checkout lifetime as soon as a committed view loses payment
-  // access, changes accounts, or unmounts. Each lifetime owns its repeat guard.
+  // access, changes accounts, or unmounts. Keep the guard in the scope so
+  // repeated presses are blocked before React updates the button.
   const checkoutScope = useRef<
     { controller: AbortController; starting: boolean } | undefined
   >(undefined);
   useLayoutEffect(() => {
+    setStartingCheckout(false);
     if (!canPay) return;
     const controller = new AbortController();
     checkoutScope.current = { controller, starting: false };
@@ -313,6 +316,7 @@ function SubscriptionCard() {
     const scope = checkoutScope.current;
     if (checkout === undefined || scope === undefined || scope.starting) return;
     scope.starting = true;
+    setStartingCheckout(true);
     const { signal } = scope.controller;
     setStartError(undefined);
     try {
@@ -330,7 +334,10 @@ function SubscriptionCard() {
     } catch (error) {
       if (!signal.aborted) setStartError(error);
     } finally {
-      scope.starting = false;
+      if (checkoutScope.current === scope) {
+        scope.starting = false;
+        setStartingCheckout(false);
+      }
     }
   };
 
@@ -403,6 +410,8 @@ function SubscriptionCard() {
             ) : (
               <Button
                 pendingAnnouncement={t("common.loading")}
+                disabled={startingCheckout}
+                focusableWhenDisabled
                 onClick={startCheckout}
               >
                 {t(
