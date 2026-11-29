@@ -663,16 +663,21 @@ func (tr surplusDeleteTransport) RoundTrip(req *http.Request) (*http.Response, e
 
 func prepareSurplusRunner(t *testing.T, w *ghWorld) string {
 	t.Helper()
+	id, _ := prepareWaitingRunner(t, w)
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	return id
+}
+
+func prepareWaitingRunner(t *testing.T, w *ghWorld) (string, func()) {
+	t.Helper()
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
-	runSurplusTestDrivers(t, w)
+	stopDrivers := runSurplusTestDrivers(t, w)
 	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	w.l.Engine.Pass(t.Context(), w.org.ID)
 	eventually(t, "one registered waiting runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
-	id := w.runnersIn(t, waiting)[0].GetRunnerId()
-	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
-	return id
+	return w.runnersIn(t, waiting)[0].GetRunnerId(), stopDrivers
 }
 
 func assertSurplusClaim(t *testing.T, w *ghWorld, runnerID string) {

@@ -422,12 +422,23 @@ func (c *Client) RunnerExists(ctx context.Context, installationID int64, org str
 	return true, nil
 }
 
-// DeleteRunner removes a runner registration. A runner that is already gone
-// (404) counts as removed. A 422 answer returns ErrRunnerRefused.
+const deleteRunnerOp = "delete_runner"
+
+// RunnerDeletionStatus returns the HTTP status of a runner DELETE error, or 0.
+func RunnerDeletionStatus(err error) int {
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Op == deleteRunnerOp {
+		return apiErr.Status
+	}
+	return 0
+}
+
+// DeleteRunner removes a runner registration. A 404 from the runner DELETE
+// confirms absence. A 422 from the runner DELETE returns ErrRunnerRefused.
 func (c *Client) DeleteRunner(ctx context.Context, installationID int64, org string, runnerID int64) error {
-	_, err := c.installationRequest(ctx, installationID, request{op: "delete_runner", method: http.MethodDelete,
+	_, err := c.installationRequest(ctx, installationID, request{op: deleteRunnerOp, method: http.MethodDelete,
 		url: c.api(orgPath(org) + "/runners/" + strconv.FormatInt(runnerID, 10)), ok: []int{http.StatusNoContent}})
-	switch StatusOf(err) {
+	switch RunnerDeletionStatus(err) {
 	case http.StatusNotFound:
 		return nil
 	case http.StatusUnprocessableEntity:
