@@ -19,7 +19,14 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -351,13 +358,33 @@ describe("session list", () => {
         throw new ConnectError("unavailable", Code.Unavailable);
       },
     };
-    renderConsole(`/orgs/${ACME}/sessions`, { transport });
-    await screen.findByRole("list", { name: "Sessions" });
-    await waitFor(() => expect(watches).toBe(1));
-    // Attempts at 0, 1 and 3 seconds; without backoff, one every second.
-    await new Promise((resolve) => setTimeout(resolve, 4_500));
-    expect(watches).toBe(3);
-  }, 10_000);
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(0);
+      expect(watches).toBe(1);
+
+      await advance(999);
+      expect(watches).toBe(1);
+      await advance(1);
+      expect(watches).toBe(2);
+
+      await advance(1_999);
+      expect(watches).toBe(2);
+      await advance(1);
+      expect(watches).toBe(3);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
 
   test("shows a stopped change stream with the sign-in action", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
