@@ -20,6 +20,7 @@
     "dev:app": "rsbuild dev",
     "preview": "rsbuild preview",
     "test": "delino-i18n check && rstest run",
+    "test:hosting": "node check-pages-output.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "e2e run",
     "i18n:check": "delino-i18n check",

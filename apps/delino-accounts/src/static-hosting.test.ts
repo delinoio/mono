@@ -33,16 +33,6 @@ describe("Cloudflare Pages static hosting input", () => {
     expect(rules.filter(isSplatToIndexRule)).toEqual([]);
   });
 
-  test("does not emit a 404.html into an existing build output", () => {
-    // `dist` exists only after a build; the build-input checks above cover the
-    // clean-checkout case, and this one covers a built checkout.
-    const distDirectory = new URL("../dist/", import.meta.url);
-    if (!existsSync(distDirectory)) {
-      return;
-    }
-    expect(existsSync(new URL("404.html", distDirectory))).toBe(false);
-  });
-
   test("detects the splat-to-index rule shape", () => {
     expect(isSplatToIndexRule("/* /index.html 200")).toBe(true);
     expect(isSplatToIndexRule("/app/* /index 200")).toBe(true);
