@@ -67,6 +67,10 @@ export function MembersPage() {
   const removeMember = useMutation(MemberService.method.removeMember);
   const [removingUserId, setRemovingUserId] = useState<string>();
   const [leaving, setLeaving] = useState(false);
+  const canLeave = !!userId && can(role, Permission.LeaveOrganization);
+  if (!canLeave && leaving) {
+    setLeaving(false);
+  }
 
   const selectedMember =
     removingUserId === undefined
@@ -88,7 +92,7 @@ export function MembersPage() {
         title={t("members.title")}
         description={t("members.description")}
         action={
-          userId && can(role, Permission.LeaveOrganization) ? (
+          canLeave ? (
             <Button
               variant={ButtonVariant.Secondary}
               onClick={() => setLeaving(true)}
@@ -194,16 +198,13 @@ export function MembersPage() {
         }}
       />
       <ConfirmDialog
-        open={leaving}
+        open={canLeave && leaving}
         onOpenChange={setLeaving}
         title={t("members.leaveDialog.title")}
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}
         onConfirm={async (opening) => {
-          if (!userId) {
-            setLeaving(false);
-            return;
-          }
+          if (!canLeave) return;
           await removeMember.mutateAsync({ organizationId, userId });
           // Refreshing the old route can unmount the confirmation.
           if (opening.isCurrent()) navigate("/");
