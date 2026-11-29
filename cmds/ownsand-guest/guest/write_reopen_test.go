@@ -3,6 +3,7 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -165,7 +166,7 @@ func TestWriteCloseClosesModeFile(t *testing.T) { //nolint:paralleltest // See t
 	}
 	restoreClose := failStagingClose(t)
 	defer restoreClose()
-	_, err := h.srv.applyWrite(finish)
+	_, err := h.srv.applyWrite(context.Background(), finish)
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "write: file system error")
 	entry := requireWriteEntry(t, h.srv.writes, chunk.GetWriteId())
 	modeFile := entry.modeFile

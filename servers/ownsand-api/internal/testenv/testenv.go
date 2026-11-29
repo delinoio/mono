@@ -245,9 +245,12 @@ func (e *Env) start() {
 // create them again, or Connect a fake agent again, after it.
 func (e *Env) Restart() {
 	e.T.Helper()
-	e.stop()
+	e.Stop()
 	e.start()
 }
+
+// Stop stops the background workers and closes the fixture's HTTP server.
+func (e *Env) Stop() { e.stop() }
 
 // StartPeer starts a second control plane instance over the same database
 // and returns it as an Env: its own connection pool, service value and HTTP

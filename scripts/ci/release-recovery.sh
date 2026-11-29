@@ -36,9 +36,7 @@
 #
 # Environment:
 #   RELEASES             JSON array of {name, version} planned tags.
-#   CONSUMED_CHANGESET_BLOBS
-#                        JSON object of expected consumed changeset id to
-#                        planned blob SHA.
+#   CHANGESET_PLAN_FILE  Path to the revision-bound changeset plan JSON.
 #   SHA                  deployed revision; HEAD must be this commit.
 #   GITHUB_RUN_ID        run ID of this run (kept by reruns).
 #   GITHUB_RUN_ATTEMPT   attempt of this run; recovery needs more than 1.
@@ -57,7 +55,7 @@ fi
 
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 output="${GITHUB_OUTPUT:-/dev/null}"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 main_ref="refs/remotes/origin/main"
 
 not_proven() {
@@ -72,19 +70,18 @@ fi
 if [[ ! "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]]; then
   not_proven "GITHUB_RUN_ID is not a number: ${GITHUB_RUN_ID:-<empty>}."
 fi
-if [[ ! "${SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-  not_proven "SHA is not a full commit SHA: ${SHA:-<empty>}."
-fi
 if ! jq -es 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.name | type == "string" and length > 0) and (.version | type == "string" and length > 0)))' \
   <<< "${RELEASES:-}" > /dev/null 2>&1; then
   not_proven "RELEASES is not a JSON list of releases."
 fi
-if ! jq -es '
-  length == 1 and (.[0] | type == "object" and length > 0 and all(to_entries[];
-    (.key | test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z"))
-    and (.value | type == "string" and test("\\A[0-9a-f]{40}\\z"))))
-' <<< "${CONSUMED_CHANGESET_BLOBS:-}" > /dev/null 2>&1; then
-  not_proven "CONSUMED_CHANGESET_BLOBS is not a nonempty map of changeset blob SHAs."
+source "$script_dir/changeset-plan.sh"
+if ! validate_changeset_plan; then
+  not_proven "the changeset plan is missing or invalid."
+fi
+if ! consumed_changesets="$(jq -er '
+  .consumedBlobs | to_entries[] | [.key, .value] | @tsv
+' < "$CHANGESET_PLAN_FILE")"; then
+  not_proven "the changeset plan has no readable consumed entries."
 fi
 if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
   not_proven "HEAD is not the deployed revision $SHA."
@@ -92,7 +89,6 @@ fi
 
 mapfile -t tags < <(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")
 mapfile -t release_lines < <(jq -r '.[] | [.name, .version] | @tsv' <<< "$RELEASES")
-mapfile -t changeset_ids < <(jq -r 'keys[]' <<< "$CONSUMED_CHANGESET_BLOBS")
 
 # Read-only proof: only fetches into the local checkout. A failing fetch (for
 # example a tag that is not on the remote) proves nothing.
@@ -140,15 +136,14 @@ while IFS=$'\t' read -r meta path; do
     deleted["$path"]="$old_blob"
   fi
 done < <(git diff-tree -r --no-renames --no-commit-id --raw --no-abbrev "$main_parent" "$main_commit")
-for id in "${changeset_ids[@]}"; do
-  planned="$(jq -r --arg id "$id" '.[$id]' <<< "$CONSUMED_CHANGESET_BLOBS")"
+while IFS=$'\t' read -r id planned; do
   if [[ "${deleted[.changeset/$id.md]:-}" != "$planned" ]]; then
     not_proven ".changeset/$id.md is not consumed by the version commit $main_commit with the planned blob."
   fi
   if git cat-file -e "$main_ref:.changeset/$id.md" 2> /dev/null; then
     not_proven ".changeset/$id.md exists again on the tip of main."
   fi
-done
+done <<< "$consumed_changesets"
 
 # The files that a commit changed, as `<status> <path>` lines.
 changed_files() {
@@ -210,7 +205,7 @@ fi
 
 # A superseding deployment: a newer run may already have released other
 # changesets or deployed a newer revision.
-if ! runs_output="$(RUNS_ONLY=true CHANGESET_BLOBS="$CONSUMED_CHANGESET_BLOBS" \
+if ! runs_output="$(RUNS_ONLY=true CHANGESET_PLAN_FILE="$CHANGESET_PLAN_FILE" \
   bash "$script_dir/check-pending-changesets.sh" 2>&1)"; then
   echo "$runs_output"
   not_proven "a newer deployment run exists or the runs could not be checked."
