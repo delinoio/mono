@@ -25,6 +25,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -553,12 +554,13 @@ export interface DialogOpening {
  */
 function useDialogOpening(open: boolean) {
   const opening = useRef(0);
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    // End the opening in the commit, before a pending request can settle
+    // between a controlled close or unmount and passive cleanup.
+    return () => {
       opening.current += 1;
-    },
-    [open],
-  );
+    };
+  }, [open]);
   return {
     begin(): DialogOpening {
       const mine = opening.current;
