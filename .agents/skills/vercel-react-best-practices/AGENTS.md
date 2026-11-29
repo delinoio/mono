@@ -1607,45 +1607,51 @@ function Profile() {
 
 **Impact: MEDIUM (eliminates scroll delay caused by event listeners)**
 
-Add `{ passive: true }` to touch and wheel event listeners to enable immediate scrolling. Browsers normally wait for listeners to finish to check if `preventDefault()` is called, causing scroll delay.
+Use `{ passive: true }` for touch and wheel listeners that only observe input. A non-passive listener can call `preventDefault()` on a cancelable event, so the browser may wait for the listener before scrolling. A passive listener lets the browser scroll without waiting for that decision.
 
-**Incorrect:**
+In both examples, `scrollRef` is attached to an ordinary scrollable `<div>` that stays mounted for the effect's lifetime. On that element, `touchstart` and `wheel` listeners are non-passive when you omit the option.
+
+**Non-passive by default:**
 
 ```typescript
 useEffect(() => {
+  const scrollElement = scrollRef.current
+  if (!scrollElement) return
+
   const handleTouch = (e: TouchEvent) => console.log(e.touches[0].clientX)
   const handleWheel = (e: WheelEvent) => console.log(e.deltaY)
-  
-  document.addEventListener('touchstart', handleTouch)
-  document.addEventListener('wheel', handleWheel)
-  
+
+  scrollElement.addEventListener('touchstart', handleTouch)
+  scrollElement.addEventListener('wheel', handleWheel)
+
   return () => {
-    document.removeEventListener('touchstart', handleTouch)
-    document.removeEventListener('wheel', handleWheel)
+    scrollElement.removeEventListener('touchstart', handleTouch)
+    scrollElement.removeEventListener('wheel', handleWheel)
   }
 }, [])
 ```
 
-**Correct:**
+**Passive for listeners that only observe input:**
 
 ```typescript
 useEffect(() => {
+  const scrollElement = scrollRef.current
+  if (!scrollElement) return
+
   const handleTouch = (e: TouchEvent) => console.log(e.touches[0].clientX)
   const handleWheel = (e: WheelEvent) => console.log(e.deltaY)
-  
-  document.addEventListener('touchstart', handleTouch, { passive: true })
-  document.addEventListener('wheel', handleWheel, { passive: true })
-  
+
+  scrollElement.addEventListener('touchstart', handleTouch, { passive: true })
+  scrollElement.addEventListener('wheel', handleWheel, { passive: true })
+
   return () => {
-    document.removeEventListener('touchstart', handleTouch)
-    document.removeEventListener('wheel', handleWheel)
+    scrollElement.removeEventListener('touchstart', handleTouch)
+    scrollElement.removeEventListener('wheel', handleWheel)
   }
 }, [])
 ```
 
-**Use passive when:** tracking/analytics, logging, any listener that doesn't call `preventDefault()`.
-
-**Don't use passive when:** implementing custom swipe gestures, custom zoom controls, or any listener that needs `preventDefault()`.
+The DOM Standard defaults `touchstart`, `touchmove`, `wheel`, and `mousewheel` listeners to passive on `window`, `document`, the document element, and the body. Use `{ passive: false }` when a listener must call `preventDefault()` to cancel the default action, for example in a custom swipe or zoom control. [DOM Standard](https://dom.spec.whatwg.org/#default-passive-value)
 
 ### 4.3 Use SWR for Automatic Deduplication
 
