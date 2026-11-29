@@ -15,22 +15,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// The holder, waiter and activity observer each need their own connection.
-const signingLockMinPoolConns = 3
+const probeForShareStatement = "SELECT 1 FROM lock_probe WHERE id = 1 FOR SHARE"
 
 // holdAndBlockForShare creates a row in pool's database, holds its row lock
 // with FOR UPDATE and starts a FOR SHARE statement that blocks behind that
 // lock. It returns once pool's database shows the blocked statement. Cleanup
 // releases the lock and waits for the blocked statement.
-func holdAndBlockForShare(t *testing.T, pool *pgxpool.Pool) {
+func holdAndBlockForShare(t *testing.T, pool *pgxpool.Pool, observedStatement string, observationTimeout time.Duration) {
 	t.Helper()
-	if maxConns := pool.Config().MaxConns; maxConns < signingLockMinPoolConns {
-		t.Fatalf("signing lock fixture pool_max_conns = %d, requires at least %d", maxConns, signingLockMinPoolConns)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
+	requireRacePoolCapacity(t, pool, signerRaceMinPoolConns)
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureLockTimeout+observationTimeout+fixtureLockCleanupTimeout)
 	t.Cleanup(cancel)
 	if _, err := pool.Exec(ctx, "CREATE TABLE lock_probe (id int PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -46,12 +42,12 @@ func holdAndBlockForShare(t *testing.T, pool *pgxpool.Pool) {
 	var done chan struct{}
 	t.Cleanup(func() {
 		// Release the row lock and let the waiter finish using its transaction.
-		_ = holder.Rollback(context.Background())
+		rollbackSigningRaceTx(t, holder)
 		if done != nil {
 			<-done
 		}
 		if waiter != nil {
-			_ = waiter.Rollback(context.Background())
+			rollbackSigningRaceTx(t, waiter)
 		}
 	})
 	if _, err := holder.Exec(ctx, "SELECT 1 FROM lock_probe WHERE id = 1 FOR UPDATE"); err != nil {
@@ -65,18 +61,14 @@ func holdAndBlockForShare(t *testing.T, pool *pgxpool.Pool) {
 	go func() {
 		defer close(done)
 		// The statement blocks until the holder ends; its result is irrelevant.
-		_, _ = waiter.Exec(ctx, "SELECT 1 FROM lock_probe WHERE id = 1 FOR SHARE")
+		_, _ = waiter.Exec(ctx, probeForShareStatement)
 	}()
 	// Bound the entire observation without canceling the blocked statement.
-	observerCtx, cancelObserver := context.WithTimeout(context.Background(), forShareLockWaitersTimeout)
+	observerCtx, cancelObserver := context.WithTimeout(t.Context(), observationTimeout)
 	defer cancelObserver()
-	testenv.Eventually(t, "the FOR SHARE statement waits for the row lock", func() bool {
-		n, err := queryForShareLockWaiters(observerCtx, pool)
-		if err != nil {
-			t.Fatalf("count FOR SHARE lock waiters: %v", err)
-		}
-		return n == 1
-	})
+	if err := waitForShareLockWaiter(observerCtx, t, pool, observedStatement, int32(holder.Conn().PgConn().PID())); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestForShareLockWaitersAreScopedToTheDatabase starts a blocked FOR SHARE
@@ -86,34 +78,42 @@ func TestForShareLockWaitersAreScopedToTheDatabase(t *testing.T) {
 	t.Parallel()
 	a := dbtest.New(t)
 	b := dbtest.New(t)
-	ctx := context.Background()
+	countWaiters := func(pool *pgxpool.Pool) (int, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+		defer cancel()
+		var n int
+		err := pollFixtureLockWait(ctx, t, pool, "the FOR SHARE waiter count", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+			err := conn.QueryRow(ctx, forShareLockWaitersQuery, probeForShareStatement, nil).Scan(&n)
+			return true, err
+		})
+		return n, err
+	}
 
 	// Only B waits. holdAndBlockForShare returns after B shows its waiter, so
 	// the zero count of A is not an artifact of the waiter starting late.
-	holdAndBlockForShare(t, b.Pool)
-	if n, err := queryForShareLockWaiters(ctx, a.Pool); err != nil || n != 0 {
+	holdAndBlockForShare(t, b.Pool, probeForShareStatement, fixtureLockTimeout)
+	if n, err := countWaiters(a.Pool); err != nil || n != 0 {
 		t.Fatalf("waiters seen from A while only B waits = %d, err = %v", n, err)
 	}
 
 	// Both wait: each database counts exactly its own waiter.
-	holdAndBlockForShare(t, a.Pool)
+	holdAndBlockForShare(t, a.Pool, probeForShareStatement, fixtureLockTimeout)
 	for name, pool := range map[string]*pgxpool.Pool{"A": a.Pool, "B": b.Pool} {
-		if n, err := queryForShareLockWaiters(ctx, pool); err != nil || n != 1 {
+		if n, err := countWaiters(pool); err != nil || n != 1 {
 			t.Fatalf("waiters seen from %s while both wait = %d, err = %v", name, n, err)
 		}
 	}
 }
 
-// TestForShareLockWaitersReportQueryError checks that a failing activity
-// query surfaces its error instead of reading as zero waiters.
-func TestForShareLockWaitersReportQueryError(t *testing.T) {
+// TestForShareLockWaitersReportCancellation checks that the observer returns
+// a cancellation error.
+func TestForShareLockWaitersReportCancellation(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	n, err := queryForShareLockWaiters(ctx, d.Pool)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("a canceled query returned n = %d, and its error does not wrap context.Canceled", n)
+	if err := waitForShareLockWaiter(ctx, t, d.Pool, probeForShareStatement, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a canceled observation returned %v, want context.Canceled", err)
 	}
 }
 
@@ -141,9 +141,8 @@ func TestForShareLockWaitersCleanUpAfterFailure(t *testing.T) {
 	}{
 		{name: "holder_statement", wantError: "SQLSTATE 25006"},
 		{name: "waiter_begin", wantError: waiterBeginError},
-		{name: "max_conns_1", wantError: "pool_max_conns = 1, requires at least 3", wantNoCheckouts: true},
-		{name: "max_conns_2", wantError: "pool_max_conns = 2, requires at least 3", wantNoCheckouts: true},
-		{name: "observer_checkout", wantError: "count FOR SHARE lock waiters: context deadline exceeded"},
+		{name: "max_conns_1", wantError: "pool_max_conns = 1, fixture requires at least 2 connections", wantNoCheckouts: true},
+		{name: "observer_deadline", wantError: "observe FOR SHARE waiter blocked by the fixture transaction: context deadline exceeded"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Own the database in the parent so it can be dropped if the child hangs.
@@ -183,12 +182,9 @@ func failSigningLockFixture(t *testing.T, failure string) {
 	if err != nil {
 		t.Fatal("parse signing lock fixture database configuration")
 	}
-	config.MaxConns = 3
-	switch failure {
-	case "max_conns_1":
+	config.MaxConns = signerRaceMinPoolConns
+	if failure == "max_conns_1" {
 		config.MaxConns = 1
-	case "max_conns_2":
-		config.MaxConns = 2
 	}
 	config.MinConns = 0
 	config.MinIdleConns = 0
@@ -213,14 +209,11 @@ func failSigningLockFixture(t *testing.T, failure string) {
 		pool.Close()
 		t.Logf("%s; signing lock fixture checkouts = %d", signingLockPoolClosed, checkouts)
 	})
-	if failure == "observer_checkout" {
-		// Reserve one slot so the holder and waiter leave none for the observer.
-		conn, err := pool.Acquire(t.Context())
-		if err != nil {
-			t.Fatalf("reserve a signing lock fixture connection: %v", err)
-		}
-		t.Cleanup(conn.Release)
+	if failure == "observer_deadline" {
+		// Both pooled connections stay checked out while the observer polls
+		// for a statement that never appears.
+		holdAndBlockForShare(t, pool, "SELECT missing FROM lock_probe FOR SHARE", time.Second)
+		return
 	}
-
-	holdAndBlockForShare(t, pool)
+	holdAndBlockForShare(t, pool, probeForShareStatement, fixtureLockTimeout)
 }
