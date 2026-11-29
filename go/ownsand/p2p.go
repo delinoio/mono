@@ -568,7 +568,18 @@ func (st *p2pStream) recvNext(ctx context.Context, handleDone <-chan struct{}) (
 			return f, nil
 		default:
 		}
-		return nil, st.s.endErr
+		endErr := st.s.endErr
+		if _, ended := endErr.(*errSessionEnded); ended {
+			// A normal session end must not trigger recovery for an invalid reply.
+			select {
+			case <-st.failed:
+				if _, invalid := st.failErr.(*errInvalidFrame); invalid {
+					return nil, st.failErr
+				}
+			default:
+			}
+		}
+		return nil, endErr
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-handleDone:
