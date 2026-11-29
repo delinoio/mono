@@ -10,6 +10,10 @@ import {
   TransportProvider,
 } from "@connectrpc/connect-query";
 import {
+  PermissionOutcome,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
   AgentVendor,
   Role,
   SessionEndReason,
@@ -877,6 +881,176 @@ describe("chat view", () => {
     await click(stop);
     expect(calls.some((c) => c.method === "CancelTurn")).toBe(true);
     expect(await screen.findByText("Turn stopped")).toBeTruthy();
+  });
+
+  test.each([
+    { prompt: "Delayed reply", elapsed: 0, beforeStop: [] },
+    { prompt: "Delayed permission", elapsed: 0, beforeStop: [] },
+    {
+      prompt: "Reply before stop",
+      elapsed: 100,
+      beforeStop: ["agentMessageChunk"],
+    },
+    {
+      prompt: "permission",
+      elapsed: 100,
+      beforeStop: ["toolCall", "permissionRequest"],
+    },
+  ])(
+    "cancels outstanding work for $prompt",
+    async ({ prompt, elapsed, beforeStop }) => {
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const client = createClient(
+          SessionService,
+          createMockTransport({ agentStepMs: 100 }),
+        );
+        const session = {
+          organizationId: ACME,
+          sessionId: MOCK_IDS.activeSession,
+        };
+        const baseline = await client.listSessionEvents(session);
+        const afterSequence = baseline.events.at(-1)?.sequence;
+        const events = async () =>
+          (
+            await client.listSessionEvents({ ...session, afterSequence })
+          ).events.map(({ event }) => event);
+
+        await client.sendMessage({
+          ...session,
+          clientMessageId: "send-first",
+          text: prompt,
+        });
+        await rs.advanceTimersByTimeAsync(elapsed);
+        await client.cancelTurn({ ...session, clientMessageId: "stop" });
+        await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
+        await rs.advanceTimersByTimeAsync(200);
+
+        const stopped = await events();
+        expect(stopped.map(({ case: kind }) => kind)).toEqual([
+          "userMessageChunk",
+          "sessionState",
+          ...beforeStop,
+          ...(beforeStop.includes("permissionRequest")
+            ? ["sessionState", "permissionResponse"]
+            : []),
+          "turnEnded",
+          "sessionState",
+        ]);
+        expect(
+          stopped.filter(({ case: kind }) => kind === "turnEnded"),
+        ).toEqual([
+          {
+            case: "turnEnded",
+            value: expect.objectContaining({
+              stopReason: StopReason.CANCELLED,
+            }),
+          },
+        ]);
+        const request = stopped.find(
+          (event) => event.case === "permissionRequest",
+        );
+        if (request) {
+          expect(
+            stopped.find(({ case: kind }) => kind === "permissionResponse"),
+          ).toMatchObject({
+            value: {
+              permissionRequestId: request.value.permissionRequestId,
+              outcome: PermissionOutcome.CANCELLED,
+            },
+          });
+          await expect(
+            client.answerPermission({
+              ...session,
+              permissionRequestId: request.value.permissionRequestId,
+              optionId: "allow",
+            }),
+          ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+        }
+
+        await client.sendMessage({
+          ...session,
+          clientMessageId: "send-next",
+          text: "Next prompt",
+        });
+        await rs.advanceTimersByTimeAsync(200);
+        const next = (await events()).slice(stopped.length);
+        expect(next.map(({ case: kind }) => kind)).toEqual([
+          "userMessageChunk",
+          "sessionState",
+          "agentMessageChunk",
+          "turnEnded",
+          "sessionState",
+        ]);
+        expect(next[2]).toMatchObject({
+          value: {
+            content: { block: { value: "I read your message: Next prompt" } },
+          },
+        });
+        expect(next[3]).toMatchObject({
+          value: { stopReason: StopReason.END_TURN },
+        });
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
+
+  test("stops permission work after the answer and leaves the next turn running", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: 100 }),
+      );
+      const session = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.activeSession,
+      };
+      const { events } = await client.listSessionEvents(session);
+      const afterSequence = events.at(-1)?.sequence;
+
+      await client.answerPermission({
+        ...session,
+        permissionRequestId: "perm-2",
+        optionId: "allow",
+      });
+      await client.cancelTurn({ ...session, clientMessageId: "stop" });
+      await client.sendMessage({
+        ...session,
+        clientMessageId: "send-next",
+        text: "Next prompt",
+      });
+      await rs.advanceTimersByTimeAsync(50);
+      expect((await client.getSession(session)).session?.state).toBe(
+        SessionState.RUNNING,
+      );
+      await rs.advanceTimersByTimeAsync(150);
+
+      const { events: result } = await client.listSessionEvents({
+        ...session,
+        afterSequence,
+      });
+      expect(result.map(({ event }) => event.case)).toEqual([
+        "permissionResponse",
+        "sessionState",
+        "turnEnded",
+        "sessionState",
+        "userMessageChunk",
+        "sessionState",
+        "agentMessageChunk",
+        "turnEnded",
+        "sessionState",
+      ]);
+      expect(
+        result
+          .map(({ event }) => event)
+          .filter((event) => event.case === "turnEnded")
+          .map((event) => event.value.stopReason),
+      ).toEqual([StopReason.CANCELLED, StopReason.END_TURN]);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   test("reuses the message ID when a failed send is retried", async () => {

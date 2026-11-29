@@ -876,6 +876,95 @@ describe("chat view", () => {
     await app.screenshot("chat-view");
   });
 
+  test("stops a pending permission request", async ({ app, screen }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const request = screen.getByRole(
+      "article",
+      "Permission request for go test ./...",
+    );
+    await expect(request.getByRole("button", "Allow once")).toBeVisible();
+
+    await screen.getByRole("button", "Stop").tap();
+
+    await expect(request).toContainText("The request was cancelled.");
+    await expect(request.getByRole("button", "Allow once")).toHaveCount(0);
+    await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
+      1,
+    );
+    await expect(screen.getByText("The command finished.")).toHaveCount(0);
+    await app.screenshot("stopped-permission-request");
+  });
+
+  test("stops a delayed reply and completes the next turn", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    // Resolve the seeded turn before sending a new prompt.
+    await screen
+      .getByRole("article", "Permission request for go test ./...")
+      .getByRole("button", "Allow once")
+      .tap();
+    const send = screen.getByRole("button", "Send");
+    const message = screen.getByLabel("Message");
+    await expect(send).toBeVisible();
+    const normalEnds = screen.getByText("Turn ended", { exact: true });
+    await expect(normalEnds).toHaveCount(2);
+
+    await browser.evaluate(() => {
+      // Hold the mock's 400 ms agent step until the Stop RPC completes.
+      const timers: Pick<Window, "setTimeout"> = window;
+      const original = timers.setTimeout;
+      const held: Array<() => void> = [];
+      timers.setTimeout = (callback, ms, ...args) => {
+        if (ms === 400 && typeof callback === "function") {
+          held.push(() => callback(...args));
+          return 0;
+        }
+        return original(callback, ms, ...args);
+      };
+      window.addEventListener(
+        "release-mock-agent-step",
+        () => {
+          timers.setTimeout = original;
+          for (const run of held) run();
+        },
+        { once: true },
+      );
+      return null;
+    });
+    await message.tap();
+    await browser.keyboard.type("Delayed reply");
+    await send.tap();
+    await screen.getByRole("button", "Stop").tap();
+    const cancelledEnds = screen.getByText("Turn stopped", { exact: true });
+    await expect(cancelledEnds).toHaveCount(1);
+
+    await browser.evaluate(() =>
+      window.dispatchEvent(new Event("release-mock-agent-step")),
+    );
+    await message.tap();
+    await browser.keyboard.type("Next prompt");
+    await send.tap();
+
+    await expect(
+      screen.getByText("I read your message: Next prompt", { exact: true }),
+    ).toHaveCount(1);
+    await expect(normalEnds).toHaveCount(3);
+    await expect(
+      screen.getByText("I read your message: Delayed reply", { exact: true }),
+    ).toHaveCount(0);
+    await expect(cancelledEnds).toHaveCount(1);
+    await app.screenshot("stopped-delayed-reply-and-next-turn");
+  });
+
   test("receives live replies after leaving and reopening a chat", async ({
     app,
     browser,

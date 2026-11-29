@@ -161,10 +161,18 @@ interface OrgState {
   sessionLimit: number | undefined;
 }
 
+interface MockTurn {
+  ended?: true;
+  permission?: { requestId: string; toolCallId: string };
+}
+
 interface SessionRecord {
   session: Session;
   events: TranscriptEvent[];
   acceptedInputs: Map<string, { session: Session; expiresAt: number }>;
+  activeTurn?: MockTurn;
+  // Pending requests stay answerable when the user sends another message.
+  permissionTurns: Map<string, MockTurn>;
 }
 
 type Listener<T> = (value: T) => void;
@@ -454,6 +462,7 @@ export function createMockTransport(
       }),
       events: [],
       acceptedInputs: new Map(),
+      permissionTurns: new Map(),
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
@@ -472,7 +481,8 @@ export function createMockTransport(
     },
   });
 
-  addSession(
+  const seededPermission = { requestId: "perm-2", toolCallId: "tool-3" };
+  const activeSession = addSession(
     {
       sessionId: MOCK_IDS.activeSession,
       organizationId: MOCK_IDS.acme,
@@ -704,14 +714,14 @@ export function createMockTransport(
       {
         case: "toolCallUpdate",
         value: {
-          toolCallId: "tool-3",
+          toolCallId: seededPermission.toolCallId,
           rawOutput: '{"result":"Waiting for permission"}',
         },
       },
       {
         case: "toolCall",
         value: {
-          toolCallId: "tool-3",
+          toolCallId: seededPermission.toolCallId,
           title: "go test ./...",
           kind: ToolKind.EXECUTE,
           status: ToolCallStatus.PENDING,
@@ -721,8 +731,8 @@ export function createMockTransport(
       {
         case: "permissionRequest",
         value: {
-          permissionRequestId: "perm-2",
-          toolCallId: "tool-3",
+          permissionRequestId: seededPermission.requestId,
+          toolCallId: seededPermission.toolCallId,
           options: [
             {
               optionId: "allow",
@@ -748,6 +758,10 @@ export function createMockTransport(
       },
     ],
   );
+
+  const seededTurn = { permission: seededPermission };
+  activeSession.activeTurn = seededTurn;
+  activeSession.permissionTurns.set(seededPermission.requestId, seededTurn);
 
   addSession(
     {
@@ -935,8 +949,24 @@ export function createMockTransport(
     }
   };
 
+  const startTurn = (record: SessionRecord): MockTurn => {
+    const turn: MockTurn = {};
+    record.activeTurn = turn;
+    return turn;
+  };
+
+  const isOpenTurn = (record: SessionRecord, turn: MockTurn) =>
+    isLiveSession(record) &&
+    !turn.ended &&
+    record.session.state !== SessionState.ENDED;
+
   /** Runs the agent's answer to a prompt in steps. */
-  const runTurn = async (record: SessionRecord, prompt: string) => {
+  const runTurn = async (
+    record: SessionRecord,
+    turn: MockTurn,
+    prompt: string,
+  ) => {
+    if (record.activeTurn !== turn || !isOpenTurn(record, turn)) return;
     append(record, { case: "userMessageChunk", value: text(prompt) });
     append(record, {
       case: "sessionState",
@@ -944,11 +974,12 @@ export function createMockTransport(
     });
     setState(record, SessionState.RUNNING);
     await delay(stepMs);
-    if (!isLiveSession(record) || record.session.state === SessionState.ENDED)
-      return;
+    if (!isOpenTurn(record, turn)) return;
     if (/permission/i.test(prompt)) {
       const toolCallId = `tool-${uuidV7()}`;
       const permissionRequestId = `perm-${uuidV7()}`;
+      turn.permission = { requestId: permissionRequestId, toolCallId };
+      record.permissionTurns.set(permissionRequestId, turn);
       append(record, {
         case: "toolCall",
         value: {
@@ -979,13 +1010,15 @@ export function createMockTransport(
         },
       });
       if (record.session.permissionMode === PermissionMode.AUTO_APPROVE) {
-        await finishPermission(record, permissionRequestId, "allow", true);
+        await finishPermission(record, turn, "allow", true);
       } else {
         append(record, {
           case: "sessionState",
           value: { state: AgentActivity.WAITING_FOR_PERMISSION },
         });
-        setState(record, SessionState.WAITING_FOR_INPUT);
+        if (record.activeTurn === turn) {
+          setState(record, SessionState.WAITING_FOR_INPUT);
+        }
       }
       return;
     }
@@ -995,14 +1028,30 @@ export function createMockTransport(
     });
     // A held turn stays running; CancelTurn ends it.
     if (options.holdTurns) return;
-    await endTurn(record, StopReason.END_TURN);
+    await finishTurn(record, turn);
   };
 
-  const endTurn = async (record: SessionRecord, stopReason: StopReason) => {
-    await delay(stepMs / 2);
-    if (!isLiveSession(record) || record.session.state === SessionState.ENDED)
-      return;
+  const endTurn = (
+    record: SessionRecord,
+    turn: MockTurn,
+    stopReason: StopReason,
+  ) => {
+    if (!isOpenTurn(record, turn)) return;
+    turn.ended = true;
+    const isCurrent = record.activeTurn === turn;
+    if (isCurrent) record.activeTurn = undefined;
+    if (turn.permission !== undefined) {
+      record.permissionTurns.delete(turn.permission.requestId);
+      append(record, {
+        case: "permissionResponse",
+        value: {
+          permissionRequestId: turn.permission.requestId,
+          outcome: PermissionOutcome.CANCELLED,
+        },
+      });
+    }
     append(record, { case: "turnEnded", value: { stopReason } });
+    if (!isCurrent) return;
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
@@ -1010,33 +1059,22 @@ export function createMockTransport(
     setState(record, SessionState.WAITING_FOR_INPUT);
   };
 
-  const pendingPermission = (record: SessionRecord, id: string) => {
-    let toolCallId: string | undefined;
-    let answered = false;
-    for (const e of record.events) {
-      if (
-        e.event.case === "permissionRequest" &&
-        e.event.value.permissionRequestId === id
-      ) {
-        toolCallId = e.event.value.toolCallId;
-      }
-      if (
-        e.event.case === "permissionResponse" &&
-        e.event.value.permissionRequestId === id
-      ) {
-        answered = true;
-      }
-    }
-    return answered ? undefined : toolCallId;
+  const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
+    await delay(stepMs / 2);
+    endTurn(record, turn, StopReason.END_TURN);
   };
 
   const finishPermission = async (
     record: SessionRecord,
-    permissionRequestId: string,
+    turn: MockTurn,
     optionId: string,
     autoApproved: boolean,
   ) => {
-    const toolCallId = pendingPermission(record, permissionRequestId);
+    if (!isOpenTurn(record, turn) || turn.permission === undefined) return;
+    const { requestId: permissionRequestId, toolCallId } = turn.permission;
+    turn.permission = undefined;
+    record.permissionTurns.delete(permissionRequestId);
+    if (!autoApproved) record.activeTurn = turn;
     append(record, {
       case: "permissionResponse",
       value: {
@@ -1050,27 +1088,25 @@ export function createMockTransport(
       case: "sessionState",
       value: { state: AgentActivity.WORKING },
     });
-    setState(record, SessionState.RUNNING);
+    if (record.activeTurn === turn) setState(record, SessionState.RUNNING);
     await delay(stepMs / 2);
-    if (!isLiveSession(record)) return;
+    if (!isOpenTurn(record, turn)) return;
     const allowed = optionId !== "reject";
-    if (toolCallId !== undefined) {
-      append(record, {
-        case: "toolCallUpdate",
-        value: {
-          toolCallId,
-          status: allowed ? ToolCallStatus.COMPLETED : ToolCallStatus.FAILED,
-          rawOutput: allowed ? '{"exitCode":0}' : '{"rejected":true}',
-        },
-      });
-    }
+    append(record, {
+      case: "toolCallUpdate",
+      value: {
+        toolCallId,
+        status: allowed ? ToolCallStatus.COMPLETED : ToolCallStatus.FAILED,
+        rawOutput: allowed ? '{"exitCode":0}' : '{"rejected":true}',
+      },
+    });
     append(record, {
       case: "agentMessageChunk",
       value: text(
         allowed ? "The command finished." : "I did not run the command.",
       ),
     });
-    await endTurn(record, StopReason.END_TURN);
+    await finishTurn(record, turn);
   };
 
   /** Resumes a paused session in steps, then runs `then`. */
@@ -1080,7 +1116,11 @@ export function createMockTransport(
       scheduledDeletionTime: undefined,
     });
     await delay(stepMs);
-    if (!isLiveSession(record)) return;
+    if (
+      !isLiveSession(record) ||
+      record.session.state !== SessionState.RESUMING
+    )
+      return;
     setState(record, SessionState.WAITING_FOR_INPUT, { pausedAt: undefined });
     if (then) await then();
   };
@@ -1187,7 +1227,7 @@ export function createMockTransport(
           configOptions,
         }),
       };
-      await runTurn(record, init.firstMessage);
+      await runTurn(record, startTurn(record), init.firstMessage);
     })();
     return record;
   };
@@ -1591,10 +1631,12 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
+          const turn = startTurn(record);
+          const run = () => runTurn(record, turn, req.text);
           if (isPaused(record)) {
-            void resume(record, () => runTurn(record, req.text));
+            void resume(record, run);
           } else {
-            void runTurn(record, req.text);
+            void run();
           }
         });
         if (options.dropSendMessageResponse?.()) {
@@ -1618,19 +1660,15 @@ export function createMockTransport(
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         requireNotEnded(record);
-        if (pendingPermission(record, req.permissionRequestId) === undefined) {
+        const turn = record.permissionTurns.get(req.permissionRequestId);
+        if (turn === undefined) {
           throw new ConnectError(
             "the permission request is not pending",
             Code.FailedPrecondition,
           );
         }
         const answer = () =>
-          finishPermission(
-            record,
-            req.permissionRequestId,
-            req.optionId,
-            false,
-          );
+          finishPermission(record, turn, req.optionId, false);
         if (isPaused(record)) {
           void resume(record, answer);
         } else {
@@ -1648,7 +1686,8 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          void endTurn(record, StopReason.CANCELLED);
+          const turn = record.activeTurn;
+          if (turn !== undefined) endTurn(record, turn, StopReason.CANCELLED);
         });
       },
       async setSessionMode(req) {
