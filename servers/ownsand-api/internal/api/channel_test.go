@@ -335,11 +335,14 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 	t.Parallel()
 	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: 20 * time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: time.Hour, CleanupPoll: time.Hour, ImportWait: time.Second}
 	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	ctx := t.Context()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	// The agent never answers the delete, so both calls wait.
@@ -352,14 +355,10 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 	req := func() *connect.Request[ownsandv1.DeleteSandboxRequest] {
 		return connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id})
 	}
-	// The service also polls the row once a second, so a one-second bound alone
-	// cannot tell a notification wake from a poll wake. The poll ticker of a
-	// waiter starts after the waiter's call starts, so no poll wake can come
-	// earlier than one poll period after the call started. A call that returns
-	// sooner was therefore woken by the change notification. The attempt is
-	// abandoned and repeated, without having changed the sandbox, when the
-	// fixture needs too long to reach the point where the update is sent; a slow
-	// runner then costs retries and not a false result.
+	// The poll ticker starts after the RPC starts. Once the waiter has read a
+	// nonterminal state, a terminal response within one poll period of the RPC
+	// start requires a notification. Retry slow setup before sending any update
+	// so the notification still has time to arrive before the test deadline.
 	const (
 		pollPeriod = time.Second            // fixed in Service.waitSandbox
 		sendBudget = 300 * time.Millisecond // latest start of the update, after the call started
@@ -370,29 +369,69 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 		err     error
 		elapsed time.Duration
 	}
+	// Count each wait context once, including across retries. Refresh reads
+	// from either call cannot stand in for the first read of a new caller.
+	reads := make(chan struct{}, 2)
+	var observed sync.Map
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(waitCtx context.Context, sandboxID string) {
+		if sandboxID != id {
+			return
+		}
+		if _, seen := observed.LoadOrStore(waitCtx, struct{}{}); !seen {
+			reads <- struct{}{}
+		}
+	})
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
+	awaitRead := func(attemptCtx context.Context) {
+		t.Helper()
+		select {
+		case <-reads:
+		case <-attemptCtx.Done():
+			t.Fatal("delete waiter did not read a nonterminal state")
+		}
+	}
 	for attempt := 1; attempt <= attempts; attempt++ {
-		cancelCtx, cancel := context.WithCancel(ctx)
-		secondCtx, cancelSecond := context.WithCancel(ctx)
+		attemptCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		t.Cleanup(stop)
+		cancelCtx, cancel := context.WithCancel(attemptCtx)
+		t.Cleanup(cancel)
 		firstDone := make(chan error, 1)
 		go func() { _, err := c.Sandbox.DeleteSandbox(cancelCtx, req()); firstDone <- err }()
+		// Observe the first call before starting the survivor.
+		awaitRead(attemptCtx)
+		secondCtx, cancelSecond := context.WithCancel(attemptCtx)
+		t.Cleanup(cancelSecond)
 		secondDone := make(chan result, 1)
 		t0 := time.Now()
 		go func() {
 			r, err := c.Sandbox.DeleteSandbox(secondCtx, req())
 			secondDone <- result{r, err, time.Since(t0)}
 		}()
+		// Only the survivor can produce the next first-read signal.
+		awaitRead(attemptCtx)
 		testenv.Eventually(t, "two watchers", func() bool { return env.App.Service.WatcherCount() == 2 })
 		cancel()
-		if err := <-firstDone; err == nil {
-			t.Fatal("cancelled delete succeeded")
+		select {
+		case err := <-firstDone:
+			if connect.CodeOf(err) != connect.CodeCanceled {
+				t.Fatalf("cancelled delete = %v, want canceled", err)
+			}
+		case <-attemptCtx.Done():
+			t.Fatal("first delete did not return on cancellation")
 		}
 		testenv.Eventually(t, "one watcher", func() bool { return env.App.Service.WatcherCount() == 1 })
 		if since := time.Since(t0); since > sendBudget {
 			t.Logf("attempt %d: fixture needed %v before the update, over %v; repeating", attempt, since, sendBudget)
 			cancelSecond()
-			if r := <-secondDone; r.err == nil {
-				t.Fatal("abandoned delete succeeded without an update")
+			select {
+			case r := <-secondDone:
+				if r.err == nil {
+					t.Fatal("abandoned delete succeeded without an update")
+				}
+			case <-attemptCtx.Done():
+				t.Fatal("abandoned delete did not return on cancellation")
 			}
+			stop()
 			testenv.Eventually(t, "no watchers", func() bool { return env.App.Service.WatcherCount() == 0 })
 			continue
 		}
@@ -406,11 +445,11 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 			if r.elapsed >= pollPeriod {
 				t.Fatalf("second delete returned after %v, not before the first poll at %v after it started: it was not woken by the change notification", r.elapsed, pollPeriod)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("second waiter was not woken")
+		case <-time.After(time.Until(t0.Add(pollPeriod))):
+			t.Fatal("second delete did not return by notification before the first possible poll")
 		}
 		cancelSecond()
-		cancel()
+		stop()
 		testenv.Eventually(t, "no watchers", func() bool { return env.App.Service.WatcherCount() == 0 })
 		return
 	}

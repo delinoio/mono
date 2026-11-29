@@ -159,6 +159,10 @@ type Service struct {
 	// expires without waiting on the wall clock. It is nil in production.
 	importContext atomic.Pointer[func(parent context.Context) (context.Context, context.CancelFunc)]
 
+	// afterSandboxWaitRead is a test hook for the nonterminal read before a
+	// sandbox waiter blocks. It is nil in production.
+	afterSandboxWaitRead atomic.Pointer[func(context.Context, string)]
+
 	watch    sandboxWatch
 	commands commandStore // pending commands by command ID
 	// imports holds the snapshot imports that importThenCreate waits for;
