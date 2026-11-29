@@ -344,20 +344,26 @@ describe("invitation secrets", () => {
   test("removes the fragment from the address bar after reading it", () => {
     const calls: string[] = [];
     const secret = takeSecretFromAddress(
-      { hash: "#secret=osi_x", pathname: "/invitations/accept", search: "" },
+      {
+        hash: "#secret=osi_x",
+        origin: "https://ownsand.delino.io",
+        pathname: "/invitations/accept",
+        search: "",
+      },
       {
         replaceState: (_s: unknown, _t: string, url?: string | URL | null) =>
           calls.push(String(url)),
       },
     );
     expect(secret).toBe("osi_x");
-    expect(calls).toEqual(["/invitations/accept"]);
+    expect(calls).toEqual(["https://ownsand.delino.io/invitations/accept"]);
   });
 
   test("drops the stored secret only when the address carries a new one", () => {
     const history = { replaceState: () => {} };
     const at = (hash: string) => ({
       hash,
+      origin: "https://ownsand.delino.io",
       pathname: "/invitations/accept",
       search: "",
     });

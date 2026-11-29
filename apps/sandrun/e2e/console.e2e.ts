@@ -89,45 +89,50 @@ describe("sign-in", () => {
     });
   }
 
-  test("clears a replacement invitation fragment while signed out", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const path = "/invitations/accept?source=fixture";
-    const notice = screen.getByText(
-      "Sign in, then open the invitation link again.",
-    );
-    await app.open(path);
-    await expect(notice).toBeVisible();
+  for (const slashes of [1, 2, 3]) {
+    test(`clears a replacement invitation fragment while signed out with ${slashes} leading slashes`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const notice = screen.getByText(
+        "Sign in, then open the invitation link again.",
+      );
+      await app.open(`${path}#secret=${INVITATION_SECRET}`);
+      await expect(notice).toBeVisible();
+      await expect(browser).toHaveURL(path);
 
-    const historyLength = await browser.evaluate(async () => {
-      const length = window.history.length;
-      const changed = new Promise<void>((resolve) => {
-        window.addEventListener("hashchange", () => resolve(), { once: true });
+      const historyLength = await browser.evaluate(async () => {
+        const length = window.history.length;
+        const changed = new Promise<void>((resolve) => {
+          window.addEventListener("hashchange", () => resolve(), {
+            once: true,
+          });
+        });
+        window.location.replace("#secret=sri_replacement_fixture");
+        await changed;
+        return length;
       });
-      window.location.replace("#secret=sri_replacement_fixture");
-      await changed;
-      return length;
-    });
 
-    await expect(browser).toHaveURL(path);
-    await expect(notice).toBeVisible();
-    expect(
-      await browser.evaluate(() => ({
-        historyLength: window.history.length,
-        historyState: window.history.state,
-        localStorageLength: window.localStorage.length,
-        sessionStorageLength: window.sessionStorage.length,
-      })),
-    ).toEqual({
-      historyLength,
-      historyState: null,
-      localStorageLength: 0,
-      sessionStorageLength: 0,
+      await expect(browser).toHaveURL(path);
+      await expect(notice).toBeVisible();
+      expect(
+        await browser.evaluate(() => ({
+          historyLength: window.history.length,
+          historyState: window.history.state,
+          localStorageLength: window.localStorage.length,
+          sessionStorageLength: window.sessionStorage.length,
+        })),
+      ).toEqual({
+        historyLength,
+        historyState: null,
+        localStorageLength: 0,
+        sessionStorageLength: 0,
+      });
+      await app.screenshot("signed-out-invitation-fragment-cleared");
     });
-    await app.screenshot("signed-out-invitation-fragment-cleared");
-  });
+  }
 
   test("returns to sign-in from a direct mock callback visit", async ({
     app,
@@ -5925,5 +5930,84 @@ describe("stale invitation revoke", () => {
         );
       },
     );
+  }
+});
+
+describe("entry URL cleanup", () => {
+  beforeEach(async ({ app, browser, screen }) => {
+    await browser.addInitScript(() => {
+      performance.mark("entry-history", {
+        detail: { url: location.href, length: history.length },
+      });
+    });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  });
+
+  async function expectAddress(
+    browser: WebFixtures["browser"],
+    url: string,
+    initialUrl: string,
+  ) {
+    const address = await browser.evaluate(() => ({
+      url: location.href,
+      length: history.length,
+      entry: (
+        performance.getEntriesByName("entry-history")[0] as PerformanceMark
+      ).detail as { url: string; length: number },
+    }));
+    expect(address.url).toBe(url);
+    expect(address.entry).toEqual({
+      url: initialUrl,
+      length: address.length,
+    });
+  }
+
+  for (const slashes of [1, 2, 3]) {
+    test(`preserves ${slashes} leading slashes in GitHub setup`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const setup = `${app.baseUrl}${"/".repeat(slashes)}github/setup`;
+      const callback = `${setup}?installation_id=51000001&code=e2e_code&state=mock-state#return`;
+      await app.open(callback);
+      await expect(
+        screen.getByRole("combobox", "SandRun organization"),
+      ).toBeVisible();
+      await expectAddress(browser, `${setup}#return`, callback);
+      await app.screenshot("github-setup-query-cleared");
+    });
+
+    test(`preserves ${slashes} leading slashes in an invitation`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invitation = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const initialUrl = `${invitation}#secret=sri_fixture_invalid`;
+      await app.open(initialUrl);
+      const join = screen.getByRole("button", "Join organization");
+      await expect(join).toBeVisible();
+      await expectAddress(browser, invitation, initialUrl);
+      await join.tap();
+      const error = screen.getByText(
+        "It was not found, or you no longer have access to it.",
+      );
+      await expect(error).toBeVisible();
+      await app.screenshot("sandrun-before-replacement");
+      await browser.evaluate(() => {
+        location.replace("#secret=sri_mock_contoso_invitation");
+        return null;
+      });
+      await expect(error).toBeHidden();
+      await expectAddress(browser, invitation, initialUrl);
+      await app.screenshot("sandrun-after-replacement");
+      await join.tap();
+      await expect(screen.getByRole("combobox", "Organization")).toContainText(
+        "Contoso",
+      );
+    });
   }
 });

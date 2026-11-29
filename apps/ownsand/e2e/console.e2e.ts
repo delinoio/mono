@@ -2650,3 +2650,61 @@ describe("design", () => {
     },
   );
 });
+
+describe("entry URL cleanup", () => {
+  for (const slashes of [1, 2, 3]) {
+    test(`preserves ${slashes} leading slashes`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(() => {
+        performance.mark("entry-history", {
+          detail: { url: location.href, length: history.length },
+        });
+      });
+      const expectAddress = async (url: string, initialUrl: string) => {
+        const address = await browser.evaluate(() => ({
+          url: location.href,
+          length: history.length,
+          entry: (
+            performance.getEntriesByName("entry-history")[0] as PerformanceMark
+          ).detail as { url: string; length: number },
+        }));
+        expect(address.url).toBe(url);
+        expect(address.entry).toEqual({
+          url: initialUrl,
+          length: address.length,
+        });
+      };
+
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
+
+      const invitation = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const initialUrl = `${invitation}#secret=osi_fixture_invalid`;
+      await app.open(initialUrl);
+      const accept = screen.getByRole("button", "Accept invitation");
+      await expect(accept).toBeVisible();
+      await expectAddress(invitation, initialUrl);
+      await accept.tap();
+      const error = screen.getByText(
+        "It was not found, or you no longer have access to it.",
+      );
+      await expect(error).toBeVisible();
+      await app.screenshot("ownsand-before-replacement");
+      await browser.evaluate(() => {
+        location.replace("#secret=osi_mock_contoso_invitation");
+        return null;
+      });
+      await expect(error).toBeHidden();
+      await expectAddress(invitation, initialUrl);
+      await app.screenshot("ownsand-after-replacement");
+      await accept.tap();
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Contoso Research");
+    });
+  }
+});
