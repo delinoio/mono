@@ -979,6 +979,68 @@ describe("credentials", () => {
 });
 
 describe("createSandbox", () => {
+  const snapshotId = "0192f4b6-7c3a-7def-8abc-0123456789ac";
+  const templateId = "0192f4b6-7c3a-7def-8abc-0123456789ad";
+  const baseImage = BaseImage.LINUX;
+
+  // @ts-expect-error A source cannot define both a base image and a snapshot.
+  const literalConflict: CreateSandboxInput["source"] = {
+    baseImage,
+    snapshotId,
+  };
+  const templateSource = { templateId };
+  const snapshotSource = { snapshotId };
+  // @ts-expect-error Spreading two sources still defines two selectors.
+  const spreadConflict: CreateSandboxInput["source"] = {
+    ...templateSource,
+    ...snapshotSource,
+  };
+
+  test.each([
+    ["no source", undefined],
+    ["an empty source", {}],
+    ["only an undefined selector", { baseImage: undefined }],
+    ["a base image and a snapshot", literalConflict],
+    ["a base image and a template", { baseImage, templateId }],
+    ["a snapshot and a template", spreadConflict],
+    ["all three selectors", { baseImage, snapshotId, templateId }],
+  ])("rejects %s before the request", async (_name, source) => {
+    const h = setup();
+    const failure = h.client.createSandbox({ ...validCreate, source } as never);
+    await expect(failure).rejects.toBeInstanceOf(OwnSandValidationError);
+    await expect(failure).rejects.toMatchObject({
+      field: "source",
+      message:
+        "source must define exactly one of baseImage, snapshotId or templateId",
+    });
+    expect(h.api.calls).toHaveLength(0);
+  });
+
+  test.each([
+    [{ baseImage }, { case: "baseImage", value: baseImage }],
+    [{ snapshotId }, { case: "snapshotId", value: snapshotId }],
+    [{ templateId }, { case: "templateId", value: templateId }],
+    [
+      { baseImage: undefined, snapshotId },
+      { case: "snapshotId", value: snapshotId },
+    ],
+  ] as const)(
+    "sends source %j as the matching oneof",
+    async (source, oneof) => {
+      const h = setup();
+      h.api.unary(SandboxService, "CreateSandbox", (request) => {
+        expect(request.source?.source).toEqual(oneof);
+        return {
+          sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+        };
+      });
+      const sandbox = await h.client.createSandbox({ ...validCreate, source });
+      expect(sandbox.sandboxId).toBe(SANDBOX);
+      expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+      sandbox.close();
+    },
+  );
+
   test.each([
     ["a missing idle TTL", { idleTtl: undefined }, "idle_ttl"],
     ["a missing max TTL", { maxTtl: undefined }, "max_ttl"],
