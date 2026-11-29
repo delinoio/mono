@@ -188,15 +188,14 @@ describe("chat view", () => {
     await app.screenshot("chat-view");
   });
 
-  test("sends a message and shows the reply", async ({
+  test("receives live replies after leaving and reopening a chat", async ({
     app,
     browser,
     screen,
   }) => {
-    await signInAndOpen(
-      { app, screen },
-      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
-    );
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const sessionLink = screen.getByRole("link", "Fix the flaky upload test");
+    await sessionLink.tap();
     await screen.getByLabel("Message").tap();
     await browser.keyboard.type("What changed?");
     await screen.getByRole("button", "Send").tap();
@@ -204,6 +203,18 @@ describe("chat view", () => {
     await expect(
       screen.getByText("I read your message: What changed?"),
     ).toBeVisible();
+
+    await screen.getByRole("link", "Sessions", { exact: true }).tap();
+    await expect(screen.getByRole("list", "Sessions")).toBeVisible();
+    await sessionLink.tap();
+    await screen.getByLabel("Message").tap();
+    await browser.keyboard.type("What should I check next?");
+    await screen.getByRole("button", "Send").tap();
+
+    await expect(
+      screen.getByText("I read your message: What should I check next?"),
+    ).toBeVisible();
+    await app.screenshot("chat-after-reopening");
   });
 
   test("switches to auto-approve in the mode menu and closes it with Escape", async ({

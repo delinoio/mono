@@ -1064,12 +1064,19 @@ export function createMockTransport(
     };
     async function* drain(): AsyncGenerator<T> {
       while (!signal.aborted) {
-        while (items.length > 0) yield items.shift()!;
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-          signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        wake = undefined;
+        if (items.length > 0) {
+          yield items.shift()!;
+        } else {
+          await new Promise<void>((resolve) => {
+            const resume = () => {
+              wake = undefined;
+              signal.removeEventListener("abort", resume);
+              resolve();
+            };
+            wake = resume;
+            signal.addEventListener("abort", resume, { once: true });
+          });
+        }
       }
     }
     return { push, drain };
@@ -1590,28 +1597,33 @@ export function createMockTransport(
       },
       async *watchSession(req, ctx: HandlerContext) {
         const record = ownSession(req.organizationId, req.sessionId);
+        if (ctx.signal.aborted) return;
         const queue = streamQueue<WatchSessionResponse>(ctx.signal);
         const listeners = transcriptListeners.get(req.sessionId) ?? new Set();
         transcriptListeners.set(req.sessionId, listeners);
         listeners.add(queue.push);
         try {
           for (const e of record.events) {
+            if (ctx.signal.aborted) return;
             if (e.sequence > req.afterSequence) {
               yield create(WatchSessionResponseSchema, {
                 event: { case: "transcriptEvent", value: e },
               });
             }
           }
+          if (ctx.signal.aborted) return;
           yield create(WatchSessionResponseSchema, {
             event: { case: "caughtUp", value: {} },
           });
           yield* queue.drain();
         } finally {
           listeners.delete(queue.push);
+          if (listeners.size === 0) transcriptListeners.delete(req.sessionId);
         }
       },
       async *watchSessions(req, ctx: HandlerContext) {
         orgFor(req.organizationId);
+        if (ctx.signal.aborted) return;
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
         const listener: Listener<{
           organizationId: string;
