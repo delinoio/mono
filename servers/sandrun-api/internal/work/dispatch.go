@@ -106,6 +106,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	}
 	uncovered := e.uncovered(queued, runners)
 	reclaimed := false
+requests:
 	for _, req := range uncovered {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -118,7 +119,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			continue
 		}
 		if a.BindsAtDispatch() {
-			if warm := oldestWarm(runners, p.ID); warm != nil {
+			for warm := oldestWarm(runners, p.ID); warm != nil; warm = oldestWarm(runners, p.ID) {
 				outcome, err := e.assignWarm(ctx, req, warm)
 				if err != nil {
 					e.svc.Logger.WarnContext(ctx, "dispatch_assign_failed", slog.String("request_id", req.ID), slog.Any("error", err))
@@ -129,9 +130,13 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 				case warmBound:
 					warm.RequestID = req.ID
 				case warmUnavailable:
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					runners = slices.DeleteFunc(runners, func(r *Runner) bool { return r == warm })
+					continue
 				}
-				continue
+				continue requests
 			}
 		}
 		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision, templates)
