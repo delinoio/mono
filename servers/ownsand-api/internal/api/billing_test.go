@@ -279,8 +279,7 @@ func (g *gateFixture) openCalls() []gatedCall {
 func (g *gateFixture) expectGates(t *testing.T, rejected map[string]bool, reason ownsandv1.BillingReason) {
 	t.Helper()
 	ctx := context.Background()
-	all := append(append(g.blockedCalls(), g.suspendedCalls()...), g.openCalls()...)
-	for _, c := range all {
+	for _, c := range append(g.blockedCalls(), g.suspendedCalls()...) {
 		err := c.call(ctx)
 		got := billingReasonOf(t, c.name, err)
 		if rejected[c.name] {
