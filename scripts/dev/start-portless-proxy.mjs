@@ -177,13 +177,14 @@ function portlessVersionOf(path) {
 
 // Portless accepts HTTP HEAD on its HTTPS listener and marks the response.
 // End the probe at the first response headers or at a fixed deadline.
-function probePortless(ca) {
+function probePortless(port, signal, ca) {
   return new Promise((resolve) => {
     const request = ca ? httpsRequest : httpRequest;
     const req = request(
       {
         hostname: DefaultProxyAddress,
-        port: DefaultProxyPort,
+        port,
+        signal,
         method: "HEAD",
         agent: false,
         ...(ca && { ca, servername: "localhost", rejectUnauthorized: true }),
@@ -201,12 +202,15 @@ function probePortless(ca) {
   });
 }
 
+// Match the pinned CLI's parsing of port overrides.
+function parsePort(value) {
+  const port = value?.trim() ?? "";
+  if (!/^\d+$/.test(port)) return null;
+  const number = Number(port);
+  return number >= 1 && number <= 65535 ? number : null;
+}
+
 function defaultHttpsMode() {
-  // Match the pinned CLI's parsing of valid port and mode overrides.
-  const port = process.env.PORTLESS_PORT?.trim() ?? "";
-  if (/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535) {
-    if (Number(port) !== DefaultProxyPort) return false;
-  }
   const https = process.env.PORTLESS_HTTPS;
   const unprivileged = process.env.PORTLESS_UNPRIVILEGED;
   return (
@@ -240,14 +244,20 @@ function trustedDirectory(dir, owners, ancestor = false, links = 0) {
   );
 }
 
-function readTrustedDefaultState(stateDir) {
-  const uid = process.getuid();
+function readTrustedState(stateDir) {
+  const uid = process.getuid?.();
   const owners = new Set([0, uid]);
   if (uid === 0 && /^\d+$/.test(process.env.SUDO_UID ?? "")) {
     owners.add(Number(process.env.SUDO_UID));
   }
   try {
-    if (!trustedDirectory(stateDir, owners)) return () => null;
+    if (
+      uid === undefined
+        ? !lstatSync(stateDir).isDirectory()
+        : !trustedDirectory(stateDir, owners)
+    ) {
+      return () => null;
+    }
   } catch {
     return () => null;
   }
@@ -257,8 +267,8 @@ function readTrustedDefaultState(stateDir) {
       const stat = lstatSync(path);
       if (
         stat.isFile() &&
-        owners.has(stat.uid) &&
-        (stat.mode & 0o022) === 0 &&
+        (uid === undefined ||
+          (owners.has(stat.uid) && (stat.mode & 0o022) === 0)) &&
         stat.size <= 64 * 1024
       ) {
         return readFileSync(path, "utf8").trim();
@@ -306,10 +316,8 @@ async function proxyStartTime(pid) {
   return status.startsWith("Z") ? null : start.join(" ") || null;
 }
 
-async function matchesDefaultProxy(readState, pid, signal) {
-  if (pid === null || readState("proxy.port") !== String(DefaultProxyPort)) {
-    return false;
-  }
+async function matchesRecordedProxy(readState, port, pid, signal) {
+  if (pid === null) return false;
   const start = readState("proxy.start");
   const liveStart = await proxyStartTime(pid);
   if (signal?.aborted || liveStart === null) return false;
@@ -322,16 +330,23 @@ async function matchesDefaultProxy(readState, pid, signal) {
     "-a",
     "-p",
     String(pid),
-    `-i4TCP:${DefaultProxyPort}`,
+    `-i4TCP:${port}`,
     "-sTCP:LISTEN",
     "-Fn",
   ]);
   if (signal?.aborted) return false;
-  if (listeners !== null && /^(?:n127\.0\.0\.1|n\*):443$/m.test(listeners)) {
+  if (
+    listeners !== null &&
+    listeners
+      .split(/\r?\n/)
+      .some((line) => line === `n127.0.0.1:${port}` || line === `n*:${port}`)
+  ) {
     return true;
   }
   const ca = readState("ca.pem");
-  return Boolean(ca && (await probePortless(ca).catch(() => false)));
+  return Boolean(
+    ca && (await probePortless(port, signal, ca).catch(() => false)),
+  );
 }
 
 function recordedProxyPid(stateDir, readState) {
@@ -368,8 +383,10 @@ async function findRunningProxy(pid) {
   return null;
 }
 
-async function runProxyCommand(found, command, cancellation) {
-  const child = spawn(process.execPath, [found.cli, "proxy", command], {
+async function runProxyCommand(found, command, cancellation, port = null) {
+  const args = [found.cli, "proxy", command];
+  if (port !== null) args.push("--port", String(port));
+  const child = spawn(process.execPath, args, {
     cwd: found.appDir,
     stdio: "inherit",
     shell: false,
@@ -396,7 +413,7 @@ async function runProxyCommand(found, command, cancellation) {
 
 // Stops a running proxy that is older than the pinned portless. Returns 0 when
 // no such proxy runs or it stopped, otherwise the exit status for the script.
-async function stopOutdatedProxy(found, pid, signal) {
+async function stopOutdatedProxy(found, pid, signal, port) {
   const running = await findRunningProxy(pid);
   if (signal?.aborted) return 1;
   if (running === null || !isOlderVersion(running.version, found.version)) {
@@ -408,7 +425,7 @@ async function stopOutdatedProxy(found, pid, signal) {
     runningVersion: running.version,
     pinnedVersion: found.version,
   });
-  const result = await runProxyCommand(found, "stop", signal);
+  const result = await runProxyCommand(found, "stop", signal, port);
   if (signal?.aborted) return 1;
   if (result.error === undefined && result.status === 0) return 0;
   log({
@@ -420,6 +437,62 @@ async function stopOutdatedProxy(found, pid, signal) {
     hint: `Stop the portless ${running.version} proxy from an interactive terminal with \`pnpm --filter delino-docs exec portless proxy stop\` or \`sudo kill ${running.pid}\`, then run \`pnpm dev\` again.`,
   });
   return result.status || 1;
+}
+
+async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
+  if (guardPort === null) return { pid: recordedProxyPid(stateDir) };
+  const answering = await probePortless(guardPort, signal);
+  if (signal?.aborted) return null;
+  if (!answering && requestedPort === null) {
+    return { pid: recordedProxyPid(stateDir) };
+  }
+
+  const readState = readTrustedState(stateDir);
+  const recordedPort = parsePort(readState("proxy.port"));
+  const pid = recordedProxyPid(stateDir, readState);
+  if (
+    requestedPort !== null &&
+    recordedPort !== null &&
+    recordedPort !== requestedPort
+  ) {
+    // A responding proxy at the recorded port is enough to leave the
+    // state alone. The start time also protects a temporarily silent proxy.
+    const responding = await probePortless(recordedPort, signal);
+    if (signal?.aborted) return null;
+    const start = readState("proxy.start");
+    const live =
+      responding ||
+      (start && pid !== null && start === (await proxyStartTime(pid)));
+    if (signal?.aborted) return null;
+    if (live) {
+      log({
+        event: PreflightEvent.StateMismatch,
+        address: DefaultProxyAddress,
+        port: recordedPort,
+        requestedPort,
+        expectedStateDir: stateDir,
+        hint: `Stop the existing proxy with \`portless proxy stop --port ${recordedPort}\` using the same state directory, or set PORTLESS_STATE_DIR to a different directory.`,
+      });
+      return null;
+    }
+  }
+
+  if (!answering) return { pid: null };
+  const matches =
+    recordedPort === guardPort &&
+    (process.platform === "win32" ||
+      (await matchesRecordedProxy(readState, guardPort, pid, signal)));
+  if (signal?.aborted) return null;
+  if (matches) return { pid };
+
+  log({
+    event: PreflightEvent.StateMismatch,
+    address: DefaultProxyAddress,
+    port: guardPort,
+    expectedStateDir: stateDir,
+    hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, then rerun `pnpm dev`.",
+  });
+  return null;
 }
 
 export async function startPortlessProxy({ signal } = {}) {
@@ -459,37 +532,33 @@ export async function startPortlessProxy({ signal } = {}) {
   }
   const stateDir =
     process.env.PORTLESS_STATE_DIR || join(homedir(), ".portless");
+  const requestedPort = parsePort(process.env.PORTLESS_PORT);
   // Portless 0.18.1 can report success based on the response header alone.
-  // Remove this guard once the pinned CLI checks the listener's state itself.
-  const needsStateMatch =
-    !stateOverride &&
-    process.platform !== "win32" &&
-    defaultHttpsMode() &&
-    (await probePortless());
-  if (signal?.aborted) return 1;
+  // Remove the state guard once the pinned CLI verifies listener ownership.
+  const guardPort =
+    requestedPort ??
+    (!stateOverride && process.platform !== "win32" && defaultHttpsMode()
+      ? DefaultProxyPort
+      : null);
+  const state = await checkProxyState(
+    stateDir,
+    guardPort,
+    requestedPort,
+    signal,
+  );
+  if (signal?.aborted || state === null) return 1;
 
-  const readState = needsStateMatch ? readTrustedDefaultState(stateDir) : null;
-  const pid = recordedProxyPid(stateDir, readState);
-  const stateMatches =
-    !readState || (await matchesDefaultProxy(readState, pid, signal));
-  if (signal?.aborted) return 1;
-  if (!stateMatches) {
-    log({
-      event: PreflightEvent.StateMismatch,
-      address: DefaultProxyAddress,
-      port: DefaultProxyPort,
-      expectedStateDir: stateDir,
-      hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, then rerun `pnpm dev`.",
-    });
-    return 1;
-  }
-
-  const stopStatus = await stopOutdatedProxy(found, pid, signal);
+  const stopStatus = await stopOutdatedProxy(
+    found,
+    state.pid,
+    signal,
+    requestedPort,
+  );
   if (signal?.aborted) return 1;
   if (stopStatus !== 0) return stopStatus;
 
   log({ event: PreflightEvent.Starting, app: found.appDir });
-  const result = await runProxyCommand(found, "start", signal);
+  const result = await runProxyCommand(found, "start", signal, requestedPort);
   if (signal?.aborted) return 1;
   if (result.error !== undefined) {
     log({

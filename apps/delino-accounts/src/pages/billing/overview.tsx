@@ -378,7 +378,10 @@ function SubscriptionCard() {
             checkout === undefined ? (
               <p role="alert">{t("subscription.checkoutNotConfigured")}</p>
             ) : (
-              <Button onClick={startCheckout}>
+              <Button
+                pendingAnnouncement={t("common.loading")}
+                onClick={startCheckout}
+              >
                 {t(
                   status === SubscriptionStatus.PENDING
                     ? "subscription.continueCheckout"
@@ -397,6 +400,7 @@ function SubscriptionCard() {
           ) : null}
           {current && sub!.cancelAtPeriodEnd ? (
             <Button
+              pendingAnnouncement={t("common.loading")}
               onClick={async () => {
                 try {
                   await resume.mutateAsync({ billingAccountId });

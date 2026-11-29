@@ -1066,6 +1066,116 @@ func TestTCPFlowLimit(t *testing.T) {
 	}
 }
 
+// Fill the real gVisor forwarder with stalled dials so the next SYN reaches
+// its pending-handshake limit before the application can admit another flow.
+func TestTCPForwarderLimit(t *testing.T) {
+	t.Parallel()
+
+	logger, records := newCaptureLogger()
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	started := make(chan struct{}, maxInFlightTCP+1)
+	release := make(chan struct{})
+	var failNewDials atomic.Bool
+	n, g := newLimitedNetwork(t, flowLimits{}, logger, func(ctx context.Context, _, _ string) (net.Conn, error) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if failNewDials.Load() {
+			return nil, errors.New("dial refused by the test")
+		}
+		select {
+		case <-release:
+			return nil, errors.New("dial refused by the test")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	n.limiter.now = clock.Now
+	warmUp(t, g)
+
+	const addr = "203.0.113.10:80"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	var guests sync.WaitGroup
+	defer func() {
+		cancel()
+		guests.Wait()
+	}()
+	finished := make(chan error, maxInFlightTCP)
+	for range maxInFlightTCP {
+		guests.Go(func() {
+			c, err := g.dial(ctx, addr)
+			if err == nil {
+				c.Close()
+			}
+			finished <- err
+		})
+	}
+	for range maxInFlightTCP {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the forwarder to fill")
+		}
+	}
+
+	checkReset := func(scenario, addr string) {
+		t.Helper()
+		rejectedCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		conn, err := g.dial(rejectedCtx, addr)
+		requireTCPReset(t, scenario, conn, err)
+	}
+	checkReset("policy-blocked connection while the forwarder is full", "192.168.1.1:80")
+	if got := capacityRecords(records()); len(got) != 0 {
+		t.Fatalf("capacity warnings for a policy-blocked connection: %v", got)
+	}
+	checkReset("first connection beyond the TCP forwarder limit", addr)
+	checkReset("second connection beyond the TCP forwarder limit", addr)
+	checkWarnings := func(want int, rejected int64) {
+		t.Helper()
+		got := capacityRecords(records())
+		if len(got) != want {
+			t.Fatalf("capacity warnings = %v, want %d", got, want)
+		}
+		rec := got[want-1]
+		if rec.level != slog.LevelWarn || rec.attrs["transport"] != "tcp" ||
+			rec.attrs["rejected"] != rejected || rec.attrs["limit"] != int64(maxInFlightTCP) {
+			t.Fatalf("unexpected TCP capacity warning: %+v", rec)
+		}
+	}
+	checkWarnings(1, 1)
+	clock.advance(flowRejectLogInterval)
+	checkReset("connection beyond the TCP forwarder limit after the log interval", addr)
+	checkWarnings(2, 2)
+	if dials := len(started); dials != 0 {
+		t.Fatalf("extra host dials while the forwarder was full = %d, want 0", dials)
+	}
+	if slots := n.limiter.inUse(TransportTCP); slots != maxInFlightTCP {
+		t.Fatalf("TCP slots in use = %d, want %d", slots, maxInFlightTCP)
+	}
+	t.Logf("at %d stalled dials, three over-cap connections received TCP resets, made no host dial, and logged rejection counts 1 and 2", maxInFlightTCP)
+
+	// One completed dial gives the forwarder and the application room again.
+	select {
+	case release <- struct{}{}:
+	case <-ctx.Done():
+		t.Fatal("timed out releasing a stalled dial")
+	}
+	select {
+	case err := <-finished:
+		requireTCPReset(t, "released dial", nil, err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the released dial")
+	}
+	failNewDials.Store(true)
+	checkReset("host dial after a slot returned", addr)
+	if dials := len(started); dials != 1 {
+		t.Fatalf("host dials after a slot returned = %d, want 1", dials)
+	}
+}
+
 func TestUDPForwarderPacketReferences(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
