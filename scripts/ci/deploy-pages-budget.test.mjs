@@ -64,10 +64,10 @@ test("five Pages targets need 65 minutes at the 600-second default", () => {
   );
 });
 
-test("a sixth Pages target raises the minimum to 75 minutes", () => {
+test("six Pages targets need 75 minutes at the 600-second default", () => {
   const sixSites = [...fiveSites, pagesPackage];
   assert.throws(
-    () => assertPagesBudget(sixSites, 600, 65),
+    () => assertPagesBudget(sixSites, 600, 74),
     /6 Pages targets need at least 75/,
   );
   assertPagesBudget(sixSites, 600, 75);
