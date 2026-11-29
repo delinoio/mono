@@ -3520,6 +3520,9 @@ case "$1" in
       inspect) echo '${caddyImage}|true|local' ;;
       *) exit 1 ;;
     esac ;;
+  network)
+    # The generic VPS fixture has no attached endpoints with upstream aliases.
+    [[ "$2" == inspect ]] || exit 1 ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3789,6 +3792,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker run",
       "docker inspect",
       "docker inspect",
@@ -5871,19 +5875,20 @@ test(
           "docker pull",
           "docker ps",
           "docker ps",
+          "docker network",
           "docker run",
           "docker logs",
           "docker rm",
         ],
         label,
       );
-      const replacement = result.calls[3].match(/--name (api-\S+)/)[1];
+      const replacement = result.calls[4].match(/--name (api-\S+)/)[1];
       assert.equal(
-        result.calls[4],
+        result.calls[5],
         `docker logs --tail 200 ${replacement}`,
         label,
       );
-      assert.equal(result.calls[5], `docker rm --force ${replacement}`, label);
+      assert.equal(result.calls[6], `docker rm --force ${replacement}`, label);
       assert.match(result.stdout, /server log line/, label);
       if (env.STUB_LOGS) {
         assert.ok(
