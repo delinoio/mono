@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,6 +147,47 @@ test("translate reports zero work for current targets without provider access", 
   const failure = JSON.parse(obsolete.stderr);
   assert.equal(failure.event, "localization_failed");
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
+});
+
+test("offline check detects catalog whitespace changes and generation saves exact hashes", async (t) => {
+  const { root } = await project(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const original = "Hello {name}";
+  const statePath = join(root, "i18n/state.json");
+  assert.equal(check().status, 0);
+
+  for (const greeting of [
+    `\u00a0${original}`,
+    original,
+    `${original}\u00a0`,
+    original,
+    `${original}\r\nSecond line`,
+    `${original}\nSecond line`,
+  ]) {
+    await writeJson(join(root, "i18n/messages/en.json"), { greeting });
+    const stale = check();
+    assert.equal(stale.status, 1, stale.stderr);
+    assert.match(stale.stderr, /ko: messages\/greeting: source changed/u);
+    assert.equal(
+      await generate(await loadProject(root), async (_locale, input) => {
+        assert.deepEqual(input, { "messages/greeting": greeting });
+        return input;
+      }),
+      1,
+    );
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    assert.equal(
+      state.ko["messages/greeting"],
+      createHash("sha256").update(greeting).digest("hex"),
+    );
+    const current = check();
+    assert.equal(current.status, 0, current.stderr);
+  }
 });
 
 test("missing, invalid and obsolete translations fail offline validation", async (t) => {
@@ -381,6 +423,13 @@ test("generation discovers new Markdown pages and detects missing translated pag
   const outputPath = join(data.root, "docs/ko/guide/start.md");
   assert.match(await readFile(outputPath, "utf8"), /\/ko\/services\//u);
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+  for (const formattedSource of [
+    `\n${source}\n`,
+    source.replaceAll("\n", "\r\n"),
+  ]) {
+    await writeFile(join(data.root, "docs/en/guide/start.md"), formattedSource);
+    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+  }
   await rm(outputPath);
   assert.equal((await inspect(await loadProject(data.root))).pending.length, 1);
 });
