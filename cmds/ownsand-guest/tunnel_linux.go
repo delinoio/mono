@@ -165,6 +165,7 @@ type tunnel struct {
 	conn       net.Conn
 	stopped    bool
 	wmu        sync.Mutex
+	workers    sync.WaitGroup
 }
 
 func newTunnel(tap io.ReadWriteCloser, l net.Listener, logger *slog.Logger) *tunnel {
@@ -179,12 +180,12 @@ func newTunnel(tap io.ReadWriteCloser, l net.Listener, logger *slog.Logger) *tun
 
 // start runs the TAP reader and the accept loop.
 func (t *tunnel) start() {
-	go t.readTap()
-	go func() {
+	t.workers.Go(t.readTap)
+	t.workers.Go(func() {
 		if err := t.accept(); err != nil {
 			t.fail(err)
 		}
-	}()
+	})
 }
 
 // fail records the first terminal error of a worker and releases every
@@ -231,7 +232,7 @@ func (t *tunnel) accept() error {
 			t.conn.Close()
 		}
 		t.conn = c
-		go t.readConn(c)
+		t.workers.Go(func() { t.readConn(c) })
 		t.mu.Unlock()
 	}
 }
