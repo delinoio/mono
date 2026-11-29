@@ -2,6 +2,9 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { Role } from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
 const prefix = "ownsand-e2e-device-removal";
@@ -145,4 +148,70 @@ describe("device removal after an organization role refresh", () => {
       expect(await removal.countRequests()).toBe(1);
     },
   );
+});
+
+test("keeps the route and Forward entry when removal completes just after unmount", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const sandboxes = `/orgs/${MOCK_IDS.acme}/sandboxes`;
+  await app.open("/device-removal.html");
+  await screen.getByRole("button", "Remove device").tap();
+  const dialog = screen.getByRole("alertdialog");
+  await dialog.getByRole("button", "Remove device").tap();
+  await expect
+    .poll(() =>
+      browser.evaluate(() => Boolean(window.deviceRemovalFixture.release)),
+    )
+    .toBe(true);
+
+  await browser.evaluate(() => {
+    const pushState = history.pushState.bind(history);
+    const { latePushes } = window.deviceRemovalFixture;
+    history.pushState = (state, unused, url) => {
+      latePushes.push(String(url));
+      pushState(state, unused, url);
+    };
+    const confirmation = document.querySelector('[role="alertdialog"]');
+    if (!confirmation) throw new Error("Missing removal confirmation");
+    const observer = new MutationObserver(() => {
+      if (confirmation.isConnected) return;
+      observer.disconnect();
+      // Release in the microtask checkpoint after the DOM commit. The
+      // default-priority commit schedules passive cleanup in a later task.
+      window.deviceRemovalFixture.release?.();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.deviceRemovalFixture.backAtDefaultPriority();
+    return null;
+  });
+
+  await expect
+    .poll(() => browser.evaluate(() => window.deviceRemovalFixture.completed))
+    .toBe(1);
+  const result = await browser.evaluate(() => {
+    const { requests, invalidated, latePushes } = window.deviceRemovalFixture;
+    return { requests, latePushes, invalidated: [...invalidated].sort() };
+  });
+  expect(result.latePushes).toEqual([]);
+  expect(result.requests).toBe(1);
+  expect(result.invalidated).toEqual(
+    [
+      DeviceService.typeName,
+      SandboxService.typeName,
+      SnapshotService.typeName,
+    ].sort(),
+  );
+  await expect(browser).toHaveURL(sandboxes);
+  await expect(dialog).toHaveCount(0);
+  await expect(screen.getByRole("heading", "Sandboxes")).toBeVisible();
+  await app.screenshot("sandboxes-after-device-removal");
+
+  await browser.evaluate(() => {
+    history.forward();
+    return null;
+  });
+  await expect(browser).toHaveURL(detail);
+  await expect(screen.getByText("Removed", { exact: true })).toBeVisible();
 });
