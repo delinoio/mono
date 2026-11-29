@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,6 +39,7 @@ type transactionCommitFault struct {
 	acknowledgeRollback bool
 	matches             func(string) bool
 	triggered           atomic.Bool
+	intercepted         chan struct{}
 	outcome             chan string
 	gate                chan struct{}
 	release             func()
@@ -48,7 +50,8 @@ func newTransactionCommitFault(t *testing.T, early, rollback bool, matches func(
 	gate := make(chan struct{})
 	return &transactionCommitFault{
 		ctx: t.Context(), early: early, rollback: rollback, matches: matches, outcome: make(chan string, 1),
-		gate: gate, release: sync.OnceFunc(func() { close(gate) }),
+		intercepted: make(chan struct{}),
+		gate:        gate, release: sync.OnceFunc(func() { close(gate) }),
 	}
 }
 
@@ -81,6 +84,11 @@ func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 
 	cfg.ConnConfig.TLSConfig = nil
 	cfg.ConnConfig.Fallbacks = nil
+	// The proxy identifies the claim at Bind. The default extended mode also
+	// lets PostgreSQL infer JSON parameter types during fixture setup.
+	if cfg.ConnConfig.DefaultQueryExecMode == pgx.QueryExecModeSimpleProtocol {
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement
+	}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 	}
@@ -177,6 +185,7 @@ func (f *transactionCommitFault) serve(client net.Conn, upstreamNetwork, upstrea
 			query := string(bytes.TrimRight(pkt[5:], "\x00"))
 			if claim && query == "commit" && f.triggered.CompareAndSwap(false, true) {
 				dropping.Store(true)
+				close(f.intercepted)
 				if f.early {
 					_ = client.Close()
 					if !f.waitGate() {
@@ -235,6 +244,7 @@ func (f *transactionCommitFault) wantOutcome(t *testing.T, want string) {
 		if got != want {
 			t.Fatalf("PostgreSQL commit outcome = %q, want %q", got, want)
 		}
+		t.Logf("PostgreSQL reported %s for the intercepted transaction", got)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the proxy did not observe the intercepted transaction outcome")
 	}
@@ -281,10 +291,16 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 				_, err := c.Snapshot.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: org.ID, SnapshotId: snap}))
 				result <- err
 			}()
+			select {
+			case <-fault.intercepted:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the export claim did not arm the commit fault proxy")
+			}
 			var originalCommand, newerCommand string
 			switch {
 			case early:
 				waitForLockWaiterCount(t, env, 1)
+				t.Log("PostgreSQL held the claim transaction open and blocked recovery on its lock")
 			case fault.rollback:
 				fault.wantOutcome(t, "ROLLBACK")
 			default:
