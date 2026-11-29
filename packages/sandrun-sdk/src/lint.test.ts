@@ -41,7 +41,9 @@ describe("sandrun-sdk lint module specifiers", () => {
     'import fs from "node:fs";',
     'import "node:fs";',
     'export { readFile } from "node:fs";',
+    'type Stats = import("node:fs").Stats;',
     "void import('node:fs');",
+    "void import(`node:fs`);",
     'void import("node:fs", { with: { type: "json" } });',
   ])("rejects runtime Node.js dependencies in %s", (statement) => {
     expect(lint(header + statement)).toEqual({
@@ -53,9 +55,13 @@ describe("sandrun-sdk lint module specifiers", () => {
 
   test.each([
     'import fake from "../../../servers/fake";',
+    'import type { Fake } from "../../../servers/fake";',
     "import '../../../servers/fake';",
     'export { fake } from "../../../servers/fake";',
+    'type Fake = import("../../../servers/fake").Fake;',
+    "type Fake = import(`../../../servers/fake`).Fake;",
     'void import("../../../servers/fake");',
+    "void import(`../../../servers/fake`);",
     'void import("../../../servers/fake", { with: { type: "json" } });',
   ])("rejects server dependencies in %s", (statement) => {
     expect(lint(header + statement)).toEqual({
@@ -90,6 +96,10 @@ describe("sandrun-sdk lint module specifiers", () => {
     "allows Node.js dependencies in %s but rejects server imports",
     (name, specifier) => {
       expect(lint(nodeSource, name)).toEqual(success);
+      expect(
+        lint(header + 'type Stats = import("node:fs").Stats;', name),
+      ).toEqual(success);
+      expect(lint(header + "void import(`node:fs`);", name)).toEqual(success);
       expect(lint(header + `void import("${specifier}");`, name)).toEqual({
         status: 1,
         stdout: "",
@@ -135,11 +145,13 @@ describe("sandrun-sdk lint module specifiers", () => {
     const source = [
       'import "./local";',
       'void import("./local");',
+      'type Client = import("./index").SandRunClientOptions;',
       "// import { readFile } from 'node:fs';",
       "const example = 'import \"../../../servers/fake\";';",
       "const reExport = 'export * from \"../../../servers/fake\";';",
       'const moduleName = "node:fs";',
       "void import(moduleName);",
+      "void import(`${moduleName}`);",
       "export { example };",
     ].join("\n");
     expect(lint(header + source)).toEqual(success);
