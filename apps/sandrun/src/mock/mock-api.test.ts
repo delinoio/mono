@@ -1172,6 +1172,82 @@ test("repeating an API key revocation preserves its timestamp and audit event", 
   }
 });
 
+test("leaving an organization audits each newly revoked personal key once", async () => {
+  const transport = createMockTransport();
+  const { acme: organizationId } = MOCK_IDS;
+  const org = { organizationId };
+  const keys = createClient(ApiKeyService, transport);
+  const audit = createClient(AuditService, transport);
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+
+  const { apiKey: activeKey } = await keys.createApiKey({
+    ...org,
+    name: "active before leaving",
+  });
+  const { apiKey: previousKey } = await keys.createApiKey({
+    ...org,
+    name: "revoked before leaving",
+  });
+  if (!activeKey || !previousKey) throw new Error("Expected personal keys");
+  const previousRevocation = await keys.revokeApiKey({
+    ...org,
+    apiKeyId: previousKey.apiKeyId,
+  });
+  const auditBefore = await audit.listAuditEvents(org);
+  const { invitationSecret } = await members.createInvitation({
+    ...org,
+    role: Role.ADMIN,
+  });
+
+  await organizations.transferOwnership({ ...org, userId: "mock-user-ada" });
+  await members.removeMember({ ...org, userId: MOCK_USER });
+  await expect(audit.listAuditEvents(org)).rejects.toMatchObject({
+    code: Code.NotFound,
+  });
+  await members.acceptInvitation({ invitationSecret });
+
+  const { events } = await audit.listAuditEvents(org);
+  const revocations = events.filter(
+    (event) => event.action === AuditAction.API_KEY_REVOKED,
+  );
+  expect(revocations).toHaveLength(3);
+  const { apiKeys } = await keys.listApiKeys(org);
+  for (const keyId of [MOCK_IDS.apiKey, activeKey.apiKeyId]) {
+    const key = apiKeys.find((key) => key.apiKeyId === keyId);
+    expect(key).toMatchObject({ state: ApiKeyState.REVOKED });
+    expect(key?.revokedAt).toBeDefined();
+    expect(revocations.filter((event) => event.targetId === keyId)).toEqual([
+      expect.objectContaining({
+        actorUserId: MOCK_USER,
+        targetKind: AuditTargetKind.API_KEY,
+        subjectUserId: MOCK_USER,
+        createTime: key?.revokedAt,
+      }),
+    ]);
+  }
+  expect(apiKeys.find((key) => key.apiKeyId === previousKey.apiKeyId)).toEqual(
+    previousRevocation.apiKey,
+  );
+  expect(
+    revocations.find((event) => event.targetId === previousKey.apiKeyId),
+  ).toEqual(
+    auditBefore.events.find(
+      (event) => event.action === AuditAction.API_KEY_REVOKED,
+    ),
+  );
+  expect(
+    events.filter((event) => event.action === AuditAction.MEMBER_REMOVED),
+  ).toEqual([
+    expect.objectContaining({
+      actorUserId: MOCK_USER,
+      targetKind: AuditTargetKind.MEMBERSHIP,
+      targetId: MOCK_USER,
+      subjectUserId: MOCK_USER,
+    }),
+  ]);
+});
+
 const apiKeyClock = Date.UTC(2026, 0, 1) + 250;
 const apiKeyClockTimestamp = timestampFromMs(apiKeyClock);
 
