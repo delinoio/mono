@@ -106,6 +106,9 @@ type Options struct {
 	// BillingEnforceInterval is the interval of the suspension worker; zero
 	// selects the default (tests).
 	BillingEnforceInterval time.Duration
+	// ManualBillingEnforcement leaves passes to the caller, even when a
+	// status change queues a kick (tests).
+	ManualBillingEnforcement bool
 	// Metrics provides the meters of the control plane metrics; nil records
 	// none.
 	Metrics metric.MeterProvider
@@ -265,7 +268,7 @@ func (a *App) Handler() http.Handler { return a.handler }
 // metering worker writes the remaining usage counts before Run returns.
 func (a *App) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		janitor.Run(ctx, a.opts.DB, a.opts.Logger, a.opts.Now, a.opts.JanitorInterval, a.Control.ProcessedCursor)
@@ -288,10 +291,13 @@ func (a *App) Run(ctx context.Context) {
 		defer wg.Done()
 		a.Billing.Run(ctx)
 	}()
-	go func() {
-		defer wg.Done()
-		a.Enforcer.Run(ctx)
-	}()
+	if !a.opts.ManualBillingEnforcement {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.Enforcer.Run(ctx)
+		}()
+	}
 	wg.Wait()
 }
 

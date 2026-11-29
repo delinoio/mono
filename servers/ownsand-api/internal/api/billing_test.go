@@ -334,7 +334,9 @@ func pauseCommands(agent *testenv.FakeAgent, sandboxID string) int {
 // sandboxes and marks them, and the recovery resumes only those.
 func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	t.Parallel()
-	env, fake := billingEnv(t)
+	env, fake := billingEnvWith(t, func(o *app.Options) {
+		o.ManualBillingEnforcement = true
+	})
 	ctx := context.Background()
 	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	_, agent := setupAgent(t, env, org, nil)
@@ -423,10 +425,18 @@ func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	}
 	// A sandbox that becomes RUNNING again while the organization stays
 	// suspended (for example after its device reconnected) is paused again.
+	// Queue a kick so it is pending when the agent sends the update.
+	env.App.Enforcer.Kick()
 	agent.SendUpdate(agent.SetSandbox(running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0))
 	waitState(t, c, org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	if got := pauseCommands(agent, running); got != pauses {
+		t.Fatalf("pause commands before the explicit pass = %d, want %d", got, pauses)
+	}
 	enforceBilling(t, env)
 	waitState(t, c, org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if got := pauseCommands(agent, running); got != pauses+1 {
+		t.Fatalf("pause commands after the explicit pass = %d, want %d", got, pauses+1)
+	}
 	const pauseEvent = `"msg":"billing_sandbox_paused"`
 	if countLogs(env, pauseEvent) == 0 {
 		t.Fatal("billing_sandbox_paused not logged")
