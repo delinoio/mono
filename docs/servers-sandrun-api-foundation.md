@@ -97,6 +97,7 @@ A personal API key authorizes as its user in the organization of the key. The se
 - An organization has exactly one `owner`, with the same ownership rules as OwnSand.
 - Invitations are one-time secrets that expire after 7 days. The server stores only their hashes.
 - After it locks the organization row, `CreateInvitation` takes a shared lock on the caller's membership row and checks the caller's role again. It returns `not_found` if the membership ended and `permission_denied` if the role no longer allows member management.
+- When the target is another member, `RemoveMember` and `UpdateMemberRole` lock the caller's and the target's membership rows in one statement in `user_id` order after they lock the organization row, and check the caller's role again. They return `not_found` if the caller's membership ended and `permission_denied` if the role no longer allows member management.
 - If a membership ends or a role change removes member-management permission, the server revokes the creator's pending invitations in that organization in the same transaction. It records one `INVITATION_REVOKED` audit event per invitation. If creation commits before the membership change, this rule also revokes the new invitation. A revoked secret returns `not_found` from `AcceptInvitation`.
 - `AcceptInvitation` checks expiry after locking the organization and invitation rows. It returns `not_found` if the check reaches or passes the expiry time. A successful acceptance uses the time of that check for the membership join and invitation acceptance timestamps.
 

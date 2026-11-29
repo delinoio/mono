@@ -211,9 +211,10 @@ func beginLockHolder(t *testing.T, ctx context.Context, env *testenv.Env) pgx.Tx
 }
 
 type lockWait struct {
-	blockerPID  uint32
-	waiterPID   uint32 // Zero if the RPC owns the connection.
-	queryPrefix string
+	blockerPID       uint32
+	waiterPID        uint32 // Zero if the RPC owns the connection.
+	queryPrefix      string
+	excludeWaiterPID uint32
 }
 
 func waitForLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, wait lockWait) uint32 {
@@ -250,8 +251,8 @@ func observeLockWaiter(ctx context.Context, connectSession func(context.Context)
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 			  AND $1 = ANY(pg_blocking_pids(pid))
 			  AND ($2::int = 0 OR pid = $2)
-			  AND starts_with(query, $3)
-			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix).Scan(&pid)
+			  AND starts_with(query, $3) AND pid <> $4
+			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return 0, wait.failure(ctxErr)
 		}

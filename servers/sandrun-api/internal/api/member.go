@@ -360,6 +360,51 @@ func loadMembershipForUpdate(ctx context.Context, q db.Querier, orgID, userID st
 	return id, sandrunv1.Role(role), err
 }
 
+// lockMembershipTarget locks the caller and target together in user_id order
+// after the organization lock. Recheck the caller's role under the lock so
+// two members acting on each other cannot both commit.
+// Self changes lock one row, and the handler checks its locked role.
+func lockMembershipTarget(ctx context.Context, tx pgx.Tx, c Caller, target string) (string, sandrunv1.Role, error) {
+	if target == c.UserID {
+		return loadMembershipForUpdate(ctx, tx, c.OrganizationID, target)
+	}
+
+	rows, err := tx.Query(ctx, `SELECT user_id, membership_id::text, role FROM memberships
+		WHERE organization_id = $1 AND user_id = ANY($2)
+		ORDER BY user_id FOR UPDATE`, c.OrganizationID, []string{c.UserID, target})
+	if err != nil {
+		return "", 0, err
+	}
+	type membership struct {
+		UserID string
+		ID     string
+		Role   sandrunv1.Role
+	}
+	memberships, err := pgx.CollectRows(rows, pgx.RowToStructByPos[membership])
+	if err != nil {
+		return "", 0, err
+	}
+
+	var caller, member membership
+	for _, row := range memberships {
+		if row.UserID == c.UserID {
+			caller = row
+		} else {
+			member = row
+		}
+	}
+	if caller.ID == "" {
+		return "", 0, ErrNotFound("organization")
+	}
+	if !authz.RoleAllowed(caller.Role, authz.ActionManageMembers) {
+		return "", 0, ErrPermission("the caller's role does not allow this action")
+	}
+	if member.ID == "" {
+		return "", 0, ErrNotFound("member")
+	}
+	return member.ID, member.Role, nil
+}
+
 // The caller holds the creator's membership lock. Revoke before writing the
 // membership row so this transaction can wait for an in-flight acceptance
 // without blocking that acceptance's membership insert.
@@ -419,19 +464,14 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 		if err := LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
-		membershipID, current, err := loadMembershipForUpdate(ctx, tx, c.OrganizationID, target)
+		membershipID, current, err := lockMembershipTarget(ctx, tx, c, target)
 		if err != nil {
 			return err
 		}
 		if current == sandrunv1.Role_ROLE_OWNER {
 			return ErrPermission("the owner's role changes only with TransferOwnership")
 		}
-		// When the caller changes its own role, Authorize can have read a
-		// role that a concurrent change replaced before the row lock above.
-		// The locked role is the current one, so check the permission again
-		// with it; otherwise this update could undo a demotion of the
-		// caller. For another target the update is ordered before any later
-		// change of the caller's role, so the first check is enough.
+		// For a self change, the locked target role is also the caller's role.
 		if target == c.UserID && !authz.RoleAllowed(current, authz.ActionManageMembers) {
 			return ErrPermission("the caller's role does not allow this action")
 		}
@@ -497,7 +537,7 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 		if err := LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
-		membershipID, role, err := loadMembershipForUpdate(ctx, tx, c.OrganizationID, target)
+		membershipID, role, err := lockMembershipTarget(ctx, tx, c, target)
 		if err != nil {
 			return err
 		}
