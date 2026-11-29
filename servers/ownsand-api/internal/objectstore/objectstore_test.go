@@ -278,6 +278,9 @@ func listServer(t *testing.T, prefix string, pages map[string]listPage) (*R2, fu
 		query := req.URL.Query()
 		token := query.Get("continuation-token")
 		tokens = append(tokens, token)
+		if req.Method == http.MethodDelete {
+			t.Errorf("unexpected DELETE request for %q", req.URL.Path)
+		}
 		page, ok := pages[token]
 		if req.Method != http.MethodGet || query.Get("list-type") != "2" || query.Get("prefix") != prefix || !ok || len(tokens) > len(pages) {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -364,7 +367,10 @@ func TestListPrefixRejectsIncompleteListing(t *testing.T) {
 func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 	const prefix = "p/"
 	const wrongRoot = `<Error><Code>InternalError</Code></Error>`
-	const truncatedPage = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents><IsTruncated>true</IsTruncated>`
+	const pageWithObject = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>`
+	const truncatedPage = pageWithObject + `<IsTruncated>true</IsTruncated>`
+	const nextPage = `<NextContinuationToken>more</NextContinuationToken></ListBucketResult>`
+	const unexpectedToken = "objectstore: continuation token on a list page without IsTruncated=true"
 	pageWithToken := func(token string) string {
 		return truncatedPage + "<NextContinuationToken>" + token + "</NextContinuationToken></ListBucketResult>"
 	}
@@ -381,6 +387,24 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 		{
 			name: "empty token", pages: map[string]listPage{"": {body: pageWithToken("")}},
 			wantTokens: []string{""}, wantError: "objectstore: truncated list without a continuation token",
+		},
+		{
+			name:       "token with omitted truncation flag",
+			pages:      map[string]listPage{"": {body: pageWithObject + nextPage}},
+			wantTokens: []string{""}, wantError: unexpectedToken,
+		},
+		{
+			name:       "token with false truncation flag",
+			pages:      map[string]listPage{"": {body: pageWithObject + `<IsTruncated>false</IsTruncated>` + nextPage}},
+			wantTokens: []string{""}, wantError: unexpectedToken,
+		},
+		{
+			name: "token with omitted truncation flag on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key><Size>2</Size></Contents>` + nextPage},
+			},
+			wantTokens: []string{"", "next"}, wantError: unexpectedToken,
 		},
 		{
 			name: "wrong root on first page", pages: map[string]listPage{"": {body: wrongRoot}},
@@ -439,6 +463,20 @@ func TestListPrefixAcceptsNamespacedEmptyListing(t *testing.T) {
 	})
 	if got, err := r.ListPrefix(context.Background(), prefix); err != nil || len(got) != 0 {
 		t.Fatalf("ListPrefix = (%v, %v), want an empty listing", got, err)
+	}
+}
+
+func TestListPrefixAcceptsSinglePageWithoutTruncationFlag(t *testing.T) {
+	const prefix = "p/"
+	r, tokens := listServer(t, prefix, map[string]listPage{
+		"": {body: `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents></ListBucketResult>`},
+	})
+	want := []Object{{Key: "p/1", Size: 1}}
+	if got, err := r.ListPrefix(t.Context(), prefix); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ListPrefix = (%v, %v), want (%v, nil)", got, err, want)
+	}
+	if got := tokens(); !slices.Equal(got, []string{""}) {
+		t.Fatalf("request tokens = %q, want one request without a token", got)
 	}
 }
 
