@@ -5,16 +5,22 @@ package guest
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -233,32 +239,12 @@ func TestRunWriteShutdownLockHandoff(t *testing.T) { //nolint:paralleltest // Se
 				BindingSalt: make([]byte, 32), Data: []byte("x"),
 				Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1},
 			}
-			entered := make(chan struct{})
-			resume := make(chan struct{})
-			renamed := make(chan struct{})
-			release := sync.OnceFunc(func() { close(resume) })
-			defer release()
-			rename := renameFile
-			renameFile = func(from, to string) error {
-				close(entered)
-				<-resume
-				defer close(renamed)
-				return rename(from, to)
-			}
-			t.Cleanup(func() { renameFile = rename })
-
+			gate := holdWriteRename(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			s := &stream{t: t, s: rig.client.Serve(ctx)}
 			s.send(1, req)
-			t.Cleanup(func() {
-				select {
-				case <-entered:
-					waitClosed(t, renamed)
-				default:
-				}
-			})
-			waitStarted(t, entered)
+			waitStarted(t, gate.entered)
 			rig.stop()
 			if forced {
 				waitForRun(t, rig)
@@ -270,10 +256,10 @@ func TestRunWriteShutdownLockHandoff(t *testing.T) { //nolint:paralleltest // Se
 				if _, err := staging.Stat(); err != nil {
 					t.Fatalf("idle staging handle before the held write drains: %v", err)
 				}
-				release()
+				gate.release()
 			} else {
 				rig.waitForShutdownWithOpenRequest(t, 50*time.Millisecond)
-				release()
+				gate.release()
 				f := s.recv()
 				if resp := f.GetFileWriteResult(); !resp.GetFinished() || resp.GetSizeBytes() != 1 {
 					t.Fatalf("final write response: %v", f)
@@ -307,6 +293,189 @@ func TestRunWriteShutdownLockHandoff(t *testing.T) { //nolint:paralleltest // Se
 			}
 		})
 	}
+}
+
+func (s *stream) sendOversizeFrame() {
+	s.t.Helper()
+	// 3 MiB exceeds the handler's read limit. The server can end the
+	// stream before Send returns, so check the error from Receive.
+	f := datapath.MustNewFrame(2, testSandbox, &ownsandv1.ReadFileRequest{
+		SandboxId: testSandbox, ReadId: newID(s.t), Path: strings.Repeat("a", 3<<20),
+	})
+	_ = s.s.Send(&ownsandv1.ServeRequest{Frame: f})
+}
+
+type writeRenameGate struct {
+	entered <-chan struct{}
+	release func()
+	calls   atomic.Int32
+}
+
+func holdWriteRename(t *testing.T) *writeRenameGate {
+	t.Helper()
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	renamed := make(chan struct{})
+	gate := &writeRenameGate{entered: entered, release: sync.OnceFunc(func() { close(resume) })}
+	rename := renameFile
+	renameFile = func(from, to string) error {
+		if gate.calls.Add(1) == 1 {
+			close(entered)
+			<-resume
+			defer close(renamed)
+		}
+		return rename(from, to)
+	}
+	t.Cleanup(func() {
+		gate.release()
+		select {
+		case <-entered:
+			waitClosed(t, renamed)
+		default:
+		}
+		renameFile = rename
+	})
+	return gate
+}
+
+func openWriteStream(t *testing.T, rig *shutdownRig) (*stream, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	return &stream{t: t, s: rig.client.Serve(ctx)}, ctx
+}
+
+func sendHeldWrite(t *testing.T, s *stream, target string, gate *writeRenameGate) *ownsandv1.WriteFileRequest {
+	t.Helper()
+	req := &ownsandv1.WriteFileRequest{
+		SandboxId: testSandbox, WriteId: newID(t), Path: target,
+		BindingSalt: make([]byte, 32), Data: []byte("x"),
+		Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1},
+	}
+	s.send(1, req)
+	waitStarted(t, gate.entered)
+	return req
+}
+
+func requireWriteReceiveError(t *testing.T, s *stream, ctx context.Context) {
+	t.Helper()
+	resp, err := s.s.Receive()
+	if resp != nil || errorCode(err) != connect.CodeResourceExhausted || ctx.Err() != nil {
+		t.Fatalf("receive with write blocked: %v, %v, context: %v", resp, err, ctx.Err())
+	}
+}
+
+func requireWriteResultAndEOF(t *testing.T, s *stream, f *ownsandv1.DataFrame, id uint64, req *ownsandv1.WriteFileRequest) {
+	t.Helper()
+	resp := f.GetFileWriteResult()
+	if f.GetStreamId() != id || resp.GetWriteId() != req.GetWriteId() ||
+		!resp.GetFinished() || resp.GetSizeBytes() != 1 || resp.GetLength() != 1 {
+		t.Fatalf("final write response: %v", f)
+	}
+	if resp, err := s.s.Receive(); resp != nil || !errors.Is(err, io.EOF) {
+		t.Fatalf("receive after write result: %v, %v, want EOF", resp, err)
+	}
+}
+
+func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+	rig := startShutdownRig(t)
+	target := filepath.Join(t.TempDir(), "target")
+	gate := holdWriteRename(t)
+	s, _ := openWriteStream(t, rig)
+	req := sendHeldWrite(t, s, target, gate)
+	if err := s.s.CloseRequest(); err != nil {
+		t.Fatal(err)
+	}
+
+	type receiveResult struct {
+		resp *ownsandv1.ServeResponse
+		err  error
+	}
+	received := make(chan receiveResult, 1)
+	go func() {
+		resp, err := s.s.Receive()
+		received <- receiveResult{resp: resp, err: err}
+	}()
+	select {
+	case r := <-received:
+		t.Fatalf("receive before the held write completed: %v, %v", r.resp, r.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	gate.release()
+	r := <-received
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	requireWriteResultAndEOF(t, s, r.resp.GetFrame(), 1, req)
+}
+
+func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+	rig := startShutdownRig(t)
+	target := filepath.Join(t.TempDir(), "target")
+	gate := holdWriteRename(t)
+	s, ctx := openWriteStream(t, rig)
+	req := sendHeldWrite(t, s, target, gate)
+	s.sendOversizeFrame()
+	requireWriteReceiveError(t, s, ctx)
+
+	retry, retryCtx := openWriteStream(t, rig)
+	retry.send(3, req)
+	if err := retry.s.CloseRequest(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for admission while the first worker still holds the entry.
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		rig.srv.writeMu.Lock()
+		active := rig.srv.activeWrites
+		rig.srv.writeMu.Unlock()
+		if active == 2 {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-retryCtx.Done():
+			t.Fatal("retry did not remain active alongside the held write")
+		}
+	}
+
+	gate.release()
+	requireWriteResultAndEOF(t, retry, retry.recv(), 3, req)
+	requireWriteReceiveError(t, s, ctx)
+	if n := gate.calls.Load(); n != 1 {
+		t.Fatalf("rename calls: %d, want 1", n)
+	}
+	if contents, err := os.ReadFile(req.GetPath()); err != nil || string(contents) != "x" {
+		t.Fatalf("published target: %q, %v", contents, err)
+	}
+	requireWriteArtifacts(t, rig.srv, req, false)
+}
+
+func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+	rig := startShutdownRig(t)
+	h := &harness{t: t, srv: rig.srv, client: rig.client, clock: rig.clock}
+	idle := writePartialTo(t, h, filepath.Join(t.TempDir(), "idle"))
+	staging := requireWriteEntry(t, rig.srv.writes, idle.GetWriteId()).file
+	target := filepath.Join(t.TempDir(), "target")
+	gate := holdWriteRename(t)
+	s, ctx := openWriteStream(t, rig)
+	req := sendHeldWrite(t, s, target, gate)
+	s.sendOversizeFrame()
+	requireWriteReceiveError(t, s, ctx)
+
+	rig.stop()
+	waitForRun(t, rig)
+	rig.srv.Close()
+	requireStateDirBusy(t, rig.srv.cfg.StateDir)
+	if _, err := staging.Stat(); err != nil {
+		t.Fatalf("idle staging handle before the held write drains: %v", err)
+	}
+	gate.release()
+	openReplacement(t, Config{StateDir: rig.srv.cfg.StateDir}, 10*time.Second)
+	requireStagingHandleClosed(t, staging)
+	requireWriteArtifacts(t, rig.srv, req, false)
 }
 
 func TestWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {

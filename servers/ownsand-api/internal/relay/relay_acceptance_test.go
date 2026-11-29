@@ -13,10 +13,10 @@ import (
 
 const testAcceptanceWindow = 30 * time.Second
 
-func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFrame) error) <-chan error {
+func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFrame) error) <-chan writeResult {
 	t.Helper()
 	f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
-	w := &confirmedWrite{stream: s, acceptance: testAcceptanceWindow, done: make(chan error, 1)}
+	w := &confirmedWrite{stream: s, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
 	s.conn.writeWaiters.Store(f, w)
 	defer s.conn.writeWaiters.Delete(f)
 	if err := s.conn.sendMeasured(outFrame{frame: f}, send); err != nil {
@@ -40,7 +40,7 @@ func TestAcceptanceDeadlineStartsAtSendCompletion(t *testing.T) {
 		t.Fatal("acceptance expired before the deadline")
 	}
 	clock.advance(time.Nanosecond)
-	if err := <-written; err != nil {
+	if err := (<-written).requestError(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.AcceptanceExpired() {

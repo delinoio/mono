@@ -16,6 +16,11 @@ func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
 		if err != nil {
 			return fmt.Errorf("vzrt: guest helper not ready: %w", err)
 		}
+		select {
+		case <-exited:
+			return errors.New("vzrt: the VM stopped during boot")
+		default:
+		}
 		return nil
 	case <-exited:
 		return errors.New("vzrt: the VM stopped during boot")
