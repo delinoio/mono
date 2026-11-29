@@ -6,12 +6,12 @@
 # user over SSH, with the script on standard input:
 #
 #   { printf "vps_env_payload='%s'\n" <base64 env file>; cat vps-deploy.sh; } |
-#     ssh <vps> bash -s -- <service> <image> <port> <hostname> \
+#     ssh <vps> bash -s -- <service> <image> <port> <hostnames> \
 #       <upstream-protocol> <udp-ports> <env>
 #
 # A maintainer rolls a service back without the payload line:
 #
-#   ssh <vps> bash -s -- <service> <image> <port> <hostname> \
+#   ssh <vps> bash -s -- <service> <image> <port> <hostnames> \
 #     <upstream-protocol> <udp-ports> [<env>] < vps-deploy.sh
 #
 # with the image (first line) and the env snapshot (second line, when there
@@ -108,7 +108,10 @@
 #   image     image reference pinned by digest (`<repository>@sha256:<hex>`).
 #   port      port that the server listens on inside the container. The
 #             script sets `ADDR=:<port>`.
-#   hostname  public host name that the reverse proxy routes to the service.
+#   hostnames public host names that the reverse proxy routes to the
+#             service, comma-separated, the primary host name first. One
+#             site of the proxy lists them all. A single host name is a
+#             valid list.
 #   upstream-protocol
 #             protocol from the reverse proxy to the container: `http1`
 #             (HTTP/1.1) or `h2c` (HTTP/2 without TLS, for bidirectional
@@ -165,10 +168,10 @@ main() {
     exit 2
   fi
   if (( $# != 6 && $# != 7 )); then
-    echo "usage: vps-deploy.sh <service> <image> <port> <hostname> <upstream-protocol> <udp-ports> [<env>]" >&2
+    echo "usage: vps-deploy.sh <service> <image> <port> <hostnames> <upstream-protocol> <udp-ports> [<env>]" >&2
     exit 2
   fi
-  local service="$1" image="$2" port="$3" hostname="$4" protocol="$5" udp_ports="$6" env_ref="${7:-}"
+  local service="$1" image="$2" port="$3" hostnames="$4" protocol="$5" udp_ports="$6" env_ref="${7:-}"
   # Keep the payload out of every child process, also in case a caller
   # exported it.
   local env_payload="${vps_env_payload:-}"
@@ -186,9 +189,30 @@ main() {
   if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || (( port < 1024 || port > 65535 )); then
     fail "the port ${port@Q} is not a number from 1024 to 65535."
   fi
-  if [[ ! "$hostname" =~ ^$label(\.$label)+$ ]] || (( ${#hostname} > 253 )); then
-    fail "the host name ${hostname@Q} is not valid."
+  # A comma-separated list of host names, the primary one first. A leading,
+  # trailing or doubled comma is an empty host name. Check the whole argument
+  # before `read` splits it, because `read` stops at the first line feed.
+  if [[ -z "$hostnames" || "$hostnames" == ,* || "$hostnames" == *, || "$hostnames" == *,,* ]]; then
+    fail "the host names ${hostnames@Q} contain an empty host name."
   fi
+  if [[ ! "$hostnames" =~ ^[a-z0-9.,-]+$ ]]; then
+    fail "the host names ${hostnames@Q} are not a comma-separated list of host names."
+  fi
+  local hostname
+  local -a hostname_list
+  local -A seen_hostname=()
+  IFS=, read -r -a hostname_list <<< "$hostnames"
+  for hostname in "${hostname_list[@]}"; do
+    if [[ ! "$hostname" =~ ^$label(\.$label)+$ ]] || (( ${#hostname} > 253 )); then
+      fail "the host name ${hostname@Q} is not valid."
+    fi
+    if [[ -n "${seen_hostname[$hostname]:-}" ]]; then
+      fail "the host name $hostname is listed twice."
+    fi
+    seen_hostname[$hostname]=1
+  done
+  # The public origins of the service, for log lines.
+  local origins="https://${hostnames//,/, https://}"
   if [[ "$protocol" != http1 && "$protocol" != h2c ]]; then
     fail "the upstream protocol ${protocol@Q} is not http1 or h2c."
   fi
@@ -472,7 +496,7 @@ main() {
       # From the first possible route write, retain the fence unless Caddy's
       # result proves that the replacement did not take over.
       if [[ -n "$sandrun_cancel" ]]; then trap - EXIT; fi
-      write_route "$site" "$service" "$upstream" "$port" "$hostname" "$proxy" "$protocol" "$deployment_id" ||
+      write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" ||
         route_result=$?
       if [[ -n "$sandrun_cancel" && "$route_result" == 1 ]]; then trap "$sandrun_cancel" EXIT; fi
     else
@@ -569,7 +593,7 @@ main() {
       fail "SandRun switched to $image, but could not reopen OwnSand teardown admission. Deploy the same image again."
     fi
   fi
-  echo "$service runs $image behind https://$hostname"
+  echo "$service runs $image behind $origins"
 }
 
 fail() {
@@ -1119,9 +1143,11 @@ proxy_admin() {
 }
 
 # With two configs, check the candidate route and compare the targets outside
-# this deployment's hostname. With one, verify the active route after a lost load.
+# this deployment's hostnames. With one, verify the active route after a lost
+# load. `hostnames` is the comma-separated list of this deployment, the primary
+# host name first.
 check_proxy_routes() {
-  local hostname="$1" dial="$2"
+  local hostnames="$1" dial="$2"
   shift 2
   # JSON cannot contain a literal NUL. Pass the configs on stdin so they do
   # not count against the OS command argument size limit.
@@ -1156,42 +1182,72 @@ def upstream_dial(site):
         raise ValueError("expected a single reverse-proxy upstream")
     return dial
 
-def other_targets(routes, hostname):
-    targets = {}
-    for site in routes:
-        # The shared Caddyfile imports one generated site per hostname.
-        # Reject other shapes because they can overlap a managed hostname.
-        [matcher] = site["match"]
-        [host] = matcher["host"]
-        if not isinstance(host, str) or not host or matcher != {"host": [host]}:
-            raise ValueError("expected a route for one hostname")
-        if host != hostname:
-            if host in targets:
-                raise ValueError(f"duplicate route for {host!r}")
-            targets[host] = upstream_dial(site)
-    return targets
+def route_hosts(site):
+    # Caddy keeps the address order of a site in its host matcher.
+    [matcher] = site["match"]
+    hosts = matcher["host"]
+    if (
+        not isinstance(hosts, list)
+        or not hosts
+        or matcher != {"host": hosts}
+        or not all(isinstance(host, str) and host for host in hosts)
+        or len(set(hosts)) != len(hosts)
+    ):
+        raise ValueError("expected a route for one or more hostnames")
+    return hosts
 
-hostname, dial = sys.argv[1:]
+def other_targets(routes, hostnames):
+    # The shared Caddyfile imports one generated site per service, and that
+    # site lists every hostname of the service. Map each hostname outside
+    # `hostnames` to its upstream. Reject other shapes because they can
+    # overlap a managed hostname. Also count the routes that serve one of
+    # `hostnames`: more than one means that another route serves one of them.
+    targets = {}
+    seen = set()
+    own_routes = 0
+    for site in routes:
+        hosts = route_hosts(site)
+        if not hostnames.isdisjoint(hosts):
+            own_routes += 1
+        others = [host for host in hosts if host not in hostnames]
+        dial = upstream_dial(site) if others else None
+        for host in hosts:
+            if host in seen:
+                raise ValueError(f"duplicate route for {host!r}")
+            seen.add(host)
+        for host in others:
+            targets[host] = dial
+    return targets, own_routes
+
+hostname_list = sys.argv[1].split(",")
+hostnames = set(hostname_list)
+dial = sys.argv[2]
+listed = ", ".join(hostname_list)
 candidate, *active = sys.stdin.read().removesuffix("\0").split("\0")
 try:
     routes = site_routes(json.loads(candidate))
-    [site] = [route for route in routes if route.get("match") == [{"host": [hostname]}]]
+    [site] = [route for route in routes if route.get("match") == [{"host": hostname_list}]]
     serves = upstream_dial(site) == dial
 except (KeyError, TypeError, ValueError, AttributeError):
     serves = False
 
 if not serves:
     if active:
-        print(f"::error::the adapted Caddy configuration does not select {dial} for {hostname}.", file=sys.stderr)
+        print(f"::error::the adapted Caddy configuration does not select {dial} for {listed}.", file=sys.stderr)
     sys.exit(1)
 if not active:
     sys.exit(0)
 
 try:
-    candidate_targets = other_targets(routes, hostname)
-    active_targets = other_targets(site_routes(json.loads(active[0])), hostname)
+    candidate_targets, _ = other_targets(routes, hostnames)
+    active_targets, active_own_routes = other_targets(site_routes(json.loads(active[0])), hostnames)
 except (KeyError, TypeError, ValueError, AttributeError):
     sys.exit("::error::could not compare managed hostname targets in the adapted and live Caddy configurations.")
+if active_own_routes > 1:
+    sys.exit(
+        f"::error::the live Caddy configuration serves the hostnames {listed} from more than one route. "
+        "Another service serves one of them; remove it from that service first."
+    )
 
 changed = [
     host
@@ -1205,15 +1261,15 @@ for host in changed:
         file=sys.stderr,
     )
 sys.exit(1 if changed else 0)
-' "$hostname" "$dial"
+' "$hostnames" "$dial"
 }
 
 # Switches the route under the proxy lock. Status 0 confirms the replacement,
 # 1 permits cleanup of a rejected replacement, and 2 retains it for recovery.
 # The caller uses this function in a conditional, so check each operation.
 write_route() {
-  local site="$1" service="$2" upstream="$3" port="$4" hostname="$5" proxy="$6" protocol="$7" deployment_id="$8"
-  local route
+  local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
+  local route origins="https://${hostnames//,/, https://}"
   # `lb_try_duration` retries a failed connection for 10 seconds, so a request
   # that reaches the old container while it stops is sent to the new one.
   # `versions h2c` proxies HTTP/2 without TLS to the container, so that
@@ -1222,13 +1278,15 @@ write_route() {
   # configuration open. The server-wide 1-minute `read_body_idle` and
   # `write_idle` defaults of Caddy still apply (see the VPS section of
   # docs/repository-workflow-contract.md).
+  # One site serves every host name of the service: its address line lists
+  # them, separated by a comma and a space, in the order of `hostnames`.
   local -a transport=()
   if [[ "$protocol" == h2c ]]; then
     transport=("		transport http {" "			versions h2c" "		}")
   fi
   route="$(printf '%s\n' \
     "# Written by scripts/ci/vps-deploy.sh for $service. Do not edit." \
-    "$hostname {" \
+    "${hostnames//,/, } {" \
     "	reverse_proxy $upstream:$port {" \
     "		lb_try_duration 10s" \
     "${transport[@]}" \
@@ -1269,7 +1327,7 @@ write_route() {
   elif ! snapshot="$(proxy_admin "$proxy" no --fail --write-out '\n%header{etag}')" ||
     [[ "$snapshot" != *$'\n'* || ! "${snapshot##*$'\n'}" =~ $etag_pattern ]]; then
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
-  elif check_proxy_routes "$hostname" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}"; then
+  elif check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}"; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
@@ -1280,19 +1338,19 @@ write_route() {
       --data-binary @- --output /dev/stderr --write-out '%{http_code}' <<< "$candidate")" || http_status=""
     case "$http_status" in
       200)
-        echo "Reloaded the reverse proxy with the route https://$hostname -> $upstream:$port"
+        echo "Reloaded the reverse proxy with the route $origins -> $upstream:$port"
         ;;
       400|412|500)
         # An explicit error response from the loopback API completes this load.
         ;;
       *)
         if ! active="$(proxy_admin "$proxy" no --fail)" ||
-          ! check_proxy_routes "$hostname" "$upstream:$port" "$active"; then
+          ! check_proxy_routes "$hostnames" "$upstream:$port" "$active"; then
           # The previous upstream could still be visible before the POST applies.
           # Preserve both deployments until a later conditional switch succeeds.
           return 2
         fi
-        echo "Confirmed the active reverse proxy route https://$hostname -> $upstream:$port"
+        echo "Confirmed the active reverse proxy route $origins -> $upstream:$port"
         http_status=200
         ;;
     esac

@@ -3339,7 +3339,8 @@ function setupVps(
   }
   writeFileSync(join(dir, "active-caddy.json"), "{}");
   if (route) {
-    const site = route.match(/^(\S+) \{\s+reverse_proxy (\S+)/m);
+    // A site address line lists one or more host names, like `a, b {`.
+    const site = route.match(/^(\S+(?:, \S+)*) \{\s+reverse_proxy (\S+)/m);
     if (site) {
       writeFileSync(
         join(dir, "active-caddy.json"),
@@ -3350,7 +3351,7 @@ function setupVps(
                 srv0: {
                   routes: [
                     {
-                      match: [{ host: [site[1]] }],
+                      match: [{ host: site[1].split(", ") }],
                       handle: [
                         {
                           handler: "subroute",
@@ -3494,11 +3495,20 @@ case "$1" in
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
       [[ "\${STUB_CADDY_ADAPT_FAIL:-0}" == 0 ]] || exit 1
       shopt -s nullglob
-      awk '/^[a-z0-9.-]+ \{$/ { host = $1 } /reverse_proxy / { print host, $2 }' /dev/null "$VPS_ROOT"/caddy/sites/*.caddy |
+      # One line per site: its comma-separated host names and its upstream.
+      sites="$(awk '/^[a-z0-9.-]+(, [a-z0-9.-]+)* \{$/ { host = $0; sub(/ \{$/, "", host); gsub(/, /, ",", host) }
+        /reverse_proxy / { print host, $2 }' /dev/null "$VPS_ROOT"/caddy/sites/*.caddy)"
+      # Like Caddy, reject a host name that more than one site lists.
+      duplicate="$(cut -d ' ' -f 1 <<< "$sites" | tr , '\\n' | sed '/^$/d' | sort | uniq -d | head -n 1)"
+      if [[ -n "$duplicate" ]]; then
+        echo "ambiguous site definition: $duplicate" >&2
+        exit 1
+      fi
+      { [[ -z "$sites" ]] || printf '%s\\n' "$sites"; } |
         jq -Rn --arg email "\${STUB_CADDY_EMAIL:-}" '{apps: {
           tls: {automation: {policies: [{issuers: [{email: $email}]}]}},
           http: {servers: {srv0: {routes: [inputs | split(" ") |
-          {match: [{host: [.[0]]}], handle: [{handler: "subroute",
+          {match: [{host: (.[0] | split(","))}], handle: [{handler: "subroute",
             routes: [{handle: [{handler: "reverse_proxy", upstreams: [{dial: .[1]}]}]}]}]}]}}}}}'
     elif [[ "$*" == *'%{http_code}'*'%header{etag}'* ]]; then
       case "\${STUB_CADDY_READ:-}" in
@@ -6208,12 +6218,102 @@ test(
 
 const oldApiRoute = "api.example.com {\n\treverse_proxy api-old:8080\n}\n";
 const expectedApiDial = `api-${vpsDeploymentUuid.replaceAll("-", "")}:8080`;
-const activeDial = (dir, hostname = "api.example.com") =>
+const activeRoute = (dir, hostname) =>
   JSON.parse(
     readFileSync(join(dir, "active-caddy.json"), "utf8"),
-  ).apps?.http.servers.srv0.routes.find(
-    (route) => route.match[0].host[0] === hostname,
-  )?.handle[0].routes[0].handle[0].upstreams[0].dial;
+  ).apps?.http.servers.srv0.routes.find((route) =>
+    route.match[0].host.includes(hostname),
+  );
+const activeDial = (dir, hostname = "api.example.com") =>
+  activeRoute(dir, hostname)?.handle[0].routes[0].handle[0].upstreams[0].dial;
+
+const relayArgs = [
+  "api",
+  vpsImage,
+  "8080",
+  "api.example.com,relay.example.com",
+  "h2c",
+  "none",
+];
+
+test(
+  "vps deploy routes every host name of a server through one site",
+  { skip: skipVps },
+  (t) => {
+    const setup = setupVps(t, relayArgs, { old: ["old1"] });
+    const result = executeVps(setup, relayArgs);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const run = result.calls.find((call) => call.startsWith("docker run"));
+    const alias = run.match(/--network-alias (\S+)/)[1];
+    assert.equal(
+      result.read("caddy/sites/api.caddy"),
+      [
+        "# Written by scripts/ci/vps-deploy.sh for api. Do not edit.",
+        "api.example.com, relay.example.com {",
+        `\treverse_proxy ${alias}:8080 {`,
+        "\t\tlb_try_duration 10s",
+        "\t\ttransport http {",
+        "\t\t\tversions h2c",
+        "\t\t}",
+        "\t}",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    assert.deepEqual(activeRoute(setup.dir, "relay.example.com").match, [
+      { host: ["api.example.com", "relay.example.com"] },
+    ]);
+    assert.equal(activeDial(setup.dir, "relay.example.com"), `${alias}:8080`);
+    assert.match(
+      result.stdout,
+      /Reloaded the reverse proxy with the route https:\/\/api\.example\.com, https:\/\/relay\.example\.com -> /,
+    );
+    assert.match(
+      result.stdout,
+      /api runs \S+ behind https:\/\/api\.example\.com, https:\/\/relay\.example\.com$/m,
+    );
+  },
+);
+
+test(
+  "vps deploy changes the host names of its own route",
+  { skip: skipVps },
+  (t) => {
+    for (const [name, route, hostnames] of [
+      ["one to two", oldApiRoute, "api.example.com,relay.example.com"],
+      [
+        "swap the primary",
+        "relay.example.com, api.example.com {\n\treverse_proxy api-old:8080\n}\n",
+        "api.example.com,relay.example.com",
+      ],
+      [
+        "add a third",
+        "api.example.com, relay.example.com {\n\treverse_proxy api-old:8080\n}\n",
+        "api.example.com,relay.example.com,edge.example.com",
+      ],
+    ]) {
+      const args = ["api", vpsImage, "8080", hostnames, "http1", "none"];
+      const setup = setupVps(t, args, {
+        old: ["old1"],
+        route,
+        state: `${olderImage}\n`,
+      });
+      const result = executeVps(setup, args);
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      assert.deepEqual(
+        activeRoute(setup.dir, "api.example.com").match,
+        [{ host: hostnames.split(",") }],
+        name,
+      );
+      assert.equal(
+        activeDial(setup.dir, "relay.example.com"),
+        expectedApiDial,
+        name,
+      );
+      assert.equal(result.read("state/api.current"), `${vpsImage}\n`, name);
+    }
+  },
+);
 
 test(
   "vps deploy confirms a replacement from Caddy after losing the load result",
@@ -6786,6 +6886,54 @@ test(
         ["api", image, "8080", `api.${"a".repeat(64)}.com`, "http1", "none"],
         {},
         /host name/,
+      ],
+      ...[
+        "",
+        ",api.example.com",
+        "api.example.com,",
+        "api.example.com,,relay.example.com",
+      ].map((hostnames) => [
+        ["api", image, "8080", hostnames, "http1", "none"],
+        {},
+        /contain an empty host name/,
+      ]),
+      ...[
+        "api.example.com, relay.example.com",
+        "api.example.com\nrelay.example.com",
+        "api.example.com;relay.example.com",
+      ].map((hostnames) => [
+        ["api", image, "8080", hostnames, "http1", "none"],
+        {},
+        /are not a comma-separated list of host names/,
+      ]),
+      [
+        ["api", image, "8080", "api.example.com,localhost", "http1", "none"],
+        {},
+        /the host name 'localhost' is not valid/,
+      ],
+      [
+        [
+          "api",
+          image,
+          "8080",
+          `api.example.com,${"a".repeat(64)}.example.com`,
+          "http1",
+          "none",
+        ],
+        {},
+        /host name/,
+      ],
+      [
+        [
+          "api",
+          image,
+          "8080",
+          "api.example.com,relay.example.com,api.example.com",
+          "http1",
+          "none",
+        ],
+        {},
+        /the host name api\.example\.com is listed twice/,
       ],
       [
         ["api", image, "8080", "api.example.com", "http1", "none"],
@@ -9091,6 +9239,80 @@ test(
     assert.ok(!result.calls.some(isProxyLoad));
     assert.equal(activeDial(setup.dir), "api-old:8080");
     assert.equal(setup.read("caddy/sites/worker.caddy"), undefined);
+  },
+);
+
+const workerRelayArgs = [
+  ...workerArgs.slice(0, 3),
+  "worker.example.com,shared.example.com",
+  ...workerArgs.slice(4),
+];
+
+// Deploys `worker` with two host names next to the old `api` route, so that
+// the live configuration has both routes.
+function setupWorkerRelay(t) {
+  const setup = setupVps(t, apiArgs, {
+    route: oldApiRoute,
+    state: `${olderImage}\n`,
+    prepare: (root) =>
+      writeFileSync(join(root, "env/worker.env"), "LOG_LEVEL=info\n"),
+  });
+  const seed = executeVps(setup, workerRelayArgs);
+  assert.equal(seed.status, 0, seed.stderr);
+  const workerDial = activeDial(setup.dir, "shared.example.com");
+  assert.deepEqual(activeRoute(setup.dir, "shared.example.com").match, [
+    { host: ["worker.example.com", "shared.example.com"] },
+  ]);
+  return { setup, workerDial };
+}
+
+test(
+  "vps deploy keeps other routes that serve several host names",
+  { skip: skipVps },
+  (t) => {
+    const { setup, workerDial } = setupWorkerRelay(t);
+    const result = executeVps(setup, relayArgs);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(activeDial(setup.dir, "relay.example.com"), expectedApiDial);
+    assert.equal(activeDial(setup.dir, "worker.example.com"), workerDial);
+    assert.equal(activeDial(setup.dir, "shared.example.com"), workerDial);
+  },
+);
+
+test(
+  "vps deploy rejects a host name that another route serves",
+  { skip: skipVps },
+  (t) => {
+    const sharedArgs = [
+      ...apiArgs.slice(0, 3),
+      "api.example.com,shared.example.com",
+      ...apiArgs.slice(4),
+    ];
+    for (const [name, prepare, diagnostic] of [
+      // Caddy rejects two sites that list the same host name.
+      ["site file", () => {}, /could not adapt the Caddy configuration/],
+      // A route that only the live configuration still has.
+      [
+        "live route",
+        (root) => rmSync(join(root, "caddy/sites/worker.caddy")),
+        /serves the hostnames api\.example\.com, shared\.example\.com from more than one route/,
+      ],
+    ]) {
+      const { setup, workerDial } = setupWorkerRelay(t);
+      prepare(setup.deployRoot);
+      const result = executeVps(setup, sharedArgs);
+      assert.equal(result.status, 1, `${name}: ${result.stderr}`);
+      assert.match(result.stderr, diagnostic, name);
+      assert.ok(!result.calls.some(isProxyLoad), name);
+      assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute, name);
+      assert.equal(activeDial(setup.dir), "api-old:8080", name);
+      assert.equal(
+        activeDial(setup.dir, "shared.example.com"),
+        workerDial,
+        name,
+      );
+      assert.equal(result.read("state/api.current"), `${olderImage}\n`, name);
+    }
   },
 );
 
