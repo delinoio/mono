@@ -27,8 +27,8 @@ import (
 // test process must run elevated, because the agent calls the Host Compute
 // Service. It also checks the reconnect after a control plane restart, the
 // reconciliation after an agent crash and the clean-up of a device removal:
-// no compute system is left, and the removal leaves the state directory
-// empty.
+// no compute system is left, and the state directory contains only the
+// empty enrollment lock.
 func TestLifecycleHyperV(t *testing.T) {
 	t.Parallel()
 	requireE2E(t)
@@ -357,15 +357,35 @@ func hyperVDeviceRemoval(t *testing.T, s *stack) {
 		t.Fatalf("agent exit code after the removal = %d, want 3", code)
 	}
 	requireNoComputeSystem(t, sb.ID())
-	// A finished removal leaves the state directory empty: no VM disk,
-	// snapshot, image, record or device key.
-	left, err := remainingStatePaths(s.agents[0].stateDir)
+	stateDir := s.agents[0].stateDir
+	if err := checkRemovedDeviceState(stateDir); err != nil {
+		t.Fatalf("check state directory %q after device removal: %v", stateDir, err)
+	}
+}
+
+const enrollmentLockName = "enrollment.lock"
+
+func checkRemovedDeviceState(root string) error {
+	lock := filepath.Join(root, enrollmentLockName)
+	left, err := remainingStatePaths(root)
 	if err != nil {
-		t.Fatalf("inspect the state directory %s: %v", s.agents[0].stateDir, err)
+		return fmt.Errorf("list state paths: %w", err)
 	}
-	if len(left) != 0 {
-		t.Fatalf("the state directory is not empty after the removal: %v", left)
+	if len(left) != 1 || left[0] != lock {
+		return fmt.Errorf("remaining paths = %q, want only %q", left, lock)
 	}
+
+	info, err := os.Lstat(lock)
+	if err != nil {
+		return fmt.Errorf("inspect enrollment lock: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%q is not a regular file (mode %v)", lock, info.Mode())
+	}
+	if info.Size() != 0 {
+		return fmt.Errorf("%q has %d bytes, want an empty lock file", lock, info.Size())
+	}
+	return nil
 }
 
 // remainingStatePaths lists the paths below a directory. It excludes the root
