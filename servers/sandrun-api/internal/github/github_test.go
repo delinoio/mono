@@ -1174,6 +1174,98 @@ func TestLostDeliveriesBeyondPage100(t *testing.T) {
 	eventually(t, "redelivered request", func() bool { return w.requestOfJob(t, 7) != nil })
 }
 
+func TestRedeliverySkipsSuccessfulAttemptsAcrossPages(t *testing.T) {
+	t.Parallel()
+
+	f := githubfake.New(nil)
+	t.Cleanup(f.Server.Close)
+	var cutoff time.Time
+	var pages, attempts []string
+	var mu sync.Mutex
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPost {
+			attempts = append(attempts, r.URL.Path)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+
+		cursor := r.URL.Query().Get("cursor")
+		pages = append(pages, cursor)
+		var deliveries []githubapi.Delivery
+		var next string
+		switch cursor {
+		case "":
+			deliveries = []githubapi.Delivery{
+				{ID: 9, GUID: "recovered", DeliveredAt: cutoff.Add(9 * time.Hour), StatusCode: 204},
+				{ID: 8, GUID: "failed-only", DeliveredAt: cutoff.Add(8 * time.Hour), StatusCode: 500},
+				{ID: 7, GUID: "previously-succeeded", DeliveredAt: cutoff.Add(7 * time.Hour), StatusCode: 500},
+			}
+			next = "2"
+		case "2":
+			deliveries = []githubapi.Delivery{
+				{ID: 6, GUID: "recorded-locally", DeliveredAt: cutoff.Add(6 * time.Hour), StatusCode: 500},
+				{ID: 5, GUID: "failed-only", DeliveredAt: cutoff.Add(5 * time.Hour), StatusCode: 500},
+				{ID: 4, GUID: "recovered", DeliveredAt: cutoff.Add(4 * time.Hour), StatusCode: 500},
+			}
+			next = "3"
+		case "3":
+			deliveries = []githubapi.Delivery{
+				{ID: 3, GUID: "previously-succeeded", DeliveredAt: cutoff.Add(time.Hour), Status: "OK"},
+				{ID: 2, GUID: "at-cutoff", DeliveredAt: cutoff, StatusCode: 500},
+				{ID: 1, GUID: "outside-window", DeliveredAt: cutoff.Add(-time.Second), StatusCode: 500},
+			}
+			next = "4"
+		default:
+			t.Errorf("unexpected cursor %q", cursor)
+			http.Error(w, "unexpected page", http.StatusBadRequest)
+			return
+		}
+		query := r.URL.Query()
+		if query.Get("status") == "failure" {
+			deliveries = slices.DeleteFunc(deliveries, githubapi.Delivery.Succeeded)
+		}
+		query.Set("cursor", next)
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s/app/hook/deliveries?%s>; rel="next"`, r.Host, query.Encode()))
+		if err := json.NewEncoder(w).Encode(deliveries); err != nil {
+			t.Errorf("encode deliveries: %v", err)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	cfg := f.Config()
+	cfg.APIOrigin = upstream.URL
+	opts := layers.Options{GitHub: github.Options{
+		Client:        githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil),
+		WebhookSecret: f.WebhookSecret,
+	}}
+	var registered layers.Layers
+	env := testenv.New(t, testenv.WithLayerOptions(opts, &registered), func(ao *app.Options) {
+		now := ao.Now()
+		mu.Lock()
+		cutoff = now.Add(-24 * time.Hour)
+		mu.Unlock()
+		if _, err := ao.DB.Pool.Exec(t.Context(), `INSERT INTO webhook_deliveries (sender, delivery_id, receive_time) VALUES ($1, $2, $3)`,
+			int16(webhook.SenderGitHub), "recorded-locally", now); err != nil {
+			t.Fatal(err)
+		}
+	})
+	eventually(t, "lease holder finished redelivery scan", func() bool {
+		return strings.Contains(env.Logs.String(), "github_redelivery_done")
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"", "2", "3"}; !slices.Equal(pages, want) {
+		t.Errorf("listed page cursors %q, want %q", pages, want)
+	}
+	if want := []string{"/app/hook/deliveries/8/attempts", "/app/hook/deliveries/2/attempts"}; !slices.Equal(attempts, want) {
+		t.Errorf("redelivery requests %q, want %q", attempts, want)
+	}
+	t.Logf("listed page cursors %q and requested redeliveries %q", pages, attempts)
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
