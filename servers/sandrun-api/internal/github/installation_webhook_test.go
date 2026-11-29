@@ -396,7 +396,7 @@ func TestInstallationLockObserverDeadline(t *testing.T) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	_, _, err = queryGitHubTestLock(ctx, observer, installationTestBlockSQL, barrier.Conn().PgConn().PID())
+	_, _, err = observeGitHubTestBlock(ctx, observer, 0, barrier.Conn().PgConn().PID())
 	if elapsed := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || elapsed > 3*time.Second {
 		t.Fatalf("lock observation with no waiter returned %v after %s, want the caller's deadline", err, elapsed)
 	}
@@ -438,22 +438,77 @@ func rollbackGitHubTestBarrier(t *testing.T, tx pgx.Tx) {
 	}
 }
 
-// A backend can move to its next statement between the pg_stat_activity
-// snapshot and pg_blocking_pids. Check the wait event from the same snapshot
-// as the query text so the observation identifies the statement that waits.
-const installationTestBlockSQL = `
-	SELECT pid, query FROM pg_stat_activity
-	WHERE datname = current_database() AND wait_event_type = 'Lock'
-		AND $1 = ANY(pg_blocking_pids(pid))
-`
+// pg_stat_activity reads query from a snapshot of backend activity that
+// PostgreSQL takes the first time a transaction reads it and keeps until the
+// transaction ends. It reads wait_event_type from the live process entry, and
+// pg_blocking_pids reads the lock manager when it runs. Thus one statement
+// can pair the lock wait of a backend with the query text of an earlier
+// statement of that backend, for example "begin".
+//
+// Find the waiter first. Then read its query in a new statement on the
+// autocommit observer connection, so that PostgreSQL takes a new snapshot
+// after the wait started. The blocker holds its lock until the test releases
+// it, so the waiting statement cannot finish between the two reads. The
+// second read checks the wait again to confirm this.
+const (
+	githubTestBlockedSQL = `
+		SELECT pid FROM pg_stat_activity
+		WHERE datname = current_database() AND ($2::int = 0 OR pid = $2)
+			AND $1 = ANY(pg_blocking_pids(pid))
+		LIMIT 1
+	`
+	githubTestBlockedQuerySQL = `
+		SELECT query FROM pg_stat_activity
+		WHERE pid = $2 AND $1 = ANY(pg_blocking_pids(pid))
+	`
+)
 
+// waitForInstallationTestBlock returns a backend that waits for a lock that
+// blocker holds, and the statement that waits.
 func waitForInstallationTestBlock(t *testing.T, ctx context.Context, observer *pgx.Conn, blocker uint32, what string) (uint32, string) {
 	t.Helper()
-	pid, query, err := queryGitHubTestLock(ctx, observer, installationTestBlockSQL, blocker)
+	return waitForGitHubTestWaiter(t, ctx, observer, 0, blocker, what)
+}
+
+// waitForGitHubTestWaiter waits until the backend waiter waits for a lock
+// that blocker holds, and returns the statement that waits. A zero waiter
+// matches any backend. Name the waiter when other sessions of the test world
+// can also wait for the blocker.
+func waitForGitHubTestWaiter(t *testing.T, ctx context.Context, observer *pgx.Conn, waiter, blocker uint32, what string) (uint32, string) {
+	t.Helper()
+	pid, query, err := observeGitHubTestBlock(ctx, observer, waiter, blocker)
 	if err != nil {
 		t.Fatalf("observe %s: %v", what, err)
 	}
 	return pid, query
+}
+
+// observeGitHubTestBlock polls until a backend waits for blocker. observer
+// must not be in a transaction, so that each read takes a new snapshot.
+func observeGitHubTestBlock(ctx context.Context, observer *pgx.Conn, waiter, blocker uint32) (uint32, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, "", err
+		}
+		var pid uint32
+		var query string
+		err := observer.QueryRow(ctx, githubTestBlockedSQL, blocker, waiter).Scan(&pid)
+		if err == nil {
+			err = observer.QueryRow(ctx, githubTestBlockedQuerySQL, blocker, pid).Scan(&query)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return pid, query, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, "", ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func queryGitHubTestLock(ctx context.Context, conn db.Querier, statement string, args ...any) (uint32, string, error) {

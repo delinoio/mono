@@ -341,7 +341,17 @@ func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 
 func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	sessions := &surplusSessionRecorder{pid: make(chan uint32, 1)}
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = sessions
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	runSurplusTestDrivers(t, w)
@@ -368,22 +378,36 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	checked := make(chan struct{})
 	go func() {
 		defer close(checked)
-		w.l.GitHub.CheckSurplusOnce(ctx)
+		w.l.GitHub.CheckSurplusOnce(context.WithValue(ctx, surplusSessionKey{}, sessions))
 	}()
-	workerPID, query := waitForInstallationTestBlock(t, ctx, observer, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
+	// Other sessions of the test world can also wait for the barrier.
+	// Observe only the dedicated session of this surplus check.
+	var workerPID uint32
+	select {
+	case workerPID = <-sessions.pid:
+	case <-ctx.Done():
+		t.Fatal("surplus check did not open its session")
+	}
+	_, query := waitForGitHubTestWaiter(t, ctx, observer, workerPID, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
 	if !strings.Contains(query, "FROM github_installations") || !strings.Contains(query, "FOR SHARE") {
 		t.Errorf("surplus check waited on %q, want the installation share lock", query)
 	}
 
 	// Organization deletion takes this lock first. It must wait for the
 	// surplus check even while the check waits for the installation.
+	updater, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updaterPID := updater.Conn().PgConn().PID()
 	locked := make(chan error, 1)
 	go func() {
-		locked <- pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		defer updater.Release()
+		locked <- pgx.BeginFunc(ctx, updater, func(tx pgx.Tx) error {
 			return api.LockOrganization(ctx, tx, w.org.ID)
 		})
 	}()
-	_, query = waitForInstallationTestBlock(t, ctx, observer, workerPID, "organization update behind the surplus check")
+	_, query = waitForGitHubTestWaiter(t, ctx, observer, updaterPID, workerPID, "organization update behind the surplus check")
 	if !strings.Contains(query, "FROM organizations") || !strings.Contains(query, "FOR UPDATE") {
 		t.Errorf("organization update waited on %q, want the organization update lock", query)
 	}
@@ -441,6 +465,26 @@ func pendingSurplusGeneration(t *testing.T, w *ghWorld) string {
 	}
 	return id
 }
+
+type surplusSessionKey struct{}
+
+// surplusSessionRecorder records the backend of the dedicated session of a
+// surplus check whose context carries surplusSessionKey with the recorder.
+type surplusSessionRecorder struct {
+	pid chan uint32
+}
+
+func (r *surplusSessionRecorder) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if ctx.Value(surplusSessionKey{}) == r && strings.Contains(q.SQL, "sandrun.github-surplus-worker:") {
+		select {
+		case r.pid <- conn.PgConn().PID():
+		default:
+		}
+	}
+	return ctx
+}
+
+func (*surplusSessionRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // surplusPoolGate pauses the worker before it takes the lock shared with
 // matching webhook insertion.
