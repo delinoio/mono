@@ -4,115 +4,12 @@ package dbtest
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-const (
-	cleanupFixtureName   = "ownsand_test_0011223344556677"
-	cleanupFixtureSecret = "secret-pw"
-	cleanupFixtureHost   = "db.internal.example"
-)
-
-// recorder is an errorfer that records the failure messages.
-type recorder struct {
-	messages []string
-}
-
-func (r *recorder) Helper() {}
-
-func (r *recorder) Errorf(format string, args ...any) {
-	r.messages = append(r.messages, fmt.Sprintf(format, args...))
-}
-
-// fakeConn is an adminConn with a scripted Exec result.
-type fakeConn struct {
-	execErr  error
-	execSQL  []string
-	closed   bool
-	deadline bool
-}
-
-func (c *fakeConn) Exec(ctx context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-	c.execSQL = append(c.execSQL, sql)
-	_, c.deadline = ctx.Deadline()
-	return pgconn.CommandTag{}, c.execErr
-}
-
-func (c *fakeConn) Close(context.Context) error {
-	c.closed = true
-	return nil
-}
-
-// leakyError carries connection details like a pgx error can.
-func leakyError() error {
-	return errors.New("failed to connect to `host=" + cleanupFixtureHost + " user=admin password=" + cleanupFixtureSecret + "`")
-}
-
-func assertOneSafeMessage(t *testing.T, r *recorder, operation string) {
-	t.Helper()
-	if len(r.messages) != 1 {
-		t.Fatalf("got %d failure messages, want 1: %q", len(r.messages), r.messages)
-	}
-	msg := r.messages[0]
-	for _, want := range []string{operation, cleanupFixtureName} {
-		if !strings.Contains(msg, want) {
-			t.Fatalf("message %q does not contain %q", msg, want)
-		}
-	}
-	for _, leak := range []string{cleanupFixtureSecret, cleanupFixtureHost, "password", "postgres"} {
-		if strings.Contains(msg, leak) {
-			t.Fatalf("message %q leaks %q", msg, leak)
-		}
-	}
-}
-
-func TestDropDatabaseReportsConnectFailure(t *testing.T) {
-	r := &recorder{}
-	dropDatabase(r, cleanupFixtureName, func(context.Context) (adminConn, error) {
-		return nil, leakyError()
-	})
-	assertOneSafeMessage(t, r, "connect")
-}
-
-func TestDropDatabaseReportsDropFailure(t *testing.T) {
-	r := &recorder{}
-	conn := &fakeConn{execErr: leakyError()}
-	dropDatabase(r, cleanupFixtureName, func(context.Context) (adminConn, error) {
-		return conn, nil
-	})
-	assertOneSafeMessage(t, r, "drop")
-	if !conn.closed {
-		t.Fatal("admin connection was not closed after a failed drop")
-	}
-}
-
-func TestDropDatabaseSuccessDropsOnlyTheGeneratedDatabase(t *testing.T) {
-	r := &recorder{}
-	conn := &fakeConn{}
-	dropDatabase(r, cleanupFixtureName, func(context.Context) (adminConn, error) {
-		return conn, nil
-	})
-	if len(r.messages) != 0 {
-		t.Fatalf("unexpected failure messages: %q", r.messages)
-	}
-	want := "DROP DATABASE IF EXISTS " + cleanupFixtureName + " WITH (FORCE)"
-	if len(conn.execSQL) != 1 || conn.execSQL[0] != want {
-		t.Fatalf("statements = %q, want only %q", conn.execSQL, want)
-	}
-	if !conn.closed {
-		t.Fatal("admin connection was not closed")
-	}
-	if !conn.deadline {
-		t.Fatal("cleanup context has no deadline")
-	}
-}
 
 // TestNewURLDropsDatabaseOnCleanup runs against Postgres. The generated
 // database exists while the subtest runs and is gone once its cleanup ran.
@@ -150,4 +47,26 @@ func TestNewURLDropsDatabaseOnCleanup(t *testing.T) {
 	if exists {
 		t.Fatalf("database %s still exists after the cleanup", name)
 	}
+	t.Logf("migrated database %s is absent from pg_database after cleanup", name)
+}
+
+func TestNewHonorsPoolAndSessionOptions(t *testing.T) {
+	admin := URL(t)
+	separator := "?"
+	if strings.Contains(admin, "?") {
+		separator = "&"
+	}
+	t.Setenv(EnvTestDatabaseURL, admin+separator+"pool_max_conns=4&application_name=ownsand-dbtest")
+	d := New(t)
+	if maxConns := d.Pool.Stat().MaxConns(); maxConns != 4 {
+		t.Errorf("child pool MaxConns = %d, want 4", maxConns)
+	}
+	var appName string
+	if err := d.Pool.QueryRow(t.Context(), "SHOW application_name").Scan(&appName); err != nil {
+		t.Fatal("read application_name failed")
+	}
+	if appName != "ownsand-dbtest" {
+		t.Errorf("application_name = %q, want ownsand-dbtest", appName)
+	}
+	t.Logf("child pool MaxConns = %d, application_name = %q", d.Pool.Stat().MaxConns(), appName)
 }

@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+// Package dbfixture creates and drops isolated Postgres databases for server tests.
+package dbfixture
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dbtestslot"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
+)
+
+const (
+	setupTimeout    = 60 * time.Second
+	cleanupTimeout  = 30 * time.Second
+	nameRandomBytes = 8
+	// Postgres truncates longer identifiers. Leave room for the entire suffix.
+	maxPrefixLength = 63 - nameRandomBytes*2
+)
+
+var validNamePrefix = regexp.MustCompile(`^[a-z][a-z0-9_]*_$`)
+
+// Fixture configures a server's test databases. NamePrefix must start with a
+// lowercase ASCII letter, end with an underscore, and contain only lowercase
+// ASCII letters, digits and underscores. Its maximum length is 47 bytes.
+// Migrate receives the child URL. A maxVersion of zero applies all migrations.
+type Fixture struct {
+	EnvVar     string
+	NamePrefix string
+	Migrate    func(ctx context.Context, url string, maxVersion int64) error
+}
+
+// AdminURL returns the admin URL or skips the test if the variable is unset.
+func (f Fixture) AdminURL(t testing.TB) string {
+	t.Helper()
+	admin := os.Getenv(f.EnvVar)
+	if admin == "" {
+		t.Skipf("%s is not set; skipping a Postgres-backed test", f.EnvVar)
+	}
+	return admin
+}
+
+// NewURL creates a database, applies all migrations and returns its URL.
+// The database is dropped when the test ends.
+func (f Fixture) NewURL(t testing.TB) string {
+	t.Helper()
+	return f.NewURLAtVersion(t, 0)
+}
+
+// NewURLAtVersion creates a database and applies migrations through maxVersion.
+func (f Fixture) NewURLAtVersion(t testing.TB, maxVersion int64) string {
+	t.Helper()
+	return f.newURL(t, maxVersion, f.Migrate)
+}
+
+// NewEmptyURL creates a database without applying migrations.
+func (f Fixture) NewEmptyURL(t testing.TB) string {
+	t.Helper()
+	return f.newURL(t, 0, nil)
+}
+
+func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Context, string, int64) error) string {
+	t.Helper()
+	if len(f.NamePrefix) > maxPrefixLength || !validNamePrefix.MatchString(f.NamePrefix) {
+		t.Fatal("dbtest: invalid test database name prefix")
+	}
+	admin := f.AdminURL(t)
+	// Parse the pool options without sending them as Postgres session settings.
+	cfg, err := pgxpool.ParseConfig(admin)
+	if err != nil {
+		t.Fatalf("parse %s: invalid database configuration", f.EnvVar)
+	}
+
+	// Slot acquisition can take longer than setup. The slot cleanup must
+	// run after the database cleanup, so acquire the slot first.
+	dbtestslot.Acquire(t, admin)
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+
+	var suffix [nameRandomBytes]byte
+	_, _ = rand.Read(suffix[:])
+	name := f.NamePrefix + hex.EncodeToString(suffix[:])
+
+	createConfig := cfg.ConnConfig.Copy()
+	// This connection runs one statement. Close on a server error so pgx
+	// returns the error even if the connection fails before ReadyForQuery.
+	createConfig.OnPgError = func(*pgconn.PgConn, *pgconn.PgError) bool { return false }
+	conn, err := pgx.ConnectConfig(ctx, createConfig)
+	if err != nil {
+		t.Fatalf("connect to test database: %s", redact(err, cfg.ConnConfig.Password, admin))
+	}
+	createErr := createDatabase(name, func(sql string) error {
+		// Read the response directly. pgx.Conn.Exec can replace a read EOF
+		// with a "conn closed" error that SafeToRetry treats as before-send.
+		return conn.PgConn().Exec(ctx, sql).Close()
+	}, func() {
+		t.Cleanup(func() {
+			dropDatabase(t, name, func(ctx context.Context) (adminConn, error) {
+				return pgx.ConnectConfig(ctx, cfg.ConnConfig)
+			})
+		})
+	})
+	_ = conn.Close(ctx)
+	if createErr != nil {
+		t.Fatalf("create test database: %s", redact(createErr, cfg.ConnConfig.Password, admin))
+	}
+
+	child, err := dbtesturl.Child(admin, name)
+	if err != nil {
+		t.Fatalf("derive test database URL from %s: %v", f.EnvVar, err)
+	}
+	if migrate != nil {
+		if err := migrate(ctx, child, maxVersion); err != nil {
+			t.Fatal(redact(err, cfg.ConnConfig.Password, admin, child))
+		}
+	}
+	return child
+}
+
+func createDatabase(name string, exec func(string) error, registerCleanup func()) error {
+	err := exec("CREATE DATABASE " + name)
+	if pgconn.SafeToRetry(err) {
+		return err
+	}
+
+	// A statement error, including a duplicate name, confirms that this
+	// create failed. A session or transport failure may hide a commit.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" {
+		return err
+	}
+	registerCleanup()
+	return err
+}
+
+// cleanupReporter is the part of testing.TB that dropDatabase reports failures to.
+type cleanupReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// adminConn is the part of *pgx.Conn that dropDatabase uses.
+type adminConn interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Close(ctx context.Context) error
+}
+
+// dropDatabase drops the generated database name through a fresh admin
+// connection and marks the test failed when it cannot connect or cannot drop
+// the database, so a leaked database is not silent. The messages name the
+// failed operation and the database but never the connection error, because
+// a pgx error can contain the host, the user or the connection URL.
+func dropDatabase(t cleanupReporter, name string, connect func(ctx context.Context) (adminConn, error)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	conn, err := connect(ctx)
+	if err != nil {
+		t.Errorf("dbtest: connect to drop test database %s failed", name)
+		return
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		t.Errorf("dbtest: drop test database %s failed", name)
+	}
+}
+
+// redact removes the fixture URLs and the password selected by pgx.
+func redact(err error, password string, urls ...string) string {
+	var pairs []string
+	for _, url := range urls {
+		pairs = append(pairs, url, "<redacted-url>")
+	}
+	if password != "" {
+		pairs = append(pairs, password, "<redacted>")
+	}
+	return strings.NewReplacer(pairs...).Replace(err.Error())
+}

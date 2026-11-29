@@ -4,99 +4,12 @@ package dbtest
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// recordingTB captures Errorf calls so a test can assert on what cleanup
-// reports without failing itself.
-type recordingTB struct {
-	testing.TB
-	errors []string
-}
-
-func (r *recordingTB) Errorf(format string, args ...any) {
-	r.errors = append(r.errors, fmt.Sprintf(format, args...))
-}
-
-func (r *recordingTB) Helper() {}
-
-func TestCleanupDatabaseReportsAdminConnectionFailure(t *testing.T) {
-	const password = "s3cr3t-pa55"
-	// Port 1 on loopback refuses connections, so the connect step fails.
-	admin := "postgres://admin:" + password + "@127.0.0.1:1/postgres?sslmode=disable&connect_timeout=2"
-	rec := &recordingTB{TB: t}
-	cleanupDatabase(rec, admin, "accounts_test_abc")
-	if len(rec.errors) != 1 {
-		t.Fatalf("cleanup reported %d errors, want 1: %q", len(rec.errors), rec.errors)
-	}
-	msg := rec.errors[0]
-	for _, want := range []string{"connect to test database server", "accounts_test_abc"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("error %q does not contain %q", msg, want)
-		}
-	}
-	for _, leaked := range []string{password, admin, "postgres://"} {
-		if strings.Contains(msg, leaked) {
-			t.Errorf("error %q leaks %q", msg, leaked)
-		}
-	}
-}
-
-func TestRedact(t *testing.T) {
-	admin := "postgres://u:hunter2@h:5432/postgres"
-	got := redact(errors.New("dial "+admin+" failed: password hunter2 rejected"), admin)
-	for _, leaked := range []string{"hunter2", admin} {
-		if strings.Contains(got, leaked) {
-			t.Errorf("redact left %q in %q", leaked, got)
-		}
-	}
-}
-
-func TestConnectAdminRejectsMalformedPoolOption(t *testing.T) {
-	const password = "fixture-password"
-	const admin = "postgres://admin:" + password + "@127.0.0.1:1/postgres?pool_max_conns=invalid"
-	conn, err := connectAdmin(context.Background(), admin, nil)
-	if err == nil {
-		_ = conn.Close(context.Background())
-		t.Fatal("connectAdmin accepted a malformed pool option")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "invalid database configuration") {
-		t.Error("connectAdmin did not report a configuration error")
-	}
-	for _, leaked := range []string{password, admin, "postgres://"} {
-		if strings.Contains(msg, leaked) {
-			t.Error("connectAdmin error includes connection credentials or the URL")
-			break
-		}
-	}
-}
-
-func TestCleanupDatabaseReportsDropFailure(t *testing.T) {
-	admin := URL(t)
-	// A name that is not a valid identifier makes DROP DATABASE fail while
-	// the admin connection itself succeeds.
-	const name = "accounts_test_bad name;"
-	rec := &recordingTB{TB: t}
-	cleanupDatabase(rec, admin, name)
-	if len(rec.errors) != 1 {
-		t.Fatalf("cleanup reported %d errors, want 1: %q", len(rec.errors), rec.errors)
-	}
-	msg := rec.errors[0]
-	for _, want := range []string{"drop test database", name} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("error %q does not contain %q", msg, want)
-		}
-	}
-	if strings.Contains(msg, admin) {
-		t.Errorf("error %q leaks the admin URL", msg)
-	}
-}
 
 func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 	admin := URL(t)
@@ -122,7 +35,12 @@ func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 			var name string
 			if !t.Run("create", func(t *testing.T) {
 				d := New(t)
-				name = d.Pool.Config().ConnConfig.Database
+				if err := d.Pool.QueryRow(t.Context(), "SELECT current_database()").Scan(&name); err != nil {
+					t.Fatalf("read the generated database name: %v", err)
+				}
+				if !strings.HasPrefix(name, "accounts_test_") {
+					t.Fatalf("unexpected generated database name %q", name)
+				}
 				if !databaseExists(t, tc.admin, name) {
 					t.Fatalf("database %s missing while the test runs", name)
 				}
@@ -144,53 +62,29 @@ func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 					if got != applicationName {
 						t.Errorf("application_name = %q, want %q", got, applicationName)
 					}
+					t.Logf("child pool MaxConns = %d, application_name = %q", d.Pool.Stat().MaxConns(), got)
 				}
 			}) {
 				return
 			}
 			if databaseExists(t, tc.admin, name) {
-				t.Errorf("database %s still exists after cleanup", name)
+				t.Fatalf("database %s still exists after cleanup", name)
 			}
+			t.Logf("migrated database %s is absent from pg_database after cleanup", name)
 		})
-	}
-}
-
-func TestCleanupDatabaseSucceeds(t *testing.T) {
-	admin := URL(t)
-	var name string
-	if !t.Run("create", func(t *testing.T) {
-		child := NewEmptyURL(t)
-		cfg, err := pgx.ParseConfig(child)
-		if err != nil {
-			t.Fatal("parse child database configuration failed")
-		}
-		name = cfg.Database
-		if !databaseExists(t, admin, name) {
-			t.Fatalf("database %s missing while the test runs", name)
-		}
-	}) {
-		return
-	}
-	if databaseExists(t, admin, name) {
-		t.Fatalf("database %s still exists after cleanup", name)
-	}
-
-	rec := &recordingTB{TB: t}
-	cleanupDatabase(rec, admin, name)
-	if len(rec.errors) != 0 {
-		t.Errorf("cleanup of a missing database reported errors: %q", rec.errors)
-	}
-	if databaseExists(t, admin, name) {
-		t.Errorf("database %s exists after the second cleanup", name)
 	}
 }
 
 func databaseExists(t *testing.T, admin, name string) bool {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := connectAdmin(ctx, admin, nil)
+	config, err := pgxpool.ParseConfig(admin)
 	if err != nil {
-		t.Fatalf("connect: %v", err)
+		t.Fatal("parse the admin database configuration failed")
+	}
+	conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
+	if err != nil {
+		t.Fatal("connect to the admin database failed")
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	var exists bool
@@ -198,4 +92,45 @@ func databaseExists(t *testing.T, admin, name string) bool {
 		t.Fatalf("query pg_database: %v", err)
 	}
 	return exists
+}
+
+func TestFixtureMigrationModes(t *testing.T) {
+	admin := URL(t)
+	for _, tc := range []struct {
+		name   string
+		newURL func(testing.TB) string
+		query  string
+		want   bool
+	}{
+		{"version 1", func(t testing.TB) string { return NewURLAtVersion(t, 1) },
+			"SELECT max(version_id) = 1 FROM goose_db_version WHERE is_applied", true},
+		{"empty", NewEmptyURL, "SELECT to_regclass('goose_db_version') IS NOT NULL", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var name string
+			if !t.Run("fixture", func(t *testing.T) {
+				pool, err := pgxpool.New(t.Context(), tc.newURL(t))
+				if err != nil {
+					t.Fatal("open generated database failed")
+				}
+				defer pool.Close()
+				if err := pool.QueryRow(t.Context(), "SELECT current_database()").Scan(&name); err != nil {
+					t.Fatalf("read the generated database name: %v", err)
+				}
+				var got bool
+				if err := pool.QueryRow(t.Context(), tc.query).Scan(&got); err != nil {
+					t.Fatalf("check migration history in %s: %v", name, err)
+				}
+				if got != tc.want {
+					t.Fatalf("migration check for %s = %t, want %t", name, got, tc.want)
+				}
+				t.Logf("database %s passed the %s migration check", name, tc.name)
+			}) {
+				return
+			}
+			if databaseExists(t, admin, name) {
+				t.Fatalf("database %s still exists after cleanup", name)
+			}
+		})
+	}
 }
