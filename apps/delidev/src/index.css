@@ -22,8 +22,9 @@ body {
 
 .details {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(60%) minmax(0, 1fr);
   gap: 8px 16px;
+  overflow-wrap: anywhere;
 }
 
 .details dt {
