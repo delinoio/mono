@@ -46,6 +46,8 @@ export interface InitialLanguage {
 export interface I18n<K extends string> {
   /** The selected language. */
   readonly lang: string;
+  /** The latest language selection while it loads or persists. */
+  readonly pendingLanguage: string | null;
   /** The registered languages, in registry order. */
   readonly locales: readonly Locale[];
   /** True while a language selection loads or its persistence callback runs. */
@@ -96,7 +98,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
 
   function bind(
     current: InitialLanguage,
-    switching: boolean,
+    pendingLanguage: string | null,
     setLanguage: (lang: string) => Promise<void>,
   ): I18n<K> {
     const translator = new Translator<K>(
@@ -107,7 +109,8 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     return {
       lang: current.lang,
       locales: registry.locales,
-      switching,
+      pendingLanguage,
+      switching: pendingLanguage !== null,
       setLanguage,
       t: (key, values) => translator.t(key, values),
       plural: (base, count, values) => translator.plural(base, count, values),
@@ -127,7 +130,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
   // Outside a provider, for example in a unit test that renders one
   // component, components use the source language and cannot switch.
   const Context = createContext<I18n<K>>(
-    bind({ lang: registry.sourceLang, messages: source }, false, async () => {
+    bind({ lang: registry.sourceLang, messages: source }, null, async () => {
       throw new Error("Language selection requires I18nProvider.");
     }),
   );
@@ -171,14 +174,14 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     children?: ReactNode;
   }) {
     const [current, setCurrent] = useState(initial);
-    const [switching, setSwitching] = useState(false);
+    const [pendingLanguage, setPendingLanguage] = useState<string | null>(null);
     const latest = useRef(0);
 
     const setLanguage = useCallback(async (lang: string) => {
       if (!isRegistered(registry, lang))
         throw new Error(`Unregistered language: ${lang}`);
       const request = ++latest.current;
-      setSwitching(true);
+      setPendingLanguage(lang);
       try {
         const messages = await catalog(lang);
         // A later selection wins over a slower earlier load.
@@ -188,13 +191,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         setCurrent({ lang, messages });
         if (persistEffectiveLanguage) await persistEffectiveLanguage(lang);
       } finally {
-        if (request === latest.current) setSwitching(false);
+        if (request === latest.current) setPendingLanguage(null);
       }
     }, []);
 
     const value = useMemo(
-      () => bind(current, switching, setLanguage),
-      [current, switching, setLanguage],
+      () => bind(current, pendingLanguage, setLanguage),
+      [current, pendingLanguage, setLanguage],
     );
 
     return <Context value={value}>{children}</Context>;
