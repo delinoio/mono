@@ -229,7 +229,10 @@ function SignIn({ configured }: { configured: boolean }) {
       />
       {configured && !auth.storageUnavailable ? (
         <>
-          <Button onClick={() => auth.signIn()}>
+          <Button
+            pendingAnnouncement={t("common.loading")}
+            onClick={() => auth.signIn()}
+          >
             {t("auth.signInWithDelino")}
           </Button>
           <SignInFailureNotice />

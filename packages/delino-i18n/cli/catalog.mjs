@@ -11,6 +11,7 @@ import {
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import yaml from "js-yaml";
+import { scanMarkdownCode } from "./markdown-code.mjs";
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -64,8 +65,10 @@ function strings(value, path = "") {
   );
 }
 
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
+
 function frontmatter(text) {
-  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u);
+  const match = text.match(FRONTMATTER);
   return {
     data: match ? yaml.load(match[1]) : null,
     body: match ? text.slice(match[0].length) : text,
@@ -183,24 +186,39 @@ export function validateTranslation(source, target, markdown = false) {
     )
       throw new Error("Invalid translated frontmatter text.");
   }
+  const sourceCode = scanMarkdownCode(original.body);
+  const targetCode = scanMarkdownCode(translated.body);
+  const codeValues = (text, ranges, fenced) =>
+    ranges
+      .filter((range) => range.fenced === fenced)
+      .map(({ start, end }) => text.slice(start, end))
+      .sort();
   same(
-    captures(original.body, /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gmu),
-    captures(translated.body, /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gmu),
+    codeValues(original.body, sourceCode, true),
+    codeValues(translated.body, targetCode, true),
     "code blocks",
   );
   same(
-    captures(original.body, /`+[^`\n]+`+/gu),
-    captures(translated.body, /`+[^`\n]+`+/gu),
+    codeValues(original.body, sourceCode, false),
+    codeValues(translated.body, targetCode, false),
     "code spans",
   );
+  const withoutFences = (text, ranges) =>
+    replaceCode(
+      text,
+      ranges.filter(({ fenced }) => fenced),
+      () => "\u0000",
+    );
+  const sourceProse = withoutFences(original.body, sourceCode);
+  const targetProse = withoutFences(translated.body, targetCode);
   same(
-    protectedMarkdownLinks(original.body),
-    protectedMarkdownLinks(translated.body),
+    protectedMarkdownLinks(sourceProse),
+    protectedMarkdownLinks(targetProse),
     "links",
   );
   same(
-    [...original.body.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
-    [...translated.body.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
+    [...sourceProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
+    [...targetProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
     "heading structure",
   );
 }
@@ -214,16 +232,29 @@ export function documentRoute(path) {
   );
 }
 
+function replaceCode(text, ranges, replacement) {
+  const parts = [];
+  let from = 0;
+  for (const [index, { start, end }] of ranges.entries()) {
+    parts.push(text.slice(from, start), replacement(index));
+    from = end;
+  }
+  parts.push(text.slice(from));
+  return parts.join("");
+}
+
 function maskCode(text, replace) {
-  const code = [];
-  const masked = text.replace(
-    /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$|`+[^`\n]+`+/gmu,
-    (value) => `\u0000CODE${code.push(value) - 1}\u0000`,
+  const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
+  const ranges = scanMarkdownCode(text, bodyStart);
+  const masked = replaceCode(
+    text,
+    ranges,
+    (index) => `\u0000CODE${index}\u0000`,
   );
-  return replace(masked).replace(
-    /\u0000CODE(\d+)\u0000/gu,
-    (_token, index) => code[Number(index)],
-  );
+  return replace(masked).replace(/\u0000CODE(\d+)\u0000/gu, (_token, index) => {
+    const { start, end } = ranges[Number(index)];
+    return text.slice(start, end);
+  });
 }
 
 function translationSource(text, sections, path) {

@@ -10,7 +10,12 @@
 // `systemctl`), and `deploy-release.sh` and `release-recovery.sh`
 // (against a local bare remote).
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  ChildProcess,
+  execFileSync,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -3520,6 +3525,9 @@ case "$1" in
       inspect) echo '${caddyImage}|true|local' ;;
       *) exit 1 ;;
     esac ;;
+  network)
+    # The generic VPS fixture has no attached endpoints with upstream aliases.
+    [[ "$2" == inspect ]] || exit 1 ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
@@ -3602,6 +3610,7 @@ case "$1" in
       esac
       exit 0
     fi
+    if [[ "$2" == caddy-id && "$3" == wget ]]; then exit 0; fi
     active="$STUB_DIR/active-caddy.json"
     if [[ "$2" == -i && "\${STUB_CADDY_STALE:-}" == 1 ]]; then
       jq '.logging = {}' "$active" > "$active.new"
@@ -3789,6 +3798,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker run",
       "docker inspect",
       "docker inspect",
@@ -4862,7 +4872,7 @@ test(
               ),
           launching ? "replacement launch" : "the replacement health check",
         );
-        run.child.kill(signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(
           join(setup.dir, launching ? "release-docker" : "release"),
           "",
@@ -4936,7 +4946,7 @@ test(
         );
         const replacement = readFileSync(created, "utf8").trim();
         assert.match(replacement, /^api-/);
-        process.kill(run.child.pid, signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
 
         const result = await run.done;
@@ -4993,7 +5003,7 @@ test(
         () => setup.calls().some((call) => call.startsWith("curl")),
         `${signal}: the health check of the replacement`,
       );
-      run.child.kill(signal);
+      assert.equal(await run.child.kill(signal), true);
       writeFileSync(join(setup.dir, "release"), "");
       const result = await run.done;
       assert.equal(result.status, status, `${signal}: ${result.stderr}`);
@@ -5032,7 +5042,7 @@ test(
       () => setup.calls().some((call) => call.startsWith("curl")),
       "the health check of the replacement",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release"), "");
     const result = await run.done;
     assert.equal(result.status, 143, result.stderr);
@@ -5047,29 +5057,69 @@ test(
   "vps deploy keeps the replacement when a signal arrives during the route switch",
   { skip: skipVps },
   async (t) => {
-    const route = "# old route\n";
-    const setup = setupVps(t, udpArgs, {
-      old: ["old1"],
-      route,
-      state: `${olderImage}\n`,
-    });
-    const run = startVps(t, setup, udpArgs, {
-      STUB_BLOCK_ON: "exec -i *",
-    });
-    await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
-    writeFileSync(join(setup.dir, "release-docker"), "");
-    const result = await run.done;
-    assert.equal(result.status, 143, result.stderr);
-    assert.match(result.stderr, /received SIGTERM during the route switch/);
-    const calls = setup.calls();
-    // The route names the replacement, which stays; the previous containers
-    // stay stopped and the state files name the replacement.
-    assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
-    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
-    assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
-    assert.ok(!calls.some((call) => call.startsWith("docker rm --force")));
-    assert.ok(!calls.some((call) => call === "docker start old1"));
+    for (const delaySignal of [false, true]) {
+      await t.test(
+        delaySignal ? "delayed signal IPC" : "normal signal IPC",
+        async (t) => {
+          const route = "# old route\n";
+          const setup = setupVps(t, udpArgs, {
+            old: ["old1"],
+            route,
+            state: `${olderImage}\n`,
+          });
+          const release = join(setup.dir, "release-docker");
+          let releasedBeforeDispatch;
+          if (delaySignal) {
+            const spawnChild = ChildProcess.prototype.spawn;
+            t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+              const result = spawnChild.call(this, options);
+              if (this.send) {
+                const send = this.send;
+                t.mock.method(this, "send", function (message, callback) {
+                  if (message.type !== "signalCommand")
+                    return send.call(this, message, callback);
+                  // Simulate a queued IPC write before the owner can process it.
+                  // The barrier must still be closed when we forward the request.
+                  callback(null);
+                  setImmediate(() => {
+                    releasedBeforeDispatch = existsSync(release);
+                    send.call(this, message, () => {});
+                  });
+                  return true;
+                });
+              }
+              return result;
+            });
+          }
+          const run = startVps(t, setup, udpArgs, {
+            STUB_BLOCK_ON: "exec -i *",
+          });
+          await waitFor(
+            () => setup.calls().some(isProxyLoad),
+            "the proxy reload",
+          );
+          assert.equal(await run.child.kill("SIGTERM"), true);
+          writeFileSync(release, "");
+          const result = await run.done;
+          assert.equal(result.status, 143, result.stderr);
+          if (delaySignal) assert.equal(releasedBeforeDispatch, false);
+          assert.match(
+            result.stderr,
+            /received SIGTERM during the route switch/,
+          );
+          const calls = setup.calls();
+          // The route names the replacement, which stays; the previous containers
+          // stay stopped and the state files name the replacement.
+          assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+          assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
+          assert.ok(
+            !calls.some((call) => call.startsWith("docker rm --force")),
+          );
+          assert.ok(!calls.some((call) => call === "docker start old1"));
+        },
+      );
+    }
   },
 );
 
@@ -5088,7 +5138,7 @@ test(
       STUB_RELOAD: "1",
     });
     await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release-docker"), "");
     const result = await run.done;
     assert.equal(result.status, 1, result.stderr);
@@ -5142,7 +5192,7 @@ exec /bin/mv "$@"`,
             phase,
           );
           assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           writeFileSync(
             join(setup.dir, duringReload ? "release-docker" : "release-state"),
             "",
@@ -5194,7 +5244,7 @@ test(
           () => setup.calls().some(isProxyLoad),
           "the proxy reload",
         );
-        run.child.kill("SIGTERM");
+        assert.equal(await run.child.kill("SIGTERM"), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
         const result = await run.done;
         assert.equal(result.status, 1, result.stderr);
@@ -5225,7 +5275,7 @@ test(
       () => setup.calls().some((call) => call === "docker rm old1"),
       "the cleanup of the previous container",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     // Without a trap the signal ends the script at once, but the blocked stub
     // keeps the output pipes open, so the stub is released shortly after the
     // signal. A script that ignored the signal would then finish normally and
@@ -5871,19 +5921,20 @@ test(
           "docker pull",
           "docker ps",
           "docker ps",
+          "docker network",
           "docker run",
           "docker logs",
           "docker rm",
         ],
         label,
       );
-      const replacement = result.calls[3].match(/--name (api-\S+)/)[1];
+      const replacement = result.calls[4].match(/--name (api-\S+)/)[1];
       assert.equal(
-        result.calls[4],
+        result.calls[5],
         `docker logs --tail 200 ${replacement}`,
         label,
       );
-      assert.equal(result.calls[5], `docker rm --force ${replacement}`, label);
+      assert.equal(result.calls[6], `docker rm --force ${replacement}`, label);
       assert.match(result.stdout, /server log line/, label);
       if (env.STUB_LOGS) {
         assert.ok(
@@ -7639,7 +7690,7 @@ function setupCaddy(
   exit 2
 fi
 shift 2
-if [[ "\${STUB_FAIL:-}" == "$1" ]]; then
+if [[ "\${STUB_FAIL:-}" == "$1" && "\${3:-}" != wget ]]; then
   echo "Error response from daemon: stub $1 failed" >&2
   exit 1
 fi
@@ -7799,7 +7850,11 @@ const caddyAdminOptions =
 const caddyAdminUrl = "http://127.0.0.1:2019/config/";
 const caddyRead = `${systemDocker} exec caddy-id ${caddyAdminOptions} --fail --write-out \\n%{http_code}\\n%header{etag} ${caddyAdminUrl}`;
 const caddyLoad = `${systemDocker} exec -i caddy-id ${caddyAdminOptions} --header If-Match: "/config/ abcd" --header Content-Type: application/json --header Caddy-Config-Source-File: /etc/caddy/Caddyfile --header Caddy-Config-Source-Adapter: caddyfile --data-binary @- --output /dev/stderr --write-out %{http_code} ${caddyAdminUrl}`;
-const caddyReload = [caddyAdapt, caddyRead, caddyLoad];
+const caddyReloadReadiness = [
+  `${systemDocker} inspect --format {{.State.Status}} caddy-id`,
+  `${systemDocker} exec caddy-id wget -q -T 2 -O /dev/null ${caddyAdminUrl}`,
+];
+const caddyReload = [...caddyReloadReadiness, caddyAdapt, caddyRead, caddyLoad];
 const caddyLogs = `DOCKER_CONTEXT= ${systemDocker} logs caddy`;
 
 test(
@@ -7893,6 +7948,7 @@ test(
       assert.deepEqual(setup.calls(), [
         caddyList,
         caddyInspect,
+        ...caddyReloadReadiness,
         caddyAdapt,
         caddyRead,
       ]);
@@ -7917,6 +7973,7 @@ test(
       assert.deepEqual(setup.calls().slice(0, -1), [
         caddyList,
         caddyInspect,
+        ...caddyReloadReadiness,
         caddyAdapt,
         caddyRead,
       ]);
@@ -7947,6 +8004,7 @@ test(
     assert.deepEqual(setup.calls(), [
       caddyList,
       caddyInspect,
+      ...caddyReloadReadiness,
       caddyAdapt,
       caddyRead,
     ]);
@@ -8026,6 +8084,7 @@ test(
     assert.deepEqual(setup.calls(), [
       caddyList,
       caddyInspect,
+      ...caddyReloadReadiness,
       caddyAdapt,
       caddyRead,
     ]);
@@ -8062,6 +8121,7 @@ test(
       assert.deepEqual(setup.calls(), [
         caddyList,
         caddyInspect,
+        ...caddyReloadReadiness,
         caddyAdapt,
         ...calls,
       ]);
@@ -8103,6 +8163,7 @@ test(
       assert.deepEqual(setup.calls(), [
         caddyList,
         caddyInspect,
+        ...caddyReloadReadiness,
         caddyAdapt,
         caddyRead,
       ]);
@@ -8128,6 +8189,7 @@ test(
     assert.deepEqual(setup.calls().slice(0, -1), [
       caddyList,
       caddyInspect,
+      ...caddyReloadReadiness,
       caddyAdapt,
       caddyRead,
     ]);
@@ -9067,16 +9129,44 @@ test("start-caddy fails when the container disappears", caddyReadiness, (t) => {
 });
 
 test(
-  "start-caddy does not wait on the reload path",
+  "start-caddy waits for a running container before reload",
   caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, { inspect: `${caddyImage} true`, wgetFails: 2 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.container, `${caddyImage} true local`);
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      ...caddyReloadReadiness,
+      ...caddyReloadReadiness,
+      ...caddyReload,
+    ]);
+  },
+);
+
+test(
+  "start-caddy skips reload when a running container never answers",
+  caddyReadiness,
   (t) => {
     const result = runCaddy(t, {
       inspect: `${caddyImage} true`,
-      state: "exited",
       wgetFails: "always",
+      env: { START_CADDY_READY_TIMEOUT: "1" },
     });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /did not answer its admin API .* within 1 seconds; the container state is running/,
+    );
+    assert.ok(result.stderr.includes(caddyLogs));
+    assert.equal(result.container, `${caddyImage} true local`);
+    assert.deepEqual(result.calls.slice(0, 2), [caddyList, caddyInspect]);
+    const readinessCalls = result.calls.slice(2);
+    assert.ok(readinessCalls.includes(caddyReloadReadiness[1]));
+    assert.ok(
+      readinessCalls.every((call) => caddyReloadReadiness.includes(call)),
+    );
   },
 );
 
@@ -9171,7 +9261,7 @@ test(
     ]);
     await waitFor(() => existsSync(ready), "the proxy lock to be held");
     const run = await startContendingVps(t, setup, httpArgs, ".proxy.lock");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     lock.child.stdin.end("release\n");
     assert.equal((await lock.done).status, 0);
 
@@ -9264,7 +9354,7 @@ cat "$response"`,
             () => existsSync(join(setup.dir, "probe-blocked")),
             "the fresh probe to block",
           );
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           rmSync(holdProbe);
         }
         if (!blockStatus && code !== "204") {

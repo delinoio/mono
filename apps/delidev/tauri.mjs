@@ -153,7 +153,9 @@ function resolveConfig(platformName) {
 
       const value = (config[1] ?? config[2]) || tauriOptions[++index];
       const patch = readConfig(value, getProbeDir);
-      debFilesCleared ||= patch?.bundle?.linux?.deb?.files === null;
+      const linux = patch?.bundle?.linux;
+      debFilesCleared ||=
+        linux === null || linux?.deb === null || linux?.deb?.files === null;
       overrides = mergeConfig(overrides, patch, false);
       configIndex = index + 1;
     }

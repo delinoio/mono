@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -136,10 +138,153 @@ func TestWatchQueueStalledResponse(t *testing.T) {
 	}
 }
 
+func TestWatchQueueStreamLimitDefault(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &layers.Layers{}))
+	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for range 16 {
+		watch := startQueueWatch(t, ctx, env, org)
+		requireEmptyQueueSnapshot(t, watch)
+	}
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+	t.Log("The 17th watch returned resource_exhausted without sending an event.")
+}
+
+func TestWatchQueueStreamLimitAcrossOrganizations(t *testing.T) {
+	t.Parallel()
+	timing := work.WatchQueueTiming{StreamsPerUser: 2}
+	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+	}, &layers.Layers{}))
+	first := env.NewOrg("alice")
+	second := env.NewOrg("bob")
+	other := env.NewOrg("carol")
+	env.Join(second.ID, second.Owner, first.Member, sandrunv1.Role_ROLE_MEMBER)
+	second.Member = first.Member
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	oneCtx, cancelOne := context.WithCancel(ctx)
+	defer cancelOne()
+	twoCtx, cancelTwo := context.WithCancel(ctx)
+	defer cancelTwo()
+	one := startQueueWatch(t, oneCtx, env, first)
+	requireEmptyQueueSnapshot(t, one)
+	two := startQueueWatch(t, twoCtx, env, second)
+	requireEmptyQueueSnapshot(t, two)
+	for i := range 5 {
+		org := [2]testenv.Org{first, second}[i%2]
+		requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
+	}
+	other.Member = first.Member
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, other), connect.CodeNotFound)
+	admin := first
+	admin.Member = first.Admin
+	requireEmptyQueueSnapshot(t, startQueueWatch(t, ctx, env, admin))
+	t.Log("A watch in each organization used the same user's two slots. Another user received a snapshot, and a non-member received not_found.")
+
+	requireWatchQueueLimitWarnings(t, env, first.Member, first.ID, 1, 1)
+	env.Clock.Advance(10 * time.Second)
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, second), connect.CodeResourceExhausted)
+	requireWatchQueueLimitWarnings(t, env, first.Member, second.ID, 2, 5)
+	cancelOne()
+	_ = one.Close()
+	replacement := waitForQueueWatchSlot(t, ctx, env, first)
+	t.Log("A replacement watch received a snapshot after client cancellation.")
+
+	// Empty the user's active streams while the warning interval is open.
+	// Reopening all slots must preserve the warning limit.
+	_ = replacement.Close()
+	cancelTwo()
+	_ = two.Close()
+	waitForQueueWatchSlot(t, ctx, env, first)
+	waitForQueueWatchSlot(t, ctx, env, second)
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, second), connect.CodeResourceExhausted)
+	requireWatchQueueLimitWarnings(t, env, first.Member, second.ID, 2, 5)
+	t.Log("Warnings remained limited to one per user per 10 seconds, including after closing and reopening all streams.")
+}
+
+func requireWatchQueueRejected(t *testing.T, watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse], code connect.Code) {
+	t.Helper()
+	defer watch.Close()
+	if watch.Receive() {
+		t.Fatalf("rejected watch sent an event: %v", watch.Msg())
+	}
+	err := watch.Err()
+	if connect.CodeOf(err) != code {
+		t.Fatalf("watch error = %v, want %v", err, code)
+	}
+	if code == connect.CodeResourceExhausted {
+		var rpcErr *connect.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Message() != "too many open queue watches for this user" {
+			t.Fatalf("unexpected stream limit error: %v", err)
+		}
+	}
+}
+
+func requireEmptyQueueSnapshot(t *testing.T, watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]) {
+	t.Helper()
+	t.Cleanup(func() { _ = watch.Close() })
+	if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+		t.Fatalf("expected snapshot_complete, got %v", event)
+	}
+}
+
+func waitForQueueWatchSlot(t *testing.T, ctx context.Context, env *testenv.Env, org testenv.Org) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
+	t.Helper()
+	for {
+		watch := startQueueWatch(t, ctx, env, org)
+		if watch.Receive() {
+			t.Cleanup(func() { _ = watch.Close() })
+			if watch.Msg().GetSnapshotComplete() == nil {
+				t.Fatalf("expected snapshot_complete, got %v", watch.Msg())
+			}
+			return watch
+		}
+		err := watch.Err()
+		_ = watch.Close()
+		if connect.CodeOf(err) != connect.CodeResourceExhausted || ctx.Err() != nil {
+			t.Fatalf("wait for a queue watch slot: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func requireWatchQueueLimitWarnings(t *testing.T, env *testenv.Env, userID, organizationID string, count, rejected int) {
+	t.Helper()
+	type warning struct {
+		Message        string `json:"msg"`
+		Level          string `json:"level"`
+		UserID         string `json:"user_id"`
+		OrganizationID string `json:"organization_id"`
+		Limit          int    `json:"limit"`
+		Rejected       int    `json:"rejected"`
+	}
+	var warnings []warning
+	for line := range strings.Lines(env.Logs.String()) {
+		var record warning
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Message == "watch_queue_stream_limit_reached" {
+			warnings = append(warnings, record)
+		}
+	}
+	if len(warnings) != count {
+		t.Fatalf("got %d stream limit warnings, want %d", len(warnings), count)
+	}
+	last := warnings[count-1]
+	if last.Level != "WARN" || last.UserID != userID || last.OrganizationID != organizationID || last.Limit != 2 || last.Rejected != rejected {
+		t.Fatalf("unexpected stream limit warning: %+v", last)
+	}
+}
+
 func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	t.Parallel()
 	timing := work.WatchQueueTiming{
-		Lifetime: 600 * time.Millisecond, WriteGrace: 250 * time.Millisecond,
+		StreamsPerUser: 1,
+		Lifetime:       600 * time.Millisecond, WriteGrace: 250 * time.Millisecond,
 		Poll: 20 * time.Millisecond, Keepalive: 100 * time.Millisecond,
 	}
 	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
@@ -179,6 +324,7 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	}
 
 	watch := readSnapshot(requestID, runnerID)
+	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
 	deltaID := seedQueueWatchRow(t, env, org.ID, false)
 	delta := nextQueueWatchEvent(t, watch)
 	for delta.GetKeepalive() != nil {
@@ -204,7 +350,7 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 		{name: "membership ends before initial read", initial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			timing := work.WatchQueueTiming{Lifetime: 10 * time.Second, Poll: poll}
+			timing := work.WatchQueueTiming{Lifetime: 10 * time.Second, Poll: poll, StreamsPerUser: 1}
 			opts := []testenv.Option{testenv.WithLayerOptions(layers.Options{
 				OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
 			}, &layers.Layers{})}
@@ -335,6 +481,105 @@ func TestWatchQueueEndsWithMembership(t *testing.T) {
 				}
 				t.Log("the replacement stream received both rows and snapshot_complete")
 			}
+		})
+	}
+}
+
+func TestWatchQueueJobDetailsReadFailure(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"initial snapshot", "later poll"} {
+		t.Run(phase, func(t *testing.T) {
+			primary := testenv.New(t)
+			eventually(t, "core instance holds lease", primary.App.Lease.Held)
+			env := primary.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+				OwnSand: ownsandfake.New(),
+				WatchQueueTiming: work.WatchQueueTiming{
+					Poll: 20 * time.Millisecond, Keepalive: time.Hour,
+				},
+			}, &layers.Layers{}))
+			org := env.NewOrg("alice")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			httpClient, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.ProtoMajor != 2 || r.TLS != nil {
+					t.Error("expected WatchQueue over h2c")
+				}
+				env.App.Handler().ServeHTTP(w, r)
+			}), 65535)
+			client := sandrunv1connect.NewWorkServiceClient(httpClient, baseURL)
+			start := func() *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
+				t.Helper()
+				req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+				req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+org.Member)
+				watch, err := client.WatchQueue(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = watch.Close() })
+				return watch
+			}
+
+			var watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
+			if phase == "later poll" {
+				watch = start()
+				if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+					t.Fatalf("expected snapshot_complete, got %v", event)
+				}
+			}
+			wantJob := &sandrunv1.GitHubJob{
+				GithubInstallationId: 123, GithubJobId: 456, GithubWorkflowRunId: 789,
+				RepositoryFullName: "example/project", JobName: "test",
+			}
+			// Commit the request and the unavailable details table together so
+			// even an active watch cannot read the details before the failure.
+			tx := beginQueueWatchWriter(t, ctx, env)
+			var requestID string
+			if err := tx.QueryRow(ctx, `WITH queued AS (
+				INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
+					state, priority, queue_time, queue_deadline, create_time, update_time)
+				VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4::bigint::text,
+					$5, $6, now(), now() + interval '1 hour', now(), now())
+				RETURNING request_id
+			)
+			INSERT INTO github_jobs (request_id, organization_id, github_installation_id, github_job_id,
+				github_workflow_run_id, repository_full_name, job_name)
+			SELECT request_id, $1, $7, $4, $8, $9, $10 FROM queued
+			RETURNING request_id::text`, org.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB),
+				int16(work.SourceGitHub), wantJob.GetGithubJobId(), int16(watchRequestOpen),
+				int16(sandrunv1.Priority_PRIORITY_NORMAL), wantJob.GetGithubInstallationId(),
+				wantJob.GetGithubWorkflowRunId(), wantJob.GetRepositoryFullName(), wantJob.GetJobName()).Scan(&requestID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, "ALTER TABLE github_jobs RENAME TO unavailable_github_jobs"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			if watch == nil {
+				watch = start()
+			}
+			if watch.Receive() {
+				t.Fatalf("received an event from the failed batch: %v", watch.Msg())
+			}
+			if err := watch.Err(); connect.CodeOf(err) != connect.CodeInternal {
+				t.Fatalf("watch error = %v, want internal", err)
+			}
+			t.Log("WatchQueue returned internal without sending an event from the failed batch")
+
+			if _, err := env.DB.Pool.Exec(ctx, "ALTER TABLE unavailable_github_jobs RENAME TO github_jobs"); err != nil {
+				t.Fatal(err)
+			}
+			reconnected := start()
+			req := nextQueueWatchEvent(t, reconnected).GetRequest()
+			if req.GetRequestId() != requestID || !proto.Equal(req.GetGithubJob(), wantJob) {
+				t.Fatalf("reconnected watch returned %v, want request %s with job %v", req, requestID, wantJob)
+			}
+			if event := nextQueueWatchEvent(t, reconnected); event.GetSnapshotComplete() == nil {
+				t.Fatalf("expected snapshot_complete, got %v", event)
+			}
+			t.Log("Reconnected WatchQueue delivered the unchanged request with all GitHub job details")
 		})
 	}
 }

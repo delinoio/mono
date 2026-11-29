@@ -202,6 +202,7 @@ export function SnapshotsPage() {
                           aria-label={t("snapshots.exportNamed", {
                             id: displayId,
                           })}
+                          pendingAnnouncement={t("common.loading")}
                           onClick={async () => {
                             try {
                               await exportSnapshot.mutateAsync({
