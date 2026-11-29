@@ -80,10 +80,12 @@ func newBaseDiskTestEnv(t *testing.T, opts vzrt.Options) (*env, vmruntime.Runtim
 	}
 	t.Cleanup(m.Close)
 	d, err := ops.New(m, st, ops.Options{})
+	if d != nil {
+		t.Cleanup(d.Close)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(d.Close)
 	return &env{t: t, m: m, d: d, st: st}, rt
 }
 

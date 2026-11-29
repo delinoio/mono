@@ -102,6 +102,11 @@ func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	caps := r.Capabilities(context.Background())
 	hasImage := false
 	for _, b := range caps.BaseImages {
@@ -114,16 +119,15 @@ func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(m.Close)
 	d, err := ops.New(m, st, ops.Options{Logger: logger})
+	if d != nil {
+		t.Cleanup(d.Close)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.SetExecTracker(d)
-	t.Cleanup(func() {
-		d.Close()
-		m.Close()
-		r.Close()
-	})
 	e := &env{t: t, m: m, d: d, st: st}
 	return e, r
 }
