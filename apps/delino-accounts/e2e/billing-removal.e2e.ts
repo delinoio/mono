@@ -39,22 +39,29 @@ const actions = [
   },
 ] as const;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 async function delayRemoval(
   browser: Browser,
   appOrigin: string,
   action: (typeof actions)[number],
+  holdFirstList = false,
 ) {
   await seedFixtureSession(browser, appOrigin);
-  let markStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-  let finish!: (outcome: "success" | "failure") => void;
-  const completion = new Promise<"success" | "failure">((resolve) => {
-    finish = resolve;
-  });
+  const started = deferred<void>();
+  const completion = deferred<"success" | "failure">();
   const account = { ...ACCOUNT_A, callerRole: action.role };
   let removed = false;
+  let listReads = 0;
+  const firstListStarted = deferred<void>();
+  const firstListRelease = deferred<void>();
+  const firstListReplied = deferred<void>();
 
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const method = new URL(route.request.url).pathname.split("/").pop();
@@ -69,9 +76,10 @@ async function delayRemoval(
     }
 
     let body: Uint8Array = new Uint8Array();
+    let heldList = false;
     if (method === action.method) {
-      markStarted();
-      if ((await completion) === "failure") {
+      started.resolve();
+      if ((await completion.promise) === "failure") {
         await route.fulfill({
           status: 400,
           contentType: "application/json",
@@ -85,12 +93,18 @@ async function delayRemoval(
       }
       removed = true;
     } else if (method === "ListBillingAccounts") {
+      listReads += 1;
       body = toBinary(
         ListBillingAccountsResponseSchema,
         create(ListBillingAccountsResponseSchema, {
           billingAccounts: removed ? [ACCOUNT_B] : [account, ACCOUNT_B],
         }),
       );
+      heldList = holdFirstList && listReads === 1;
+      if (heldList) {
+        firstListStarted.resolve();
+        await firstListRelease.promise;
+      }
     } else if (method === "GetBillingAccount") {
       const isAccountB = route.request.postData?.includes(
         ACCOUNT_B.billingAccountId,
@@ -112,9 +126,17 @@ async function delayRemoval(
       );
     }
     await route.fulfill({ contentType: "application/proto", headers, body });
+    if (heldList) firstListReplied.resolve();
   });
 
-  return { started, finish };
+  return {
+    started: started.promise,
+    finish: completion.resolve,
+    firstListStarted: firstListStarted.promise,
+    firstListReplied: firstListReplied.promise,
+    releaseFirstList: firstListRelease.resolve,
+    listReads: () => listReads,
+  };
 }
 
 describe("billing account removal navigation", () => {
@@ -196,6 +218,58 @@ describe("billing account removal navigation", () => {
         }
       });
     }
+
+    test(`${action.label} replaces a pending first list read`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const removal = await delayRemoval(browser, app.baseUrl, action, true);
+      const accountALink = screen.getByRole("link", new RegExp(ACCOUNT_A.name));
+      const accountBLink = screen.getByRole("link", new RegExp(ACCOUNT_B.name));
+      try {
+        await app.open(PATH_A);
+        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("button", action.label).click();
+        const dialog = screen.getByRole("alertdialog", action.title);
+        await dialog.getByRole("button", action.label).click();
+        await removal.started;
+        await browser.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+
+        expect(removal.listReads()).toBe(0);
+        await screen.getByRole("link", "Billing", { exact: true }).click();
+        await removal.firstListStarted;
+        const historyLength = await browser.evaluate(() => history.length);
+        removal.finish("success");
+
+        // The list must render the new snapshot while the old one is held.
+        await expect(accountBLink).toBeVisible();
+        await expect(accountALink).toBeHidden();
+        expect(removal.listReads()).toBe(2);
+
+        removal.releaseFirstList();
+        await removal.firstListReplied;
+        await browser.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(resolve));
+            }),
+        );
+        await expect(accountBLink).toBeVisible();
+        await expect(accountALink).toBeHidden();
+        await expect(browser).toHaveURL(app.baseUrl + "/billing");
+        expect(await browser.evaluate(() => history.length)).toBe(
+          historyLength,
+        );
+        await app.screenshot(
+          `${action.method}-billing-list-after-late-first-read`,
+        );
+      } finally {
+        removal.finish("success");
+        removal.releaseFirstList();
+      }
+    });
 
     test(`${action.label} keeps a failed confirmation open`, async ({
       app,
