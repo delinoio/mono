@@ -908,7 +908,7 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 			return err
 		}
 		defer f.Close()
-		r, err = uploadFileReader(ctx, f)
+		r, err = inputFileReader(ctx, f)
 		if err != nil {
 			return err
 		}

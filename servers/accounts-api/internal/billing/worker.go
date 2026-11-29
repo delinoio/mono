@@ -52,7 +52,7 @@ func (s *Service) deliverWorkerNotifications(ctx context.Context) error {
 	if budget <= 0 {
 		return nil
 	}
-	deliveryCtx, cancel := context.WithTimeout(ctx, budget)
+	deliveryCtx, cancel := s.notificationDeliveryContext(ctx, budget)
 	defer cancel()
 	return s.DeliverNotifications(deliveryCtx)
 }

@@ -10,3 +10,7 @@ import "os"
 // lock as taken, so two helpers on one state directory are not detected.
 // Implement it with the first guest image for this platform.
 func tryLockFile(*os.File) (bool, error) { return true, nil }
+
+func closeStateLockFile(f *os.File) {
+	_ = f.Close()
+}
