@@ -34,6 +34,10 @@ func (b *Backoff) Next() time.Duration {
 	return b.cur - jitter
 }
 
+// AtMax reports whether the latest unjittered step reached the positive Max.
+// It returns false before the first Next and after Reset.
+func (b *Backoff) AtMax() bool { return b.Max > 0 && b.cur >= b.Max }
+
 // Reset starts again from Min.
 func (b *Backoff) Reset() { b.cur = 0 }
 
