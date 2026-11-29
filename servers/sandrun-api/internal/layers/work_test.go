@@ -516,6 +516,160 @@ func enableWarmProfiles(t *testing.T, w *workWorld, ids ...string) {
 	w.l.Engine.Kick(w.org.ID)
 }
 
+func TestColdCreateRejectionPersistsStartAttempt(t *testing.T) {
+	t.Parallel()
+	const (
+		queued   = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		starting = sandrunv1.RequestState_REQUEST_STATE_STARTING
+		creating = sandrunv1.RunnerState_RUNNER_STATE_CREATING
+		failed   = sandrunv1.RunnerState_RUNNER_STATE_FAILED
+	)
+	for _, scenario := range []struct {
+		name     string
+		rollback bool
+		expire   bool
+		cancel   bool
+	}{
+		{name: "rollback and replay", rollback: true},
+		{name: "no fault"},
+		{name: "at deadline", expire: true},
+		{name: "already canceled", cancel: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			timing := testenv.FastWorkTiming()
+			timing.CreateTimeout = 15 * time.Second
+			w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+			profileID := w.createProfile(t, devProfileProto("cold", 0, 0))
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.CreateError = connect.NewWireError(connect.CodeInvalidArgument, errors.New("rejected"))
+			})
+			calls := make(chan *ownsandv1.CreateSandboxRequest)
+			resume := make(chan struct{})
+			w.fake.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
+				select {
+				case calls <- req:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				select {
+				case <-resume:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			waitCreate := func() *ownsandv1.CreateSandboxRequest {
+				t.Helper()
+				select {
+				case call := <-calls:
+					return call
+				case <-time.After(5 * time.Second):
+					t.Fatal("expected an OwnSand sandbox create")
+					return nil
+				}
+			}
+			resumeCreate := func() {
+				t.Helper()
+				select {
+				case resume <- struct{}{}:
+				case <-time.After(5 * time.Second):
+					t.Fatal("sandbox create stopped waiting")
+				}
+			}
+
+			ctx := t.Context()
+			id := w.createSession(t, w.env.User(w.org.Owner), profileID).GetDevSessionId()
+			first := waitCreate()
+			runnerID := first.GetLabels()[ownsandclient.LabelRunnerID]
+			if runnerID == "" || first.GetIdempotencyKey() == "" {
+				t.Fatal("first call lacks runner ID or idempotency key")
+			}
+			if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 2 WHERE request_id = $1", id); err != nil {
+				t.Fatal(err)
+			}
+
+			assertStored := func(wantRequest sandrunv1.RequestState, wantReason sandrunv1.RequestEndReason, wantAttempts int, wantRunner sandrunv1.RunnerState) {
+				t.Helper()
+				var state sandrunv1.RequestState
+				var reason sandrunv1.RequestEndReason
+				var attempts, runners int
+				var runnerState sandrunv1.RunnerState
+				var runnerReason sandrunv1.RunnerEndReason
+				var key string
+				var hasSandbox bool
+				err := w.env.DB.Pool.QueryRow(ctx, `
+					SELECT q.state, q.end_reason, q.start_attempts, r.state, r.end_reason,
+					       r.idempotency_key::text, r.ownsand_sandbox_id IS NOT NULL,
+					       (SELECT count(*) FROM runners WHERE request_id = q.request_id)
+					FROM requests q JOIN runners r ON r.request_id = q.request_id
+					WHERE q.request_id = $1 AND r.runner_id = $2`, id, runnerID).
+					Scan(&state, &reason, &attempts, &runnerState, &runnerReason, &key, &hasSandbox, &runners)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wantRunnerReason sandrunv1.RunnerEndReason
+				if wantRunner == failed {
+					wantRunnerReason = sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+				}
+				if state != wantRequest || reason != wantReason || attempts != wantAttempts ||
+					runnerState != wantRunner || runnerReason != wantRunnerReason ||
+					key != first.GetIdempotencyKey() || hasSandbox || runners != 1 {
+					t.Fatalf("request %v/%v with %d attempts, runner %v/%v with key %q, sandbox: %t, runner count: %d",
+						state, reason, attempts, runnerState, runnerReason, key, hasSandbox, runners)
+				}
+			}
+
+			wantState := sandrunv1.RequestState_REQUEST_STATE_FAILED
+			wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED
+			wantAttempts, wantCalls := 3, 1
+			if scenario.expire {
+				if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET queue_deadline = $2 WHERE request_id = $1", id, w.env.Clock.Now()); err != nil {
+					t.Fatal(err)
+				}
+				wantState = sandrunv1.RequestState_REQUEST_STATE_EXPIRED
+				wantReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT
+				wantAttempts = 2
+			}
+			if scenario.cancel {
+				_, err := w.env.User(w.org.Owner).Work.CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{
+					OrganizationId: w.org.ID, RequestId: id,
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantState = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+				wantReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
+				wantAttempts = 2
+			}
+			if scenario.rollback {
+				removeFault := rejectWorkTransitionCommit(t, w, "requests", int16(queued), int16(starting))
+				resumeCreate()
+				replay := waitCreate()
+				waitForRejectedWorkCommit(t, w)
+				assertStored(queued, 0, 2, creating)
+				if !proto.Equal(first, replay) {
+					t.Fatal("replay used a different runner, key or sandbox request")
+				}
+				removeFault()
+				wantCalls = 2
+				t.Log("Rollback kept the runner CREATING and the request QUEUED with two attempts. The replay sent the same sandbox request.")
+			}
+			resumeCreate()
+			w.waitState(t, id, wantState)
+			eventually(t, "failed runner", func() bool {
+				return w.runner(t, runnerID).GetState() == failed
+			})
+			assertStored(wantState, wantReason, wantAttempts, failed)
+			if w.fake.Calls("CreateSandbox") != wantCalls || len(w.fake.Sandboxes(w.osOrg)) != 0 ||
+				w.fake.Calls("Exec") != 0 || w.fake.Calls("AttachExec") != 0 {
+				t.Fatal("unexpected OwnSand calls or sandboxes")
+			}
+			t.Logf("Request ended %v/%v with %d attempts. One runner failed without creating a sandbox or making a guest call.", wantState, wantReason, wantAttempts)
+		})
+	}
+}
+
 func TestWarmCreateRejectionDoesNotSpin(t *testing.T) {
 	t.Parallel()
 	for _, code := range []connect.Code{connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodePermissionDenied} {
