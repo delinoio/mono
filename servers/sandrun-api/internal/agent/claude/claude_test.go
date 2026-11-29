@@ -238,6 +238,38 @@ func TestHookExitCodes(t *testing.T) {
 	}
 }
 
+func TestHookIdentityBeforeWorkOrder(t *testing.T) {
+	t.Parallel()
+	missingPath := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name      string
+		orderID   string
+		sessionID string
+		code      int
+		message   string
+	}{
+		{"missing order", "", "session_02", 2, "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID"},
+		{"invalid order", "order with spaces", "session_02", 2, "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID"},
+		{"missing session", "order_02", "", 2, "SandRun serves only session spawn requests; pre-warming runners are not supported"},
+		{"invalid session", "order_02", "session with spaces", 2, "the spawn request has no valid CLAUDE_RUNNER_SESSION_ID"},
+		{"valid identity", "order_02", "session_02", 1, "cannot read the work order file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{
+				"CLAUDE_RUNNER_ORDER_ID":        tc.orderID,
+				"CLAUDE_RUNNER_SESSION_ID":      tc.sessionID,
+				"CLAUDE_RUNNER_WORK_ORDER_FILE": missingPath,
+			}
+			var stderr bytes.Buffer
+			code := RunHook(func(key string) string { return env[key] }, HookName, &stderr)
+			if want := "sandrun spawn-runner: " + tc.message + "\n"; code != tc.code || stderr.String() != want {
+				t.Errorf("exit %d with stderr %q, want %d with %q", code, stderr.String(), tc.code, want)
+			}
+		})
+	}
+}
+
 func TestSocketPath(t *testing.T) {
 	none := func(string) string { return "" }
 	// SocketPath works with host paths, so build the expected path with the

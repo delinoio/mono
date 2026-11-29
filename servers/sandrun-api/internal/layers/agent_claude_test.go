@@ -306,12 +306,13 @@ func TestClaudeHookExitCodes(t *testing.T) {
 		code   int
 		stderr string
 	}{
-		"pre-warming request":  {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2, ""},
-		"no order ID":          {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
-		"no work order file":   {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1, "CLAUDE_RUNNER_WORK_ORDER_FILE is not set"},
-		"an empty work order":  {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1, "the work order file is empty"},
-		"an invalid order ID":  {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
-		"a valid spawn result": {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0, ""},
+		"pre-warming without a work order file": {claudefake.Spawn{OrderID: "order-warm-nofile", Reason: "prewarm", NoWorkOrderFile: true}, 2, "SandRun serves only session spawn requests"},
+		"pre-warming request":                   {claudefake.Spawn{OrderID: "order-warm", Reason: "prewarm", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no order ID":                           {claudefake.Spawn{SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"no work order file":                    {claudefake.Spawn{OrderID: "order-nofile", SessionID: "session_02", NoWorkOrderFile: true}, 1, "CLAUDE_RUNNER_WORK_ORDER_FILE is not set"},
+		"an empty work order":                   {claudefake.Spawn{OrderID: "order-empty", SessionID: "session_02"}, 1, "the work order file is empty"},
+		"an invalid order ID":                   {claudefake.Spawn{OrderID: "order with spaces", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 2, ""},
+		"a valid spawn result":                  {claudefake.Spawn{OrderID: "order-ok", SessionID: "session_02", WorkOrder: claudeWorkOrder}, 0, ""},
 	} {
 		if code, stderr := p.Spawn(tc.spawn); strings.Contains(stderr, claudeWorkOrder) {
 			t.Errorf("%s: the work order reached stderr", name)
