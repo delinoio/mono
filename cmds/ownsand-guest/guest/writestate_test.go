@@ -732,6 +732,58 @@ func TestWriteRecoveryCanonicalRecordWinsOverTempRecord(t *testing.T) {
 	}
 }
 
+func TestWriteRecoveryRetainsUnreadableCanonicalRecord(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test replaces readWriteRecordFile, which other tests read.
+	var logs syncBuffer
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	staging := tempPath(target, req.GetWriteId())
+	canonical := h.srv.writes.recordPath(req.GetWriteId())
+	valid, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := h.srv.writes.recordPath("malformed")
+	if err := os.WriteFile(invalid, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := readWriteRecordFile
+	t.Cleanup(func() { readWriteRecordFile = read })
+	readWriteRecordFile = func(path string) ([]byte, error) {
+		if path == canonical {
+			return nil, &fs.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
+		}
+		return read(path)
+	}
+	h2 := restart(t, h, func(c *Config) { c.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
+	readWriteRecordFile = read
+
+	if _, errd := h2.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("retry for unreadable record: %v", errd)
+	}
+	if data, err := os.ReadFile(canonical); err != nil || !bytes.Equal(data, valid) {
+		t.Fatal("canonical record was not preserved")
+	}
+	if exists(invalid) {
+		t.Fatal("malformed canonical record was not removed")
+	}
+	out := logs.String()
+	if !strings.Contains(out, "read write record failed") || !strings.Contains(out, fs.ErrPermission.Error()) ||
+		strings.Contains(out, filepath.Base(canonical)) {
+		t.Fatalf("expected read failure and sanitized cause: %s", out)
+	}
+
+	h3 := restart(t, h2, nil)
+	if _, errd := h3.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND || !strings.Contains(errd.GetMessage(), "helper restart") {
+		t.Fatalf("retry for recovered write: %v", errd)
+	}
+	h3.clock.Advance(16 * time.Minute)
+	h3.srv.Sweep()
+	if exists(staging) || exists(canonical) {
+		t.Fatal("staging file or canonical record survived expiry")
+	}
+}
+
 func TestWriteRecoveryRemovesInvalidTempRecords(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
