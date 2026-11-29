@@ -18,6 +18,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -495,10 +496,10 @@ func invitationSettlement(t *testing.T, env *testenv.Env, id string) [2]string {
 }
 
 // countJoined returns the number of MEMBER_JOINED audit events of an organization.
-func countJoined(t *testing.T, env *testenv.Env, orgID string) int {
+func countJoined(t *testing.T, ctx context.Context, env *testenv.Env, orgID string) int {
 	t.Helper()
 	var n int
-	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
 		orgID, int16(ownsandv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -506,10 +507,10 @@ func countJoined(t *testing.T, env *testenv.Env, orgID string) int {
 }
 
 // pendingInvitation reports whether the invitation still has no accept time.
-func pendingInvitation(t *testing.T, env *testenv.Env, invitationID string) bool {
+func pendingInvitation(t *testing.T, ctx context.Context, env *testenv.Env, invitationID string) bool {
 	t.Helper()
 	var pending bool
-	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT accept_time IS NULL FROM invitations WHERE invitation_id = $1", invitationID).Scan(&pending); err != nil {
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT accept_time IS NULL FROM invitations WHERE invitation_id = $1", invitationID).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
 	return pending
@@ -520,9 +521,9 @@ func pendingInvitation(t *testing.T, env *testenv.Env, invitationID string) bool
 // pg_stat_activity is cluster-wide, so the query also pins the database and
 // the blocking backend: a blocked insert of another test database on the same
 // server, or one blocked by another transaction, does not count.
-func membershipInsertBlockedBy(ctx context.Context, pool queryRower, blockerPID int32) (bool, error) {
+func membershipInsertBlockedBy(ctx context.Context, observer *pgx.Conn, blockerPID int32) (bool, error) {
 	var blocked bool
-	err := pool.QueryRow(ctx, `SELECT EXISTS (
+	err := observer.QueryRow(ctx, `SELECT EXISTS (
 	SELECT 1 FROM pg_stat_activity
 	WHERE datname = current_database()
 	AND wait_event_type = 'Lock'
@@ -542,9 +543,17 @@ func membershipRoleUpdateBlockedBy(ctx context.Context, pool queryRower, blocker
 	return blocked, err
 }
 
-// queryRower is the part of a pgx pool that membershipInsertBlockedBy needs.
 type queryRower interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func rollbackMembershipHolder(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("roll back membership lock holder: %v", err)
+	}
 }
 
 // An unrelated membership insert that waits on a lock in another database of
@@ -553,9 +562,9 @@ func TestMembershipInsertBlockedByIgnoresOtherDatabases(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	other := dbtest.New(t)
-	ctx := context.Background()
-	// A table whose name matches the fixture's query prefix stands in for an
-	// unrelated membership insert in the other database.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// The probe table matches the observer's membership insert prefix.
 	if _, err := other.Pool.Exec(ctx, "CREATE TABLE memberships_probe (id int PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
@@ -563,51 +572,53 @@ func TestMembershipInsertBlockedByIgnoresOtherDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer otherTx.Rollback(ctx)
-	if _, err := otherTx.Exec(ctx, "INSERT INTO memberships_probe (id) VALUES (1)"); err != nil {
+	defer rollbackMembershipHolder(t, otherTx)
+
+	const insertProbe = "INSERT INTO memberships_probe (id) VALUES (1)"
+	if _, err := otherTx.Exec(ctx, insertProbe); err != nil {
 		t.Fatal(err)
 	}
-	waiter := make(chan error, 1)
+	var otherDatabase string
+	var blockerPID int32
+	if err := otherTx.QueryRow(ctx, "SELECT current_database(), pg_backend_pid()").Scan(&otherDatabase, &blockerPID); err != nil {
+		t.Fatal(err)
+	}
+	waiterDone := make(chan struct{})
+	var waiterErr error
+	t.Cleanup(func() { <-waiterDone })
 	go func() {
-		_, err := other.Pool.Exec(ctx, "INSERT INTO memberships_probe (id) VALUES (1)")
-		waiter <- err
+		defer close(waiterDone)
+		_, waiterErr = other.Pool.Exec(ctx, insertProbe)
 	}()
-	// The former cluster-wide predicate matches the unrelated waiter.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var legacy bool
-		if err := env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO memberships%')").Scan(&legacy); err != nil {
-			t.Fatal(err)
+
+	observeCtx, cancelObservation := context.WithTimeout(ctx, fixtureLockTimeout)
+	defer cancelObservation()
+	var matched bool
+	err = pollFixtureLockWait(observeCtx, t, env.DB.Pool, "the probe insert blocked in the other database", func(ctx context.Context, observer *pgx.Conn) (bool, error) {
+		var waiting bool
+		err := observer.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = $1 AND wait_event_type = 'Lock' AND query = $2
+			AND $3 = ANY(pg_blocking_pids(pid)))`, otherDatabase, insertProbe, blockerPID).Scan(&waiting)
+		if err != nil || !waiting {
+			return false, err
 		}
-		if legacy {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the unrelated insert never blocked in the other database")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	tx, err := env.DB.Pool.Begin(ctx)
+		matched, err = membershipInsertBlockedBy(ctx, observer, blockerPID)
+		return true, err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
-	var txPID int32
-	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&txPID); err != nil {
-		t.Fatal(err)
-	}
-	blocked, err := membershipInsertBlockedBy(ctx, env.DB.Pool, txPID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if blocked {
-		t.Fatal("an insert blocked in another database released the fixture")
+	if matched {
+		t.Fatal("membership lock observer matched an insert in another database")
 	}
 	if err := otherTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-waiter; err == nil || !strings.Contains(err.Error(), "23505") {
-		t.Fatalf("unrelated waiter after the commit: %v, want a unique violation", err)
+	<-waiterDone
+	var uniqueViolation *pgconn.PgError
+	if !errors.As(waiterErr, &uniqueViolation) || uniqueViolation.Code != "23505" {
+		t.Fatalf("unrelated waiter after the commit: %v, want SQLSTATE 23505", waiterErr)
 	}
 }
 
@@ -617,13 +628,14 @@ func TestMembershipInsertBlockedByIgnoresOtherDatabases(t *testing.T) {
 func TestInvitationsConcurrentAcceptByMember(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	invB, err := org.OwnerClient.Member.CreateInvitation(ctx, connect.NewRequest(&ownsandv1.CreateInvitationRequest{OrganizationId: org.ID, Role: ownsandv1.Role_ROLE_MEMBER}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	joinedBefore := countJoined(t, env, org.ID)
+	joinedBefore := countJoined(t, ctx, env, org.ID)
 	// This transaction plays the first acceptance: its membership insert is
 	// not committed yet, so the second acceptance passes its existence check
 	// and then waits on the unique index.
@@ -635,50 +647,46 @@ func TestInvitationsConcurrentAcceptByMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackMembershipHolder(t, tx)
 	if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, 'erin', $3, now())",
 		membershipID, org.ID, int16(ownsandv1.Role_ROLE_MEMBER)); err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan error, 1)
-	go func() {
-		_, err := env.User("erin").Member.AcceptInvitation(ctx, connect.NewRequest(&ownsandv1.AcceptInvitationRequest{InvitationSecret: invB.Msg.GetInvitationSecret()}))
-		result <- err
-	}()
-	// Wait until the second acceptance itself waits on the lock that tx
-	// holds, so that no other waiter on the server can release the fixture.
-	var txPID int32
-	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&txPID); err != nil {
+	var blockerPID int32
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blockerPID); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		blocked, err := membershipInsertBlockedBy(ctx, env.DB.Pool, txPID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if blocked {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the second acceptance never blocked on the membership insert")
-		}
-		time.Sleep(20 * time.Millisecond)
+	acceptDone := make(chan struct{})
+	var acceptErr error
+	t.Cleanup(func() { <-acceptDone })
+	go func() {
+		defer close(acceptDone)
+		_, acceptErr = env.User("erin").Member.AcceptInvitation(ctx, connect.NewRequest(&ownsandv1.AcceptInvitationRequest{InvitationSecret: invB.Msg.GetInvitationSecret()}))
+	}()
+
+	// The holder and acceptance can occupy the whole application pool.
+	observeCtx, cancelObservation := context.WithTimeout(ctx, fixtureLockTimeout)
+	defer cancelObservation()
+	if err := pollFixtureLockWait(observeCtx, t, env.DB.Pool, "the second acceptance blocked on the membership insert", func(ctx context.Context, observer *pgx.Conn) (bool, error) {
+		return membershipInsertBlockedBy(ctx, observer, blockerPID)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; testenv.Code(err) != connect.CodeAlreadyExists {
-		t.Fatalf("losing concurrent accept: %v", err)
+	<-acceptDone
+	if testenv.Code(acceptErr) != connect.CodeAlreadyExists {
+		t.Fatalf("losing concurrent accept: %v", acceptErr)
 	}
 	var memberships int
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = 'erin'", org.ID).Scan(&memberships); err != nil || memberships != 1 {
 		t.Fatalf("memberships of erin = %d, %v", memberships, err)
 	}
-	if got := countJoined(t, env, org.ID); got != joinedBefore {
+	if got := countJoined(t, ctx, env, org.ID); got != joinedBefore {
 		t.Fatalf("MEMBER_JOINED events = %d, want %d", got, joinedBefore)
 	}
-	if !pendingInvitation(t, env, invB.Msg.GetInvitation().GetInvitationId()) {
+	if !pendingInvitation(t, ctx, env, invB.Msg.GetInvitation().GetInvitationId()) {
 		t.Fatal("the losing acceptance used the invitation")
 	}
 	if _, err := env.User("frank").Member.AcceptInvitation(ctx, connect.NewRequest(&ownsandv1.AcceptInvitationRequest{InvitationSecret: invB.Msg.GetInvitationSecret()})); err != nil {
@@ -705,7 +713,7 @@ func TestInvitationsUnrelatedUniqueViolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joinedBefore := countJoined(t, env, org.ID)
+	joinedBefore := countJoined(t, ctx, env, org.ID)
 	if _, err := env.User("gina").Member.AcceptInvitation(ctx, connect.NewRequest(&ownsandv1.AcceptInvitationRequest{InvitationSecret: inv.Msg.GetInvitationSecret()})); testenv.Code(err) != connect.CodeInternal {
 		t.Fatalf("unrelated unique violation: %v", err)
 	}
@@ -713,10 +721,10 @@ func TestInvitationsUnrelatedUniqueViolation(t *testing.T) {
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = 'gina'", org.ID).Scan(&memberships); err != nil || memberships != 0 {
 		t.Fatalf("memberships of gina = %d, %v", memberships, err)
 	}
-	if got := countJoined(t, env, org.ID); got != joinedBefore {
+	if got := countJoined(t, ctx, env, org.ID); got != joinedBefore {
 		t.Fatalf("MEMBER_JOINED events = %d, want %d", got, joinedBefore)
 	}
-	if !pendingInvitation(t, env, inv.Msg.GetInvitation().GetInvitationId()) {
+	if !pendingInvitation(t, ctx, env, inv.Msg.GetInvitation().GetInvitationId()) {
 		t.Fatal("the failed acceptance used the invitation")
 	}
 }
