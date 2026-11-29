@@ -2359,11 +2359,7 @@ export function createMockTransport(
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
         if (s.ownerUserId !== userId) requireAdmin(role);
-        if (TERMINAL_REQUEST_STATES.has(s.state))
-          throw new ConnectError(
-            "the dev session has ended",
-            Code.FailedPrecondition,
-          );
+        if (TERMINAL_REQUEST_STATES.has(s.state)) return { devSession: s };
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
         const started =
