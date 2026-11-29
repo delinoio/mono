@@ -76,6 +76,8 @@ export interface WatchQueueOptions {
  * - Keepalive messages are not yielded.
  * - A status that is the server's answer (for example `permission_denied`
  *   or `not_found`) ends the iteration with that `ConnectError`.
+ * - Calling `return()` or breaking out of the loop closes the active stream.
+ *   If closing fails, the iterator rejects with that error and ends.
  * - Calling `throw(value)` at a yielded event ends the iterator and rejects
  *   with that value, even if closing the stream fails.
  * - Aborting the signal closes the stream and ends the iteration without
@@ -92,6 +94,7 @@ export async function* watchQueue(
   while (!abortedBy(signal)) {
     let cause: unknown;
     let consumerError: unknown;
+    let yieldingToConsumer = false;
     let snapshotComplete = false;
     try {
       const stream = work.watchQueue(
@@ -124,6 +127,7 @@ export async function* watchQueue(
             break;
         }
         if (output !== undefined) {
+          yieldingToConsumer = true;
           try {
             yield output;
           } catch (error) {
@@ -131,6 +135,8 @@ export async function* watchQueue(
             consumerError = error;
             throw consumerThrow;
           }
+          // A consumer return skips this reset and closes the upstream iterator.
+          yieldingToConsumer = false;
         }
         // The caller can abort while the generator is paused at a yield.
         if (abortedBy(signal)) {
@@ -140,6 +146,9 @@ export async function* watchQueue(
     } catch (error) {
       if (error === consumerThrow) {
         throw consumerError;
+      }
+      if (yieldingToConsumer) {
+        throw error;
       }
       if (abortedBy(signal)) {
         return;
