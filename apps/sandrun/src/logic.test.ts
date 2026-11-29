@@ -1077,10 +1077,15 @@ describe("GitHub callback", () => {
   test("removes the query from the address bar", () => {
     const calls: string[] = [];
     stripCallbackFromAddress(
-      { pathname: "/github/setup", search: "?code=c&state=s", hash: "" },
+      {
+        origin: "https://sandrun.delino.io",
+        pathname: "//github/setup",
+        search: "?code=c&state=s",
+        hash: "#return",
+      },
       { replaceState: (_d, _u, url) => calls.push(String(url)) },
     );
-    expect(calls).toEqual(["/github/setup"]);
+    expect(calls).toEqual(["https://sandrun.delino.io//github/setup#return"]);
   });
 });
 
@@ -1097,6 +1102,7 @@ describe("invitation links", () => {
     expect(
       takeSecretFromAddress(
         {
+          origin: "https://sandrun.delino.io",
           pathname: "/invitations/accept",
           search: "",
           hash: "#secret=sri_abc",
@@ -1104,6 +1110,6 @@ describe("invitation links", () => {
         { replaceState: (_d, _u, url) => calls.push(String(url)) },
       ),
     ).toBe("sri_abc");
-    expect(calls).toEqual(["/invitations/accept"]);
+    expect(calls).toEqual(["https://sandrun.delino.io/invitations/accept"]);
   });
 });

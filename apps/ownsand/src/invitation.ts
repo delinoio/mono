@@ -49,12 +49,17 @@ export function secretFromInput(input: string): string | undefined {
  * the address bar without a navigation.
  */
 export function takeSecretFromAddress(
-  location: Pick<Location, "hash" | "pathname" | "search">,
+  location: Pick<Location, "origin" | "hash" | "pathname" | "search">,
   history: Pick<History, "replaceState">,
 ): string | undefined {
   const secret = secretFromFragment(location.hash);
   if (location.hash !== "") {
-    history.replaceState(null, "", location.pathname + location.search);
+    // A pathname that starts with two slashes can be read as a host.
+    history.replaceState(
+      null,
+      "",
+      location.origin + location.pathname + location.search,
+    );
   }
   return secret;
 }
@@ -78,7 +83,7 @@ function store(): SessionStore | undefined {
  * because the sign-in return reads it.
  */
 export function openInvitationFromAddress(
-  location: Pick<Location, "hash" | "pathname" | "search">,
+  location: Pick<Location, "origin" | "hash" | "pathname" | "search">,
   history: Pick<History, "replaceState">,
   storage: SessionStore | undefined = store(),
 ): string | undefined {

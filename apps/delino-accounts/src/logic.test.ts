@@ -454,13 +454,16 @@ describe("invitation token", () => {
     const token = takeTokenFromAddress(
       {
         hash: "#token=bai_abc",
+        origin: "https://accounts.delino.io",
         pathname: "/billing/invitations/accept",
         search: "",
       },
       { replaceState: (_d, _t, url) => void replaced.push(String(url)) },
     );
     expect(token).toBe("bai_abc");
-    expect(replaced).toEqual(["/billing/invitations/accept"]);
+    expect(replaced).toEqual([
+      "https://accounts.delino.io/billing/invitations/accept",
+    ]);
     expect(tokenFromFragment("#other=1")).toBeUndefined();
     expect(tokenFromFragment("#token=")).toBeUndefined();
   });
@@ -469,6 +472,7 @@ describe("invitation token", () => {
     const history = { replaceState: () => {} };
     const at = (hash: string) => ({
       hash,
+      origin: "https://accounts.delino.io",
       pathname: "/billing/invitations/accept",
       search: "",
     });
