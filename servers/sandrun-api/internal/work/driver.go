@@ -18,6 +18,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
 // SetReconcileDriverObserver sets a fixture callback for each selected runner
@@ -179,9 +180,15 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			case r.State == runPrep:
 				next = e.stepPreparing(ctx, client, r)
 			case r.RequestID != "":
-				next = e.stepStart(ctx, client, r)
+				sb, delay := e.startupSandbox(ctx, client, r)
+				next = delay
+				if sb != nil {
+					next = e.stepStart(ctx, client, r)
+				}
 			default:
-				e.checkSandbox(ctx, client, r)
+				if sb := e.checkSandbox(ctx, client, r); sb != nil {
+					e.checkRunnerGuestOS(ctx, r, sb)
+				}
 			}
 		case runWaiting, runBusy:
 			if r.ProgramExecID != "" && !following {
@@ -234,48 +241,91 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 		}
 		return e.timing.SandboxPoll
 	}
-	if ctx.Err() != nil {
-		return 0
+	sb, next := e.startupSandbox(ctx, client, r)
+	if sb == nil {
+		return next
 	}
-	startDeadline := r.CreateTime.Add(e.timing.StartTimeout)
+	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runPrep, "ownsand_device_id = $4", sb.GetDeviceId())
+		return err
+	})
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+	}
+	return 0
+}
+
+// startupSandbox checks the actual sandbox before preparation or start.
+func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client, r *Runner) (*ownsandv1.Sandbox, time.Duration) {
+	if ctx.Err() != nil {
+		return nil, 0
+	}
+	startTime := r.CreateTime
+	if r.State == runWarm {
+		// Binding records the start time for a previously prepared runner.
+		startTime = r.UpdateTime
+	}
+	startDeadline := startTime.Add(e.timing.StartTimeout)
+	creating := r.State == runCreating
 	remaining := startDeadline.Sub(e.svc.NowUTC())
-	if remaining <= 0 {
-		e.startFailed(ctx, r, "sandbox_start_timeout")
-		return 0
+	pollStarted := time.Now()
+	readDeadline := pollStarted.Add(e.timing.createTimeout())
+	if creating {
+		if remaining <= 0 {
+			e.startFailed(ctx, r, "sandbox_start_timeout")
+			return nil, 0
+		}
+		readDeadline = pollStarted.Add(remaining)
 	}
 
-	pollDeadline := time.Now().Add(remaining)
-	pollCtx, cancel := context.WithDeadline(ctx, pollDeadline)
+	pollCtx, cancel := context.WithDeadline(ctx, readDeadline)
 	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
-	remaining = min(time.Until(pollDeadline), startDeadline.Sub(e.svc.NowUTC()))
 	cancel()
+	next := e.timing.SandboxPoll
+	remaining = startDeadline.Sub(e.svc.NowUTC())
+	if creating {
+		remaining = min(time.Until(readDeadline), remaining)
+		next = min(next, remaining)
+	}
 	switch {
 	case ctx.Err() != nil:
-		return 0
-	case remaining <= 0:
+		return nil, 0
+	case creating && remaining <= 0:
 		// The lease is still active. Use it to record the failure and clean up.
 		e.startFailed(ctx, r, "sandbox_start_timeout")
-		return 0
+		return nil, 0
 	case isCode(err, connect.CodeNotFound):
 		e.startFailed(ctx, r, "sandbox_not_found")
-		return e.timing.SandboxPoll
-	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
-		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			_, err := e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runCreating}, runPrep, "ownsand_device_id = $4", sb.GetDeviceId())
-			return err
-		})
-		if err != nil {
-			e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		}
-		return 0
+		return nil, e.timing.SandboxPoll
 	case err == nil && ownsand.IsTerminal(sb.GetState()):
-		e.startFailed(ctx, r, "sandbox_ended_while_creating")
-		return 0
+		cause := "sandbox_ended_before_start"
+		if creating {
+			cause = "sandbox_ended_while_creating"
+		}
+		e.startFailed(ctx, r, cause)
+		return nil, 0
+	case err == nil && !e.checkRunnerGuestOS(ctx, r, sb):
+		return nil, e.timing.SandboxPoll
+	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
+		return sb, 0
+	case remaining < 0:
+		e.startFailed(ctx, r, "sandbox_start_timeout")
+		return nil, 0
 	}
 	if err != nil {
-		return min(e.timing.SandboxPoll, remaining)
+		return nil, next
 	}
-	return min(e.timing.SandboxPoll, 2*time.Second, remaining)
+	return nil, min(next, 2*time.Second)
+}
+
+func (e *Engine) checkRunnerGuestOS(ctx context.Context, r *Runner, sb *ownsandv1.Sandbox) bool {
+	if sb.GetGuestOs() == profile.OwnSandGuestOS(r.GuestOS) {
+		return true
+	}
+	e.svc.Logger.WarnContext(ctx, "runner_sandbox_guest_os_mismatch", slog.String("runner_id", r.ID),
+		slog.String("expected_guest_os", r.GuestOS.String()), slog.String("actual_guest_os", sb.GetGuestOs().String()))
+	e.startFailed(ctx, r, "sandbox_guest_os_mismatch")
+	return false
 }
 
 func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner, preparing bool) (*Guest, error) {
@@ -310,6 +360,11 @@ func (e *Engine) retryGuestRead(ctx context.Context, r *Runner, err error) time.
 // stepPreparing runs Adapter.Prepare, then starts the work or makes the
 // runner WARM.
 func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
+	// A reconciler can resume a persisted PREPARING runner whose sandbox
+	// was accepted by an older SandRun instance.
+	if sb, next := e.startupSandbox(ctx, client, r); sb == nil {
+		return next
+	}
 	a := e.adapters[r.Kind]
 	if a == nil {
 		e.startFailed(ctx, r, "no_adapter")
@@ -450,18 +505,20 @@ func (e *Engine) applyStartResult(ctx context.Context, tx pgx.Tx, r *Runner, res
 	return nil
 }
 
-// checkSandbox ends the runner when OwnSand ended its sandbox.
-func (e *Engine) checkSandbox(ctx context.Context, client ownsandclient.Client, r *Runner) {
+// checkSandbox returns a live sandbox or ends the runner when OwnSand ended it.
+func (e *Engine) checkSandbox(ctx context.Context, client ownsandclient.Client, r *Runner) *ownsandv1.Sandbox {
 	sb, err := client.GetSandbox(ctx, r.SandboxID)
 	if err != nil {
 		if isCode(err, connect.CodeNotFound) {
 			e.sandboxEnded(ctx, r.ID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
 		}
-		return
+		return nil
 	}
 	if ownsand.IsTerminal(sb.GetState()) {
 		e.sandboxEnded(ctx, r.ID, sb.GetEndReason())
+		return nil
 	}
+	return sb
 }
 
 func ownsandReasonLabel(reason ownsandv1.SandboxEndReason) string {

@@ -89,6 +89,9 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	if err != nil {
 		return err
 	}
+	// Cache lookups for this pass and credential revision. A later pass
+	// can recover from a provider error or a changed template.
+	templates := make(map[string]templateCheck)
 	byID := map[string]*profile.Profile{}
 	for _, p := range profiles {
 		byID[p.ID] = p
@@ -131,7 +134,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 				continue
 			}
 		}
-		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision)
+		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision, templates)
 		if res == createLinkChanged || res == createProfileChanged {
 			// The next pass reloads the link, profiles and queue.
 			return nil
@@ -159,7 +162,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			continue
 		}
 		if !a.BindsAtDispatch() {
-			if e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners) == createStalled {
+			if e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners, templates) == createStalled {
 				return nil
 			}
 			continue
@@ -171,7 +174,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			}
 		}
 		for ; idle < int(p.WarmCount); idle++ {
-			res := e.createRunner(ctx, client, p, nil, "", activeLink.CredentialRevision)
+			res := e.createRunner(ctx, client, p, nil, "", activeLink.CredentialRevision, templates)
 			if res == createStalled {
 				return nil
 			}
@@ -190,7 +193,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 // requests are its warm runners. A runner with a failed sandbox ID write
 // still counts toward the warm total. Other failures end fill for this
 // profile and return their result to the dispatcher.
-func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, a Adapter, p *profile.Profile, linkRevision string, queued []*Request, runners []*Runner) createResult {
+func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, a Adapter, p *profile.Profile, linkRevision string, queued []*Request, runners []*Runner, templates map[string]templateCheck) createResult {
 	wp, ok := a.(WarmPooler)
 	if !ok {
 		return createSkipped
@@ -213,7 +216,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 			}
 		}
 		for ; idle < int(p.WarmCount); idle++ {
-			res := e.createRunner(ctx, client, p, nil, pool, linkRevision)
+			res := e.createRunner(ctx, client, p, nil, pool, linkRevision, templates)
 			if res != createOK && res != createStoreFailed {
 				return res
 			}
@@ -486,11 +489,47 @@ func sandboxRequest(p *profile.Profile, r *Runner) *ownsandv1.CreateSandboxReque
 	return req
 }
 
+type templateCheck struct {
+	guest ownsandv1.GuestOs
+	err   error
+}
+
+func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.Client, p *profile.Profile, templates map[string]templateCheck) bool {
+	if p.TemplateID == "" {
+		return true
+	}
+	check, ok := templates[p.TemplateID]
+	if !ok {
+		lookupCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+		check.guest, check.err = client.TemplateGuestOS(lookupCtx, p.TemplateID)
+		cancel()
+		templates[p.TemplateID] = check
+		if check.err != nil && !isCode(check.err, connect.CodeNotFound) && ctx.Err() == nil {
+			e.svc.Logger.WarnContext(ctx, "dispatch_template_lookup_failed",
+				slog.String("runner_profile_id", p.ID), slog.Any("error", check.err))
+		}
+	}
+	// Let CreateSandbox handle a missing template through its existing
+	// rejection path. Other lookup errors defer dispatch to a later pass.
+	if check.err != nil {
+		return isCode(check.err, connect.CodeNotFound)
+	}
+	if check.guest != profile.OwnSandGuestOS(p.GuestOS) {
+		e.svc.Logger.WarnContext(ctx, "dispatch_template_guest_os_mismatch", slog.String("runner_profile_id", p.ID),
+			slog.String("expected_guest_os", p.GuestOS.String()), slog.String("actual_guest_os", check.guest.String()))
+		return false
+	}
+	return true
+}
+
 // createRunner stores a new runner with its idempotency key, binds the
 // request for binding kinds, and calls CreateSandbox. linkRevision is the
 // credential revision of client. req is nil for a warm runner. pool is the
 // runner pool of a kind without BindsAtDispatch.
-func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string) createResult {
+func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string, templates map[string]templateCheck) createResult {
+	if !e.templateAllowsCreate(ctx, client, p, templates) {
+		return createSkipped
+	}
 	a := e.adapters[p.Kind]
 	r := &Runner{
 		ID: api.NewID(), OrganizationID: p.OrganizationID, ProfileID: p.ID, Kind: p.Kind, GuestOS: p.GuestOS,

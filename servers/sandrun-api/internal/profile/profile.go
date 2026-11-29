@@ -328,10 +328,8 @@ func (ps *Profiles) vendorOf(ctx context.Context, q db.Querier, p *Profile) (san
 }
 
 // checkTemplate checks the guest OS of a template source with OwnSand when
-// the organization has an ACTIVE link. Without one, the template is checked
-// when a runner starts: OwnSand then fails the sandbox creation with
-// failed_precondition and the request ends with NO_ELIGIBLE_DEVICE or the
-// start fails.
+// the organization has an ACTIVE link. The dispatcher checks the template
+// again with the active link before provisioning a runner.
 func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 	if p.TemplateID == "" {
 		return nil

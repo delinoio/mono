@@ -372,13 +372,21 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if o.MaxSandboxes > 0 && o.active() >= o.MaxSandboxes {
 		return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("no device has free capacity"))
 	}
+	guest := ownsandv1.GuestOs(req.GetSource().GetBaseImage())
+	if templateID := req.GetSource().GetTemplateId(); templateID != "" {
+		var exists bool
+		guest, exists = o.Templates[templateID]
+		if !exists {
+			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("template not found"))
+		}
+	}
 	id, _ := uuidv7.NewString()
 	state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	if o.StartRunning {
 		state = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
 	}
 	sb := &ownsandv1.Sandbox{
-		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state,
+		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state, GuestOs: guest,
 		Source: req.GetSource(), Resources: req.GetResources(), Labels: req.GetLabels(), IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(),
 	}
 	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]fakeRead{}}
