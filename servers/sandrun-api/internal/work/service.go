@@ -406,7 +406,7 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 			return nil, api.ErrUnavailable("OwnSand is unavailable; try again")
 		}
 		if isCode(err, connect.CodeUnauthenticated) {
-			return nil, api.ErrPrecondition("OwnSand rejected the API key; the link is now INVALID")
+			return nil, api.ErrPrecondition("OwnSand rejected the API key used for this capacity request.")
 		}
 		return nil, s.Internal(ctx, "get capacity", err)
 	}
