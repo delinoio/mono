@@ -1594,28 +1594,76 @@ func TestRelayRevokeKeepsUnrelatedGrantRunning(t *testing.T) {
 	rc.nextOn(2) // accepted
 
 	e.dp.Revoke(e.ch, &ownsandv1.SessionRevocation{RevocationId: "r", Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g1.GetGrantId()}})
-	for {
-		f := rc.nextOn(1)
-		if f.GetSessionEnd() != nil {
-			if f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED {
-				t.Fatalf("revocation %v", f)
+	checkRelayRevocationFrames(t, rc.ctx, rc.frames)
+}
+
+func checkRelayRevocationFrames(t *testing.T, connCtx context.Context, frames <-chan *ownsandv1.DataFrame) {
+	t.Helper()
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+
+	var revoked, exited bool
+	var out strings.Builder
+	for !revoked || !exited {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatalf("relay frames ended before both results: revoked=%t, exited=%t", revoked, exited)
 			}
-			break
+			switch f.GetStreamId() {
+			case 1:
+				if end := f.GetSessionEnd(); end != nil {
+					if end.GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED {
+						t.Fatalf("revocation %v", f)
+					}
+					revoked = true
+				}
+			case 2:
+				ev := f.GetExecEvent()
+				out.Write(ev.GetStdout().GetData())
+				exited = exited || ev.GetExited() != nil
+			}
+		case <-connCtx.Done():
+			t.Fatal("the revocation closed the relay connection")
+		case <-timer.C:
+			t.Fatalf("timed out waiting for relay results: revoked=%t, exited=%t", revoked, exited)
 		}
 	}
-	var out string
-	for {
-		ev := rc.nextOn(2).GetExecEvent()
-		out += string(ev.GetStdout().GetData())
-		if ev.GetExited() != nil {
-			break
-		}
+	if out.String() != "alive\n" {
+		t.Fatalf("unrelated exec output %q", out.String())
 	}
-	if out != "alive\n" {
-		t.Fatalf("unrelated exec output %q", out)
-	}
-	if rc.ctx.Err() != nil {
+	if connCtx.Err() != nil {
 		t.Fatal("the revocation closed the relay connection")
+	}
+}
+
+func TestRelayRevocationFrameOrders(t *testing.T) {
+	t.Parallel()
+	revoked := datapath.MustNewFrame(1, "sandbox", &ownsandv1.SessionEnd{
+		Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED,
+	})
+	stdout := relayStdout(2, "alive\n")
+	exited := datapath.MustNewFrame(2, "sandbox", &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+			Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+		}},
+	})
+
+	for _, tc := range []struct {
+		name  string
+		order []*ownsandv1.DataFrame
+	}{
+		{"revocation_first", []*ownsandv1.DataFrame{revoked, stdout, exited}},
+		{"unrelated_exec_first", []*ownsandv1.DataFrame{stdout, exited, revoked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := make(chan *ownsandv1.DataFrame, len(tc.order))
+			for _, f := range tc.order {
+				frames <- f
+			}
+			close(frames)
+			checkRelayRevocationFrames(t, t.Context(), frames)
+		})
 	}
 }
 
