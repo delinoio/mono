@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -173,6 +174,78 @@ func TestBillingPollSkipsObsoleteFirstLink(t *testing.T) {
 		}
 		f.wantLocalLink(t, false)
 	})
+}
+
+func TestBillingPollAdvancesAfterLinkCleanup(t *testing.T) {
+	t.Parallel()
+	f := newLinkAttemptFixture(t, "cleanup-owner")
+	later := linkedOrg(t, f.env, f.fake, "later-owner", billingAccountB)
+	pollBilling(t, f.env)
+	initialCursor, initialPollTime := f.pollCheckpoint(t)
+
+	// Accounts commits the link but OwnSand has yet to receive its reply.
+	gate := f.fake.HoldLinkReply()
+	t.Cleanup(gate.Release)
+	done := make(chan error, 1)
+	go func() { done <- f.linkWithContext(t.Context(), f.org.OwnerClient, billingAccountA) }()
+	gate.WaitForEntry(t, done)
+	f.wantRemoteLink(t, true)
+
+	f.env.Clock.Advance(time.Minute)
+	now := f.env.Clock.Now()
+	f.fake.SetAccountStatus(billingAccountB, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, now)
+	laterSequence := f.fake.Status(later.ID).GetSequence()
+
+	pollBilling(t, f.env)
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != initialCursor || !pollTime.Equal(initialPollTime) {
+		t.Fatalf("checkpoint before cleanup = (%d, %v), want (%d, %v)", cursor, pollTime, initialCursor, initialPollTime)
+	}
+
+	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("retry unlink")))
+	worker := f.restart()
+	if err := worker.RetryPendingUnlinks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantRemoteLink(t, true)
+	if err := worker.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != laterSequence || !pollTime.Equal(now) {
+		t.Fatalf("checkpoint after failed unlink = (%d, %v), want (%d, %v)", cursor, pollTime, laterSequence, now)
+	}
+	if st := f.cachedStatus(t, later.ID); st.Phase != billing.PhaseBlocked || st.Sequence != laterSequence || st.SyncTime == nil || !st.SyncTime.Equal(now) {
+		t.Fatalf("later status = %+v, want BLOCKED at sequence %d and sync time %v", st, laterSequence, now)
+	}
+
+	gate.Release()
+	if err := gate.WaitForResult(t, done); testenv.Code(err) != connect.CodeAborted {
+		t.Fatalf("late link reply = %v, want aborted", err)
+	}
+	f.wantLocalLink(t, false)
+	f.wantRows(t, 0, 1)
+	var account string
+	var attempts int
+	var next time.Time
+	if err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT billing_account_id::text, attempts, next_attempt_time
+		FROM billing_pending_unlinks WHERE organization_id = $1`, f.org.ID).Scan(&account, &attempts, &next); err != nil {
+		t.Fatal(err)
+	}
+	if account != billingAccountA || attempts != 1 || !next.Equal(now.Add(time.Second)) {
+		t.Fatalf("pending unlink = (%q, %d, %v), want (%q, 1, %v)", account, attempts, next, billingAccountA, now.Add(time.Second))
+	}
+
+	f.fake.Fail(accountstest.MethodUnlinkOrganization, nil)
+	if err := worker.RetryPendingUnlinks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantRemoteLink(t, true)
+	f.env.Clock.Advance(time.Second)
+	if err := worker.RetryPendingUnlinks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantRemoteLink(t, false)
+	f.wantRows(t, 0, 0)
+	t.Logf("poll advanced to %d and refreshed the later link, the late reply was aborted, and unlink succeeded after backoff", laterSequence)
 }
 
 func TestBillingPollAheadOfRepeatedLink(t *testing.T) {

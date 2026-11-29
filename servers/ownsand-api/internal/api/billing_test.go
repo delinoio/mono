@@ -1236,7 +1236,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 		t.Fatalf("UnlinkOrganization calls after a repeated unlink = %d, want %d", n, before+2)
 	}
 	f.wantRows(t, 0, 0)
-	// While delino-accounts is down, the unlink fails and the record stays.
+	// A failed unlink keeps the record as pending cleanup.
 	f2 := newLinkAttemptFixture(t, "lena2")
 	f2.loseLinkResponse(t)
 	f2.env.Clock.Advance(time.Minute)
@@ -1244,7 +1244,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	if err := f2.unlink(f2.org.OwnerClient); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("unlink while delino-accounts is down: %v", err)
 	}
-	f2.wantRows(t, 1, 1)
+	f2.wantRows(t, 0, 1)
 	f2.wantRemoteLink(t, true)
 }
 
