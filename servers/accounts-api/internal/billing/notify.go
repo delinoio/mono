@@ -796,7 +796,7 @@ func (s *Service) ExpireGrants(ctx context.Context) error {
 			}
 			now := s.timestamp()
 			before := acct.Balance
-			if err := s.expireDue(ctx, tx, acct, now); err != nil {
+			if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 				return err
 			}
 			if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {

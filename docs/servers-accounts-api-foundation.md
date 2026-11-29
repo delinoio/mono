@@ -396,6 +396,8 @@ The database is PlanetScale Postgres, according to the repository defaults. File
 
 - Accounts API logs `billing_auto_top_up_queued` after the usage transaction commits, before `billing_usage_reported` and the worker wake. The record includes the committed top-up ID, the billing account ID, the top-up amount, the balance after the deduction and the month-to-date amount before the new top-up counts toward the cap.
 
+- Accounts API logs one `billing_credit_expired` record per grant after the transaction commits. Each record includes the account ID, grant ID, expired amount and balance immediately after that grant expired.
+
 - The webhook and the reconciliation worker log `billing_credit_refunded` after the transaction that applies the adjustment commits. Each record keeps the balance immediately after its adjustment. When a worker transaction drains pending rows, it logs the newly applied adjustments in processing order, followed by one `billing_pending_adjustments_reconciled` record for the purchase. A replay or the deletion of a pending row for an already applied adjustment produces no additional refund record.
 
 - Organization link changes log `billing_organization_linked` with `actor_user_id` and `billing_organization_unlinked` with `client_id` at INFO after the transaction commits. Both records include `billing_account_id`, `service` and `organization_id`. A rename or an idempotent retry that leaves the link as it is emits neither record.

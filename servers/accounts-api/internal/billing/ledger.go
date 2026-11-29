@@ -142,7 +142,7 @@ func writeEntry(ctx context.Context, tx pgx.Tx, acct *accountState, e entry, at 
 
 // expireDue writes an EXPIRY entry for every grant of the billing account
 // whose expire_time has passed and that has credit remaining.
-func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, acct *accountState, now time.Time) error {
+func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT credit_grant_id::text, remaining_usd_micros FROM credit_grants
 		WHERE billing_account_id = $1 AND remaining_usd_micros > 0 AND expire_time <= $2
 		ORDER BY expire_time, credit_grant_id FOR UPDATE`, acct.ID, now)
@@ -154,22 +154,25 @@ func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, acct *accountState, 
 		return err
 	}
 	for _, g := range grants {
-		if err := s.expireGrant(ctx, tx, acct, g, now); err != nil {
+		if err := s.expireGrant(ctx, tx, observations, acct, g, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) expireGrant(ctx context.Context, tx pgx.Tx, acct *accountState, g grantBalance, now time.Time) error {
+func (s *Service) expireGrant(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, g grantBalance, now time.Time) error {
 	if err := s.forfeitGrant(ctx, tx, acct, g, now); err != nil {
 		return err
 	}
-	s.logger.InfoContext(ctx, "billing_credit_expired",
-		slog.String("billing_account_id", acct.ID),
-		slog.String("credit_grant_id", g.ID),
-		slog.Int64("amount_usd_micros", g.Remaining),
-		slog.Int64("balance_after_usd_micros", acct.Balance))
+	accountID, balance := acct.ID, acct.Balance
+	observations.pending = append(observations.pending, func() {
+		s.logger.InfoContext(ctx, "billing_credit_expired",
+			slog.String("billing_account_id", accountID),
+			slog.String("credit_grant_id", g.ID),
+			slog.Int64("amount_usd_micros", g.Remaining),
+			slog.Int64("balance_after_usd_micros", balance))
+	})
 	return nil
 }
 
@@ -276,7 +279,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	// The balance before the inline expiry is the baseline of the low-balance
 	// check: an expiry that the new grant does not make up for is a decrease.
 	before := acct.Balance
-	if err := s.expireDue(ctx, tx, acct, accountingTime); err != nil {
+	if err := s.expireDue(ctx, tx, observations, acct, accountingTime); err != nil {
 		return "", nil, err
 	}
 	debtPaid, kept := payoff(acct.Balance, in.Amount)
@@ -298,7 +301,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	// A delayed payment still pays off debt. Any remaining credit that is
 	// already due expires before it can affect alerts or fund a refund.
 	if kept > 0 && !in.ExpireTime.After(accountingTime) {
-		if err := s.expireGrant(ctx, tx, acct, grantBalance{ID: grantID, Remaining: kept}, accountingTime); err != nil {
+		if err := s.expireGrant(ctx, tx, observations, acct, grantBalance{ID: grantID, Remaining: kept}, accountingTime); err != nil {
 			return "", nil, err
 		}
 	}
@@ -325,7 +328,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 // REFUND entry. It takes the credit from the refunded grant first, then from
 // the other grants in FIFO order; the rest becomes debt.
 func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
-	if err := s.expireDue(ctx, tx, acct, now); err != nil {
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 		return "", err
 	}
 	before := acct.Balance
@@ -389,7 +392,7 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObserva
 	// before precedes the inline expiry so that a due expiry counts as a
 	// decrease, also for a zero-amount deduction.
 	before := acct.Balance
-	if err := s.expireDue(ctx, tx, acct, now); err != nil {
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 		return DeductionResult{}, err
 	}
 	if err := consumeGrants(ctx, tx, acct.ID, d.AmountUSDMicros, now, ""); err != nil {
