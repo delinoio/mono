@@ -287,7 +287,7 @@ export function Empty({
  * Runs one submission at a time and applies its outcome only to the
  * opening that started it.
  */
-function useDialogSubmission(open: boolean) {
+export function useDialogSubmission(open: boolean) {
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
