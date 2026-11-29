@@ -12,7 +12,11 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  LOGTO_ENDPOINT,
+  seedFixtureSession,
+} from "./fixture-session.ts";
 
 const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
@@ -189,4 +193,99 @@ describe("billing account balance", () => {
     await expect(card.getByText(DEBT_EXPLANATION)).toBeVisible();
     await expect(card.getByRole("button", "Top up")).toHaveCount(0);
   });
+});
+
+describe("localized billing navigation", () => {
+  for (const [width, lang, billingLabel, languageLabel, signOutLabel] of [
+    [320, "en", "Billing", "Language", "Sign out"],
+    [320, "fr", "Facturation", "Langue", "Se déconnecter"],
+    [320, "de", "Abrechnung", "Sprache", "Abmelden"],
+    [320, "es", "Facturación", "Idioma", "Cerrar sesión"],
+    [1024, "fr", "Facturation", "Langue", "Se déconnecter"],
+  ] as const) {
+    test(`fits navigation in ${lang} at ${width} CSS px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await interceptOverview(browser, app.baseUrl, 25000000n);
+      await browser.addInitScript(
+        ({ origin, lang }) => {
+          if (location.origin === origin) {
+            localStorage.setItem("delino.language", lang);
+          }
+        },
+        { origin: app.baseUrl, lang },
+      );
+      const endSession = `${LOGTO_ENDPOINT}/oidc/session/end`;
+      await browser.route(
+        `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`,
+        (route) =>
+          route.fulfill({
+            headers: { "access-control-allow-origin": "*" },
+            json: { end_session_endpoint: endSession },
+          }),
+      );
+      await browser.route(`${endSession}?*`, (route) =>
+        route.fulfill({ contentType: "text/html", body: "Signed out" }),
+      );
+      await app.open(ACCOUNT_PATH);
+
+      const nav = screen.getByRole("navigation");
+      const billing = nav.getByRole("link", billingLabel, { exact: true });
+      const language = nav.getByRole("combobox", languageLabel);
+      const signOut = nav.getByRole("button", signOutLabel);
+      await expect(browser.locator("html")).toHaveAttribute("lang", lang);
+      await expect(billing).toHaveAttribute("href", "/billing");
+      await expect(language).toBeVisible();
+      await expect(signOut).toBeVisible();
+
+      const layout = await browser.evaluate(async () => {
+        await document.fonts.ready;
+        const root = document.documentElement;
+        const controls = Array.from(
+          document.querySelectorAll(
+            ".topbar-links :is(a, [role=combobox], button)",
+          ),
+        ).map((control) => control.getBoundingClientRect());
+        return {
+          clientWidth: root.clientWidth,
+          scrollWidth: root.scrollWidth,
+          allControlsFit:
+            controls.length === 3 &&
+            controls.every(
+              ({ left, right, top, bottom }) =>
+                left >= 0 &&
+                right <= root.clientWidth &&
+                top >= 0 &&
+                bottom <= root.clientHeight,
+            ),
+        };
+      });
+      expect(layout).toEqual({
+        clientWidth: width,
+        scrollWidth: width,
+        allControlsFit: true,
+      });
+
+      await browser.keyboard.press("Tab");
+      await expect(screen.getByRole("link", "Delino Accounts")).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(billing).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(language).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(screen.getByRole("option", "English")).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(language).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(signOut).toBeFocused();
+      await app.screenshot(`billing-navigation-${lang}-${width}`);
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByText("Signed out", { exact: true }),
+      ).toBeVisible();
+    });
+  }
 });
