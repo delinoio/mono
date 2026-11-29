@@ -697,11 +697,16 @@ func (InputRejectionReason) EnumDescriptor() ([]byte, []int) {
 // One event of the bridge.
 type BridgeEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Starts at 1 and increases by 1 for each event that the guest event log
-	// holds. A credential_update repeats the sequence of the last logged
-	// event.
+	// Starts at 1 and increases by 1 for each event appended to the guest
+	// event log. A credential_update or a bridge_error with kind
+	// BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED appears only on stdout and
+	// repeats the last logged sequence. The sequence is 0 on a new log
+	// before the first successful append.
 	Sequence uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	// Byte offset in the guest event log after the line of this event.
+	// Byte offset after this event's line in the guest event log. Stdout-only
+	// events reuse the offset from the last successful append or the offset
+	// recovered when the bridge opened the log. The recovered offset can
+	// include a repaired partial line. The offset starts at 0 on a new log.
 	LogEndOffset uint64                 `protobuf:"varint,2,opt,name=log_end_offset,json=logEndOffset,proto3" json:"log_end_offset,omitempty"`
 	Time         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
 	// Types that are valid to be assigned to Event:
