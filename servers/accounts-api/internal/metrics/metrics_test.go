@@ -200,15 +200,15 @@ func (l closeObservedListener) Close() error {
 	return err
 }
 
-// shutdownAcceptListener can accept one scrape before waiting for Shutdown to
-// close the listener. Shutdown sets its flag before Close releases Accept.
+// shutdownAcceptListener can accept one scrape before returning a configured
+// error. The test or Close can release the blocked Accept.
 type shutdownAcceptListener struct {
 	net.Listener
-	acceptEntered chan struct{}
-	closed        chan struct{}
-	closeOnce     sync.Once
-	err           error
-	acceptScrape  bool
+	acceptEntered  chan struct{}
+	acceptReleased chan struct{}
+	releaseOnce    sync.Once
+	err            error
+	acceptScrape   bool
 }
 
 func (l *shutdownAcceptListener) Accept() (net.Conn, error) {
@@ -217,14 +217,18 @@ func (l *shutdownAcceptListener) Accept() (net.Conn, error) {
 		return l.Listener.Accept()
 	}
 	close(l.acceptEntered)
-	<-l.closed
+	<-l.acceptReleased
 	return nil, l.err
 }
 
 func (l *shutdownAcceptListener) Close() error {
 	err := l.Listener.Close()
-	l.closeOnce.Do(func() { close(l.closed) })
+	l.releaseAccept()
 	return err
+}
+
+func (l *shutdownAcceptListener) releaseAccept() {
+	l.releaseOnce.Do(func() { close(l.acceptReleased) })
 }
 
 var (
@@ -246,10 +250,10 @@ func TestServeAcceptErrorDuringShutdown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			listener := &shutdownAcceptListener{
-				Listener:      listenLoopback(t),
-				acceptEntered: make(chan struct{}),
-				closed:        make(chan struct{}),
-				err:           tc.acceptErr,
+				Listener:       listenLoopback(t),
+				acceptEntered:  make(chan struct{}),
+				acceptReleased: make(chan struct{}),
+				err:            tc.acceptErr,
 			}
 			cancel, await := serveListener(t, listener, http.NotFoundHandler())
 			select {
@@ -319,11 +323,30 @@ func TestServeRetriesTemporaryAcceptError(t *testing.T) {
 }
 
 func TestServeDrainsActiveScrape(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	tel, err := telemetry.New(t.Context(), telemetry.Options{
+		ServiceName: "accounts-api",
+		Stdout:      io.Discard,
+		LookupEnv:   func(string) (string, bool) { return "", false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tel.Shutdown(context.Background()); err != nil {
+			t.Errorf("telemetry shutdown: %v", err)
+		}
+	})
+	metricsHandler := tel.MetricsHandler(nil)
+
 	for _, tc := range []struct {
-		name      string
-		expires   bool
-		acceptErr error
+		name               string
+		expires            bool
+		acceptErr          error
+		listenerFailsFirst bool
 	}{
+		{name: "listener fails before cancellation", acceptErr: errPermanentAccept, listenerFailsFirst: true},
 		{name: "deadline expires", expires: true},
 		{name: "deadline expires with permanent accept failure", expires: true, acceptErr: errPermanentAccept},
 		{name: "scrape finishes during drain"},
@@ -335,24 +358,29 @@ func TestServeDrainsActiveScrape(t *testing.T) {
 			var serverListener net.Listener = closeObservedListener{listener, draining}
 			if tc.acceptErr != nil {
 				serverListener = &shutdownAcceptListener{
-					Listener:      serverListener,
-					acceptEntered: make(chan struct{}),
-					closed:        make(chan struct{}),
-					err:           tc.acceptErr,
-					acceptScrape:  true,
+					Listener:       serverListener,
+					acceptEntered:  make(chan struct{}),
+					acceptReleased: make(chan struct{}),
+					err:            tc.acceptErr,
+					acceptScrape:   true,
 				}
 			}
 			started := make(chan struct{})
 			release := make(chan struct{})
 			releaseHandler := sync.OnceFunc(func() { close(release) })
-			const metricsBody = "probe_metric 1\n"
-			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(started)
-				<-release
-				_, _ = io.WriteString(w, metricsBody)
+				select {
+				case <-release:
+					metricsHandler.ServeHTTP(w, r)
+				case <-r.Context().Done():
+				}
 			})
 			cancel, await := serveListener(t, serverListener, handler)
 			t.Cleanup(releaseHandler)
+			if gated, ok := serverListener.(*shutdownAcceptListener); ok {
+				t.Cleanup(gated.releaseAccept)
+			}
 
 			conn, err := net.DialTimeout("tcp", listener.Addr().String(), requestTimeout)
 			if err != nil {
@@ -376,26 +404,31 @@ func TestServeDrainsActiveScrape(t *testing.T) {
 				case <-time.After(requestTimeout):
 					t.Fatal("metrics listener did not enter its second Accept")
 				}
+				if tc.listenerFailsFirst {
+					gated.releaseAccept()
+				}
 			}
 
-			cancel()
+			if !tc.listenerFailsFirst {
+				cancel()
+			}
 			select {
 			case <-draining:
 			case <-time.After(requestTimeout):
-				t.Fatal("metrics listener did not close at the start of the drain")
+				t.Fatal("metrics listener did not close")
 			}
-			if !tc.expires {
+			if !tc.expires && !tc.listenerFailsFirst {
 				releaseHandler()
 			}
 			serveErr := await()
 
-			if tc.expires {
-				if !errors.Is(serveErr, context.DeadlineExceeded) {
-					t.Errorf("metrics Serve error = %v, want the drain deadline error", serveErr)
-				}
-				if tc.acceptErr != nil && !errors.Is(serveErr, tc.acceptErr) {
-					t.Errorf("metrics Serve error = %v, want the permanent Accept error too", serveErr)
-				}
+			if tc.expires && !errors.Is(serveErr, context.DeadlineExceeded) {
+				t.Errorf("metrics Serve error = %v, want the drain deadline error", serveErr)
+			}
+			if tc.acceptErr != nil && !errors.Is(serveErr, tc.acceptErr) {
+				t.Errorf("metrics Serve error = %v, want the permanent Accept error", serveErr)
+			}
+			if tc.expires || tc.listenerFailsFirst {
 				if err := conn.SetReadDeadline(time.Now().Add(requestTimeout)); err != nil {
 					t.Fatal(err)
 				}
@@ -415,8 +448,11 @@ func TestServeDrainsActiveScrape(t *testing.T) {
 			}
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
-			if err != nil || resp.StatusCode != http.StatusOK || string(body) != metricsBody {
-				t.Fatalf("scrape response = (%d, %q, %v), want (200, %q, nil)", resp.StatusCode, body, err, metricsBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "go_goroutine_count") {
+				t.Fatalf("scrape returned status %d, want 200 with go_goroutine_count", resp.StatusCode)
 			}
 		})
 	}
