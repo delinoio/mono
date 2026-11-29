@@ -64,6 +64,7 @@ import {
   MOCK_USER,
   MockBillingState,
 } from "../src/mock/mock-api.ts";
+import { createApiTransport } from "../src/api.ts";
 import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
@@ -600,6 +601,10 @@ export function createMockTransport(): Transport {
       organization: { organizationId: MOCK_IDS.acme },
     }));
   });
+  const binaryDetail = createApiTransport(
+    window.location.origin,
+    async () => "e2e-detail-token",
+  );
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
@@ -617,6 +622,19 @@ export function createMockTransport(): Transport {
         const requests = JSON.parse(sessionStorage.getItem(key) ?? "[]");
         requests.push({ method: method.name, organizationId, snapshotId });
         sessionStorage.setItem(key, JSON.stringify(requests));
+      }
+      if (
+        (method.name === "GetSandbox" || method.name === "GetDevice") &&
+        sessionStorage.getItem("ownsand-e2e-empty-detail") === method.name
+      ) {
+        return binaryDetail.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
       }
       if (method.name === "ListSnapshots" || method.name === "ListTemplates") {
         const key = `ownsand-e2e-hold-initial-${method.name}`;

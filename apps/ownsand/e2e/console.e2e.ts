@@ -289,6 +289,111 @@ describe("organizations", () => {
   });
 });
 
+describe("binary detail replies", () => {
+  function allowDetailReply(key: string) {
+    sessionStorage.removeItem(key);
+    return true;
+  }
+
+  for (const { method, segment, id, heading, action } of [
+    {
+      method: "GetSandbox",
+      segment: "sandboxes",
+      id: "0193a000-0000-7000-8000-0000000000a1",
+      heading: "Sandbox",
+      action: "Pause",
+    },
+    {
+      method: "GetDevice",
+      segment: "devices",
+      id: BUILD_BOX,
+      heading: "build-box-1",
+      action: "Remove device",
+    },
+  ]) {
+    test(`offers retry for empty ${method} replies and keeps loaded detail`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const key = "ownsand-e2e-empty-detail";
+      const detail = screen.getByRole("heading", heading, { level: 1 });
+      const detailAction = screen.getByRole("button", action);
+      const navigation = screen.getByRole("navigation", "Organization");
+      const retry = screen.getByRole("button", "Try again");
+      const refreshError = screen.getByText(/The last refresh failed/);
+
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate(
+        ({ key, method }) => {
+          sessionStorage.setItem(key, method);
+          return true;
+        },
+        { key, method },
+      );
+      await app.open(`/orgs/${ACME}/${segment}/${id}`);
+
+      await expect(
+        screen.getByText("Something went wrong. Try again."),
+      ).toBeVisible();
+      await expect(detail).toBeHidden();
+      await expect(navigation).toBeVisible();
+      await app.screenshot(`${method}-empty-initial`);
+
+      await browser.evaluate(allowDetailReply, key);
+      await retry.tap();
+      await expect(detail).toBeVisible();
+      await expect(retry).toBeHidden();
+
+      await browser.evaluate(
+        async ({ key, method }) => {
+          sessionStorage.setItem(key, method);
+          const now = Date.now;
+          // Make the loaded detail stale for the visibility refresh.
+          Date.now = () => now() + 11_000;
+          try {
+            window.dispatchEvent(new Event("visibilitychange"));
+            await Promise.resolve();
+          } finally {
+            Date.now = now;
+          }
+          return true;
+        },
+        { key, method },
+      );
+
+      await expect(refreshError).toBeVisible();
+      await expect(detail).toBeVisible();
+      await expect(detailAction).toBeVisible();
+      await expect(navigation).toBeVisible();
+      await app.screenshot(`${method}-empty-refresh`);
+
+      await browser.evaluate(allowDetailReply, key);
+      await retry.tap();
+      await expect(refreshError).toBeHidden();
+      await expect(detail).toBeVisible();
+      await expect(retry).toBeHidden();
+      await app.screenshot(`${method}-recovered`);
+
+      await app.open(
+        `/orgs/${ACME}/${segment}/0193a000-0000-7000-8000-0000000000ff`,
+      );
+      await expect(
+        screen.getByText(
+          "It was not found, or you no longer have access to it.",
+        ),
+      ).toBeVisible();
+      await expect(detail).toBeHidden();
+      await expect(retry).toBeHidden();
+      await expect(navigation).toBeVisible();
+    });
+  }
+});
+
 describe("organization list errors", () => {
   const refreshNotice = /The last refresh failed/;
   const listName = "Your organizations";
