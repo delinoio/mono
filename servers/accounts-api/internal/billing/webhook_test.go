@@ -197,7 +197,7 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 		go func() {
 			response <- f.deliver(body, signature)
 		}()
-		f.waitForAccountLockWait()
+		f.waitForAccountLockWait(int32(tx.Conn().PgConn().PID()))
 		f.clock.Set(*blocked.SuspendTime)
 		if workerSuspends {
 			// Use the holding transaction to record the suspension before

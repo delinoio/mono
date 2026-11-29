@@ -36,10 +36,10 @@ func TestQueueExpiryNoticesSkipsGrantThatExpiresWhileWaitingForLocks(t *testing.
 	expire := GrantExpireTime(f.clock.Now())
 	f.clock.Set(expire.Add(-time.Hour))
 
-	release := f.holdAccountLock(acct)
+	holderPID, release := f.holdAccountLock(acct)
 	result := make(chan error, 1)
 	go func() { result <- f.s.QueueExpiryNotices(ctx()) }()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(expire.Add(time.Second))
 	release()
 	if err := <-result; err != nil {
@@ -75,10 +75,10 @@ func TestQueueExpiryNoticesQueuesOneNoticeForFutureExpiry(t *testing.T) {
 	expire := GrantExpireTime(f.clock.Now())
 	f.clock.Set(expire.Add(-time.Hour))
 
-	release := f.holdAccountLock(acct)
+	holderPID, release := f.holdAccountLock(acct)
 	result := make(chan error, 1)
 	go func() { result <- f.s.QueueExpiryNotices(ctx()) }()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(expire.Add(-time.Minute))
 	release()
 	if err := <-result; err != nil {
@@ -123,12 +123,12 @@ func TestExpireGrantsUsesPostLockTime(t *testing.T) {
 
 			// Only the first grant is due when the worker selects the account.
 			f.clock.Set(firstExpiry.Add(time.Second))
-			release := f.holdAccountLock(acct)
+			holderPID, release := f.holdAccountLock(acct)
 			workerCtx, cancel := context.WithTimeout(ctx(), 30*time.Second)
 			defer cancel()
 			result := make(chan error, 1)
 			go func() { result <- f.s.ExpireGrants(workerCtx) }()
-			f.waitForAccountLockWait()
+			f.waitForAccountLockWait(holderPID)
 			postLockTime := secondExpiry.Add(tc.offset)
 			f.clock.Set(postLockTime)
 			release()

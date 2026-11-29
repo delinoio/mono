@@ -5,10 +5,10 @@ package billing
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,79 +18,122 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
-// holdAccountLock locks the billing account row in a transaction on its own
-// connection and keeps it until the returned release function runs. The test
-// cleanup releases it too, so a failed test never leaves a lock behind.
-func (f *fixture) holdAccountLock(accountID string) (release func()) {
+// holdAccountLock returns the backend PID of the transaction that holds the
+// account row lock. Cleanup releases the lock if the test fails.
+func (f *fixture) holdAccountLock(accountID string) (pid int32, release func()) {
 	f.t.Helper()
-	locked := make(chan error, 1)
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if _, err := lockAccount(ctx(), tx, accountID); err != nil {
-				return err
-			}
-			locked <- nil
-			<-stop
-			return nil
-		})
-		if err != nil {
-			select {
-			case locked <- err:
-			default:
-			}
-		}
-	}()
-	if err := <-locked; err != nil {
+	lockCtx, cancel := context.WithTimeout(ctx(), 20*time.Second)
+	defer cancel()
+	tx, err := f.db.Pool.Begin(lockCtx)
+	if err != nil {
 		f.t.Fatal(err)
 	}
-	var once sync.Once
 	release = func() {
-		once.Do(func() {
-			close(stop)
-			<-done
-		})
+		releaseCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := tx.Rollback(releaseCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			f.t.Errorf("release billing account lock: %v", err)
+		}
 	}
 	f.t.Cleanup(release)
-	return release
+	if _, err := lockAccount(lockCtx, tx, accountID); err != nil {
+		f.t.Fatal(err)
+	}
+	return int32(tx.Conn().PgConn().PID()), release
 }
 
-// waitForAccountLockWait returns once a database session waits for a row
-// lock, which is the state of a webhook that has read its clock and waits
-// for the billing account. It polls the session state without a fixed
-// delay between the lock hand-over and the check, and gives up after the
-// timeout.
-func (f *fixture) waitForAccountLockWait() {
+func (f *fixture) waitForAccountLockWait(holderPID int32) {
 	f.t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx(), 20*time.Second)
 	defer cancel()
+	if err := f.observeAccountLockWait(waitCtx, holderPID); err != nil {
+		f.t.Fatal(err)
+	}
+}
 
+// observeAccountLockWait polls for a session blocked by the lock holder.
+func (f *fixture) observeAccountLockWait(waitCtx context.Context, holderPID int32) (err error) {
 	// The lock holder and waiter can occupy every pooled connection.
 	conn, err := pgx.ConnectConfig(waitCtx, f.db.Pool.Config().ConnConfig)
 	if err != nil {
-		f.t.Fatalf("connect PostgreSQL lock observer: %v", err)
+		return fmt.Errorf("connect PostgreSQL lock observer: %w", err)
 	}
 	defer func() {
 		// The observation may have exhausted waitCtx.
 		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
 		defer cancel()
-		if err := conn.Close(closeCtx); err != nil {
-			f.t.Errorf("close PostgreSQL lock observer: %v", err)
+		if closeErr := conn.Close(closeCtx); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close PostgreSQL lock observer: %w", closeErr))
 		}
 	}()
 
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
 	for {
-		var waiting int
-		if err := conn.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			f.t.Fatalf("query PostgreSQL lock waits: %v", err)
+		var waiting bool
+		if err := conn.QueryRow(waitCtx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+				AND $1 = ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&waiting); err != nil {
+			if waitCtx.Err() != nil {
+				return waitCtx.Err()
+			}
+			return fmt.Errorf("query PostgreSQL lock waits: %w", err)
 		}
-		if waiting > 0 {
-			return
+		if waiting {
+			return nil
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		case <-poll.C:
+		}
+	}
+}
+
+func TestAccountLockObserverIgnoresUnrelatedWaiter(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	target, unrelated := f.account(), f.account()
+	targetPID, _ := f.holdAccountLock(target)
+	unrelatedPID, releaseUnrelated := f.holdAccountLock(unrelated)
+
+	// Use a direct connection for the unrelated waiter so both holders can
+	// keep their pooled connections while the unrelated waiter is blocked.
+	waiterCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	conn, err := pgx.ConnectConfig(waiterCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- pgx.BeginFunc(waiterCtx, conn, func(tx pgx.Tx) error {
+			return LockAccount(waiterCtx, tx, unrelated)
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close unrelated waiter: %v", err)
+		}
+	}()
+
+	// Confirm the unrelated waiter is blocked before observing the target.
+	f.waitForAccountLockWait(unrelatedPID)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancelWait()
+	if err := f.observeAccountLockWait(waitCtx, targetPID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("observe target account lock: %v, want deadline exceeded", err)
+	}
+
+	releaseUnrelated()
+	if err := <-done; err != nil {
+		t.Fatalf("unrelated waiter after lock release: %v", err)
 	}
 }
 
@@ -155,10 +198,10 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 				return nil
 			}
 
-			release := f.holdAccountLock(acct)
+			holderPID, release := f.holdAccountLock(acct)
 			result := make(chan error, 1)
 			go func() { result <- deliver(eventID, eventTime) }()
-			f.waitForAccountLockWait()
+			f.waitForAccountLockWait(holderPID)
 			f.clock.Set(accountingTime)
 			release()
 			if err := <-result; err != nil {
@@ -227,12 +270,12 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 // then releases the lock. It returns the status of the webhook.
 func (f *fixture) refundWhileGrantExpires(acct, txn, adjustmentID string, cents int64, clockAfterWait time.Time) int {
 	f.t.Helper()
-	release := f.holdAccountLock(acct)
+	holderPID, release := f.holdAccountLock(acct)
 	status := make(chan int, 1)
 	go func() {
 		status <- f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment(adjustmentID, "refund", "approved", txn, cents))
 	}()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(clockAfterWait)
 	release()
 	return <-status
