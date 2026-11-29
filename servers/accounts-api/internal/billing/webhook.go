@@ -423,8 +423,10 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		if granted == 0 {
 			s.logger.LogAttrs(ctx, slog.LevelError, "billing_subscription_credit_skipped", attrs...)
 		} else if granted < SubscriptionCreditUSDMicros && out.Grant != nil {
-			s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_subscription_credit_reduced",
-				append(attrs, slog.Int64("granted_usd_micros", granted))...)
+			attrs = append(attrs, slog.Int64("granted_usd_micros", out.Grant.Amount))
+			observations.pending = append(observations.pending, func() {
+				s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_subscription_credit_reduced", attrs...)
+			})
 		}
 		if source == accountSourceCustomData {
 			// The custom data of a checkout that the browser opened can name

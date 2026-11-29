@@ -5,7 +5,9 @@ package billing
 import (
 	"encoding/json"
 	"io"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
@@ -102,6 +104,52 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReducedSubscriptionCreditWarningRequiresCommit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	txnID := f.checkout(acct)
+	logs := f.captureLogs()
+	payment := paddletest.Transaction(paddletest.TransactionData{
+		ID: txnID, SubscriptionID: "sub_checkout", Origin: paddle.OriginWeb, PriceID: priceID,
+		SubtotalCents: 1000, DiscountCents: 400,
+	})
+	body := paddletest.Event("evt_reduced", paddle.EventTransactionCompleted, f.clock.Now(), payment)
+	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+
+	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_payment_commit() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RAISE EXCEPTION 'injected payment commit failure'; END $$;
+		CREATE CONSTRAINT TRIGGER fail_payment_commit AFTER UPDATE ON paddle_events
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_payment_commit()`); err != nil {
+		t.Fatal(err)
+	}
+	const warning = `"msg":"billing_subscription_credit_reduced"`
+	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
+		t.Fatalf("failed payment status = %d, want 500", code)
+	}
+	f.wantLedger(acct)
+	if strings.Contains(logs.String(), warning) {
+		t.Fatal("reduced credit warning emitted for a rolled-back grant")
+	}
+
+	if _, err := f.db.Pool.Exec(ctx(), `DROP TRIGGER fail_payment_commit ON paddle_events`); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.deliver(body, sig); code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", code)
+	}
+	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 6 * usd, 6 * usd})
+	if got := strings.Count(logs.String(), warning); got != 1 {
+		t.Fatalf("reduced credit warnings after retry = %d, want 1", got)
+	}
+	if code := f.deliver(body, sig); code != http.StatusOK {
+		t.Fatalf("replay status = %d, want 200", code)
+	}
+	if got := strings.Count(logs.String(), warning); got != 1 {
+		t.Fatalf("reduced credit warnings after replay = %d, want 1", got)
 	}
 }
 
