@@ -32,11 +32,15 @@ const (
 	SubscriptionStatus_SUBSCRIPTION_STATUS_UNSPECIFIED SubscriptionStatus = 0
 	// The billing account never had a subscription.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_NONE SubscriptionStatus = 1
-	// StartSubscription created a checkout transaction, and no verified
-	// webhook confirmed the first payment yet.
+	// StartSubscription created a checkout transaction. The server is waiting
+	// for a verified webhook that confirms the recorded checkout. See
+	// StartSubscription for the events that can activate it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PENDING SubscriptionStatus = 2
-	// The subscription is paid for the current period. It stays ACTIVE until
-	// current_period_end also when cancel_at_period_end is true.
+	// The server considers the subscription active. A verified
+	// subscription.created can activate a checkout before the server posts
+	// its credit grant. A completed checkout with no eligible credit also has
+	// no grant. A scheduled cancellation keeps the subscription ACTIVE until
+	// current_period_end.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE SubscriptionStatus = 3
 	// A renewal payment failed, and Paddle retries it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE SubscriptionStatus = 4

@@ -37,9 +37,8 @@ import { can, Permission } from "../../roles.ts";
 import { uuidV7 } from "../../uuid.ts";
 
 /**
- * How often the overview reads a `PENDING` subscription again. A subscription
- * leaves `PENDING` only when the verified payment webhook reaches the server,
- * which the page cannot observe except by reading the subscription.
+ * How often the overview reads the stored status of a `PENDING` subscription.
+ * A verified subscription creation or checkout payment can activate it.
  */
 export const PENDING_SUBSCRIPTION_POLL_MS = 2000;
 
@@ -240,12 +239,10 @@ function SubscriptionCard() {
   );
   const refresh = () => invalidateServices(queryClient, CreditService);
 
-  // The payment webhook confirms the subscription and adds the first credit
-  // grant on the server. When the polled status leaves PENDING, read the
-  // balance and the credit grants again so that Top up and the grants update
-  // without a reload. This runs once per transition: the previous status is
-  // kept per billing account, so switching accounts and a read that has no
-  // data yet never count as a transition.
+  // When the stored status leaves PENDING, refresh the Top up action, the
+  // balance and any posted grants. The server may set ACTIVE before the
+  // payment webhook posts eligible credit. This runs once per transition
+  // within a billing account when the read has a status.
   const polledStatus = subscription.data?.subscription?.status;
   const previous = useRef<
     { accountId: string; status?: SubscriptionStatus } | undefined
@@ -302,8 +299,7 @@ function SubscriptionCard() {
       // A stale request still refreshes the reads of its own account.
       await refresh();
       if (signal?.aborted) return;
-      // The subscription stays PENDING until the verified payment webhook,
-      // so the page reads it again when the checkout closes.
+      // Read the stored subscription status again when checkout closes.
       await checkout.open(
         res.paddleTransactionId,
         () => void refresh(),
