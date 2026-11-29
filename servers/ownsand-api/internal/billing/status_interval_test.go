@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 )
@@ -71,6 +73,95 @@ func TestRecoveryAndNewBlockBetweenPollsRestartsTheClock(t *testing.T) {
 	}
 	if got := st.Confirmed(second.Add(billing.SuspendAfter)); got != billing.PhaseSuspended {
 		t.Fatalf("at the second deadline = %v, want SUSPENDED", got)
+	}
+}
+
+func TestRecoveryWithCachedRemoteBlockStart(t *testing.T) {
+	t.Parallel()
+	localStart := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
+	linkTime := localStart.Add(71*time.Hour + 59*time.Minute)
+	oldDeadline := localStart.Add(72 * time.Hour)
+
+	recoveryAt := func(delta int64) func(int64) int64 {
+		return func(sequence int64) int64 { return sequence + delta }
+	}
+	for _, tc := range []struct {
+		name           string
+		cachedOffset   time.Duration
+		reportedOffset time.Duration
+		lastAllowed    func(int64) int64
+		missingStart   bool
+		remotePhase    accountsv1.BillingStatus
+		wantNewStart   bool
+	}{
+		{name: "equal timestamp", lastAllowed: recoveryAt(2), remotePhase: remoteBlocked, wantNewStart: true},
+		{name: "older timestamp", cachedOffset: 10 * time.Millisecond, lastAllowed: recoveryAt(2), remotePhase: remoteBlocked, wantNewStart: true},
+		{name: "equal timestamp without recovery", remotePhase: remoteBlocked},
+		{name: "recovery at cached sequence", lastAllowed: recoveryAt(0), remotePhase: remoteBlocked},
+		{name: "recovery at incoming sequence", lastAllowed: recoveryAt(3), remotePhase: remoteBlocked},
+		{name: "missing timestamp", lastAllowed: recoveryAt(2), missingStart: true, remotePhase: remoteBlocked},
+		{name: "later timestamp without recovery", reportedOffset: time.Second, remotePhase: remoteBlocked, wantNewStart: true},
+		{name: "explicit suspension after recovery", lastAllowed: recoveryAt(2), remotePhase: remoteSuspended, wantNewStart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStatusFixture(t, localStart)
+			f.addOrg(t, org1)
+			f.clock.Set(linkTime)
+			cachedRemote := linkTime.Add(tc.cachedOffset)
+			f.fake.SetAccountStatus(accountA, remoteBlocked, cachedRemote)
+			cached := f.link(t, org1, accountA)
+			if cached.Sequence <= 0 || !equalTime(cached.BlockedSince, localStart) || !equalTime(cached.RemoteBlockedSince, cachedRemote) {
+				t.Fatalf("first link did not preserve the local block start: %+v", cached)
+			}
+
+			next := &accountsv1.OrganizationBillingStatus{
+				Service: billing.ServiceID, OrganizationId: org1, BillingAccountId: accountA,
+				Status: tc.remotePhase, Sequence: cached.Sequence + 3,
+			}
+			if tc.lastAllowed != nil {
+				next.LastAllowedSequence = tc.lastAllowed(cached.Sequence)
+			}
+			reportedStart := linkTime.Add(tc.reportedOffset)
+			wantRemote := cachedRemote
+			if !tc.missingStart {
+				next.BlockedSince = timestamppb.New(reportedStart)
+				wantRemote = reportedStart
+			}
+
+			wantStart, wantPhase := localStart, billing.PhaseSuspended
+			if tc.wantNewStart {
+				wantStart = reportedStart
+				if tc.remotePhase == remoteBlocked {
+					wantPhase = billing.PhaseBlocked
+				}
+			}
+			wantDeadline := wantStart.Add(72 * time.Hour)
+			check := func() billing.Status {
+				t.Helper()
+				st := f.load(t, org1)
+				if st.Sequence != next.Sequence || st.Phase != wantPhase || !equalTime(st.BlockedSince, wantStart) ||
+					!equalTime(st.RemoteBlockedSince, wantRemote) || !st.SuspendTime().Equal(wantDeadline) {
+					t.Fatalf("cached status = %+v, deadline %v; want phase %v, local start %v, remote start %v, deadline %v",
+						st, st.SuspendTime(), wantPhase, wantStart, wantRemote, wantDeadline)
+				}
+				return st
+			}
+
+			f.clock.Set(linkTime.Add(65 * time.Second))
+			f.statuses.ApplyReportStatuses(t.Context(), []*accountsv1.OrganizationBillingStatus{next})
+			st := check()
+			if wantPhase == billing.PhaseBlocked {
+				if st.Confirmed(oldDeadline) != billing.PhaseBlocked ||
+					st.Confirmed(wantDeadline.Add(-time.Microsecond)) != billing.PhaseBlocked ||
+					st.Confirmed(wantDeadline) != billing.PhaseSuspended {
+					t.Fatal("the 72-hour grace period did not use the new block start")
+				}
+			}
+
+			f.clock.Advance(time.Minute)
+			f.statuses.ApplyReportStatuses(t.Context(), []*accountsv1.OrganizationBillingStatus{next})
+			check()
+		})
 	}
 }
 

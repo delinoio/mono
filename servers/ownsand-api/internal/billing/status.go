@@ -274,10 +274,10 @@ func LogChange(ctx context.Context, logger *slog.Logger, c Change) {
 // mergeRemote returns st with the delino-accounts status r applied at now.
 // While the organization stays in the same non-payment interval, the earlier
 // block start is kept, so a link, a repeated poll or a BLOCKED to SUSPENDED
-// change never restarts the 3-day period. A later reported block start
-// identifies a new interval. If an upgraded row has no remote block start,
-// a recovery between the cached and incoming sequences also identifies a
-// new interval. It reports false for a status without a known value.
+// change never restarts the 3-day period. A reported block start identifies
+// a new interval if it is later than the cached remote start or Accounts
+// recorded a recovery between the cached and incoming sequences.
+// It reports false for a status without a known value.
 func mergeRemote(st Status, r *accountsv1.OrganizationBillingStatus, now time.Time) (Status, bool) {
 	next := st
 	next.Sequence = r.GetSequence()
@@ -291,14 +291,12 @@ func mergeRemote(st Status, r *accountsv1.OrganizationBillingStatus, now time.Ti
 		newInterval := false
 		if r.GetBlockedSince() != nil {
 			start = r.GetBlockedSince().AsTime().UTC()
-			if st.RemoteBlockedSince != nil {
-				newInterval = start.After(*st.RemoteBlockedSince)
-			} else {
-				// Sequence zero is an initial link. It keeps the earlier
-				// local block start even if Accounts reports a past recovery.
-				recovered := r.GetLastAllowedSequence()
-				newInterval = st.Sequence > 0 && st.Sequence < recovered && recovered < next.Sequence
-			}
+			// Sequence zero represents an initial link, so a recovery
+			// recorded before that link cannot reset its local block start.
+			recovered := r.GetLastAllowedSequence()
+			interveningRecovery := st.Sequence > 0 && st.Sequence < recovered && recovered < next.Sequence
+			laterRemoteStart := st.RemoteBlockedSince != nil && start.After(*st.RemoteBlockedSince)
+			newInterval = interveningRecovery || laterRemoteStart
 			remoteStart := start
 			next.RemoteBlockedSince = &remoteStart
 		}
