@@ -202,7 +202,7 @@ export function OrganizationSettingsPage() {
 
 function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { organizationId } = useOrg();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const profiles = useRunnerProfiles(organizationId);
   const [saved] = useState(() => draftFromSettings(settings));
@@ -215,6 +215,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     },
   );
   const change = settingsUpdate(saved, draft);
+  const formatNumber = new Intl.NumberFormat(lang).format;
   // A successful save reloads the settings and remounts the form with the
   // saved values, so edits made while a save is pending would be lost.
   const saving = update.isPending;
@@ -286,7 +287,10 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           error={
             errors.pauseDelay === undefined
               ? undefined
-              : t(errors.pauseDelay, LIMITS)
+              : t(errors.pauseDelay, {
+                  minMinutes: formatNumber(LIMITS.minMinutes),
+                  maxMinutes: formatNumber(LIMITS.maxMinutes),
+                })
           }
         />
         <Select

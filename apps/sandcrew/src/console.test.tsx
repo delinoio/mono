@@ -1268,6 +1268,33 @@ describe("settings", () => {
     expect(await screen.findByText("Settings saved")).toBeTruthy();
   });
 
+  test.each([
+    ["1", 60n],
+    ["1440", 86400n],
+  ])(
+    "sends the pause delay boundary %s as seconds",
+    async (minutes, seconds) => {
+      const { transport, calls } = recording(
+        createMockTransport({ agentStepMs: 5 }),
+      );
+      renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+      const delay = await screen.findByRole("textbox", {
+        name: "Pause delay in minutes",
+      });
+      await type(delay, minutes);
+      await act(async () => fireEvent.blur(delay));
+      await click(screen.getByRole("button", { name: "Save settings" }));
+
+      expect(
+        calls.find((call) => call.method === "UpdateOrganizationSettings")
+          ?.input,
+      ).toMatchObject({
+        settings: { pauseDelay: { seconds } },
+        updateMask: { paths: ["pause_delay"] },
+      });
+    },
+  );
+
   test("compares edits with the latest save, even within one second", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -1359,7 +1386,7 @@ describe("settings", () => {
     await click(screen.getByRole("button", { name: "Save settings" }));
     expect(
       await screen.findByText(
-        "Enter a whole number of minutes from 1 to 1440.",
+        "Enter a whole number of minutes from 1 to 1,440.",
       ),
     ).toBeTruthy();
   });
