@@ -707,6 +707,71 @@ describe("brand colors", () => {
     await browser.evaluate(installColorKit());
   };
 
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const { platform, label, shortcut } of [
+      { platform: "MacIntel", label: "⌘K", shortcut: "Meta+k" },
+      { platform: "Linux x86_64", label: "CtrlK", shortcut: "Control+k" },
+    ]) {
+      test(`keeps the ${label} search shortcut readable in ${colorScheme} mode`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width: 1440, height: 900 });
+        await browser.emulateMedia({ colorScheme });
+        await browser.addInitScript((platform) => {
+          Object.defineProperty(navigator, "platform", { value: platform });
+        }, platform);
+        await app.open("/");
+        await browser.evaluate(installColorKit());
+
+        await expect
+          .poll(() =>
+            browser.evaluate(() =>
+              document.documentElement.classList.contains("rp-dark"),
+            ),
+          )
+          .toBe(colorScheme === "dark");
+        const selector = ".rp-search-button__hotkey";
+        const hotkey = browser.locator(selector);
+        await expect(hotkey).toBeVisible();
+        await expect(hotkey).toHaveText(label);
+        const readStyle = () =>
+          browser.evaluate((selector) => {
+            const element = document.querySelector(selector);
+            if (!element) throw new Error("Missing search shortcut label");
+            const { colorKit: kit } = window as unknown as {
+              colorKit: ColorKit;
+            };
+            const { color, backgroundColor, opacity } =
+              getComputedStyle(element);
+            const surface = kit.over(
+              kit.parse(backgroundColor),
+              kit.resolve("--rp-c-bg"),
+            );
+            return {
+              opacity: Number(opacity),
+              contrast: kit.ratio(kit.over(kit.parse(color), surface), surface),
+            };
+          }, selector);
+        await expect.poll(async () => (await readStyle()).opacity).toBe(1);
+        const { contrast } = await readStyle();
+        expect(
+          contrast,
+          `${label} in ${colorScheme} mode`,
+        ).toBeGreaterThanOrEqual(4.5);
+        await app.screenshot(
+          `search-shortcut-${label === "⌘K" ? "cmd" : "ctrl"}-${colorScheme}`,
+        );
+
+        await browser.keyboard.press(shortcut);
+        await expect(
+          screen.getByRole("textbox", "Search", { exact: true }),
+        ).toBeFocused();
+      });
+    }
+  }
+
   const readSearchResults = () =>
     function () {
       const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
