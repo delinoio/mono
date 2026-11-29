@@ -47,7 +47,9 @@ export function SnapshotsPage() {
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const refresh = () => invalidateServices(queryClient, SnapshotService);
+  const refresh = () => {
+    void invalidateServices(queryClient, SnapshotService);
+  };
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
   const exportSnapshot = useMutation(SnapshotService.method.exportSnapshot, {
@@ -57,15 +59,23 @@ export function SnapshotsPage() {
     onSuccess: refresh,
   });
   const createTemplate = useMutation(SnapshotService.method.createTemplate, {
-    onSuccess: async (_, { organizationId: submittedOrganizationId }) => {
-      if (submittedOrganizationId !== undefined) {
-        await cancelUncachedList(
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+      if (submittedOrganizationId === undefined) {
+        refresh();
+        return;
+      }
+      void Promise.all([
+        cancelUncachedList(
           queryClient,
           templateListOptions(transport, submittedOrganizationId, "management")
             .queryKey,
-        );
-      }
-      return refresh();
+        ),
+        cancelUncachedList(
+          queryClient,
+          templateListOptions(transport, submittedOrganizationId, "picker")
+            .queryKey,
+        ),
+      ]).then(refresh);
     },
   });
   const deleteTemplate = useMutation(SnapshotService.method.deleteTemplate, {

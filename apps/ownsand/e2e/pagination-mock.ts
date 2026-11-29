@@ -153,8 +153,7 @@ async function holdOrganizationRefreshStep(step: "list" | "mutation") {
   sessionStorage.setItem(key, "released");
 }
 
-function holdTemplateRequest(request: "first-page" | "create") {
-  const key = `ownsand-e2e-template-${request}`;
+function holdRequest(key: string) {
   return new Promise<void>((resolve) => {
     window.addEventListener(`${key}-release`, () => resolve(), { once: true });
     sessionStorage.setItem(key, "held");
@@ -474,8 +473,9 @@ export function createMockTransport(): Transport {
     sessionStorage.getItem(templateSourceStateKey) !== null;
   let templateSource: Snapshot | undefined;
   const pageBilling = methodName === "ListLinkableBillingAccounts";
-  const holdTemplateFirstPage =
-    sessionStorage.getItem("ownsand-e2e-template-first-page") === "hold";
+  const templateFirstPage = "ownsand-e2e-template-first-page";
+  const holdTemplateCreate =
+    sessionStorage.getItem(templateFirstPage) === "hold";
   let heldTemplateFirstPage = false;
   const credentialList = sessionStorage.getItem(
     "ownsand-e2e-credential-method",
@@ -655,6 +655,17 @@ export function createMockTransport(): Transport {
           return response;
         }
       }
+      const writeKey = `ownsand-e2e-hold-write-${method.name}`;
+      if (sessionStorage.getItem(writeKey) === "hold") {
+        await holdRequest(writeKey);
+        if (sessionStorage.getItem(writeKey) === "denied") {
+          throw new ConnectError(
+            "Snapshot action denied",
+            Code.PermissionDenied,
+          );
+        }
+        sessionStorage.setItem(writeKey, "released");
+      }
       const staleTemplateDelete = "ownsand-e2e-stale-template-delete";
       if (
         method.name === "DeleteTemplate" &&
@@ -693,7 +704,11 @@ export function createMockTransport(): Transport {
           },
         };
       }
-      if (holdTemplateFirstPage && method.name === "ListTemplates") {
+      if (
+        method.name === "ListTemplates" &&
+        (heldTemplateFirstPage ||
+          sessionStorage.getItem(templateFirstPage) === "hold")
+      ) {
         const response = await base.unary(
           method,
           signal,
@@ -710,15 +725,12 @@ export function createMockTransport(): Transport {
 
         heldTemplateFirstPage = true;
         // Deliver the pre-create page even after cancellation.
-        await holdTemplateRequest("first-page");
-        sessionStorage.setItem("ownsand-e2e-template-first-page", "delivered");
-        return {
-          ...response,
-          message: { ...response.message, templates: [], nextPageToken: "" },
-        };
+        await holdRequest(templateFirstPage);
+        sessionStorage.setItem(templateFirstPage, "delivered");
+        return response;
       }
-      if (holdTemplateFirstPage && method.name === "CreateTemplate") {
-        await holdTemplateRequest("create");
+      if (holdTemplateCreate && method.name === "CreateTemplate") {
+        await holdRequest("ownsand-e2e-template-create");
         return base.unary(
           method,
           signal,
