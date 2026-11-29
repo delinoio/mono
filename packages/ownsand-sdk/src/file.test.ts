@@ -1368,14 +1368,10 @@ describe("file write", () => {
       const h = setup();
       // The first WriteFile response is held, so the test controls when the
       // acknowledgment reaches the SDK relative to the third source read.
-      let releaseAck!: () => void;
-      const ackHeld = new Promise<void>((resolve) => {
-        releaseAck = resolve;
-      });
-      let writeEntered!: () => void;
-      const writeEnteredSignal = new Promise<void>((resolve) => {
-        writeEntered = resolve;
-      });
+      const { promise: ackHeld, resolve: releaseAck } =
+        Promise.withResolvers<void>();
+      const { promise: writeEnteredSignal, resolve: writeEntered } =
+        Promise.withResolvers<void>();
       h.api.unary(RelayService, "WriteFile", async (req) => {
         writeEntered();
         await ackHeld;
@@ -1389,10 +1385,8 @@ describe("file write", () => {
       });
       const controller = new AbortController();
       let thirdReadStarted = false;
-      let signalThirdRead!: () => void;
-      const thirdReadSignal = new Promise<void>((resolve) => {
-        signalThirdRead = resolve;
-      });
+      const { promise: thirdReadSignal, resolve: signalThirdRead } =
+        Promise.withResolvers<void>();
       async function* source() {
         yield new Uint8Array(1 << 20);
         // The second piece completes the first chunk, which is then sent.

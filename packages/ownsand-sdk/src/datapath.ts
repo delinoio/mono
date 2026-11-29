@@ -162,16 +162,10 @@ export class DataPathSelector {
    */
   #createSetup(): { setup: SessionSetup; run: () => void } {
     const controller = new AbortController();
-    let resolve!: (session: PeerSession | undefined) => void;
-    let reject!: (error: unknown) => void;
-    const setup: SessionSetup = {
-      controller,
-      waiters: 0,
-      promise: new Promise<PeerSession | undefined>((res, rej) => {
-        resolve = res;
-        reject = rej;
-      }),
-    };
+    const { promise, resolve, reject } = Promise.withResolvers<
+      PeerSession | undefined
+    >();
+    const setup: SessionSetup = { controller, waiters: 0, promise };
     const clear = () => {
       if (this.#setup === setup) {
         this.#setup = undefined;

@@ -106,10 +106,7 @@ function gatedHandle(
 }
 
 function openGate() {
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    open = resolve;
-  });
+  const { promise: gate, resolve: open } = Promise.withResolvers<void>();
   return { gate, open };
 }
 
@@ -2286,8 +2283,7 @@ describe("exec handle iteration that ends early", () => {
 describe("a pending accessToken callback", () => {
   /** A token source whose promise the test settles by hand. */
   function deferredToken() {
-    let resolve!: (token: string) => void;
-    const promise = new Promise<string>((r) => (resolve = r));
+    const { promise, resolve } = Promise.withResolvers<string>();
     let calls = 0;
     return {
       accessToken: () => {
