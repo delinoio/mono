@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -18,6 +17,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { startProcessGroup } from "../ci/fixture-process.mjs";
 
 import {
   DevelopmentEnvironment,
@@ -53,6 +54,7 @@ const fakeInfisical = `#!/usr/bin/env node
 const { spawn } = require("node:child_process");
 const { appendFileSync, writeFileSync } = require("node:fs");
 const argsFile = process.env.FAKE_INFISICAL_ARGS;
+writeFileSync(argsFile + ".pid", String(process.pid));
 writeFileSync(
   argsFile,
   JSON.stringify({
@@ -64,7 +66,6 @@ writeFileSync(
 const mode = process.env.FAKE_INFISICAL_SIZE_MODE;
 if (mode) {
   const limit = 16 * 1024 * 1024;
-  writeFileSync(argsFile + ".pid", String(process.pid));
   if (mode === "exact") {
     const output = Buffer.alloc(limit, 0x20);
     output.write("[]");
@@ -133,13 +134,16 @@ if (process.argv[3] === "wait" || process.argv[3] === "stubborn") {
 // fixture as its repository root.
 function fixture(t, { config = null, cli = true, env = {} } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "with-infisical-")));
-  // Launchers started from this fixture register their teardown here. It runs
-  // before the directory is removed, because the teardown reads the command's
-  // start record from that directory and `t.after` hooks run in order.
+  // Stop the launchers before removing the files they use.
   const teardowns = [];
   t.after(async () => {
     try {
-      for (const teardown of teardowns.reverse()) await teardown();
+      const results = await Promise.allSettled(
+        teardowns.map((teardown) => teardown()),
+      );
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -187,69 +191,29 @@ function fixture(t, { config = null, cli = true, env = {} } = {}) {
   };
 }
 
-// Sends SIGKILL to a process or, for a negative ID, to a process group, and
-// ignores a target that is already gone.
-function forceKill(id) {
-  try {
-    process.kill(id, "SIGKILL");
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
-  }
-}
-
-// Starts the launcher in its own process group, as a terminal or Turborepo
-// starts a job, and collects its output. The fixture's teardown force-stops
-// the group, a command that left it, and the output pipes when the test ends
-// for any reason, for example when a readiness wait fails before the test
-// signals the launcher. Without it, the detached group and its pipes outlive
-// the failed test and keep the test runner from exiting.
+// Keep the group owner alive until teardown so it can stop descendants even
+// after the launcher exits.
 function startLauncher(f, args) {
-  const child = spawn(process.execPath, [f.launcher, ...args], {
-    cwd: f.packageDir,
-    env: f.env,
-    stdio: ["ignore", "pipe", "pipe"],
-    shell: false,
-    detached: true,
-  });
+  const { child, done, reap, signalGroup } = startProcessGroup(
+    process.execPath,
+    [f.launcher, ...args],
+    { cwd: f.packageDir, env: f.env },
+  );
+  child.stdin.end();
   let stdout = "";
-  let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
-  child.stderr.on("data", (chunk) => (stderr += chunk));
-  const exited = new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) =>
-      resolve({ code, signal, stdout, stderr }),
-    );
-  });
-  f.teardowns.push(async () => {
-    if (child.pid === undefined) return;
-    let commandPid = null;
-    try {
-      commandPid = JSON.parse(readFileSync(`${f.out}.start`, "utf8")).pid;
-    } catch {
-      // The command did not start, or its record is unreadable.
-    }
-    forceKill(-child.pid);
-    if (commandPid !== null) forceKill(commandPid);
-    // A survivor would keep the pipes open, so close them from this side.
-    child.stdout.destroy();
-    child.stderr.destroy();
-    let timer;
-    try {
-      await Promise.race([
-        exited,
-        new Promise((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("the launcher did not exit after SIGKILL")),
-            10_000,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  });
-  return { child, exited, output: () => stdout };
+  const exited = done.then(({ status, stdout, stderr }) => ({
+    code: status,
+    signal: child.signalCode,
+    stdout,
+    stderr,
+  }));
+  // A failed readiness check can end the test before it awaits the result.
+  exited.catch(() => {});
+  const stop = () =>
+    within(reap(), exitDeadlineMs, "the fixture group to stop");
+  f.teardowns.push(stop);
+  return { child, exited, output: () => stdout, reap: stop, signalGroup };
 }
 
 const records = (stderr) =>
@@ -278,56 +242,20 @@ function respondsToSignalZero(id) {
   }
 }
 
-function readLinuxProcessStat(procRoot, pid) {
+function alive(pid, procRoot = "/proc") {
+  if (!respondsToSignalZero(pid)) return false;
+  if (process.platform !== "linux") return true;
+
+  // Signal zero still succeeds until the parent reaps a Linux zombie.
   let stat;
   try {
     stat = readFileSync(join(procRoot, String(pid), "stat"), "utf8");
   } catch {
-    return null;
+    return respondsToSignalZero(pid);
   }
   // The command name can contain spaces and closing parentheses.
   const commandEnd = stat.lastIndexOf(")");
-  if (commandEnd === -1) return null;
-  const fields = /^ (\S) \d+ (\d+) /.exec(stat.slice(commandEnd + 1));
-  return fields ? { state: fields[1], groupId: Number(fields[2]) } : null;
-}
-
-function groupHasOnlyZombies(procRoot, groupId) {
-  let entries;
-  try {
-    entries = readdirSync(procRoot);
-  } catch {
-    return false;
-  }
-
-  let foundZombie = false;
-  for (const pid of entries) {
-    if (!/^\d+$/.test(pid)) continue;
-    const stat = readLinuxProcessStat(procRoot, pid);
-    if (stat === null) {
-      // The PID may have disappeared since readdirSync. If it still
-      // exists, its group membership may be unknown.
-      if (respondsToSignalZero(Number(pid))) return false;
-      continue;
-    }
-    if (stat.groupId !== groupId) continue;
-    if (stat.state !== "Z") return false;
-    foundZombie = true;
-  }
-  return foundZombie;
-}
-
-function alive(id, procRoot = "/proc") {
-  if (!respondsToSignalZero(id)) return false;
-  if (process.platform !== "linux") return true;
-
-  // Linux keeps accepting signal zero until the parent reaps the zombie.
-  // Group members can still run after the group leader has been reaped.
-  if (id < 0) {
-    return !groupHasOnlyZombies(procRoot, -id) && respondsToSignalZero(id);
-  }
-  const stat = readLinuxProcessStat(procRoot, id);
-  return stat === null ? respondsToSignalZero(id) : stat.state !== "Z";
+  return !(stat.startsWith(pid + " (") && stat.startsWith(") Z ", commandEnd));
 }
 
 async function waitFor(predicate, what) {
@@ -1022,7 +950,7 @@ test(
         ]);
         await waitFor(() => launcher.output().includes("ready"), "the command");
         // A terminal Ctrl-C signals the whole foreground process group.
-        process.kill(-launcher.child.pid, "SIGINT");
+        launcher.signalGroup("SIGINT");
         const result = await within(
           launcher.exited,
           exitDeadlineMs,
@@ -1037,68 +965,38 @@ test(
 );
 
 test(
-  "Linux liveness distinguishes zombies, live group members and unknown state",
+  "Linux liveness distinguishes zombies, live processes and unknown state",
   { skip: process.platform !== "linux" },
   (t) => {
     const procRoot = mkdtempSync(join(tmpdir(), "with-infisical-proc-"));
     t.after(() => rmSync(procRoot, { recursive: true, force: true }));
-    const writeStat = (pid, state, groupId) => {
-      const directory = join(procRoot, String(pid));
-      mkdirSync(directory, { recursive: true });
-      writeFileSync(
-        join(directory, "stat"),
-        `${pid} (command ) S 1 1 name) ${state} 1 ${groupId} 1\n`,
-      );
-    };
-    const leader = 100;
-    const member = 101;
-    const otherMember = 102;
-    const noSuchProcess = Object.assign(new Error("no such process"), {
-      code: "ESRCH",
-    });
+    const pid = 101;
+    const directory = join(procRoot, String(pid));
+    mkdirSync(directory);
+    const stat = join(directory, "stat");
     let signalZeroError;
-    let reapedPid;
     t.mock.method(process, "kill", (id, signal) => {
+      assert.equal(id, pid);
       assert.equal(signal, 0);
-      if (id === reapedPid) throw noSuchProcess;
       if (signalZeroError) throw signalZeroError;
       return true;
     });
 
-    assert.equal(alive(member, procRoot), true, "PID state is unavailable");
-    assert.equal(alive(-leader, procRoot), true, "the scan found no members");
+    assert.equal(alive(pid, procRoot), true, "PID state is unavailable");
+    writeFileSync(stat, `${pid} (command ) Z 1 1 name) S 1 100 1\n`);
+    assert.equal(alive(pid, procRoot), true, "the PID is live");
+    writeFileSync(stat, `${pid} (command ) S 1 1 name) Z 1 100 1\n`);
+    assert.equal(alive(pid, procRoot), false, "the PID is a zombie");
 
-    writeStat(member, "Z", leader);
-    writeStat(otherMember, "S", leader);
-    assert.equal(alive(member, procRoot), false, "the PID is a zombie");
-    assert.equal(alive(otherMember, procRoot), true, "the PID is live");
-    assert.equal(alive(-leader, procRoot), true, "a group member is live");
-
-    writeStat(otherMember, "Z", leader);
-    writeStat(103, "S", 103);
-    assert.equal(alive(-leader, procRoot), false, "the group has only zombies");
-
-    rmSync(join(procRoot, String(otherMember), "stat"));
-    assert.equal(alive(-leader, procRoot), true, "a member's state is missing");
-    assert.equal(
-      alive(otherMember, procRoot),
-      true,
-      "the PID state is missing",
-    );
-
-    reapedPid = otherMember;
-    assert.equal(alive(otherMember, procRoot), false, "the PID disappeared");
-    assert.equal(alive(-leader, procRoot), false, "an entry vanished mid-scan");
-
-    reapedPid = undefined;
-    signalZeroError = noSuchProcess;
-    assert.equal(alive(-leader, procRoot), false, "the group disappeared");
+    signalZeroError = Object.assign(new Error("no such process"), {
+      code: "ESRCH",
+    });
+    assert.equal(alive(pid, procRoot), false, "the PID disappeared");
 
     signalZeroError = Object.assign(new Error("permission denied"), {
       code: "EPERM",
     });
-    assert.throws(() => alive(otherMember, procRoot), signalZeroError);
-    assert.throws(() => alive(-leader, procRoot), signalZeroError);
+    assert.throws(() => alive(pid, procRoot), signalZeroError);
   },
 );
 
@@ -1131,7 +1029,7 @@ test(
       await waitFor(() => launcher.output().includes("ready"), "the command");
       launcherPid = launcher.child.pid;
       commandPid = started(f).pid;
-      process.kill(-launcher.child.pid, "SIGINT");
+      launcher.signalGroup("SIGINT");
       await assert.rejects(
         within(launcher.exited, 500, "the launcher to exit after SIGINT"),
         { message: "timed out waiting for the launcher to exit after SIGINT" },
@@ -1160,15 +1058,11 @@ test(
         ]);
         await waitFor(() => launcher.output().includes("ready"), "the command");
         const { pid } = started(f);
-        process.kill(-launcher.child.pid, "SIGKILL");
-        try {
-          // Check the command first: a command that survives keeps the
-          // launcher's output pipes open, so `exited` would never resolve.
-          await waitFor(() => !alive(pid), "the command to stop");
-        } finally {
-          if (alive(pid)) process.kill(pid, "SIGKILL");
-        }
-        await launcher.exited;
+        await launcher.reap();
+        const result = await launcher.exited;
+        assert.equal(result.code, null);
+        assert.equal(result.signal, "SIGKILL");
+        await waitFor(() => !alive(pid), "the command to stop");
       });
     }
   },
@@ -1228,6 +1122,8 @@ test("an oversized export stops the launcher", posixOnly, async (t) => {
           readFileSync(`${f.infisicalArgs}.holder`, "utf8"),
         );
         assert.equal(alive(holder), true, "the fixture still holds stdout");
+        await launcher.reap();
+        await waitFor(() => !alive(holder), "the export pipe holder to stop");
       } else {
         assert.equal(
           readFileSync(`${f.infisicalArgs}.signals`, "utf8"),
@@ -1254,66 +1150,142 @@ test(
     });
     const launcher = startLauncher(f, ["--path=/api", ...commandArgs(0)]);
     await waitFor(() => existsSync(f.infisicalArgs), "the fetch");
-    process.kill(-launcher.child.pid, "SIGINT");
+    launcher.signalGroup("SIGINT");
     const result = await launcher.exited;
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
   },
 );
 
+test("reaping an exited launcher is idempotent", posixOnly, async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    assert.fail("the runner must not send a numeric signal");
+  });
+  const f = fixture(t);
+  const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
+  const result = await within(launcher.exited, exitDeadlineMs, "the launcher");
+  assert.equal(result.code, 7, result.stderr);
+  assert.equal(result.signal, null);
+  assert.equal(started(f).pid > 0, true);
+  assert.deepEqual(await launcher.reap(), await launcher.reap());
+  assert.deepEqual(await launcher.exited, result);
+  assert.equal(kill.mock.callCount(), 0);
+});
+
 test(
-  "the teardown removes a launcher group whose test failed before it signalled",
+  "fixture teardown reports loss of its group owner",
   posixOnly,
-  async () => {
-    // A fake `t` collects the fixture hooks, so that the test runs the
-    // teardown itself, as it runs after a failed readiness wait.
-    const hooks = [];
-    const fakeT = { after: (hook) => hooks.push(hook) };
-    let hooksRan = false;
-    const runHooks = async () => {
-      hooksRan = true;
-      for (const hook of hooks) await hook();
-    };
-    const waiting = (config) => ({
-      config,
-      args: commandArgs(0, "wait"),
-      ready: (launcher) => launcher.output().includes("ready"),
+  async (t) => {
+    let cleanup;
+    const f = fixture({ after: (hook) => (cleanup = hook) });
+    t.after(() => cleanup?.());
+    const kill = t.mock.method(process, "kill", () => {
+      assert.fail("the runner must not send a numeric signal");
     });
-    const scenarios = [
-      ["direct", waiting(null)],
-      ["configured", waiting(ProjectConfigFile.Yaml)],
+    const launcher = startLauncher(f, [
+      "--path=/api",
+      ...commandArgs(0, "wait"),
+    ]);
+    await waitFor(() => launcher.output().includes("ready"), "the command");
+    // Bypass the stop acknowledgement to model an unexpected owner exit.
+    launcher.signalGroup("SIGKILL");
+    await assert.rejects(
+      within(launcher.exited, exitDeadlineMs, "the launcher"),
+      /Fixture process owner disconnected/,
+    );
+    const clean = cleanup;
+    cleanup = undefined;
+    await assert.rejects(clean(), /Fixture process owner disconnected/);
+    await assert.rejects(launcher.reap(), /Fixture process owner disconnected/);
+    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(
+      existsSync(f.root),
+      false,
+      "the fixture directory was removed",
+    );
+  },
+);
+
+test(
+  "teardown closes stdout held after launcher exit",
+  posixOnly,
+  async (t) => {
+    const f = fixture(t, { config: ProjectConfigFile.Yaml });
+    writeFileSync(
+      join(f.packageDir, "dev-command.mjs"),
       [
-        "fetching",
-        {
-          config: ProjectConfigFile.Yaml,
-          env: { FAKE_INFISICAL_DELAY_MS: "30000" },
-          args: commandArgs(0),
-          ready: (_launcher, f) => existsSync(f.infisicalArgs),
-        },
-      ],
-    ];
-    for (const [name, scenario] of scenarios) {
-      hooks.length = 0;
-      hooksRan = false;
-      const f = fixture(fakeT, scenario);
-      const launcher = startLauncher(f, ["--path=/api", ...scenario.args]);
-      const groupId = launcher.child.pid;
-      let commandPid = null;
-      try {
-        await waitFor(() => scenario.ready(launcher, f), name);
-        if (name !== "fetching") commandPid = started(f).pid;
-        assert.equal(alive(-groupId), true, `${name}: the group is running`);
-      } finally {
-        await runHooks();
-      }
-      assert.equal(hooksRan, true);
-      await waitFor(() => !alive(-groupId), `${name}: the group to stop`);
-      if (commandPid !== null) {
-        await waitFor(() => !alive(commandPid), `${name}: the command to stop`);
-      }
-      assert.equal(launcher.child.stdout.destroyed, true, name);
-      assert.equal(launcher.child.stderr.destroyed, true, name);
-      assert.equal(existsSync(f.root), false, `${name}: fixture removed`);
+        'import { spawn } from "node:child_process";',
+        'import { writeFileSync } from "node:fs";',
+        'for await (const chunk of process.stdin) throw new Error("expected EOF");',
+        'const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {',
+        '  stdio: ["ignore", "inherit", "ignore"],',
+        "});",
+        "writeFileSync(process.env.DEV_COMMAND_OUT, String(holder.pid));",
+        "holder.unref();",
+        'console.log("stdin reached EOF");',
+        "process.exitCode = 7;",
+      ].join("\n"),
+    );
+    const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
+    await waitFor(() => launcher.child.exitCode !== null, "launcher exit");
+    assert.equal(launcher.child.exitCode, 7);
+    assert.equal(launcher.child.stdout.readableEnded, false);
+    const holder = Number(readFileSync(f.out, "utf8"));
+    assert.equal(alive(holder), true);
+
+    await launcher.reap();
+    const result = await launcher.exited;
+    assert.equal(result.code, 7, result.stderr);
+    assert.equal(result.signal, null);
+    assert.equal(result.stdout, "stdin reached EOF\n");
+    assert.equal(records(result.stderr)[0]?.event, "dev_env_infisical");
+    await waitFor(() => !alive(holder), "the stdout holder to stop");
+  },
+);
+
+test(
+  "the teardown stops a launcher whose test ended before sending a signal",
+  posixOnly,
+  async (t) => {
+    for (const [name, config, fetching] of [
+      ["direct", null, false],
+      ["configured", ProjectConfigFile.Yaml, false],
+      ["fetching", ProjectConfigFile.Yaml, true],
+    ]) {
+      let f;
+      let launcher;
+      let launcherPid;
+      let activePid;
+      await t.test(name, async (t) => {
+        f = fixture(t, {
+          config,
+          env: fetching ? { FAKE_INFISICAL_DELAY_MS: "30000" } : {},
+        });
+        launcher = startLauncher(f, ["--path=/api", ...commandArgs(0, "wait")]);
+        if (fetching) {
+          await waitFor(() => existsSync(f.infisicalArgs), "the fetch");
+          activePid = Number(readFileSync(`${f.infisicalArgs}.pid`, "utf8"));
+        } else {
+          await waitFor(
+            () => launcher.output().includes("ready"),
+            "the command",
+          );
+          activePid = started(f).pid;
+        }
+        launcherPid = launcher.child.pid;
+        assert.equal(alive(launcherPid), true, "the launcher is running");
+        assert.equal(alive(activePid), true, "the fixture child is running");
+        // Returning without a signal runs the same hook as an early failure.
+      });
+      await waitFor(() => !alive(launcherPid), "the launcher to stop");
+      await waitFor(() => !alive(activePid), "the fixture child to stop");
+      assert.equal(launcher.child.stdout.destroyed, true);
+      assert.equal(launcher.child.stderr.destroyed, true);
+      assert.equal(
+        existsSync(f.root),
+        false,
+        "the fixture directory was removed",
+      );
     }
   },
 );
