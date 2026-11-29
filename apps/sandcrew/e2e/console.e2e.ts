@@ -106,6 +106,14 @@ describe("organization picker", () => {
 
     await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
     await expect(screen.getByRole("link", /Northwind Labs/)).toBeVisible();
+    const sandRunLink = screen.getByRole("link", "SandRun console", {
+      exact: true,
+    });
+    await expect(sandRunLink).toBeVisible();
+    await expect(sandRunLink).toHaveAttribute(
+      "href",
+      "https://sandrun.delino.io",
+    );
     await expect(screen.getByRole("link", "Account settings")).toHaveAttribute(
       "href",
       "https://accounts.delino.io",
