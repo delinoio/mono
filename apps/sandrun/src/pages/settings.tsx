@@ -14,7 +14,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -48,6 +48,10 @@ export function SettingsPage() {
 
 function DevSessionLimit() {
   const { t } = useI18n();
+  const translateOnCompletion = useRef(t);
+  useLayoutEffect(() => {
+    translateOnCompletion.current = t;
+  }, [t]);
   const { organizationId, organization } = useOrg();
   const queryClient = useQueryClient();
   const transport = useTransport();
@@ -110,9 +114,11 @@ function DevSessionLimit() {
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
       toast.success(
-        value === null
-          ? t("settings.devSessionLimit.removed")
-          : t("settings.devSessionLimit.saved"),
+        translateOnCompletion.current(
+          value === null
+            ? "settings.devSessionLimit.removed"
+            : "settings.devSessionLimit.saved",
+        ),
       );
     } catch {
       // The notice below shows the error.
