@@ -805,33 +805,35 @@ describe("deviceLimitsInput", () => {
 
   test("asks for a blank field instead of sending zero", () => {
     expect(deviceLimitsInput({ ...base, vcpu: null })).toEqual({
-      error: "vCPU limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.vcpuRequired",
       field: DeviceLimitField.Vcpu,
     });
     expect(deviceLimitsInput({ ...base, memoryMib: "" })).toEqual({
-      error: "Memory limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.memoryRequired",
       field: DeviceLimitField.Memory,
     });
     expect(deviceLimitsInput({ ...base, diskGib: "  " })).toEqual({
-      error: "Disk limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.diskRequired",
       field: DeviceLimitField.Disk,
     });
   });
 
   test("rejects an out-of-range memory or disk limit", () => {
     expect(deviceLimitsInput({ ...base, memoryMib: "-1" })).toEqual({
-      error:
-        "Memory limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.memoryRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Memory,
     });
     expect(
       deviceLimitsInput({ ...base, diskGib: "9223372036854775808" }),
     ).toEqual({
-      error: "Disk limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.diskRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Disk,
     });
     expect(deviceLimitsInput({ ...base, diskGib: "1.5" })).toEqual({
-      error: "Disk limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.diskRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Disk,
     });
   });

@@ -112,7 +112,7 @@ function AgentPolicy() {
     mode?: AgentVersionPolicyMode;
     version?: string;
   }>({});
-  const [versionError, setVersionError] = useState<string>();
+  const [missingVersion, setMissingVersion] = useState(false);
   const editable = can(role, Permission.ChangeAgentVersionPolicy);
   const current = policy.data?.policy;
   const mode =
@@ -130,7 +130,7 @@ function AgentPolicy() {
     event.preventDefault();
     if (saving.current) return;
     if (isPin && pinnedVersion === "") {
-      setVersionError(t("agentPolicy.versionRequired", { example: "1.4.2" }));
+      setMissingVersion(true);
       return;
     }
     saving.current = true;
@@ -141,7 +141,7 @@ function AgentPolicy() {
         pinnedVersion: isPin ? pinnedVersion : "",
       });
       setDraft({});
-      setVersionError(undefined);
+      setMissingVersion(false);
       toast.success(t("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
@@ -183,9 +183,13 @@ function AgentPolicy() {
                 value={version}
                 onValueChange={(v) => {
                   setDraft((draft) => ({ ...draft, version: v }));
-                  setVersionError(undefined);
+                  setMissingVersion(false);
                 }}
-                error={pinnedVersion === "" ? versionError : undefined}
+                error={
+                  missingVersion && pinnedVersion === ""
+                    ? t("agentPolicy.versionRequired", { example: "1.4.2" })
+                    : undefined
+                }
                 disabled={!editable || pending}
               />
             ) : null}

@@ -179,6 +179,41 @@ describe("routing", () => {
 });
 
 describe("organizations", () => {
+  test("retranslates the invitation link error and keeps the draft", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    const invalidLink = "invalid invitation";
+    await screen.getByRole("textbox", "Invitation link").fill(invalidLink);
+    await screen.getByRole("button", "Continue").tap();
+    const englishError = screen.getByText("Paste the whole invitation link.");
+    await expect(englishError).toBeVisible();
+    await app.screenshot("invitation-link-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "초대 링크");
+    const koreanError = screen
+      .getByRole("region", "초대로 조직 가입")
+      .getByText("초대 링크 전체를 붙여넣으세요.");
+    await expect(koreanError).toBeVisible();
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(invalidLink);
+    await app.screenshot("invitation-link-error-ko");
+
+    await input.fill(
+      `https://ownsand.delino.io/invitations/accept#secret=${INVITATION_SECRET}`,
+    );
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "계속").tap();
+    await expect(browser).toHaveURL("/invitations/accept");
+    await expect(screen.getByRole("button", "초대 수락")).toBeVisible();
+  });
+
   test("creates an organization from a dialog that focuses its only input", async ({
     app,
     screen,
@@ -596,6 +631,44 @@ describe("API keys", () => {
 });
 
 describe("devices", () => {
+  test("retranslates the device limit error and keeps the draft", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
+
+    const invalidMemory = "-1";
+    await screen.getByRole("textbox", "Memory limit (MiB)").fill(invalidMemory);
+    await screen.getByRole("button", "Save limits").tap();
+    const englishError = screen
+      .getByRole("region", "Limits")
+      .getByText(
+        "Memory limit must be a whole number from 0 to 9223372036854775807.",
+      );
+    await expect(englishError).toBeVisible();
+    await app.screenshot("device-memory-limit-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "메모리 한도(MiB)");
+    const koreanError = screen
+      .getByRole("region", "한도")
+      .getByText(
+        "메모리 한도는 0부터 9223372036854775807까지의 정수여야 합니다.",
+      );
+    await expect(koreanError).toBeVisible();
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(invalidMemory);
+    await app.screenshot("device-memory-limit-error-ko");
+
+    await input.fill("4096");
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "한도 저장").tap();
+    await expect(screen.getByText("기기 한도를 저장했습니다.")).toBeVisible();
+  });
+
   test("shows the effective vCPU limit with overcommit", async ({
     app,
     screen,
@@ -1209,6 +1282,43 @@ describe("billing", () => {
 });
 
 describe("agent version policy", () => {
+  test("retranslates the pinned version error and keeps the draft", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/settings`);
+
+    await screen.getByRole("radio", "Pin a version").tap();
+    const draft = " ";
+    await screen.getByRole("textbox", "Pinned version").fill(draft);
+    await screen.getByRole("button", "Save policy").tap();
+    const englishError = screen.getByText(
+      "Enter the agent version to pin, for example 1.4.2.",
+    );
+    await expect(englishError).toBeVisible();
+    await app.screenshot("pinned-version-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "고정 버전");
+    const koreanError = screen
+      .getByRole("region", "에이전트 버전 정책")
+      .getByText("고정할 에이전트 버전을 입력하세요(예: 1.4.2).");
+    await expect(koreanError).toBeVisible();
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(draft);
+    await app.screenshot("pinned-version-error-ko");
+
+    await input.fill("1.4.2");
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "정책 저장").tap();
+    await expect(
+      screen.getByText("에이전트 버전 정책을 저장했습니다."),
+    ).toBeVisible();
+  });
+
   test("rejects invalid policy RPCs and lets Settings save each supported mode", async ({
     app,
     browser,

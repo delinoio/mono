@@ -51,7 +51,11 @@ import {
   labels,
   OVERCOMMIT_PERCENTAGES,
 } from "../format.ts";
-import { DeviceLimitField, deviceLimitsInput } from "../forms.ts";
+import {
+  type DeviceLimitError,
+  DeviceLimitField,
+  deviceLimitsInput,
+} from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
@@ -243,10 +247,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // that changes the limits updates it and never replaces an edit.
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const [draft, setDraft] = useState<DeviceLimitsDraft>({});
-  const [fieldError, setFieldError] = useState<{
-    field: DeviceLimitField;
-    message: string;
-  } | null>(null);
+  const [fieldError, setFieldError] = useState<DeviceLimitError | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const device = query.data?.device;
   const showError = query.data === undefined || showsFullError(query);
@@ -287,7 +288,9 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const effective = effectiveVcpuLimit(vcpu ?? 0, Number(overcommit));
 
   const errorOf = (field: DeviceLimitField) =>
-    fieldError?.field === field ? fieldError.message : undefined;
+    fieldError?.field === field
+      ? t(fieldError.error, fieldError.values)
+      : undefined;
 
   // Editing a field clears its error: the message describes the old value.
   const clearError = (field: DeviceLimitField) =>
@@ -305,20 +308,17 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     if (saving.current) return;
     // ReplaceDeviceLimits needs every value. A blank field is not zero: the
     // form asks for the value instead of sending a silent zero.
-    const input = deviceLimitsInput(
-      {
-        vcpu: vcpuDraft.current?.hasFraction()
-          ? Number.NaN
-          : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
-        memoryMib: memory,
-        diskGib: disk,
-        overcommitPercent: Number(overcommit),
-      },
-      i18n,
-    );
+    const input = deviceLimitsInput({
+      vcpu: vcpuDraft.current?.hasFraction()
+        ? Number.NaN
+        : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
+      memoryMib: memory,
+      diskGib: disk,
+      overcommitPercent: Number(overcommit),
+    });
     if ("error" in input) {
-      setFieldError({ field: input.field, message: input.error });
-      toast.error(input.error);
+      setFieldError(input);
+      toast.error(t(input.error, input.values));
       return;
     }
     setFieldError(null);
