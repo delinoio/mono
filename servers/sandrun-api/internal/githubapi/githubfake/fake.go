@@ -61,6 +61,8 @@ type Fake struct {
 	FailDelete int
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
+	// FailInstallationToken makes token issuance answer this status (0: normal).
+	FailInstallationToken int
 	// FailInstallationLookup makes the installation lookup answer this status once.
 	FailInstallationLookup int
 	// JITGate, when set, runs before a generate-jitconfig call is served,
@@ -323,6 +325,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		count("create_installation_token")
 		if !f.verifyJWT(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "bad jwt"})
+			return
+		}
+		if status := f.FailInstallationToken; status != 0 {
+			writeJSON(w, status, map[string]string{"message": "token issuance failed"})
 			return
 		}
 		id, _ := strconv.ParseInt(parts[2], 10, 64)
