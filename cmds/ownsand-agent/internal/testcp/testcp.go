@@ -235,16 +235,30 @@ func (s *Server) SetSignedURLBase(base string) {
 	s.mu.Unlock()
 }
 
+type channelResponseControlKey struct{}
+
 // New starts a fake control plane.
 func New(t testing.TB) *Server {
+	return newServer(t, nil)
+}
+
+func newServer(t testing.TB, wrap func(http.Handler) http.Handler) *Server {
 	s := &Server{t: t, devices: map[string]*device{}, nonces: map[string]bool{}, sessions: map[string]string{}, notify: make(chan struct{}), AckHB: true, AckState: true}
 	mux := http.NewServeMux()
-	mux.Handle(ownsandv1connect.NewAgentServiceHandler(s))
+	agentPath, agentHandler := ownsandv1connect.NewAgentServiceHandler(s)
+	mux.Handle(agentPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), channelResponseControlKey{}, http.NewResponseController(w))
+		agentHandler.ServeHTTP(w, r.WithContext(ctx))
+	}))
 	mux.Handle(ownsandv1connect.NewRelayAgentServiceHandler(relayHandler{s}))
-	s.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.requests.Add(1)
 		mux.ServeHTTP(w, r)
 	}))
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	s.srv = httptest.NewUnstartedServer(handler)
 	var p http.Protocols
 	p.SetHTTP1(true)
 	p.SetUnencryptedHTTP2(true)
@@ -431,12 +445,24 @@ func (s *Server) Channel(ctx context.Context, stream *connect.BidiStream[ownsand
 	stall := s.stallNext
 	s.stallNext = false
 	s.mu.Unlock()
-	var senders sync.WaitGroup
-	defer senders.Wait()
-	defer ch.Close()
-	senders.Add(1)
+	writerDone := make(chan struct{})
+	defer func() {
+		ch.Close()
+		select {
+		case <-writerDone:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+		// Give an unstalled writer time to exit so Connect can send the normal
+		// close status. A blocked Send needs a stream write deadline to exit.
+		// Join the writer before Connect finishes the HTTP response.
+		if control, ok := ctx.Value(channelResponseControlKey{}).(*http.ResponseController); ok {
+			_ = control.SetWriteDeadline(time.Unix(1, 0))
+		}
+		<-writerDone
+	}()
 	go func() {
-		defer senders.Done()
+		defer close(writerDone)
 		for {
 			select {
 			case <-ch.done:
