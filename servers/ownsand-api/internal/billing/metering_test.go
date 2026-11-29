@@ -4,6 +4,7 @@ package billing_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -603,6 +604,110 @@ func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 	}
 	if s, ok := f.outbox(t, org2, classB, lastWindow); !ok || !s.reported {
 		t.Fatalf("remaining row not reported: %+v %v", s, ok)
+	}
+}
+
+func TestReportRecordsFailuresAcrossLeaseHandover(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name        string
+		acknowledge bool
+	}{
+		{name: "overlapping failures"},
+		{name: "acknowledgement before late failure", acknowledge: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newFixture(t, t0.Add(time.Hour+1234*time.Nanosecond))
+			f.seedOutbox(t, org1, relay, t0, 1)
+			initial, ok := f.outbox(t, org1, relay, t0)
+			if !ok {
+				t.Fatal("missing seeded outbox row")
+			}
+
+			var newHolder atomic.Bool
+			timing := billing.DefaultTiming()
+			timing.Flush = time.Hour
+			timing.Tick = time.Hour
+			timing.BackoffMin = 1500 * time.Millisecond
+			start := func(held func() bool, fail bool) func() {
+				fake, client := newFakeAccounts(t)
+				if fail {
+					fake.setFailing(connect.NewError(connect.CodeUnavailable, errors.New("fixture outage")))
+				}
+				entered, release := make(chan struct{}), make(chan struct{})
+				fake.beforeRequest = func() {
+					close(entered)
+					select {
+					case <-release:
+					case <-t.Context().Done():
+					}
+				}
+				m := f.metering(client, func(o *billing.Options) {
+					o.Held = held
+					o.Timing = &timing
+				})
+				timer, _ := runWithFakeReportTimer(t, m)
+				m.WakeReporter()
+				select {
+				case <-entered:
+				case <-time.After(guardTimeout):
+					t.Fatal("report RPC did not start")
+				}
+				return func() {
+					close(release)
+					timer.NextReset(t)
+				}
+			}
+
+			finishOld := start(func() bool { return !newHolder.Load() }, true)
+			newHolder.Store(true)
+			finishNew := start(newHolder.Load, !scenario.acknowledge)
+			firstNext := f.clock.Now().Add(timing.BackoffMin).Truncate(time.Microsecond)
+			secondNext := f.clock.Now().Add(2 * timing.BackoffMin).Truncate(time.Microsecond)
+			var wantAttempts int
+			var wantNext time.Time
+			var wantFailureTimes []time.Time
+			if scenario.acknowledge {
+				finishNew()
+				finishOld()
+				wantAttempts, wantNext = 1, initial.next
+			} else {
+				finishOld()
+				if first, ok := f.outbox(t, org1, relay, t0); !ok || first.reported || first.attempts != 1 || !first.next.Equal(firstNext) {
+					t.Fatalf("first failure stored %+v, want attempt 1 and deadline %s", first, firstNext)
+				}
+				finishNew()
+				wantAttempts, wantNext = 2, secondNext
+				wantFailureTimes = []time.Time{firstNext, secondNext}
+			}
+
+			row, ok := f.outbox(t, org1, relay, t0)
+			if !ok || row.attempts != wantAttempts || row.reported != scenario.acknowledge || !row.next.Equal(wantNext) {
+				t.Errorf("final row %+v, want attempts %d, deadline %s, reported %t", row, wantAttempts, wantNext, scenario.acknowledge)
+			}
+			var failures int
+			for line := range strings.SplitSeq(strings.TrimSpace(f.logText()), "\n") {
+				var record struct {
+					Message string    `json:"msg"`
+					Attempt int       `json:"attempt"`
+					Next    time.Time `json:"next_attempt_time"`
+				}
+				if err := json.Unmarshal([]byte(line), &record); err != nil {
+					t.Fatal(err)
+				}
+				if record.Message != "billing_usage_report_failed" {
+					continue
+				}
+				failures++
+				if failures > len(wantFailureTimes) || record.Attempt != failures || !record.Next.Equal(wantFailureTimes[failures-1]) {
+					t.Errorf("unexpected retry log %s", line)
+				}
+			}
+			if failures != len(wantFailureTimes) {
+				t.Errorf("logged %d retry updates, want %d", failures, len(wantFailureTimes))
+			}
+			t.Logf("stored attempts=%d next_attempt_time=%s reported=%t retry_logs=%d", row.attempts, row.next, row.reported, failures)
+		})
 	}
 }
 
