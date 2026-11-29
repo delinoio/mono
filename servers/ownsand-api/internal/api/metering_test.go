@@ -255,7 +255,7 @@ func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // TestRelayEgressMetering checks that the relay egress toward the caller is
 // the exact response body bytes of Exec and ReadFile, framing included, and
-// that a WriteFile request frame toward the agent is counted.
+// that WriteFile counts only the framed request to the agent.
 func TestRelayEgressMetering(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -264,6 +264,8 @@ func TestRelayEgressMetering(t *testing.T) {
 	// Random contents, so compression does not shrink them.
 	content := make([]byte, 64<<10)
 	_, _ = rand.Read(content)
+	// Disable response compression on the agent connection so the size of
+	// the received protobuf message gives its encoded size.
 	r := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 		switch {
 		case f.GetExecRequest() != nil:
@@ -276,7 +278,7 @@ func TestRelayEgressMetering(t *testing.T) {
 			w := f.GetFileWriteChunk()
 			s.Send(&ownsandv1.WriteFileResponse{WriteId: w.GetWriteId(), Offset: w.GetOffset(), Length: int64(len(w.GetData()))})
 		}
-	})
+	}, connect.WithAcceptCompression("gzip", nil, nil))
 	r.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
 	if got := usageOf(t, env, org.ID)[meterRelay]; got != 0 {
 		t.Fatalf("relay egress before any relay call = %d", got)
@@ -346,18 +348,18 @@ func TestRelayEgressMetering(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := r.WaitFrame("write request", func(f *ownsandv1.DataFrame) bool { return f.GetFileWriteChunk().GetWriteId() == writeID })
-	// The frame leaves the VPS in one Connect message: its encoding plus
-	// the 5-byte envelope prefix, less when the agent accepts compression.
-	upper := int64(proto.Size(&ownsandv1.ConnectResponse{Frame: frame})) + 5 + 64
-	// The agent can respond before the relay writer records the request bytes.
-	var egress int64
-	testenv.Eventually(t, "WriteFile egress counted", func() bool {
-		egress = usageOf(t, env, org.ID)[meterRelay] - received
-		return egress > 0
-	})
-	if egress > upper {
-		t.Fatalf("WriteFile egress = %d, want 1..%d", egress, upper)
+	const connectEnvelopeBytes = 5 // One flag byte and a four-byte length.
+	want := int64(proto.Size(&ownsandv1.ConnectResponse{Frame: frame}) + connectEnvelopeBytes)
+	// The agent can reply before the relay writer records the request bytes.
+	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := env.App.DrainUsage(drainCtx); err != nil {
+		t.Fatalf("drain relay usage: %v", err)
 	}
+	if got := usageOf(t, env, org.ID)[meterRelay] - received; got != want {
+		t.Fatalf("WriteFile egress = %d bytes, want %d bytes for the agent-bound message", got, want)
+	}
+	t.Logf("WriteFile metered delta matched the %d-byte agent-bound message", want)
 }
 
 // TestFinalUsageFlushClosesRecorder checks the shutdown order: the usage of

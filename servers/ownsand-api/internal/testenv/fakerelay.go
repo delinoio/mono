@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // RelayStream is one relay stream that the fake agent serves.
@@ -49,21 +50,27 @@ type FakeRelay struct {
 }
 
 // ConnectRelay opens the relay connection with a fresh device session
-// credential.
-func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
+// credential. Options apply to the relay client.
+func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
 	a.T.Helper()
-	return a.ConnectRelayWithWindow(8<<20, onRequest)
+	return a.connectRelay(8<<20, onRequest, opts...)
 }
 
 // ConnectRelayWithWindow sets the initial credit that the fake agent grants
 // per stream. With zero credit, the test controls when to send window updates.
 func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
 	a.T.Helper()
+	return a.connectRelay(window, onRequest)
+}
+
+func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	a.T.Helper()
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &FakeRelay{agent: a, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
 		streams: map[uint64]*RelayStream{}, received: map[uint64]bool{}}
-	r.stream = a.Env.Clients(cred).RelayAgent.Connect(ctx)
+	opts = append(opts, connect.WithInterceptors(bearer{token: cred}))
+	r.stream = ownsandv1connect.NewRelayAgentServiceClient(a.Env.Server.Client(), a.Env.Server.URL, opts...).Connect(ctx)
 	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}))
 	go r.read(r.stream.Receive)
 	a.T.Cleanup(r.Close)
