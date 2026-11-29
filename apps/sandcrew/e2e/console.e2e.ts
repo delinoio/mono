@@ -422,7 +422,122 @@ describe("Web Push language", () => {
   });
 });
 
+/** Reopens the watch without reloading the page or changing the list query. */
+async function reopenSessionListWatch(
+  browser: WebFixtures["browser"],
+  error: "not_found" | "unavailable" | "permission_denied",
+) {
+  await browser.evaluate(async (code) => {
+    sessionStorage.setItem("sandcrew.mock-watch-sessions-error", code);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Let React pause the old watch before marking the page visible again.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }, error);
+}
+
 describe("session list", () => {
+  for (const [savedOrganization, expectedSelection] of [
+    [ACME, null],
+    [NORTHWIND, NORTHWIND],
+  ] as const) {
+    test(`leaves after the reopened watch reports lost access and ${expectedSelection === null ? "clears the lost selection" : "keeps the other selection"}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+      const list = screen.getByRole("list", "Sessions");
+      await expect(list).toContainText("Fix the flaky upload test");
+      await browser.evaluate((organizationId) => {
+        localStorage.setItem("sandcrew.selected-organization", organizationId);
+        return null;
+      }, savedOrganization);
+
+      await reopenSessionListWatch(browser, "not_found");
+
+      await expect(
+        screen.getByRole("heading", "Organizations", { level: 1 }),
+      ).toBeVisible();
+      await expect(
+        screen.getByText(
+          "You no longer have access to that organization. Select another one.",
+        ),
+      ).toBeVisible();
+      await expect(browser).toHaveURL(/\/$/);
+      await expect(list).toBeHidden();
+      expect(
+        await browser.evaluate(() =>
+          localStorage.getItem("sandcrew.selected-organization"),
+        ),
+      ).toEqual(expectedSelection);
+      await app.screenshot(
+        expectedSelection === null
+          ? "session-watch-lost-access"
+          : "session-watch-kept-other-selection",
+      );
+    });
+  }
+
+  test("automatically reconnects after a retryable watch error", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toContainText("Fix the flaky upload test");
+
+    await reopenSessionListWatch(browser, "unavailable");
+
+    const reconnecting = screen.getByText(en["sessions.reconnecting"]);
+    await expect(reconnecting).toBeVisible();
+    await expect(list).toBeVisible();
+    await app.screenshot("session-watch-reconnecting");
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      return null;
+    });
+
+    await expect(reconnecting).toBeHidden();
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(list).toBeVisible();
+  });
+
+  test("keeps manual retry after a different terminal watch error", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toContainText("Fix the flaky upload test");
+
+    await reopenSessionListWatch(browser, "permission_denied");
+
+    const notice = screen.getByText(/Live updates stopped/);
+    const retry = screen.getByRole("button", "Try again", { exact: true });
+    await expect(notice).toBeVisible();
+    await expect(list).toBeVisible();
+    await app.screenshot("session-watch-manual-retry");
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      return null;
+    });
+
+    await retry.tap();
+    await expect(notice).toBeHidden();
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(list).toBeVisible();
+  });
+
   test("shows the states and end reasons of my sessions", async ({
     app,
     screen,

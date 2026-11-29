@@ -239,10 +239,11 @@ export function SessionListPage() {
     [organizationId, transport],
   );
   const list = useInfiniteQuery(lists[filter].queryOptions);
-  useEffect(() => {
-    leaveOnNotFound(list.error);
-  }, [list.error, leaveOnNotFound]);
   const watch = useWatchSessions(organizationId, userId, filter, lists);
+  useEffect(() => {
+    if (leaveOnNotFound(list.error)) return;
+    leaveOnNotFound(watch.error);
+  }, [list.error, watch.error, leaveOnNotFound]);
 
   return (
     <>

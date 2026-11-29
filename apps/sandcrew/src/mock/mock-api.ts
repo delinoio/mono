@@ -144,6 +144,8 @@ export interface MockTransportOptions {
   failFirstSessionList?: boolean;
   /** Fails ListOrganizations when the fixture supplies an error code. */
   failOrganizations?: () => Code | undefined;
+  /** Fails WatchSessions when the fixture supplies an error code. */
+  failWatchSessions?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
   /** Simulates a secret removed outside the current page. */
@@ -1923,6 +1925,10 @@ export function createMockTransport(
       async *watchSessions(req, ctx: HandlerContext) {
         orgFor(req.organizationId);
         if (ctx.signal.aborted) return;
+        const error = options.failWatchSessions?.();
+        if (error !== undefined) {
+          throw new ConnectError("session watch failed", error);
+        }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
         const listener: Listener<{
           organizationId: string;
