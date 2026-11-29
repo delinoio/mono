@@ -56,6 +56,7 @@ describe("home", () => {
       ),
     );
     expect(hasSearch).toBe(false);
+    await app.screenshot("marketing-navbar-without-search");
   });
 
   test("gives every feature card a distinct title", async ({
