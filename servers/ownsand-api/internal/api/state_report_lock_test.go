@@ -4,13 +4,11 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -40,45 +38,6 @@ func newStateReportLockFixture(t *testing.T) *stateReportLockFixture {
 	return &stateReportLockFixture{env: env, org: org, dev: dev, agent: agent, sandboxID: id}
 }
 
-const stateReportLockCleanupTimeout = 5 * time.Second
-
-func closeStateReportLockConn(t *testing.T, conn *pgx.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), stateReportLockCleanupTimeout)
-	defer cancel()
-	if err := conn.Close(ctx); err != nil {
-		t.Errorf("close fixture lock connection: %v", err)
-	}
-}
-
-// hold locks the row on a dedicated connection so the report and removal
-// can each use one application connection while the fixture holds the lock.
-func (f *stateReportLockFixture) hold(t *testing.T, lockQuery string) (release func()) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	conn, err := pgx.ConnectConfig(ctx, f.env.DB.Pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatal("connect fixture lock holder")
-	}
-	t.Cleanup(func() { closeStateReportLockConn(t, conn) })
-
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin fixture lock transaction: %v", err)
-	}
-	if _, err := tx.Exec(ctx, lockQuery, f.dev.ID); err != nil {
-		t.Fatalf("acquire fixture lock: %v", err)
-	}
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), stateReportLockCleanupTimeout)
-		defer cancel()
-		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			t.Errorf("release fixture lock: %v", err)
-		}
-	}
-}
-
 // report builds a full state report of the agent's records with a fresh
 // state epoch, so the device row shows whether the report was applied.
 func (f *stateReportLockFixture) report(t *testing.T) *ownsandv1.StateReport {
@@ -95,29 +54,9 @@ type reportOutcome struct {
 	err     error
 }
 
-// startStateReportLockWorker joins the worker during cleanup if an observation
-// fails before the test reads its result. The test context is canceled first.
-func startStateReportLockWorker[T any](t *testing.T, name string, run func(context.Context) T) <-chan T {
-	t.Helper()
-	done := make(chan T, 1)
-	ctx := t.Context()
-	go func() {
-		defer close(done)
-		done <- run(ctx)
-	}()
-	t.Cleanup(func() {
-		select {
-		case <-done:
-		case <-time.After(stateReportLockCleanupTimeout):
-			t.Errorf("%s did not finish during cleanup", name)
-		}
-	})
-	return done
-}
-
 // reportAsync runs the report transaction and delivers its outcome.
 func (f *stateReportLockFixture) reportAsync(t *testing.T, report *ownsandv1.StateReport) <-chan reportOutcome {
-	return startStateReportLockWorker(t, "state report", func(ctx context.Context) reportOutcome {
+	return startFixtureLockWorker(t, "state report", func(ctx context.Context) reportOutcome {
 		removed, err := f.env.App.Service.ReconcileStateReportForTest(ctx, f.dev.ID, report)
 		return reportOutcome{removed: removed, err: err}
 	})
@@ -139,7 +78,7 @@ func waitReport(t *testing.T, done <-chan reportOutcome) reportOutcome {
 
 // removeAsync calls RemoveDevice and delivers its error.
 func (f *stateReportLockFixture) removeAsync(t *testing.T) <-chan error {
-	return startStateReportLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
+	return startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
 		_, err := f.org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{
 			OrganizationId: f.org.ID, DeviceId: f.dev.ID,
 		}))
@@ -199,15 +138,14 @@ func (f *stateReportLockFixture) requireNoDeadlockLog(t *testing.T) {
 func TestStateReportAfterDeviceRemovalWins(t *testing.T) {
 	t.Parallel()
 	f := newStateReportLockFixture(t)
-	release := f.hold(t, "SELECT 1 FROM device_sessions WHERE device_id = $1 FOR UPDATE")
-	defer release()
+	holder := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM device_sessions WHERE device_id = $1 FOR UPDATE", f.dev.ID)
 	removal := f.removeAsync(t)
-	waitForLockWaiter(t, f.env, "DELETE FROM device_sessions")
+	removalPID := waitForBlockedFixtureQuery(t, f.env, "DELETE FROM device_sessions WHERE device_id = $1", holder.Conn().PgConn().PID())
 
 	report := f.report(t)
 	reported := f.reportAsync(t, report)
-	waitForLockWaiter(t, f.env, "FROM devices WHERE device_id = $1 FOR UPDATE")
-	release()
+	waitForBlockedFixtureQuery(t, f.env, reportDeviceLock, removalPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
 	f.waitRemoval(t, removal)
 
 	if out := waitReport(t, reported); !out.removed {
@@ -225,15 +163,14 @@ func TestStateReportAfterDeviceRemovalWins(t *testing.T) {
 func TestRemovalAfterStateReportWins(t *testing.T) {
 	t.Parallel()
 	f := newStateReportLockFixture(t)
-	release := f.hold(t, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE")
-	defer release()
+	holder := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", f.dev.ID)
 
 	report := f.report(t)
 	reported := f.reportAsync(t, report)
-	waitForLockWaiter(t, f.env, "FROM devices WHERE device_id = $1 FOR UPDATE")
+	reportPID := waitForBlockedFixtureQuery(t, f.env, reportDeviceLock, holder.Conn().PgConn().PID())
 	removal := f.removeAsync(t)
-	waitForLockWaiter(t, f.env, "FROM devices d WHERE", "FOR UPDATE OF d")
-	release()
+	waitForBlockedFixtureQuery(t, f.env, deviceRemovalLock, reportPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
 	f.waitRemoval(t, removal)
 
 	if out := waitReport(t, reported); out.removed {
