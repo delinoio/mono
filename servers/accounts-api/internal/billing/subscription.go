@@ -5,6 +5,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -476,19 +477,33 @@ type AccountClosure struct {
 }
 
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
-// holds the billing account lock: it cancels the Paddle subscription at once
-// (or, for a first checkout that no payment has completed yet, the checkout
-// transaction), forfeits the remaining credit with EXPIRY entries, fails
-// queued automatic top-ups and turns automatic top-up off. A Paddle failure, or a 2xx answer
-// that does not confirm the cancellation, fails the deletion with unavailable
-// (or failed_precondition when Paddle rejects the cancellation), so the billing
-// account stays as it was. The caller can use the returned details after tx
-// commits.
+// holds the billing account lock. It returns failed_precondition if a
+// top-up awaits payment confirmation. It cancels the Paddle subscription
+// at once (or cancels the unpaid first checkout transaction), forfeits
+// remaining credit with EXPIRY entries, fails queued automatic top-ups
+// and turns automatic top-up off. A failed or unconfirmed cancellation
+// leaves the billing account unchanged and returns unavailable (or
+// failed_precondition when Paddle rejects the cancellation). The caller
+// can use the returned details after tx commits.
 func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (AccountClosure, error) {
 	now := s.timestamp()
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return AccountClosure{}, err
+	}
+	// A charge runs outside the account lock. Keep the account open while
+	// the call is in flight or Paddle may still confirm the payment.
+	// After timeout, require recorded acceptance to keep deletion blocked.
+	var unsettled bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups
+		WHERE billing_account_id = $1 AND (
+			status IN ('charging', 'charged', 'unknown')
+			OR (status = 'failed' AND failure_reason = 'timed_out' AND provider_accept_time IS NOT NULL)
+		))`, accountID).Scan(&unsettled); err != nil {
+		return AccountClosure{}, fmt.Errorf("check unsettled top-ups: %w", err)
+	}
+	if unsettled {
+		return AccountClosure{}, failedPrecondition("a top-up payment is still awaiting confirmation")
 	}
 	sub, err := LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {

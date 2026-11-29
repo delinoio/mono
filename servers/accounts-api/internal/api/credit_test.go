@@ -876,6 +876,141 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	}
 }
 
+func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		timedOut  bool
+		eventType string
+	}{
+		{name: "accepted", eventType: paddle.EventTransactionCompleted},
+		{name: "accepted then timed out", timedOut: true, eventType: paddle.EventTransactionCompleted},
+		{name: "verified failure after timeout", timedOut: true, eventType: paddle.EventTransactionPaymentFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			f := newFixture(t, env)
+			subID := subscribe(t, env, f)
+			del := func() error {
+				_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+				return err
+			}
+			_, err := env.Credit(f.Owner.ID).CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+				BillingAccountId: f.AccountID, IdempotencyKey: newKey(t), AmountUsdMicros: 25 * usd,
+			}))
+			wantCode(t, err, 0)
+			charges := env.Paddle.Charges()
+			if len(charges) != 1 {
+				t.Fatalf("Paddle charge requests = %d, want 1", len(charges))
+			}
+			topUpID := paddletest.ChargeTopUpID(charges[0])
+			if tc.timedOut {
+				env.Clock.Advance(billing.TopUpTimeout + time.Minute)
+				if err := env.Billing.TimeOutTopUps(ctx()); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			wantCode(t, del(), connect.CodeFailedPrecondition)
+			if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusActive {
+				t.Fatalf("Paddle subscription before settlement = %s, want active", sub.Status)
+			}
+			if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
+				t.Fatalf("balance before settlement = %d, want %d", got, 10*usd)
+			}
+			wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
+
+			txnID := env.Paddle.NewID("txn")
+			event := paddletest.Transaction(paddletest.TransactionData{
+				ID: txnID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionCharge,
+				TopUpID: topUpID, SubtotalCents: 2500,
+			})
+			// Use separate event IDs for the same transaction to exercise financial deduplication.
+			for range 2 {
+				if code := env.Webhook(tc.eventType, event); code != http.StatusOK {
+					t.Fatalf("%s webhook status = %d, want 200", tc.eventType, code)
+				}
+			}
+
+			wantStatus, wantReason := billing.TopUpCompleted, billing.FailureReason("")
+			wantTransactionID := txnID
+			wantCredits := 1
+			wantBalance := 35 * usd
+			if tc.eventType == paddle.EventTransactionPaymentFailed {
+				wantStatus, wantReason = billing.TopUpFailed, billing.FailurePaymentFailed
+				wantTransactionID = ""
+				wantCredits = 0
+				wantBalance = 10 * usd
+			}
+			if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != wantBalance {
+				t.Fatalf("balance after settlement = %d, want %d", got, wantBalance)
+			}
+
+			wantCode(t, del(), 0)
+			wantCode(t, del(), connect.CodeNotFound)
+			wantBillingAccountClosedLogs(t, env, f.AccountID, 1, subID, wantBalance)
+			var status billing.TopUpStatus
+			var reason billing.FailureReason
+			var transactionID string
+			if err := env.DB.Pool.QueryRow(ctx(), `SELECT status, COALESCE(failure_reason, ''), COALESCE(paddle_transaction_id, '')
+				FROM top_ups WHERE billing_account_id = $1 AND top_up_id = $2`, f.AccountID, topUpID).Scan(&status, &reason, &transactionID); err != nil ||
+				status != wantStatus || reason != wantReason || transactionID != wantTransactionID {
+				t.Fatalf("retained top-up = %s/%q/%q, %v, want %s/%q/%q", status, reason, transactionID, err, wantStatus, wantReason, wantTransactionID)
+			}
+			var grants, entries int
+			if err := env.DB.Pool.QueryRow(ctx(), `SELECT
+				(SELECT count(*) FROM credit_grants WHERE billing_account_id = $1 AND paddle_transaction_id = $2),
+				(SELECT count(*) FROM ledger_entries WHERE billing_account_id = $1 AND paddle_transaction_id = $2 AND kind = 'manual_top_up')`,
+				f.AccountID, txnID).Scan(&grants, &entries); err != nil || grants != wantCredits || entries != wantCredits {
+				t.Fatalf("retained grants/entries = %d/%d, %v, want %d each", grants, entries, err, wantCredits)
+			}
+			if got := len(env.Paddle.Charges()); got != 1 {
+				t.Fatalf("Paddle charge requests after deletion = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestDeleteBillingAccountTopUpStates(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		status  billing.TopUpStatus
+		reason  billing.FailureReason
+		timeout bool
+		want    connect.Code
+	}{
+		{name: "queued automatic", status: billing.TopUpPending},
+		{name: "charging", status: billing.TopUpCharging, want: connect.CodeFailedPrecondition},
+		{name: "unknown", status: billing.TopUpUnknown, want: connect.CodeFailedPrecondition},
+		{name: "legacy charged automatic", status: billing.TopUpCharged, want: connect.CodeFailedPrecondition},
+		{name: "legacy charged automatic timed out by current worker", status: billing.TopUpCharged, timeout: true, want: connect.CodeFailedPrecondition},
+		{name: "legacy timed out automatic", status: billing.TopUpFailed, reason: billing.FailureTimedOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			f := newFixture(t, env)
+			now := env.Clock.Now()
+			if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
+				(top_up_id, billing_account_id, kind, amount_usd_micros, status, failure_reason, create_time, update_time)
+				VALUES ($1, $2, 'auto', $3, $4, NULLIF($5, ''), $6, $6)`,
+				newKey(t), f.AccountID, 25*usd, tc.status, tc.reason, now); err != nil {
+				t.Fatal(err)
+			}
+			if tc.timeout {
+				env.Clock.Advance(billing.TopUpTimeout + time.Minute)
+				if err := env.Billing.TimeOutTopUps(ctx()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+			wantCode(t, err, tc.want)
+		})
+	}
+}
+
 func TestDeleteBillingAccountLogsClosureWithoutSubscriptionOrCredit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
