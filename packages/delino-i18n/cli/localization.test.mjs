@@ -404,6 +404,31 @@ test("Markdown protects code, placeholders, links, heading structure and YAML se
   );
 });
 
+test("Markdown protects full inline destinations, definitions and autolinks", () => {
+  for (const link of [
+    "[Guide](https://example.test/guide_(notes)/original)",
+    "[Guide](https://example.test/guide_(a(b))/original)",
+    String.raw`[Guide](https://example.test/guide\)/original "A title with ())")`,
+    "[Guide](<https://example.test/guide_(notes)/original> 'Title')",
+    "[Guide](/original)",
+    "[Guide][ref]\n\n[ref]: https://example.test/original",
+    "[Guide] <https://example.test/original>",
+  ]) {
+    const translated = link.replace("[Guide]", "[Translated]");
+    validateTranslation(link, translated, true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          link,
+          translated.replace("/original", "/changed"),
+          true,
+        ),
+      /protected links/u,
+      link,
+    );
+  }
+});
+
 test("generation discovers new Markdown pages and detects missing translated pages", async (t) => {
   const data = await project(t);
   const source = "# Guide\n\nRead [Services](/services/).\n";
