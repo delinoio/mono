@@ -193,7 +193,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	if err := rows.Err(); err != nil {
 		return nil, s.Internal(ctx, "list requests", err)
 	}
-	h.e.decorate(ctx, c.OrganizationID, resp.Requests...)
+	h.e.decorateBestEffort(ctx, c.OrganizationID, resp.Requests...)
 	if len(resp.Requests) == int(limit) {
 		if useQueueToken {
 			resp.NextPageToken = queueToken(last)
@@ -219,7 +219,7 @@ func (h *Handler) GetRequest(ctx context.Context, req *connect.Request[sandrunv1
 		return nil, s.Internal(ctx, "get request", err)
 	}
 	out := r.Proto()
-	h.e.decorate(ctx, c.OrganizationID, out)
+	h.e.decorateBestEffort(ctx, c.OrganizationID, out)
 	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: out}), nil
 }
 
@@ -267,7 +267,7 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 	}
 	e.releaseClaim(ctx, out)
 	msg := out.Proto()
-	e.decorate(ctx, out.OrganizationID, msg)
+	e.decorateBestEffort(ctx, out.OrganizationID, msg)
 	return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: msg}), nil
 }
 
@@ -673,7 +673,9 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err := tx.Commit(ctx); err != nil {
 		return watchBatch{}, err
 	}
-	h.e.decorate(ctx, orgID, reqs...)
+	if err := h.e.decorate(ctx, orgID, reqs...); err != nil {
+		return watchBatch{}, err
+	}
 	slices.SortFunc(batch.rows, func(a, b watchRow) int { return cmp.Compare(a.seq, b.seq) })
 	return batch, nil
 }
