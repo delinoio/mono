@@ -16,7 +16,23 @@ A full `pg_basebackup` copies the entire database cluster and can be faster for 
 
 For a move between hardware architectures, such as x86_64 to ARM64, use the [logical backup and restore procedure](#logical-backups-pg_dump). [PostgreSQL SQL dump documentation](https://www.postgresql.org/docs/18/backup-dump.html)
 
-Flags: `-Ft -z -P` for compressed tar with progress. Manual alternative (complex; `pg_basebackup` stays the primary path): call `pg_backup_start()`, copy PGDATA **and the data of every external tablespace**, archiving symbolic links as links rather than following them, then call `pg_backup_stop()` in the same session that called `pg_backup_start()`. `pg_backup_stop()` returns three fields; save the second field byte for byte as `backup_label` and the third field byte for byte as `tablespace_map` (only if it is nonempty), both in the backup root. WAL archiving must be working so that every WAL segment from the backup start through the backup stop is archived. See [Making a Base Backup Using the Low Level API](https://www.postgresql.org/docs/current/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP).
+Prefer `pg_basebackup` for physical backups. Use `-Ft -z -P` for compressed tar with progress.
+
+For a manual backup on PostgreSQL 15 or later, start the backup with a label that identifies it.
+
+```sql
+SELECT pg_backup_start('my-base-backup');
+```
+
+Copy PGDATA **and the data of every external tablespace**. Archive symbolic links as links. Keep the same database session open through the file copy, then run this command in that session.
+
+```sql
+SELECT * FROM pg_backup_stop();
+```
+
+The command returns one row with three fields. Write the second field byte for byte to `backup_label` in the backup root. If the third field is nonempty, write it byte for byte to `tablespace_map` in the backup root. Make sure the archive contains every WAL segment from the backup start through the backup stop. [PostgreSQL low-level base backup procedure](https://www.postgresql.org/docs/current/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP)
+
+On PostgreSQL 14 or earlier, use `pg_basebackup` or follow the nonexclusive backup procedure in the manual for your server version where available. [PostgreSQL 14 nonexclusive low-level base backup procedure](https://www.postgresql.org/docs/14/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP-NONEXCLUSIVE)
 
 ### Verify a physical backup
 
