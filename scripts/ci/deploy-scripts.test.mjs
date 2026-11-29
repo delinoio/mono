@@ -2561,6 +2561,7 @@ esac`,
           version: "1.0.0",
           service: "api",
           hostname: "api.example.com",
+          hostnames: "api.example.com,api-relay.example.com",
           port: "8080",
           upstreamProtocol: "h2c",
           udpPorts: "3478",
@@ -2571,6 +2572,7 @@ esac`,
           version: "1.0.0",
           service: "worker-svc",
           hostname: "worker.example.com",
+          hostnames: "worker.example.com",
           port: "9000",
           upstreamProtocol: "http1",
           udpPorts: "none",
@@ -2864,7 +2866,7 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
     servers.summary,
     [
       "## Servers",
-      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
+      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, \`https://api-relay.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
       `- worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\`, env snapshot \`${targetsEnvDigest("servers/worker")}\``,
       "",
     ].join("\n"),
@@ -3116,7 +3118,7 @@ test(
       `docker push --quiet ${registry}/api:${sha}`,
       `docker buildx imagetools inspect ${registry}/api:${sha} --format {{json .Manifest}}`,
       "guard ",
-      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com h2c 3478 ${apiEnv}`,
+      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com,api-relay.example.com h2c 3478 ${apiEnv}`,
       "serverenv /servers/worker",
       `docker load --quiet --input ${result.dir}/servers/worker.tar.gz`,
       `docker tag worker:${sha} ${registry}/worker-svc:${sha}`,
@@ -3217,6 +3219,24 @@ test("targets reject an empty or malformed target list", { skip }, (t) => {
       {
         SERVERS:
           '[{"name":"api","version":"1.0.0","service":"api","hostname":"a.example.com"}]',
+      },
+    ],
+    // A plan without the `hostnames` list of every host name.
+    [
+      "servers",
+      {
+        SERVERS: JSON.stringify([
+          {
+            name: "api",
+            dir: "servers/api",
+            version: "1.0.0",
+            service: "api",
+            hostname: "a.example.com",
+            port: "8080",
+            upstreamProtocol: "http1",
+            udpPorts: "none",
+          },
+        ]),
       },
     ],
   ]) {

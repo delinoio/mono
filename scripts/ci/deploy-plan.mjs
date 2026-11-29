@@ -405,6 +405,15 @@ function deployable(pkg) {
       `${name}: deploy.buildEnv is allowed only for the ${DeployTarget.CloudflarePages} target`,
     );
   }
+  // Only the reverse proxy of the VPS routes host names to a deployable.
+  if (
+    deploy.target !== DeployTarget.VPS &&
+    deploy.additionalHostnames !== undefined
+  ) {
+    throw new DeployPlanError(
+      `${name}: deploy.additionalHostnames is allowed only for the ${DeployTarget.VPS} target`,
+    );
+  }
   if (deploy.target === DeployTarget.GithubRelease) {
     return { ...base, ...binaryFields(name, deploy, pkg.dir) };
   }
@@ -428,6 +437,23 @@ function deployable(pkg) {
     if (!vpsHostname.test(deploy.hostname)) {
       throw new DeployPlanError(
         `${name}: deploy.hostname must be a lowercase fully qualified host name`,
+      );
+    }
+    // The same container also serves each additional host name, through the
+    // same reverse proxy site. The primary host name stays first.
+    const additionalHostnames = deploy.additionalHostnames ?? [];
+    if (
+      !Array.isArray(additionalHostnames) ||
+      (deploy.additionalHostnames !== undefined &&
+        additionalHostnames.length === 0) ||
+      !additionalHostnames.every(
+        (h) =>
+          typeof h === "string" && vpsHostname.test(h) && h !== deploy.hostname,
+      ) ||
+      new Set(additionalHostnames).size !== additionalHostnames.length
+    ) {
+      throw new DeployPlanError(
+        `${name}: deploy.additionalHostnames must be a nonempty list of different lowercase fully qualified host names other than deploy.hostname`,
       );
     }
     if (
@@ -466,6 +492,9 @@ function deployable(pkg) {
       ...base,
       service: deploy.service,
       hostname: deploy.hostname,
+      // `vps-deploy.sh` receives every host name of the server as one
+      // comma-separated argument, the primary host name first.
+      hostnames: [deploy.hostname, ...additionalHostnames].join(","),
       // Strings, so that the deploy loop can require nonempty string fields.
       port: String(deploy.port),
       upstreamProtocol,
@@ -721,7 +750,8 @@ export function check(repoRoot) {
 
 // Two deployables that name the same VPS service or Pages project would
 // overwrite each other, while both get a release tag. Two VPS services
-// with the same host name would replace each other's reverse proxy route, and
+// with the same host name (primary or additional) would replace each other's
+// reverse proxy route, and
 // two that publish the same UDP port could not run at the same time.
 // Checks every deployable of the workspace, selected or not.
 function rejectSharedDestinations(packages) {
@@ -732,8 +762,10 @@ function rejectSharedDestinations(packages) {
     const keys = [`${d.target}:${d.service ?? d.project ?? d.binary}`];
     if (d.manifestObjectKey)
       keys.push(`${d.target}-manifest:${d.manifestObjectKey}`);
-    if (d.hostname !== undefined)
-      keys.push(`${d.target}-hostname:${d.hostname}`);
+    if (d.hostnames !== undefined) {
+      for (const hostname of d.hostnames.split(","))
+        keys.push(`${d.target}-hostname:${hostname}`);
+    }
     if (d.udpPorts !== undefined && d.udpPorts !== noUdpPorts) {
       for (const port of d.udpPorts.split(","))
         keys.push(`${d.target}-udp:${port}`);
