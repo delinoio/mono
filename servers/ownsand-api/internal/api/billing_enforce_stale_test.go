@@ -40,8 +40,9 @@ type slotHolder struct {
 	n     int
 	match func(*ownsandv1.AgentCommand) bool
 
-	mu   sync.Mutex
-	held []*ownsandv1.AgentCommand
+	mu       sync.Mutex
+	held     []*ownsandv1.AgentCommand
+	released bool
 }
 
 func holdSlots(agent *testenv.FakeAgent, n int, match func(*ownsandv1.AgentCommand) bool) *slotHolder {
@@ -50,7 +51,7 @@ func holdSlots(agent *testenv.FakeAgent, n int, match func(*ownsandv1.AgentComma
 		if h.match(cmd) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			if len(h.held) < h.n {
+			if !h.released && len(h.held) < h.n {
 				h.held = append(h.held, cmd)
 				return nil
 			}
@@ -66,10 +67,12 @@ func (h *slotHolder) heldCount() int {
 	return len(h.held)
 }
 
-// Release answers every withheld command with the default answer.
+// Release answers every withheld command once and stops withholding new answers.
 func (h *slotHolder) Release() {
 	h.mu.Lock()
 	held := h.held
+	h.held = nil
+	h.released = true
 	h.mu.Unlock()
 	for _, cmd := range held {
 		res := h.agent.DefaultAnswer(cmd)

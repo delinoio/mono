@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -422,7 +423,16 @@ func (h *resumeHold) sendResult(id string, res *ownsandv1.AgentCommandResult) {
 // resumes.
 func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
 	t.Parallel()
-	f := newMarkerFixture(t)
+	f := newMarkerFixtureWith(t, func(o *app.Options) {
+		// Leave time for command capture, lock observation, and the peer pause.
+		o.Timing.CommandWait = 4 * fixtureLockTimeout
+		// The ordering semaphore reserves half the worker pool for other
+		// work. Keep the inherited pool for the observer and peer.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*billingEnforceSlots)
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	peer := f.env.StartPeer()
 	// The sandbox IDs are time ordered and the pass starts its targets in ID
 	// order, so the hogs take the 8 slots and the adopted sandbox and the
 	// control wait for a slot.
@@ -441,30 +451,33 @@ func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
 		}
 		return false
 	})
+	defer hold.Release()
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	passCtx, cancelPass := context.WithCancel(t.Context())
+	defer cancelPass()
 	passDone := make(chan error, 1)
-	go func() { passDone <- f.env.App.Enforcer.Pass(context.Background()) }()
+	go func() { passDone <- f.env.App.Enforcer.Pass(passCtx) }()
+	finishPass := sync.OnceFunc(func() {
+		hold.Release()
+		waitPass(t, passDone)
+		expectSandboxOrderLocks(t, f.env, hogs, 0)
+	})
+	defer finishPass()
 	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceSlots })
+	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceSlots)
 
 	// The caller adopts the pause through the other instance while billing
 	// stays ALLOWED and the resume of the adopted sandbox is selected.
-	peer := f.env.StartPeer()
-	sb, err := pauseRPC(peer.User(f.org.Owner), f.org.ID, adopted)
+	pauseCtx, cancelPause := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelPause()
+	sb, err := pauseRPCWithContext(pauseCtx, peer.User(f.org.Owner), f.org.ID, adopted)
 	if err != nil {
 		t.Fatalf("PauseSandbox through the second instance: %v", err)
 	}
 	if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || pausedByBilling(t, f.env, adopted) {
 		t.Fatalf("adoption: state=%v marked=%v", sb.GetState(), pausedByBilling(t, f.env, adopted))
 	}
-	hold.Release()
-	select {
-	case err := <-passDone:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the enforcement pass did not finish")
-	}
+	finishPass()
 
 	if got := resumeCommands(f.agent, adopted); got != 0 {
 		t.Fatalf("resume commands for the adopted sandbox = %d, want 0", got)
@@ -929,7 +942,35 @@ func TestBillingResumeQueueRejectionClearsAttempt(t *testing.T) {
 	waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }
 
-const sandboxOrderLockTestKey = "hashtextextended('ownsand.sandbox-order:' || $1::text, 0)"
+const sandboxOrderLockTestPrefix = "'ownsand.sandbox-order:'"
+const sandboxOrderLockTestKey = "hashtextextended(" + sandboxOrderLockTestPrefix + " || $1::text, 0)"
+
+// expectSandboxOrderLocks counts the selected keys in one observation of pg_locks.
+func expectSandboxOrderLocks(t *testing.T, env *testenv.Env, sandboxIDs []string, want int) {
+	t.Helper()
+	const query = `
+WITH targets AS (
+    SELECT hashtextextended(` + sandboxOrderLockTestPrefix + ` || sandbox_id, 0) AS key
+    FROM unnest($1::text[]) AS sandbox_id
+)
+SELECT count(DISTINCT targets.key)
+FROM pg_locks JOIN targets ON classid::bigint = ((targets.key >> 32) & 4294967295)
+                         AND objid::bigint = (targets.key & 4294967295)
+WHERE locktype = 'advisory'
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND objsubid = 1 AND mode = 'ExclusiveLock' AND granted
+`
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	var got int
+	if err := env.DB.Pool.QueryRow(ctx, query, sandboxIDs).Scan(&got); err != nil {
+		t.Fatalf("read the selected sandbox ordering locks: %v", err)
+	}
+	if got != want {
+		t.Fatalf("simultaneous sandbox ordering locks = %d, want %d", got, want)
+	}
+	t.Logf("simultaneous sandbox ordering locks = %d", got)
+}
 
 // PostgreSQL stores the high and low halves of a bigint advisory key in
 // classid and objid. objsubid distinguishes it from the two-integer key form.
