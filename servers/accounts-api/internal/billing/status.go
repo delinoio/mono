@@ -143,13 +143,11 @@ type standing struct {
 	Reason StatusReason
 }
 
-// evaluateStanding applies the status rules: only an ACTIVE subscription is
-// active, and the balance must be greater than zero. Without an active
-// subscription the reason is NO_ACTIVE_SUBSCRIPTION, also when the balance
-// is not positive either.
-func evaluateStanding(sub SubscriptionStatus, balance int64) standing {
+// evaluateStanding requires an active subscription with no effective cancellation
+// and a positive balance. An inactive subscription takes precedence over balance.
+func evaluateStanding(sub Subscription, balance int64, now time.Time) standing {
 	switch {
-	case sub != SubscriptionActive:
+	case sub.Status != SubscriptionActive || sub.cancellationDue(now):
 		return standing{Reason: ReasonNoActiveSubscription}
 	case balance <= 0:
 		return standing{Reason: ReasonNonPositiveBalance}
@@ -225,7 +223,7 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 	}
 	// Credit of grants that expired but that the worker has not removed yet
 	// does not count, like in GetBalance.
-	st := evaluateStanding(sub.Status, balance-due)
+	st := evaluateStanding(sub, balance-due, now)
 	switch {
 	case st.Good && nonpayment != nil:
 		nonpayment = nil
@@ -402,28 +400,40 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 	return nil
 }
 
-// refreshExpiredCredit records blocks for ALLOWED links whose usable balance
-// is no longer positive. A nil organizationIDs selects all organizations in
-// scope. Each candidate is recomputed under its account lock, so a concurrent
-// credit or expiry ledger update is reflected in the result.
-func (s *Service) refreshExpiredCredit(ctx context.Context, service string, organizationIDs []string, accountID *string) error {
+// refreshStanding records changes due to expired credit or a confirmed
+// cancellation. A nil organizationIDs selects all organizations in scope.
+// Each candidate is recomputed under its account lock.
+func (s *Service) refreshStanding(ctx context.Context, service string, organizationIDs []string, accountID *string) error {
 	var after *string
 	for {
-		rows, err := s.db.Pool.Query(ctx, `SELECT g.billing_account_id::text
+		// Match cancellationDue and ignore a zero end stored by older writes.
+		rows, err := s.db.Pool.Query(ctx, `WITH scoped_links AS NOT MATERIALIZED (
+			SELECT l.billing_account_id, l.billing_status, l.status_reason
+			FROM organization_links l
+			WHERE l.unlink_time IS NULL
+				AND ($2::uuid IS NULL OR l.billing_account_id = $2)
+				AND ($3::uuid IS NULL OR l.billing_account_id > $3)
+				AND ($4 = '' OR l.service = $4)
+				AND ($5::text[] IS NULL OR l.organization_id = ANY($5))
+		), candidates AS (
+			SELECT g.billing_account_id
 			FROM credit_grants g JOIN billing_accounts a USING (billing_account_id)
 			WHERE a.delete_time IS NULL AND g.remaining_usd_micros > 0 AND g.expire_time <= $1
-				AND ($2::uuid IS NULL OR g.billing_account_id = $2)
-				AND ($3::uuid IS NULL OR g.billing_account_id > $3)
-				AND EXISTS (
-					SELECT 1 FROM organization_links l
-					WHERE l.billing_account_id = g.billing_account_id
-						AND l.unlink_time IS NULL AND l.billing_status = 'allowed'
-						AND ($4 = '' OR l.service = $4)
-						AND ($5::text[] IS NULL OR l.organization_id = ANY($5))
-				)
+				AND EXISTS (SELECT 1 FROM scoped_links l
+					WHERE l.billing_account_id = g.billing_account_id AND l.billing_status = 'allowed')
 			GROUP BY g.billing_account_id, a.balance_usd_micros
 			HAVING SUM(g.remaining_usd_micros) >= a.balance_usd_micros
-			ORDER BY g.billing_account_id LIMIT $6`,
+			UNION
+			SELECT sub.billing_account_id
+			FROM subscriptions sub JOIN billing_accounts a USING (billing_account_id)
+			WHERE a.delete_time IS NULL AND sub.status = 'active' AND sub.cancel_at_period_end
+				AND NULLIF(sub.paddle_subscription_id, '') IS NOT NULL
+				AND sub.current_period_end <> TIMESTAMPTZ '0001-01-01 00:00:00+00'
+				AND sub.current_period_end <= $1
+				AND EXISTS (SELECT 1 FROM scoped_links l
+					WHERE l.billing_account_id = sub.billing_account_id AND l.status_reason <> 'no_active_subscription')
+		)
+		SELECT billing_account_id::text FROM candidates ORDER BY candidates.billing_account_id LIMIT $6`,
 			s.timestamp(), accountID, after, service, organizationIDs, statusRefreshBatchSize)
 		if err != nil {
 			return err
@@ -441,7 +451,7 @@ func (s *Service) refreshExpiredCredit(ctx context.Context, service string, orga
 			return nil
 		}
 		if len(accounts) < statusRefreshBatchSize {
-			// A grant can expire while the sweep waits for a lock. Check
+			// A deadline can pass while the sweep waits for a lock. Check
 			// the scope again, including accounts behind the batch cursor.
 			after = nil
 			continue
@@ -470,13 +480,13 @@ func CurrentStatus(ctx context.Context, q db.Querier, service, organizationID st
 
 // CurrentStatuses returns the statuses of the current links of the
 // organizations of the service, ordered by organization ID. Organizations
-// without a link are left out. Expiry blocks and due suspensions are recorded first.
+// without a link are left out. Standing changes and due suspensions are recorded first.
 func (s *Service) CurrentStatuses(ctx context.Context, service string, organizationIDs []string) ([]OrganizationStatus, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := s.refreshExpiredCredit(ctx, service, nonNilIDs(organizationIDs), nil); err != nil {
+		if err := s.refreshStanding(ctx, service, nonNilIDs(organizationIDs), nil); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
@@ -527,8 +537,8 @@ type OrganizationBillingSnapshot struct {
 }
 
 // ReadOrganizationBilling reads the current link and its billing account
-// under the account lock. It records a block caused by expired credit or a
-// due suspension before returning the status.
+// under the account lock. It records due standing changes and suspensions
+// before returning the status.
 func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organizationID string) (OrganizationBillingSnapshot, bool, error) {
 	for {
 		var snapshot OrganizationBillingSnapshot
@@ -559,9 +569,13 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 			if err != nil {
 				return err
 			}
-			blockDue := status.Status == StatusAllowed && balance <= 0
+			sub, err := LoadSubscription(ctx, tx, account.ID, false)
+			if err != nil {
+				return err
+			}
+			standingChanged := status.Reason != evaluateStanding(sub, balance, now).Reason
 			suspendDue := status.Status == StatusBlocked && status.SuspendTime != nil && !now.Before(*status.SuspendTime)
-			if blockDue || suspendDue {
+			if standingChanged || suspendDue {
 				if err := s.syncStatuses(ctx, tx, observations, account.ID, now); err != nil {
 					return err
 				}
@@ -584,7 +598,7 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 }
 
 // ListStatusChanges returns up to limit current statuses of the service with
-// a sequence greater than after, in sequence order. Expiry blocks and due
+// a sequence greater than after, in sequence order. Standing changes and due
 // suspensions of the service are recorded first.
 func (s *Service) ListStatusChanges(ctx context.Context, service string, after int64, limit int) ([]OrganizationStatus, error) {
 	if err := s.SuspendDue(ctx, SuspendFilter{Service: service}); err != nil {
@@ -594,9 +608,9 @@ func (s *Service) ListStatusChanges(ctx context.Context, service string, after i
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// A stale ALLOWED link can be behind the cursor. Refresh the
+		// A link with stale standing can be behind the cursor. Refresh the
 		// service before selecting the page so its new sequence is visible.
-		if err := s.refreshExpiredCredit(ctx, service, nil, nil); err != nil {
+		if err := s.refreshStanding(ctx, service, nil, nil); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
@@ -661,7 +675,7 @@ func LockAccount(ctx context.Context, tx pgx.Tx, accountID string) error {
 	return err
 }
 
-// LinkedOrganizations records expiry blocks and due suspensions for the billing
+// LinkedOrganizations records standing changes and due suspensions for the billing
 // account and returns up to limit current links in link order (link time, then link ID).
 // When after is true, the page starts after (afterTime, afterID).
 func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, afterTime time.Time, afterID string, after bool, limit int) ([]OrganizationStatus, error) {
@@ -672,7 +686,7 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := s.refreshExpiredCredit(ctx, "", nil, &accountID); err != nil {
+		if err := s.refreshStanding(ctx, "", nil, &accountID); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l

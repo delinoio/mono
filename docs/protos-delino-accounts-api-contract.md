@@ -151,13 +151,14 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 | Status      | When                                                                                                                                                                         |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOWED`   | The subscription of the billing account is `ACTIVE` and its balance is greater than zero.                                                                                    |
+| `ALLOWED`   | The subscription is active for billing and the usable balance is greater than zero.                                                                                          |
 | `BLOCKED`   | Otherwise (non-payment). `blocked_since` is the start of the uninterrupted non-payment of the billing account, or the link time when that is later.                          |
 | `SUSPENDED` | The non-payment continued until `suspend_time`, which is `blocked_since` plus 3 days. `accounts-api` records this change when `suspend_time` passes, without a usage report. |
 
-- Only `ACTIVE` is an active subscription. `NONE`, `PENDING`, `PAST_DUE` and `CANCELED` are not active.
+- Only `ACTIVE` can count as active for billing. A confirmed end-of-period cancellation stops the subscription from counting as active at `current_period_end`, even if the provider event that updates the subscription status has yet to arrive. A confirmed resume clears that schedule.
+- Accounts applies the cancellation deadline when it recomputes standing or returns current billing statuses. The poll refreshes standing before it selects entries after the sequence cursor. If the deadline starts a new period of non-payment, the time when Accounts first records the change starts the three-day grace period.
 - `reason` is `NONE` for `ALLOWED`. Otherwise it is `NO_ACTIVE_SUBSCRIPTION` or `NON_POSITIVE_BALANCE`; when both apply, it is `NO_ACTIVE_SUBSCRIPTION`. `blocked_since` and `suspend_time` are unset for `ALLOWED`.
-- `BLOCKED` and `SUSPENDED` change back to `ALLOWED` when the balance is greater than zero and the subscription is `ACTIVE`.
+- `BLOCKED` and `SUSPENDED` change back to `ALLOWED` when the usable balance is greater than zero and the subscription is active for billing.
 - `sequence` is greater than zero and increases with every status change for any organization of the service.
 - `last_allowed_sequence` is the sequence of the latest recorded transition from `BLOCKED` or `SUSPENDED` to `ALLOWED` on the current link. It stays set across subsequent non-payment. Zero means Accounts has no recorded recovery for the link. Older releases omit the field.
 - `ListBillingStatusChanges(service, after_sequence, page_size)` returns a page of current statuses with `sequence` greater than `after_sequence`. Each page lists statuses in ascending `sequence` order, with at most one current status per linked organization. An unlink adds no entry. Set `after_sequence` to 0 to start a paginated traversal of the service's current links. A negative `after_sequence` fails with `invalid_argument`.

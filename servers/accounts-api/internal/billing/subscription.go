@@ -45,6 +45,12 @@ func (s Subscription) Manageable() bool {
 	return s.Status == SubscriptionActive || s.Status == SubscriptionPastDue
 }
 
+// cancellationDue uses the paid period end of the confirmed Paddle schedule.
+func (s Subscription) cancellationDue(now time.Time) bool {
+	return s.PaddleSubscriptionID != "" && s.CancelAtPeriodEnd &&
+		s.CurrentPeriodEnd != nil && !s.CurrentPeriodEnd.IsZero() && !now.Before(*s.CurrentPeriodEnd)
+}
+
 // LoadSubscription reads the subscription; a billing account without one has
 // SubscriptionNone. lock locks the row for the transaction.
 func LoadSubscription(ctx context.Context, q db.Querier, accountID string, lock bool) (Subscription, error) {
@@ -278,7 +284,8 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 		next.CancelAtPeriodEnd = false
 		next.PaddleUpdateTime = nil
 	}
-	if txn.BillingPeriod != nil {
+	// A payment does not confirm a change to the scheduled cancellation.
+	if txn.BillingPeriod != nil && !next.CancelAtPeriodEnd {
 		end := txn.BillingPeriod.EndsAt.UTC()
 		if next.CurrentPeriodEnd == nil || end.After(*next.CurrentPeriodEnd) {
 			next.CurrentPeriodEnd = &end
