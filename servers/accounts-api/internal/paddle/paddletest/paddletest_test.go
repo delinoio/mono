@@ -215,6 +215,53 @@ func TestCreateTransactionKeepsDraftResponse(t *testing.T) {
 	}
 }
 
+func TestTransactionUpdatesAdvanceWithFixedClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.November, 27, 8, 15, 48, 0, time.UTC)
+	fake := newServer(t, func() time.Time { return now })
+	created := transactionResponse(t, fake, http.MethodPost, "/transactions", `{}`, http.StatusCreated)
+	if !created.CreatedAt.Equal(now) || !created.UpdatedAt.Equal(now) {
+		t.Fatalf("creation timestamps = %v and %v, want %v", created.CreatedAt, created.UpdatedAt, now)
+	}
+
+	fake.SetTransactionStatus(created.ID, paddle.TransactionStatusReady)
+	updated, ok := fake.Transaction(created.ID)
+	if !ok || !updated.UpdatedAt.Equal(now.Add(time.Microsecond)) {
+		t.Errorf("stored transaction update = %v, found = %t, want one microsecond after creation", updated.UpdatedAt, ok)
+	}
+
+	canceled := transactionResponse(t, fake, http.MethodPatch, "/transactions/"+created.ID, `{"status":"canceled"}`, http.StatusOK)
+	if !canceled.UpdatedAt.Equal(now.Add(2 * time.Microsecond)) {
+		t.Errorf("canceled transaction update = %v, want two microseconds after creation", canceled.UpdatedAt)
+	}
+}
+
+func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.November, 27, 8, 15, 48, 0, time.UTC)
+	fake := newServer(t, func() time.Time { return now })
+	client := paddle.New(paddle.Config{BaseURL: fake.URL, APIKey: APIKey})
+	const id = "sub_fixed_clock"
+	fake.SetSubscription(paddle.Subscription{ID: id, Status: paddle.SubscriptionStatusActive, UpdatedAt: now})
+
+	scheduled, err := client.CancelSubscription(t.Context(), id, paddle.EffectiveNextBillingPeriod)
+	if err != nil || !scheduled.UpdatedAt.Equal(now.Add(time.Microsecond)) {
+		t.Errorf("scheduled cancellation update = %v, error = %v, want one microsecond after seeding", scheduled.UpdatedAt, err)
+	}
+
+	cleared, err := client.RemoveScheduledChange(t.Context(), id)
+	if err != nil || !cleared.UpdatedAt.Equal(now.Add(2*time.Microsecond)) {
+		t.Errorf("cleared cancellation update = %v, error = %v, want two microseconds after seeding", cleared.UpdatedAt, err)
+	}
+
+	canceled, err := client.CancelSubscription(t.Context(), id, paddle.EffectiveImmediately)
+	if err != nil || !canceled.UpdatedAt.Equal(now.Add(3*time.Microsecond)) {
+		t.Errorf("immediate cancellation update = %v, error = %v, want three microseconds after seeding", canceled.UpdatedAt, err)
+	}
+}
+
 func transactionRequest(method, path, body string) *http.Request {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Authorization", "Bearer "+APIKey)
