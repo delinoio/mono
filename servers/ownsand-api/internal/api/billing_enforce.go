@@ -252,6 +252,10 @@ func (e *BillingEnforcer) pauseOrdered(ctx context.Context, t billingTarget) {
 		s.Logger.DebugContext(ctx, "billing_sandbox_pause_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
 		return
 	}
+	if errors.Is(err, errSandboxCommandUnconfirmed) {
+		s.Logger.DebugContext(ctx, "billing_sandbox_pause_deferred", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID), slog.Any("error", err))
+		return
+	}
 	if err != nil {
 		s.Logger.WarnContext(ctx, "billing_sandbox_pause_failed", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID),
 			slog.String("device_id", t.deviceID), slog.String("code", connect.CodeOf(err).String()), slog.String("error", err.Error()))
@@ -364,6 +368,10 @@ func (e *BillingEnforcer) resume(ctx context.Context, t billingTarget) {
 	})
 	if errors.Is(err, errBillingStale) {
 		s.Logger.DebugContext(ctx, "billing_sandbox_resume_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
+		return
+	}
+	if errors.Is(err, errSandboxCommandUnconfirmed) {
+		s.Logger.DebugContext(ctx, "billing_sandbox_resume_deferred", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID), slog.Any("error", err))
 		return
 	}
 	if err != nil {

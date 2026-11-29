@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
@@ -948,7 +949,6 @@ func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxI
 			enqueue: func(commandID string, send func() error) error {
 				return h.enqueueCallerPause(ctx, conn, orgID, sandboxID, commandID, send)
 			},
-			onSettled: func() error { return clearBillingPauseMark(ctx, conn, orgID, sandboxID) },
 		})
 		return err
 	})
@@ -962,12 +962,9 @@ func (h SandboxHandler) pauseOrResume(ctx context.Context, rawOrgID, rawSandboxI
 	return sb.proto(), nil
 }
 
-func clearBillingPauseMark(ctx context.Context, q db.Querier, orgID, sandboxID string) error {
-	_, err := q.Exec(ctx, "UPDATE sandboxes SET paused_by_billing = false WHERE organization_id = $1 AND sandbox_id = $2 AND paused_by_billing", orgID, sandboxID)
-	return err
-}
-
 const callerPauseFinishTimeout = 5 * time.Second
+
+var errSandboxCommandUnconfirmed = errors.New("the agent did not confirm the sandbox command")
 
 type pauseOrResumeHooks struct {
 	// beforeSend rechecks billing eligibility. errBillingStale drops obsolete
@@ -975,8 +972,6 @@ type pauseOrResumeHooks struct {
 	beforeSend func() error
 	// enqueue wraps the send for durable billing ownership and resume tracking.
 	enqueue func(commandID string, send func() error) error
-	// onSettled takes ownership when no command is needed.
-	onSettled func() error
 }
 
 // pauseOrResumeSandbox pauses (pause true) or resumes an authorized sandbox
@@ -996,15 +991,9 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 		cmd.Command = &ownsandv1.AgentCommand_ResumeSandbox{ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID}}
 	}
 	state, _ := sb.shownState()
-	if state == to {
-		if hooks.onSettled != nil {
-			if err := hooks.onSettled(); err != nil {
-				return nil, s.internal(ctx, "prepare "+rpc, err)
-			}
-		}
-		return sb, nil
-	}
-	if state != from {
+	// The stored state can still match the target after a failed runtime
+	// rollback. Even a same-state request needs confirmation from the agent.
+	if state != from && state != to {
 		return nil, stateErr(state, rpc)
 	}
 	conn := s.Hub.Live(sb.DeviceID)
@@ -1036,23 +1025,38 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	}
 	timer := time.NewTimer(s.Timing.CommandWait)
 	defer timer.Stop()
+	var res *ownsandv1.AgentCommandResult
 	select {
-	case res := <-wait:
-		if e := res.GetError(); e != nil {
-			code := connect.Code(e.GetCode())
-			if code < connect.CodeCanceled || code > connect.CodeUnauthenticated {
-				code = connect.CodeInternal
-			}
-			return nil, connect.NewError(code, fmt.Errorf("the agent rejected %s: %s", rpc, e.GetMessage()))
-		}
+	case res = <-wait:
 	case <-timer.C:
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("%s timed out: %w", rpc, errSandboxCommandUnconfirmed))
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-conn.Done():
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("%s channel closed: %w", rpc, errSandboxCommandUnconfirmed))
+	}
+	if e := res.GetError(); e != nil {
+		code := connect.Code(e.GetCode())
+		if code < connect.CodeCanceled || code > connect.CodeUnauthenticated {
+			code = connect.CodeInternal
+		}
+		return nil, connect.NewError(code, fmt.Errorf("%s: %s", rpc, e.GetMessage()))
+	}
+	entry := res.GetSandbox().GetSandbox()
+	rev := entry.GetRevision()
+	if canonicalUUID(entry.GetSandboxId()) != sandboxID || entry.GetState() != to || !uuidv7.Valid(rev.GetEpoch()) {
+		return nil, errUnavailable("the agent did not confirm the requested sandbox state")
 	}
 	sb, err = loadSandbox(ctx, s.DB.Pool, orgID, sandboxID, false)
 	if err != nil {
 		return nil, s.internal(ctx, "load sandbox", err)
+	}
+	state, _ = sb.shownState()
+	if state != to && state != from {
+		return nil, stateErr(state, rpc)
+	}
+	if state != to || compareRevision(canonicalUUID(sb.Epoch), sb.Counter, canonicalUUID(rev.GetEpoch()), rev.GetCounter()) < 0 {
+		return nil, errUnavailable("the requested sandbox state is no longer current or has not been recorded")
 	}
 	return sb, nil
 }
