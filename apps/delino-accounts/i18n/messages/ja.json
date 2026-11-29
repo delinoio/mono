@@ -13,6 +13,7 @@
   "nav.signOut": "サインアウト",
   "auth.signInWithDelino": "Delinoでサインイン",
   "auth.notConfigured": "このビルドではサインインが設定されていません。",
+  "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
   "auth.didNotStart": "サインイン処理が開始されませんでした。接続を確認して、もう一度お試しください。",
   "auth.callbackFailed": "サインインを完了できませんでした。もう一度サインインしてください。",
   "auth.signingIn": "サインイン中",

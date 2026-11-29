@@ -13,6 +13,7 @@
   "nav.signOut": "Sign out",
   "auth.signInWithDelino": "Sign in with Delino",
   "auth.notConfigured": "Sign-in is not configured for this build.",
+  "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
   "auth.didNotStart": "Sign-in did not start. Check your connection and try again.",
   "auth.callbackFailed": "The sign-in could not be completed. Sign in again.",
   "auth.signingIn": "Signing in",

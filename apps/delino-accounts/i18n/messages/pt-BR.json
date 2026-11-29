@@ -13,6 +13,7 @@
   "nav.signOut": "Sair",
   "auth.signInWithDelino": "Entrar com Delino",
   "auth.notConfigured": "O login não está configurado nesta compilação.",
+  "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
   "auth.didNotStart": "O login não foi iniciado. Verifique sua conexão e tente novamente.",
   "auth.callbackFailed": "Não foi possível concluir o login. Entre novamente.",
   "auth.signingIn": "Entrando",

@@ -13,6 +13,7 @@
   "nav.signOut": "Cerrar sesión",
   "auth.signInWithDelino": "Iniciar sesión con Delino",
   "auth.notConfigured": "El inicio de sesión no está configurado en esta compilación.",
+  "auth.storageUnavailable": "No puedes iniciar sesión porque tu navegador bloquea el almacenamiento local.",
   "auth.didNotStart": "No se pudo iniciar el proceso de inicio de sesión. Comprueba tu conexión e inténtalo de nuevo.",
   "auth.callbackFailed": "No se pudo completar el inicio de sesión. Vuelve a iniciar sesión.",
   "auth.signingIn": "Iniciando sesión",

@@ -13,6 +13,7 @@
   "nav.signOut": "Abmelden",
   "auth.signInWithDelino": "Mit Delino anmelden",
   "auth.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
+  "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
   "auth.didNotStart": "Die Anmeldung wurde nicht gestartet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   "auth.callbackFailed": "Die Anmeldung konnte nicht abgeschlossen werden. Melden Sie sich erneut an.",
   "auth.signingIn": "Anmeldung läuft",

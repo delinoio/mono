@@ -13,6 +13,7 @@
   "nav.signOut": "Se déconnecter",
   "auth.signInWithDelino": "Se connecter avec Delino",
   "auth.notConfigured": "La connexion n’est pas configurée pour cette version.",
+  "auth.storageUnavailable": "La connexion est indisponible, car votre navigateur bloque le stockage local.",
   "auth.didNotStart": "La connexion n’a pas démarré. Vérifiez votre connexion Internet et réessayez.",
   "auth.callbackFailed": "La connexion n’a pas pu aboutir. Reconnectez-vous.",
   "auth.signingIn": "Connexion en cours",

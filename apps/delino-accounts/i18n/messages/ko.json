@@ -13,6 +13,7 @@
   "nav.signOut": "로그아웃",
   "auth.signInWithDelino": "Delino로 로그인",
   "auth.notConfigured": "이 빌드에는 로그인이 설정되어 있지 않습니다.",
+  "auth.storageUnavailable": "브라우저가 로컬 저장소를 차단하고 있어 로그인할 수 없습니다.",
   "auth.didNotStart": "로그인을 시작하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
   "auth.callbackFailed": "로그인을 완료하지 못했습니다. 다시 로그인하세요.",
   "auth.signingIn": "로그인 중",

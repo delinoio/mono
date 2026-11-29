@@ -13,6 +13,7 @@
   "nav.signOut": "退出登录",
   "auth.signInWithDelino": "使用 Delino 登录",
   "auth.notConfigured": "此构建版本未配置登录功能。",
+  "auth.storageUnavailable": "浏览器阻止了本地存储，因此无法登录。",
   "auth.didNotStart": "未能启动登录流程。请检查网络连接后重试。",
   "auth.callbackFailed": "未能完成登录。请重新登录。",
   "auth.signingIn": "正在登录",
