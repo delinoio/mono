@@ -168,6 +168,7 @@ function useWatchSessions(
     transport,
     cardinality: "infinite",
   });
+  const activeKey = lists[filter].queryOptions.queryKey;
   return useStream(
     async (signal, onLive) => {
       const client = createClient(SessionService, transport);
@@ -182,10 +183,28 @@ function useWatchSessions(
         if (!live) {
           live = true;
           onLive();
+          const activeQuery = queryClient
+            .getQueryCache()
+            .find({ queryKey: activeKey });
+          const restartInitialLoad =
+            activeQuery !== undefined &&
+            activeQuery.state.data === undefined &&
+            activeQuery.state.fetchStatus !== "idle";
+          if (restartInitialLoad) {
+            // React Query reuses an in-flight fetch without cached data.
+            // Cancel it so reconciliation starts after registration.
+            void queryClient.cancelQueries({
+              queryKey: activeKey,
+              exact: true,
+            });
+          }
           void queryClient.invalidateQueries({
             queryKey,
             // A failed load keeps its error and retry until the user acts.
-            predicate: (query) => query.state.data !== undefined,
+            predicate: (query) =>
+              query.state.data !== undefined ||
+              (query === activeQuery &&
+                (query.state.status === "pending" || restartInitialLoad)),
           });
         }
         const event = response.event;
