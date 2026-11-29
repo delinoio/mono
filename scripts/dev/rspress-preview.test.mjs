@@ -141,6 +141,35 @@ test("resolveRspressBin accepts a string bin and rejects a missing one", (t) => 
   );
 });
 
+test("resolveRspressBin rejects a bin path that names a directory", (t) => {
+  const f = fixture(t, { name: "@rspress/core", bin: "./bin" });
+  assert.throws(
+    () => resolveRspressBin(f.root),
+    (error) => error.reason === FailureReason.CliNotFound,
+  );
+});
+
+test(
+  "resolveRspressBin accepts a bin path that links to a readable file",
+  {
+    skip:
+      process.platform === "win32" && "symlink creation requires privileges",
+  },
+  (t) => {
+    const f = fixture(t, { name: "@rspress/core", bin: "./bin/linked.cjs" });
+    const link = join(
+      f.root,
+      "node_modules",
+      "@rspress",
+      "core",
+      "bin",
+      "linked.cjs",
+    );
+    symlinkSync("rspress.cjs", link);
+    assert.equal(resolveRspressBin(f.root), link);
+  },
+);
+
 test("resolveRspressBin fails when the package is not installed", (t) => {
   const root = mkdtempSync(join(tmpdir(), "rspress-preview-empty-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -206,10 +235,12 @@ test("arguments after the launcher reach `rspress preview`", (t) => {
   ]);
 });
 
-test("the launcher exits with the exit code of Rspress", (t) => {
+test("the launcher preserves the CLI arguments and nonzero exit status", (t) => {
   const f = fixture(t);
-  const result = run(f, [], { FAKE_RSPRESS_EXIT: "3" });
-  assert.equal(result.status, 3);
+  const result = run(f, ["--open"], { FAKE_RSPRESS_EXIT: "23" });
+  assert.equal(result.status, 23, result.stderr);
+  assert.deepEqual(result.recorded?.args, ["preview", "--open"]);
+  assert.equal(result.stderr, "");
 });
 
 test(
@@ -221,6 +252,28 @@ test(
     assert.equal(result.status, 128 + 15);
   },
 );
+
+test("the launcher reports the missing CLI file declared by Rspress", (t) => {
+  const f = fixture(t, {
+    name: "@rspress/core",
+    bin: { rspress: "./bin/missing.cjs" },
+  });
+  const result = run(f);
+  assert.equal(result.status, 1);
+  assert.equal(result.recorded, null);
+  const record = JSON.parse(result.stderr);
+  assert.equal(record.event, "rspress_preview_failed");
+  assert.equal(record.reason, FailureReason.CliNotFound);
+  const binPath = join(
+    f.root,
+    "node_modules",
+    "@rspress",
+    "core",
+    "bin",
+    "missing.cjs",
+  );
+  assert.ok(record.error.includes(binPath), record.error);
+});
 
 test("the launcher fails with a structured record when Rspress is not installed", (t) => {
   const root = mkdtempSync(join(tmpdir(), "rspress-preview-missing-"));

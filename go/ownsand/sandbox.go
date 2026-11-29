@@ -304,9 +304,12 @@ func (s *Sandbox) Snapshot(ctx context.Context) (*ownsandv1.Snapshot, error) {
 // that is in flight: that operation returns a "sandbox handle closed" error,
 // and a session that the setup still opens is closed and never installed.
 // Interrupted peer operations and later operations on a closed peer-capable
-// handle return the same error directly. Closing the handle stops delivery
-// of queued peer exec events. Running execs continue on the agent and can
-// be attached again with a new handle. Close is idempotent.
+// handle return the same error directly. Before delivering a peer exec event
+// or file result, the SDK checks the caller's context and then the handle.
+// A result that has already passed this check may finish processing. The
+// operation keeps bytes it has already delivered or acknowledged. Running
+// execs continue on the agent and can be attached again with a new handle.
+// Close is idempotent.
 func (s *Sandbox) Close() error {
 	s.dp.close()
 	return nil

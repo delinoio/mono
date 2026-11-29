@@ -22,16 +22,20 @@ const newAccount = {
   callerRole: BillingAccountRole.OWNER,
 };
 
-async function deferBillingCreate(browser: Browser, holdListRefresh: boolean) {
+async function deferBillingCreate(
+  browser: Browser,
+  holdList: "initial" | "refresh" | "none",
+  failCreate = false,
+) {
   let markCreateStarted!: () => void;
-  let markListRefreshStarted!: () => void;
+  let markHeldListStarted!: () => void;
   let releaseCreate!: () => void;
   let releaseList!: () => void;
   const createStarted = new Promise<void>((resolve) => {
     markCreateStarted = resolve;
   });
-  const listRefreshStarted = new Promise<void>((resolve) => {
-    markListRefreshStarted = resolve;
+  const heldListStarted = new Promise<void>((resolve) => {
+    markHeldListStarted = resolve;
   });
   const createGate = new Promise<void>((resolve) => {
     releaseCreate = resolve;
@@ -60,6 +64,14 @@ async function deferBillingCreate(browser: Browser, holdListRefresh: boolean) {
         creates += 1;
         markCreateStarted();
         await createGate;
+        if (failCreate) {
+          await route.fulfill({
+            status: 429,
+            headers,
+            json: { code: "resource_exhausted", message: "busy" },
+          });
+          return;
+        }
         created = true;
         body = toBinary(
           CreateBillingAccountResponseSchema,
@@ -70,10 +82,6 @@ async function deferBillingCreate(browser: Browser, holdListRefresh: boolean) {
         break;
       case "ListBillingAccounts":
         reads += 1;
-        if (holdListRefresh && reads > 1) {
-          markListRefreshStarted();
-          await listGate;
-        }
         body = toBinary(
           ListBillingAccountsResponseSchema,
           create(ListBillingAccountsResponseSchema, {
@@ -82,6 +90,10 @@ async function deferBillingCreate(browser: Browser, holdListRefresh: boolean) {
               : [existingAccount],
           }),
         );
+        if (holdList === (reads === 1 ? "initial" : "refresh")) {
+          markHeldListStarted();
+          await listGate;
+        }
         break;
       case "GetBillingAccount": {
         const { billingAccountId } = fromBinary(
@@ -113,7 +125,7 @@ async function deferBillingCreate(browser: Browser, holdListRefresh: boolean) {
   });
   return {
     createStarted,
-    listRefreshStarted,
+    heldListStarted,
     releaseCreate,
     releaseList,
     counts() {
@@ -130,7 +142,10 @@ describe("billing account creation", () => {
         : "opens the created account while the list refresh is held",
       async ({ app, browser, screen }) => {
         await seedFixtureSession(browser, app.baseUrl);
-        const billing = await deferBillingCreate(browser, !leave);
+        const billing = await deferBillingCreate(
+          browser,
+          leave ? "none" : "refresh",
+        );
         try {
           await app.open("/");
           await screen.getByRole("link", "Manage billing").click();
@@ -179,7 +194,7 @@ describe("billing account creation", () => {
             await expect(screen.getByRole("link", /Northwind/)).toBeVisible();
             await app.screenshot("billing-list-after-late-create");
           } else {
-            await billing.listRefreshStarted;
+            await billing.heldListStarted;
             await expect(browser).toHaveURL(
               `${app.baseUrl}/billing/${newAccount.billingAccountId}`,
             );
@@ -190,6 +205,68 @@ describe("billing account creation", () => {
             await app.screenshot("new-account-during-list-refresh");
           }
           expect(billing.counts()).toEqual({ creates: 1, reads: 2 });
+        } finally {
+          billing.releaseCreate();
+          billing.releaseList();
+        }
+      },
+    );
+  }
+
+  for (const succeeds of [true, false]) {
+    test(
+      succeeds
+        ? "replaces the first list read when a dismissed create succeeds"
+        : "keeps the first list read when creation fails",
+      async ({ app, browser, screen }) => {
+        await seedFixtureSession(browser, app.baseUrl);
+        const billing = await deferBillingCreate(browser, "initial", !succeeds);
+        try {
+          await app.open("/billing");
+          await billing.heldListStarted;
+          await screen.getByRole("button", "Create billing account").click();
+          const name = screen.getByRole("textbox", "Name");
+          await name.fill(newAccount.name);
+          await screen.getByRole("button", "Create", { exact: true }).click();
+          await billing.createStarted;
+          const entry = await browser.evaluate(() => [
+            location.href,
+            history.length,
+          ]);
+          const created = screen.getByRole("link", /Northwind.*Owner/);
+
+          if (succeeds) {
+            await browser.keyboard.press("Escape");
+            await expect(screen.getByRole("dialog")).toBeHidden();
+            billing.releaseCreate();
+            await expect(created).toBeVisible();
+          } else {
+            billing.releaseCreate();
+            await expect(
+              screen.getByRole("dialog").getByRole("alert"),
+            ).toBeVisible();
+            await expect(name).toHaveValue(newAccount.name);
+          }
+
+          billing.releaseList();
+          await expect(screen.getByText(existingAccount.name)).toBeVisible();
+          if (succeeds) {
+            await expect(created).toBeVisible();
+          } else {
+            await expect(created).toBeHidden();
+          }
+          expect(billing.counts()).toEqual({
+            creates: 1,
+            reads: succeeds ? 2 : 1,
+          });
+          expect(
+            await browser.evaluate(() => [location.href, history.length]),
+          ).toEqual(entry);
+          await app.screenshot(
+            succeeds
+              ? "list-after-dismissed-create"
+              : "list-after-create-error",
+          );
         } finally {
           billing.releaseCreate();
           billing.releaseList();

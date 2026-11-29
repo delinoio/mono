@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +17,110 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/pion/webrtc/v4"
 )
+
+type sessionTransitionLogHandler struct {
+	slog.Handler
+	handle func(slog.Record)
+}
+
+func (h sessionTransitionLogHandler) Handle(_ context.Context, record slog.Record) error {
+	h.handle(record)
+	return nil
+}
+
+func TestReentrantSessionTransitionLog(t *testing.T) {
+	t.Parallel()
+
+	const (
+		sandboxID = "01900000-0000-7000-8000-000000000001"
+		sessionID = "synthetic-peer-session"
+		fallback  = "ownsand data path falls back to the relay after a session failure"
+		idleFail  = "ownsand data path session failed while idle"
+		idleEnd   = "ownsand data path session ended while idle"
+	)
+	failed := &errP2PFailed{cause: errors.New("synthetic channel failure")}
+	for _, tc := range []struct {
+		name      string
+		forced    Transport
+		active    bool
+		endErr    error
+		transport ownsandv1.DataPathTransport
+		messages  []string
+	}{
+		{"active failure", TransportAuto, true, failed, relayTransport, []string{fallback}},
+		{"idle failure", TransportAuto, false, failed, relayTransport, []string{idleFail, fallback}},
+		{"idle routine end", TransportAuto, false, &errSessionRetired{}, p2pTransport, []string{idleEnd}},
+		{"forced peer idle failure", TransportPeerToPeer, false, failed, p2pTransport, []string{idleFail}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s *Sandbox
+			var messages []string
+			logger := slog.New(sessionTransitionLogHandler{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				handle: func(record slog.Record) {
+					messages = append(messages, record.Message)
+					// Report a locked callback without hanging the test in Transport.
+					if !s.dp.mu.TryLock() {
+						t.Errorf("data path mutex held during %q", record.Message)
+						return
+					}
+					s.dp.mu.Unlock()
+					transport := s.Transport()
+					if transport != tc.transport {
+						t.Errorf("transport during %q = %v, want %v", record.Message, transport, tc.transport)
+					}
+
+					var attrs []slog.Attr
+					record.Attrs(func(attr slog.Attr) bool {
+						attrs = append(attrs, attr)
+						return true
+					})
+					want := []slog.Attr{slog.String("sandbox_id", sandboxID)}
+					if record.Message != fallback {
+						want = append(want, slog.String("session_id", sessionID))
+					}
+					if !slices.EqualFunc(attrs, want, slog.Attr.Equal) {
+						t.Errorf("attributes for %q = %v, want %v", record.Message, attrs, want)
+					}
+					t.Logf("%s: transport=%v, attributes=%v", record.Message, transport, attrs)
+				},
+			})
+			c, err := New(Options{
+				BaseURL: "http://127.0.0.1:1", APIKey: "synthetic-api-key", OrganizationID: "synthetic-org",
+				Transport: tc.forced, Logger: logger,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err = c.Sandbox("", sandboxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+
+			sess := &p2pSession{sessionID: sessionID, done: make(chan struct{})}
+			sess.endOnce.Do(func() {
+				sess.endErr = tc.endErr
+				close(sess.done)
+			})
+			s.dp.sess = sess
+			s.dp.inUse = p2pTransport
+
+			if tc.active && !s.dp.handleSessionError(sess, tc.endErr) {
+				t.Fatal("active failure did not end the session")
+			}
+			wantRelay := tc.transport == relayTransport
+			for range 2 {
+				if got, relay, err := s.dp.lookup(); got != nil || relay != wantRelay || err != nil {
+					t.Fatalf("lookup = (%p, %v, %v), want (nil, %v, nil)", got, relay, err, wantRelay)
+				}
+			}
+			if !slices.Equal(messages, tc.messages) {
+				t.Errorf("messages = %q, want %q", messages, tc.messages)
+			}
+		})
+	}
+}
 
 // idleEnd ends the installed session while no operation uses it, the way the
 // peer, the network or the agent does.

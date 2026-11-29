@@ -3,6 +3,7 @@
 package ownsand
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -184,6 +186,89 @@ func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 	defer cp.mu.Unlock()
 	if cp.createCalls != 0 {
 		t.Fatalf("%d create requests sent", cp.createCalls)
+	}
+}
+
+func TestFakeSandboxCreateSnapshotSurvivesLookup(t *testing.T) {
+	t.Parallel()
+	f := &fakeSandboxes{cp: &fakeCP{t: t, created: make(map[string]*ownsandv1.Sandbox)}}
+	created, err := f.CreateSandbox(t.Context(), connect.NewRequest(&ownsandv1.CreateSandboxRequest{IdempotencyKey: mustID(t)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := proto.Marshal(created.Msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetSandbox().GetSandboxId()
+	lookup, err := f.GetSandbox(t.Context(), connect.NewRequest(&ownsandv1.GetSandboxRequest{SandboxId: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lookup.Msg.GetSandbox(); got.GetSandboxId() != id || got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("lookup returned %v, want sandbox %q in RUNNING", got, id)
+	}
+	if got := created.Msg.GetSandbox().GetState(); got != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Errorf("original create response state is %v, want CREATING", got)
+	}
+	after, err := proto.Marshal(created.Msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("later lookup changed the serialized create response")
+	}
+}
+
+func TestFakeSandboxResponsesHaveIndependentLabels(t *testing.T) {
+	t.Parallel()
+	id, key := mustID(t), mustID(t)
+	stored := &ownsandv1.Sandbox{
+		SandboxId: id,
+		State:     ownsandv1.SandboxState_SANDBOX_STATE_RUNNING,
+		Labels:    map[string]string{"label": "original"},
+	}
+	f := &fakeSandboxes{cp: &fakeCP{t: t, created: map[string]*ownsandv1.Sandbox{key: stored}}}
+	create := connect.NewRequest(&ownsandv1.CreateSandboxRequest{IdempotencyKey: key})
+	get := connect.NewRequest(&ownsandv1.GetSandboxRequest{SandboxId: id})
+	first, err := f.CreateSandbox(t.Context(), create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := f.CreateSandbox(t.Context(), create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup, err := f.GetSandbox(t.Context(), get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, response := range []struct {
+		name    string
+		sandbox *ownsandv1.Sandbox
+	}{
+		{"first create", first.Msg.GetSandbox()},
+		{"retry", retry.Msg.GetSandbox()},
+		{"lookup", lookup.Msg.GetSandbox()},
+	} {
+		sandbox := response.sandbox
+		if sandbox.GetSandboxId() != id || sandbox.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+			t.Fatalf("%s returned %v, want sandbox %q in RUNNING", response.name, sandbox, id)
+		}
+		if got := sandbox.GetLabels()["label"]; got != "original" {
+			t.Fatalf("%s label = %q, want original", response.name, got)
+		}
+		sandbox.Labels["label"] = response.name
+	}
+	if got := stored.GetLabels()["label"]; got != "original" {
+		t.Errorf("stored label = %q after editing responses, want original", got)
+	}
+	fresh, err := f.GetSandbox(t.Context(), get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fresh.Msg.GetSandbox(); got.GetSandboxId() != id || got.GetLabels()["label"] != "original" {
+		t.Fatalf("fresh lookup returned %v, want sandbox %q with the original label", got, id)
 	}
 }
 

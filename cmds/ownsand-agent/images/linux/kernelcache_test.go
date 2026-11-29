@@ -37,6 +37,7 @@ const (
 // curl error so that a matching checksum cannot hide an ignored exit status.
 // With STUB_MKDIR set, it creates an obstructing directory with a sentinel
 // before writing the download.
+// STUB_RELEASE delays writing the body until the named file exists.
 const stubCurl = `#!/usr/bin/env bash
 out=""
 while [ "$#" -gt 0 ]; do
@@ -61,9 +62,24 @@ if [ -n "${STUB_BARRIER:-}" ]; then
     exit 1
   fi
 fi
+` + waitForDownloadRelease + `
 cp "$STUB_BODY" "$out" || exit $?
 if [ -n "${STUB_FAIL:-}" ]; then
   exit 56
+fi
+`
+
+// The wrong-body stub waits here after both downloads have started.
+const waitForDownloadRelease = `
+if [ -n "${STUB_RELEASE:-}" ]; then
+  for _ in $(seq 1 600); do
+    [ -f "$STUB_RELEASE" ] && break
+    sleep 0.1
+  done
+  if [ ! -f "$STUB_RELEASE" ]; then
+    echo "timed out waiting for the test to release the download" >&2
+    exit 1
+  fi
 fi
 `
 
@@ -169,6 +185,45 @@ func (f *fill) command(body string, extra ...string) *exec.Cmd {
 func (f *fill) run(body string, extra ...string) (string, error) {
 	out, err := f.command(body, extra...).CombinedOutput()
 	return string(out), err
+}
+
+func runOverlappingKernelDownloads(t *testing.T, run func(string, ...string) (string, error), good, bad, destination string, want []byte) (string, error) {
+	t.Helper()
+	barrier := t.TempDir()
+	release := filepath.Join(barrier, "release")
+	done := make(chan struct{})
+	var badOut string
+	var badErr error
+	go func() {
+		defer close(done)
+		badOut, badErr = run(bad, "STUB_BARRIER="+barrier, "STUB_RELEASE="+release)
+	}()
+	// Release and reap the waiting helper before TempDir cleanup on failure.
+	released := false
+	defer func() {
+		if !released {
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Errorf("release the wrong download during cleanup: %v", err)
+			}
+			<-done
+		}
+	}()
+	if out, err := run(good, "STUB_BARRIER="+barrier); err != nil {
+		t.Fatalf("the helper with the right download: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatalf("read the published file before releasing the wrong download: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("before releasing the wrong download, the published file holds %q, want %q", got, want)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatalf("release the wrong download: %v", err)
+	}
+	released = true
+	<-done
+	return badOut, badErr
 }
 
 func (f *fill) callCount() int {
@@ -468,10 +523,32 @@ func TestFailedDownloadLeavesTheCacheUntouched(t *testing.T) {
 	body := f.body("good", goodBody)
 	out, err := f.run(body, "STUB_FAIL=1")
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("want a nonzero exit after curl fails with a complete body, got %v\n%s", err, out)
+	if !errors.As(err, &exit) || exit.ExitCode() != 56 {
+		t.Fatalf("want curl exit status 56 after it writes a complete body, got %v\n%s", err, out)
 	}
 	f.requireArchive(stale)
+}
+
+func TestFetchKernelSourceCancelsActiveDownload(t *testing.T) {
+	for _, tc := range downloadInterruptions {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFill(t)
+			stale := []byte("a stale archive")
+			if tc.seeded {
+				f.seed(stale)
+			}
+			requireInterruptedDownload(t, f.command(""), f.stub, tc.signal, tc.status)
+			if tc.seeded {
+				f.requireArchive(stale)
+			} else {
+				if _, err := os.Lstat(f.archive()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("archive path after interruption: %v, want absent", err)
+				}
+				f.requireNoLeftovers()
+			}
+		})
+	}
 }
 
 func TestOverlappingColdFillsBothEndWithTheVerifiedArchive(t *testing.T) {
@@ -504,25 +581,10 @@ func TestFailedFillNeverReplacesAnArchiveAnotherFillPublished(t *testing.T) {
 	f := newFill(t)
 	good := f.body("good", goodBody)
 	bad := f.body("bad", []byte("wrong bytes"))
-	barrier := t.TempDir()
-	var wg sync.WaitGroup
-	var goodErr, badErr error
-	var goodOut, badOut string
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		goodOut, goodErr = f.run(good, "STUB_BARRIER="+barrier)
-	}()
-	go func() {
-		defer wg.Done()
-		badOut, badErr = f.run(bad, "STUB_BARRIER="+barrier)
-	}()
-	wg.Wait()
-	if goodErr != nil {
-		t.Fatalf("the fill with the right download: %v\n%s", goodErr, goodOut)
-	}
-	if badErr == nil {
-		t.Fatalf("the fill with the wrong download succeeded\n%s", badOut)
+	out, err := runOverlappingKernelDownloads(t, f.run, good, bad, f.archive(), goodBody)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(out, "does not match SHA-256 "+f.sum) {
+		t.Fatalf("the fill with the wrong download: want a checksum failure, got %v\n%s", err, out)
 	}
 	f.requirePublishedArchive(goodBody)
 }

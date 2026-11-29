@@ -203,6 +203,7 @@ const DEFAULT_BILLING: Readonly<Record<string, MockBillingState>> = {
 };
 
 const HOUR = 3600;
+const SEEDED_MEMBERSHIP_AGE_SECONDS = 30 * 24 * HOUR;
 const NANOS_PER_SECOND = 1_000_000_000n;
 const MAX_ENROLLMENT_TTL_NANOS = BigInt(24 * HOUR) * NANOS_PER_SECOND;
 const MAX_TTL_NANOS = BigInt(MAX_TTL_SECONDS) * NANOS_PER_SECOND;
@@ -351,6 +352,7 @@ function newMembership(
   userId: string,
   role: Role,
   displayName: string,
+  joinTime: Timestamp,
 ): Membership {
   return {
     membershipId: newMockId(),
@@ -359,7 +361,7 @@ function newMembership(
       userId,
       role,
       displayName,
-      joinTime: ts(-30 * 24 * HOUR),
+      joinTime,
     }),
   };
 }
@@ -397,9 +399,27 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
   const orgs = new Map<string, OrgState>();
   const acme = emptyOrg(MOCK_IDS.acme, "Acme Robotics");
   acme.members.push(
-    newMembership(MOCK_IDS.acme, MOCK_USER, Role.OWNER, "Mina Kim"),
-    newMembership(MOCK_IDS.acme, "user-admin-jun", Role.ADMIN, "Jun Park"),
-    newMembership(MOCK_IDS.acme, "user-member-ada", Role.MEMBER, ""),
+    newMembership(
+      MOCK_IDS.acme,
+      MOCK_USER,
+      Role.OWNER,
+      "Mina Kim",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
+    newMembership(
+      MOCK_IDS.acme,
+      "user-admin-jun",
+      Role.ADMIN,
+      "Jun Park",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
+    newMembership(
+      MOCK_IDS.acme,
+      "user-member-ada",
+      Role.MEMBER,
+      "",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   acme.invitations.push({
     invitation: create(InvitationSchema, {
@@ -586,8 +606,15 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       "user-owner-lee",
       Role.OWNER,
       "Seo-yeon Lee",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
     ),
-    newMembership(MOCK_IDS.northwind, MOCK_USER, Role.MEMBER, "Mina Kim"),
+    newMembership(
+      MOCK_IDS.northwind,
+      MOCK_USER,
+      Role.MEMBER,
+      "Mina Kim",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   if (northwindReadySnapshot) {
     northwind.snapshots.push(
@@ -602,7 +629,13 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
 
   const contoso = emptyOrg(MOCK_IDS.contoso, "Contoso Research");
   contoso.members.push(
-    newMembership(MOCK_IDS.contoso, "user-owner-ray", Role.OWNER, "Ray Choi"),
+    newMembership(
+      MOCK_IDS.contoso,
+      "user-owner-ray",
+      Role.OWNER,
+      "Ray Choi",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   contoso.invitations.push({
     invitation: create(InvitationSchema, {
@@ -942,6 +975,7 @@ export function createMockTransport(
           `user-extra-${number}`,
           Role.MEMBER,
           `Fixture member ${number}`,
+          ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
         ),
       );
     }
@@ -1233,7 +1267,9 @@ export function createMockTransport(
           throw new ConnectError("name is required", Code.InvalidArgument);
         const id = newMockId();
         const org = emptyOrg(id, name);
-        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
+        org.members.push(
+          newMembership(id, userId, Role.OWNER, "Mina Kim", ts()),
+        );
         orgs.set(id, org);
         return { organization: withRole(org.organization, Role.OWNER) };
       },
@@ -1355,8 +1391,9 @@ export function createMockTransport(
           // Like the control plane, an invitation at or after its expiry is
           // indistinguishable from an unknown secret, and the check runs
           // before the membership check.
+          const acceptedAt = now();
           const { expireTime } = entry.invitation;
-          if (expireTime !== undefined && now() >= timestampMs(expireTime))
+          if (expireTime !== undefined && acceptedAt >= timestampMs(expireTime))
             continue;
           if (org.members.some(({ member }) => member.userId === userId)) {
             throw new ConnectError(
@@ -1370,6 +1407,7 @@ export function createMockTransport(
             userId,
             entry.invitation.role,
             "Mina Kim",
+            timestampFromMs(acceptedAt),
           );
           org.members.push(row);
           return {

@@ -29,9 +29,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 
 const pkg = (dir, manifest) => ({ dir, manifest });
 
-// A complete Droplet `deploy` field for the service.
-const droplet = (service, fields = {}) => ({
-  target: DeployTarget.Droplet,
+// A complete VPS `deploy` field for the service.
+const vps = (service, fields = {}) => ({
+  target: DeployTarget.VPS,
   service,
   hostname: `${service}.example.com`,
   port: 8080,
@@ -42,12 +42,12 @@ const workspace = [
   pkg("packages/ui", { name: "ui" }),
   pkg("servers/api", {
     name: "api",
-    deploy: droplet("api-svc"),
+    deploy: vps("api-svc"),
   }),
   pkg("servers/billing", {
     name: "billing",
     dependencies: { api: "workspace:*" },
-    deploy: droplet("billing"),
+    deploy: vps("billing"),
   }),
   pkg("apps/web", {
     name: "web",
@@ -163,7 +163,7 @@ test("deployables follow workspace dependency order within each kind", () => {
     name: "api",
     dir: "servers/api",
     kind: DeployKind.Server,
-    target: DeployTarget.Droplet,
+    target: DeployTarget.VPS,
     service: "api-svc",
     hostname: "api-svc.example.com",
     port: "8080",
@@ -198,21 +198,21 @@ test("two deployables with the same destination fail", () => {
     ],
     [
       "servers",
-      droplet("shared", { hostname: "one.example.com" }),
-      droplet("shared", { hostname: "two.example.com" }),
-      /one and two both deploy to droplet:shared/,
+      vps("shared", { hostname: "one.example.com" }),
+      vps("shared", { hostname: "two.example.com" }),
+      /one and two both deploy to vps:shared/,
     ],
     [
       "servers",
-      droplet("one", { hostname: "api.example.com" }),
-      droplet("two", { hostname: "api.example.com" }),
-      /one and two both deploy to droplet-hostname:api\.example\.com/,
+      vps("one", { hostname: "api.example.com" }),
+      vps("two", { hostname: "api.example.com" }),
+      /one and two both deploy to vps-hostname:api\.example\.com/,
     ],
     [
       "servers",
-      droplet("one", { udpPorts: [3478, 3479] }),
-      droplet("two", { udpPorts: [3479] }),
-      /one and two both deploy to droplet-udp:3479/,
+      vps("one", { udpPorts: [3478, 3479] }),
+      vps("two", { udpPorts: [3479] }),
+      /one and two both deploy to vps-udp:3479/,
     ],
   ];
   for (const [root, first, second, message] of cases) {
@@ -224,16 +224,16 @@ test("two deployables with the same destination fail", () => {
   }
 });
 
-test("a Droplet server passes its upstream protocol and UDP ports to the deploy loop", () => {
+test("a VPS server passes its upstream protocol and UDP ports to the deploy loop", () => {
   const servers = [
     pkg("servers/one", {
       name: "one",
-      deploy: droplet("one", {
+      deploy: vps("one", {
         upstreamProtocol: UpstreamProtocol.H2c,
         udpPorts: [3478, 5349],
       }),
     }),
-    pkg("servers/two", { name: "two", deploy: droplet("two") }),
+    pkg("servers/two", { name: "two", deploy: vps("two") }),
   ];
   const result = plan(status(["one", "1.0.0"], ["two", "1.0.0"]), servers);
   assert.deepEqual(
@@ -245,10 +245,10 @@ test("a Droplet server passes its upstream protocol and UDP ports to the deploy 
   );
 });
 
-test("two Droplet services may use the same container port", () => {
+test("two VPS services may use the same container port", () => {
   const servers = [
-    pkg("servers/one", { name: "one", deploy: droplet("one") }),
-    pkg("servers/two", { name: "two", deploy: droplet("two") }),
+    pkg("servers/one", { name: "one", deploy: vps("one") }),
+    pkg("servers/two", { name: "two", deploy: vps("two") }),
   ];
   const result = plan(status(["one", "1.0.0"], ["two", "1.0.0"]), servers);
   assert.deepEqual(
@@ -260,7 +260,7 @@ test("two Droplet services may use the same container port", () => {
   );
 });
 
-test("invalid Droplet service names, host names and ports fail", () => {
+test("invalid VPS service names, host names and ports fail", () => {
   const cases = [
     [{ service: "Api" }, /deploy\.service must match/],
     [{ service: "api.v2" }, /deploy\.service must match/],
@@ -295,7 +295,7 @@ test("invalid Droplet service names, host names and ports fail", () => {
     [{ udpPorts: null }, /deploy\.udpPorts must be/],
   ];
   for (const [fields, message] of cases) {
-    const deploy = droplet("api", fields);
+    const deploy = vps("api", fields);
     for (const [key, value] of Object.entries(fields)) {
       if (value === undefined) delete deploy[key];
     }
@@ -323,7 +323,7 @@ test("invalid Droplet service names, host names and ports fail", () => {
     assert.doesNotThrow(
       () =>
         plan(status(), [
-          pkg("servers/api", { name: "api", deploy: droplet("api", fields) }),
+          pkg("servers/api", { name: "api", deploy: vps("api", fields) }),
         ]),
       JSON.stringify(fields),
     );
@@ -341,7 +341,7 @@ test("a deploy target outside its workspace root fails", () => {
   const bad = [
     pkg("apps/api", {
       name: "api",
-      deploy: droplet("api"),
+      deploy: vps("api"),
     }),
   ];
   assert.throws(
@@ -354,7 +354,7 @@ test("a scoped deployable package name fails", () => {
   const scoped = [
     pkg("servers/api", {
       name: "@delino/api",
-      deploy: droplet("api"),
+      deploy: vps("api"),
     }),
   ];
   assert.throws(
@@ -365,7 +365,7 @@ test("a scoped deployable package name fails", () => {
 
 test("a non-string deployable package name fails with the package directory", () => {
   const targets = [
-    ["servers/api", droplet("api")],
+    ["servers/api", vps("api")],
     ["apps/web", { target: DeployTarget.CloudflarePages, project: "web" }],
   ];
   const names = [undefined, null, 123, true, ["api"]];
@@ -399,7 +399,7 @@ test("string deployable names that fail the pattern still fail", () => {
         plan(status(), [
           pkg("servers/api", {
             name,
-            deploy: droplet("api"),
+            deploy: vps("api"),
           }),
         ]),
       /a deployable package name must match/,
@@ -410,9 +410,9 @@ test("string deployable names that fail the pattern still fail", () => {
 
 // A deployable of each kind with the package name, for the name rule tests.
 const namedDeployables = (name) => ({
-  [DeployTarget.Droplet]: pkg("servers/api", {
+  [DeployTarget.VPS]: pkg("servers/api", {
     name,
-    deploy: droplet("api"),
+    deploy: vps("api"),
   }),
   [DeployTarget.CloudflarePages]: pkg("apps/web", {
     name,
@@ -439,10 +439,10 @@ test("a deployable name with consecutive dots fails for every target", () => {
   }
 });
 
-test("a droplet deployable name must be a container image repository name", () => {
+test("a vps deployable name must be a container image repository name", () => {
   for (const name of ["a.", "a-", "a._b", "a_.b", "a___b"]) {
     assert.throws(
-      () => plan(status(), [namedDeployables(name)[DeployTarget.Droplet]]),
+      () => plan(status(), [namedDeployables(name)[DeployTarget.VPS]]),
       (error) => {
         assert.ok(error instanceof DeployPlanError, name);
         assert.ok(error.message.startsWith(`${name}: `), name);
@@ -479,7 +479,7 @@ test("a static-site deployable name keeps the looser separator rule", () => {
 test("check and the --check CLI reject a deployable name with consecutive dots", () => {
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
   const cases = [
-    ["servers/a..b", droplet("api")],
+    ["servers/a..b", vps("api")],
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
   ];
   for (const [dir, deploy] of cases) {
@@ -690,7 +690,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
       "servers/api",
       {
         deploy: {
-          target: "droplet",
+          target: "vps",
           service: "api",
           hostname: "api.example.com",
           port: 8080,
@@ -702,7 +702,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
       {
         name: null,
         deploy: {
-          target: "droplet",
+          target: "vps",
           service: "api",
           hostname: "api.example.com",
           port: 8080,
@@ -722,7 +722,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
       {
         name: ["api"],
         deploy: {
-          target: "droplet",
+          target: "vps",
           service: "api",
           hostname: "api.example.com",
           port: 8080,
@@ -766,7 +766,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of droplet, cloudflare-pages, github-release$/;
+  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release$/;
 
 test("an unknown deploy target fails", () => {
   const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
@@ -791,12 +791,12 @@ const invalidTargets = [
   "valueOf",
   "hasOwnProperty",
   "__proto__",
-  ["droplet"],
+  ["vps"],
   ["cloudflare-pages"],
   "",
   null,
   7,
-  { toString: () => "droplet" },
+  { toString: () => "vps" },
 ];
 
 test("a non-target deploy.target value fails with the invalid-target diagnostic", () => {
@@ -836,7 +836,7 @@ test("valid targets still plan and keep the root restriction", () => {
   const result = plan(status(["api", "1.0.0"], ["web", "1.0.0"]), workspace);
   assert.deepEqual(
     result.servers.map((d) => [d.name, d.target]),
-    [["api", DeployTarget.Droplet]],
+    [["api", DeployTarget.VPS]],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.target]),
@@ -845,12 +845,12 @@ test("valid targets still plan and keep the root restriction", () => {
   const wrongRoot = [
     pkg("apps/web", {
       name: "web",
-      deploy: droplet("web"),
+      deploy: vps("web"),
     }),
   ];
   assert.throws(
     () => plan(status(["web", "1.0.0"]), wrongRoot),
-    /web: deploy\.target droplet is allowed only under servers\//,
+    /web: deploy\.target vps is allowed only under servers\//,
   );
 });
 
@@ -858,7 +858,7 @@ test("missing service or project names fail", () => {
   const server = [
     pkg("servers/api", {
       name: "api",
-      deploy: { target: DeployTarget.Droplet },
+      deploy: { target: DeployTarget.VPS },
     }),
   ];
   assert.throws(() => plan(status(["api", "1.0.0"]), server), /deploy.service/);
@@ -961,7 +961,7 @@ test("ties break alphabetically within a stage after an earlier stage", () => {
   const mixed = [
     pkg("servers/z-api", {
       name: "z-api",
-      deploy: droplet("z-api"),
+      deploy: vps("z-api"),
     }),
     pkg("apps/a-site", {
       name: "a-site",
@@ -992,11 +992,11 @@ test("workspace aliases order the aliased package first", () => {
     pkg("servers/a", {
       name: "a",
       dependencies: { provider: "workspace:z@*" },
-      deploy: droplet("a"),
+      deploy: vps("a"),
     }),
     pkg("servers/z", {
       name: "z",
-      deploy: droplet("z"),
+      deploy: vps("z"),
     }),
   ];
   const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), servers);
@@ -1011,11 +1011,11 @@ test("workspace aliases fall back to the dependency key for missing targets", ()
     pkg("servers/a", {
       name: "a",
       dependencies: { z: "workspace:@scope/missing@*" },
-      deploy: droplet("a"),
+      deploy: vps("a"),
     }),
     pkg("servers/z", {
       name: "z",
-      deploy: droplet("z"),
+      deploy: vps("z"),
     }),
   ];
   const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), servers);
@@ -1051,17 +1051,17 @@ test("only workspace: specs link workspace packages", () => {
       // A registry alias and a plain range under a workspace package name do
       // not link the workspace package (linkWorkspacePackages is off).
       dependencies: { b: "npm:lodash@4.17.21", c: "^1.0.0" },
-      deploy: droplet("a"),
+      deploy: vps("a"),
     }),
     pkg("servers/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: droplet("b"),
+      deploy: vps("b"),
     }),
     pkg("servers/c", {
       name: "c",
       dependencies: { a: "workspace:^" },
-      deploy: droplet("c"),
+      deploy: vps("c"),
     }),
   ];
   const result = plan(
@@ -1237,7 +1237,7 @@ test("a server with deploy.buildEnv fails", () => {
   const servers = [
     pkg("servers/api", {
       name: "api",
-      deploy: droplet("api", { buildEnv: { PUBLIC_A: "A" } }),
+      deploy: vps("api", { buildEnv: { PUBLIC_A: "A" } }),
     }),
   ];
   assert.throws(
@@ -1251,12 +1251,12 @@ test("a workspace dependency cycle fails", () => {
     pkg("servers/a", {
       name: "a",
       dependencies: { b: "workspace:*" },
-      deploy: droplet("a"),
+      deploy: vps("a"),
     }),
     pkg("servers/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: droplet("b"),
+      deploy: vps("b"),
     }),
   ];
   assert.throws(
@@ -1269,12 +1269,12 @@ test("deploy.needs orders a deployable after the deployables it needs", () => {
   const servers = [
     pkg("servers/a-api", {
       name: "a-api",
-      deploy: droplet("a-api", { needs: ["z-accounts"] }),
+      deploy: vps("a-api", { needs: ["z-accounts"] }),
     }),
-    pkg("servers/b-api", { name: "b-api", deploy: droplet("b-api") }),
+    pkg("servers/b-api", { name: "b-api", deploy: vps("b-api") }),
     pkg("servers/z-accounts", {
       name: "z-accounts",
-      deploy: droplet("z-accounts"),
+      deploy: vps("z-accounts"),
     }),
   ];
   const result = plan(
@@ -1291,9 +1291,9 @@ test("deploy.needs orders a deployable after the deployables it needs", () => {
 
 test("deploy.needs orders through deployables that the run does not select", () => {
   const servers = [
-    pkg("servers/a", { name: "a", deploy: droplet("a", { needs: ["m"] }) }),
-    pkg("servers/m", { name: "m", deploy: droplet("m", { needs: ["z"] }) }),
-    pkg("servers/z", { name: "z", deploy: droplet("z") }),
+    pkg("servers/a", { name: "a", deploy: vps("a", { needs: ["m"] }) }),
+    pkg("servers/m", { name: "m", deploy: vps("m", { needs: ["z"] }) }),
+    pkg("servers/z", { name: "z", deploy: vps("z") }),
   ];
   const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), servers);
   assert.deepEqual(
@@ -1304,8 +1304,8 @@ test("deploy.needs orders through deployables that the run does not select", () 
 
 test("deploy.needs does not select an unreleased deployable", () => {
   const servers = [
-    pkg("servers/a", { name: "a", deploy: droplet("a", { needs: ["z"] }) }),
-    pkg("servers/z", { name: "z", deploy: droplet("z") }),
+    pkg("servers/a", { name: "a", deploy: vps("a", { needs: ["z"] }) }),
+    pkg("servers/z", { name: "z", deploy: vps("z") }),
   ];
   const result = plan(status(["a", "1.0.0"]), servers);
   assert.deepEqual(
@@ -1316,7 +1316,7 @@ test("deploy.needs does not select an unreleased deployable", () => {
 
 test("a static site can need a server", () => {
   const mixed = [
-    pkg("servers/z-api", { name: "z-api", deploy: droplet("z-api") }),
+    pkg("servers/z-api", { name: "z-api", deploy: vps("z-api") }),
     pkg("apps/a-site", {
       name: "a-site",
       deploy: {
@@ -1360,8 +1360,8 @@ test("invalid deploy.needs fields fail for every deployable", () => {
     const packages = [
       pkg("packages/ui", { name: "ui" }),
       site,
-      pkg("servers/a", { name: "a", deploy: droplet("a", fields) }),
-      pkg("servers/z", { name: "z", deploy: droplet("z") }),
+      pkg("servers/a", { name: "a", deploy: vps("a", fields) }),
+      pkg("servers/z", { name: "z", deploy: vps("z") }),
     ];
     // Unselected: the plan checks every deployable of the workspace.
     assert.throws(
@@ -1377,9 +1377,9 @@ test("invalid deploy.needs fields fail for every deployable", () => {
 
 test("a deploy.needs cycle fails even when no release selects it", () => {
   const packages = [
-    pkg("servers/a", { name: "a", deploy: droplet("a", { needs: ["b"] }) }),
-    pkg("servers/b", { name: "b", deploy: droplet("b", { needs: ["a"] }) }),
-    pkg("servers/c", { name: "c", deploy: droplet("c") }),
+    pkg("servers/a", { name: "a", deploy: vps("a", { needs: ["b"] }) }),
+    pkg("servers/b", { name: "b", deploy: vps("b", { needs: ["a"] }) }),
+    pkg("servers/c", { name: "c", deploy: vps("c") }),
   ];
   assert.throws(
     () => plan(status(["c", "1.0.0"]), packages),
@@ -1975,6 +1975,7 @@ test("main writes GitHub outputs and a summary", () => {
   try {
     const statusPath = join(dir, "status.json");
     const outputPath = join(dir, "output");
+    const idsPath = join(dir, "changeset-ids.json");
     const summaryPath = join(dir, "summary");
     writeFileSync(
       statusPath,
@@ -1983,7 +1984,7 @@ test("main writes GitHub outputs and a summary", () => {
     writeFileSync(outputPath, "");
     writeFileSync(summaryPath, "");
     main({
-      argv: [statusPath],
+      argv: [statusPath, idsPath],
       env: { GITHUB_OUTPUT: outputPath, GITHUB_STEP_SUMMARY: summaryPath },
       repoRoot: root,
     });
@@ -1997,8 +1998,12 @@ test("main writes GitHub outputs and a summary", () => {
         ]),
     );
     assert.equal(outputs.has_changesets, "true");
-    assert.deepEqual(JSON.parse(outputs.changesets), ["change"]);
-    assert.deepEqual(JSON.parse(outputs.consumed_changesets), ["change"]);
+    assert.ok(!Object.hasOwn(outputs, "changesets"));
+    assert.ok(!Object.hasOwn(outputs, "consumed_changesets"));
+    assert.deepEqual(JSON.parse(readFileSync(idsPath, "utf8")), {
+      changesets: ["change"],
+      consumedChangesets: ["change"],
+    });
     assert.equal(outputs.has_servers, "true");
     assert.equal(outputs.has_static_sites, "false");
     assert.equal(outputs.has_binaries, "false");
@@ -2056,7 +2061,7 @@ test("main writes the binary outputs", (t) => {
 test("check and the --check CLI reject non-target deploy.target values", () => {
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
   const cases = [
-    ["servers/api", "api", { target: ["droplet"], project: "p" }],
+    ["servers/api", "api", { target: ["vps"], project: "p" }],
     ["servers/api", "api", { target: "__proto__", service: "s" }],
     ["apps/web", "web", { target: "constructor", project: "web" }],
     ["apps/web", "web", { target: ["cloudflare-pages"], project: "web" }],
@@ -2126,12 +2131,12 @@ test("unnamed non-deployable packages do not break dependency ordering", () => {
         lodash: "^4.0.0",
         helper: "workspace:../../tools/unnamed",
       },
-      deploy: droplet("api-svc"),
+      deploy: vps("api-svc"),
     }),
     pkg("servers/billing", {
       name: "billing",
       dependencies: { api: "workspace:*" },
-      deploy: droplet("billing"),
+      deploy: vps("billing"),
     }),
   ];
   const result = plan(status(["api", "1.0.1"], ["billing", "1.0.1"]), packages);
@@ -2150,7 +2155,7 @@ test("an unnamed package with a relative workspace link is ignored", () => {
     pkg("servers/api", {
       name: "api",
       dependencies: { helper: "workspace:../../tools/unnamed" },
-      deploy: droplet("api-svc"),
+      deploy: vps("api-svc"),
     }),
   ];
   const result = plan(status(["api", "1.0.1"]), packages);
@@ -2166,12 +2171,12 @@ test("real workspace cycles still fail next to unnamed packages", () => {
     pkg("servers/a", {
       name: "a",
       dependencies: { b: "workspace:*" },
-      deploy: droplet("a-svc"),
+      deploy: vps("a-svc"),
     }),
     pkg("servers/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: droplet("b-svc"),
+      deploy: vps("b-svc"),
     }),
   ];
   assert.throws(
@@ -2182,8 +2187,8 @@ test("real workspace cycles still fail next to unnamed packages", () => {
 
 test("an unnamed deployable still fails beside named packages", () => {
   const packages = [
-    pkg("servers/api", { name: "api", deploy: droplet("api-svc") }),
-    pkg("servers/nameless", { deploy: droplet("other") }),
+    pkg("servers/api", { name: "api", deploy: vps("api-svc") }),
+    pkg("servers/nameless", { deploy: vps("other") }),
   ];
   assert.throws(
     () => plan(status(["api", "1.0.1"]), packages),

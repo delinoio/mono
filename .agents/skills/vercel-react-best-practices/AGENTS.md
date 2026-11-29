@@ -1000,26 +1000,28 @@ Reference: [https://github.com/isaacs/node-lru-cache](https://github.com/isaacs/
 
 When loading static assets (fonts, logos, images, config files) in route handlers or server functions, hoist the I/O operation to module level. Cache the loaded data in module scope so it is read once per module instance, not on every request. Start asynchronous loads lazily on the first request and cache the promise: a promise created at import time has no rejection handler until a request awaits it, so a load that fails before the first request becomes an unhandled rejection. This eliminates redundant file system reads or network fetches that would otherwise run on every invocation.
 
-**Incorrect: reads font file on every request**
+For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` and the logo at `public/images/logo.png` under the Next.js project root. The routes use the Node.js runtime.
+
+**Incorrect: reads both files on every request**
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 export async function GET(request: Request) {
-  // Runs on EVERY request - expensive!
-  const fontData = await fetch(
-    new URL('./fonts/Inter.ttf', import.meta.url)
-  ).then(res => res.arrayBuffer())
-
-  const logoData = await fetch(
-    new URL('./images/logo.png', import.meta.url)
-  ).then(res => res.arrayBuffer())
+  // Both reads run on every request.
+  const [fontData, logoData] = await Promise.all([
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ])
+  const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -1031,22 +1033,20 @@ export async function GET(request: Request) {
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 // Module-level cache: the first request starts the load, later and
 // concurrent requests reuse the same promise. Importing this module
 // starts no I/O.
-let assets: Promise<{ font: ArrayBuffer; logo: ArrayBuffer }> | undefined
+let assets: Promise<{ font: Buffer; logo: ArrayBuffer }> | undefined
 
 function loadAssets() {
   return (assets ??= Promise.all([
-    fetch(new URL('./fonts/Inter.ttf', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-    fetch(new URL('./images/logo.png', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-  ]).then(([font, logo]) => ({ font, logo })))
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ]).then(([font, logo]) => ({ font, logo: Uint8Array.from(logo).buffer })))
 }
 
 export async function GET(request: Request) {
@@ -1055,8 +1055,8 @@ export async function GET(request: Request) {
   const { font, logo } = await loadAssets()
 
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
       <img src={logo} />
       Hello World
     </div>,
@@ -1081,12 +1081,38 @@ const fontData = readFileSync(
 const logoData = readFileSync(
   join(process.cwd(), 'public/images/logo.png')
 )
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
 export async function GET(request: Request) {
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
+      Hello World
+    </div>,
+    { fonts: [{ name: 'Inter', data: fontData }] }
+  )
+}
+```
+
+**Alternative (synchronous fs at module level):**
+
+```typescript
+// app/api/og/route.tsx
+import { ImageResponse } from 'next/og'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// Synchronous reads block only during module initialization.
+const fontData = readFileSync(join(process.cwd(), 'public/fonts/Inter.ttf'))
+const logoData = readFileSync(join(process.cwd(), 'public/images/logo.png'))
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
+
+export async function GET(request: Request) {
+  return new ImageResponse(
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -1180,32 +1206,58 @@ In traditional serverless, each cold start re-executes module-level code, but su
 
 **Impact: HIGH (reduces data transfer size)**
 
-The React Server/Client boundary serializes all object properties into strings and embeds them in the HTML response and subsequent RSC requests. This serialized data directly impacts page weight and load time, so **size matters a lot**. Only pass fields that the client actually uses.
+Props passed from a Server Component to a Client Component must use values that React can serialize. React encodes those props in the React Server Component (RSC) payload. When React reads the payload, numbers and booleans retain their types, as do supported values such as arrays and plain objects with serializable contents. See [React's supported serializable types](https://react.dev/reference/rsc/use-client#serializable-types).
+
+On the first App Router load, the browser displays the server-rendered HTML as a preview. React uses the RSC payload to reconcile the Server and Client Component trees. On later client-side navigations, Next.js uses the RSC payload, which it can prefetch and cache, and renders Client Components in the browser. See [Next.js first-load behavior](https://nextjs.org/docs/app/getting-started/server-and-client-components#on-the-client-first-load) and [subsequent navigations](https://nextjs.org/docs/app/getting-started/server-and-client-components#subsequent-navigations).
+
+To keep the RSC payload small, pass only the fields that the Client Component needs.
 
 **Incorrect: serializes all 50 fields**
 
+`page.tsx` (Server Component)
+
 ```tsx
-async function Page() {
+import { fetchUser } from './data'
+import { Profile } from './profile'
+
+export default async function Page() {
   const user = await fetchUser()  // 50 fields
   return <Profile user={user} />
 }
+```
 
+`profile.tsx` (Client Component)
+
+```tsx
 'use client'
-function Profile({ user }: { user: User }) {
+
+import type { User } from './data'
+
+export function Profile({ user }: { user: User }) {
   return <div>{user.name}</div>  // uses 1 field
 }
 ```
 
 **Correct: serializes only 1 field**
 
+`page.tsx` (Server Component)
+
 ```tsx
-async function Page() {
+import { fetchUser } from './data'
+import { Profile } from './profile'
+
+export default async function Page() {
   const user = await fetchUser()
   return <Profile name={user.name} />
 }
+```
 
+`profile.tsx` (Client Component)
+
+```tsx
 'use client'
-function Profile({ name }: { name: string }) {
+
+export function Profile({ name }: { name: string }) {
   return <div>{name}</div>
 }
 ```
@@ -1214,7 +1266,9 @@ function Profile({ name }: { name: string }) {
 
 **Impact: CRITICAL (eliminates server-side waterfalls)**
 
-React Server Components execute sequentially within a tree. Restructure with composition to parallelize data fetching.
+When a parent Server Component awaits data before returning its children, requests started by those children wait until the parent returns. Returning independent components as siblings, directly or through a `children` prop, lets their requests overlap.
+
+Within a single component, starting one request after awaiting another makes the requests sequential, even when the requests are independent.
 
 **Incorrect: Sidebar waits for Page's fetch to complete**
 
@@ -1235,7 +1289,7 @@ async function Sidebar() {
 }
 ```
 
-**Correct: both fetch simultaneously**
+**Correct: independent fetches can overlap**
 
 ```tsx
 async function Header() {
@@ -1400,7 +1454,9 @@ Reference: [https://react.dev/reference/react/cache](https://react.dev/reference
 
 **Impact: MEDIUM (faster response times)**
 
-Use Next.js's `after()` to schedule work that should execute after a response is sent. This prevents logging, analytics, and other side effects from blocking the response.
+Use Next.js's `after()` to defer side effects until after the response is sent or the prerender finishes.
+
+Calling `after()` alone preserves the route's rendering mode. For a static page, Next.js runs the callback at build time and whenever it revalidates the page. Serving a cached page without revalidation skips the callback.
 
 **Incorrect: blocks response**
 
@@ -1450,7 +1506,7 @@ The response is sent immediately while logging happens in the background. Await 
 
 **Common use cases:**
 
-- Analytics tracking
+- Per-request analytics on a path that observes every request you want to count
 
 - Audit logging
 
@@ -2296,15 +2352,19 @@ function FilteredList({ initialItems }: { initialItems: Item[] }) {
 function UserProfile() {
   // JSON.parse runs only on initial render
   const [settings, setSettings] = useState(() => {
-    const stored = localStorage.getItem('settings')
-    return stored ? JSON.parse(stored) : {}
+    try {
+      const stored = localStorage.getItem('settings')
+      return stored ? JSON.parse(stored) : {}
+    } catch {
+      return {}
+    }
   })
   
   return <SettingsForm settings={settings} onChange={setSettings} />
 }
 ```
 
-The lazy initializer runs during the component's initial render. When the component is server-rendered, that render happens on the server, where `localStorage` does not exist, so the initializer throws. Even where `localStorage` exists, reading it during the first render can make the first client render differ from the server HTML.
+The lazy initializer runs during the component's initial render. If `localStorage` is unavailable on the server, the initializer uses empty settings. If the first client render reads saved settings, its output can differ from the server HTML.
 
 **Correct: server-rendered, deterministic first render with saved settings loaded after hydration**
 
@@ -2820,13 +2880,14 @@ Avoids expensive re-renders and state loss.
 
 **Impact: HIGH (eliminates render-blocking)**
 
-Script tags without `defer` or `async` block HTML parsing while the script downloads and executes. This delays First Contentful Paint and Time to Interactive.
+A parser-inserted external classic script blocks HTML parsing while the browser fetches and evaluates it if neither `async` nor `defer` is present. This can delay First Contentful Paint and Time to Interactive.
 
-- **`defer`**: Downloads in parallel, executes after HTML parsing completes, maintains execution order
+- With `defer` and no `async`, the browser fetches the script in parallel with parsing and evaluates it in document order after parsing finishes.
+- With `async`, the browser fetches the script in parallel with parsing and evaluates it as soon as it is ready. Evaluation order can differ from document order.
 
-- **`async`**: Downloads in parallel, executes immediately when ready, no guaranteed order
+Use `defer` when an external classic script needs the parsed DOM or depends on an earlier deferred script. Use `async` for independent classic scripts such as analytics.
 
-Use `defer` for scripts that depend on DOM or other scripts. Use `async` for independent scripts like analytics.
+The browser evaluates a parser-inserted module script (`type="module"`) after parsing if the `async` attribute is absent. The `defer` attribute applies only to external classic scripts. With `async`, the browser evaluates a module as soon as its module graph is ready, which can be before parsing finishes.
 
 **Incorrect: blocks rendering**
 
@@ -3009,9 +3070,11 @@ Use `useTransition` instead of manual `useState` for loading states. This provid
 **Incorrect: manual loading state**
 
 ```tsx
+type Result = Awaited<ReturnType<typeof fetchResults>>[number]
+
 function SearchResults() {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
+  const [results, setResults] = useState<Result[]>([])
   const [isLoading, setIsLoading] = useState(false)
 
   const handleSearch = async (value: string) => {
@@ -3037,9 +3100,11 @@ function SearchResults() {
 ```tsx
 import { useTransition, useState, useRef } from 'react'
 
+type Result = Awaited<ReturnType<typeof fetchResults>>[number]
+
 function SearchResults() {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
+  const [results, setResults] = useState<Result[]>([])
   const [isPending, startTransition] = useTransition()
   const latestRequest = useRef(0)
 
@@ -3783,6 +3848,8 @@ interface Project {
 }
 
 function getLatestProject(projects: Project[]) {
+  if (projects.length === 0) return null
+
   const sorted = [...projects].sort((a, b) => b.updatedAt - a.updatedAt)
   return sorted[0]
 }
@@ -3794,6 +3861,8 @@ Sorts the entire array just to find the maximum value.
 
 ```typescript
 function getOldestAndNewest(projects: Project[]) {
+  if (projects.length === 0) return { oldest: null, newest: null }
+
   const sorted = [...projects].sort((a, b) => a.updatedAt - b.updatedAt)
   return { oldest: sorted[0], newest: sorted[sorted.length - 1] }
 }
@@ -3835,6 +3904,8 @@ function getOldestAndNewest(projects: Project[]) {
 ```
 
 Single pass through the array, no copying, no sorting.
+
+When you switch from sorting to a loop, preserve the result your existing callers expect for an empty array.
 
 **Alternative: Math.min/Math.max for small arrays**
 

@@ -27,12 +27,14 @@ func (Adapter) Kind() sandrunv1.WorkloadKind { return sandrunv1.WorkloadKind_WOR
 
 func (Adapter) BindsAtDispatch() bool { return true }
 
-// MkdirCommand returns the command that creates a workspace path and its
-// parents when they are missing.
+// MkdirCommand returns the command that ensures the workspace path is a
+// directory, creating it and any missing parents.
 func MkdirCommand(guest sandrunv1.GuestOs, path string) []string {
 	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
 		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-			"New-Item -ItemType Directory -Force -Path " + work.QuotePowerShell(path) + " | Out-Null"}
+			"$workspace = " + work.QuotePowerShell(path) + "; " +
+				"if (-not (Test-Path -LiteralPath $workspace)) { New-Item -ItemType Directory -Force -Path $workspace -ErrorAction Stop | Out-Null }; " +
+				"if (-not (Test-Path -LiteralPath $workspace -PathType Container)) { throw 'The workspace path is not a directory.' }"}
 	}
 	return []string{"mkdir", "-p", "--", path}
 }

@@ -30,7 +30,7 @@ func TestImageBuildInputPreflight(t *testing.T) {
 	missing := filepath.Join(root, "missing-helper")
 	iso := write("placeholder.iso", nil)
 
-	valid := write("valid-windows.exe", windowsImageBuildTestPE(0x8664))
+	validWindows := write("valid-windows.exe", windowsImageBuildTestPE(0x8664))
 	wrongWindows := write("wrong-windows.exe", windowsImageBuildTestPE(0x14c))
 
 	// Mach-O executable header for x86_64.
@@ -39,17 +39,20 @@ func TestImageBuildInputPreflight(t *testing.T) {
 	binary.LittleEndian.PutUint32(mach[4:], 0x01000007)
 	binary.LittleEndian.PutUint32(mach[12:], 2)
 	wrongMac := write("wrong-macos", mach)
+	binary.LittleEndian.PutUint32(mach[4:], uint32(macho.CpuArm64))
+	validMac := write("valid-macos", mach)
 	fatHeader := make([]byte, 8)
 	binary.BigEndian.PutUint32(fatHeader[0:], macho.MagicFat)
 	binary.BigEndian.PutUint32(fatHeader[4:], 1)
 	truncatedMac := write("truncated-universal-macos", fatHeader)
 
-	cases := []struct {
+	type testCase struct {
 		name string
 		args []string
 		code int
 		diag string
-	}{
+	}
+	cases := []testCase{
 		{"missing ISO", []string{"--os", "windows", "--guest-binary", missing}, exitUsage, "needs --iso"},
 		{"Windows format", []string{"--os", "windows", "--iso", iso, "--guest-binary", text}, exitUsage, "is not a Windows executable"},
 		{"macOS format", []string{"--os", "macos", "--guest-binary", text}, exitUsage, "is not a macOS executable"},
@@ -60,6 +63,13 @@ func TestImageBuildInputPreflight(t *testing.T) {
 		{"missing macOS helper", []string{"--os", "macos", "--guest-binary", missing}, exitError, "open " + missing},
 		{"unreadable Windows helper", []string{"--os", "windows", "--iso", iso, "--guest-binary", root}, exitError, "is not a Windows executable"},
 		{"unreadable macOS helper", []string{"--os", "macos", "--guest-binary", root}, exitError, "is not a macOS executable"},
+	}
+	windowsArgs := []string{"--os", "windows", "--iso", iso, "--guest-binary", validWindows}
+	if runtime.GOOS != "windows" {
+		cases = append(cases, testCase{"unsupported Windows host", windowsArgs, exitUsage, "Windows images are built on a Windows host with Hyper-V"})
+	}
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		cases = append(cases, testCase{"unsupported macOS host", []string{"--os", "macos", "--guest-binary", validMac}, exitUsage, "macOS images are built on an Apple silicon Mac by an agent built with cgo"})
 	}
 	invoke := func(t *testing.T, state string, args []string, code int, diagnostic string) {
 		t.Helper()
@@ -113,9 +123,11 @@ func TestImageBuildInputPreflight(t *testing.T) {
 			}
 		})
 	}
-	t.Run("valid preflight opens state", func(t *testing.T) {
-		invoke(t, file, []string{"--os", "windows", "--iso", iso, "--guest-binary", valid}, exitError, "store: prepare state directory for image build")
-	})
+	if runtime.GOOS == "windows" {
+		t.Run("valid preflight opens state", func(t *testing.T) {
+			invoke(t, file, windowsArgs, exitError, "store: prepare state directory for image build")
+		})
+	}
 }
 
 func windowsImageBuildTestPE(machine uint16) []byte {
@@ -133,6 +145,9 @@ func windowsImageBuildTestPE(machine uint16) []byte {
 }
 
 func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows image build support to reach the store")
+	}
 	for _, held := range []bool{false, true} {
 		name, want := "pending", store.ErrRemovalPending
 		if held {

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -72,6 +73,7 @@ func pauseRPCWithContext(ctx context.Context, c *testenv.Clients, orgID, sandbox
 // sandboxes that billing paused and marked.
 type markerFixture struct {
 	env   *testenv.Env
+	fake  *accountstest.Server
 	org   *testenv.Org
 	dev   *testenv.Device
 	agent *testenv.FakeAgent
@@ -85,11 +87,17 @@ func newMarkerFixture(t *testing.T) *markerFixture {
 // newMarkerFixtureWith is newMarkerFixture with more control plane options.
 func newMarkerFixtureWith(t *testing.T, extra ...testenv.Option) *markerFixture {
 	t.Helper()
-	env, _ := billingEnvWith(t, extra...)
-	org := env.NewOrg("alice")
+	env, fake := billingEnvWith(t, extra...)
+	// Link through the fake delino-accounts, not with env.AllowBilling. The
+	// link presence scan of a control plane that holds the lease asks
+	// delino-accounts for every cached link and removes a link that it does
+	// not know. A link that exists only in the database is removed when a
+	// scan runs after the lease is acquired, for example after env.Restart,
+	// and setOrgPhase then cannot write ALLOWED without a link.
+	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	big := &ownsandv1.DeviceLimits{VcpuCount: 64, MemoryMib: 65536, DiskGib: 1000, VcpuOvercommitPercent: 100}
 	dev, agent := setupAgent(t, env, org, big)
-	return &markerFixture{env: env, org: org, dev: dev, agent: agent}
+	return &markerFixture{env: env, fake: fake, org: org, dev: dev, agent: agent}
 }
 
 func (f *markerFixture) create(t *testing.T) string {
@@ -209,7 +217,9 @@ func TestCallerPauseAdoptionByEveryCaller(t *testing.T) {
 	f := newMarkerFixture(t)
 	byMember, byKey, other := f.create(t), f.create(t), f.create(t)
 	f.suspendAll(t, byMember, byKey, other)
-	stranger := f.env.NewOrg("mallory")
+	// Link through the fake delino-accounts for the reason that
+	// newMarkerFixtureWith gives.
+	stranger := linkedOrg(t, f.env, f.fake, "mallory", billingAccountB)
 
 	// Another organization's user and API key get not_found for the marked
 	// sandbox, and the mark stays.

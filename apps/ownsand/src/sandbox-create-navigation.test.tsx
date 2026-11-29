@@ -54,7 +54,10 @@ async function submit(dialog: ReturnType<typeof within>, name: string) {
   });
 }
 
-function loseCreateReplies(replayError?: Code) {
+function loseCreateReplies(
+  replayError?: Code,
+  beforeFirstLoss?: () => Promise<void>,
+) {
   const { transport: base } = holdingTransport([]);
   const requests: CreateSandboxRequest[] = [];
   const sandboxIds: string[] = [];
@@ -70,6 +73,7 @@ function loseCreateReplies(replayError?: Code) {
       const { sandbox } = response.message as unknown as CreateSandboxResponse;
       sandboxIds.push(sandbox!.sandboxId);
       if (requests.length === 1) {
+        if (beforeFirstLoss) await beforeFirstLoss();
         throw new ConnectError("Response lost", Code.Unavailable);
       }
       return response;
@@ -206,6 +210,54 @@ describe("create sandbox navigation", () => {
       }
     });
   }
+
+  test("keeps the first monotonic deadline after an ambiguous replay", async () => {
+    let releaseFirstReply: () => void = () => {};
+    const firstReply = new Promise<void>((resolve) => {
+      releaseFirstReply = resolve;
+    });
+    const { transport, requests, sandboxIds } = loseCreateReplies(
+      Code.Unavailable,
+      () => firstReply,
+    );
+    const dialog = await openForm(transport);
+    const wallStart = Date.now();
+    const wall = rs.spyOn(Date, "now").mockReturnValue(wallStart);
+    const monotonic = rs.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const labels = dialog.getByLabelText<HTMLTextAreaElement>("Labels");
+      await act(async () => {
+        fireEvent.input(labels, { target: { value: "team=clock-rollback" } });
+      });
+      await submit(dialog, "Create");
+      expect(sandboxIds).toHaveLength(1);
+
+      wall.mockReturnValue(wallStart - 60 * 60 * 1000);
+      monotonic.mockReturnValue(10);
+      await act(async () => releaseFirstReply());
+
+      monotonic.mockReturnValue(RESERVATION_MS - 60_000);
+      await submit(dialog, "Retry original request");
+      expect(requests).toEqual([requests[0], requests[0]]);
+      expect(requests[0]?.labels).toEqual({ team: "clock-rollback" });
+      const retry = dialog.getByRole<HTMLButtonElement>("button", {
+        name: "Retry original request",
+      });
+      expect(retry.disabled).toBe(false);
+
+      monotonic.mockReturnValue(RESERVATION_MS);
+      await act(async () => {
+        fireEvent.submit(labels.closest("form")!);
+      });
+      expect(requests).toHaveLength(2);
+      expect(retry.disabled).toBe(true);
+      expect(dialog.getByText(/Check the sandbox list/)).toBeTruthy();
+    } finally {
+      releaseFirstReply();
+      wall.mockRestore();
+      monotonic.mockRestore();
+    }
+  });
 
   test("allows editing and resubmitting after a definitive first rejection", async () => {
     const { transport: base } = holdingTransport([]);

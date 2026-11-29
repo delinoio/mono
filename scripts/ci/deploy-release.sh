@@ -10,9 +10,7 @@
 #   RELEASES             JSON array of {name, version} to tag (releases whose
 #                        version advances).
 #   SHA                  deployed revision; HEAD must be this commit.
-#   CHANGESET_BLOBS      JSON object that maps each planned changeset id to
-#                        its Git blob SHA at the plan. A retry after `main`
-#                        moved stops when one of them changed or is gone.
+#   CHANGESET_PLAN_FILE  Path to the revision-bound changeset plan JSON.
 #   GITHUB_RUN_ID        optional run ID; the version commit records it
 #                        (`Deployment run:`), so that `release-recovery.sh`
 #                        binds a landed release to the run that made it.
@@ -36,17 +34,16 @@ if ! jq -es 'length == 1 and (.[0] | type == "array" and all(.[]; type == "objec
   echo "::error::RELEASES is not a JSON list of releases: ${RELEASES:-<empty>}"
   exit 1
 fi
-if ! jq -es 'length == 1 and (.[0] | type == "object" and all(.[]; type == "string" and test("^[0-9a-f]{40}$")))' \
-  <<< "${CHANGESET_BLOBS:-}" > /dev/null 2>&1; then
-  echo "::error::CHANGESET_BLOBS is not a map of changeset blob SHAs: ${CHANGESET_BLOBS:-<empty>}"
-  exit 1
-fi
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+source "$script_dir/changeset-plan.sh"
+validate_changeset_plan
 if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
   echo "::error::HEAD is not the deployed revision $SHA."
   exit 1
 fi
 
 mapfile -t tags < <(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")
+planned_changesets="$(jq -er '.blobs | to_entries[] | [.key, .value] | @tsv' < "$CHANGESET_PLAN_FILE")"
 
 # Consume exactly the changesets that this run deployed. A version bump can
 # change a `workspace:<version>` range, so refresh the lockfile in the same
@@ -91,12 +88,9 @@ for tag in "${tags[@]}"; do
 done
 
 # Push `main` and every tag atomically, so a rejected push leaves neither on
-# the remote. The lease pins the expected `main` tip, so a `main` that was
-# rewound or rewritten is never fast-forwarded back over the deployed
-# revision. Only a `main` that moved forward from the deployed revision is
-# retried: the version commit is cherry-picked onto the new `main`
-# (changesets merged later stay pending). Any other rejection, such as a
-# ruleset denial or an existing remote tag, fails at once.
+# the remote. Retry only when `main` moved forward from the rejected push's
+# lease tip. Replay the version commit on the new `main` and leave changesets
+# merged later pending. A rejection with an unchanged tip fails at once.
 expected_tip="$SHA"
 for (( attempt = 1; ; attempt++ )); do
   if git push --atomic --force-with-lease="refs/heads/main:$expected_tip" \
@@ -119,8 +113,8 @@ for (( attempt = 1; ; attempt++ )); do
     echo "::error::The push was rejected although main did not move. Check the main ruleset and existing tags."
     exit 1
   fi
-  if ! git merge-base --is-ancestor "$SHA" "$tip"; then
-    echo "::error::main no longer contains the deployed revision $SHA (it was rewound or rewritten); the version commit and tags were not pushed."
+  if ! git merge-base --is-ancestor "$expected_tip" "$tip"; then
+    echo "::error::main was rewound or rewritten from expected tip $expected_tip to fetched tip $tip. The version commit and tags were not pushed."
     exit 1
   fi
   if (( attempt >= max_attempts )); then
@@ -131,12 +125,11 @@ for (( attempt = 1; ; attempt++ )); do
   # changeset (both sides delete it), so check the planned changesets on the
   # fetched `main` first.
   while IFS=$'\t' read -r id blob; do
-    [[ -n "$id" ]] || continue
     if [[ "$(git rev-parse --quiet --verify "$tip:.changeset/$id.md" || true)" != "$blob" ]]; then
       echo "::error::.changeset/$id.md changed or was removed on main during the deployment; the version commit and tags were not pushed."
       exit 1
     fi
-  done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$CHANGESET_BLOBS")
+  done <<< "$planned_changesets"
   # `changeset version` saw only the manifests of the deployed revision. A
   # manifest or lockfile change on `main` (for example a new exact workspace
   # dependency on a released package) needs a fresh plan.

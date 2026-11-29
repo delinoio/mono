@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,7 +50,15 @@ func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {
 		notices = append(notices, notice)
 		f.clock.Advance(time.Second)
 	}
-	f.s.notificationDeliveryBudget = 500 * time.Millisecond
+	// The delivery budget of each interrupted pass ends on the second send,
+	// not after a fixed wall-clock time: under CI load a short real budget
+	// could end before the first recipient was recorded.
+	var expireDelivery func()
+	f.s.notificationDeliveryContext = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		ctx := &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+		expireDelivery = sync.OnceFunc(func() { close(ctx.done) })
+		return ctx, expireDelivery
+	}
 	for i, status := range []LinkStatus{StatusBlocked, StatusSuspended} {
 		// Stop each pass on its second send. The next due notice should
 		// still be in the queue when the pass refreshes the gauge.
@@ -57,6 +66,7 @@ func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {
 		f.s.email = &hookSender{next: f.email, before: func(ctx context.Context, _ email.Message) error {
 			sends++
 			if sends == 2 {
+				expireDelivery()
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -77,7 +87,10 @@ func TestRunOnceRefreshesMetricsWithDueNotifications(t *testing.T) {
 		}
 	}
 
+	// The retry pass uses the default delivery budget, so all three notices
+	// are delivered however slowly the sends run.
 	f.s.email = f.email
+	f.s.notificationDeliveryContext = context.WithTimeout
 	f.clock.Advance(notificationDeferDelay)
 	f.s.RunOnce(t.Context())
 	for _, notice := range notices {

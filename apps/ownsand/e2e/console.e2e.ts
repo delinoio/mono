@@ -14,6 +14,18 @@ const INVITATION_SECRET = "osi_mock_contoso_invitation";
 // A seeded Acme invitation. The mock user already belongs to Acme, so
 // accepting it fails and leaves the invitation unused.
 const ACME_INVITATION_SECRET = "osi_7f3a_unused";
+const MEMBERSHIP_TEST_TIME = Date.UTC(2026, 10, 20, 12);
+const SEED_MEMBERSHIP_TIME = Date.UTC(2026, 9, 21, 12);
+
+async function joinedLabel(browser: Browser, time: number): Promise<string> {
+  return browser.evaluate((ms) => {
+    const label = new Date(ms).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    return `Joined ${label}`;
+  }, time);
+}
 
 type ResourceWrite = {
   resources?: { vcpuCount: number; memoryMib: string; diskGib: string };
@@ -118,6 +130,9 @@ describe("organizations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await screen.getByRole("button", "Create organization").tap();
@@ -129,6 +144,12 @@ describe("organizations", () => {
     await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
     await expect(
       screen.getByText("Fabrikam", { exact: false }).first(),
+    ).toBeVisible();
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    await expect(
+      screen.getByText(await joinedLabel(browser, MEMBERSHIP_TEST_TIME), {
+        exact: true,
+      }),
     ).toBeVisible();
   });
 
@@ -1313,6 +1334,9 @@ describe("invitations", () => {
     screen,
     browser,
   }) => {
+    await browser.addInitScript((ms) => {
+      Date.now = () => ms;
+    }, MEMBERSHIP_TEST_TIME);
     await app.open(`/invitations/accept#secret=${INVITATION_SECRET}`);
     await expect(browser).toHaveURL("/invitations/accept");
 
@@ -1323,6 +1347,12 @@ describe("invitations", () => {
     await expect(screen.getByRole("navigation", "Organization")).toContainText(
       "Contoso Research",
     );
+    await screen.getByRole("link", "Members", { exact: true }).tap();
+    for (const time of [MEMBERSHIP_TEST_TIME, SEED_MEMBERSHIP_TIME]) {
+      await expect(
+        screen.getByText(await joinedLabel(browser, time), { exact: true }),
+      ).toBeVisible();
+    }
   });
 
   for (const response of ["missing-organization", "empty-id"]) {
@@ -1456,7 +1486,7 @@ interface LayoutMetrics {
   navListClientWidth: number;
   navListLinksReachable: boolean;
   navColumnWidth: number;
-  navListFlexDirection: string;
+  navListLinksInSeparateRows: boolean;
   offscreen: string[];
 }
 
@@ -1486,6 +1516,8 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
     // Every section link must be reachable: either inside the viewport or
     // inside the scrollable list, so scrolling the list to its end shows it.
     let reachable = true;
+    let linksInSeparateRows = links.length >= 2;
+    let previousLinkBottom = -Infinity;
     if (list) {
       const listBox = list.getBoundingClientRect();
       for (const a of links) {
@@ -1494,6 +1526,15 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
         if (start < -0.5 || start + box.width > list.scrollWidth + 0.5) {
           reachable = false;
         }
+        linksInSeparateRows &&=
+          box.width > 0 &&
+          box.height > 0 &&
+          a.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }) &&
+          box.top >= previousLinkBottom - 0.5;
+        previousLinkBottom = box.bottom;
       }
       if (listBox.left < -0.5 || listBox.right > doc.clientWidth + 0.5) {
         reachable = false;
@@ -1508,7 +1549,7 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
       navListClientWidth: list ? list.clientWidth : 0,
       navListLinksReachable: reachable,
       navColumnWidth: nav ? Math.round(nav.getBoundingClientRect().width) : 0,
-      navListFlexDirection: list ? getComputedStyle(list).display : "",
+      navListLinksInSeparateRows: linksInSeparateRows,
       offscreen,
     };
   });
@@ -1831,9 +1872,8 @@ describe("narrow screens", () => {
       const m = await measureLayout(browser);
       expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
       expect(m.navColumnWidth).toBe(220);
-      // The list is vertical: it does not scroll sideways.
       expect(m.navListScrollWidth).toBeLessThanOrEqual(m.navListClientWidth);
-      expect(m.navListFlexDirection).not.toBe("flex");
+      expect(m.navListLinksInSeparateRows).toBe(true);
     }
   });
 
@@ -2139,17 +2179,17 @@ async function measureDialog(browser: {
   evaluate<T extends import("e2e").JsonValue>(fn: () => T): Promise<T>;
 }): Promise<DialogMetrics> {
   return browser.evaluate(() => {
-    const panel = document.querySelector(".dui-dialog-content[data-open]");
-    const title = panel?.querySelector(".dui-dialog-title");
-    if (!panel || !title) {
-      return {
-        panelScrollWidth: -1,
-        panelClientWidth: -1,
-        titleScrollWidth: -1,
-        titleClientWidth: -1,
-        titleHeight: -1,
-        titleLineHeight: -1,
-      };
+    const panelSelector = ".dui-dialog-content[data-open]";
+    const panel = document.querySelector(panelSelector);
+    if (!panel) {
+      throw new Error(`Open dialog panel not found: ${panelSelector}`);
+    }
+    const titleSelector = ".dui-dialog-title";
+    const title = panel.querySelector(titleSelector);
+    if (!title) {
+      throw new Error(
+        `Dialog title not found inside the open panel: ${titleSelector}`,
+      );
     }
     const style = getComputedStyle(title);
     return {

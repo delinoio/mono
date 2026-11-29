@@ -50,7 +50,7 @@ func r2RetryControl(t *testing.T, env *testenv.Env, prefix string, pages []r2Lis
 				return
 			}
 			if pageIndex < len(pages) && token == pages[pageIndex].token {
-				_, _ = fmt.Fprint(w, pages[pageIndex].body)
+				_, _ = fmt.Fprint(w, strings.ReplaceAll(pages[pageIndex].body, "{{prefix}}", prefix))
 				return
 			}
 			if pageIndex != len(pages) || token != "" {
@@ -96,6 +96,13 @@ func TestCleanupAndExportVerificationRetryInvalidR2Listings(t *testing.T) {
 			pages: []r2ListingPage{
 				{"", truncatedPage},
 				{"next", truncatedPage},
+			},
+		},
+		{
+			name: "missing object size",
+			pages: []r2ListingPage{
+				{"", `<ListBucketResult><Contents><Key>{{prefix}}2</Key><Size>1048576</Size></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`},
+				{"next", `<ListBucketResult><Contents><Key>{{prefix}}1</Key></Contents></ListBucketResult>`},
 			},
 		},
 	} {

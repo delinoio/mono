@@ -12,6 +12,7 @@ import {
   BillingMeter,
   BillingPhase,
   BillingService,
+  type GetBillingStatusRequest,
   type GetBillingUsageResponse,
   type LinkBillingAccountRequest,
   type ListLinkableBillingAccountsResponse,
@@ -29,6 +30,7 @@ import {
   Role,
   SandboxState,
   SnapshotExportState,
+  SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import type { GetDeviceResponse } from "@delino/ownsand-protos/v1/device_pb";
 import type {
@@ -47,6 +49,7 @@ import type {
   CreateTemplateRequest,
   ListSnapshotsResponse,
   ListTemplatesResponse,
+  Snapshot,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   createMockTransport as createBaseMock,
@@ -61,6 +64,7 @@ import {
   lastKnownStateCases,
   withLastKnownState,
 } from "./sandbox-last-known-state-fixture.ts";
+import { sandboxDeviceFilterTransport } from "./sandbox-device-filter-fixture.ts";
 import { browserSandboxTransitionMock } from "./sandbox-transition-mock.ts";
 
 const lists = {
@@ -143,6 +147,69 @@ function holdTemplateRequest(request: "first-page" | "create") {
   });
 }
 
+function billingLinkRefreshTransport(): Transport {
+  const organizationId = MOCK_IDS.acme;
+  const base = createBaseMock({
+    billing: { [organizationId]: MockBillingState.BlockedUnlinked },
+  });
+  const otherClient = createClient(BillingService, base);
+  const statusAction = "ownsand-e2e-link-status-action";
+  const linkResponse = "ownsand-e2e-link-response";
+  let statusReads = 0;
+  return {
+    ...base,
+    async unary(method, ...args) {
+      if (
+        method.name === "GetBillingStatus" &&
+        (args[3] as GetBillingStatusRequest).organizationId === organizationId
+      ) {
+        const action = sessionStorage.getItem(statusAction);
+        if (action === "fail") {
+          throw new ConnectError(
+            "Synthetic billing status refresh failure",
+            Code.Internal,
+          );
+        }
+        if (action === "link" || action === "unlink") {
+          sessionStorage.removeItem(statusAction);
+          if (action === "link") {
+            await otherClient.linkBillingAccount({
+              organizationId,
+              billingAccountId: MOCK_IDS.labBillingAccount,
+            });
+          } else {
+            await otherClient.unlinkBillingAccount({ organizationId });
+          }
+        }
+        const response = await base.unary(method, ...args);
+        sessionStorage.setItem(
+          "ownsand-e2e-link-status-reads",
+          String(++statusReads),
+        );
+        return response;
+      }
+      if (method.name !== "LinkBillingAccount")
+        return base.unary(method, ...args);
+
+      recordToken(
+        "ownsand-e2e-link-requests",
+        (args[3] as LinkBillingAccountRequest).billingAccountId,
+      );
+      const response = await base.unary(method, ...args);
+      if (sessionStorage.getItem(linkResponse) === "hold") {
+        // The service has applied the link, but the console has not received it.
+        await new Promise<void>((resolve) => {
+          window.addEventListener(`${linkResponse}-release`, () => resolve(), {
+            once: true,
+          });
+          sessionStorage.setItem(linkResponse, "held");
+        });
+      }
+      return response;
+    },
+  };
+}
+
 function billingUsageRefreshTransport(userId?: string): Transport {
   const base = createBaseMock({ userId });
   const client = createClient(BillingService, base);
@@ -198,7 +265,55 @@ function billingUsageRefreshTransport(userId?: string): Transport {
   };
 }
 
+function deviceRemovalRoleTransport(): Transport {
+  const base = createBaseMock({ userId: "user-admin-jun" });
+  const prefix = "ownsand-e2e-device-removal";
+  return {
+    ...base,
+    async unary(method, ...args) {
+      const role = Number(sessionStorage.getItem(`${prefix}-role`)) as Role;
+      if (method.name === "RemoveDevice") {
+        recordToken(`${prefix}-requests`, method.name);
+        if (role === Role.MEMBER) {
+          throw new ConnectError(
+            "Only admins can remove devices",
+            Code.PermissionDenied,
+          );
+        }
+        if (sessionStorage.getItem(`${prefix}-hold`) === "true") {
+          await new Promise<void>((resolve) => {
+            window.addEventListener(`${prefix}-release`, () => resolve(), {
+              once: true,
+            });
+            sessionStorage.setItem(`${prefix}-held`, "true");
+          });
+        }
+      }
+      const response = await base.unary(method, ...args);
+      if (method.name !== "GetOrganization") return response;
+      const { organization } = response.message as GetOrganizationResponse;
+      if (organization?.organizationId !== MOCK_IDS.acme) return response;
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          organization: { ...organization, callerRole: role },
+        },
+      };
+    },
+  };
+}
+
 export function createMockTransport(): Transport {
+  if (sessionStorage.getItem("ownsand-e2e-link-status-fixture") === "true") {
+    return billingLinkRefreshTransport();
+  }
+  if (sessionStorage.getItem("ownsand-e2e-device-removal-role") !== null) {
+    return deviceRemovalRoleTransport();
+  }
+  if (sessionStorage.getItem("ownsand-e2e-device-filter") === "true") {
+    return sandboxDeviceFilterTransport();
+  }
   const billingUsageRole = sessionStorage.getItem(
     "ownsand-e2e-billing-usage-role",
   );
@@ -297,6 +412,10 @@ export function createMockTransport(): Transport {
     sessionStorage.getItem("ownsand-e2e-restore-devices") === "true";
   const pageInvitations = methodName === "ListInvitations";
   const pageSources = methodName === "SnapshotSources";
+  const templateSourceStateKey = "ownsand-e2e-template-source-state";
+  const refreshTemplateSource =
+    sessionStorage.getItem(templateSourceStateKey) !== null;
+  let templateSource: Snapshot | undefined;
   const pageBilling = methodName === "ListLinkableBillingAccounts";
   const holdTemplateFirstPage =
     sessionStorage.getItem("ownsand-e2e-template-first-page") === "hold";
@@ -357,7 +476,7 @@ export function createMockTransport(): Transport {
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
       extraSnapshots: pageSources ? 200 : 0,
-      extraTemplates: pageSources ? 200 : 0,
+      extraTemplates: pageSources && !refreshTemplateSource ? 200 : 0,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
             const index = 201 - i;
@@ -539,6 +658,7 @@ export function createMockTransport(): Transport {
         if (
           method.name === "CreateSandbox" ||
           method.name === "ReplaceDeviceLimits" ||
+          method.name === "RemoveMember" ||
           method.name === "TransferOwnership"
         ) {
           recordToken(
@@ -602,21 +722,45 @@ export function createMockTransport(): Transport {
       }
       if (method.name === "ListMembers" && refreshList === "ListMembers") {
         const excluded = sessionStorage.getItem("ownsand-e2e-excluded-member");
-        if (excluded !== null) {
+        const owner = sessionStorage.getItem("ownsand-e2e-roster-owner");
+        const deferred = sessionStorage.getItem("ownsand-e2e-deferred-member");
+        if (excluded !== null || owner !== null || deferred !== null) {
+          const request = input as typeof input & { pageToken: string };
+          const continuation = deferred !== null && request.pageToken !== "";
+          if (continuation) await failContinuationIfConfigured();
           const response = await base.unary(
             method,
             signal,
             timeout,
             header,
-            input,
+            deferred === null ? request : { ...request, pageToken: "" },
             contextValues,
           );
-          const { members } = response.message as ListMembersResponse;
+          const { members, nextPageToken } =
+            response.message as ListMembersResponse;
           return {
             ...response,
             message: {
               ...response.message,
-              members: members.filter(({ userId }) => userId !== excluded),
+              members: members
+                .filter(({ userId }) => userId !== excluded)
+                .filter(
+                  ({ userId }) =>
+                    deferred === null || (userId === deferred) === continuation,
+                )
+                .map((member) =>
+                  member.userId === owner
+                    ? { ...member, role: Role.OWNER }
+                    : owner !== null && member.role === Role.OWNER
+                      ? { ...member, role: Role.ADMIN }
+                      : member,
+                ),
+              nextPageToken:
+                deferred === null
+                  ? nextPageToken
+                  : continuation
+                    ? ""
+                    : CONTINUATION,
             },
           };
         }
@@ -1031,6 +1175,19 @@ export function createMockTransport(): Transport {
         ) {
           await failContinuationIfConfigured();
         }
+        const sourceState =
+          refreshTemplateSource && method.name === "ListSnapshots"
+            ? sessionStorage.getItem(templateSourceStateKey)
+            : null;
+        if (sourceState === "transient") {
+          throw new ConnectError("Snapshot refresh failed", Code.Unavailable);
+        }
+        if (sourceState === "terminal") {
+          throw new ConnectError(
+            "Snapshot access removed",
+            Code.PermissionDenied,
+          );
+        }
         const response = await base.unary(
           method,
           signal,
@@ -1039,6 +1196,45 @@ export function createMockTransport(): Transport {
           input,
           contextValues,
         );
+        if (sourceState !== null) {
+          const page = response.message as unknown as ListSnapshotsResponse;
+          if (pageToken !== "") {
+            if (!templateSource) throw new Error("Missing fixture snapshot");
+            return {
+              ...response,
+              message: {
+                ...response.message,
+                snapshots: [templateSource],
+                nextPageToken: "",
+              },
+            };
+          }
+          const [source, companion] = page.snapshots;
+          if (!source || !companion)
+            throw new Error("Missing fixture snapshots");
+          templateSource = source;
+          // A settling row makes the management page poll while the form is open.
+          const pollingRow = { ...companion, state: SnapshotState.CREATING };
+          const snapshots =
+            sourceState === "partial"
+              ? [pollingRow]
+              : sourceState === "missing"
+                ? []
+                : sourceState === "non-ready"
+                  ? [{ ...source, state: SnapshotState.FAILED }]
+                  : sourceState === "ready"
+                    ? [source]
+                    : [source, pollingRow];
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              snapshots,
+              nextPageToken:
+                sourceState === "partial" ? page.nextPageToken : "",
+            },
+          };
+        }
         if (pageToken === "") return response;
         if (method.name === "ListTemplates") {
           const { templates } =

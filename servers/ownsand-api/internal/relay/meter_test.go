@@ -35,7 +35,12 @@ func waitWrote(t *testing.T, wrote <-chan *ownsandv1.DataFrame, want *ownsandv1.
 // bytes that its send wrote on the connection, and only that frame.
 func TestSendMeteredReportsWireBytes(t *testing.T) {
 	for _, withCounter := range []bool{true, false} {
-		c := NewConn(context.Background(), "device", 1, testLimits)
+		// The fake recv never delivers a frame. On the system clock, the idle
+		// check would close the connection IdleTimeout after Run started, and
+		// on a busy machine that can happen before the writer sends the
+		// metered frame: the frame is then never written or reported. The
+		// stepClock stands still, so the idle check and keepalives never fire.
+		c, _ := newIdleTestConn(t)
 		var written atomic.Int64
 		if withCounter {
 			c.SetWireBytes(written.Load)

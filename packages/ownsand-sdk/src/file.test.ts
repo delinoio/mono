@@ -6,8 +6,12 @@ import { MAX_FILE_CHUNK_SIZE } from "./codec.ts";
 import { readFileBinding, requestDigest, writeFileBinding } from "./digest.ts";
 import type { Clock } from "./clock.ts";
 import { DataPathError, OwnSandValidationError } from "./errors.ts";
+import { LogEvent, type LogRecord } from "./logger.ts";
 import { Timing } from "./relay/context.ts";
-import { AcceptanceDeadlineError } from "./relay/stream.ts";
+import {
+  AcceptanceDeadlineError,
+  AttemptDeadlineError,
+} from "./relay/stream.ts";
 import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
 import type { WriteFileRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
@@ -32,6 +36,82 @@ import { validateGuestPath } from "./validate.ts";
 const MIN = 60_000;
 
 describe("file read", () => {
+  test.each([
+    ["an Error", new Error("consumer stopped")],
+    [
+      "an Unavailable error",
+      new ConnectError("consumer stopped", Code.Unavailable),
+    ],
+    ["undefined", undefined],
+  ])(
+    "closes the relay stream when the caller throws %s",
+    async (_label, error) => {
+      const records: LogRecord[] = [];
+      const h = setup({ logger: (record) => records.push(record) });
+      let closed = 0;
+      h.api.stream(RelayService, "ReadFile", function* ({ offset }) {
+        try {
+          yield file.accepted();
+          if (offset === 0n) {
+            yield file.chunk(0, "A");
+            yield new Hang();
+          }
+          yield file.chunk(1, "B");
+          yield file.end(2);
+        } finally {
+          closed++;
+        }
+      });
+      const iterator = h.client
+        .sandbox(SANDBOX)
+        .readFile("/f")
+        [Symbol.asyncIterator]();
+      expect(await h.clock.run(iterator.next())).toEqual({
+        done: false,
+        value: Uint8Array.of(65),
+      });
+      expect(closed).toBe(0);
+      const beforeThrow = h.clock.now();
+      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      expect(await iterator.next()).toEqual({ done: true, value: undefined });
+      expect(closed).toBe(1);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      expect(h.clock.now()).toBe(beforeThrow);
+      expect(
+        records.some((record) => record.event === LogEvent.RelayRecovery),
+      ).toBe(false);
+    },
+  );
+
+  test("closes the relay stream when the caller returns after a chunk", async () => {
+    const h = setup();
+    let closed = 0;
+    h.api.stream(RelayService, "ReadFile", function* () {
+      try {
+        yield file.accepted();
+        yield file.chunk(0, "A");
+        yield new Hang();
+      } finally {
+        closed++;
+      }
+    });
+    const iterator = h.client
+      .sandbox(SANDBOX)
+      .readFile("/f")
+      [Symbol.asyncIterator]();
+    expect((await h.clock.run(iterator.next())).done).toBe(false);
+    expect(closed).toBe(0);
+    expect(await h.clock.run(iterator.return!())).toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+    expect(closed).toBe(1);
+    expect(h.api.callsOf("ReadFile")).toHaveLength(1);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+  });
+
   test("streams chunks with the read_id, path and salt and checks the final size", async () => {
     const h = setup();
     h.api.stream(RelayService, "ReadFile", function* () {
@@ -220,6 +300,42 @@ describe("file read", () => {
   });
 
   describe("a recovery read that the agent does not accept", () => {
+    test("rejects acceptance at expiry before timer dispatch without delivering another chunk", async () => {
+      let jump = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + jump,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+        if (call.index === 0) {
+          yield file.accepted();
+          yield file.chunk(0, "a");
+          yield new Disconnect();
+          return;
+        }
+        jump = MIN - h.clock.now();
+        yield file.accepted();
+        yield file.chunk(1, "b");
+        yield file.end(2);
+      });
+
+      const chunks: string[] = [];
+      const read = async () => {
+        for await (const chunk of h.client.sandbox(SANDBOX).readFile("/data")) {
+          chunks.push(text(chunk));
+        }
+      };
+      const error = await h.clock.run(read()).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+      expect(error).toMatchObject({ code: Code.Unavailable });
+      expect(chunks).toEqual(["a"]);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
+      expect(h.clock.now()).toBeLessThan(MIN);
+    });
+
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();
       let continuation: AbortSignal | undefined;
@@ -394,7 +510,7 @@ describe("file write", () => {
   // `acquire` returns the kept grant without renewing it.
   const KEPT_GRANT_LATE_MS = Timing.recoveryWindowMs - Timing.backoffInitialMs;
 
-  function acknowledge(req: any) {
+  function acknowledge(req: WriteFileRequest) {
     return {
       writeId: req.writeId,
       offset: req.offset,
@@ -512,6 +628,31 @@ describe("file write", () => {
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
   });
 
+  test.each(["different", "empty"] as const)(
+    "rejects a %s response write ID without retrying or sending later chunks",
+    async (mismatch) => {
+      const h = setup();
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: mismatch === "empty" ? "" : `${req.writeId}-other`,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+      const error = await h.clock
+        .run(
+          h.client
+            .sandbox(SANDBOX)
+            .writeFile("/out", new Uint8Array((1 << 20) + 1)),
+        )
+        .catch((failure) => failure);
+      expect(error).toBeInstanceOf(DataPathError);
+      expect((error as DataPathError).code).toBe(Code.Internal);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+    },
+  );
+
   test("uploads reused fragments that cross the chunk boundary in order", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", (req) => ({
@@ -593,6 +734,55 @@ describe("file write", () => {
     expect(writes).toHaveLength(2);
     expect(writes[1]).toEqual(writes[0]);
   });
+
+  test.each([false, true])(
+    "discards a late final acknowledgement (retry: %s)",
+    async (lateRetry) => {
+      let elapsed = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + elapsed,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      const retry = Promise.withResolvers<void>();
+      h.api.unary(RelayService, "WriteFile", async (req, call) => {
+        if (call.index === 0 && lateRetry) {
+          throw new ConnectError("relay call limit", Code.DeadlineExceeded);
+        }
+        if (call.index === (lateRetry ? 1 : 0)) {
+          // Advance past the attempt deadline while the timer stays pending.
+          elapsed += Timing.writeAttemptDeadlineMs + 1;
+        } else {
+          await retry.promise;
+        }
+        return acknowledge(req);
+      });
+      const result = h.client.sandbox(SANDBOX).writeFile("/f", "x");
+      if (lateRetry) {
+        await expect(h.clock.run(result)).rejects.toBeInstanceOf(
+          AttemptDeadlineError,
+        );
+      } else {
+        let completed = false;
+        void result.then(
+          () => (completed = true),
+          () => {},
+        );
+        await h.clock.advance(Timing.backoffInitialMs);
+        expect(completed).toBe(false);
+        expect(h.api.callsOf("WriteFile")).toHaveLength(2);
+        retry.resolve();
+        await expect(h.clock.run(result)).resolves.toMatchObject({
+          sizeBytes: 1n,
+        });
+      }
+      const writes = h.api.callsOf("WriteFile");
+      expect(writes).toHaveLength(2);
+      expect(writes[1]!.request).toEqual(writes[0]!.request);
+    },
+  );
 
   test("cancels an attempt without a response at the SDK-side deadline and retries it", async () => {
     const h = setup();

@@ -97,14 +97,9 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Claude orchestrators run on Linux and macOS")
 	}
-	// Keep the run directory short, as Watch does for the real socket.
-	dir, err := os.MkdirTemp("", "tc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	socket := filepath.Join(dir, socketName)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	// Use a relative socket name so a long TMPDIR cannot exceed the Unix socket address limit.
+	t.Chdir(t.TempDir())
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketName, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +120,7 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 	}()
 	for range 2 {
 		// A pre-warming request exercises the real hook exchange without a store.
-		reply, err := exchange(socket, hookRequest{OrderID: "order"})
+		reply, err := exchange(socketName, hookRequest{OrderID: "order"})
 		if err != nil {
 			t.Error(err)
 			break
@@ -135,6 +130,7 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 			break
 		}
 	}
+	// Stop the server before test cleanup restores the working directory.
 	_ = ln.Close()
 	<-done
 

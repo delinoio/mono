@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,8 +44,8 @@ type tokenServer struct {
 	// When body is set, a response writes it instead of the default valid
 	// token response or OAuth error body.
 	body string
-	// When block is set, a request announces itself on entered and then
-	// waits until block is closed.
+	// When block is set, a request notifies entered if there is room and
+	// then waits until block is closed. calls counts every request.
 	block       chan struct{}
 	entered     chan struct{}
 	releaseOnce sync.Once
@@ -68,7 +69,10 @@ func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("token request: %s %v %q %q %v", r.Method, ok, id, secret, r.PostForm)
 	}
 	if s.block != nil {
-		s.entered <- struct{}{}
+		select {
+		case s.entered <- struct{}{}:
+		default:
+		}
 		<-s.block
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -94,6 +98,89 @@ func newSource(t *testing.T, ts *tokenServer, c *clock) *TokenSource {
 	// Runs before srv.Close, so a failed test never hangs on a held request.
 	t.Cleanup(ts.release)
 	return NewTokenSource(TokenConfig{Endpoint: srv.URL + "/oidc/token", ClientID: "client/id", ClientSecret: "s&cret", HTTPClient: srv.Client(), Now: c.Now})
+}
+
+func TestTokenServerReleasesRequestsWithFullArrivalChannel(t *testing.T) {
+	const notificationCapacity = 4
+	ts := &tokenServer{
+		t:       t,
+		expires: 3600,
+		block:   make(chan struct{}),
+		entered: make(chan struct{}, notificationCapacity),
+	}
+	srv := httptest.NewServer(ts)
+	t.Cleanup(func() {
+		ts.release()
+		if t.Failed() {
+			// Free a slot for the fifth handler if it is stuck sending.
+			select {
+			case <-ts.entered:
+			default:
+			}
+		}
+		closed := make(chan struct{})
+		go func() {
+			srv.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(entryTimeout):
+			t.Error("token server did not close after releasing its requests")
+		}
+	})
+
+	src := NewTokenSource(TokenConfig{
+		Endpoint:     srv.URL + "/oidc/token",
+		ClientID:     "client/id",
+		ClientSecret: "s&cret",
+		HTTPClient:   srv.Client(),
+	})
+	startRequest := func() <-chan tokenResult {
+		result := make(chan tokenResult, 1)
+		go func() {
+			// Call fetch directly so every request reaches the endpoint.
+			token, _, err := src.fetch(t.Context())
+			result <- tokenResult{token, err}
+		}()
+		return result
+	}
+
+	var queued [notificationCapacity]<-chan tokenResult
+	for i := range queued {
+		queued[i] = startRequest()
+	}
+	deadline := time.Now().Add(entryTimeout)
+	for len(ts.entered) < notificationCapacity {
+		if time.Now().After(deadline) {
+			t.Fatalf("arrival channel did not fill: %d of %d notifications", len(ts.entered), notificationCapacity)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	excess := startRequest()
+	deadline = time.Now().Add(entryTimeout)
+	for ts.calls.Load() < notificationCapacity+1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("token requests = %d, want %d", ts.calls.Load(), notificationCapacity+1)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ts.release()
+	if r := receive(t, excess, "the fifth request"); r.err != nil || r.token != "token-5" {
+		t.Fatalf("fifth request = %+v", r)
+	}
+	for _, result := range queued {
+		if r := receive(t, result, "a queued request"); r.err != nil || r.token == "" {
+			t.Fatalf("queued request = %+v", r)
+		}
+	}
+	if got := len(ts.entered); got != notificationCapacity {
+		t.Fatalf("queued notifications = %d, want %d", got, notificationCapacity)
+	}
+	if got := ts.calls.Load(); got != notificationCapacity+1 {
+		t.Fatalf("token requests = %d, want %d", got, notificationCapacity+1)
+	}
 }
 
 func TestTokenSourceCachesUntilShortlyBeforeExpiry(t *testing.T) {
@@ -771,6 +858,76 @@ func TestTokenSourceRejectsMalformedSuccessfulResponse(t *testing.T) {
 			}
 			if tok, _ := src.Token(ctx); tok != "token-3" || ts.calls.Load() != 3 {
 				t.Fatalf("valid token is cached: %q (calls %d)", tok, ts.calls.Load())
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestTokenSourceResponseSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	const valid = `{"access_token":"initial-token","token_type":"Bearer","expires_in":3600}`
+	const oauthError = `{"error":"invalid_client","error_description":"private detail"}`
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body          string
+		size          int
+		contentLength int64
+		wantErrorCode string
+	}{
+		{name: "below limit", status: http.StatusOK, body: valid, size: maxTokenResponse - 1, contentLength: -1},
+		{name: "at limit", status: http.StatusOK, body: valid, size: maxTokenResponse, contentLength: -1},
+		{name: "above limit", status: http.StatusOK, body: valid, size: maxTokenResponse * 2, contentLength: -1},
+		{name: "above limit with short declared length", status: http.StatusOK, body: valid, size: maxTokenResponse + 1, contentLength: int64(len(valid))},
+		{name: "above limit OAuth error", status: http.StatusUnauthorized, body: oauthError, size: maxTokenResponse * 2, contentLength: -1},
+		{name: "at limit OAuth error", status: http.StatusUnauthorized, body: oauthError, size: maxTokenResponse, contentLength: -1, wantErrorCode: "invalid_client"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body := strings.NewReader(tc.body + strings.Repeat(" ", tc.size-len(tc.body)))
+			calls := 0
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return &http.Response{StatusCode: tc.status, ContentLength: tc.contentLength, Body: io.NopCloser(body)}, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"access_token":"retry-token"}`))}, nil
+			})}
+			src := NewTokenSource(TokenConfig{Endpoint: "http://token.test", HTTPClient: client})
+			ctx := t.Context()
+			token, err := src.Token(ctx)
+			if read, want := tc.size-body.Len(), min(tc.size, maxTokenResponse+1); read != want {
+				t.Errorf("read %d bytes, want %d", read, want)
+			}
+			if tc.status != http.StatusOK {
+				want := TokenError{Status: tc.status, Code: tc.wantErrorCode}
+				var tokenErr *TokenError
+				if token != "" || !errors.As(err, &tokenErr) || *tokenErr != want || err.Error() != want.Error() {
+					t.Fatalf("token = %q, error = %v, want empty token and %q", token, err, want.Error())
+				}
+				return
+			}
+			wantToken, wantCalls := "initial-token", 1
+			if tc.size > maxTokenResponse {
+				if token != "" || err != errMalformedTokenResponse {
+					t.Fatalf("token = %q, error = %v, want empty token and %q", token, err, errMalformedTokenResponse)
+				}
+				wantToken, wantCalls = "retry-token", 2
+			} else if token != wantToken || err != nil {
+				t.Fatalf("token = %q, error = %v, want %q", token, err, wantToken)
+			}
+			for range 2 {
+				if token, err := src.Token(ctx); token != wantToken || err != nil || calls != wantCalls {
+					t.Fatalf("token = %q, error = %v, fetches = %d, want %q after %d fetches", token, err, calls, wantToken, wantCalls)
+				}
 			}
 		})
 	}

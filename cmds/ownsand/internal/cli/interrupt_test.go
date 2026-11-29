@@ -160,6 +160,105 @@ func TestMemberAcceptRPCCancellation(t *testing.T) {
 	}
 }
 
+func TestOrganizationListRPCCancellation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		cancelOnEntry bool
+		deadline      time.Duration
+		serverError   error
+		wantCode      int
+		wantStderr    string
+	}{
+		{
+			name: "local interrupt", cancelOnEntry: true,
+			wantCode: ExitInterrupted, wantStderr: "error: interrupted\n",
+		},
+		{
+			name:        "server cancellation",
+			serverError: connect.NewError(connect.CodeCanceled, errors.New("fixture server cancellation")),
+			wantCode:    ExitError,
+			wantStderr:  "error: canceled: fixture server cancellation\n",
+		},
+		{
+			name: "local deadline", deadline: 2 * time.Second,
+			wantCode: ExitError, wantStderr: "error: deadline_exceeded: context deadline exceeded\n",
+		},
+		{name: "success", wantCode: ExitOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			timeout := 15 * time.Second
+			if tc.deadline > 0 {
+				timeout = tc.deadline
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			requestCanceled := make(chan struct{})
+			handler := connect.NewUnaryHandler(
+				ownsandv1connect.OrganizationServiceListOrganizationsProcedure,
+				func(requestCtx context.Context, _ *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
+					if tc.cancelOnEntry {
+						cancel()
+					}
+					if tc.cancelOnEntry || tc.deadline > 0 {
+						select {
+						case <-requestCtx.Done():
+							close(requestCanceled)
+							// Hold the response until the client has reported its result.
+							<-t.Context().Done()
+							return nil, requestCtx.Err()
+						case <-t.Context().Done():
+							return nil, t.Context().Err()
+						}
+					}
+					if tc.serverError != nil {
+						return nil, tc.serverError
+					}
+					return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{
+						Organizations: []*ownsandv1.Organization{{Name: "fixture organization"}},
+					}), nil
+				},
+			)
+			srv := httptest.NewUnstartedServer(handler)
+			srv.Config.Protocols = new(http.Protocols)
+			srv.Config.Protocols.SetUnencryptedHTTP2(true)
+			srv.Start()
+			t.Cleanup(srv.Close)
+
+			var out, errb bytes.Buffer
+			code := Run(ctx, Env{
+				Args:   []string{"--no-color", "--api-url", srv.URL, "org", "list"},
+				Stdout: &out,
+				Stderr: &errb,
+				LookupEnv: func(key string) (string, bool) {
+					if key == ownsand.EnvAPIKey {
+						return "osk_testkey", true
+					}
+					return "", false
+				},
+			})
+			if code != tc.wantCode || errb.String() != tc.wantStderr {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", code, errb.String(), tc.wantCode, tc.wantStderr)
+			}
+			if tc.wantCode == ExitOK {
+				if !strings.Contains(out.String(), "fixture organization") {
+					t.Fatalf("stdout %q does not contain the organization", out.String())
+				}
+			} else if out.Len() != 0 {
+				t.Fatalf("stdout %q, want empty output", out.String())
+			}
+			if tc.cancelOnEntry || tc.deadline > 0 {
+				select {
+				case <-requestCanceled:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the server did not observe request cancellation")
+				}
+			}
+		})
+	}
+}
+
 func TestFileWriteInterruptedWhileReadingStandardInput(t *testing.T) {
 	r := newRunner(t)
 	res := runInterrupted(t, r, "--no-color", "file", "write", r.f.sb, "/tmp/x")

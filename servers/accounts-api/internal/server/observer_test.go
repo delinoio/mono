@@ -1310,14 +1310,40 @@ const (
 type readBoundaries struct {
 	net.Listener
 	mode atomic.Int32
+	// fullReads counts the reads through the full connection buffer that are
+	// blocked in the underlying connection.
+	fullReads atomic.Int32
 }
 
-// set arms the next qualifying read of any accepted connection. Call it after
-// the response before the head and before writing that head: net/http is
-// already blocked in the read at that moment, and the mode applies when that
-// read returns.
+// set arms the next qualifying read of any accepted connection. The mode
+// applies when that read returns.
 func (l *readBoundaries) set(mode readBoundary) {
 	l.mode.Store(int32(mode))
+}
+
+// setAtKeepAliveWait waits until net/http is blocked in the Peek(4) read of
+// its keep-alive wait and then arms mode for that read. Call it after the
+// response before the head and before writing that head.
+//
+// The test must not write the head earlier. net/http writes the response
+// before it stops the one-byte background read of the finished request. A
+// head that arrives in that window loses its first byte to that read, and the
+// keep-alive wait then reads the rest through 4095 bytes of its buffer, which
+// is not a qualifying read: the mode does not apply and the head is not cut
+// as the test requires.
+func (l *readBoundaries) setAtKeepAliveWait(t *testing.T, mode readBoundary) {
+	t.Helper()
+	// Between the response and the head no other full-buffer read is in
+	// progress: the read of the earlier head returned before its handler ran,
+	// and the background read during the handler reads one byte.
+	deadline := time.Now().Add(5 * time.Second)
+	for l.fullReads.Load() == 0 {
+		if !time.Now().Before(deadline) {
+			t.Fatal("timed out waiting for the keep-alive read of net/http")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	l.set(mode)
 }
 
 func (l *readBoundaries) Accept() (net.Conn, error) {
@@ -1342,10 +1368,15 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		c.held = c.held[n:]
 		return n, nil
 	}
-	n, err := c.Conn.Read(p)
 	// Only the read through the full connection buffer is the keep-alive wait;
 	// the one-byte background read during a handler must not use up the mode.
-	if n == 0 || err != nil || len(p) < connReadBufferBytes {
+	if len(p) < connReadBufferBytes {
+		return c.Conn.Read(p)
+	}
+	c.owner.fullReads.Add(1)
+	n, err := c.Conn.Read(p)
+	c.owner.fullReads.Add(-1)
+	if n == 0 || err != nil {
 		return n, err
 	}
 	switch readBoundary(c.owner.mode.Load()) {
@@ -2294,7 +2325,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			}
 			// net/http buffers a full 4096 bytes of the head in its keep-alive
 			// wait, so it does not charge them to the head's limit.
-			bounds.set(readBoundaryFullPrebuffer)
+			bounds.setAtKeepAliveWait(t, readBoundaryFullPrebuffer)
 			if got := roundTrip(t, conn, reader, headOfSize("/big", size, "")); got != http.StatusOK {
 				t.Fatalf("big status = %d, want 200 (net/http serves a head of %d bytes here)", got, size)
 			}
@@ -2322,7 +2353,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if got := roundTrip(t, conn, reader, first); got != http.StatusOK {
 			t.Fatalf("first status = %d, want 200", got)
 		}
-		bounds.set(readBoundaryFullPrebuffer)
+		bounds.setAtKeepAliveWait(t, readBoundaryFullPrebuffer)
 		if got := roundTrip(t, conn, reader, headOfSize("/big", maxObservedHeadBytes+5000-4096, "")); got != http.StatusOK {
 			t.Fatalf("big status = %d, want 200", got)
 		}
@@ -2369,7 +2400,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		// reads it, so it charges all but that part to the head: the largest
 		// head that a full prebuffer accepts is too large now. The 431 closes
 		// the connection, so the request after the head must not be logged.
-		bounds.set(readBoundaryShortPrebuffer)
+		bounds.setAtKeepAliveWait(t, readBoundaryShortPrebuffer)
 		request := headOfSize("/big", maxObservedFollowUpHeadBytes, "") + pony
 		if got := roundTrip(t, conn, reader, request); got != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("status = %d, want 431", got)
@@ -2419,7 +2450,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if got := roundTrip(t, conn, reader, first); got != http.StatusOK {
 			t.Fatalf("first status = %d, want 200", got)
 		}
-		bounds.set(readBoundaryFullPrebuffer)
+		bounds.setAtKeepAliveWait(t, readBoundaryFullPrebuffer)
 		if got := roundTrip(t, conn, reader, headOfSize("/big", maxObservedHeadBytes+904, "")); got != http.StatusOK {
 			t.Fatalf("big status = %d, want 200", got)
 		}

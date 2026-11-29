@@ -36,11 +36,13 @@ import {
   type OwnSandLink,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
+  resetOrganizationWorkLists,
   useAgentIntegrations,
 } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -62,7 +64,11 @@ import {
 import { ownsandDevicesUrl } from "../config.ts";
 import { formatTime, labels, vendorName } from "../format.ts";
 import { type Localizer, type MessageKey, useI18n } from "../i18n.ts";
-import { AGENT_INTEGRATION_NAME_LIMIT, isNameLengthValid } from "../name.ts";
+import {
+  AGENT_INTEGRATION_NAME_LIMIT,
+  DisplayNameError,
+  validateDisplayName,
+} from "../name.ts";
 import { externalNavigation } from "../navigation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
@@ -125,14 +131,48 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   const { organizationId } = useOrg();
   const transport = useTransport();
   const queryClient = useQueryClient();
-  const refresh = () => invalidateServices(queryClient, OwnSandLinkService);
+  const refreshAfterLinkChange = async (
+    _response: unknown,
+    { organizationId }: { organizationId?: string },
+    issuingTransport: typeof transport,
+  ) => {
+    const resets: Promise<unknown>[] = [];
+    if (organizationId !== undefined) {
+      const { queryKey } = createQueryOptions(
+        WorkService.method.getCapacity,
+        { organizationId },
+        { transport: issuingTransport },
+      );
+      // Reset drops the former pool and cancels any in-flight capacity request.
+      resets.push(queryClient.resetQueries({ queryKey, exact: true }));
+    }
+    await Promise.all([
+      ...resets,
+      invalidateServices(queryClient, OwnSandLinkService),
+    ]);
+  };
   const getLink = OwnSandLinkService.method.getOwnSandLink;
   const link = useQuery(getLink, { organizationId });
   const setLink = useMutation(OwnSandLinkService.method.setOwnSandLink, {
-    onSuccess: refresh,
+    onMutate: () => transport,
+    onSuccess: refreshAfterLinkChange,
   });
   const removeLink = useMutation(OwnSandLinkService.method.removeOwnSandLink, {
-    onSuccess: refresh,
+    onMutate: () => transport,
+    onSuccess: async (response, variables, issuingTransport) => {
+      // Clear rows that can still offer actions for work the removal ended.
+      const reset = variables.organizationId
+        ? resetOrganizationWorkLists(
+            queryClient,
+            variables.organizationId,
+            issuingTransport,
+          )
+        : undefined;
+      await Promise.all([
+        reset,
+        refreshAfterLinkChange(response, variables, issuingTransport),
+      ]);
+    },
   });
   const [dialog, setDialog] = useState<OwnSandLinkDialog>();
   const [ownsandOrg, setOwnsandOrg] = useState("");
@@ -833,7 +873,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                   return (
                     <li key={i.agentIntegrationId} className="list-row">
                       <div className="list-main">
-                        <span className="list-title">
+                        <span className="list-title agent-integration-title">
                           {i.name} · {vendorName(i.vendor, t)}
                         </span>
                         {settingKey !== undefined ? (
@@ -1008,10 +1048,17 @@ function IntegrationDialog({
         if (!can(role, Permission.ManageIntegrations)) return;
         const found: Record<string, string> = {};
         const trimmedName = name.trim();
-        if (!isNameLengthValid(trimmedName, AGENT_INTEGRATION_NAME_LIMIT)) {
-          found.name = t("integrations.agent.dialog.nameInvalid", {
-            max: AGENT_INTEGRATION_NAME_LIMIT,
-          });
+        const nameError = validateDisplayName(
+          trimmedName,
+          AGENT_INTEGRATION_NAME_LIMIT,
+        );
+        if (nameError !== undefined) {
+          found.name =
+            nameError === DisplayNameError.ControlCharacter
+              ? t("common.nameControlCharacter")
+              : t("integrations.agent.dialog.nameInvalid", {
+                  max: AGENT_INTEGRATION_NAME_LIMIT,
+                });
         }
         if (label !== undefined && setting.trim() === "") {
           found.setting = t(
@@ -1075,8 +1122,9 @@ function IntegrationDialog({
           label={t("integrations.agent.dialog.vendor")}
           value={String(vendor)}
           onValueChange={(v) => {
-            if (!v) return;
+            if (!v || v === String(vendor)) return;
             setVendor(Number(v) as AgentVendor);
+            setSetting("");
             setSecrets({});
             setErrors({});
           }}

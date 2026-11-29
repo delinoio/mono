@@ -510,7 +510,18 @@ function loggingInterceptor(
     try {
       res = await next(req);
     } catch (error) {
-      record(codeOf(error));
+      let code: string;
+      if (req.stream && req.service === RelayService && req.signal.aborted) {
+        // Connect classifies the linked abort reason after this catch.
+        const reason: unknown = req.signal.reason;
+        code =
+          reason instanceof ConnectError
+            ? Code[reason.code]
+            : Code[Code.Canceled];
+      } else {
+        code = codeOf(error);
+      }
+      record(code);
       throw error;
     }
     if (!res.stream) {
