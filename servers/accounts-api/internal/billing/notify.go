@@ -521,10 +521,11 @@ func (s *Service) interruptedOr(ctx context.Context, n notification, err error) 
 // recipients that are not recorded stay pending, the attempt count stays as
 // it is, and the notification waits notificationDeferDelay, so that a
 // notification that became due meanwhile runs first and the same one does
-// not block the queue. A non-expiry notice stopped by the delivery deadline
-// saves the last recipient that started, if any. It returns the error of ctx.
+// not block the queue. A delivery deadline saves the last recipient that
+// started, if any, so the next pass can reach later recipients. It returns
+// the error of ctx.
 func (s *Service) deferNotification(ctx context.Context, n notification, lastStarted *string) error {
-	if ctx.Err() != context.DeadlineExceeded || n.Kind == NotifyCreditExpiry {
+	if ctx.Err() != context.DeadlineExceeded {
 		lastStarted = nil
 	}
 	err := s.settle(ctx, func(ctx context.Context) error {
