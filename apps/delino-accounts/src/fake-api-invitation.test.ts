@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { timestampFromDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
@@ -98,6 +98,102 @@ describe("fake ListInvitations", () => {
       "later@example.com",
       "pending@example.com",
     ]);
+  });
+});
+
+describe("fake invitation expiry", () => {
+  const seedExpiryMs = Date.parse("2026-11-08T00:00:00Z");
+
+  for (const [boundary, offsetMs] of [
+    ["immediately before expiry", -1],
+    ["at expiry", 0],
+    ["immediately after expiry", 1],
+  ] as const) {
+    for (const action of ["accept", "revoke"] as const) {
+      test(`lists and handles ${action} ${boundary}`, async () => {
+        const api = createFakeApi({
+          invitationNowMs: () => seedExpiryMs + offsetMs,
+        });
+        const client = createClient(BillingAccountService, api.transport);
+        const account = api.accounts.get(ACCOUNT_ID)!;
+        const [invitation] = account.invitations;
+        const membersBefore = [...account.members];
+
+        const { invitations } = await client.listInvitations(accountRequest);
+        expect(invitations.map((row) => row.invitationId)).toEqual(
+          offsetMs < 0 ? [invitation.invitationId] : [],
+        );
+
+        if (action === "accept") api.userId = OUTSIDER;
+        const mutation =
+          action === "accept"
+            ? client.acceptInvitation({ invitationToken: INVITATION_TOKEN })
+            : client.revokeInvitation({
+                ...accountRequest,
+                invitationId: invitation.invitationId,
+              });
+
+        if (offsetMs >= 0) {
+          expect((await rejection(mutation)).code).toBe(
+            Code.FailedPrecondition,
+          );
+          expect(invitation.state).toBe(InvitationState.PENDING);
+          expect(account.members).toEqual(membersBefore);
+        } else {
+          await mutation;
+          expect(invitation.state).toBe(
+            action === "accept"
+              ? InvitationState.ACCEPTED
+              : InvitationState.REVOKED,
+          );
+          expect(account.members).toEqual(
+            action === "accept"
+              ? [
+                  ...membersBefore,
+                  expect.objectContaining({
+                    userId: OUTSIDER,
+                    role: BillingAccountRole.VIEWER,
+                  }),
+                ]
+              : membersBefore,
+          );
+        }
+      });
+    }
+  }
+
+  test("gives new invitations seven days from the fixture clock", async () => {
+    const createdAt = Date.parse("2026-12-01T12:34:56.789Z");
+    const expiresAt = Date.parse("2026-12-08T12:34:56.789Z");
+    let nowMs = createdAt;
+    const api = createFakeApi({ invitationNowMs: () => nowMs });
+    const client = createClient(BillingAccountService, api.transport);
+    const { invitation } = await client.createInvitation({
+      ...accountRequest,
+      email: "invitee@example.com",
+      role: BillingAccountRole.VIEWER,
+    });
+    const tokenId = api.addInvitationToken(
+      OTHER_TOKEN,
+      ACCOUNT_ID,
+      BillingAccountRole.ADMIN,
+    );
+
+    nowMs = expiresAt - 1;
+    const { invitations } = await client.listInvitations(accountRequest);
+    expect(invitations).toHaveLength(2);
+    expect(invitations.map((row) => row.invitationId)).toEqual(
+      expect.arrayContaining([invitation?.invitationId, tokenId]),
+    );
+    for (const row of invitations) {
+      expect(row.createTime).toEqual(timestampFromMs(createdAt));
+      expect(row.expireTime).toEqual(timestampFromMs(expiresAt));
+    }
+
+    nowMs = expiresAt;
+    expect((await client.listInvitations(accountRequest)).invitations).toEqual(
+      [],
+    );
   });
 });
 

@@ -229,14 +229,21 @@ func (b *imageBuild) seedImage(arch string) {
 // An empty arch means that none of the final image paths should exist.
 func (b *imageBuild) requireImage(arch string) {
 	b.t.Helper()
-	for name, want := range imageOutputs(arch) {
-		path := filepath.Join(b.out, name)
-		if arch == "" {
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+	if arch == "" {
+		for name := range imageOutputs(arch) {
+			if _, err := os.Lstat(filepath.Join(b.out, name)); !errors.Is(err, os.ErrNotExist) {
 				b.t.Fatalf("%s: want an absent path, got stat error %v", name, err)
 			}
-			continue
 		}
+		return
+	}
+	b.requireImageContents(imageOutputs(arch))
+}
+
+func (b *imageBuild) requireImageContents(outputs map[string]string) {
+	b.t.Helper()
+	for name, want := range outputs {
+		path := filepath.Join(b.out, name)
 		got, err := os.ReadFile(path)
 		if err != nil || string(got) != want {
 			b.t.Fatalf("%s: got %q, want %q (read error: %v)", name, got, want, err)
@@ -452,7 +459,7 @@ func (b *imageBuild) installKernelBuilder() {
 	}
 }
 
-func TestSuccessfulBuildWithKernelPublicationUsesSeparateImageLock(t *testing.T) {
+func TestSuccessfulBuildWithKernelPublicationInPrivateStage(t *testing.T) {
 	b := newImageBuild(t)
 	b.installKernelBuilder()
 	b.seedImage("amd64")
@@ -468,10 +475,108 @@ func TestSuccessfulBuildWithKernelPublicationUsesSeparateImageLock(t *testing.T)
 		}
 	}
 	b.requireRegularLock()
-	if _, err := os.Lstat(filepath.Join(b.out, kernelLockName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("kernel lock escaped the private wrapper stage: stat error %v", err)
-	}
 	b.requireNoStage()
+}
+
+func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		standaloneHolds  bool
+		failConfigRename bool
+	}{
+		{name: "full image publishes"},
+		{name: "full image rolls back", failConfigRename: true},
+		{name: "standalone kernel publishes", standaloneHolds: true},
+		{name: "standalone kernel rolls back", standaloneHolds: true, failConfigRename: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			b.installKernelBuilder()
+			b.seedImage("amd64")
+
+			// Exercise the full builder's logical path and the standalone
+			// builder's physical path even when TMPDIR has no symlinks.
+			physicalDir := realPath(t, b.out)
+			logicalDir := filepath.Join(b.dir, "linked-output")
+			if err := os.Symlink(b.out, logicalDir); err != nil {
+				t.Fatal(err)
+			}
+			b.out = logicalDir
+
+			realMV, err := exec.LookPath("mv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const pause = `#!/usr/bin/env bash
+if [[ "$3" == */out/vmlinux.config && "$4" -ef "$STUB_FINAL_DIR" && "${STUB_PAUSE_CONFIG:-}" == yes ]]; then
+  printf 'ready\n'
+  read -r release && [ "$release" = go ] || exit 89
+  if [ "${STUB_FAIL_CONFIG:-}" = yes ]; then
+    exit 87
+  fi
+fi
+exec "$STUB_REAL_MV" "$@"
+`
+			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(pause), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
+				"OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
+			full := b.command("arm64", "STUB_KERNEL_GENERATION=-full")
+			standalone := exec.Command("bash", filepath.Join(filepath.Dir(b.script), "build-kernel.sh"),
+				"amd64", filepath.Join(b.out, "vmlinux"))
+			standalone.Env = append(append(os.Environ(), b.env...), "STUB_KERNEL_GENERATION=-standalone")
+
+			holder, contender := full, standalone
+			holderGeneration := "full"
+			contenderLock := filepath.Join(physicalDir, kernelLockName)
+			if tc.standaloneHolds {
+				holder, contender = standalone, full
+				holderGeneration = "standalone"
+				contenderLock = b.lockPath()
+			}
+			holder.Env = append(holder.Env, "STUB_PAUSE_CONFIG=yes")
+			if tc.failConfigRename {
+				holder.Env = append(holder.Env, "STUB_FAIL_CONFIG=yes")
+			}
+			logPath := filepath.Join(b.logs, "publisher.log")
+			release, _ := startPublicationMutator(t, holder, logPath)
+			intermediate := imageOutputs("amd64")
+			intermediate["vmlinux"] = "kernel-" + holderGeneration
+			b.requireImageContents(intermediate)
+
+			out, err := contender.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), contenderLock+": another publisher holds the lock") {
+				t.Fatalf("want contention while the config rename is paused, got %v\n%s", err, out)
+			}
+			b.requireImageContents(intermediate)
+
+			if _, err := io.WriteString(release, "go\n"); err != nil {
+				t.Fatal(err)
+			}
+			err = holder.Wait()
+			if tc.failConfigRename {
+				if err == nil {
+					t.Fatal("the publisher succeeded after the config rename failed")
+				}
+				b.requireImage("amd64")
+			} else {
+				if err != nil {
+					t.Fatalf("publisher failed: %v\n%s", err, b.readLog("publisher.log"))
+				}
+				final := imageOutputs("amd64")
+				final["vmlinux"] = "kernel-" + holderGeneration
+				final["vmlinux.config"] = "config-" + holderGeneration
+				if !tc.standaloneHolds {
+					final["rootfs.ext4"] = "rootfs-arm64"
+				}
+				b.requireImageContents(final)
+			}
+			b.requireNoStage()
+		})
+	}
 }
 
 func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
@@ -579,7 +684,7 @@ func TestPublicationRejectsADirectoryAtAnOutputPath(t *testing.T) {
 }
 
 func (b *imageBuild) lockPath() string {
-	return filepath.Join(b.out, ".ownsand-image-publish.lock")
+	return filepath.Join(b.out, kernelLockName)
 }
 
 func (b *imageBuild) requireRegularLock() os.FileInfo {
@@ -821,11 +926,16 @@ func startPublicationMutator(t *testing.T, holder *exec.Cmd, logPath string) (*o
 		t.Fatal(err)
 	}
 	notify := bufio.NewReader(notifyRead)
-	if line, err := notify.ReadString('\n'); line != "ready\n" || err != nil {
-		logData, _ := os.ReadFile(logPath)
-		t.Fatalf("publisher did not reach the mutator: got %q, %v\n%s", line, err, logData)
+	for {
+		line, err := notify.ReadString('\n')
+		if err != nil {
+			logData, _ := os.ReadFile(logPath)
+			t.Fatalf("publisher did not reach the mutator: got %q, %v\n%s", line, err, logData)
+		}
+		if line == "ready\n" {
+			return gateWrite, notify
+		}
 	}
-	return gateWrite, notify
 }
 
 func killPublisher(t *testing.T, holder *exec.Cmd) {
@@ -851,7 +961,7 @@ func TestPublicationRejectsLegacyLockDirectory(t *testing.T) {
 	}
 	out, err := b.run("arm64")
 	if err == nil || !strings.Contains(out, "legacy image publication lock directory: "+lock) ||
-		!strings.Contains(out, "Confirm no older image builder is active before removing the empty directory with rmdir.") {
+		!strings.Contains(out, "Confirm no older builder is active before removing the empty directory with rmdir.") {
 		t.Fatalf("want legacy lock removal guidance, got %v\n%s", err, out)
 	}
 	b.requireImage("amd64")

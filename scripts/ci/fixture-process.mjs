@@ -50,9 +50,16 @@ function ownProcessGroup() {
         }
         break;
       }
-      case "signalCommand":
-        command?.kill(message.signal);
+      case "signalCommand": {
+        let delivered = false;
+        try {
+          delivered = command?.kill(message.signal) ?? false;
+        } catch {
+          // A failed dispatch must leave the owner available for teardown.
+        }
+        report({ type: "signalResult", id: message.id, delivered });
         break;
+      }
       case "signalGroup":
         process.kill(0, message.signal);
         break;
@@ -75,6 +82,7 @@ async function capture(stream) {
 // The command PID and direct signal target belong to the command. Group
 // signals go through the owner, including after the command has exited.
 export function startProcessGroup(command, args, { cwd, env } = {}) {
+  const cwdPath = cwd instanceof URL ? fileURLToPath(cwd) : cwd;
   const owner = fork(fileURLToPath(import.meta.url), [], {
     detached: true,
     execArgv: [],
@@ -83,6 +91,20 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   const send = (message) => {
     if (owner.connected) owner.send(message, () => {});
   };
+  const pendingSignals = new Map();
+  let nextSignalId = 0;
+  let commandExited = false;
+
+  function finishSignal(id, delivered) {
+    const resolve = pendingSignals.get(id);
+    pendingSignals.delete(id);
+    resolve?.(delivered);
+  }
+
+  function finishPendingSignals() {
+    for (const id of pendingSignals.keys()) finishSignal(id, false);
+  }
+
   const child = {
     pid: undefined,
     exitCode: null,
@@ -90,7 +112,19 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     stdin: owner.stdin,
     stdout: owner.stdout,
     stderr: owner.stderr,
-    kill: (signal = "SIGTERM") => send({ type: "signalCommand", signal }),
+    // Resolve after owner-side dispatch. A caller can require true before
+    // releasing a stub that keeps the command at the intended signal point.
+    kill: async (signal = "SIGTERM") => {
+      if (commandExited || stopping || ownerError || !owner.connected)
+        return false;
+      const id = nextSignalId++;
+      const { promise, resolve } = Promise.withResolvers();
+      pendingSignals.set(id, resolve);
+      owner.send({ type: "signalCommand", id, signal }, (error) => {
+        if (error) finishSignal(id, false);
+      });
+      return promise;
+    },
   };
   const commandExit = Promise.withResolvers();
   const ownerClose = Promise.withResolvers();
@@ -99,6 +133,8 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   let ownerError;
 
   function recordExit(status, signal) {
+    commandExited = true;
+    finishPendingSignals();
     child.exitCode = status;
     child.signalCode = signal;
     commandExit.resolve(status);
@@ -107,6 +143,7 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   function loseOwner(error) {
     if (ownerError) return;
     ownerError = error;
+    finishPendingSignals();
     ownerFailure.reject(error);
     child.stdin.destroy();
     child.stdout.destroy();
@@ -126,23 +163,27 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
       commandExit.reject(error);
   });
 
-  let commandExited = false;
   owner.on("message", (message) => {
     switch (message.type) {
       case "started":
         child.pid = message.pid;
         break;
       case "commandError":
+        commandExited = true;
+        finishPendingSignals();
         commandExit.reject(
           Object.assign(new Error(message.message), message.details),
         );
         break;
       case "commandExit":
-        commandExited = true;
         recordExit(message.status, message.signal);
+        break;
+      case "signalResult":
+        finishSignal(message.id, message.delivered);
         break;
       case "stopping":
         stopping = true;
+        finishPendingSignals();
         break;
     }
   });
@@ -166,7 +207,7 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     type: "start",
     command,
     args,
-    options: { cwd: cwd instanceof URL ? fileURLToPath(cwd) : cwd, env },
+    options: { cwd: cwdPath, env },
   });
 
   let reaping;

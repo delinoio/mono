@@ -2306,6 +2306,11 @@ describe("peer-to-peer data path", () => {
         end: (peer: FakeAgentPeer) => peer.endSession(SessionEndReason.EXPIRED),
       },
       {
+        scenario: "a stream-free idle notice",
+        sessions: 2,
+        end: (peer: FakeAgentPeer) => peer.endSession(SessionEndReason.IDLE),
+      },
+      {
         scenario: "a channel close on a forced peer handle",
         sessions: 2,
         transport: DataPathTransport.PEER_TO_PEER,
@@ -2321,6 +2326,8 @@ describe("peer-to-peer data path", () => {
 
         end?.(rtc.peers[0]!);
         await h.clock.settle();
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
 
         expect(await h.clock.run(read())).toHaveLength(0);
         expect(h.api.callsOf("GetIceServers")).toHaveLength(sessions);
@@ -3754,6 +3761,99 @@ describe("peer-to-peer data path", () => {
       ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
       expect(h.api.callsOf("GetIceServers")).toHaveLength(1);
       expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+    });
+
+    describe("from the transport selection logger", () => {
+      test("the last waiter abort closes the peer and a reentrant call opens a new one", async () => {
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        let sandbox!: Sandbox;
+        let replacement: ReturnType<Sandbox["run"]> | undefined;
+        const { h, rtc } = p2pSetup(exiting, {
+          logger: (record) => {
+            if (
+              record.event === LogEvent.TransportSelected &&
+              !controller.signal.aborted
+            ) {
+              controller.abort(reason);
+              replacement = sandbox.run({ command: ["replacement"] });
+            }
+          },
+        });
+        sandbox = h.client.sandbox(SANDBOX);
+        const pending = sandbox.run({
+          command: ["first"],
+          signal: controller.signal,
+        });
+
+        await expect(h.clock.run(pending)).rejects.toBe(reason);
+        expect(rtc.channels[0]!.readyState).toBe("closed");
+        assert(replacement !== undefined);
+        expect((await h.clock.run(replacement)).result.kind).toBe(
+          ExecResultKind.Exited,
+        );
+        expect(
+          (await h.clock.run(sandbox.run({ command: ["reuse"] }))).result.kind,
+        ).toBe(ExecResultKind.Exited);
+        expect(rtc.channels).toHaveLength(2);
+        expect(rtc.channels[1]!.readyState).toBe("open");
+        expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
+
+      test("an abort leaves another waiter on the shared peer", async () => {
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        const { h, rtc } = p2pSetup(exiting, {
+          logger: (record) => {
+            if (record.event === LogEvent.TransportSelected)
+              controller.abort(reason);
+          },
+        });
+        const sandbox = h.client.sandbox(SANDBOX);
+        const first = sandbox
+          .run({ command: ["first"], signal: controller.signal })
+          .catch((error: unknown) => error);
+        const second = sandbox.run({ command: ["second"] });
+
+        const [error, run] = await h.clock.run(Promise.all([first, second]));
+        expect(error).toBe(reason);
+        expect(run.result.kind).toBe(ExecResultKind.Exited);
+        expect(rtc.channels).toHaveLength(1);
+        expect(rtc.channels[0]!.readyState).toBe("open");
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
+
+      test("closing the handle ends both waiters with the same closed error", async () => {
+        let sandbox!: Sandbox;
+        const { h, rtc } = p2pSetup(exiting, {
+          logger: (record) => {
+            if (record.event === LogEvent.TransportSelected) sandbox.close();
+          },
+        });
+        sandbox = h.client.sandbox(SANDBOX);
+        const first = sandbox
+          .run({ command: ["first"], signal: new AbortController().signal })
+          .catch((error: unknown) => error);
+        const second = sandbox
+          .run({ command: ["second"] })
+          .catch((error: unknown) => error);
+
+        const [error, secondError] = await h.clock.run(
+          Promise.all([first, second]),
+        );
+        expect(error).toBeInstanceOf(OwnSandHandleClosedError);
+        expect(secondError).toBe(error);
+        await expect(
+          h.clock.run(sandbox.run({ command: ["later"] })),
+        ).rejects.toBe(error);
+        expect(rtc.channels).toHaveLength(1);
+        expect(rtc.channels[0]!.readyState).toBe("closed");
+        expect(rtc.frames).toHaveLength(0);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
     });
 
     describe("from the access token callback of the first request", () => {

@@ -3,9 +3,8 @@ import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
@@ -14,16 +13,8 @@ import {
   Empty,
   ErrorNotice,
   RefetchNotice,
-  FormDialog,
-  formInvalid,
-  formSubmitted,
   Loading,
 } from "../../components/ui.tsx";
-import {
-  checkTopUpAmount,
-  TOP_UP_MAX_USD_MICROS,
-  TOP_UP_MIN_USD_MICROS,
-} from "../../forms.ts";
 import { formatDate, labels } from "../../format.ts";
 import {
   CreditService,
@@ -34,12 +25,11 @@ import { useI18n } from "../../i18n.ts";
 import { formatUsd, usd } from "../../money.ts";
 import { useCheckout } from "../../paddle.tsx";
 import { can, Permission } from "../../roles.ts";
-import { uuidV7 } from "../../uuid.ts";
+import { TopUpActions } from "./top-up.tsx";
 
 /**
- * How often the overview reads a `PENDING` subscription again. A subscription
- * leaves `PENDING` only when the verified payment webhook reaches the server,
- * which the page cannot observe except by reading the subscription.
+ * How often the overview reads the stored status of a `PENDING` subscription.
+ * A verified subscription creation or checkout payment can activate it.
  */
 export const PENDING_SUBSCRIPTION_POLL_MS = 2000;
 
@@ -80,7 +70,6 @@ function BalanceCard() {
   const subscription = useQuery(CreditService.method.getSubscription, {
     billingAccountId,
   });
-  const [toppingUp, setToppingUp] = useState(false);
   const { lang, t } = useI18n();
   const active =
     subscription.data?.subscription?.status === SubscriptionStatus.ACTIVE;
@@ -115,100 +104,13 @@ function BalanceCard() {
           ) : null}
         </>
       )}
-      {canPay ? (
-        <div className="actions">
-          <Button disabled={!active} onClick={() => setToppingUp(true)}>
-            {t("balance.topUp")}
-          </Button>
-          {!active && subscription.data !== undefined ? (
-            <span className="muted">{t("balance.topUpNeedsSubscription")}</span>
-          ) : null}
-        </div>
-      ) : null}
-      {canPay ? (
-        <TopUpDialog open={toppingUp} onOpenChange={setToppingUp} />
-      ) : null}
-    </section>
-  );
-}
-
-/**
- * The manual top-up dialog. It generates one UUID v7 idempotency key each
- * time it opens and sends that key with every retry of the same top-up, so a
- * retry after a lost response does not charge twice.
- */
-function TopUpDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { billingAccountId } = useBillingAccount();
-  const queryClient = useQueryClient();
-  const topUp = useMutation(CreditService.method.createTopUp);
-  const i18n = useI18n();
-  const { lang, t } = i18n;
-  const [amount, setAmount] = useState("25.00");
-  const [error, setError] = useState<string>();
-  const [idempotencyKey, setIdempotencyKey] = useState("");
-  // Adjust state while rendering: a new key for each opening of the dialog.
-  const [wasOpen, setWasOpen] = useState(false);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      setIdempotencyKey(uuidV7());
-      setAmount("25.00");
-      setError(undefined);
-    }
-  }
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t("topUp.title")}
-      description={t("topUp.description", {
-        min: formatUsd(TOP_UP_MIN_USD_MICROS, lang),
-        max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
-      })}
-      submitLabel={t("topUp.submit")}
-      onSubmit={async () => {
-        const checked = checkTopUpAmount(amount, i18n);
-        if (!checked.ok) {
-          setError(checked.error);
-          return formInvalid();
-        }
-        setError(undefined);
-        await topUp.mutateAsync({
-          billingAccountId,
-          idempotencyKey,
-          amountUsdMicros: checked.value,
-        });
-        // The balance refreshes for every accepted top-up, and the dialog
-        // does not wait for the refetch. The close and the toast belong to
-        // the opening that sent the top-up.
-        void invalidateServices(queryClient, CreditService);
-        return formSubmitted(() => {
-          onOpenChange(false);
-          toast.success(
-            t("topUp.accepted", { amount: formatUsd(checked.value, lang) }),
-          );
-        });
-      }}
-    >
-      <TextField
-        label={t("topUp.amount")}
-        value={amount}
-        // The key stays the same when the amount changes: after a request
-        // whose result is unknown, the server rejects the same key with
-        // another amount instead of charging a second time.
-        onChange={(event) => setAmount(event.target.value)}
-        error={error}
-        autoFocus
-        inputMode="decimal"
-        autoComplete="off"
+      <TopUpActions
+        key={billingAccountId}
+        canPay={canPay}
+        active={active}
+        subscriptionLoaded={subscription.data !== undefined}
       />
-    </FormDialog>
+    </section>
   );
 }
 
@@ -222,7 +124,7 @@ function SubscriptionBadge({ subscription }: { subscription: Subscription }) {
         : BadgeVariant.Neutral;
   return (
     <Badge variant={variant}>
-      {t(labels.subscriptionStatus[subscription.status])}
+      {t(labels.subscriptionStatus(subscription.status))}
     </Badge>
   );
 }
@@ -240,12 +142,10 @@ function SubscriptionCard() {
   );
   const refresh = () => invalidateServices(queryClient, CreditService);
 
-  // The payment webhook confirms the subscription and adds the first credit
-  // grant on the server. When the polled status leaves PENDING, read the
-  // balance and the credit grants again so that Top up and the grants update
-  // without a reload. This runs once per transition: the previous status is
-  // kept per billing account, so switching accounts and a read that has no
-  // data yet never count as a transition.
+  // When the stored status leaves PENDING, refresh the Top up action, the
+  // balance and any posted grants. The server may set ACTIVE before the
+  // payment webhook posts eligible credit. This runs once per transition
+  // within a billing account when the read has a status.
   const polledStatus = subscription.data?.subscription?.status;
   const previous = useRef<
     { accountId: string; status?: SubscriptionStatus } | undefined
@@ -271,6 +171,7 @@ function SubscriptionCard() {
   });
   const [canceling, setCanceling] = useState(false);
   const [startError, setStartError] = useState<unknown>();
+  const [startingCheckout, setStartingCheckout] = useState(false);
   const canPay = can(role, Permission.ManagePayments);
   const sub = subscription.data?.subscription;
   const status = sub?.status ?? SubscriptionStatus.NONE;
@@ -281,29 +182,36 @@ function SubscriptionCard() {
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
 
-  // One controller per mounted view of this billing account. Leaving the
-  // view aborts it, so a subscription start whose response arrives later does
-  // not open a checkout for an account the user no longer looks at. The
-  // controller is created in the effect so that StrictMode's extra
-  // setup and cleanup leaves a live controller for the mounted view.
-  const viewAbort = useRef<AbortController | undefined>(undefined);
-  useEffect(() => {
+  // End the checkout lifetime as soon as a committed view loses payment
+  // access, changes accounts, or unmounts. Keep the guard in the scope so
+  // repeated presses are blocked before React updates the button.
+  const checkoutScope = useRef<
+    { controller: AbortController; starting: boolean } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    setStartingCheckout(false);
+    if (!canPay) return;
     const controller = new AbortController();
-    viewAbort.current = controller;
-    return () => controller.abort();
-  }, [billingAccountId]);
+    checkoutScope.current = { controller, starting: false };
+    return () => {
+      checkoutScope.current = undefined;
+      controller.abort();
+    };
+  }, [billingAccountId, canPay]);
 
   const startCheckout = async () => {
+    const scope = checkoutScope.current;
+    if (checkout === undefined || scope === undefined || scope.starting) return;
+    scope.starting = true;
+    setStartingCheckout(true);
+    const { signal } = scope.controller;
     setStartError(undefined);
-    if (checkout === undefined) return;
-    const signal = viewAbort.current?.signal;
     try {
       const res = await start.mutateAsync({ billingAccountId });
       // A stale request still refreshes the reads of its own account.
       await refresh();
-      if (signal?.aborted) return;
-      // The subscription stays PENDING until the verified payment webhook,
-      // so the page reads it again when the checkout closes.
+      if (signal.aborted) return;
+      // Read the stored subscription status again when checkout closes.
       await checkout.open(
         res.paddleTransactionId,
         () => void refresh(),
@@ -311,7 +219,12 @@ function SubscriptionCard() {
         lang,
       );
     } catch (error) {
-      if (!signal?.aborted) setStartError(error);
+      if (!signal.aborted) setStartError(error);
+    } finally {
+      if (checkoutScope.current === scope) {
+        scope.starting = false;
+        setStartingCheckout(false);
+      }
     }
   };
 
@@ -382,7 +295,12 @@ function SubscriptionCard() {
             checkout === undefined ? (
               <p role="alert">{t("subscription.checkoutNotConfigured")}</p>
             ) : (
-              <Button onClick={startCheckout}>
+              <Button
+                pendingAnnouncement={t("common.loading")}
+                disabled={startingCheckout}
+                focusableWhenDisabled
+                onClick={startCheckout}
+              >
                 {t(
                   status === SubscriptionStatus.PENDING
                     ? "subscription.continueCheckout"
@@ -401,6 +319,7 @@ function SubscriptionCard() {
           ) : null}
           {current && sub!.cancelAtPeriodEnd ? (
             <Button
+              pendingAnnouncement={t("common.loading")}
               onClick={async () => {
                 try {
                   await resume.mutateAsync({ billingAccountId });
@@ -466,7 +385,7 @@ function CreditGrants() {
             <li key={grant.creditGrantId} className="list-row">
               <div className="list-main">
                 <span className="list-title">
-                  {t(labels.ledgerKind[grant.source])}
+                  {t(labels.ledgerKind(grant.source))}
                 </span>
                 <span className="muted">
                   {t("credit.dates", {

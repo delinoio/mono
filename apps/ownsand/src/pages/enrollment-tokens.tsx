@@ -37,7 +37,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
-import { repeatedPrefixes } from "../revocation.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { enumText } from "../text.ts";
 
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
@@ -78,7 +78,7 @@ export function EnrollmentTokensPage() {
   );
   const collisions = useMemo(
     () =>
-      repeatedPrefixes(
+      repeatedLabels(
         tokens
           .filter((token) => token.state === EnrollmentTokenState.PENDING)
           .map((token) => token.tokenPrefix),

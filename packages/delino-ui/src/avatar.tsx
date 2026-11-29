@@ -19,7 +19,7 @@ export enum AvatarSize {
 
 export type AvatarProps = Omit<
   React.ComponentProps<typeof AvatarRoot>,
-  "children"
+  "children" | "showFallbackOnSrcChange"
 > & {
   /** The image URL. Without one, with a blank one, or when it fails to load, the fallback shows. */
   src?: string;
@@ -49,6 +49,9 @@ export function Avatar({
       data-size={size}
       className={mergeClassName("dui-avatar", className)}
       {...props}
+      // Use the pinned SDK patch to show the fallback during replacement.
+      // Remove the patch when the SDK supports this transition on the same root.
+      showFallbackOnSrcChange
     >
       {/* The type allows only a string, but untyped callers can pass null or
           another value; treat anything that is not a string as no URL. The

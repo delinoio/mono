@@ -3,7 +3,7 @@ import { getEventListeners } from "node:events";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import type { Clock } from "./clock.ts";
-import { ActivityRegistry } from "./connection.ts";
+import { ACTIVITY_HEADER, ActivityRegistry } from "./connection.ts";
 import { execBinding, requestDigest } from "./digest.ts";
 import {
   billingReasonOf,
@@ -526,6 +526,88 @@ describe("exec over the relay", () => {
     expect(timeout.nanos).toBe(500_000_000);
   });
 
+  test.each(["rejection", "response"])(
+    "ends a pre-header caller abort before the late fetch %s",
+    async (lateSettlement) => {
+      const pending = Promise.withResolvers<Response>();
+      let request: RequestInit | undefined;
+      const h = setup({
+        fetch: (input, init): Promise<Response> => {
+          if (String(input).endsWith("/Exec")) {
+            request = init;
+            return pending.promise;
+          }
+          return h.api.fetch(input, init);
+        },
+      });
+      const abort = new AbortController();
+      const reason = new Error("caller stopped before headers");
+      const outcome = h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"], signal: abort.signal })
+        .wait();
+      await h.clock.settle();
+      expect(request?.signal?.aborted).toBe(false);
+      expect(new Headers(request?.headers).has(ACTIVITY_HEADER)).toBe(false);
+
+      abort.abort(reason);
+      await expect(h.clock.run(outcome)).rejects.toBe(reason);
+      expect(request?.signal?.reason).toBe(reason);
+
+      if (lateSettlement === "rejection") {
+        pending.reject(new Error("late fetch failure"));
+      } else {
+        const canceled = Promise.withResolvers<void>();
+        const response = new Response(
+          new ReadableStream({
+            cancel() {
+              canceled.resolve();
+              return Promise.reject(new Error("cleanup failed"));
+            },
+          }),
+        );
+        pending.resolve(response);
+        await canceled.promise;
+      }
+      await h.clock.settle();
+      expect(h.api.calls.map((call) => call.method)).toEqual([
+        "AuthorizeRelay",
+      ]);
+    },
+  );
+
+  test("recovers from a stream idle before headers", async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    const h = setup({
+      fetch: (input, init): Promise<Response> => {
+        if (String(input).endsWith("/Exec")) {
+          requestSignal = init?.signal;
+          return new Promise<Response>(() => {});
+        }
+        return h.api.fetch(input, init);
+      },
+    });
+    h.api.stream(RelayService, "AttachExec", function* () {
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.started());
+      yield attachMsg(ev.exited(0));
+    });
+
+    const outcome = h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["x"] })
+      .wait();
+    await h.clock.advance(Timing.streamIdleMs - 1);
+    expect(requestSignal?.aborted).toBe(false);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(0);
+
+    await expect(h.clock.run(outcome)).resolves.toMatchObject({
+      kind: ExecResultKind.Exited,
+    });
+    expect(requestSignal?.aborted).toBe(true);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+  });
+
   test("uses one grant per operation and a new salt for each operation", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
@@ -1023,6 +1105,33 @@ describe("exec over the relay", () => {
         expect(h.clock.now()).toBeLessThan(MIN);
       },
     );
+
+    test("ends at the acceptance deadline while waiting for headers", async () => {
+      let requestSignal: AbortSignal | null | undefined;
+      let attempts = 0;
+      const h = setup({
+        fetch: (input, init): Promise<Response> => {
+          if (String(input).endsWith("/AttachExec")) {
+            attempts++;
+            requestSignal = init?.signal;
+            return new Promise<Response>(() => {});
+          }
+          return h.api.fetch(input, init);
+        },
+      });
+      failFirstExec(h);
+
+      const outcome = h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait();
+      await expect(h.clock.run(outcome)).rejects.toBeInstanceOf(
+        AcceptanceDeadlineError,
+      );
+      expect(h.clock.now()).toBe(Timing.recoveryWindowMs);
+      expect(requestSignal?.aborted).toBe(true);
+      expect(attempts).toBe(1);
+    });
 
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();
@@ -1547,6 +1656,35 @@ describe("exec over the relay", () => {
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
       expect(h.api.calls[0]!.headers.get("connect-timeout-ms")).toBeNull();
       expect(h.api.callsOf("Exec")).toHaveLength(0);
+    });
+
+    test("ends initial authorization while fetch still waits for headers", async () => {
+      let requestSignal: AbortSignal | null | undefined;
+      let attempts = 0;
+      const h = setup({
+        fetch: (input, init): Promise<Response> => {
+          if (String(input).endsWith("/AuthorizeRelay")) {
+            attempts++;
+            requestSignal = init?.signal;
+            return new Promise<Response>(() => {});
+          }
+          return h.api.fetch(input, init);
+        },
+      });
+
+      const outcome = h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait();
+      await expect(h.clock.run(outcome)).rejects.toMatchObject({
+        code: Code.Unavailable,
+        message: "AuthorizeRelay got no response within the window",
+        outcomeUnknown: false,
+      });
+      expect(h.clock.now()).toBe(Timing.recoveryWindowMs);
+      expect(requestSignal?.aborted).toBe(true);
+      expect(attempts).toBe(1);
+      expect(h.api.calls).toHaveLength(0);
     });
 
     test("ends a recovering operation with a DataPathError when the recovery window ends", async () => {

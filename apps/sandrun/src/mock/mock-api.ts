@@ -11,6 +11,7 @@ import {
   type FieldMask,
   type Timestamp,
   timestampFromMs,
+  timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import {
   Code,
@@ -109,7 +110,6 @@ import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
   TERMINAL_RUNNER_STATES,
-  timestampMs,
 } from "../format.ts";
 import {
   MAX_DISK_GIB,
@@ -155,6 +155,8 @@ export const MOCK_IDS = {
   globex: "0193b000-0000-7000-8000-000000000004",
   ownsandAcme: "0193a000-0000-7000-8000-000000000001",
   ownsandNorthwind: "0193a000-0000-7000-8000-000000000002",
+  ownsandAcmeLink: "0193b000-0000-7000-8000-0000000000a1",
+  ownsandNorthwindLink: "0193b000-0000-7000-8000-0000000000a2",
   linuxProfile: "0193b000-0000-7000-8000-0000000000b1",
   codexProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
@@ -204,6 +206,8 @@ const ts = (offsetSeconds = 0): Timestamp =>
 const dur = (seconds: number): Duration =>
   create(DurationSchema, { seconds: BigInt(seconds) });
 
+type PersonalApiKey = ApiKey & { userId: string };
+
 interface OrgState {
   organization: Organization;
   members: Member[];
@@ -215,16 +219,28 @@ interface OrgState {
   requests: Request[];
   runners: Runner[];
   devSessions: DevSession[];
-  apiKeys: (ApiKey & { userId: string })[];
+  apiKeys: PersonalApiKey[];
   audit: AuditEvent[];
 }
 
+function devSessionWithProfileName(
+  org: OrgState,
+  session: DevSession,
+): DevSession {
+  const profile = org.profiles.find(
+    (profile) => profile.runnerProfileId === session.runnerProfileId,
+  );
+  return {
+    ...session,
+    runnerProfileName: profile?.name ?? session.runnerProfileName,
+  };
+}
+
 function isEligibleInvitation(invitation: Invitation, at: number): boolean {
-  const expiresAt = timestampMs(invitation.expireTime);
   return (
     invitation.state === InvitationState.PENDING &&
-    expiresAt !== undefined &&
-    expiresAt > at
+    invitation.expireTime !== undefined &&
+    timestampMs(invitation.expireTime) > at
   );
 }
 
@@ -346,6 +362,7 @@ function seed(
   );
   acme.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.acme,
+    ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
     ownsandOrganizationId: MOCK_IDS.ownsandAcme,
     state: OwnSandLinkState.ACTIVE,
     credentialSet: true,
@@ -744,6 +761,7 @@ function seed(
   );
   northwind.link = create(OwnSandLinkSchema, {
     organizationId: MOCK_IDS.northwind,
+    ownsandLinkId: MOCK_IDS.ownsandNorthwindLink,
     ownsandOrganizationId: MOCK_IDS.ownsandNorthwind,
     state: OwnSandLinkState.INVALID,
     credentialSet: true,
@@ -831,13 +849,13 @@ function seed(
 }
 
 function listPageSize(pageSize: number): number {
-  if (pageSize < 0 || pageSize > 200) {
+  if (pageSize < 0) {
     throw new ConnectError(
-      "page_size must be at most 200",
+      "page_size must not be negative",
       Code.InvalidArgument,
     );
   }
-  return pageSize === 0 ? 50 : pageSize;
+  return pageSize === 0 ? 50 : Math.min(pageSize, 200);
 }
 
 /** Serves one page of a list with numeric offsets as page tokens. */
@@ -911,6 +929,20 @@ export interface MockTransportOptions {
     runners?: readonly MessageInitShape<typeof RunnerSchema>[];
     devSessions?: readonly MessageInitShape<typeof DevSessionSchema>[];
   }[];
+  /** Adds personal API keys for fixture members. */
+  apiKeyFixtures?: readonly (MessageInitShape<typeof ApiKeySchema> & {
+    organizationId: string;
+    userId: string;
+  })[];
+  /** Returns a synthetic secret for invitation or API key creation in tests. */
+  createCredentialSecret?: (kind: "invitation" | "apiKey") => string;
+  /** Selects the fixture identity for an invitation acceptance request. */
+  invitationAcceptor?: (context: HandlerContext) => string | undefined;
+  /** Adds invitations to seeded organizations. */
+  invitationFixtures?: readonly (MessageInitShape<typeof InvitationSchema> & {
+    organizationId: string;
+    secret: string;
+  })[];
   /**
    * Ends each WatchQueue stream after its snapshot and this many
    * milliseconds, like the control plane before 14 minutes. Default: the
@@ -955,6 +987,22 @@ export function createMockTransport(
       ),
     );
   }
+  for (const { userId, ...key } of options.apiKeyFixtures ?? []) {
+    const org = orgs.get(key.organizationId);
+    if (org === undefined)
+      throw new Error(`Unknown fixture organization ${key.organizationId}`);
+    org.apiKeys.push(Object.assign(create(ApiKeySchema, key), { userId }));
+  }
+  for (const { secret, ...invitation } of options.invitationFixtures ?? []) {
+    const org = orgs.get(invitation.organizationId);
+    if (org === undefined)
+      throw new Error(
+        `Unknown fixture organization ${invitation.organizationId}`,
+      );
+    org.invitations.push(
+      Object.assign(create(InvitationSchema, invitation), { secret }),
+    );
+  }
   let failAcmeContinuation = options.failFirstAcmeMemberContinuation ?? true;
   const watchers = new Map<string, Set<Watcher>>();
   const issuedStates = new Map<
@@ -989,18 +1037,60 @@ export function createMockTransport(
     targetId: string,
     subjectUserId = "",
     createTime = ts(),
+    actorUserId = userId,
   ) => {
     org.audit.unshift(
       create(AuditEventSchema, {
         auditEventId: uuidV7(),
         organizationId: org.organization.organizationId,
         action,
-        actorUserId: userId,
+        actorUserId,
         targetKind,
         targetId,
         subjectUserId,
         createTime,
       }),
+    );
+  };
+  const revokeInvitation = (
+    org: OrgState,
+    invitation: Invitation,
+    revokedAt: Timestamp,
+  ) => {
+    invitation.state = InvitationState.REVOKED;
+    audit(
+      org,
+      AuditAction.INVITATION_REVOKED,
+      AuditTargetKind.INVITATION,
+      invitation.invitationId,
+      undefined,
+      revokedAt,
+    );
+  };
+  const revokeInvitationsByCreator = (org: OrgState, creatorId: string) => {
+    const at = now();
+    const revokedAt = timestampFromMs(at);
+    for (const invitation of org.invitations) {
+      if (
+        invitation.createdByUserId === creatorId &&
+        isEligibleInvitation(invitation, at)
+      ) {
+        revokeInvitation(org, invitation, revokedAt);
+      }
+    }
+  };
+  const revokePersonalKey = (org: OrgState, key: PersonalApiKey) => {
+    if (key.state === ApiKeyState.REVOKED) return;
+    const revokedAt = ts();
+    key.state = ApiKeyState.REVOKED;
+    key.revokedAt = revokedAt;
+    audit(
+      org,
+      AuditAction.API_KEY_REVOKED,
+      AuditTargetKind.API_KEY,
+      key.apiKeyId,
+      key.userId,
+      revokedAt,
     );
   };
   const publish = (
@@ -1225,7 +1315,8 @@ export function createMockTransport(
             "role must be ADMIN or MEMBER",
             Code.InvalidArgument,
           );
-        const value = secret("sri");
+        const value =
+          options.createCredentialSecret?.("invitation") ?? secret("sri");
         const invitation = Object.assign(
           create(InvitationSchema, {
             invitationId: uuidV7(),
@@ -1276,19 +1367,12 @@ export function createMockTransport(
             "only a pending invitation can be revoked",
             Code.FailedPrecondition,
           );
-        i.state = InvitationState.REVOKED;
-        audit(
-          org,
-          AuditAction.INVITATION_REVOKED,
-          AuditTargetKind.INVITATION,
-          i.invitationId,
-          undefined,
-          timestampFromMs(at),
-        );
+        revokeInvitation(org, i, timestampFromMs(at));
         const { secret: _s, ...rest } = i;
         return { invitation: rest };
       },
-      acceptInvitation(req) {
+      acceptInvitation(req, context) {
+        const acceptorId = options.invitationAcceptor?.(context) ?? userId;
         const at = now();
         for (const org of orgs.values()) {
           const i = org.invitations.find(
@@ -1296,7 +1380,7 @@ export function createMockTransport(
               x.secret === req.invitationSecret && isEligibleInvitation(x, at),
           );
           if (i === undefined) continue;
-          if (org.members.some((m) => m.userId === userId))
+          if (org.members.some((m) => m.userId === acceptorId))
             throw new ConnectError(
               "you are already a member",
               Code.AlreadyExists,
@@ -1305,7 +1389,7 @@ export function createMockTransport(
           const joinTime = timestampFromMs(at);
           const m = member(
             org.organization.organizationId,
-            userId,
+            acceptorId,
             i.role,
             "Mina Kim",
             joinTime,
@@ -1315,9 +1399,10 @@ export function createMockTransport(
             org,
             AuditAction.MEMBER_JOINED,
             AuditTargetKind.MEMBERSHIP,
-            userId,
-            userId,
+            acceptorId,
+            acceptorId,
             joinTime,
+            acceptorId,
           );
           return { organization: withRole(org, i.role), member: m };
         }
@@ -1328,7 +1413,8 @@ export function createMockTransport(
       },
       listMembers(req) {
         const { org } = membership(req.organizationId);
-        const p = page(org.members, req);
+        // A full page can be followed by an empty terminal page.
+        const { items: members, nextPageToken } = page(org.members, req, true);
         if (
           req.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
@@ -1338,13 +1424,7 @@ export function createMockTransport(
           failAcmeContinuation = false;
           throw new ConnectError("mock member page failure", Code.Internal);
         }
-        // Like ListMembers on the server, a full page can be followed by an
-        // empty terminal page.
-        const nextPageToken =
-          p.items.length === (req.pageSize || 50)
-            ? String(Number(req.pageToken) + p.items.length)
-            : "";
-        return { members: p.items, nextPageToken };
+        return { members, nextPageToken };
       },
       updateMemberRole(req) {
         const { org, role } = membership(req.organizationId);
@@ -1362,6 +1442,12 @@ export function createMockTransport(
             "role must be ADMIN or MEMBER",
             Code.InvalidArgument,
           );
+        if (
+          can(m.role, Permission.ManageMembers) &&
+          !can(req.role, Permission.ManageMembers)
+        ) {
+          revokeInvitationsByCreator(org, m.userId);
+        }
         m.role = req.role;
         audit(
           org,
@@ -1383,12 +1469,10 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         if (m.userId !== userId) requireAdmin(role);
+        revokeInvitationsByCreator(org, m.userId);
         org.members = org.members.filter((x) => x.userId !== req.userId);
-        for (const k of org.apiKeys) {
-          if (k.userId === req.userId && k.state === ApiKeyState.ACTIVE) {
-            k.state = ApiKeyState.REVOKED;
-            k.revokedAt = ts();
-          }
+        for (const key of org.apiKeys) {
+          if (key.userId === m.userId) revokePersonalKey(org, key);
         }
         for (const r of org.requests) {
           if (
@@ -1452,6 +1536,7 @@ export function createMockTransport(
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
           credentialSetAt: ts(),
+          ownsandLinkId: org.link?.ownsandLinkId ?? uuidV7(),
           createTime: org.link?.createTime ?? ts(),
         });
         audit(
@@ -1469,6 +1554,19 @@ export function createMockTransport(
       removeOwnSandLink(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        if (req.expectedOwnsandLinkId !== undefined) {
+          const expectedId = req.expectedOwnsandLinkId.toLowerCase();
+          if (!isUuidV7(expectedId))
+            throw new ConnectError(
+              "invalid expected_ownsand_link_id: must be a UUID v7",
+              Code.InvalidArgument,
+            );
+          if (org.link?.ownsandLinkId !== expectedId)
+            throw new ConnectError(
+              "the OwnSand link changed; refresh and try again",
+              Code.FailedPrecondition,
+            );
+        }
         if (org.link === undefined)
           throw new ConnectError("OwnSand link not found", Code.NotFound);
         const requestsOnNewlyDeletedRunners = new Set<string>();
@@ -1661,16 +1759,26 @@ export function createMockTransport(
         const i = findInstallation(org, req.installationId);
         org.installations = org.installations.filter((x) => x !== i);
         for (const r of org.requests) {
-          if (
-            r.state === RequestState.QUEUED &&
-            r.githubJob?.githubInstallationId === i.githubInstallationId
-          )
+          if (r.githubJob?.githubInstallationId !== i.githubInstallationId)
+            continue;
+          if (r.state === RequestState.QUEUED) {
             endRequest(
               org,
               r,
               RequestState.CANCELED,
               RequestEndReason.INTEGRATION_REMOVED,
             );
+          } else if (
+            r.state === RequestState.STARTING ||
+            r.state === RequestState.RUNNING
+          ) {
+            endRequest(
+              org,
+              r,
+              RequestState.ENDED,
+              RequestEndReason.INTEGRATION_REMOVED,
+            );
+          }
         }
         for (const r of org.runners) {
           if (
@@ -2245,7 +2353,8 @@ export function createMockTransport(
             "expires_at must be in the future",
             Code.InvalidArgument,
           );
-        const value = secret("sandrun");
+        const value =
+          options.createCredentialSecret?.("apiKey") ?? secret("sandrun");
         const key = Object.assign(
           create(ApiKeySchema, {
             apiKeyId: uuidV7(),
@@ -2296,17 +2405,7 @@ export function createMockTransport(
         );
         if (k === undefined)
           throw new ConnectError("API key not found", Code.NotFound);
-        if (k.state !== ApiKeyState.REVOKED) {
-          k.state = ApiKeyState.REVOKED;
-          k.revokedAt = ts();
-          audit(
-            org,
-            AuditAction.API_KEY_REVOKED,
-            AuditTargetKind.API_KEY,
-            k.apiKeyId,
-            userId,
-          );
-        }
+        revokePersonalKey(org, k);
         const { userId: _u, ...apiKey } = k;
         return { apiKey };
       },
@@ -2346,7 +2445,7 @@ export function createMockTransport(
         );
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
@@ -2365,7 +2464,10 @@ export function createMockTransport(
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
         const p = page(items, req);
-        return { devSessions: p.items, nextPageToken: p.nextPageToken };
+        return {
+          devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
+          nextPageToken: p.nextPageToken,
+        };
       },
       deleteDevSession(req) {
         const { org, role } = membership(req.organizationId);
@@ -2376,10 +2478,7 @@ export function createMockTransport(
           throw new ConnectError("dev session not found", Code.NotFound);
         if (s.ownerUserId !== userId) requireAdmin(role);
         if (TERMINAL_REQUEST_STATES.has(s.state))
-          throw new ConnectError(
-            "the dev session has ended",
-            Code.FailedPrecondition,
-          );
+          return { devSession: devSessionWithProfileName(org, s) };
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
         const started =
@@ -2411,7 +2510,7 @@ export function createMockTransport(
           s.devSessionId,
           s.ownerUserId,
         );
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       // The console never runs commands or transfers files.
       execDevSession() {

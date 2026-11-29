@@ -3,6 +3,10 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { POLL_INTERVAL_MS } from "../src/api.ts";
+import {
+  FIRST_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_SNAPSHOT_ID,
+} from "./snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const LATER_TEMPLATE = "Template 201";
@@ -12,6 +16,8 @@ const pagedSources = test.extend<{
     open(path: string, options?: Record<string, string>): Promise<void>;
     value(name: string): Promise<string>;
     tokens(method: string): Promise<string[]>;
+    hold(...names: string[]): Promise<void>;
+    release(name: string, result?: "denied"): Promise<void>;
   };
 }>({
   sources: async ({ app, browser, screen }, use) => {
@@ -35,6 +41,25 @@ const pagedSources = test.extend<{
         return browser.evaluate(
           (key) => sessionStorage.getItem(`ownsand-e2e-${key}`) ?? "",
           name,
+        );
+      },
+      async hold(...names) {
+        await browser.evaluate((keys) => {
+          for (const key of keys) {
+            sessionStorage.setItem(`ownsand-e2e-${key}`, "hold");
+          }
+          return true;
+        }, names);
+      },
+      async release(name, result) {
+        await browser.evaluate(
+          ({ name, result }) => {
+            const key = `ownsand-e2e-${name}`;
+            if (result) sessionStorage.setItem(key, result);
+            window.dispatchEvent(new Event(`${key}-release`));
+            return true;
+          },
+          { name, result: result ?? null },
         );
       },
       async tokens(method) {
@@ -249,6 +274,98 @@ describe("open template form after a snapshot refresh", () => {
   );
 });
 
+describe("snapshot write completion", () => {
+  const reads = ["hold-initial-ListSnapshots", "hold-initial-ListTemplates"];
+  const permissionError = "You do not have permission to do this.";
+  const actions = [
+    {
+      method: "CreateTemplate",
+      action: /^Make template from snapshot/,
+      dialog: "Make a template",
+      role: "dialog",
+      submit: "Create template",
+    },
+    {
+      method: "DeleteTemplate",
+      action: /^Delete template node-24-toolchain from snapshot/,
+      dialog: "Delete the template node-24-toolchain?",
+      role: "alertdialog",
+      submit: "Delete template",
+    },
+    {
+      method: "DeleteSnapshot",
+      action: /^Delete snapshot/,
+      dialog: /^Delete the snapshot/,
+      role: "alertdialog",
+      submit: "Delete snapshot",
+    },
+    { method: "ExportSnapshot", action: /^Export snapshot/ },
+  ] as const;
+
+  for (const action of actions) {
+    pagedSources(
+      `${action.method} reports the write result while list refreshes wait`,
+      async ({ app, screen, sources }) => {
+        // The second snapshot has no template references and can be deleted.
+        const deletingSnapshot = action.method === "DeleteSnapshot";
+        await sources.open(
+          "snapshots",
+          deletingSnapshot ? {} : { "paged-list": "" },
+        );
+        await expect(screen.getByRole("list", "Templates")).toBeVisible();
+        const opener = screen
+          .getByRole("button", action.action)
+          .nth(deletingSnapshot ? 1 : 0);
+        await expect(opener).toBeVisible();
+
+        const write = `hold-write-${action.method}`;
+        const dialog =
+          "role" in action
+            ? screen.getByRole(action.role, action.dialog)
+            : undefined;
+        if (dialog) await opener.tap();
+        if (dialog && action.method === "CreateTemplate") {
+          await dialog.getByLabel("Template name").fill("Refresh regression");
+        }
+        const submit =
+          dialog && "submit" in action
+            ? dialog.getByRole("button", action.submit)
+            : opener;
+
+        await sources.hold(write, ...reads);
+        await submit.tap();
+        await expect.poll(() => sources.value(write)).toBe("held");
+        await sources.release(write, "denied");
+        await expect(
+          (dialog ?? screen).getByText(permissionError),
+        ).toBeVisible();
+        await expect(submit).toBeEnabled();
+        for (const read of reads) {
+          expect(await sources.value(read)).toBe("hold");
+        }
+
+        await sources.hold(write);
+        await submit.tap();
+        await expect.poll(() => sources.value(write)).toBe("held");
+        await sources.release(write);
+        try {
+          for (const read of reads) {
+            await expect.poll(() => sources.value(read)).toBe("held");
+          }
+          if (dialog) {
+            await expect(dialog).toBeHidden();
+          } else {
+            await expect(screen.getByText("The export started.")).toBeVisible();
+          }
+          await app.screenshot(`${action.method}-completed-during-refresh`);
+        } finally {
+          for (const read of reads) await sources.release(read);
+        }
+      },
+    );
+  }
+});
+
 describe("snapshot and template pagination", () => {
   pagedSources(
     "refreshes an uncached Templates page after a dismissed create",
@@ -305,6 +422,49 @@ describe("snapshot and template pagination", () => {
       await expect(deleteTemplate).toBeVisible();
       await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
       await app.screenshot("fresh-template-after-late-first-page");
+    },
+  );
+
+  pagedSources(
+    "refreshes the uncached Source picker after a dismissed create",
+    async ({ app, browser, screen, sources }) => {
+      await sources.open("snapshots", { "paged-list": "" });
+      await expect(screen.getByRole("list", "Templates")).toBeVisible();
+      await screen.getByRole("button", /^Make template from snapshot/).tap();
+
+      const write = "hold-write-CreateTemplate";
+      const read = "template-first-page";
+      const form = screen.getByRole("dialog", "Make a template");
+      const name = "From a dismissed form";
+      await form.getByLabel("Template name").fill(name);
+      await sources.hold(write);
+      await form.getByRole("button", "Create template").tap();
+      await expect.poll(() => sources.value(write)).toBe("held");
+      await browser.keyboard.press("Escape");
+      await expect(form).toBeHidden();
+      await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      await screen.getByRole("link", "Sandboxes").tap();
+      await expect(browser).toHaveURL(/\/sandboxes$/);
+
+      await sources.hold(read);
+      await screen.getByRole("button", "Create sandbox").tap();
+      const sandbox = screen.getByRole("dialog", "Create a sandbox");
+      const select = sandbox.getByRole("combobox", "Source");
+      await expect.poll(() => sources.value(read)).toBe("held");
+      expect(await sources.value("template-list-tokens")).toBe('[""]');
+
+      await sources.release(write);
+      await expect
+        .poll(() => sources.value("template-list-tokens"))
+        .toBe('["",""]');
+      await select.tap();
+      const option = screen.getByRole("option", `Template: ${name}`);
+      await expect(option).toBeVisible();
+      expect(await sources.value(read)).toBe("held");
+      await sources.release(read);
+      await expect.poll(() => sources.value(read)).toBe("delivered");
+      await expect(option).toBeVisible();
+      await app.screenshot("source-picker-after-late-first-page");
     },
   );
 
@@ -407,6 +567,69 @@ describe("snapshot and template pagination", () => {
       );
     },
   );
+
+  for (const [choice, selectedId] of [
+    ["first", FIRST_COLLIDING_SNAPSHOT_ID],
+    ["second", SECOND_COLLIDING_SNAPSHOT_ID],
+  ] as const) {
+    pagedSources(
+      `creates a sandbox from the ${choice} colliding snapshot`,
+      async ({ app, browser, screen, sources }) => {
+        const continuation = "snapshot-source-continuation";
+        await sources.open("sandboxes", { [continuation]: "hold" });
+        await screen.getByRole("button", "Create sandbox").tap();
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const select = dialog.getByRole("combobox", "Source");
+        await expect.poll(() => sources.value(continuation)).toBe("held");
+
+        const abbreviated = /^Snapshot 0193a001…1234 · /;
+        await select.tap();
+        await screen.getByRole("option", abbreviated).tap();
+        await expect(select).toHaveText(abbreviated);
+        await app.screenshot(`${choice}-collision-before-continuation`);
+
+        await sources.release(continuation);
+        const firstFull = new RegExp(
+          `^Snapshot ${FIRST_COLLIDING_SNAPSHOT_ID} · `,
+        );
+        const secondFull = new RegExp(
+          `^Snapshot ${SECOND_COLLIDING_SNAPSHOT_ID} · `,
+        );
+        await expect(select).toHaveText(firstFull);
+        await select.tap();
+        await expect(screen.getByRole("option", firstFull)).toBeVisible();
+        await expect(screen.getByRole("option", secondFull)).toBeVisible();
+        await expect(
+          screen.getByRole("option", /^Snapshot 0193a000…00b1 · /),
+        ).toBeVisible();
+        const popup = ".dui-select-content";
+        await expect(
+          browser.locator(`${popup}[data-starting-style]`),
+        ).toHaveCount(0);
+        await browser.evaluate(async (selector) => {
+          const animations = document.querySelector(selector)?.getAnimations();
+          await Promise.allSettled(
+            (animations ?? []).map((animation) => animation.finished),
+          );
+          return null;
+        }, popup);
+        await app.screenshot(`${choice}-collision-options`);
+        if (choice === "first") {
+          await browser.keyboard.press("Escape");
+        } else {
+          await screen.getByRole("option", secondFull).tap();
+          await expect(select).toHaveText(secondFull);
+        }
+        await app.screenshot(`${choice}-collision-selected`);
+        await dialog.getByRole("button", "Create").tap();
+        await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+        expect(JSON.parse(await sources.value("created-source"))).toEqual({
+          case: "snapshotId",
+          value: selectedId,
+        });
+      },
+    );
+  }
 
   for (const kind of ["snapshot", "template"] as const) {
     pagedSources(

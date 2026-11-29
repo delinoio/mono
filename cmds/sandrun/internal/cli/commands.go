@@ -44,6 +44,13 @@ func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]st
 	return rest, nil
 }
 
+func (a *app) help(_ context.Context, name string, args []string) error {
+	if _, err := a.positional(a.newFlags(name), args); err != nil {
+		return err
+	}
+	return a.usage(a.env.Stdout)
+}
+
 func (a *app) version(_ context.Context, name string, args []string) error {
 	if _, err := a.positional(a.newFlags(name), args); err != nil {
 		return err

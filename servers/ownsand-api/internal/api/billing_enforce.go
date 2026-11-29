@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -104,7 +105,7 @@ type billingTarget struct {
 	orgID, sandboxID, deviceID string
 	state                      ownsandv1.SandboxState
 	deletePending              bool
-	resumePending              bool
+	fencePending               bool
 }
 
 // Pass runs one suspension and resume pass.
@@ -123,7 +124,7 @@ func (e *BillingEnforcer) pass(ctx context.Context, observeTargets func(pause, r
 	suspendedSince := now.Add(-billing.SuspendAfter)
 	pause, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, false
 		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
-		WHERE s.agent_state = $1 AND NOT s.delete_pending
+		WHERE s.agent_state = $1 AND NOT s.delete_pending AND s.caller_pause_command_id IS NULL
 		AND `+pausingPhaseSQL("$2")+`
 		ORDER BY s.organization_id, s.sandbox_id`,
 		int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), suspendedSince)
@@ -131,9 +132,9 @@ func (e *BillingEnforcer) pass(ctx context.Context, observeTargets func(pause, r
 		s.Logger.WarnContext(ctx, "billing_enforcement_failed", slog.Any("error", err))
 		return err
 	}
-	resume, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, s.billing_resume_command_id IS NOT NULL
+	resume, err := e.targets(ctx, `SELECT s.organization_id::text, s.sandbox_id::text, s.device_id::text, s.agent_state, s.delete_pending, (s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL)
 		FROM sandboxes s JOIN organization_billing b ON b.organization_id = s.organization_id
-		WHERE s.billing_resume_command_id IS NOT NULL OR (s.paused_by_billing AND `+allowedPhaseSQL+`)
+		WHERE s.billing_resume_command_id IS NOT NULL OR s.caller_pause_command_id IS NOT NULL OR (s.paused_by_billing AND `+allowedPhaseSQL+`)
 		ORDER BY s.organization_id, s.sandbox_id`)
 	if err != nil {
 		s.Logger.WarnContext(ctx, "billing_enforcement_failed", slog.Any("error", err))
@@ -142,24 +143,22 @@ func (e *BillingEnforcer) pass(ctx context.Context, observeTargets func(pause, r
 	if observeTargets != nil {
 		observeTargets(pause, resume)
 	}
-	sem := make(chan struct{}, billingEnforceParallel)
-	var wg sync.WaitGroup
-	run := func(fn func()) {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			fn()
-		}()
-	}
+	var commands errgroup.Group
+	commands.SetLimit(billingEnforceParallel)
 	for _, t := range pause {
-		run(func() { e.pause(ctx, t) })
+		commands.Go(func() error {
+			e.pause(ctx, t)
+			return nil
+		})
 	}
 	for _, t := range resume {
-		run(func() { e.resume(ctx, t) })
+		commands.Go(func() error {
+			e.resume(ctx, t)
+			return nil
+		})
 	}
-	wg.Wait()
+	// Pause and resume handle their own failures, so every task returns nil.
+	_ = commands.Wait()
 	return nil
 }
 
@@ -173,7 +172,7 @@ func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) 
 	for rows.Next() {
 		var t billingTarget
 		var state int16
-		if err := rows.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.resumePending); err != nil {
+		if err := rows.Scan(&t.orgID, &t.sandboxID, &t.deviceID, &state, &t.deletePending, &t.fencePending); err != nil {
 			return nil, err
 		}
 		t.state = ownsandv1.SandboxState(state)
@@ -199,10 +198,14 @@ func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) 
 // The mark and the command run under the sandbox ordering lock, so a caller's
 // pause of the same sandbox is ordered before the mark or after the command:
 // a caller pause that completed first leaves no stale mark on its sandbox
-// (the mark applies only to a RUNNING sandbox). A later caller takes ownership
-// by adopting an existing pause or successfully queueing its own pause command.
+// (the mark applies only to a RUNNING sandbox). An unresolved caller pause
+// keeps billing from setting the mark or sending another pause.
 func (e *BillingEnforcer) pause(ctx context.Context, t billingTarget) {
-	err := e.s.withSandboxOrder(ctx, t.sandboxID, func(_ *pgx.Conn) error {
+	err := e.s.withSandboxOrder(ctx, t.sandboxID, func(conn *pgx.Conn) error {
+		callerPause, _, err := pendingSandboxCommands(ctx, conn, t.orgID, t.sandboxID)
+		if err != nil || callerPause != "" {
+			return err
+		}
 		e.pauseOrdered(ctx, t)
 		return nil
 	})
@@ -247,6 +250,10 @@ func (e *BillingEnforcer) pauseOrdered(ctx context.Context, t billingTarget) {
 	}})
 	if errors.Is(err, errBillingStale) {
 		s.Logger.DebugContext(ctx, "billing_sandbox_pause_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
+		return
+	}
+	if errors.Is(err, errSandboxCommandUnconfirmed) {
+		s.Logger.DebugContext(ctx, "billing_sandbox_pause_deferred", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID), slog.Any("error", err))
 		return
 	}
 	if err != nil {
@@ -295,10 +302,10 @@ func (e *BillingEnforcer) recheck(ctx context.Context, sql string, args ...any) 
 // version cleared. A PAUSED sandbox without a mark is indistinguishable from
 // a caller's pause, so it is never inferred to belong to billing.
 //
-// Recovery first fences an unresolved automatic resume, even when billing
-// is no longer ALLOWED or the device already reported RUNNING. Otherwise,
-// a marked PAUSED sandbox resumes only under confirmed ALLOWED status and
-// when it has no pending delete.
+// The enforcer first fences an unresolved caller pause or automatic resume,
+// even when billing is no longer ALLOWED or the device reports RUNNING.
+// Otherwise, a marked PAUSED sandbox resumes only under confirmed ALLOWED
+// status and when it has no pending delete.
 //
 // Like pause, it rechecks right before the command is sent (and before the
 // mark of an ended sandbox is cleared) that the organization is still
@@ -309,7 +316,7 @@ func (e *BillingEnforcer) recheck(ctx context.Context, sql string, args ...any) 
 // recheck.
 func (e *BillingEnforcer) resume(ctx context.Context, t billingTarget) {
 	s := e.s
-	if !t.resumePending && t.state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+	if !t.fencePending && t.state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		if isTerminal(t.state) {
 			e.unmarkEnded(ctx, t)
 		}
@@ -317,7 +324,7 @@ func (e *BillingEnforcer) resume(ctx context.Context, t billingTarget) {
 		// sent earlier can still complete.
 		return
 	}
-	if !t.resumePending && t.deletePending {
+	if !t.fencePending && t.deletePending {
 		// A pending delete ends the sandbox; keep the mark until then.
 		return
 	}
@@ -328,12 +335,21 @@ func (e *BillingEnforcer) resume(ctx context.Context, t billingTarget) {
 	}
 	var sent, resumed bool
 	err := s.withSandboxOrder(ctx, t.sandboxID, func(conn *pgx.Conn) error {
-		pending, err := pendingBillingResume(ctx, conn, t.orgID, t.sandboxID)
+		callerPause, billingResume, err := pendingSandboxCommands(ctx, conn, t.orgID, t.sandboxID)
 		if err != nil {
 			return err
 		}
-		if pending != "" {
-			return s.sendResumeFence(ctx, channel, t, pending)
+		if callerPause != "" {
+			if channel.Value(pauseFenceSupportKey{}) == true {
+				return s.sendSandboxFence(ctx, channel, t, callerPause)
+			}
+			return nil
+		}
+		if billingResume != "" {
+			if channel.Value(resumeFenceSupportKey{}) == true {
+				return s.sendSandboxFence(ctx, channel, t, billingResume)
+			}
+			return nil
 		}
 		// A fence or late result may have cleared the pending command since
 		// selection. Recheck current eligibility before dispatching again.
@@ -352,6 +368,10 @@ func (e *BillingEnforcer) resume(ctx context.Context, t billingTarget) {
 	})
 	if errors.Is(err, errBillingStale) {
 		s.Logger.DebugContext(ctx, "billing_sandbox_resume_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
+		return
+	}
+	if errors.Is(err, errSandboxCommandUnconfirmed) {
+		s.Logger.DebugContext(ctx, "billing_sandbox_resume_deferred", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID), slog.Any("error", err))
 		return
 	}
 	if err != nil {

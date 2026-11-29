@@ -200,6 +200,11 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   );
 }
 
+type CredentialFile =
+  | { status: "pending" }
+  | { status: "failed"; error: MessageKey }
+  | { status: "ready"; name: string; bytes: Uint8Array };
+
 function CredentialDialog({
   scope,
   vendor,
@@ -219,13 +224,14 @@ function CredentialDialog({
   const kinds = vendor === undefined ? [] : VENDOR_CREDENTIAL_KINDS[vendor];
   const [kind, setKind] = useState<VendorCredentialKind>();
   const [value, setValue] = useState("");
-  const [file, setFile] = useState<{ name: string; bytes: Uint8Array }>();
+  const [file, setFile] = useState<CredentialFile>();
   const [error, setError] = useState<MessageKey>();
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
   const fileReads = useRef(0);
   const selected = kind !== undefined && kinds.includes(kind) ? kind : kinds[0];
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
+  const fileError = file?.status === "failed" ? file.error : error;
 
   const reset = () => {
     fileReads.current++;
@@ -253,13 +259,14 @@ function CredentialDialog({
         if (vendor === undefined || selected === undefined) return;
         let bytes: Uint8Array;
         if (isFile) {
-          if (file === undefined) {
+          if (file?.status === "failed") return;
+          if (file?.status !== "ready") {
             setError("credentials.error.chooseFile");
             return;
           }
-          const fileError = authJsonError(file.bytes);
-          if (fileError !== undefined) {
-            setError(fileError);
+          const validationError = authJsonError(file.bytes);
+          if (validationError !== undefined) {
+            setError(validationError);
             return;
           }
           bytes = file.bytes;
@@ -320,30 +327,50 @@ function CredentialDialog({
             id="codex-auth-json"
             type="file"
             accept="application/json,.json"
-            onChange={(event) => {
-              const chosen = event.target.files?.[0];
+            onChange={async (event) => {
+              const chosen = event.currentTarget.files?.[0];
               const read = ++fileReads.current;
-              setError(undefined);
-              // Drop the earlier file at once, so a save during the read
-              // cannot send it in place of the new selection.
-              setFile(undefined);
-              if (chosen === undefined) return;
-              void chosen.arrayBuffer().then((buffer) => {
-                if (fileReads.current !== read) return;
-                setFile({ name: chosen.name, bytes: new Uint8Array(buffer) });
-              });
               // Clear the input so the browser keeps no reference.
-              event.target.value = "";
+              event.currentTarget.value = "";
+              setError(undefined);
+              if (chosen === undefined) {
+                setFile(undefined);
+                return;
+              }
+              if (chosen.size > MAX_AUTH_JSON_BYTES) {
+                setFile({
+                  status: "failed",
+                  error: "credentials.error.fileTooLarge",
+                });
+                return;
+              }
+              setFile({ status: "pending" });
+              try {
+                const buffer = await chosen.arrayBuffer();
+                if (fileReads.current !== read) return;
+                setFile({
+                  status: "ready",
+                  name: chosen.name,
+                  bytes: new Uint8Array(buffer),
+                });
+                setError(undefined);
+              } catch {
+                if (fileReads.current !== read) return;
+                setFile({
+                  status: "failed",
+                  error: "credentials.error.fileReadFailed",
+                });
+              }
             }}
           />
-          {file !== undefined ? (
+          {file?.status === "ready" ? (
             <p className="muted">
               {t("credentials.selectedFile", { name: file.name })}
             </p>
           ) : null}
-          {error !== undefined ? (
+          {fileError !== undefined ? (
             <p className="field-error" role="alert">
-              {t(error)}
+              {t(fileError)}
             </p>
           ) : null}
         </div>

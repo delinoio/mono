@@ -307,7 +307,11 @@ export function StateBanner({
           {session.resumeWaitExpired ? (
             <>
               <p>{t("chat.state.resumeWaitExpired")}</p>
-              <Button variant={ButtonVariant.Secondary} onClick={onResume}>
+              <Button
+                variant={ButtonVariant.Secondary}
+                pendingAnnouncement={t("common.loading")}
+                onClick={onResume}
+              >
                 {t("chat.state.resumeAgain")}
               </Button>
             </>
@@ -542,6 +546,7 @@ function Composer({
             type="button"
             variant={ButtonVariant.Secondary}
             disabled={cancel.isPending}
+            pendingAnnouncement={t("common.loading")}
             onClick={() =>
               cancel
                 .mutateAsync({
@@ -625,6 +630,7 @@ function EndedPanel({
       <form className="form" onSubmit={submit} noValidate>
         <Textarea
           label={t("chat.ended.firstMessage")}
+          autoFocus
           description={t("chat.ended.firstMessageHelp")}
           value={text}
           onValueChange={(v: string) => {

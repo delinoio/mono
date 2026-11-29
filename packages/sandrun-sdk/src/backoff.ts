@@ -13,8 +13,3 @@ export function backoffMs(failures: number): number {
   const exponent = Math.min(Math.max(failures, 0), 16);
   return Math.min(MAX_BACKOFF_MS, MIN_BACKOFF_MS * 2 ** exponent);
 }
-
-/** Reports whether the error is the abort of the given signal. */
-export function abortedBy(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true;
-}

@@ -4,7 +4,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
@@ -13,9 +17,10 @@ import {
   type Invitation,
   type Member,
   MemberService,
+  type UpdateMemberRoleRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -42,7 +47,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
-import { repeatedPrefixes } from "../revocation.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -59,13 +64,49 @@ export function MembersPage() {
   const { t, lang } = i18n;
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
-  const refresh = () =>
-    invalidateServices(queryClient, MemberService, OrganizationService);
+  const latestRefresh = useRef<Promise<void> | undefined>(undefined);
+  const refresh = () => {
+    const started = invalidateServices(
+      queryClient,
+      MemberService,
+      OrganizationService,
+    );
+    latestRefresh.current = started;
+    return started;
+  };
   // Read every page: a member that sorts after the first 200 would otherwise
   // be missing from the list and could not get a role change or a removal.
   const members = useMembers(organizationId);
+  const collidingNames = useMemo(
+    () => repeatedLabels(members.members.map(displayName)),
+    [members.members],
+  );
+  const showUserId = (member: Member) =>
+    member.displayName !== "" && collidingNames.has(member.displayName);
+  const removalName = (member: Member) =>
+    showUserId(member)
+      ? `${member.displayName} (${member.userId})`
+      : displayName(member);
+  const pendingRoleUpdates = {
+    mutationKey: [MemberService.method.updateMemberRole.name, organizationId],
+    exact: true,
+    status: "pending",
+  } as const;
+  const pendingRoleUserIds = useMutationState({
+    filters: pendingRoleUpdates,
+    select: ({ state }) => (state.variables as UpdateMemberRoleRequest).userId,
+  });
   const updateRole = useMutation(MemberService.method.updateMemberRole, {
-    onSuccess: refresh,
+    mutationKey: pendingRoleUpdates.mutationKey,
+    onSuccess: async () => {
+      let current = refresh();
+      await current;
+      // Another roster refresh can cancel this one. Wait for its replacement.
+      while (latestRefresh.current && latestRefresh.current !== current) {
+        current = latestRefresh.current;
+        await current;
+      }
+    },
   });
   const removeMember = useMutation(MemberService.method.removeMember, {
     onSuccess: refresh,
@@ -125,7 +166,10 @@ export function MembersPage() {
               {loaded.map((m) => {
                 const manageable = canManageMember(role, userId, m);
                 return (
-                  <li key={m.userId} className="list-row">
+                  <li
+                    key={m.userId}
+                    className={manageable ? "list-row member-row" : "list-row"}
+                  >
                     <div className="list-main">
                       <span className="list-title">
                         {displayName(m)}
@@ -135,6 +179,11 @@ export function MembersPage() {
                           </span>
                         ) : null}
                       </span>
+                      {showUserId(m) ? (
+                        <span className="muted list-record-id">
+                          <code>{m.userId}</code>
+                        </span>
+                      ) : null}
                       <span className="muted">
                         {t("members.joined", {
                           time: formatTime(m.joinTime, lang),
@@ -142,12 +191,23 @@ export function MembersPage() {
                       </span>
                     </div>
                     {manageable ? (
-                      <div className="list-actions">
+                      <div className="list-actions member-actions">
                         <Select
                           label={t("members.roleOf", { name: displayName(m) })}
                           value={String(m.role)}
+                          disabled={pendingRoleUserIds.includes(m.userId)}
                           onValueChange={async (v) => {
                             if (v === null || Number(v) === m.role) return;
+                            // Check the cache before React can render the disabled selector.
+                            if (
+                              queryClient.isMutating({
+                                ...pendingRoleUpdates,
+                                predicate: ({ state }) =>
+                                  (state.variables as UpdateMemberRoleRequest)
+                                    .userId === m.userId,
+                              })
+                            )
+                              return;
                             try {
                               await updateRole.mutateAsync({
                                 organizationId,
@@ -171,7 +231,7 @@ export function MembersPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           aria-label={t("members.removeNamed", {
-                            name: displayName(m),
+                            name: removalName(m),
                           })}
                           onClick={() => setRemovingUserId(m.userId)}
                         >
@@ -196,7 +256,7 @@ export function MembersPage() {
         open={canRemove && !terminalMembersError}
         onOpenChange={(open) => !open && setRemovingUserId(undefined)}
         title={t("members.removeDialog.title", {
-          name: removing ? displayName(removing) : "",
+          name: removing ? removalName(removing) : "",
         })}
         description={t("members.removeDialog.description")}
         confirmLabel={t("members.removeDialog.confirm")}
@@ -271,8 +331,7 @@ function Invitations() {
     [list.data],
   );
   const collisions = useMemo(
-    () =>
-      repeatedPrefixes(pending.map((invitation) => invitation.secretPrefix)),
+    () => repeatedLabels(pending.map((invitation) => invitation.secretPrefix)),
     [pending],
   );
   const create = useMutation(MemberService.method.createInvitation, {

@@ -2,6 +2,7 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   CreditService,
   type UpdateAlertSettingsRequest,
@@ -11,6 +12,7 @@ import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
+import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import { ACCOUNT_ID, ADMIN, createFakeApi } from "../src/testing/fake-api.ts";
 import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
 
@@ -75,10 +77,11 @@ const fixture = {
     save.release();
     return null;
   },
-  finishRead(fail: boolean) {
+  finishRead(fail: boolean, threshold?: string) {
     if (fail) {
       confirmation.fail(new ConnectError("busy", Code.ResourceExhausted));
     } else {
+      if (threshold !== undefined) account.alertThreshold = BigInt(threshold);
       confirmation.release();
     }
     return null;
@@ -99,6 +102,15 @@ const fixture = {
   savedThreshold() {
     return account.alertThreshold.toString();
   },
+  async refreshAutoTopUp() {
+    await queryClient.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: CreditService.method.getAutoTopUpSettings,
+        cardinality: undefined,
+      }),
+    });
+    return null;
+  },
   async refreshThreshold(micros: string) {
     account.alertThreshold = BigInt(micros);
     await invalidateServices(queryClient, CreditService);
@@ -116,15 +128,18 @@ declare global {
 window.alertSettingsFixture = fixture;
 window.capUsageFixture = capUsageFixture;
 window.history.replaceState(null, "", `/billing/${ACCOUNT_ID}`);
+const initial = await loadInitialLanguage();
 createRoot(document.getElementById("root")!).render(
-  <AuthContextProvider
-    value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: ADMIN }}
-  >
-    <Accounts
-      config={ACCOUNTS_CONFIG}
-      transport={api.transport}
-      queryClient={queryClient}
-      checkout={undefined}
-    />
-  </AuthContextProvider>,
+  <I18nProvider initial={initial}>
+    <AuthContextProvider
+      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: ADMIN }}
+    >
+      <Accounts
+        config={ACCOUNTS_CONFIG}
+        transport={api.transport}
+        queryClient={queryClient}
+        checkout={undefined}
+      />
+    </AuthContextProvider>
+  </I18nProvider>,
 );

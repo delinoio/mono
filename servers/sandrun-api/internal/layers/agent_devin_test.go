@@ -512,27 +512,60 @@ func TestDevinCancelReleasedByPoller(t *testing.T) {
 
 func TestDevinLookupFailureReleaseGrace(t *testing.T) {
 	t.Parallel()
-	const sid = "ses-release-grace"
+	t.Run("unavailable", func(t *testing.T) {
+		testDevinLookupFailureReleaseGrace(t, func(fake *devinfake.Fake, _ string) {
+			fake.FailLookups(true)
+		}, "DEVIN get_queue_entry: HTTP 503")
+	})
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"null", "null"},
+		{"empty object", "{}"},
+		{"wrong session", `{"metadata":{"session_id":"other"},"status":{"phase":"pending"}}`},
+		{"missing phase", `{"metadata":{"session_id":"ses-release-grace"},"status":{"session_status":"terminated"}}`},
+		{"missing acceptor", `{"metadata":{"session_id":"ses-release-grace"},"status":{"phase":"claimed","session_status":"terminated"}}`},
+		{"missing session status", `{"metadata":{"session_id":"ses-release-grace"},"status":{"phase":"claimed","acceptor_id":"other"}}`},
+		{"pending with acceptor", `{"metadata":{"session_id":"ses-release-grace"},"status":{"phase":"pending","acceptor_id":"other"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testDevinLookupFailureReleaseGrace(t, func(fake *devinfake.Fake, sid string) {
+				fake.SetLookupBody(sid, &tc.body)
+			}, "DEVIN get_queue_entry: invalid queue entry")
+		})
+	}
+}
+
+func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.Time) {
+	t.Helper()
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	w.full()
 	w.devin.AddSession(sid, true)
 	requestID := w.requestBySource(t, sid).GetRequestId()
 	// Stop background polling so each test step owns one round of release.
 	w.env.Stop()
-	ctx := t.Context()
 	endedAt := w.env.Clock.Now()
-	if _, err := w.env.DB.Pool.Exec(ctx, `
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `
 		UPDATE requests SET state = $2, end_reason = $3, start_time = $4
 		WHERE request_id = $1`, requestID, sandrunv1.RequestState_REQUEST_STATE_ENDED,
 		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, endedAt.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	w.devin.FailLookups(true)
+	return w, requestID, endedAt
+}
+
+func testDevinLookupFailureReleaseGrace(t *testing.T, failLookup func(*devinfake.Fake, string), wantError string) {
+	t.Helper()
+	const sid = "ses-release-grace"
+	w, requestID, endedAt := newDevinReleaseWorld(t, sid)
+	failLookup(w.devin, sid)
+	ctx := t.Context()
 
 	w.l.Agents.Poll(ctx)
 	w.assertClaim(t, requestID, agent.ClaimHeld)
 	w.assertNoRelease(t, sid)
-	if !strings.Contains(w.env.Logs.String(), "agent_claim_release_failed") {
+	if !strings.Contains(w.env.Logs.String(), "agent_claim_release_failed") || !strings.Contains(w.env.Logs.String(), wantError) {
 		t.Fatal("the poller did not report the lookup error")
 	}
 
@@ -562,6 +595,43 @@ func TestDevinLookupFailureReleaseGrace(t *testing.T) {
 	}
 	if len(w.devin.Messages(sid)) != 0 {
 		t.Fatal("operator message for a served session")
+	}
+}
+
+func TestDevinValidLookupReleaseGrace(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-valid-release"
+	for _, tc := range []struct {
+		name         string
+		body         string
+		releaseCalls int
+	}{
+		{"pending without an acceptor", `{"metadata":{"session_id":"ses-valid-release"},"status":{"phase":"pending","acceptor_id":null}}`, 0},
+		{"different acceptor", `{"metadata":{"session_id":"ses-valid-release"},"status":{"phase":"claimed","acceptor_id":"other","session_status":"running"}}`, 0},
+		{"not found", "", 0},
+		{"terminated with original acceptor", "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, requestID, endedAt := newDevinReleaseWorld(t, sid)
+			ctx := t.Context()
+			if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tc.body != "":
+				w.devin.SetLookupBody(sid, &tc.body)
+			case tc.releaseCalls == 1:
+				w.devin.SetSessionStatusSilently(sid, "terminated")
+			default:
+				w.devin.Forget(sid)
+			}
+
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, requestID, agent.ClaimReleased)
+			if attempts, releases := w.devin.ReleaseAttempts(sid), w.devin.Releases(sid); attempts != tc.releaseCalls || releases != tc.releaseCalls {
+				t.Fatalf("release attempts = %d and successes = %d, want %d each", attempts, releases, tc.releaseCalls)
+			}
+		})
 	}
 }
 
@@ -704,8 +774,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 				}
 				relist := receiveDevinWatchTime(t, lists, "relist after failure")
 				backoff := firstBackoff << i
-				if elapsed := relist.Sub(start); elapsed < failure.budget+backoff {
-					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, failure.budget+backoff)
+				minimum := failure.budget + backoff - backoff/5
+				if elapsed := relist.Sub(start); elapsed < minimum {
+					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, minimum)
 				}
 				if failure.missed != "" {
 					w.requestBySource(t, failure.missed)
@@ -847,8 +918,8 @@ func TestDevinWatchRejectsMaintenancePages(t *testing.T) {
 	backoff := fastAgentTiming().BackoffMin
 	for i := 1; i < len(lists); i++ {
 		elapsed := lists[i].Sub(lists[i-1])
-		if elapsed < backoff {
-			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, backoff)
+		if minimum := backoff - backoff/5; elapsed < minimum {
+			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, minimum)
 		}
 		backoff *= 2
 	}
@@ -1070,8 +1141,8 @@ func TestDevinOutpostPagination(t *testing.T) {
 					}
 					if i == 3 {
 						delay := got.at.Sub(closingPage)
-						if delay < timing.BackoffMin {
-							t.Fatalf("outpost retry after %s, want at least %s", delay, timing.BackoffMin)
+						if minimum := timing.BackoffMin - timing.BackoffMin/5; delay < minimum {
+							t.Fatalf("outpost retry after %s, want at least %s", delay, minimum)
 						}
 						t.Logf("Outpost retry restarted after %s", delay)
 					}

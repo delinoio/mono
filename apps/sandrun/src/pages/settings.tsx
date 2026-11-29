@@ -14,7 +14,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -26,7 +26,7 @@ import {
 } from "../components/ui.tsx";
 import { DEV_SESSION_LIMIT_MAX, devSessionLimitError } from "../forms.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
-import { displayName, useMembers } from "../members.ts";
+import { memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
@@ -48,6 +48,10 @@ export function SettingsPage() {
 
 function DevSessionLimit() {
   const { t } = useI18n();
+  const translateOnCompletion = useRef(t);
+  useLayoutEffect(() => {
+    translateOnCompletion.current = t;
+  }, [t]);
   const { organizationId, organization } = useOrg();
   const queryClient = useQueryClient();
   const transport = useTransport();
@@ -99,6 +103,7 @@ function DevSessionLimit() {
       setError(found);
       return;
     }
+    if (value === stored) return;
     try {
       await update.mutateAsync({
         organizationId,
@@ -110,9 +115,11 @@ function DevSessionLimit() {
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
       toast.success(
-        value === null
-          ? t("settings.devSessionLimit.removed")
-          : t("settings.devSessionLimit.saved"),
+        translateOnCompletion.current(
+          value === null
+            ? "settings.devSessionLimit.removed"
+            : "settings.devSessionLimit.saved",
+        ),
       );
     } catch {
       // The notice below shows the error.
@@ -190,6 +197,7 @@ function OwnerActions() {
         <MemberListStatus roster={roster} />
         <div className="inline-form">
           <Select
+            className="ownership-transfer-picker"
             disabled={!hasRoster}
             label={t("settings.transfer.newOwner")}
             placeholder={t("settings.transfer.placeholder")}
@@ -198,7 +206,7 @@ function OwnerActions() {
           >
             {candidates.map((m) => (
               <SelectOption key={m.userId} value={m.userId}>
-                {displayName(m)}
+                {memberIdentity(m)}
               </SelectOption>
             ))}
           </Select>
@@ -227,7 +235,7 @@ function OwnerActions() {
           if (!open) setTransferTarget(null);
         }}
         title={t("settings.transferDialog.title", {
-          name: candidate ? displayName(candidate) : "",
+          name: candidate ? memberIdentity(candidate) : "",
         })}
         description={t("settings.transferDialog.description")}
         confirmLabel={t("settings.transfer.title")}

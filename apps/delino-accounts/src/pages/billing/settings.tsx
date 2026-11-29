@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  createConnectQueryKey,
+  createQueryOptions,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryKey,
+  useQuery as useTanStackQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { Switch } from "delino-ui/switch";
 import { TextField } from "delino-ui/text-field";
@@ -17,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateServices } from "../../api.ts";
+import { invalidateServices, refreshBillingAccounts } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -39,7 +42,7 @@ import {
   DEFAULT_ALERT_THRESHOLD_USD_MICROS,
   TOP_UP_MAX_USD_MICROS,
 } from "../../forms.ts";
-import { formatCount } from "../../format.ts";
+import { formatCount, utcMonthOf } from "../../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   type AutoTopUpSettings,
@@ -193,29 +196,45 @@ function AutoTopUpSection() {
   const { billingAccountId } = useBillingAccount();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const schema = CreditService.method.getAutoTopUpSettings;
-  const settings = useQuery(schema, { billingAccountId });
-  const { refetch } = settings;
-  const { year, month } = useCurrentUtcMonth();
-  const currentMonth = year * 12 + month;
+  const { queryKey, queryFn } = createQueryOptions(
+    CreditService.method.getAutoTopUpSettings,
+    { billingAccountId },
+    { transport },
+  );
+  const currentMonth = useCurrentUtcMonth();
   const previousMonth = useRef(currentMonth);
+  const settings = useTanStackQuery({
+    queryKey,
+    queryFn: async (context) => {
+      // A read that finishes after midnight can still contain last month's usage.
+      const requestedMonth = utcMonthOf(new Date());
+      const response = await queryFn(context);
+      return { requestedMonth, settings: response.settings };
+    },
+    refetchOnMount: ({ state }) => {
+      const requestedMonth = state.data?.requestedMonth;
+      if (
+        requestedMonth &&
+        (requestedMonth.year !== currentMonth.year ||
+          requestedMonth.month !== currentMonth.month)
+      ) {
+        return "always";
+      }
+      return true;
+    },
+  });
+  const { refetch } = settings;
   const { t } = useI18n();
 
   useEffect(() => {
     if (previousMonth.current === currentMonth) return;
     previousMonth.current = currentMonth;
-    const queryKey = createConnectQueryKey({
-      schema,
-      transport,
-      input: { billingAccountId },
-      cardinality: "finite",
-    });
     // Refetch replaces a pending refresh but would reuse a pending first read.
     if (queryClient.getQueryData(queryKey) === undefined) {
       void queryClient.cancelQueries({ queryKey, exact: true });
     }
     void refetch();
-  }, [billingAccountId, currentMonth, queryClient, refetch, schema, transport]);
+  }, [currentMonth, queryClient, queryKey, refetch]);
 
   return settings.isPending ? (
     <section className="section" aria-label={t("autoTopUp.title")}>
@@ -267,6 +286,7 @@ interface AutoTopUpFormState {
   settingsKey: string;
   saveConfirmation?: { key: string; awaitingResponse: boolean };
   draft: AutoTopUpInput;
+  draftHasEdits: boolean;
 }
 
 function AutoTopUpForm({
@@ -284,17 +304,20 @@ function AutoTopUpForm({
   const [form, setForm] = useState<AutoTopUpFormState>(() => ({
     settingsKey,
     draft: autoTopUpDraft(settings),
+    draftHasEdits: false,
   }));
   const [errors, setErrors] = useState<AutoTopUpErrors>({});
   if (form.settingsKey !== settingsKey) {
     const confirmsSave = settingsKey === form.saveConfirmation?.key;
+    const preserveEdits = confirmsSave && form.draftHasEdits;
     setForm({
       settingsKey,
       // Keep identifying reads of the submission until its response arrives.
       saveConfirmation: form.saveConfirmation?.awaitingResponse
         ? form.saveConfirmation
         : undefined,
-      draft: confirmsSave ? form.draft : autoTopUpDraft(settings),
+      draft: preserveEdits ? form.draft : autoTopUpDraft(settings),
+      draftHasEdits: preserveEdits,
     });
     if (!confirmsSave) setErrors({});
   }
@@ -303,6 +326,7 @@ function AutoTopUpForm({
     setForm((current) => ({
       ...current,
       draft: { ...current.draft, ...edit },
+      draftHasEdits: true,
     }));
   };
 
@@ -334,18 +358,22 @@ function AutoTopUpForm({
           });
           const savedSettings = saved.settings ?? checked.value;
           const savedKey = autoTopUpSettingsKey(savedSettings);
-          setForm((current) => ({
-            ...current,
-            saveConfirmation:
-              savedKey === current.settingsKey
-                ? undefined
-                : { key: savedKey, awaitingResponse: false },
-            // Each edit creates a new draft, even if it restores an earlier value.
-            draft:
-              current.draft === draft
+          setForm((current) => {
+            // Canonicalize the submitted draft. If an independent read reset
+            // it, wait for a confirming read before replacing those values.
+            const draftIsSubmission = current.draft === draft;
+            return {
+              ...current,
+              saveConfirmation:
+                savedKey === current.settingsKey
+                  ? undefined
+                  : { key: savedKey, awaitingResponse: false },
+              draft: draftIsSubmission
                 ? autoTopUpDraft(savedSettings)
                 : current.draft,
-          }));
+              draftHasEdits: !draftIsSubmission && current.draftHasEdits,
+            };
+          });
         } catch (error) {
           setForm((current) =>
             current.saveConfirmation === pendingConfirmation
@@ -426,8 +454,17 @@ function AutoTopUpForm({
 
 function AlertSection() {
   const { billingAccountId } = useBillingAccount();
-  const settings = useQuery(CreditService.method.getAlertSettings, {
-    billingAccountId,
+  const transport = useTransport();
+  const queryClient = useQueryClient();
+  const alertQuery = createQueryOptions(
+    CreditService.method.getAlertSettings,
+    { billingAccountId },
+    { transport },
+  );
+  const settings = useTanStackQuery({
+    ...alertQuery,
+    // Observe fetch completion when the threshold and timestamp stay the same.
+    notifyOnChangeProps: "all",
   });
   const { t } = useI18n();
   return settings.isPending ? (
@@ -453,7 +490,10 @@ function AlertSection() {
           settings.data.settings?.lowBalanceThresholdUsdMicros ??
           DEFAULT_ALERT_THRESHOLD_USD_MICROS
         }
-        fetchedAt={settings.dataUpdatedAt}
+        queryKey={alertQuery.queryKey}
+        readVersion={
+          queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
+        }
       />
     </>
   );
@@ -461,10 +501,12 @@ function AlertSection() {
 
 function AlertForm({
   fetchedThreshold,
-  fetchedAt,
+  queryKey,
+  readVersion,
 }: {
   fetchedThreshold: bigint;
-  fetchedAt: number;
+  queryKey: QueryKey;
+  readVersion: number;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -473,21 +515,19 @@ function AlertForm({
   const { lang, t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const [draft, setDraft] = useState<{ value: string }>();
-  const [lastRead, setLastRead] = useState<{
-    threshold: bigint;
-    fetchedAt: number;
-    savedThreshold?: bigint;
-  }>({ threshold: fetchedThreshold, fetchedAt });
+  const [savedThreshold, setSavedThreshold] = useState<{
+    value: bigint;
+    readVersion: number;
+  }>();
   const [error, setError] = useState<string>();
-  if (
-    lastRead.fetchedAt !== fetchedAt ||
-    lastRead.threshold !== fetchedThreshold
-  ) {
-    // A successful read replaces the saved response without clearing the draft.
-    setLastRead({ threshold: fetchedThreshold, fetchedAt });
+  const awaitingRead =
+    savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
+  if (savedThreshold !== undefined && !awaitingRead) {
+    setSavedThreshold(undefined);
   }
   const threshold =
-    draft?.value ?? toAmountInput(lastRead.savedThreshold ?? fetchedThreshold);
+    draft?.value ??
+    toAmountInput(awaitingRead ? savedThreshold.value : fetchedThreshold);
   return (
     <SettingsForm
       title={t("alert.title")}
@@ -505,11 +545,12 @@ function AlertForm({
           billingAccountId,
           settings: { lowBalanceThresholdUsdMicros: checked.value },
         });
-        setLastRead((current) => ({
-          ...current,
-          savedThreshold:
-            saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-        }));
+        // Snapshot the latest successful read before starting confirmation.
+        setSavedThreshold({
+          value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
+          readVersion:
+            queryClient.getQueryState(queryKey)?.dataUpdateCount ?? readVersion,
+        });
         // Each edit creates a separate draft, even if its text is the same.
         setDraft((latest) => (latest === draft ? undefined : latest));
         await invalidateServices(queryClient, CreditService);
@@ -569,12 +610,10 @@ function DeleteSection() {
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }
-          await invalidateServices(
-            queryClient,
-            BillingAccountService,
-            CreditService,
-            BillingUsageService,
-          );
+          await Promise.all([
+            refreshBillingAccounts(queryClient, BillingAccountService),
+            invalidateServices(queryClient, CreditService, BillingUsageService),
+          ]);
         }}
       />
     </section>

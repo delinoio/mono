@@ -102,35 +102,15 @@ type Statuses struct {
 	staleMu     sync.Mutex
 	staleLogged map[string]time.Time
 
-	// run holds the clock of the poll cadence, the maintenance ticker and
-	// the start of the poll worker of Run. Outside tests they are always
-	// time.Now, the real ticker and a worker goroutine; tests replace them
-	// to decide when steps run and when polls finish.
+	// run holds the clock and timer for the poll scheduler.
 	run runSeams
 }
 
-// runSeams are the parts of Run that a test can replace.
+// runSeams let tests control the poll schedule without wall-clock waits.
 type runSeams struct {
-	now       func() time.Time
-	newTicker func(time.Duration) statusTicker
-	// goPoll starts one poll worker. Nil starts it in a goroutine that Run
-	// waits for on shutdown.
-	goPoll func(poll func())
+	now      func() time.Time
+	newTimer func(time.Duration) workerTimer
 }
-
-// statusTicker is the part of time.Ticker that Run uses. It exists so that a
-// test can decide when a maintenance tick fires; production code always
-// uses the real ticker.
-type statusTicker interface {
-	C() <-chan time.Time
-	Stop()
-}
-
-type realStatusTicker struct{ *time.Ticker }
-
-func newRealStatusTicker(d time.Duration) statusTicker { return realStatusTicker{time.NewTicker(d)} }
-
-func (t realStatusTicker) C() <-chan time.Time { return t.Ticker.C }
 
 // NewStatuses returns the status cache for opts.
 func NewStatuses(opts StatusOptions) *Statuses {
@@ -148,7 +128,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
 		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld,
-		run: runSeams{now: time.Now, newTicker: newRealStatusTicker},
+		run: runSeams{now: time.Now, newTimer: newWorkerTimer},
 	}
 }
 
@@ -285,7 +265,8 @@ func (s *Statuses) applyRemote(ctx context.Context, r *accountsv1.OrganizationBi
 }
 
 // Poll reads the statuses after the stored cursor and checkpoints the
-// results it handles. A status for a pending first link ends the pass.
+// results it handles. A status for a first link that can still finalize
+// ends the pass.
 // Only a complete pass refreshes the sync time of every linked organization.
 // The feed omits closed links, which the presence scan checks separately.
 func (s *Statuses) Poll(ctx context.Context) error {
@@ -423,6 +404,9 @@ func (s *Statuses) Advance(ctx context.Context) error {
 // retries after the organization is deleted. It reads the clock after the
 // pending row lock so it checks the latest retry time and unlink guards.
 func (s *Statuses) UnlinkPending(ctx context.Context, orgID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
@@ -475,19 +459,26 @@ func (s *Statuses) UnlinkPending(ctx context.Context, orgID string) error {
 // attempt record is not a precondition, because delino-accounts can hold a
 // link that left no local trace. It records a pending unlink without a
 // billing account first and lets UnlinkPendingTx send and delete it, so it
-// has the errors, the locking rules and the ordering of UnlinkPendingTx
-// (ErrLinkInProgress while a link attempt can still be running). tx must
-// hold the organization row lock. When it returns an error, the caller rolls
-// tx back, which removes the row that it recorded.
+// has the errors, the locking rules and the ordering of UnlinkPendingTx.
+// On ErrUnlinkFailed, the caller commits the retry state for an existing
+// row. A row created solely to confirm absence is discarded on failure.
+// tx must hold the organization row lock.
 func (s *Statuses) ConfirmUnlinkedTx(ctx context.Context, tx pgx.Tx, orgID string, now time.Time) error {
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO billing_pending_unlinks (organization_id, create_time, attempts, next_attempt_time)
-		VALUES ($1, $2, 0, $2) ON CONFLICT (organization_id) DO NOTHING`, orgID, now); err != nil {
+	tag, err := tx.Exec(ctx, `INSERT INTO billing_pending_unlinks (organization_id, create_time, attempts, next_attempt_time)
+		VALUES ($1, $2, 0, $2) ON CONFLICT (organization_id) DO NOTHING`, orgID, now)
+	if err != nil {
 		return err
 	}
-	return s.UnlinkPendingTx(ctx, tx, orgID, now)
+	err = s.UnlinkPendingTx(ctx, tx, orgID, now)
+	if errors.Is(err, ErrUnlinkFailed) && tag.RowsAffected() == 1 {
+		if _, deleteErr := tx.Exec(ctx, "DELETE FROM billing_pending_unlinks WHERE organization_id = $1", orgID); deleteErr != nil {
+			return deleteErr
+		}
+	}
+	return err
 }
 
 // ErrUnlinkFailed marks a failed UnlinkOrganization call whose retry is
@@ -497,9 +488,11 @@ var ErrUnlinkFailed = errors.New("billing: UnlinkOrganization failed")
 // UnlinkPendingTx sends the pending unlink of the organization in tx, which
 // must hold the organization row lock (FOR NO KEY UPDATE or stronger) when
 // the organization exists. It deletes the pending row after delino-accounts
-// accepted the unlink. When the call fails, it records the next attempt
-// time in tx (the time of the failure plus the back-off of the attempt) and
-// returns an error that wraps the Connect error and ErrUnlinkFailed. It
+// accepted the unlink. It clears any expired link attempt before sending.
+// When the call fails, it records the next attempt time in tx (the time of
+// the failure plus the back-off of the attempt) and returns an error that
+// wraps the Connect error and ErrUnlinkFailed. The caller commits that
+// transaction to retain the takeover and retry schedule. It
 // sends nothing, leaves the row intact and returns ErrLinkInProgress while
 // the row is a link attempt whose LinkOrganization call can still be running
 // (link_call_deadline) or a pending unlink that a takeover of such an
@@ -509,8 +502,11 @@ var ErrUnlinkFailed = errors.New("billing: UnlinkOrganization failed")
 func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string, now time.Time) error {
 	var account string
 	var attempts int
+	var linkAttempt bool
 	var running, guard *time.Time
-	err := tx.QueryRow(ctx, "SELECT COALESCE(billing_account_id::text, ''), attempts, link_call_deadline, unlink_not_before FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE", orgID).Scan(&account, &attempts, &running, &guard)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(billing_account_id::text, ''), attempts, link_attempt_id IS NOT NULL,
+		link_call_deadline, unlink_not_before FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE`, orgID).
+		Scan(&account, &attempts, &linkAttempt, &running, &guard)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -519,6 +515,14 @@ func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string,
 	}
 	if (running != nil && running.After(now)) || (guard != nil && guard.After(now)) {
 		return ErrLinkInProgress
+	}
+	if linkAttempt {
+		// Cleanup owns the row once the guards pass. Clear the attempt ID
+		// so neither a late completion nor a status poll treats it as live.
+		if _, err := tx.Exec(ctx, `UPDATE billing_pending_unlinks SET link_attempt_id = NULL, link_call_deadline = NULL
+			WHERE organization_id = $1`, orgID); err != nil {
+			return err
+		}
 	}
 	if cerr := s.callUnlink(ctx, orgID); cerr != nil {
 		if errors.Is(cerr, ErrReportingDisabled) {
@@ -543,6 +547,9 @@ func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string,
 
 // callUnlink bounds the upstream call used by the cleanup and owner paths.
 func (s *Statuses) callUnlink(ctx context.Context, orgID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
@@ -644,8 +651,8 @@ func (s *Statuses) RefreshMetrics(ctx context.Context) error {
 	return nil
 }
 
-// Run runs the status worker until ctx ends. The lease holder polls on the
-// first eligible step of each lease period and at each Poll interval
+// Run runs the status worker until ctx ends. The lease holder polls at the
+// first opportunity in each lease period and at each Poll interval
 // measured from the previous poll's start. Every Tick, it records due
 // suspensions and starts due unlink retries when no retry batch is active.
 // Every instance refreshes metrics. Polls, link presence checks and unlink
@@ -655,77 +662,24 @@ func (s *Statuses) Run(ctx context.Context) {
 		s.logger.Warn("billing_status_sync_disabled",
 			slog.String("detail", "LOGTO_TOKEN_ENDPOINT, ACCOUNTS_M2M_CLIENT_ID and ACCOUNTS_M2M_CLIENT_SECRET are unset; billing statuses are not polled and billing links cannot change"))
 	}
-	t := s.run.newTicker(s.timing.Tick)
+	t := time.NewTicker(s.timing.Tick)
 	defer t.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
-	goPoll := s.run.goPoll
-	if goPoll == nil {
-		goPoll = workers.Go
-	}
 	if s.client != nil {
+		workers.Go(func() { s.runPolls(ctx) })
 		workers.Go(func() { s.runLinkPresence(ctx) })
 	}
-	type pollStart struct {
-		time  time.Time
-		epoch uint64
-	}
 	var retrying atomic.Bool
-	var lastPoll pollStart
-	var pollDone <-chan pollStart
-	var pollRequested bool
 	for ctx.Err() == nil {
-		select {
-		case lastPoll = <-pollDone:
-			pollDone = nil
-		default:
-		}
-		// Consume any kick queued during the previous poll before dispatching
-		// a new one, even if a tick woke this step.
-		select {
-		case <-s.kick:
-			pollRequested = true
-		default:
-		}
-		if epoch, held := s.ownership(); held {
-			if s.client != nil {
-				// A new epoch starts a poll even if no step observed the loss.
-				// The poll interval runs from the start of the previous poll,
-				// not from its end, and a step may run up to half a tick
-				// early: the step is sampled only at a tick, and a step that
-				// runs a few milliseconds before the interval has elapsed
-				// would otherwise wait for the next tick, which stretches
-				// every interval by one Tick.
-				if pollDone == nil && (pollRequested || lastPoll.time.IsZero() || epoch != lastPoll.epoch || s.run.now().Sub(lastPoll.time) >= s.timing.Poll-s.timing.Tick/2) {
-					pollRequested = false
-					done := make(chan pollStart, 1)
-					pollDone = done
-					goPoll(func() {
-						epoch, held := s.ownership()
-						if ctx.Err() != nil || !held {
-							// The poll did not start. Keep it due on the next held step.
-							done <- pollStart{}
-							return
-						}
-						// A failed poll keeps the same cadence. Poll logs the failure.
-						start := pollStart{time: s.run.now(), epoch: epoch}
-						_ = s.Poll(ctx)
-						done <- start
-					})
-				}
-				// Due pending unlinks are retried at every tick, not only at
-				// a poll: the back-off bounds (1 second to 5 minutes) are
-				// shorter than the poll interval, and an attempt that is not
-				// due yet is skipped by the query. A tick that finds the
-				// previous batch still running starts none: the rows that it
-				// has not reached stay due and are selected first by the
-				// next batch.
-				if retrying.CompareAndSwap(false, true) {
-					workers.Go(func() {
-						defer retrying.Store(false)
-						_ = s.RetryPendingUnlinks(ctx)
-					})
-				}
+		if _, held := s.ownership(); held {
+			// A tick that finds the previous retry batch still running
+			// leaves due rows for the next batch.
+			if s.client != nil && retrying.CompareAndSwap(false, true) {
+				workers.Go(func() {
+					defer retrying.Store(false)
+					_ = s.RetryPendingUnlinks(ctx)
+				})
 			}
 			_ = s.Advance(ctx)
 		}
@@ -733,14 +687,53 @@ func (s *Statuses) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C():
-		case <-s.kick:
-			pollRequested = true
+		case <-t.C:
 		}
 	}
 }
 
-// KickPoll wakes the worker and makes it poll at its next eligible step.
+func (s *Statuses) runPolls(ctx context.Context) {
+	timer := s.run.newTimer(s.timing.Tick)
+	defer timer.Stop()
+
+	var lastStart time.Time
+	var lastEpoch uint64
+	var requested bool
+	for ctx.Err() == nil {
+		// A kick queued while the worker was polling or waking on the timer
+		// counts toward the next eligible poll.
+		select {
+		case <-s.kick:
+			requested = true
+		default:
+		}
+		// Check for a new lease epoch at least every Tick while idle.
+		wait := s.timing.Tick
+		if epoch, held := s.ownership(); held && ctx.Err() == nil {
+			now := s.run.now()
+			untilPoll := lastStart.Add(s.timing.Poll).Sub(now)
+			if requested || lastStart.IsZero() || epoch != lastEpoch || untilPoll <= 0 {
+				requested = false
+				lastStart, lastEpoch = now, epoch
+				// Failures keep the same cadence. Poll logs them.
+				_ = s.Poll(ctx)
+				continue
+			}
+			wait = min(wait, untilPoll)
+		}
+
+		timer.Reset(wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C():
+		case <-s.kick:
+			requested = true
+		}
+	}
+}
+
+// KickPoll requests a poll as soon as the worker is idle and holds the lease.
 func (s *Statuses) KickPoll() {
 	select {
 	case s.kick <- struct{}{}:

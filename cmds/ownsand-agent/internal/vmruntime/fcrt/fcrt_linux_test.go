@@ -538,6 +538,101 @@ func TestGrowDiskErrors(t *testing.T) {
 	}
 }
 
+func TestFirecrackerExecutablePath(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Chdir(agentDir)
+	toolsDir := filepath.Join(agentDir, "tools")
+	if err := os.Mkdir(toolsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", toolsDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// The stand-in records its identity and working directory for both calls.
+	// It waits for the launch record before it exits so startProcess can record
+	// the real child. It does not serve the Firecracker API.
+	const script = `#!/bin/sh
+set -e
+printf 'fixture-firecracker %s\n' "$(pwd -P)"
+if [ "$1" = --version ]; then
+    exit 0
+fi
+attempts=0
+while [ ! -f launch.json ]; do
+    [ "$attempts" -lt 500 ] || exit 2
+    sleep 0.01
+    attempts=$((attempts + 1))
+done
+`
+	binary := filepath.Join(toolsDir, "firecracker")
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		binary string
+	}{
+		{"relative", "./tools/firecracker"},
+		{"absolute", binary},
+		{"path", "firecracker"},
+		{"missing", "./tools/missing-firecracker"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := New(Options{Binary: tc.binary, Logger: quiet()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			caps := r.Capabilities(t.Context())
+			i := slices.IndexFunc(caps.Checks, func(check *ownsandv1.HypervisorCheck) bool {
+				return check.GetCheckId() == "firecracker-binary"
+			})
+			if i < 0 {
+				t.Fatal("missing firecracker-binary check")
+			}
+			check := caps.Checks[i]
+			if tc.name == "missing" {
+				if check.GetPassed() {
+					t.Fatal("version probe accepted a missing executable")
+				}
+				return
+			}
+			if want := "fixture-firecracker " + agentDir + ";"; !check.GetPassed() || !strings.HasPrefix(check.GetDetail(), want) {
+				t.Fatalf("version probe = %v, want prefix %q", check, want)
+			}
+			t.Log(check.GetDetail())
+
+			for _, mode := range []string{"cold", "restore"} {
+				t.Run(mode, func(t *testing.T) {
+					dir := t.TempDir()
+					dirFile, err := os.Open(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer dirFile.Close()
+					v := &vm{id: "sbx", dir: dir, dirFile: dirFile}
+					ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+					defer cancel()
+					if mode == "cold" {
+						err = r.coldBoot(ctx, v, vmruntime.Spec{})
+					} else {
+						err = r.restoreMemory(ctx, v, &vmruntime.SnapshotSource{})
+					}
+					if err == nil || err.Error() != "fcrt: firecracker exited during start" {
+						t.Fatalf("launch returned %v, want the fixture to exit before API readiness", err)
+					}
+					output, err := os.ReadFile(filepath.Join(dir, logFile))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got, want := strings.TrimSpace(string(output)), "fixture-firecracker "+dir; got != want {
+						t.Fatalf("launch log = %q, want %q", got, want)
+					}
+					t.Log(strings.TrimSpace(string(output)))
+				})
+			}
+		})
+	}
+}
+
 func TestCapabilitiesWithoutFirecracker(t *testing.T) {
 	r, err := New(Options{Binary: filepath.Join(t.TempDir(), "missing"), Kernel: "/nonexistent", Rootfs: "/nonexistent", Logger: quiet()})
 	if err != nil {

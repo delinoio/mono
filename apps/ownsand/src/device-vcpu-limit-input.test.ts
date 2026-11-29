@@ -10,7 +10,8 @@ const base = {
 };
 
 const VCPU_RANGE_ERROR = {
-  error: "vCPU limit must be a whole number from 0 to 2147483647.",
+  error: "forms.deviceLimits.vcpuRange",
+  values: { max: 2147483647 },
   field: DeviceLimitField.Vcpu,
 };
 
@@ -32,7 +33,7 @@ describe("deviceLimitsInput vCPU limit", () => {
 
   test("a blank vCPU limit keeps the required message", () => {
     expect(deviceLimitsInput({ ...base, vcpu: null })).toEqual({
-      error: "vCPU limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.vcpuRequired",
       field: DeviceLimitField.Vcpu,
     });
   });
@@ -41,15 +42,15 @@ describe("deviceLimitsInput vCPU limit", () => {
     expect(
       deviceLimitsInput({ ...base, vcpu: 2147483648, memoryMib: "" }),
     ).toEqual({
-      error: "Memory limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.memoryRequired",
       field: DeviceLimitField.Memory,
     });
     expect(
       deviceLimitsInput({ ...base, vcpu: 2147483648, memoryMib: "-1" }),
     ).toEqual(VCPU_RANGE_ERROR);
     expect(deviceLimitsInput({ ...base, memoryMib: "-1" })).toEqual({
-      error:
-        "Memory limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.memoryRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Memory,
     });
   });

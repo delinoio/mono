@@ -516,6 +516,160 @@ func enableWarmProfiles(t *testing.T, w *workWorld, ids ...string) {
 	w.l.Engine.Kick(w.org.ID)
 }
 
+func TestColdCreateRejectionPersistsStartAttempt(t *testing.T) {
+	t.Parallel()
+	const (
+		queued   = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+		starting = sandrunv1.RequestState_REQUEST_STATE_STARTING
+		creating = sandrunv1.RunnerState_RUNNER_STATE_CREATING
+		failed   = sandrunv1.RunnerState_RUNNER_STATE_FAILED
+	)
+	for _, scenario := range []struct {
+		name     string
+		rollback bool
+		expire   bool
+		cancel   bool
+	}{
+		{name: "rollback and replay", rollback: true},
+		{name: "no fault"},
+		{name: "at deadline", expire: true},
+		{name: "already canceled", cancel: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			timing := testenv.FastWorkTiming()
+			timing.CreateTimeout = 15 * time.Second
+			w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+			profileID := w.createProfile(t, devProfileProto("cold", 0, 0))
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.CreateError = connect.NewWireError(connect.CodeInvalidArgument, errors.New("rejected"))
+			})
+			calls := make(chan *ownsandv1.CreateSandboxRequest)
+			resume := make(chan struct{})
+			w.fake.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
+				select {
+				case calls <- req:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				select {
+				case <-resume:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			waitCreate := func() *ownsandv1.CreateSandboxRequest {
+				t.Helper()
+				select {
+				case call := <-calls:
+					return call
+				case <-time.After(5 * time.Second):
+					t.Fatal("expected an OwnSand sandbox create")
+					return nil
+				}
+			}
+			resumeCreate := func() {
+				t.Helper()
+				select {
+				case resume <- struct{}{}:
+				case <-time.After(5 * time.Second):
+					t.Fatal("sandbox create stopped waiting")
+				}
+			}
+
+			ctx := t.Context()
+			id := w.createSession(t, w.env.User(w.org.Owner), profileID).GetDevSessionId()
+			first := waitCreate()
+			runnerID := first.GetLabels()[ownsandclient.LabelRunnerID]
+			if runnerID == "" || first.GetIdempotencyKey() == "" {
+				t.Fatal("first call lacks runner ID or idempotency key")
+			}
+			if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 2 WHERE request_id = $1", id); err != nil {
+				t.Fatal(err)
+			}
+
+			assertStored := func(wantRequest sandrunv1.RequestState, wantReason sandrunv1.RequestEndReason, wantAttempts int, wantRunner sandrunv1.RunnerState) {
+				t.Helper()
+				var state sandrunv1.RequestState
+				var reason sandrunv1.RequestEndReason
+				var attempts, runners int
+				var runnerState sandrunv1.RunnerState
+				var runnerReason sandrunv1.RunnerEndReason
+				var key string
+				var hasSandbox bool
+				err := w.env.DB.Pool.QueryRow(ctx, `
+					SELECT q.state, q.end_reason, q.start_attempts, r.state, r.end_reason,
+					       r.idempotency_key::text, r.ownsand_sandbox_id IS NOT NULL,
+					       (SELECT count(*) FROM runners WHERE request_id = q.request_id)
+					FROM requests q JOIN runners r ON r.request_id = q.request_id
+					WHERE q.request_id = $1 AND r.runner_id = $2`, id, runnerID).
+					Scan(&state, &reason, &attempts, &runnerState, &runnerReason, &key, &hasSandbox, &runners)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wantRunnerReason sandrunv1.RunnerEndReason
+				if wantRunner == failed {
+					wantRunnerReason = sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+				}
+				if state != wantRequest || reason != wantReason || attempts != wantAttempts ||
+					runnerState != wantRunner || runnerReason != wantRunnerReason ||
+					key != first.GetIdempotencyKey() || hasSandbox || runners != 1 {
+					t.Fatalf("request %v/%v with %d attempts, runner %v/%v with key %q, sandbox: %t, runner count: %d",
+						state, reason, attempts, runnerState, runnerReason, key, hasSandbox, runners)
+				}
+			}
+
+			wantState := sandrunv1.RequestState_REQUEST_STATE_FAILED
+			wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED
+			wantAttempts, wantCalls := 3, 1
+			if scenario.expire {
+				if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET queue_deadline = $2 WHERE request_id = $1", id, w.env.Clock.Now()); err != nil {
+					t.Fatal(err)
+				}
+				wantState = sandrunv1.RequestState_REQUEST_STATE_EXPIRED
+				wantReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT
+				wantAttempts = 2
+			}
+			if scenario.cancel {
+				_, err := w.env.User(w.org.Owner).Work.CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{
+					OrganizationId: w.org.ID, RequestId: id,
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantState = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+				wantReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
+				wantAttempts = 2
+			}
+			if scenario.rollback {
+				removeFault := rejectWorkTransitionCommit(t, w, "requests", int16(queued), int16(starting))
+				resumeCreate()
+				replay := waitCreate()
+				waitForRejectedWorkCommit(t, w)
+				assertStored(queued, 0, 2, creating)
+				if !proto.Equal(first, replay) {
+					t.Fatal("replay used a different runner, key or sandbox request")
+				}
+				removeFault()
+				wantCalls = 2
+				t.Log("Rollback kept the runner CREATING and the request QUEUED with two attempts. The replay sent the same sandbox request.")
+			}
+			resumeCreate()
+			w.waitState(t, id, wantState)
+			eventually(t, "failed runner", func() bool {
+				return w.runner(t, runnerID).GetState() == failed
+			})
+			assertStored(wantState, wantReason, wantAttempts, failed)
+			if w.fake.Calls("CreateSandbox") != wantCalls || len(w.fake.Sandboxes(w.osOrg)) != 0 ||
+				w.fake.Calls("Exec") != 0 || w.fake.Calls("AttachExec") != 0 {
+				t.Fatal("unexpected OwnSand calls or sandboxes")
+			}
+			t.Logf("Request ended %v/%v with %d attempts. One runner failed without creating a sandbox or making a guest call.", wantState, wantReason, wantAttempts)
+		})
+	}
+}
+
 func TestWarmCreateRejectionDoesNotSpin(t *testing.T) {
 	t.Parallel()
 	for _, code := range []connect.Code{connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodePermissionDenied} {
@@ -1403,19 +1557,19 @@ func TestLostCreateResponseAsUnavailable(t *testing.T) {
 	}
 }
 
-// TestDeleteAfterLostCreateResponse: a runner whose CreateSandbox response
-// was lost stays DELETING until SandRun found its sandbox with the stored key,
-// and the sandbox is deleted.
+// TestDeleteAfterLostCreateResponse recovers the original sandbox for
+// deletion after billing starts rejecting create replays.
 func TestDeleteAfterLostCreateResponse(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
-	ctx := context.Background()
+	ctx := t.Context()
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateResponseError = connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 	})
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "a sandbox with a lost response", func() bool { return len(w.fake.Sandboxes(w.osOrg)) == 1 })
+	original := w.fake.Sandboxes(w.osOrg)[0]
 	list, err := w.env.User(w.org.Owner).Work.ListRunners(ctx, connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID}))
 	if err != nil || len(list.Msg.GetRunners()) != 1 || list.Msg.GetRunners()[0].GetOwnsandSandboxId() != "" {
 		t.Fatalf("runners %v %v", list, err)
@@ -1428,11 +1582,61 @@ func TestDeleteAfterLostCreateResponse(t *testing.T) {
 	stays(t, "runner deleting while the creation is uncertain", func() bool {
 		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
 	})
-	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateResponseError = nil })
+	blocked := connect.NewWireError(connect.CodeResourceExhausted, errors.New("billing blocked"))
+	detail, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{
+		Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, BillingReason: ownsandv1.BillingReason_BILLING_REASON_BLOCKED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked.AddDetail(detail)
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = blocked })
 	eventually(t, "runner deleted", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED })
 	sandboxes := w.fake.Sandboxes(w.osOrg)
-	if len(sandboxes) != 1 || sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || w.runner(t, runnerID).GetOwnsandSandboxId() != sandboxes[0].GetSandboxId() {
+	if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != original.GetSandboxId() || sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || w.runner(t, runnerID).GetOwnsandSandboxId() != sandboxes[0].GetSandboxId() {
 		t.Fatalf("sandboxes %v", sandboxes)
+	}
+	client, err := w.fake.New(w.osOrg, ownsandKey('a'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{OrganizationId: w.osOrg, IdempotencyKey: api.NewID()}); !ownsand.IsBillingError(err) {
+		t.Fatalf("new create error = %v, want billing rejection", err)
+	}
+}
+
+// After the replay window, teardown must recover and delete the original
+// sandbox by listing it even when CreateSandbox still loses every response.
+func TestDeleteAfterExpiredCreateKey(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateResponseError = connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+	})
+	member := w.env.User(w.org.Member)
+	w.createSession(t, member, profileID)
+	eventually(t, "a sandbox with a lost response", func() bool { return len(w.fake.Sandboxes(w.osOrg)) == 1 })
+	original := w.fake.Sandboxes(w.osOrg)[0]
+	runnerID := original.GetLabels()[ownsandclient.LabelRunnerID]
+	if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+		OrganizationId: w.org.ID, RunnerId: runnerID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET create_time = create_time - interval '25 hours' WHERE runner_id = $1", runnerID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "runner deleted", func() bool {
+		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	if r := w.runner(t, runnerID); r.GetOwnsandSandboxId() != original.GetSandboxId() {
+		t.Fatalf("runner did not recover the original sandbox: %v", r)
+	}
+	sandboxes := w.fake.Sandboxes(w.osOrg)
+	if len(sandboxes) != 1 || sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		t.Fatalf("expected only the original sandbox in DELETED: %v", sandboxes)
 	}
 }
 
@@ -1711,6 +1915,18 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				t.Logf("OwnSand had %v until its deadline and observed %v. The runner, teardown target and credential remained available.", remaining, wantCause)
 
 				w.fake.SetDeleteHook(nil)
+				if scenario.name == "success" {
+					w.fake.SetSandboxState(w.osOrg, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETING)
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = true })
+					wantCode(t, "teardown while sandbox deletion is pending", teardown(t.Context()), connect.CodeUnavailable)
+					assertRunner(sandrunv1.RunnerState_RUNNER_STATE_DELETING)
+					var keptKey []byte
+					if err := pool.QueryRow(t.Context(), "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&keptKey); err != nil || !bytes.Equal(key, keptKey) {
+						t.Fatalf("pending deletion did not retain the link and key: %v", err)
+					}
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
+					t.Log("OwnSand returned DELETING without an RPC error. SandRun kept the runner's original sandbox ID and the OwnSand key.")
+				}
 				wantActive := 0
 				if scenario.retryCode != 0 {
 					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
@@ -1724,10 +1940,17 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				}
 				retry, cancelRetry := context.WithTimeout(t.Context(), watchdog)
 				defer cancelRetry()
+				beforeRetry := w.fake.Calls("DeleteSandbox")
+				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+					if id != sandboxID {
+						t.Errorf("retried sandbox ID = %s, want %s", id, sandboxID)
+					}
+					return nil
+				})
 				if err := teardown(retry); err != nil {
 					t.Fatalf("retry teardown: %v", err)
 				}
-				if calls, active := w.fake.Calls("DeleteSandbox"), w.fake.Active(w.osOrg); calls != 1 || active != wantActive {
+				if calls, active := w.fake.Calls("DeleteSandbox")-beforeRetry, w.fake.Active(w.osOrg); calls != 1 || active != wantActive {
 					t.Fatalf("retry made %d delete calls and left %d active sandboxes, want 1 and %d", calls, active, wantActive)
 				}
 				var orgExists, linkExists, profileExists bool
@@ -1754,9 +1977,13 @@ func TestDeleteSandboxRetry(t *testing.T) {
 		name        string
 		revokeKey   bool
 		activeAfter int
+		pending     ownsandv1.SandboxState
+		terminal    ownsandv1.SandboxState
 	}{
 		{name: "key revoked before retry", revokeKey: true, activeAfter: 1},
 		{name: "OwnSand recovers"},
+		{name: "deleting then deleted", pending: ownsandv1.SandboxState_SANDBOX_STATE_DELETING, terminal: ownsandv1.SandboxState_SANDBOX_STATE_DELETED},
+		{name: "unreachable then failed", pending: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE, terminal: ownsandv1.SandboxState_SANDBOX_STATE_FAILED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
@@ -1764,9 +1991,21 @@ func TestDeleteSandboxRetry(t *testing.T) {
 			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 			session := w.createSession(t, member, profileID)
 			session = w.waitState(t, session.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
-			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-				o.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))
+			sandboxID := w.runner(t, session.GetRunnerId()).GetOwnsandSandboxId()
+			w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+				if id != sandboxID {
+					t.Errorf("delete sandbox ID = %s, want %s", id, sandboxID)
+				}
+				return nil
 			})
+			if tc.pending != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+				w.fake.SetSandboxState(w.osOrg, sandboxID, tc.pending)
+				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = true })
+			} else {
+				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+					o.DeleteError = connect.NewWireError(connect.CodeUnavailable, errors.New("device busy"))
+				})
+			}
 			_, err := member.DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
 				OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(),
 			}))
@@ -1776,9 +2015,13 @@ func TestDeleteSandboxRetry(t *testing.T) {
 
 			eventually(t, "a deletion retry after the RPC", func() bool { return w.fake.Calls("DeleteSandbox") >= 2 })
 			before := w.runner(t, session.GetRunnerId())
-			if before.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || before.GetOwnsandSandboxId() == "" ||
+			if before.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || before.GetOwnsandSandboxId() != sandboxID ||
 				before.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
-				t.Fatalf("runner after unavailable error: %v", before)
+				t.Fatalf("runner after incomplete delete: %v", before)
+			}
+			if tc.pending != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
+				t.Logf("OwnSand returned %s on repeated calls. The runner stayed DELETING with the original sandbox ID.", tc.pending)
+				w.fake.SetSandboxState(w.osOrg, sandboxID, tc.terminal)
 			}
 			if tc.revokeKey {
 				w.fake.RevokeKey(w.osOrg)
@@ -1830,20 +2073,19 @@ func TestStartFailureAfterSandboxStatusDeadline(t *testing.T) {
 		// Prevent replacement sandboxes while checking the result of this attempt.
 		w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = unavailable })
 
-		w.env.Clock.Advance(timing.StartTimeout)
 		calls := w.fake.Calls("GetSandbox")
-		eventually(t, "repeated status errors at the startup limit", func() bool {
+		eventually(t, "repeated status errors before the startup deadline", func() bool {
 			return w.fake.Calls("GetSandbox") >= calls+3
 		})
 		if state := w.runner(t, runnerID).GetState(); state != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
-			t.Fatalf("runner state at startup limit = %s", state)
+			t.Fatalf("runner state before startup deadline = %s", state)
 		}
 		if req := getRequest(); req.State != sandrunv1.RequestState_REQUEST_STATE_STARTING || req.StartAttempts != attempt {
-			t.Fatalf("request at startup limit has state %s and %d attempts, want STARTING and %d attempts", req.State, req.StartAttempts, attempt)
+			t.Fatalf("request before startup deadline has state %s and %d attempts, want STARTING and %d attempts", req.State, req.StartAttempts, attempt)
 		}
-		w.env.Clock.Advance(time.Millisecond)
+		w.env.Clock.Advance(timing.StartTimeout)
 
-		eventually(t, "runner start failure after the status deadline", func() bool {
+		eventually(t, "runner start failure at the status deadline", func() bool {
 			return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
 		})
 		if reason := w.runner(t, runnerID).GetEndReason(); reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
@@ -2093,8 +2335,8 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					var keptKey []byte
 					err := pool.QueryRow(ctx, `SELECT r.sandbox_cleanup, l.removing, l.api_key_ciphertext
 						FROM organizations o JOIN runners r USING (organization_id) JOIN ownsand_links l USING (organization_id)
-						WHERE o.organization_id = $1 AND r.runner_id = $2`,
-						w.org.ID, runnerID).Scan(&pending, &removing, &keptKey)
+						WHERE o.organization_id = $1 AND r.runner_id = $2 AND r.ownsand_sandbox_id = $3`,
+						w.org.ID, runnerID, sandboxID).Scan(&pending, &removing, &keptKey)
 					if err != nil || !pending || removing || !bytes.Equal(key, keptKey) {
 						t.Fatalf("teardown did not retain the organization, pending runner and key: pending=%v removing=%v same key=%v err=%v",
 							pending, removing, bytes.Equal(key, keptKey), err)
@@ -2108,6 +2350,27 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 
 				wantActive := 0
 				switch scenario {
+				case "retry":
+					w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+						if id != sandboxID {
+							t.Errorf("retried sandbox ID = %s, want %s", id, sandboxID)
+						}
+						return nil
+					})
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+						o.DeleteError = nil
+						o.DeletePending = true
+					})
+					for _, state := range []ownsandv1.SandboxState{
+						ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+						ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE,
+					} {
+						w.fake.SetSandboxState(w.osOrg, sandboxID, state)
+						wantCode(t, "teardown while terminal runner's sandbox reports "+state.String(), remove(), connect.CodeUnavailable)
+						assertRetained()
+						t.Logf("OwnSand returned %s. Teardown kept the cleanup mark and the OwnSand key.", state)
+					}
+					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
 				case "already removed":
 					w.fake.EndSandbox(w.osOrg, sandboxID, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 					setDeleteError(connect.NewWireError(connect.CodeNotFound, errors.New("sandbox already removed")))
@@ -2130,8 +2393,6 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					if _, err := pool.Exec(ctx, "DROP TRIGGER refuse_cleanup ON runners"); err != nil {
 						t.Fatal(err)
 					}
-				default:
-					setDeleteError(nil)
 				}
 				if err := remove(); err != nil {
 					t.Fatal(err)

@@ -43,7 +43,7 @@ export function PageHeader({
 }) {
   return (
     <header className="page-header">
-      <div>
+      <div className="page-header-text">
         <h1>{title}</h1>
         {description ? <p className="muted">{description}</p> : null}
       </div>
@@ -102,7 +102,12 @@ export function SignInAction({ variant }: { variant?: ButtonVariant }) {
   const { t } = useI18n();
   return (
     <>
-      <Button type="button" variant={variant} onClick={() => auth.signIn()}>
+      <Button
+        type="button"
+        variant={variant}
+        pendingAnnouncement={t("common.loading")}
+        onClick={() => auth.signIn()}
+      >
         {t("auth.signIn")}
       </Button>
       {auth.signInFailed ? (
@@ -143,6 +148,7 @@ export function ErrorNotice({
         <Button
           type="button"
           variant={ButtonVariant.Secondary}
+          pendingAnnouncement={t("common.loading")}
           onClick={onRetry}
         >
           {t("common.tryAgain")}
@@ -386,6 +392,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
             {confirmLabel}

@@ -117,11 +117,16 @@ export function Console({
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider onNavigate={clearInvitationOnLeave}>
-        <ToastRegion />
+        <Toasts />
         <Routes config={config} />
       </RouterProvider>
     </ApiProviders>
   );
+}
+
+function Toasts() {
+  const { t } = useI18n();
+  return <ToastRegion aria-label={t("common.notifications")} />;
 }
 
 const NOT_CONFIGURED: Auth = {
@@ -165,7 +170,7 @@ function ApiProviders({
 
 function Routes({ config }: { config: ConsoleConfig }) {
   const auth = useAuth();
-  const { route } = useRouter();
+  const { route, visitId } = useRouter();
   const { t } = useI18n();
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
@@ -189,7 +194,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
     return null;
   }
   if (route.id === RouteId.Invitation) {
-    return <InvitationPage configured={configured} />;
+    return <InvitationPage key={visitId} configured={configured} />;
   }
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
@@ -256,7 +261,10 @@ function SignIn({ configured }: { configured: boolean }) {
         <p className="muted">{t("signIn.tagline")}</p>
         {configured ? (
           <>
-            <Button onClick={() => auth.signIn()}>
+            <Button
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => auth.signIn()}
+            >
               {t("common.signInWithDelino")}
             </Button>
             <SignInFailureNotice />

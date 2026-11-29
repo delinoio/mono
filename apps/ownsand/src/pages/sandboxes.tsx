@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import {
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   useMutation,
   useTransport,
@@ -65,7 +66,10 @@ import {
 } from "../format.ts";
 import { parseLabels, resourceErrors, ttlErrors } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { lastRequestFailedOnLaterPage } from "../pagination.ts";
+import {
+  cancelUncachedList,
+  refetchUnlessRetryableLaterPageFailed,
+} from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
@@ -77,7 +81,9 @@ const SANDBOX_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 interface CreateAttempt {
-  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema>;
+  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema> & {
+    organizationId: string;
+  };
   readonly wallDeadline: number;
   readonly monotonicDeadline: number;
   status: "pending" | "unconfirmed" | "expired";
@@ -153,14 +159,10 @@ export function SandboxesPage() {
   );
   const list = useInfiniteQuery({
     ...listOptions,
+    refetchOnWindowFocus: refetchUnlessRetryableLaterPageFailed,
+    refetchOnReconnect: refetchUnlessRetryableLaterPageFailed,
     refetchInterval: (query) => {
-      // A poll only reloads cached pages and would clear the continuation error.
-      if (
-        lastRequestFailedOnLaterPage(query) &&
-        !isTerminalError(query.state.error)
-      ) {
-        return false;
-      }
+      if (!refetchUnlessRetryableLaterPageFailed(query)) return false;
       return query.state.data?.pages.some((p) =>
         p.sandboxes.some(sandboxSettling),
       )
@@ -305,6 +307,7 @@ export function SandboxesPage() {
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={list.isFetchingNextPage}
+                pendingAnnouncement={t("common.loading")}
                 onClick={requestNextPage}
               >
                 {t("common.showMore")}
@@ -441,10 +444,28 @@ function CreateSandboxDialog({
   const queryClient = useQueryClient();
   const templates = useTemplates(organizationId, "picker", open);
   const snapshots = useSnapshots(organizationId, "picker", open);
-  const readySnapshots = useMemo(
-    () => snapshots.rows.filter((s) => s.state === SnapshotState.READY),
-    [snapshots.rows],
-  );
+  const snapshotOptions = useMemo(() => {
+    const labelCounts = new Map<string, number>();
+    const readySnapshots = snapshots.rows
+      .filter((snapshot) => snapshot.state === SnapshotState.READY)
+      .map((snapshot) => {
+        const id = snapshot.snapshotId;
+        const time = formatTime(snapshot.createTime, i18n.lang);
+        const label = t("sandboxes.source.snapshot", {
+          id: shortIdText(id),
+          time,
+        });
+        labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+        return { id, time, label };
+      });
+    return readySnapshots.map(({ id, time, label }) => ({
+      value: `snapshot:${id}`,
+      label:
+        labelCounts.get(label) === 1
+          ? label
+          : t("sandboxes.source.snapshot", { id, time }),
+    }));
+  }, [snapshots.rows, i18n.lang, t]);
   const create = useMutation(SandboxService.method.createSandbox);
   const [attempt, setAttempt] = useState<CreateAttempt>();
   const sending = useRef(false);
@@ -475,13 +496,7 @@ function CreateSandboxDialog({
       value: `template:${template.templateId}`,
       label: t("sandboxes.source.template", { name: template.name }),
     })),
-    ...readySnapshots.map((snapshot) => ({
-      value: `snapshot:${snapshot.snapshotId}`,
-      label: t("sandboxes.source.snapshot", {
-        id: shortIdText(snapshot.snapshotId),
-        time: formatTime(snapshot.createTime, i18n.lang),
-      }),
-    })),
+    ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
     (option) => option.value === source,
@@ -566,7 +581,7 @@ function CreateSandboxDialog({
                   : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
                 memory: memoryDraft.current?.hasFraction()
                   ? Number.NaN
-                  : memory,
+                  : (memoryDraft.current?.valueBelowMin() ?? memory),
                 disk: diskDraft.current?.hasFraction()
                   ? Number.NaN
                   : (diskDraft.current?.valueBelowMin() ?? disk),
@@ -633,7 +648,14 @@ function CreateSandboxDialog({
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
           void invalidateServices(queryClient, DeviceService);
-          void invalidateServices(queryClient, SandboxService);
+          const listKey = createConnectQueryKey({
+            schema: SandboxService.method.listSandboxes,
+            cardinality: "infinite",
+            input: { organizationId: submission.request.organizationId },
+          });
+          void cancelUncachedList(queryClient, listKey, { exact: false }).then(
+            () => invalidateServices(queryClient, SandboxService),
+          );
         }
         // A request of a dismissed opening neither closes the form of a
         // later opening nor moves the user away from the page they went to.
@@ -732,6 +754,7 @@ function CreateSandboxDialog({
           onValueChange={setMemory}
           draftRef={memoryDraft}
           min={256}
+          preserveBelowMin="zero"
           // `step` is also the grid that Enter and blur snap the typed value
           // to, so 256 here would turn 1000 into 1,024. The arrow keys and
           // buttons move by 1 and Shift moves by 256.

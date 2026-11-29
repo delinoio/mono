@@ -62,16 +62,23 @@ func TestClosedOutputPipeForGitHubInstallURL(t *testing.T) {
 	org := srv.AddOrganization("fixture-org").GetOrganizationId()
 	cfg := t.TempDir()
 	store := credstore.Store{Dir: cfg, Program: "sandrun"}
-	if err := store.Save(&credstore.Credentials{
+	creds := &credstore.Credentials{
 		LogtoEndpoint: "https://logto.example.com", AppID: "app", Resource: cli.DefaultLogtoResource,
 		RefreshToken: "refresh", AccessToken: srv.AccessToken, AccessTokenExpiry: time.Now().Add(time.Hour),
-	}); err != nil {
+	}
+	if err := store.Save(creds); err != nil {
 		t.Fatal(err)
 	}
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			cmd := sandRunCommand(t, srv.URL, "--org", org, "--output", format, "github", "install-url")
-			cmd.Env = append(cmd.Env, cli.EnvAPIKey+"=", cli.EnvConfigDir+"="+cfg)
+			cmd.Env = append(cmd.Env,
+				cli.EnvAPIKey+"=",
+				cli.EnvConfigDir+"="+cfg,
+				cli.EnvLogtoEndpoint+"="+creds.LogtoEndpoint,
+				cli.EnvLogtoAppID+"="+creds.AppID,
+				cli.EnvLogtoResource+"="+creds.Resource,
+			)
 			checkClosedOutputPipe(t, cmd, false)
 		})
 	}

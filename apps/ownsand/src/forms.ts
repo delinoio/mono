@@ -191,9 +191,15 @@ export interface DeviceLimitsForm {
   overcommitPercent: number;
 }
 
+export interface DeviceLimitError {
+  field: DeviceLimitField;
+  error: MessageKey;
+  values?: Parameters<Text["t"]>[1];
+}
+
 /**
  * Builds the ReplaceDeviceLimits input of the device form. The RPC needs
- * every value, and a blank input is not zero: it returns the message to show
+ * every value, and a blank input is not zero: it returns the message key
  * for the first blank field, so the form never sends a silent zero. An
  * explicit zero is a value. The vCPU limit must be a whole number from 0 to
  * 2147483647 (the `int32` of the request). A memory or disk limit must be a
@@ -201,8 +207,7 @@ export interface DeviceLimitsForm {
  */
 export function deviceLimitsInput(
   form: DeviceLimitsForm,
-  text: Pick<Text, "t"> = sourceText,
-): { limits: DeviceLimitsInput } | { error: string; field: DeviceLimitField } {
+): { limits: DeviceLimitsInput } | DeviceLimitError {
   const memory = parseInt64Limit(form.memoryMib);
   const disk = parseInt64Limit(form.diskGib);
   const blank: [DeviceLimitField, MessageKey] | undefined =
@@ -214,7 +219,7 @@ export function deviceLimitsInput(
           ? [DeviceLimitField.Disk, "forms.deviceLimits.diskRequired"]
           : undefined;
   if (blank !== undefined) {
-    return { error: text.t(blank[1]), field: blank[0] };
+    return { error: blank[1], field: blank[0] };
   }
   // The vCPU limit is an int32 on the wire: the generated serializer throws on
   // anything else, which the page would show as the generic notice.
@@ -224,23 +229,22 @@ export function deviceLimitsInput(
     form.vcpu! > MAX_INT32
   ) {
     return {
-      error: text.t("forms.deviceLimits.vcpuRange", { max: MAX_INT32 }),
+      error: "forms.deviceLimits.vcpuRange",
+      values: { max: MAX_INT32 },
       field: DeviceLimitField.Vcpu,
     };
   }
   if ("error" in memory) {
     return {
-      error: text.t("forms.deviceLimits.memoryRange", {
-        max: MAX_INT64.toString(),
-      }),
+      error: "forms.deviceLimits.memoryRange",
+      values: { max: MAX_INT64.toString() },
       field: DeviceLimitField.Memory,
     };
   }
   if ("error" in disk) {
     return {
-      error: text.t("forms.deviceLimits.diskRange", {
-        max: MAX_INT64.toString(),
-      }),
+      error: "forms.deviceLimits.diskRange",
+      values: { max: MAX_INT64.toString() },
       field: DeviceLimitField.Disk,
     };
   }

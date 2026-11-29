@@ -182,6 +182,7 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
+          pendingAnnouncement={t("common.loading")}
           onClick={() => auth.signOut()}
         >
           {t("topBar.signOut")}
@@ -218,7 +219,11 @@ export function InvalidLinkBanner({
   const link = useQuery(OwnSandLinkService.method.getOwnSandLink, {
     organizationId,
   });
-  if (link.data?.link?.state !== OwnSandLinkState.INVALID) return null;
+  if (
+    showsFullError(link) ||
+    link.data?.link?.state !== OwnSandLinkState.INVALID
+  )
+    return null;
   return (
     <section
       className="link-banner"

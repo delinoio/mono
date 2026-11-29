@@ -24,11 +24,29 @@ function holdCapacity() {
   return { promise, release };
 }
 
+/**
+ * A capacity read that never settles until its caller cancels it. While
+ * reads are held, the Device pool can show a pool only from the query cache,
+ * so a test can tell a kept cache entry from a reset one even when the entry
+ * became stale and started a background refetch.
+ */
+function heldRead(signal: AbortSignal | undefined): Promise<never> {
+  return new Promise((_, reject) => {
+    signal?.addEventListener(
+      "abort",
+      () =>
+        reject(new ConnectError("Held capacity read canceled", Code.Canceled)),
+      { once: true },
+    );
+  });
+}
+
 export function ownSandCapacityFixture(base: Transport) {
   let ownsandOrganizationId: string | undefined = MOCK_IDS.ownsandAcme;
   let rejectRemoval = false;
   let replacementCapacity = holdCapacity();
-  const capacityReads = { original: 0, replacement: 0, other: 0 };
+  let holdReads = false;
+  const capacityReads = { replacement: 0 };
   const fixture = createRouterTransport((router) => {
     router.service(OwnSandLinkService, {
       getOwnSandLink(request) {
@@ -38,6 +56,7 @@ export function ownSandCapacityFixture(base: Transport) {
             : {
                 link: {
                   organizationId: request.organizationId,
+                  ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
                   ownsandOrganizationId,
                   state: OwnSandLinkState.ACTIVE,
                   credentialSet: true,
@@ -47,6 +66,7 @@ export function ownSandCapacityFixture(base: Transport) {
         return {
           link: {
             organizationId: request.organizationId,
+            ownsandLinkId: MOCK_IDS.ownsandNorthwindLink,
             ownsandOrganizationId: MOCK_IDS.ownsandNorthwind,
             state: OwnSandLinkState.ACTIVE,
             credentialSet: true,
@@ -72,7 +92,6 @@ export function ownSandCapacityFixture(base: Transport) {
     router.service(WorkService, {
       async getCapacity(request) {
         if (request.organizationId === MOCK_IDS.northwind) {
-          capacityReads.other++;
           return { devices: [{ name: "northwind-build-box" }] };
         }
         if (ownsandOrganizationId === undefined) {
@@ -110,6 +129,9 @@ export function ownSandCapacityFixture(base: Transport) {
         method.parent === WorkService &&
         method.name === WorkService.method.getCapacity.name
       ) {
+        if (holdReads) {
+          return heldRead(args[0]);
+        }
         if (
           ("organizationId" in args[3] &&
             args[3].organizationId === MOCK_IDS.northwind) ||
@@ -117,7 +139,6 @@ export function ownSandCapacityFixture(base: Transport) {
         ) {
           return fixture.unary(method, ...args);
         }
-        capacityReads.original++;
       }
       return base.unary(method, ...args);
     },
@@ -127,6 +148,9 @@ export function ownSandCapacityFixture(base: Transport) {
     capacityReads,
     rejectNextRemoval() {
       rejectRemoval = true;
+    },
+    holdCapacityReads() {
+      holdReads = true;
     },
     releaseCapacity(result: ReplacementCapacity) {
       replacementCapacity.release(result);

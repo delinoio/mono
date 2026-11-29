@@ -13,7 +13,7 @@
 // SANDCREW_BRIDGE_VERSION and SANDCREW_BRIDGE_COMMIT are the defaults of
 // --version and --commit.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,6 +59,7 @@ export function buildPlan({ out, version, commit }) {
 export function parseArgs(argv, env) {
   const options = {
     out: join(packageDir, "dist"),
+    customOut: false,
     version: env.SANDCREW_BRIDGE_VERSION || "0.0.0-dev",
     commit: env.SANDCREW_BRIDGE_COMMIT || "",
   };
@@ -67,11 +68,17 @@ export function parseArgs(argv, env) {
     const value = argv[i + 1];
     if (
       !["--out", "--version", "--commit"].includes(name) ||
-      value === undefined
+      value === undefined ||
+      (name === "--out" && value === "")
     ) {
       throw new Error(`build: unknown or incomplete argument ${name}`);
     }
-    options[name.slice(2)] = name === "--out" ? resolve(value) : value;
+    if (name === "--out") {
+      options.out = resolve(value);
+      options.customOut = true;
+    } else {
+      options[name.slice(2)] = value;
+    }
   }
   for (const key of ["version", "commit"]) {
     // The values enter -ldflags; keep them to version and SHA characters.
@@ -93,12 +100,50 @@ function headCommit() {
   }
 }
 
+function requireMatchingNodeVersion() {
+  const repositoryVersion = readFileSync(
+    resolve(packageDir, "../../.nvmrc"),
+    "utf8",
+  ).trim();
+  const pins = JSON.parse(
+    readFileSync(join(packageDir, "internal/pins/pins.json"), "utf8"),
+  );
+  const embeddedVersion = pins.runtimes.node.version;
+  if (embeddedVersion !== repositoryVersion) {
+    throw new Error(
+      `build: embedded Node.js version ${embeddedVersion} in pins.json does not match repository version ${repositoryVersion} in .nvmrc`,
+    );
+  }
+}
+
+function requireEmptyOutputDirectory(out) {
+  let entries;
+  try {
+    entries = readdirSync(out);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (entries.length > 0) {
+    throw new Error(
+      `build: output directory is not empty: ${out}. Use a new or empty directory with --out.`,
+    );
+  }
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2), process.env);
+  requireMatchingNodeVersion();
   if (options.commit === "") options.commit = headCommit();
-  rmSync(options.out, { recursive: true, force: true });
+  if (options.customOut) {
+    requireEmptyOutputDirectory(options.out);
+    mkdirSync(options.out, { recursive: true });
+  } else {
+    rmSync(options.out, { recursive: true, force: true });
+  }
   for (const step of buildPlan(options)) {
-    mkdirSync(dirname(step.output), { recursive: true });
+    // A concurrent custom build must not reuse a target directory.
+    mkdirSync(dirname(step.output), { recursive: !options.customOut });
     console.log(
       JSON.stringify({
         event: "sandcrew_bridge_build",

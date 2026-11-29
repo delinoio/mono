@@ -67,6 +67,11 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 				s.assertAttached(t, s.execID)
 			}
 			s.progs.exit(s.sandboxID)
+			wrongID := api.NewID()
+			result, err := s.progs.attach(t.Context(), s.sandboxID, wrongID, ownsand.AttachParams{})
+			if result != nil || connect.CodeOf(err) != connect.CodeNotFound {
+				t.Fatalf("attach to a different exec ID = (%+v, %v), want no result and not_found", result, err)
+			}
 			eventually(t, "deleted after the original exec exits", func() bool {
 				return s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 			})

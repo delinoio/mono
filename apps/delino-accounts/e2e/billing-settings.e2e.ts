@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 describe("subscription credit", () => {
@@ -55,23 +55,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     // Control the wall clock while leaving the app's month timer in Chromium.
-    await browser.addInitScript(() => {
-      const rollover = Date.parse("2027-01-01T00:00:00Z");
-      let now = rollover - 1_000;
-      window.Date = new Proxy(Date, {
-        construct(target, args) {
-          return Reflect.construct(target, args.length === 0 ? [now] : args);
-        },
-        get(target, property, receiver) {
-          return property === "now"
-            ? () => now
-            : Reflect.get(target, property, receiver);
-        },
-      });
-      window.addEventListener("billing-fixture:cross-utc-boundary", () => {
-        now = rollover;
-      });
-    });
+    await installCapUsageClock(browser, 1_000);
     await app.open("/billing-settings");
     await screen.getByRole("tab", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
@@ -82,7 +66,9 @@ describe("automatic top-up settings", () => {
 
     await browser.evaluate(() => {
       window.capUsageFixture.setUsage("0");
-      window.dispatchEvent(new Event("billing-fixture:cross-utc-boundary"));
+      window.dispatchEvent(
+        new CustomEvent("billing-fixture:advance-clock", { detail: 1_000 }),
+      );
       return null;
     });
 
@@ -96,6 +82,49 @@ describe("automatic top-up settings", () => {
     ).toBe(0);
     await app.screenshot("cap-usage-after-rollover");
   });
+
+  for (const crossesRollover of [true, false]) {
+    test(
+      crossesRollover
+        ? "reads current cap usage when Settings reopens after UTC rollover"
+        : "reuses fresh cap usage when Settings reopens in the same UTC month",
+      async ({ app, browser, screen }) => {
+        await installCapUsageClock(browser, crossesRollover ? 5_000 : 15_000);
+        await app.open("/billing-settings");
+        await screen.getByRole("tab", "Settings").click();
+        const capUsage = browser.locator(
+          'dt:text-is("Monthly cap usage") + dd',
+        );
+        await expect(capUsage).toHaveText("$25.00");
+        expect(
+          await browser.evaluate(() => window.capUsageFixture.readCount()),
+        ).toBe(1);
+
+        await screen.getByRole("link", "Billing accounts").click();
+        const account = screen.getByRole("link", /Acme Robotics/);
+        await expect(account).toBeVisible();
+        await browser.evaluate(() => {
+          window.capUsageFixture.setUsage("0");
+          window.dispatchEvent(
+            new CustomEvent("billing-fixture:advance-clock", { detail: 6_000 }),
+          );
+          return null;
+        });
+        await account.click();
+        await screen.getByRole("tab", "Settings").click();
+
+        await expect(capUsage).toHaveText(crossesRollover ? "$0.00" : "$25.00");
+        expect(
+          await browser.evaluate(() => window.capUsageFixture.readCount()),
+        ).toBe(crossesRollover ? 2 : 1);
+        await app.screenshot(
+          crossesRollover
+            ? "cap-usage-reopened-after-rollover"
+            : "cap-usage-reopened-same-month",
+        );
+      },
+    );
+  }
 });
 
 describe("low-balance alert settings", () => {
@@ -144,6 +173,20 @@ describe("low-balance alert settings", () => {
       await expect(save).toBeDisabled();
       await expect(threshold).toHaveValue("25");
       await threshold.fill("30");
+      const capReadsBeforeRefresh = await browser.evaluate(() =>
+        window.capUsageFixture.readCount(),
+      );
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.refreshAutoTopUp(),
+      );
+      expect(
+        await browser.evaluate(() => window.capUsageFixture.readCount()),
+      ).toBe(capReadsBeforeRefresh + 1);
+      expect(
+        await browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      ).toBe(readsBeforeSave + 1);
+      await expect(save).toBeDisabled();
+      await expect(threshold).toHaveValue("30");
 
       await browser.evaluate(
         (fail) => window.alertSettingsFixture.finishRead(fail),
@@ -172,6 +215,45 @@ describe("low-balance alert settings", () => {
     });
   }
 
+  test("a same-clock confirming read replaces the saved alert threshold", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 1000 });
+    await browser.addInitScript(() => {
+      const now = Date.now();
+      Date.now = () => now;
+    });
+    await app.open("/billing-settings");
+    await screen.getByRole("tab", "Settings").click();
+    const form = screen.getByRole("form", "Low-balance alert");
+    const threshold = form.getByRole("textbox", "Alert threshold (USD)");
+    const save = form.getByRole("button", "Save");
+    await expect(threshold).toHaveValue("10.00");
+    const readsBeforeSave = await browser.evaluate(() =>
+      window.alertSettingsFixture.holdSaveAndRead(),
+    );
+
+    await threshold.fill("20");
+    await save.click();
+    await browser.evaluate(() => window.alertSettingsFixture.releaseSave());
+    await expect
+      .poll(() =>
+        browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      )
+      .toBe(readsBeforeSave + 1);
+    await expect(threshold).toHaveValue("20.00");
+    await app.screenshot("alert-threshold-pending-confirmation");
+
+    await browser.evaluate(() =>
+      window.alertSettingsFixture.finishRead(false, "10000000"),
+    );
+    await expect(save).toBeEnabled();
+    await expect(threshold).toHaveValue("10.00");
+    await app.screenshot("alert-threshold-confirmed");
+  });
+
   test("an idle pristine form follows a changed alert threshold", async ({
     app,
     browser,
@@ -187,3 +269,25 @@ describe("low-balance alert settings", () => {
     await expect(threshold).toHaveValue("40.00");
   });
 });
+
+async function installCapUsageClock(
+  browser: Browser,
+  msBeforeRollover: number,
+) {
+  await browser.addInitScript((msBeforeRollover) => {
+    let now = Date.parse("2027-01-01T00:00:00Z") - msBeforeRollover;
+    window.Date = new Proxy(Date, {
+      construct(target, args) {
+        return Reflect.construct(target, args.length === 0 ? [now] : args);
+      },
+      get(target, property, receiver) {
+        return property === "now"
+          ? () => now
+          : Reflect.get(target, property, receiver);
+      },
+    });
+    window.addEventListener("billing-fixture:advance-clock", (event) => {
+      now += (event as CustomEvent<number>).detail;
+    });
+  }, msBeforeRollover);
+}

@@ -139,7 +139,11 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		}
 	}()
 
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: a.capabilityReport(ctx)}})
+	initialReport := a.capabilityReport(ctx)
+	if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: initialReport}}) {
+		return errors.New("agent channel lost before the initial capability report")
+	}
+	initialReportAt := time.Now()
 	a.mu.Lock()
 	a.reportSeq++
 	seq := a.reportSeq
@@ -149,7 +153,7 @@ func (a *Agent) runChannel(ctx context.Context) error {
 	a.setConnected(ctx, true)
 	a.logger.Info("agent channel connected", "generation", c.gen)
 
-	go a.heartbeats(cctx, c, cancel)
+	go a.heartbeats(cctx, c, cancel, initialReportAt, initialReport.GetCapabilities().GetFreeDiskBytes())
 
 	for {
 		resp, err := stream.Receive()
@@ -173,11 +177,9 @@ func (a *Agent) runChannel(ctx context.Context) error {
 // heartbeats sends a heartbeat every interval, reports capabilities when
 // the free disk needs it, and closes the channel when no acknowledgement
 // arrived on it within the acknowledgement timeout.
-func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc) {
+func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFunc, lastCap time.Time, lastFree int64) {
 	t := time.NewTicker(a.opts.HeartbeatInterval)
 	defer t.Stop()
-	lastCap := time.Now()
-	lastFree, _ := a.opts.FreeDisk()
 	var seq uint64
 	for {
 		select {
@@ -206,8 +208,12 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		}}})
 		free, _ := a.opts.FreeDisk()
 		if time.Since(lastCap) >= CapabilityInterval || abs(free-lastFree) > capabilityDiskDelta {
-			lastCap, lastFree = time.Now(), free
-			c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: a.capabilityReport(ctx)}})
+			report := a.capabilityReport(ctx)
+			if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
+				return
+			}
+			lastCap = time.Now()
+			lastFree = report.GetCapabilities().GetFreeDiskBytes()
 		}
 	}
 }
@@ -228,6 +234,7 @@ func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityRepor
 		Arch:                 sysinfo.Arch(),
 		AgentVersion:         version.Version,
 		ResumeFenceSupported: true,
+		PauseFenceSupported:  true,
 		Capabilities: &ownsandv1.DeviceCapabilities{
 			LogicalCpuCount:      sysinfo.LogicalCPUs(),
 			MemoryMib:            sysinfo.MemoryMiB(),

@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -127,8 +128,8 @@ func (f *markerFixture) suspendAll(t *testing.T, ids ...string) {
 }
 
 // TestCallerPauseAdoptsBillingPause is the sequential case: a caller's
-// PauseSandbox on a sandbox that billing already paused succeeds without a
-// command, removes the billing mark, and a later recovery resumes only the
+// PauseSandbox on a sandbox that billing already paused confirms its state
+// with the agent, removes the billing mark, and a later recovery resumes only the
 // sandbox that no caller paused.
 func TestCallerPauseAdoptsBillingPause(t *testing.T) {
 	t.Run("fixture_pool", func(t *testing.T) {
@@ -162,8 +163,7 @@ func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
 	}
 
 	// Billing stays SUSPENDED: the caller's pause is still allowed, and it
-	// answers PAUSED, clears the mark and sends no command, also when it is
-	// repeated.
+	// confirms PAUSED with the agent and clears the mark, including on retry.
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		resp, err := f.org.OwnerClient.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{
@@ -181,8 +181,8 @@ func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
 		if pausedByBilling(t, f.env, adopted) {
 			t.Fatalf("PauseSandbox %d left the billing mark", i)
 		}
-		if got := pauseCommands(f.agent, adopted); got != pauses {
-			t.Fatalf("pause commands after PauseSandbox %d = %d, want %d", i, got, pauses)
+		if got := pauseCommands(f.agent, adopted); got != pauses+i+1 {
+			t.Fatalf("pause commands after PauseSandbox %d = %d, want %d", i, got, pauses+i+1)
 		}
 	}
 	if !pausedByBilling(t, f.env, control) {
@@ -274,8 +274,8 @@ func TestCallerPauseKeepsRunningPathAndErrors(t *testing.T) {
 	if pausedByBilling(t, f.env, running) || pauseCommands(f.agent, running) != 1 {
 		t.Fatalf("running pause: marked=%v commands=%d", pausedByBilling(t, f.env, running), pauseCommands(f.agent, running))
 	}
-	// An already PAUSED, unmarked sandbox succeeds without a command.
-	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, running); err != nil || pauseCommands(f.agent, running) != 1 {
+	// An already PAUSED, unmarked sandbox confirms its state with the agent.
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, running); err != nil || pauseCommands(f.agent, running) != 2 {
 		t.Fatalf("repeated pause: %v, commands=%d", err, pauseCommands(f.agent, running))
 	}
 
@@ -315,18 +315,13 @@ func TestCallerPauseKeepsRunningPathAndErrors(t *testing.T) {
 
 // TestCallerPauseFailsWhenTheMarkCannotBeCleared installs a trigger that
 // rejects the clearing of one sandbox's mark: the pause must return
-// internal, leave the mark and send no command, on the already-PAUSED path
-// and on the dispatching path.
+// internal and leave the mark when the confirmed pause cannot be recorded.
 func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixture(t)
-	paused, running := f.create(t), f.create(t)
+	id := f.create(t)
 	ctx := context.Background()
-	f.suspendAll(t, paused, running)
-	// Make the second sandbox RUNNING with its mark, as it is between the
-	// worker's mark and the pause command.
-	f.agent.SendUpdate(f.agent.SetSandbox(running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0))
-	waitState(t, f.org.OwnerClient, f.org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	f.suspendAll(t, id)
 
 	for _, stmt := range []string{
 		`CREATE FUNCTION reject_mark_clear() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -346,17 +341,15 @@ func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 		_, _ = f.env.DB.Pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS reject_mark_clear ON sandboxes")
 	})
 
-	for name, id := range map[string]string{"already paused": paused, "running": running} {
-		before := pauseCommands(f.agent, id)
-		if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeInternal {
-			t.Fatalf("PauseSandbox (%s) = %v, want internal", name, err)
-		}
-		if !pausedByBilling(t, f.env, id) {
-			t.Fatalf("PauseSandbox (%s) changed the mark", name)
-		}
-		if got := pauseCommands(f.agent, id); got != before {
-			t.Fatalf("PauseSandbox (%s) sent %d commands, want %d", name, got, before)
-		}
+	before := pauseCommands(f.agent, id)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("PauseSandbox = %v, want internal", err)
+	}
+	if !pausedByBilling(t, f.env, id) {
+		t.Fatal("PauseSandbox changed the mark")
+	}
+	if got := pauseCommands(f.agent, id); got != before+1 {
+		t.Fatalf("PauseSandbox sent %d commands, want %d", got, before+1)
 	}
 }
 
@@ -414,15 +407,24 @@ func (h *resumeHold) sendResult(id string, res *ownsandv1.AgentCommandResult) {
 	h.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
 }
 
-// TestCallerPauseCancelsSelectedResumeAcrossInstances selects the resume
+// TestCallerPauseCancelsSelectedResume selects the resume
 // targets of a confirmed recovery, keeps every slot of the pass busy so the
 // target waits between its selection and its dispatch, and lets a caller
-// adopt the pause through a second API instance. The selected recovery must
+// adopt the pause through the instance with the channel. The selected recovery must
 // then send no resume, while the billing-only paused control sandbox
 // resumes.
-func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
+func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 	t.Parallel()
-	f := newMarkerFixture(t)
+	f := newMarkerFixtureWith(t, func(o *app.Options) {
+		// Leave time for command capture, lock observation, and the caller pause.
+		o.Timing.CommandWait = 4 * fixtureLockTimeout
+		// The ordering semaphore reserves half the worker pool for other
+		// work. Keep the inherited pool for the observer and peer.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceSlots+1))
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	peer := f.env.StartPeer()
 	// The sandbox IDs are time ordered and the pass starts its targets in ID
 	// order, so the hogs take the 8 slots and the adopted sandbox and the
 	// control wait for a slot.
@@ -441,30 +443,36 @@ func TestCallerPauseCancelsSelectedResumeAcrossInstances(t *testing.T) {
 		}
 		return false
 	})
+	defer hold.Release()
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	passCtx, cancelPass := context.WithCancel(t.Context())
+	defer cancelPass()
 	passDone := make(chan error, 1)
-	go func() { passDone <- f.env.App.Enforcer.Pass(context.Background()) }()
+	go func() { passDone <- f.env.App.Enforcer.Pass(passCtx) }()
+	finishPass := sync.OnceFunc(func() {
+		hold.Release()
+		waitPass(t, passDone)
+		expectSandboxOrderLocks(t, f.env, hogs, 0)
+	})
+	defer finishPass()
 	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceSlots })
+	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceSlots)
 
-	// The caller adopts the pause through the other instance while billing
-	// stays ALLOWED and the resume of the adopted sandbox is selected.
-	peer := f.env.StartPeer()
-	sb, err := pauseRPC(peer.User(f.org.Owner), f.org.ID, adopted)
+	// The peer cannot confirm the pause. The caller adopts it through the
+	// instance that owns the channel before the selected resume dispatches.
+	pauseCtx, cancelPause := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelPause()
+	if _, err := pauseRPCWithContext(pauseCtx, peer.User(f.org.Owner), f.org.ID, adopted); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox without a live channel = %v, want unavailable", err)
+	}
+	sb, err := pauseRPCWithContext(pauseCtx, f.org.OwnerClient, f.org.ID, adopted)
 	if err != nil {
-		t.Fatalf("PauseSandbox through the second instance: %v", err)
+		t.Fatal(err)
 	}
 	if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || pausedByBilling(t, f.env, adopted) {
 		t.Fatalf("adoption: state=%v marked=%v", sb.GetState(), pausedByBilling(t, f.env, adopted))
 	}
-	hold.Release()
-	select {
-	case err := <-passDone:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the enforcement pass did not finish")
-	}
+	finishPass()
 
 	if got := resumeCommands(f.agent, adopted); got != 0 {
 		t.Fatalf("resume commands for the adopted sandbox = %d, want 0", got)
@@ -496,12 +504,13 @@ func expectMarkRetained(t *testing.T, f *markerFixture, sandboxID string) {
 	}
 }
 
-func newResumeInFlightFixture(t *testing.T) *markerFixture {
+func newResumeInFlightFixture(t *testing.T, extra ...testenv.Option) *markerFixture {
 	t.Helper()
-	return newMarkerFixtureWith(t, func(o *app.Options) {
+	commandWait := func(o *app.Options) {
 		// Keep the withheld command from timing out during the lock observation.
-		o.Timing.CommandWait = 3 * sandboxOrderObservationTimeout
-	})
+		o.Timing.CommandWait = 3 * fixtureLockTimeout
+	}
+	return newMarkerFixtureWith(t, append([]testenv.Option{commandWait}, extra...)...)
 }
 
 // startResumeInFlight suspends the organization, then recovers it and runs a
@@ -571,7 +580,26 @@ func waitOutcome(t *testing.T, name string, out chan pauseOutcome) pauseOutcome 
 // path, and no recovery command can undo the pause afterwards.
 func TestCallerPauseWaitsForResumeInFlight(t *testing.T) {
 	t.Parallel()
-	f := newResumeInFlightFixture(t)
+	// A shared pool admits one ordering lock per two connections. The
+	// resume and the caller must both be admitted to observe the caller
+	// waiting in PostgreSQL.
+	const minPoolConns = 4
+	f := newResumeInFlightFixture(t, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		if cfg.MaxConns >= minPoolConns {
+			return
+		}
+		pool := newSandboxOrderTestPool(t, cfg, minPoolConns)
+		o.DB.Pool.Close()
+		// The fixture and app share this DB. The fixture already registers
+		// DB.Close, which closes the replacement pool.
+		o.DB.Pool = pool
+	})
+	poolMax := f.env.DB.SessionPool().Config().MaxConns
+	if poolMax < minPoolConns {
+		t.Fatalf("same-instance ordering pool has %d connections, want at least %d", poolMax, minPoolConns)
+	}
+	t.Logf("same-instance ordering pool maximum = %d", poolMax)
 	adopted, control, hold, passDone := startResumeInFlight(t, f)
 
 	holderPID := sandboxOrderLockHolder(t, f.env, adopted)
@@ -619,6 +647,11 @@ func TestCallerPauseThroughSecondInstanceWaitsForResumeInFlight(t *testing.T) {
 	f := newResumeInFlightFixture(t)
 	adopted, _, hold, passDone := startResumeInFlight(t, f)
 	peer := f.env.StartPeer()
+	primaryMax, peerMax := f.env.DB.Pool.Config().MaxConns, peer.DB.Pool.Config().MaxConns
+	if peerMax != primaryMax {
+		t.Fatalf("peer pool maximum = %d, want primary maximum %d", peerMax, primaryMax)
+	}
+	t.Logf("primary and peer pool maximum = %d each", primaryMax)
 
 	holderPID := sandboxOrderLockHolder(t, f.env, adopted)
 	out := pauseAsync(t.Context(), peer.User(f.org.Owner), f.org.ID, adopted)
@@ -656,7 +689,7 @@ func TestCallerPauseSurvivesControlPlaneReplacement(t *testing.T) {
 	f := newMarkerFixture(t)
 	adopted, control := f.create(t), f.create(t)
 	f.suspendAll(t, adopted, control)
-	if _, err := pauseRPC(f.env.StartPeer().User(f.org.Owner), f.org.ID, adopted); err != nil {
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, adopted); err != nil {
 		t.Fatal(err)
 	}
 
@@ -686,13 +719,15 @@ func TestCallerPauseSurvivesControlPlaneReplacement(t *testing.T) {
 func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name    string
-		restart bool
-		fence   bool
+		name         string
+		restart      bool
+		fence        bool
+		agentVersion string
 	}{
 		{name: "late result"},
 		{name: "legacy agent after API restart", restart: true},
 		{name: "lost result after API restart", restart: true, fence: true},
+		{name: "fence support with rejected agent version", restart: true, fence: true, agentVersion: "fixture\x00version"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newMarkerFixtureWith(t, func(o *app.Options) {
@@ -725,6 +760,9 @@ func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 					t.Fatal("the original channel is still open")
 				}
 				f.agent.ResumeFenceSupported = test.fence
+				if test.agentVersion != "" {
+					f.agent.AgentVersion = test.agentVersion
+				}
 				f.agent.Connect()
 				// The replacement channel's PAUSED report is not evidence
 				// that the earlier resume finished.
@@ -853,53 +891,39 @@ func TestBillingResumeQueueRejectionClearsAttempt(t *testing.T) {
 	id := f.create(t)
 	f.suspendAll(t, id)
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	t.Logf("queue-rejection pool maximum = %d", f.env.DB.Pool.Config().MaxConns)
 
 	// Hold the row so the resume selects a live channel, but has not
 	// committed its tracking record or called Send yet.
-	lock, err := f.env.DB.Pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Release()
-	tx, err := lock.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(context.Background())
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id); err != nil {
-		t.Fatal(err)
-	}
+	tx := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id)
+	holderPID := int32(tx.Conn().PgConn().PID())
 	passDone := make(chan error, 1)
-	go func() { passDone <- f.env.App.Enforcer.Pass(ctx) }()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var blocked bool
-		if err := f.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-			AND query LIKE 'UPDATE sandboxes s SET billing_resume_command_id =%'
-			AND $1 = ANY(pg_blocking_pids(pid)))`, int32(lock.Conn().PgConn().PID())).Scan(&blocked); err != nil {
-			t.Fatal(err)
-		}
-		if blocked {
-			break
-		}
+	go func() { passDone <- f.env.App.Enforcer.Pass(t.Context()) }()
+	observeCtx, cancelObservation := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelObservation()
+	expected := fmt.Sprintf("the billing resume tracking update for sandbox %s blocked by backend %d", id, holderPID)
+	if err := pollFixtureLockWait(observeCtx, t, f.env.DB.Pool, expected, func(ctx context.Context, observer *pgx.Conn) (bool, error) {
 		select {
 		case err := <-passDone:
 			t.Fatalf("the billing pass returned before persisting the attempt: %v", err)
-		case <-ctx.Done():
-			t.Fatal("the resume did not wait for the sandbox row")
-		case <-tick.C:
+		default:
 		}
-	}
-
-	f.env.App.Service.Hub.Live(f.dev.ID).Close(errors.New("test closed the resume channel before queueing"))
-	if err := tx.Commit(ctx); err != nil {
+		var blocked bool
+		err := observer.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			AND query LIKE 'UPDATE sandboxes s SET billing_resume_command_id =%'
+			AND $1 = ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&blocked)
+		return blocked, err
+	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("observed %s", expected)
+
+	f.env.App.Service.Hub.Live(f.dev.ID).Close(errors.New("test closed the resume channel before queueing"))
+	finishFixtureLock(t, "commit", tx.Commit)
 	waitPass(t, passDone)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	var pending bool
 	if err := f.env.DB.Pool.QueryRow(ctx, "SELECT billing_resume_command_id IS NOT NULL FROM sandboxes WHERE sandbox_id = $1", id).Scan(&pending); err != nil {
 		t.Fatal(err)
@@ -918,8 +942,35 @@ func TestBillingResumeQueueRejectionClearsAttempt(t *testing.T) {
 	waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }
 
-const sandboxOrderLockTestKey = "hashtextextended('ownsand.sandbox-order:' || $1::text, 0)"
-const sandboxOrderObservationTimeout = 10 * time.Second
+const sandboxOrderLockTestPrefix = "'ownsand.sandbox-order:'"
+const sandboxOrderLockTestKey = "hashtextextended(" + sandboxOrderLockTestPrefix + " || $1::text, 0)"
+
+// expectSandboxOrderLocks counts the selected keys in one observation of pg_locks.
+func expectSandboxOrderLocks(t *testing.T, env *testenv.Env, sandboxIDs []string, want int) {
+	t.Helper()
+	const query = `
+WITH targets AS (
+    SELECT hashtextextended(` + sandboxOrderLockTestPrefix + ` || sandbox_id, 0) AS key
+    FROM unnest($1::text[]) AS sandbox_id
+)
+SELECT count(DISTINCT targets.key)
+FROM pg_locks JOIN targets ON classid::bigint = ((targets.key >> 32) & 4294967295)
+                         AND objid::bigint = (targets.key & 4294967295)
+WHERE locktype = 'advisory'
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND objsubid = 1 AND mode = 'ExclusiveLock' AND granted
+`
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	var got int
+	if err := env.DB.Pool.QueryRow(ctx, query, sandboxIDs).Scan(&got); err != nil {
+		t.Fatalf("read the selected sandbox ordering locks: %v", err)
+	}
+	if got != want {
+		t.Fatalf("simultaneous sandbox ordering locks = %d, want %d", got, want)
+	}
+	t.Logf("simultaneous sandbox ordering locks = %d", got)
+}
 
 // PostgreSQL stores the high and low halves of a bigint advisory key in
 // classid and objid. objsubid distinguishes it from the two-integer key form.
@@ -940,11 +991,18 @@ WITH target_locks AS (
 // receives the target resume and before a caller can try to take the lock.
 func sandboxOrderLockHolder(t *testing.T, env *testenv.Env, sandboxID string) int32 {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), sandboxOrderObservationTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
+	expected := fmt.Sprintf("the billing resume's ordering lock holder for sandbox %s", sandboxID)
 	var pid int32
-	if err := env.DB.Pool.QueryRow(ctx, sandboxOrderTestLocks+"SELECT pid FROM target_locks WHERE granted", sandboxID).Scan(&pid); err != nil {
-		t.Fatalf("find the billing resume's ordering lock holder for sandbox %s: %v", sandboxID, err)
+	if err := pollFixtureLockWait(ctx, t, env.DB.Pool, expected, func(ctx context.Context, observer *pgx.Conn) (bool, error) {
+		err := observer.QueryRow(ctx, sandboxOrderTestLocks+"SELECT pid FROM target_locks WHERE granted", sandboxID).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	return pid
 }
@@ -953,53 +1011,69 @@ func sandboxOrderLockHolder(t *testing.T, env *testenv.Env, sandboxID string) in
 // connection. Each phase starts only one operation that can wait for this key.
 func waitSandboxOrderBlocked[T any](t *testing.T, env *testenv.Env, sandboxID string, holderPID int32, operation string, done <-chan T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), sandboxOrderObservationTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
+	if err := observeSandboxOrderBlocked(ctx, t, env.DB.Pool, sandboxID, holderPID, operation, done); err != nil {
+		t.Fatal(err)
+	}
+}
 
+func observeSandboxOrderBlocked[T any](ctx context.Context, t *testing.T, pool *pgxpool.Pool, sandboxID string, holderPID int32, operation string, done <-chan T) error {
+	t.Helper()
 	const query = sandboxOrderTestLocks + `
 SELECT pid FROM target_locks
 WHERE NOT granted AND $2 = ANY(pg_blocking_pids(pid))
   AND EXISTS (SELECT 1 FROM target_locks WHERE granted AND pid = $2)
 `
-	for ctx.Err() == nil {
+	expected := fmt.Sprintf("%s waiting on the ordering lock for sandbox %s (holder %d)", operation, sandboxID, holderPID)
+	var waiterPID int32
+	if err := pollFixtureLockWait(ctx, t, pool, expected, func(ctx context.Context, observer *pgx.Conn) (bool, error) {
 		select {
 		case outcome := <-done:
 			t.Fatalf("%s finished before waiting on the ordering lock for sandbox %s: %+v", operation, sandboxID, outcome)
-		case <-ctx.Done():
-			continue
-		case <-tick.C:
+		default:
 		}
-
-		var waiterPID int32
-		err := env.DB.Pool.QueryRow(ctx, query, sandboxID, holderPID).Scan(&waiterPID)
-		switch {
-		case err == nil:
-			t.Logf("%s waits on the ordering lock for sandbox %s (backend %d blocked by %d)", operation, sandboxID, waiterPID, holderPID)
-			return
-		case ctx.Err() == nil && !errors.Is(err, pgx.ErrNoRows):
-			t.Fatalf("observe the ordering lock wait for %s on sandbox %s: %v", operation, sandboxID, err)
+		err := observer.QueryRow(ctx, query, sandboxID, holderPID).Scan(&waiterPID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
 		}
+		return err == nil, err
+	}); err != nil {
+		return err
 	}
-	t.Fatalf("timed out waiting for %s to block on the ordering lock for sandbox %s (holder %d): %v", operation, sandboxID, holderPID, ctx.Err())
+	t.Logf("%s waits on the ordering lock for sandbox %s (backend %d blocked by %d)", operation, sandboxID, waiterPID, holderPID)
+	return nil
+}
+
+func newSandboxOrderTestPool(t *testing.T, cfg *pgxpool.Config, maxConns int32) *pgxpool.Pool {
+	t.Helper()
+	cfg.MaxConns = maxConns
+	cfg.MinConns = min(cfg.MinConns, maxConns)
+	cfg.MinIdleConns = min(cfg.MinIdleConns, maxConns)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal("create sandbox ordering fixture pool")
+	}
+	return pool
 }
 
 // holdSandboxOrderLock takes the Postgres advisory lock that serializes the
 // caller pause and the billing worker of one sandbox, as another API
 // instance in the middle of its own critical section would hold it, and
 // returns the holder PID and the function that releases it.
-func holdSandboxOrderLock(t *testing.T, env *testenv.Env, sandboxID string) (int32, func()) {
+func holdSandboxOrderLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (int32, func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), sandboxOrderObservationTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
-	conn, err := env.DB.Pool.Acquire(ctx)
+	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("connect sandbox ordering lock holder")
 	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock("+sandboxOrderLockTestKey+")", sandboxID); err != nil {
 		// PostgreSQL may have granted the lock before the query failed.
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
 		defer cancel()
 		_ = conn.Hijack().Close(closeCtx)
 		t.Fatal(err)
@@ -1007,11 +1081,11 @@ func holdSandboxOrderLock(t *testing.T, env *testenv.Env, sandboxID string) (int
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
 			defer cancel()
 			var unlocked bool
 			if err := conn.QueryRow(ctx, "SELECT pg_advisory_unlock("+sandboxOrderLockTestKey+")", sandboxID).Scan(&unlocked); err != nil || !unlocked {
-				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
 				defer closeCancel()
 				_ = conn.Hijack().Close(closeCtx)
 				t.Errorf("release the sandbox ordering lock: unlocked=%v err=%v", unlocked, err)
@@ -1055,7 +1129,7 @@ func TestSandboxOrderLockQueryFailureClosesConnection(t *testing.T) {
 			}
 			t.Log(poolClosed)
 		})
-		holdSandboxOrderLock(t, &testenv.Env{DB: &db.DB{Pool: pool}}, sandboxID)
+		holdSandboxOrderLock(t, pool, sandboxID)
 		t.Fatal("the sandbox ordering lock query succeeded while another session held the lock")
 	}
 
@@ -1102,31 +1176,79 @@ func TestSandboxOrderLockQueryFailureClosesConnection(t *testing.T) {
 func TestSandboxOrderLockQuerySuccessReleasesConnection(t *testing.T) {
 	t.Parallel()
 	database := dbtest.New(t)
-	env := &testenv.Env{DB: database}
+	holderPool := newSandboxOrderTestPool(t, database.Pool.Config(), 1)
+	t.Cleanup(holderPool.Close)
 	const sandboxID = "lock-query-success"
 
-	observer, err := database.Pool.Acquire(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(observer.Release)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	assertLockAvailable := func(t *testing.T, want bool) {
 		t.Helper()
+		observer, err := pgx.ConnectConfig(ctx, database.Pool.Config().ConnConfig)
+		if err != nil {
+			t.Fatal("connect sandbox ordering lock cleanup observer")
+		}
+		defer closeFixtureLockConn(t, observer)
 		var available bool
-		err := observer.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock("+sandboxOrderLockTestKey+")", sandboxID).Scan(&available)
+		err = observer.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+sandboxOrderLockTestKey+")", sandboxID).Scan(&available)
 		if err != nil || available != want {
 			t.Fatalf("sandbox ordering lock available = %v, error = %v, want %v", available, err, want)
 		}
 	}
 	t.Run("explicit release", func(t *testing.T) {
-		_, release := holdSandboxOrderLock(t, env, sandboxID)
+		_, release := holdSandboxOrderLock(t, holderPool, sandboxID)
 		assertLockAvailable(t, false)
 		release()
 		assertLockAvailable(t, true)
 	})
 	t.Run("test cleanup", func(t *testing.T) {
-		holdSandboxOrderLock(t, env, sandboxID)
+		holdSandboxOrderLock(t, holderPool, sandboxID)
 		assertLockAvailable(t, false)
+	})
+	assertLockAvailable(t, true)
+
+	t.Run("observation deadline", func(t *testing.T) {
+		holderPool := newSandboxOrderTestPool(t, database.Pool.Config(), 1)
+		t.Cleanup(holderPool.Close)
+		holderPID, _ := holdSandboxOrderLock(t, holderPool, sandboxID)
+		observeCtx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		err := observeSandboxOrderBlocked[error](observeCtx, t, database.Pool, sandboxID, holderPID, "absent waiter", nil)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
+			t.Fatalf("observation returned %v, want a deadline for the absent waiter", err)
+		}
+		t.Log(err)
+		// Leave the lock held so cleanup must release it.
+	})
+	assertLockAvailable(t, true)
+
+	t.Run("observation with a full pool", func(t *testing.T) {
+		holderPID, release := holdSandboxOrderLock(t, holderPool, sandboxID)
+		appPool := newSandboxOrderTestPool(t, database.Pool.Config(), 2)
+		t.Cleanup(appPool.Close)
+		waiter, err := appPool.Acquire(ctx)
+		if err != nil {
+			t.Fatal("acquire the waiter checkout")
+		}
+		defer waiter.Release()
+		spare, err := appPool.Acquire(ctx)
+		if err != nil {
+			t.Fatal("acquire the second checkout")
+		}
+		defer spare.Release()
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := waiter.Exec(ctx, "SELECT pg_advisory_xact_lock("+sandboxOrderLockTestKey+")", sandboxID)
+			done <- err
+		}()
+		if err := observeSandboxOrderBlocked[error](ctx, t, appPool, sandboxID, holderPID, "staged waiter", nil); err != nil {
+			t.Error(err)
+		}
+		release()
+		if err := <-done; err != nil {
+			t.Errorf("waiter could not take the lock after release: %v", err)
+		}
 	})
 	assertLockAvailable(t, true)
 }
@@ -1142,7 +1264,12 @@ func TestCallerPauseWaitsForTheSandboxOrderLock(t *testing.T) {
 	adopted, control := f.create(t), f.create(t)
 	f.suspendAll(t, adopted, control)
 
-	holderPID, release := holdSandboxOrderLock(t, f.env, adopted)
+	// Keep the synthetic lock holder off the pool that the RPCs use.
+	poolMax := f.env.DB.Pool.Config().MaxConns
+	t.Logf("synthetic-holder application pool maximum = %d", poolMax)
+	holderPool := newSandboxOrderTestPool(t, f.env.DB.Pool.Config(), 1)
+	t.Cleanup(holderPool.Close)
+	holderPID, release := holdSandboxOrderLock(t, holderPool, adopted)
 	out := pauseAsync(t.Context(), f.org.OwnerClient, f.org.ID, adopted)
 	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "caller pause", out)
 	release()
@@ -1158,17 +1285,24 @@ func TestCallerPauseWaitsForTheSandboxOrderLock(t *testing.T) {
 	if _, err := f.env.DB.Pool.Exec(context.Background(), "UPDATE sandboxes SET paused_by_billing = true WHERE sandbox_id = $1", adopted); err != nil {
 		t.Fatal(err)
 	}
-	holderPID, release = holdSandboxOrderLock(t, f.env, adopted)
+	holderPID, release = holdSandboxOrderLock(t, holderPool, adopted)
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
 	passDone := make(chan error, 1)
 	go func() { passDone <- f.env.App.Enforcer.Pass(t.Context()) }()
 	waitSandboxOrderBlocked(t, f.env, adopted, holderPID, "billing resume", passDone)
-	waitState(t, f.org.OwnerClient, f.org.ID, control, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	// With two ordering slots, the control can finish while the target
+	// waits. With one slot, the target can occupy it until release.
+	if poolMax >= 4 {
+		waitState(t, f.org.OwnerClient, f.org.ID, control, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	}
 	if _, err := f.env.DB.Pool.Exec(context.Background(), "UPDATE sandboxes SET paused_by_billing = false WHERE sandbox_id = $1", adopted); err != nil {
 		t.Fatal(err)
 	}
 	release()
 	waitPass(t, passDone)
+	if poolMax < 4 {
+		waitState(t, f.org.OwnerClient, f.org.ID, control, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	}
 	if got := resumeCommands(f.agent, adopted); got != 0 {
 		t.Fatalf("resume commands for the sandbox whose mark was cleared = %d, want 0", got)
 	}

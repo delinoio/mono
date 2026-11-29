@@ -150,14 +150,14 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	// Snapshots of an earlier helper process are unreachable: no read_id
 	// state survives a restart.
 	if err := clearReadRoot(root, logger); err != nil {
-		return nil, fmt.Errorf("guest: clear read snapshots: %w", err)
+		return nil, fmt.Errorf("guest: clear read snapshots: %w", pathFree(err))
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("guest: create read snapshot directory: %w", err)
+		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
 	dir, err := os.MkdirTemp(root, snapshotDirPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("guest: create read snapshot directory: %w", err)
+		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
 	return &readManager{
 		stop:      make(chan struct{}),
@@ -175,7 +175,8 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 // read manager.
 const snapshotDirPrefix = "snapshots-"
 
-// begin registers one call for readID. The first call starts the snapshot.
+// begin registers one call for readID. The first call starts a worker to
+// settle any pending removal and prepare the snapshot.
 func (m *readManager) begin(readID, path string) (*readEntry, error) {
 	if err := checkGuestPath(path); err != nil {
 		return nil, err
@@ -199,19 +200,6 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 		e.open++
 		return e, nil
 	}
-	// The new snapshot uses the same path as an earlier failed or expired
-	// snapshot. Settle its pending removal before reusing the path.
-	if removal != nil {
-		m.wg.Add(1)
-		m.removeSnapshot(readID, removal)
-		m.wg.Done()
-		if m.closed {
-			return nil, errReadsClosed()
-		}
-		if removal.failed {
-			return nil, errReadRemovalPending()
-		}
-	}
 	e := &readEntry{
 		path:     nativePath(path),
 		snapshot: filepath.Join(m.dir, readID),
@@ -219,9 +207,14 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 		open:     1,
 	}
 	m.entries[readID] = e
+	// Reserve the old path before starting the worker. Other callers still
+	// get unavailable while the previous snapshot is being removed.
+	if removal != nil {
+		removal.active = true
+	}
 	// Add under mu, so that close never waits while a worker is added.
 	m.wg.Add(1)
-	go m.prepare(readID, e)
+	go m.prepare(readID, e, removal)
 	return e, nil
 }
 
@@ -286,10 +279,31 @@ func (m *readManager) end(readID string, e *readEntry) {
 // prepare makes the snapshot and publishes the result. It publishes under
 // m.mu so that cleanup is recorded before the last call can forget the
 // failed entry. If the last call already ended, prepare forgets the entry.
-func (m *readManager) prepare(readID string, e *readEntry) {
+func (m *readManager) prepare(readID string, e *readEntry, removal *readRemoval) {
 	defer m.wg.Done()
-	kind, size, created, err := m.makeSnapshot(e.path, e.snapshot)
+	var kind SnapshotKind
+	var size int64
+	var created bool
+	var err error
 	m.mu.Lock()
+	if removal != nil {
+		if m.closed {
+			removal.active = false
+			err = errReadsClosed()
+		} else {
+			m.removeSnapshot(readID, removal)
+			if m.closed {
+				err = errReadsClosed()
+			} else if removal.failed {
+				err = errReadRemovalPending()
+			}
+		}
+	}
+	if err == nil {
+		m.mu.Unlock()
+		kind, size, created, err = m.makeSnapshot(e.path, e.snapshot)
+		m.mu.Lock()
+	}
 	if m.closed {
 		err = errReadsClosed()
 	} else if err == nil && m.entries[readID] != e {
@@ -302,7 +316,7 @@ func (m *readManager) prepare(readID string, e *readEntry) {
 		// makeSnapshot has closed its handles. Only remove a file that it
 		// created, and track a failed removal before publishing the error.
 		if created {
-			removal := &readRemoval{path: e.snapshot}
+			removal := &readRemoval{path: e.snapshot, active: true}
 			m.pending[readID] = removal
 			m.removeSnapshot(readID, removal)
 			if m.closed {
@@ -448,12 +462,10 @@ func sourceUnchanged(before os.FileInfo, in *os.File, src string) bool {
 	return true
 }
 
-// removeSnapshot starts an idle pending removal. The caller holds m.mu on
-// entry and return and accounts for the work in m.wg. Keep the path reserved
-// while the mutex is unlocked for I/O.
+// removeSnapshot performs a reserved removal. The caller sets removal.active,
+// holds m.mu on entry and return, and accounts for the work in m.wg.
 func (m *readManager) removeSnapshot(readID string, removal *readRemoval) {
 	retry := removal.failed
-	removal.active = true
 	m.mu.Unlock()
 	remove := m.removeFile
 	if remove == nil {
@@ -525,6 +537,7 @@ func (m *readManager) sweep(now time.Time) {
 		if m.pending[id] != removal || removal.active || m.entries[id] != nil {
 			continue
 		}
+		removal.active = true
 		m.wg.Add(1)
 		m.removeSnapshot(id, removal)
 		m.wg.Done()

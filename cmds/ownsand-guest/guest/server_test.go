@@ -62,7 +62,7 @@ func newHarness(t *testing.T, mutate func(*Config)) *harness {
 		cfg.StateDir = t.TempDir()
 	}
 	// A caller may pass the state directory of an earlier server.
-	srv, err := newAfterRelease(cfg)
+	srv, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

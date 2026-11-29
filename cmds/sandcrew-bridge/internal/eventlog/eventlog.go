@@ -68,6 +68,7 @@ type Log struct {
 	inputs   map[string]struct{}
 	dirty    bool
 	failed   bool
+	sealed   bool // local to this bridge process
 }
 
 // Open opens or creates the log at path. It reads the existing lines to
@@ -182,9 +183,13 @@ func (l *Log) LastSequence() uint64 {
 // appends it to the log and writes it to stdout. A turn_ended event is
 // synced to disk. After a failed append and its retries, Append writes a
 // bridge_error EVENT_LOG_WRITE_FAILED to stdout and returns ErrWriteFailed.
+// After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.sealed {
+		return nil
+	}
 	if l.failed {
 		return ErrWriteFailed
 	}
@@ -220,7 +225,10 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	l.offset = event.LogEndOffset
 	l.dirty = true
 	l.rememberInput(event)
-	if _, ok := event.GetEvent().(*sandcrewv1.BridgeEvent_TurnEnded); ok {
+	switch event.GetEvent().(type) {
+	case *sandcrewv1.BridgeEvent_AgentExited:
+		l.sealed = true
+	case *sandcrewv1.BridgeEvent_TurnEnded:
 		l.syncLocked()
 	}
 	l.writeStdout(line)
@@ -229,10 +237,14 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 
 // WriteStdoutOnly writes event to stdout only, with the sequence and the
 // log end offset of the last logged event. It is used for
-// credential_update, which never enters the log.
+// credential_update, which never enters the log. After agent_exited or
+// Close, it discards later events.
 func (l *Log) WriteStdoutOnly(event *sandcrewv1.BridgeEvent) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.sealed {
+		return nil
+	}
 	event.Sequence = l.sequence
 	event.LogEndOffset = l.offset
 	event.Time = timestamppb.New(l.opts.Now())
@@ -270,6 +282,7 @@ func (l *Log) RunSyncer(ctx context.Context) {
 func (l *Log) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sealed = true
 	l.syncLocked()
 	return l.file.Close()
 }

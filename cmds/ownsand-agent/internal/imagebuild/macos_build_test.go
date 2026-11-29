@@ -88,7 +88,7 @@ func testMacOSImagePublication(t *testing.T, previous, cancelAfterBoot bool, wan
 			return []byte(emptyDiskInventory), nil
 		}
 		mountPoints := func() ([]string, error) { return nil, nil }
-		err := withMacOSBuildDir(gated, dir, slog.Default(), run, mountPoints, func(build string) error {
+		err := withMacOSBuildDir(gated, dir, Options{IPSW: ipsw}, slog.Default(), run, mountPoints, func(build string) error {
 			writeMacOSFixture(t, build, "staged")
 			err := finishMacOSImage(gated, dir, images.Metadata{GuestOS: guestOS}, "", func() (string, error) {
 				if cancelAfterBoot {

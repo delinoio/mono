@@ -47,6 +47,9 @@ type (
 // integration, so SandRun cannot queue its demand.
 var ErrNoProfile = errors.New("no runner profile names the agent integration")
 
+// ErrNoActiveLink reports that the required OwnSand link cannot dispatch.
+var ErrNoActiveLink = errors.New("no active OwnSand link")
+
 // DirectDemand is demand that a vendor pushed to sandrun: a Claude Code spawn
 // request or an OpenAI environment connection. SandRun claims nothing at the
 // vendor; the claim row only records the vendor identity of the request,
@@ -69,8 +72,13 @@ type DirectDemand struct {
 	// Repeat, any earlier request of the vendor request makes the demand a
 	// duplicate.
 	Repeat bool
+	// RequiredLinkID is the OwnSand link that must remain dispatchable
+	// through the creation of new demand. Empty skips this check.
+	RequiredLinkID string
 	// MaxQueueWait caps the profile's maximum queue wait (zero: no cap).
 	MaxQueueWait time.Duration
+	// CheckAdmission runs under the demand lock before reading or creating a claim.
+	CheckAdmission func(ctx context.Context, tx pgx.Tx) error
 	// Store runs in the transaction right after the request was created,
 	// for example to store the encrypted Claude Code work order.
 	Store func(ctx context.Context, tx pgx.Tx, req *work.Request) error
@@ -81,14 +89,16 @@ type DirectDemand struct {
 // an open request of the vendor request exists, or, without Repeat, when
 // any request of it exists: a repeated delivery never creates a second
 // request. It fails with ErrNoProfile when no profile names the
-// integration. The caller calls Service.WorkChanged after the commit.
+// integration, or with ErrNoActiveLink when the required link cannot
+// dispatch. The caller calls Service.WorkChanged after the commit.
 func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integration.Integration, d DirectDemand) (*work.Request, bool, error) {
-	// Serialize the claim lookup and source-key selection for one demand.
-	// The lock ends with the caller's transaction, after any Store callback.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(
-		hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
-		in.OrganizationID, int16(in.Vendor), d.VendorRequestID); err != nil {
+	if err := LockDirectDemand(ctx, tx, in, d.VendorRequestID); err != nil {
 		return nil, false, err
+	}
+	if d.CheckAdmission != nil {
+		if err := d.CheckAdmission(ctx, tx); err != nil {
+			return nil, false, err
+		}
 	}
 	c, req, err := h.latestClaim(ctx, tx, in.OrganizationID, in.Vendor, d.VendorRequestID)
 	if err != nil {
@@ -104,7 +114,7 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 	if profileID == "" {
 		return nil, false, ErrNoProfile
 	}
-	p, err := h.lockDemandProfile(ctx, tx, in, profileID)
+	p, err := h.lockDemandProfile(ctx, tx, in, profileID, d.RequiredLinkID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -133,6 +143,15 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 		}
 	}
 	return r, true, nil
+}
+
+// LockDirectDemand serializes admission and cancellation for a vendor
+// demand in an organization until the transaction ends.
+func LockDirectDemand(ctx context.Context, tx pgx.Tx, in integration.Integration, vendorRequestID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(
+		hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
+		in.OrganizationID, int16(in.Vendor), vendorRequestID)
+	return err
 }
 
 // LatestClaim returns the newest claim of a vendor request of an

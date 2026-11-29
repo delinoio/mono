@@ -14,6 +14,7 @@ import {
   BillingPhase,
   BillingService,
   type GetBillingStatusRequest,
+  type GetBillingStatusResponse,
   type GetBillingUsageResponse,
   type LinkBillingAccountRequest,
   type ListLinkableBillingAccountsResponse,
@@ -46,9 +47,11 @@ import type {
 import {
   CreateSandboxRequestSchema,
   SandboxSourceSchema,
+  SandboxService,
   type CreateSandboxRequest,
   type CreateSandboxResponse,
   type GetSandboxResponse,
+  type ListSandboxesRequest,
   type ListSandboxesResponse,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import type {
@@ -63,6 +66,7 @@ import {
   MOCK_USER,
   MockBillingState,
 } from "../src/mock/mock-api.ts";
+import { createApiTransport } from "../src/api.ts";
 import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
@@ -72,6 +76,11 @@ import {
 } from "./sandbox-last-known-state-fixture.ts";
 import { sandboxDeviceFilterTransport } from "./sandbox-device-filter-fixture.ts";
 import { browserSandboxTransitionMock } from "./sandbox-transition-mock.ts";
+import {
+  FIRST_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_SNAPSHOT_ID,
+  SNAPSHOT_COLLISION_FIXTURE,
+} from "./snapshot-row-fixture.ts";
 
 const lists = {
   ListApiKeys: { field: "apiKeys", firstPageSize: 1 },
@@ -147,8 +156,7 @@ async function holdOrganizationRefreshStep(step: "list" | "mutation") {
   sessionStorage.setItem(key, "released");
 }
 
-function holdTemplateRequest(request: "first-page" | "create") {
-  const key = `ownsand-e2e-template-${request}`;
+function holdRequest(key: string) {
   return new Promise<void>((resolve) => {
     window.addEventListener(`${key}-release`, () => resolve(), { once: true });
     sessionStorage.setItem(key, "held");
@@ -222,19 +230,24 @@ function billingUsageRefreshTransport(userId?: string): Transport {
   const base = createBaseMock({ userId });
   const client = createClient(BillingService, base);
   const usageResult = "ownsand-e2e-billing-usage-result";
+  window.relinkBillingUsageAccount = async () => {
+    await client.unlinkBillingAccount({ organizationId: MOCK_IDS.acme });
+    await client.linkBillingAccount({
+      organizationId: MOCK_IDS.acme,
+      billingAccountId: MOCK_IDS.labBillingAccount,
+    });
+  };
   return {
     ...base,
     async unary(method, ...rest) {
-      if (
-        method.name === "GetBillingStatus" &&
-        sessionStorage.getItem("ownsand-e2e-billing-relink") === "true"
-      ) {
-        sessionStorage.removeItem("ownsand-e2e-billing-relink");
-        await client.unlinkBillingAccount({ organizationId: MOCK_IDS.acme });
-        await client.linkBillingAccount({
-          organizationId: MOCK_IDS.acme,
-          billingAccountId: MOCK_IDS.labBillingAccount,
-        });
+      if (method.name === "GetBillingStatus") {
+        const response = await base.unary(method, ...rest);
+        const status = response.message as GetBillingStatusResponse;
+        recordToken(
+          "ownsand-e2e-billing-usage-status-reads",
+          status.billingAccountId ?? "",
+        );
+        return response;
       }
       if (method.name === "UnlinkBillingAccount") {
         const request = rest[3] as UnlinkBillingAccountRequest;
@@ -245,6 +258,7 @@ function billingUsageRefreshTransport(userId?: string): Transport {
       }
       if (method.name !== "GetBillingUsage") return base.unary(method, ...rest);
 
+      recordToken("ownsand-e2e-billing-usage-reads", method.name);
       if (sessionStorage.getItem(usageResult) === "hold") {
         await new Promise<void>((resolve) => {
           window.addEventListener(`${usageResult}-release`, () => resolve(), {
@@ -318,10 +332,17 @@ type AgentPolicyUpdate = Partial<
 
 declare global {
   interface Window {
+    relinkBillingUsageAccount?: () => Promise<void>;
     agentPolicyFixture: {
       get(): Promise<string>;
       update(input: AgentPolicyUpdate): Promise<Code | null>;
     };
+  }
+}
+
+declare global {
+  interface Window {
+    pauseBillingSandbox?: () => Promise<void>;
   }
 }
 
@@ -456,13 +477,18 @@ export function createMockTransport(): Transport {
     sessionStorage.getItem("ownsand-e2e-restore-devices") === "true";
   const pageInvitations = methodName === "ListInvitations";
   const pageSources = methodName === "SnapshotSources";
+  const snapshotSourceContinuation = "ownsand-e2e-snapshot-source-continuation";
+  const pageCollidingSnapshots =
+    pageSources &&
+    sessionStorage.getItem(snapshotSourceContinuation) === "hold";
   const templateSourceStateKey = "ownsand-e2e-template-source-state";
   const refreshTemplateSource =
     sessionStorage.getItem(templateSourceStateKey) !== null;
   let templateSource: Snapshot | undefined;
   const pageBilling = methodName === "ListLinkableBillingAccounts";
-  const holdTemplateFirstPage =
-    sessionStorage.getItem("ownsand-e2e-template-first-page") === "hold";
+  const templateFirstPage = "ownsand-e2e-template-first-page";
+  const holdTemplateCreate =
+    sessionStorage.getItem(templateFirstPage) === "hold";
   let heldTemplateFirstPage = false;
   const credentialList = sessionStorage.getItem(
     "ownsand-e2e-credential-method",
@@ -494,7 +520,13 @@ export function createMockTransport(): Transport {
   let credentialCreated = false;
   let heldRefresh = false;
   const createResponse = sessionStorage.getItem("ownsand-e2e-create-response");
+  const sandboxListHoldKey = "ownsand-e2e-hold-sandbox-list";
+  const sandboxListScope = sessionStorage.getItem(sandboxListHoldKey);
+  const sandboxListDeviceCalls = `${sandboxListHoldKey}-devices`;
+  let heldSandboxList = false;
   const creates: { request: string; sandboxId: string }[] = [];
+  const snapshotCollision =
+    sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
   const mock = browserSandboxTransitionMock(
     createBaseMock({
@@ -519,8 +551,15 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots: pageSources ? 200 : 0,
-      extraTemplates: pageSources && !refreshTemplateSource ? 200 : 0,
+      extraSnapshots: pageSources && !pageCollidingSnapshots ? 200 : 0,
+      extraSnapshotIds:
+        snapshotCollision || pageCollidingSnapshots
+          ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
+          : undefined,
+      extraTemplates:
+        pageSources && !pageCollidingSnapshots && !refreshTemplateSource
+          ? 200
+          : 0,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
             const index = 201 - i;
@@ -577,14 +616,105 @@ export function createMockTransport(): Transport {
   const base = lastKnownStateCase
     ? withLastKnownState(organizationMock, lastKnownStateCase.lastKnownState)
     : organizationMock;
+  if (billingSeed === "suspended") {
+    // The console hides Pause for an already paused sandbox. Simulate a
+    // caller that invokes PauseSandbox directly against the same transport.
+    window.pauseBillingSandbox = async () => {
+      await createClient(SandboxService, base).pauseSandbox({
+        organizationId: MOCK_IDS.acme,
+        sandboxId: MOCK_IDS.runningSandbox,
+      });
+    };
+  }
   const earlierAcceptance = createRouterTransport((router) => {
     router.rpc(MemberService.method.acceptInvitation, () => ({
       organization: { organizationId: MOCK_IDS.acme },
     }));
   });
+  const binaryDetail = createApiTransport(
+    window.location.origin,
+    async () => "e2e-detail-token",
+  );
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      if (
+        snapshotCollision &&
+        (method.name === "DeleteSnapshot" ||
+          method.name === "ExportSnapshot" ||
+          method.name === "CreateTemplate")
+      ) {
+        const { organizationId, snapshotId } = input as {
+          organizationId: string;
+          snapshotId: string;
+        };
+        const key = `${SNAPSHOT_COLLISION_FIXTURE}-requests`;
+        const requests = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+        requests.push({ method: method.name, organizationId, snapshotId });
+        sessionStorage.setItem(key, JSON.stringify(requests));
+      }
+      if (
+        (method.name === "GetSandbox" || method.name === "GetDevice") &&
+        sessionStorage.getItem("ownsand-e2e-empty-detail") === method.name
+      ) {
+        return binaryDetail.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      }
+      if (sandboxListScope && method.name === "ListDevices") {
+        const { organizationId, pageToken = "" } = input as {
+          organizationId: string;
+          pageToken?: string;
+        };
+        if (sandboxListScope.startsWith(`${organizationId}:`)) {
+          recordToken(sandboxListDeviceCalls, pageToken);
+        }
+      }
+      if (sandboxListScope && method.name === "ListSandboxes") {
+        const {
+          organizationId,
+          includeEnded = false,
+          pageToken = "",
+        } = input as ListSandboxesRequest;
+        if (
+          !pageToken &&
+          sandboxListScope === `${organizationId}:${includeEnded}`
+        ) {
+          const response = await base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          if (!signal?.aborted) {
+            recordToken(`${sandboxListHoldKey}-requests`, pageToken);
+            if (!heldSandboxList) {
+              heldSandboxList = true;
+              // Prepare the response now so it cannot include a later create.
+              await new Promise<void>((resolve) => {
+                window.addEventListener(
+                  `${sandboxListHoldKey}-release`,
+                  () => resolve(),
+                  { once: true },
+                );
+                sessionStorage.setItem(`${sandboxListHoldKey}-state`, "held");
+              });
+              sessionStorage.setItem(
+                `${sandboxListHoldKey}-state`,
+                signal?.aborted ? "aborted" : "released",
+              );
+            }
+          }
+          return response;
+        }
+      }
       if (method.name === "ListSnapshots" || method.name === "ListTemplates") {
         const key = `ownsand-e2e-hold-initial-${method.name}`;
         const state = sessionStorage.getItem(key);
@@ -621,6 +751,17 @@ export function createMockTransport(): Transport {
           }
           return response;
         }
+      }
+      const writeKey = `ownsand-e2e-hold-write-${method.name}`;
+      if (sessionStorage.getItem(writeKey) === "hold") {
+        await holdRequest(writeKey);
+        if (sessionStorage.getItem(writeKey) === "denied") {
+          throw new ConnectError(
+            "Snapshot action denied",
+            Code.PermissionDenied,
+          );
+        }
+        sessionStorage.setItem(writeKey, "released");
       }
       const staleTemplateDelete = "ownsand-e2e-stale-template-delete";
       if (
@@ -660,7 +801,11 @@ export function createMockTransport(): Transport {
           },
         };
       }
-      if (holdTemplateFirstPage && method.name === "ListTemplates") {
+      if (
+        method.name === "ListTemplates" &&
+        (heldTemplateFirstPage ||
+          sessionStorage.getItem(templateFirstPage) === "hold")
+      ) {
         const response = await base.unary(
           method,
           signal,
@@ -677,15 +822,12 @@ export function createMockTransport(): Transport {
 
         heldTemplateFirstPage = true;
         // Deliver the pre-create page even after cancellation.
-        await holdTemplateRequest("first-page");
-        sessionStorage.setItem("ownsand-e2e-template-first-page", "delivered");
-        return {
-          ...response,
-          message: { ...response.message, templates: [], nextPageToken: "" },
-        };
+        await holdRequest(templateFirstPage);
+        sessionStorage.setItem(templateFirstPage, "delivered");
+        return response;
       }
-      if (holdTemplateFirstPage && method.name === "CreateTemplate") {
-        await holdTemplateRequest("create");
+      if (holdTemplateCreate && method.name === "CreateTemplate") {
+        await holdRequest("ownsand-e2e-template-create");
         return base.unary(
           method,
           signal,
@@ -1201,7 +1343,7 @@ export function createMockTransport(): Transport {
           throw new ConnectError("Response lost", Code.Unavailable);
         }
         if (creates.length > 1 || createResponse === "valid") return response;
-        if (createResponse === "held") {
+        if (createResponse === "held" || createResponse === "held-valid") {
           await new Promise<void>((resolve) => {
             window.addEventListener(
               "ownsand-e2e-release-create",
@@ -1210,6 +1352,7 @@ export function createMockTransport(): Transport {
             );
           });
         }
+        if (createResponse === "held-valid") return response;
         return {
           ...response,
           message: {
@@ -1258,9 +1401,21 @@ export function createMockTransport(): Transport {
           signal,
           timeout,
           header,
-          input,
+          pageCollidingSnapshots && method.name === "ListSnapshots"
+            ? { ...input, pageSize: 2 }
+            : input,
           contextValues,
         );
+        if (
+          pageCollidingSnapshots &&
+          method.name === "ListSnapshots" &&
+          pageToken !== "" &&
+          !signal?.aborted &&
+          sessionStorage.getItem(snapshotSourceContinuation) === "hold"
+        ) {
+          await holdRequest(snapshotSourceContinuation);
+          sessionStorage.setItem(snapshotSourceContinuation, "released");
+        }
         if (sourceState !== null) {
           const page = response.message as unknown as ListSnapshotsResponse;
           if (pageToken !== "") {

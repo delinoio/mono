@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,6 +81,39 @@ func TestRunAcceptsASCIICaseFoldedLogLevel(t *testing.T) {
 		if !strings.Contains(stderr, "invalid clock mode") {
 			t.Errorf("log level %q: stderr %q does not reach the clock check", level, stderr)
 		}
+	}
+}
+
+func TestRunWriteRecordDirectoryFailureOmitsPath(t *testing.T) {
+	const marker = "private-guest-state"
+	stateDir := filepath.Join(t.TempDir(), marker)
+	if err := os.Mkdir(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "writes"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stderr := runCapturingStderr(t, []string{
+		"--listen", "tcp://127.0.0.1:0", "--state-dir", stateDir,
+		"--clock", "ignore", "--log-level", "error",
+	})
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1; stderr %q", code, stderr)
+	}
+	var record map[string]string
+	if err := json.Unmarshal([]byte(stderr), &record); err != nil {
+		t.Fatalf("decode startup diagnostic: %v; stderr %q", err, stderr)
+	}
+	if record["level"] != "ERROR" || record["msg"] != "start failed" {
+		t.Fatalf("unexpected startup diagnostic: %v", record)
+	}
+	want := "guest: create write record directory: " + syscall.ENOTDIR.Error()
+	if record["error"] != want {
+		t.Errorf("startup error = %q, want %q", record["error"], want)
+	}
+	if strings.Contains(stderr, marker) {
+		t.Errorf("startup diagnostic contains the state path: %q", stderr)
 	}
 }
 

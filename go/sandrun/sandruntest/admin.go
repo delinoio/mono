@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -281,6 +284,11 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 		return nil, err
 	}
 	s.orgs = slices.DeleteFunc(s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == orgID })
+	s.profiles = slices.DeleteFunc(s.profiles, func(profile *sandrunv1.RunnerProfile) bool {
+		return profile.GetOrganizationId() == orgID
+	})
+	delete(s.links, orgID)
+	delete(s.linkKeys, orgID)
 	execScopes := make(map[string]*sessionExecs)
 	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
 		if record.session.GetOrganizationId() != orgID {
@@ -378,11 +386,16 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("ownsand_api_key is required"))
 	}
 	targetID := req.Msg.GetOwnsandOrganizationId()
-	if existing := l.s.links[org]; existing != nil && existing.GetOwnsandOrganizationId() != targetID {
+	existing := l.s.links[org]
+	if existing != nil && existing.GetOwnsandOrganizationId() != targetID {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization is linked to another OwnSand organization; remove the link first"))
 	}
+	linkID := existing.GetOwnsandLinkId()
+	if linkID == "" {
+		linkID = l.s.newID()
+	}
 	link := &sandrunv1.OwnSandLink{
-		OrganizationId: org, OwnsandOrganizationId: targetID,
+		OwnsandLinkId: linkID, OrganizationId: org, OwnsandOrganizationId: targetID,
 		State: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, CredentialSet: true,
 		CredentialSetAt: timestamppb.Now(), CreateTime: timestamppb.Now(),
 	}
@@ -411,10 +424,21 @@ func (l *linkService) GetOwnSandLink(_ context.Context, req *connect.Request[san
 func (l *linkService) RemoveOwnSandLink(_ context.Context, req *connect.Request[sandrunv1.RemoveOwnSandLinkRequest]) (*connect.Response[sandrunv1.RemoveOwnSandLinkResponse], error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if l.s.links[req.Msg.GetOrganizationId()] == nil {
+	orgID := req.Msg.GetOrganizationId()
+	link := l.s.links[orgID]
+	if req.Msg.ExpectedOwnsandLinkId != nil {
+		expectedID, err := uuidv7.Parse(req.Msg.GetExpectedOwnsandLinkId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expected_ownsand_link_id: must be a UUID v7"))
+		}
+		if link.GetOwnsandLinkId() != expectedID.String() {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the OwnSand link changed; refresh and try again"))
+		}
+	}
+	if link == nil {
 		return nil, notFound("link")
 	}
-	delete(l.s.links, req.Msg.GetOrganizationId())
+	delete(l.s.links, orgID)
 	return connect.NewResponse(&sandrunv1.RemoveOwnSandLinkResponse{}), nil
 }
 
@@ -661,6 +685,10 @@ func normalizeListProfileID(value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
+	return normalizeRunnerProfileID(value)
+}
+
+func normalizeRunnerProfileID(value string) (string, error) {
 	id, err := uuidv7.Parse(value)
 	if err != nil {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: must be a UUID v7"))
@@ -939,8 +967,18 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
 		return nil, err
 	}
-	if n := len(req.Msg.GetName()); n == 0 || n > 64 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name must have 1 to 64 characters"))
+	name := req.Msg.GetName()
+	if strings.TrimSpace(name) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: is required"))
+	}
+	if !utf8.ValidString(name) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be valid UTF-8"))
+	}
+	if utf8.RuneCountInString(name) > 64 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must be at most 64 characters"))
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid name: must not contain control characters"))
 	}
 	now := time.Now()
 	expiresAt := req.Msg.GetExpiresAt()
@@ -953,7 +991,7 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		}
 	}
 	k := &sandrunv1.ApiKey{
-		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: req.Msg.GetName(),
+		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: name,
 		DisplayPrefix: "sandrun_abcd", State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
 		CreatedAt: timestamppb.New(now), ExpiresAt: expiresAt,
 	}

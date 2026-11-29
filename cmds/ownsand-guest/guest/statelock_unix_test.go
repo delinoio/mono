@@ -17,6 +17,45 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestStateLockReleasedWhileChildHoldsDescriptor(t *testing.T) {
+	t.Parallel()
+	cfg := Config{StateDir: t.TempDir()}
+	first, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+
+	// Keep a copy of the lock file descriptor in the child until the
+	// replacement starts. This models the descriptor held between fork and exec.
+	child := exec.CommandContext(t.Context(), "sh", "-ec", ": <&3; read -r line || :")
+	child.ExtraFiles = []*os.File{first.lock.file}
+	stdin, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stdin.Close()
+		if err := child.Wait(); err != nil {
+			t.Errorf("child with inherited lock descriptor: %v", err)
+		}
+	}()
+
+	requireStateDirBusy(t, cfg.StateDir)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := New(cfg)
+	if err != nil {
+		t.Fatalf("first replacement attempt after Close: %v", err)
+	}
+	defer replacement.Close()
+	requireStateDirBusy(t, cfg.StateDir)
+}
+
 func TestStateLockRestrictiveUmask(t *testing.T) {
 	t.Parallel()
 	const childEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_DIR"
@@ -50,7 +89,7 @@ func TestStateLockRestrictiveUmask(t *testing.T) {
 
 			path := filepath.Join(dir, stateLockName)
 			before := requireStateLockMode(t, path, 0o600)
-			srv, err := newAfterRelease(Config{StateDir: dir})
+			srv, err := New(Config{StateDir: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +130,7 @@ func TestStateLockRepairsLegacyMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := requireStateLockMode(t, path, mode)
-			replacement, err := newAfterRelease(cfg)
+			replacement, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

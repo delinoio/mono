@@ -71,16 +71,16 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 	if err := validate.NoNUL("name", name); err != nil {
 		return nil, errInvalid(err)
 	}
-	if m.GetHostOs() == ownsandv1.HostOs_HOST_OS_UNSPECIFIED || ownsandv1.HostOs_name[int32(m.GetHostOs())] == "" {
+	if !validAgentEnum(int32(m.GetHostOs()), ownsandv1.HostOs_name) {
 		return nil, errInvalidf("invalid host_os: must be a host OS")
 	}
-	if m.GetArch() == ownsandv1.Arch_ARCH_UNSPECIFIED || ownsandv1.Arch_name[int32(m.GetArch())] == "" {
+	if !validAgentEnum(int32(m.GetArch()), ownsandv1.Arch_name) {
 		return nil, errInvalidf("invalid arch: must be an architecture")
 	}
-	if v := m.GetAgentVersion(); v == "" || len(v) > maxVersionLength {
+	if m.GetAgentVersion() == "" {
 		return nil, errInvalidf("invalid agent_version: is required")
 	}
-	if err := validate.NoNUL("agent_version", m.GetAgentVersion()); err != nil {
+	if _, err := checkAgentVersion("agent_version", m.GetAgentVersion()); err != nil {
 		return nil, errInvalid(err)
 	}
 	if !auth.WellFormed(auth.SecretEnrollmentToken, token) {
@@ -119,16 +119,18 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		var tokenID, orgID, deviceID string
 		var stored, usedKey []byte
 		var expires time.Time
+		var expiresRemainder int16
 		var used, revoked *time.Time
-		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, use_time, revoke_time,
+		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, expire_time_ns_remainder, use_time, revoke_time,
 			COALESCE(device_id::text, ''), device_public_key FROM enrollment_tokens WHERE secret_sha256 = $1 FOR UPDATE`, hash).
-			Scan(&tokenID, &orgID, &stored, &expires, &used, &revoked, &deviceID, &usedKey)
+			Scan(&tokenID, &orgID, &stored, &expires, &expiresRemainder, &used, &revoked, &deviceID, &usedKey)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!auth.HashEqual(stored, hash) || orgID != preOrgID)) {
 			return errEnrollmentInvalid()
 		}
 		if err != nil {
 			return err
 		}
+		expires = expires.Add(time.Duration(expiresRemainder))
 		now := h.now()
 		if revoked != nil || !now.Before(expires) {
 			return errEnrollmentInvalid()

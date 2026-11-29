@@ -10,7 +10,7 @@ import {
   GitHubService,
 } from "@delino/sandrun-protos/v1/github_pb";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { refreshWorkSource } from "../api.ts";
 import { TopBar } from "../components/shell.tsx";
 import {
   ErrorNotice,
@@ -23,11 +23,11 @@ import type { GitHubCallback } from "../github-callback.ts";
 import { useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
 import { can, Permission } from "../roles.ts";
-import { Link, orgPath, parseRoute, RouteId, useRouter } from "../router.tsx";
+import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 
 /**
  * Links the captured GitHub App installation and continues to integrations.
- * The page links to the sole eligible organization or asks which one to use.
+ * The page links to a sole eligible organization until it has shown a picker.
  */
 export function GitHubSetupPage({
   callback,
@@ -35,10 +35,15 @@ export function GitHubSetupPage({
   callback: GitHubCallback | undefined;
 }) {
   const { t } = useI18n();
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const link = useMutation(GitHubService.method.linkGitHubInstallation, {
-    onSuccess: () => invalidateServices(queryClient, GitHubService),
+    onSuccess: (_, { organizationId }) =>
+      refreshWorkSource(
+        queryClient,
+        GitHubService.method.listGitHubInstallations,
+        organizationId,
+      ),
   });
   const orgs = useOrganizations(callback !== undefined && link.isIdle);
   const adminOrgs =
@@ -48,8 +53,14 @@ export function GitHubSetupPage({
         )
       : [];
   const [selected, setSelected] = useState<string>();
+  const [hasShownOrganizationPicker, setHasShownOrganizationPicker] =
+    useState(false);
   const [organizationMismatches, setOrganizationMismatches] = useState(0);
-  const requiresOrganizationChoice = organizationMismatches > 0;
+  const hasOrganizationMismatch = organizationMismatches > 0;
+  // Keep requiring confirmation when a refresh narrows the picker.
+  if (!hasShownOrganizationPicker && adminOrgs.length > 1) {
+    setHasShownOrganizationPicker(true);
+  }
   const focusPicker = useCallback((form: HTMLFormElement | null) => {
     if (form === null) return;
     const frame = requestAnimationFrame(() => {
@@ -72,7 +83,7 @@ export function GitHubSetupPage({
   const sent = useRef(false);
 
   const linkTo = (organizationId: string) => {
-    if (callback === undefined || sent.current) return;
+    if (callback === undefined || sent.current || !isCurrentVisit()) return;
     sent.current = true;
     link.mutate(
       {
@@ -83,6 +94,7 @@ export function GitHubSetupPage({
       },
       {
         onError: (error) => {
+          if (!isCurrentVisit()) return;
           const failure = ConnectError.from(error);
           if (
             failure.code === Code.InvalidArgument &&
@@ -97,9 +109,8 @@ export function GitHubSetupPage({
             link.reset();
           }
         },
-        // Check the address in case the router has yet to render a navigation.
         onSuccess: () => {
-          if (parseRoute(window.location.pathname).id === RouteId.GitHubSetup) {
+          if (isCurrentVisit()) {
             navigate(orgPath(RouteId.Integrations, organizationId), {
               replace: true,
             });
@@ -110,12 +121,13 @@ export function GitHubSetupPage({
   };
 
   const automaticOrg =
-    !requiresOrganizationChoice && adminOrgs.length === 1
+    !hasShownOrganizationPicker &&
+    !hasOrganizationMismatch &&
+    adminOrgs.length === 1
       ? adminOrgs[0]
       : undefined;
   useEffect(() => {
     if (automaticOrg !== undefined) linkTo(automaticOrg.organizationId);
-    // After a mismatch, the user must submit the picker explicitly.
   }, [automaticOrg?.organizationId]);
 
   let body;
@@ -164,7 +176,7 @@ export function GitHubSetupPage({
                 if (eligibleSelection !== undefined) linkTo(eligibleSelection);
               }}
             >
-              {requiresOrganizationChoice ? (
+              {hasOrganizationMismatch ? (
                 <div className="notice notice-error" role="alert">
                   {t("githubSetup.organizationMismatch")}
                 </div>

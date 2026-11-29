@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -146,6 +147,12 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	if err := h.DB.CheckOwnSandTeardownAdmission(ctx); err != nil {
 		return nil, h.Internal(ctx, "check OwnSand teardown admission", err)
 	}
+	if !h.tryOrganizationDeletionSlot() {
+		h.Logger.WarnContext(ctx, "organization_deletion_busy", slog.String("organization_id", pre.OrganizationID))
+		return nil, ErrUnavailable("too many organization deletions are in progress; retry later")
+	}
+	// Release after the connection closes, including when setup fails.
+	defer func() { <-h.organizationDeletionSlots }()
 	// Cleanup needs a stable Postgres session and also uses the ordinary
 	// pool. Give the advisory lock its own connection to the session
 	// endpoint, because a transaction pooler does not keep the session.
@@ -160,13 +167,16 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	}()
 	d, err := h.beginOrganizationDeletion(ctx, conn, pre.OrganizationID)
 	if err != nil {
+		if d.AttemptID != "" {
+			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitUnconfirmed)
+		}
 		return nil, h.Internal(ctx, "authorize organization deletion", err)
 	}
 	attempt := &organizationDeletionAttempt{OrganizationDeletion: d, conn: conn, request: ctx}
 	committed := false
 	defer func() {
 		if !committed {
-			h.releaseOrganizationDeletion(ctx, d)
+			h.releaseOrganizationDeletion(ctx, d, deletionIntentCommitted)
 		}
 	}()
 	deletionCtx := context.WithValue(ctx, organizationDeletionContextKey{}, attempt)

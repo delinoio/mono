@@ -269,7 +269,7 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 	if held >= d.maxHeldExecs {
 		now := d.now()
 		if oldestID == "" {
-			d.logExecRejectionLocked(sandboxID, now)
+			d.logCapacityRejectionLocked(d.execRejections, sandboxID, now, d.maxHeldExecs, "exec rejected at sandbox capacity")
 			return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent exec capacity for this sandbox reached")
 		}
 		evicted, evictedAt = d.execs[oldestID], now
@@ -403,7 +403,6 @@ func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrO
 // attempt an attach. An attach to an exec that the helper does not know ends
 // the exec with a failure and never starts the command.
 func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1.ExecRequest) {
-	defer d.sb.Touch(op.sandboxID)
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
 	startMaybeSent := false
 	for attempt := 0; ; attempt++ {
@@ -480,23 +479,30 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 			return false, err
 		}
 		f := resp.GetFrame()
+		var final *ownsandv1.ExecEvent
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_ExecEvent:
-			if p.ExecEvent.GetKeepalive() != nil {
+			if !execlog.IsFinal(p.ExecEvent) {
+				if p.ExecEvent.GetKeepalive() == nil {
+					op.log.Apply(p.ExecEvent, d.now())
+				}
 				continue
 			}
-			op.log.Apply(p.ExecEvent, d.now())
-			if execlog.IsFinal(p.ExecEvent) {
-				return true, nil
-			}
+			final = p.ExecEvent
 		case *ownsandv1.DataFrame_Error:
 			// The guest rejected the request or no longer knows the exec.
-			op.log.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
+			final = &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
 				Reason:  ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER,
 				Message: "guest helper: " + p.Error.GetMessage(),
-			}}}, d.now())
-			return true, nil
+			}}}
+		default:
+			continue
 		}
+		// Tick uses the exec log to decide whether idle expiry can proceed.
+		// Renew the deadline before making the final event visible.
+		d.sb.Touch(op.sandboxID)
+		op.log.Finish(final, d.now())
+		return true, nil
 	}
 }
 
@@ -533,9 +539,51 @@ func (h *handler) fileOpFor(m map[string]*fileOp, id, sandboxID string, digest [
 	if err := h.admitLocked(id); err != nil {
 		return nil, err
 	}
-	op := &fileOp{sandboxID: sandboxID, digest: digest, lastUse: d.now(), open: 1}
+	now := d.now()
+	if err := d.makeRoomForFileOpLocked(sandboxID, now); err != nil {
+		return nil, err
+	}
+	op := &fileOp{sandboxID: sandboxID, digest: digest, lastUse: now, open: 1}
 	m[id] = op
 	return op, nil
+}
+
+// makeRoomForFileOpLocked applies the shared read and write record limit.
+func (d *Dispatcher) makeRoomForFileOpLocked(sandboxID string, now time.Time) error {
+	held := 0
+	var oldestID string
+	var oldestUse time.Time
+	var oldestKind fileOpKind
+	var oldestRecords map[string]*fileOp
+	for _, group := range [...]struct {
+		kind    fileOpKind
+		records map[string]*fileOp
+	}{
+		{fileOpRead, d.reads},
+		{fileOpWrite, d.writes},
+	} {
+		for id, op := range group.records {
+			if op.sandboxID != sandboxID {
+				continue
+			}
+			held++
+			if op.open == 0 && (oldestID == "" || op.lastUse.Before(oldestUse)) {
+				oldestID, oldestUse = id, op.lastUse
+				oldestKind, oldestRecords = group.kind, group.records
+			}
+		}
+	}
+	if held < d.maxHeldFileOps {
+		return nil
+	}
+	if oldestID == "" {
+		d.logCapacityRejectionLocked(d.fileOpRejections, sandboxID, now, d.maxHeldFileOps, "file operation rejected at sandbox capacity")
+		return fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent file operation capacity for this sandbox reached")
+	}
+	d.forgetFileOpLocked(oldestRecords, oldestID, now)
+	d.logger.Debug("evicted idle file operation at sandbox capacity", "sandbox_id", sandboxID,
+		"operation_id", oldestID, "kind", string(oldestKind))
+	return nil
 }
 
 func (d *Dispatcher) releaseFileOp(op *fileOp) {

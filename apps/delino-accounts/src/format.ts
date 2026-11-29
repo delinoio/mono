@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BillingAccountRole,
@@ -22,33 +22,37 @@ import {
   type Text,
 } from "./text.ts";
 
-/**
- * Catalog keys of the enum values the pages show. Pass a key to `t` of
- * `useI18n()` to show the text.
- */
+/** A protobuf response can contain an enum number absent from the local schema. */
+function withUnknown<
+  Keys extends Record<number, MessageKey> & { 0: MessageKey },
+>(keys: Keys): (value: Extract<keyof Keys, number>) => MessageKey {
+  return (value) => keys[value] ?? keys[0];
+}
+
+/** Catalog keys for enum labels. The zero-value key is the display fallback. */
 export const labels = {
-  role: {
+  role: withUnknown({
     [BillingAccountRole.UNSPECIFIED]: "role.unknown",
     [BillingAccountRole.OWNER]: "role.owner",
     [BillingAccountRole.ADMIN]: "role.admin",
     [BillingAccountRole.VIEWER]: "role.viewer",
-  } as const satisfies Record<BillingAccountRole, MessageKey>,
-  invitationState: {
+  } as const satisfies Record<BillingAccountRole, MessageKey>),
+  invitationState: withUnknown({
     [InvitationState.UNSPECIFIED]: "invitationState.unknown",
     [InvitationState.PENDING]: "invitationState.pending",
     [InvitationState.ACCEPTED]: "invitationState.accepted",
     [InvitationState.REVOKED]: "invitationState.revoked",
     [InvitationState.EXPIRED]: "invitationState.expired",
-  } as const satisfies Record<InvitationState, MessageKey>,
-  subscriptionStatus: {
+  } as const satisfies Record<InvitationState, MessageKey>),
+  subscriptionStatus: withUnknown({
     [SubscriptionStatus.UNSPECIFIED]: "subscriptionStatus.unknown",
     [SubscriptionStatus.NONE]: "subscriptionStatus.none",
     [SubscriptionStatus.PENDING]: "subscriptionStatus.pending",
     [SubscriptionStatus.ACTIVE]: "subscriptionStatus.active",
     [SubscriptionStatus.PAST_DUE]: "subscriptionStatus.pastDue",
     [SubscriptionStatus.CANCELED]: "subscriptionStatus.canceled",
-  } as const satisfies Record<SubscriptionStatus, MessageKey>,
-  ledgerKind: {
+  } as const satisfies Record<SubscriptionStatus, MessageKey>),
+  ledgerKind: withUnknown({
     [LedgerEntryKind.UNSPECIFIED]: "ledgerKind.unknown",
     [LedgerEntryKind.SUBSCRIPTION_CREDIT]: "ledgerKind.subscriptionCredit",
     [LedgerEntryKind.MANUAL_TOP_UP]: "ledgerKind.manualTopUp",
@@ -56,20 +60,20 @@ export const labels = {
     [LedgerEntryKind.USAGE]: "ledgerKind.usage",
     [LedgerEntryKind.EXPIRY]: "ledgerKind.expiry",
     [LedgerEntryKind.REFUND]: "ledgerKind.refund",
-  } as const satisfies Record<LedgerEntryKind, MessageKey>,
-  meter: {
+  } as const satisfies Record<LedgerEntryKind, MessageKey>),
+  meter: withUnknown({
     [Meter.UNSPECIFIED]: "meter.unknown",
     [Meter.OWNSAND_RELAY_EGRESS]: "meter.relayEgress",
     [Meter.OWNSAND_R2_STORAGE]: "meter.snapshotStorage",
     [Meter.OWNSAND_CLASS_A_RPC]: "meter.classARpc",
     [Meter.OWNSAND_CLASS_B_RPC]: "meter.classBRpc",
-  } as const satisfies Record<Meter, MessageKey>,
-  billingStatus: {
+  } as const satisfies Record<Meter, MessageKey>),
+  billingStatus: withUnknown({
     [BillingStatus.UNSPECIFIED]: "billingStatus.unknown",
     [BillingStatus.ALLOWED]: "billingStatus.active",
     [BillingStatus.BLOCKED]: "billingStatus.blocked",
     [BillingStatus.SUSPENDED]: "billingStatus.suspended",
-  } as const satisfies Record<BillingStatus, MessageKey>,
+  } as const satisfies Record<BillingStatus, MessageKey>),
   /** A reason without text has no key. */
   billingStatusReason: {
     [BillingStatusReason.UNSPECIFIED]: undefined,
@@ -137,7 +141,7 @@ export function serviceLabel(id: string, text: Text = englishText): string {
 /** The label of a stable meter identifier; an unknown one shows as is. */
 export function meterLabel(id: string, text: Text = englishText): string {
   const meter = meterFromId(id);
-  return meter === undefined ? id : text.t(labels.meter[meter]);
+  return meter === undefined ? id : text.t(labels.meter(meter));
 }
 
 /** Formats an integer count for the language, exactly (no `number`). */
@@ -160,17 +164,13 @@ export function formatQuantity(
     : text.plural(unit, Number(quantity), { count });
 }
 
-function toDate(ts: Timestamp): Date {
-  return new Date(Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6));
-}
-
 /** Formats a protobuf Timestamp as a date and time in the language. */
 export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return toDate(ts).toLocaleString(lang, {
+  return timestampDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -182,7 +182,7 @@ export function formatDate(
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return toDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
+  return timestampDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
 }
 
 /** A UTC calendar month. */
@@ -205,11 +205,14 @@ export function addMonths(value: UtcMonth, delta: number): UtcMonth {
 
 /** Formats a month in the language, for example `November 2026`. */
 export function formatMonth(value: UtcMonth, lang = englishText.lang): string {
+  const date = new Date(0);
+  // Date.UTC adds 1900 to years from 0 to 99.
+  date.setUTCFullYear(value.year, value.month - 1, 1);
   return new Intl.DateTimeFormat(lang, {
     year: "numeric",
     month: "long",
     timeZone: "UTC",
-  }).format(Date.UTC(value.year, value.month - 1, 1));
+  }).format(date);
 }
 
 /**

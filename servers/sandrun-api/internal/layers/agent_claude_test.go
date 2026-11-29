@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 const (
@@ -48,16 +50,16 @@ type claudeWorld struct {
 	profileID     string
 }
 
-func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Duration) *claudeWorld {
+func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
-	return newClaudeWorldWithProfile(t, agentProfileProto("claude-agents", "", guest, time.Hour), expectedSpawn)
+	return newClaudeWorldWithProfile(t, agentProfileProto("claude-agents", "", guest, time.Hour), expectedSpawn, opts...)
 }
 
-func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration) *claudeWorld {
+func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
 	orch := claudefake.New(t)
 	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn,
-		StopTimeout: time.Second}})
+		StopTimeout: time.Second}}, opts...)
 	cw := &claudeWorld{agentWorld: w, orch: orch}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
@@ -363,6 +365,111 @@ func TestClaudeWorkOrderExpiry(t *testing.T) {
 	}
 }
 
+func TestClaudeWorkOrderExpiryBeforePreparation(t *testing.T) {
+	t.Parallel()
+	// Keep the work order deadline within the fixture's sandbox start timeout.
+	const expectedSpawn = 30 * time.Second
+	for _, scenario := range []string{"at deadline", "after lease handover"} {
+		t.Run(scenario, func(t *testing.T) {
+			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.StartRunning = false })
+			w.guest.mu.Lock()
+			w.guest.installCode = 12
+			w.guest.mu.Unlock()
+			const order = "order-prepare-expiry"
+			if code, _ := w.proc(t).Spawn(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder}); code != 0 {
+				t.Fatal(code)
+			}
+			id := w.requestBySource(t, order).GetRequestId()
+			var runnerID, sandboxID string
+			for attempt := int32(1); attempt <= 3; attempt++ {
+				eventually(t, "the attempt binds a sandbox", func() bool {
+					r := w.request(t, id)
+					if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || r.GetStartAttempts() != attempt {
+						return false
+					}
+					runnerID = r.GetRunnerId()
+					sandboxID = w.runner(t, runnerID).GetOwnsandSandboxId()
+					return sandboxID != ""
+				})
+				if attempt < 3 {
+					w.fake.SetRunning(w.osOrg, sandboxID)
+				}
+			}
+			if len(w.storedWorkOrder(t, id)) == 0 {
+				t.Fatal("the first two attempts dropped the stored order")
+			}
+
+			ctx := t.Context()
+			if scenario == "after lease handover" {
+				// Reject the terminal commit so the next lease resumes PREPARING.
+				if _, err := w.env.DB.Pool.Exec(ctx, `
+					CREATE FUNCTION reject_terminal_request() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN
+						RAISE EXCEPTION 'injected expiry commit failure' USING ERRCODE = '40001';
+					END;
+					$$;
+					CREATE CONSTRAINT TRIGGER reject_terminal_request
+						AFTER UPDATE ON requests DEFERRABLE INITIALLY DEFERRED
+						FOR EACH ROW WHEN (NEW.end_time IS NOT NULL)
+						EXECUTE FUNCTION reject_terminal_request();`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.env.Clock.Advance(expectedSpawn)
+			w.fake.SetRunning(w.osOrg, sandboxID)
+			if scenario == "after lease handover" {
+				eventually(t, "the expiry commit is rejected", func() bool {
+					return strings.Contains(w.env.Logs.String(), "injected expiry commit failure")
+				})
+				w.env.StopBackground()
+				if r := w.runner(t, runnerID); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_PREPARING {
+					t.Fatalf("runner state after aborted expiry = %v, want PREPARING", r.GetState())
+				}
+				if r := w.request(t, id); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+					t.Fatalf("request state after aborted expiry = %v, want STARTING", r.GetState())
+				}
+				if got := w.fake.Calls("Exec"); got != 2 {
+					t.Fatalf("guest execs after aborted expiry = %d, want the two earlier installations", got)
+				}
+				if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER reject_terminal_request ON requests"); err != nil {
+					t.Fatal(err)
+				}
+				var successor layers.Layers
+				w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+					Claude: claude.Options{Start: w.orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}}, &successor))
+			}
+
+			var r *sandrunv1.Request
+			eventually(t, "the request leaves STARTING", func() bool {
+				r = w.request(t, id)
+				return r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING
+			})
+			if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED ||
+				r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT || r.GetStartAttempts() != 3 {
+				t.Fatalf("state = %v, end reason = %v, attempts = %d, want EXPIRED, MAX_QUEUE_WAIT and 3",
+					r.GetState(), r.GetEndReason(), r.GetStartAttempts())
+			}
+			var cleared bool
+			if err := w.env.DB.Pool.QueryRow(ctx, `SELECT work_order_key_id IS NULL AND work_order_ciphertext IS NULL
+				FROM requests WHERE request_id = $1`, id).Scan(&cleared); err != nil || !cleared {
+				t.Fatalf("terminal work order cleared = %v, error = %v", cleared, err)
+			}
+			eventually(t, "the expired sandbox is deleted", func() bool {
+				for _, sb := range w.fake.Sandboxes(w.osOrg) {
+					if sb.GetSandboxId() == sandboxID {
+						return sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+					}
+				}
+				return false
+			})
+			if execs, writes := w.fake.Calls("Exec"), w.fake.Calls("WriteFile"); execs != 2 || writes != 0 {
+				t.Fatalf("guest execs = %d, file writes = %d, want only the two earlier installations", execs, writes)
+			}
+		})
+	}
+}
+
 func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	const expectedSpawn = 2 * time.Minute
@@ -370,18 +477,6 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	for _, scenario := range []string{"during credential write", "during order consumption", "already consumed", "on time"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
-			allowCreate := make(chan struct{})
-			releaseCreate := sync.OnceFunc(func() { close(allowCreate) })
-			t.Cleanup(releaseCreate)
-			w.fake.SetCreateHook(func(ctx context.Context) error {
-				select {
-				case <-allowCreate:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			})
-
 			writing, allowWrite := make(chan struct{}), make(chan struct{})
 			beginWrite := sync.OnceFunc(func() { close(writing) })
 			releaseWrite := sync.OnceFunc(func() { close(allowWrite) })
@@ -404,6 +499,13 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 			}
 			req := w.requestBySource(t, order)
 			id := req.GetRequestId()
+			select {
+			case <-writing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the runner did not reach the credential write")
+			}
+			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+
 			var launches atomic.Int32
 			exec, attach := w.fake.Exec, w.fake.Attach
 			w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
@@ -420,14 +522,9 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 				}
 				return exec(ctx, sandboxID, p)
 			}, attach)
+
+			// Advance only after sandbox startup so the jump cannot trigger its timeout.
 			w.env.Clock.Advance(expectedSpawn - time.Second)
-			releaseCreate()
-			select {
-			case <-writing:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the runner did not reach the credential write")
-			}
-			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 
 			wantState := sandrunv1.RequestState_REQUEST_STATE_EXPIRED
 			wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT
@@ -500,6 +597,100 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 			if c := w.storedWorkOrder(t, id); c != nil {
 				t.Fatal("the terminal work order is still stored")
 			}
+		})
+	}
+}
+
+func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
+	t.Parallel()
+	const expectedSpawn = 2 * time.Minute
+	const shutdownBudget = 3 * time.Second
+	for _, holdLock := range []bool{true, false} {
+		name := "release request lock"
+		if holdLock {
+			name = "hold request lock"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
+			ctx := t.Context()
+			installing, finishInstall := make(chan struct{}), make(chan struct{})
+			exec, attach := w.fake.Exec, w.fake.Attach
+			w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+				if strings.Contains(p.Command[len(p.Command)-1], "claude.ai/install.sh") {
+					close(installing)
+					select {
+					case <-finishInstall:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				return exec(ctx, sandboxID, p)
+			}, attach)
+
+			proc := w.proc(t)
+			const order = "order-shutdown-expiry"
+			if code, _ := proc.Spawn(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder}); code != 0 {
+				t.Fatal(code)
+			}
+			select {
+			case <-installing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the runner did not reach installation")
+			}
+			id := w.requestBySource(t, order).GetRequestId()
+			tx, err := w.env.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			var blocker int32
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM requests WHERE request_id = $1 FOR UPDATE`, id).Scan(&blocker); err != nil {
+				t.Fatal(err)
+			}
+			w.env.Clock.Advance(expectedSpawn)
+			close(finishInstall)
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: blocker, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+			start := time.Now()
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				w.env.StopBackground()
+			}()
+			if !holdLock {
+				eventually(t, "the orchestrator to stop after lease cancellation", proc.Exited)
+				if err := tx.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-stopped:
+				t.Logf("lease supervisor stopped in %v", time.Since(start))
+			case <-time.After(time.Until(start.Add(shutdownBudget))):
+				t.Fatal("the lease supervisor exceeded its shutdown budget")
+			}
+
+			r := w.request(t, id)
+			if holdLock {
+				if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+					t.Fatalf("request with its row still locked = %v, want STARTING", r.GetState())
+				}
+				t.Log("the request is still STARTING and its row is still locked")
+				return
+			}
+			if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED || r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
+				t.Fatalf("request = %v, end reason = %v, want EXPIRED/MAX_QUEUE_WAIT", r.GetState(), r.GetEndReason())
+			}
+			if c := w.storedWorkOrder(t, id); c != nil {
+				t.Fatal("the terminal work order is still stored")
+			}
+			var successor layers.Layers
+			w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+				Claude: claude.Options{Start: w.orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}}, &successor))
+			eventually(t, "the next lease holder to release the claim", func() bool {
+				c, err := successor.Agents.Claim(ctx, id)
+				return err == nil && c.State == agent.ClaimReleased
+			})
+			t.Log("the request is EXPIRED/MAX_QUEUE_WAIT, the work order is cleared, and the successor released the claim")
 		})
 	}
 }
@@ -620,6 +811,9 @@ func TestClaudeOrganizationDeletion(t *testing.T) {
 
 func TestClaudeOrganizationDeletionWaitsForDrainingWatcher(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	script := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 trap '
@@ -780,9 +974,13 @@ while :; do sleep 0.02; done
 // shell script in place of claude starts the sandrun-api binary through the
 // spawn-runner link in its hooks directory with only the documented hook
 // variables. The hooks store requests over the socket and exit 0 during
-// the normal run and after the orchestrator receives SIGTERM.
+// the normal run and after the orchestrator receives SIGTERM. A stalled
+// connection near the stop deadline cannot extend shutdown.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	if testing.Short() {
 		t.Skip("builds the sandrun-api binary")
 	}
@@ -803,6 +1001,7 @@ func TestClaudeRealProcesses(t *testing.T) {
 
 func testClaudeRealProcesses(t *testing.T, bin, scratch string) {
 	t.Helper()
+	const stopTimeout = 3 * time.Second
 	script := filepath.Join(scratch, "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 scratch=${0%/*}
@@ -812,19 +1011,25 @@ while [ $# -gt 0 ]; do
   shift
 done
 printf '%s' '`+claudeWorkOrder+`' > "$scratch/wo"
+printf '%s' "$SANDRUN_SPAWN_SOCKET" > "$scratch/socket"
 spawn() {
   env -i PATH=/usr/bin:/bin CLAUDE_RUNNER_ORDER_ID="$1" CLAUDE_RUNNER_SESSION_ID=session_real \
     CLAUDE_RUNNER_WORK_ORDER_FILE="$scratch/wo" "$hooks/spawn-runner" 2>"$scratch/$2.stderr"
   echo $? > "$scratch/$2.code"
 }
-trap 'spawn order-drain drain; exit 0' TERM
+trap '
+  : > "$scratch/term"
+  spawn order-drain drain
+  while [ ! -f "$scratch/release" ]; do sleep 0.02; done
+  exit 0
+' TERM
 spawn order-real normal
 while :; do sleep 0.05; done
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	orchStart := claude.ExecStart
-	w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, HookPath: bin, Start: orchStart, StopTimeout: 5 * time.Second}})
+	w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, HookPath: bin, Start: orchStart, StopTimeout: stopTimeout}})
 	id := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
@@ -850,17 +1055,63 @@ while :; do sleep 0.05; done
 		t.Logf("%s hook exited 0 and stored %s", phase, order)
 	}
 	checkHook("normal", "order-real")
-	// Rotating the credential stops the orchestrator while the profile still
-	// serves requests, so a hook invoked during the drain can store its order.
-	w.env.Clock.Advance(time.Second)
-	if _, err := w.env.User(w.org.Admin).Integration.UpdateAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.UpdateAgentIntegrationRequest{
-		OrganizationId: w.org.ID, AgentIntegrationId: id,
-		Credentials: &sandrunv1.UpdateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: "sk-ant-new-key"}},
-		UpdateMask:  &fieldmaskpb.FieldMask{Paths: []string{"credentials"}},
-	})); err != nil {
+	began := time.Now()
+	stopped := make(chan struct{})
+	go func() {
+		w.env.StopBackground()
+		close(stopped)
+	}()
+	term := filepath.Join(scratch, "term")
+	var signaled time.Time
+	eventually(t, "the orchestrator received SIGTERM", func() bool {
+		info, err := os.Stat(term)
+		if err != nil {
+			return false
+		}
+		signaled = info.ModTime()
+		return true
+	})
+	checkHook("drain", "order-drain")
+
+	// Connect near the deadline, then let the orchestrator exit while the
+	// accepted connection is still waiting for the rest of its request.
+	time.Sleep(time.Until(signaled.Add(3 * stopTimeout / 4)))
+	socket, err := os.ReadFile(filepath.Join(scratch, "socket"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	checkHook("drain", "order-drain")
+	conn, err := net.DialTimeout("unix", string(socket), time.Second)
+	if err != nil {
+		t.Fatalf("connect a late hook during drain: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("{")); err != nil {
+		t.Fatalf("send an incomplete hook request: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Leave room for app teardown and test scheduling beyond the watcher budget.
+	deadline := began.Add(stopTimeout + 500*time.Millisecond)
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-stopped:
+	case <-timer.C:
+		t.Fatal("SandRun shutdown exceeded the stop budget with a stalled hook")
+	}
+	elapsed := time.Since(began)
+	if elapsed < 9*stopTimeout/10 {
+		t.Fatalf("SandRun stopped after %s before the stalled hook reached the deadline", elapsed)
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if n, err := conn.Read(b[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("stalled hook read = %d, %v, want EOF", n, err)
+	}
+	t.Logf("SandRun stopped after %s with the late hook connection closed (watcher budget %s)", elapsed.Round(time.Millisecond), stopTimeout)
 }
 
 func TestClaudeInheritedOutput(t *testing.T) {
@@ -966,9 +1217,9 @@ while :; do sleep 0.05; done
 			if _, err := os.Stat(filepath.Dir(first[0])); !os.IsNotExist(err) {
 				t.Fatalf("the old run directory should be removed: %v", err)
 			}
-			if err := leader.Signal(syscall.Signal(0)); err == nil {
-				t.Fatal("the orchestrator leader remains alive")
-			}
+			eventually(t, "the orchestrator leader is reaped", func() bool {
+				return errors.Is(leader.Signal(syscall.Signal(0)), os.ErrProcessDone)
+			})
 			if err := helper.Signal(syscall.Signal(0)); err != nil {
 				t.Fatalf("the output helper should still be alive: %v", err)
 			}

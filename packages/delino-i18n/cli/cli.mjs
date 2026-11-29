@@ -14,11 +14,15 @@ const [command, argument, ...extra] = process.argv
 try {
   if (extra.length) throw new Error("Too many localization command arguments.");
   if (command === "check") {
-    const { issues } = await inspect(await loadProject(process.cwd()));
-    if (issues.length)
-      throw new Error(
-        `${issues.join("\n")}\nRun pnpm i18n:translate and review the changes.`,
-      );
+    const { issues, obsolete } = await inspect(
+      await loadProject(process.cwd()),
+    );
+    if (issues.length) {
+      const hint = obsolete.length
+        ? ""
+        : "\nRun pnpm i18n:translate and review the changes.";
+      throw new Error(`${issues.join("\n")}${hint}`);
+    }
     console.log(
       JSON.stringify({ event: "translations_checked", result: "passed" }),
     );
@@ -39,13 +43,17 @@ try {
         )
       )
         throw new Error("Unknown target language.");
-      const { pending, issues } = await inspect(project);
-      const obsolete = issues.filter((issue) =>
-        issue.includes(": obsolete translation "),
-      );
+      const { obsolete, pending } = await inspect(project);
       if (obsolete.length) throw new Error(obsolete.join("\n"));
       if (!pending.some((item) => !argument || item.locale.lang === argument)) {
-        console.log("Translations are up to date.");
+        console.log(
+          JSON.stringify({
+            event: "translations_up_to_date",
+            result: "passed",
+            language: argument,
+            units: 0,
+          }),
+        );
         process.exit(0);
       }
     }

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+import { LogtoProvider } from "@logto/react";
+import { afterEach, beforeEach, expect, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { StrictMode } from "react";
+import { Console } from "./App.tsx";
+import { LogtoBridge } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { sessionPath } from "./router.tsx";
+
+const LOGTO = { endpoint: "https://logto.test", appId: "app", scopes: [] };
+const SESSION_KEY = "logto:app:signInSession";
+const DESTINATION_KEY = "sandcrew.sign-in-destination";
+const CALLBACK = "/callback?code=fixture&state=fixture";
+const CHAT = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+
+let failCallback: boolean;
+let failStart: boolean;
+let callbackCalls: number;
+
+class FakeLogtoClient {
+  isAuthenticated = async () => false;
+  getIdTokenClaims = async () => ({ sub: MOCK_USER });
+  getAccessToken = async () => "fixture";
+  getRefreshToken = async () => undefined;
+  getAccessTokenClaims = async () => undefined;
+  getOrganizationToken = async () => undefined;
+  getOrganizationTokenClaims = async () => undefined;
+  getIdToken = async () => undefined;
+  signOut = async () => {};
+  fetchUserInfo = async () => undefined;
+  clearAccessToken = async () => {};
+  clearAllTokens = async () => {};
+
+  signIn = async (redirectUri: string) => {
+    if (failStart) throw new Error("Sign-in request failed");
+    expect(redirectUri).toBe(window.location.origin + "/callback");
+    window.sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        redirectUri,
+        codeVerifier: "fixture",
+        state: "fixture",
+      }),
+    );
+  };
+
+  isSignInRedirected = async () =>
+    window.sessionStorage.getItem(SESSION_KEY) !== null;
+
+  handleSignInCallback = async (url: string) => {
+    callbackCalls += 1;
+    expect(url).toBe(window.location.origin + CALLBACK);
+    if (failCallback) throw new Error("Callback request failed");
+    window.sessionStorage.removeItem(SESSION_KEY);
+  };
+}
+
+function open(path: string) {
+  window.history.replaceState(null, "", path);
+  return render(
+    <StrictMode>
+      <LogtoProvider config={LOGTO} LogtoClientClass={FakeLogtoClient as never}>
+        <LogtoBridge>
+          <Console
+            config={{
+              apiOrigin: "https://api.test",
+              authMode: AuthMode.Logto,
+              logto: LOGTO,
+            }}
+            transport={createMockTransport()}
+          />
+        </LogtoBridge>
+      </LogtoProvider>
+    </StrictMode>,
+  );
+}
+
+async function beginSignIn(path: string) {
+  const view = open(path);
+  const button = await screen.findByRole("button", {
+    name: "Sign in with Delino",
+  });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+  view.unmount();
+}
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  failCallback = false;
+  failStart = false;
+  callbackCalls = 0;
+});
+
+afterEach(cleanup);
+
+test("restores a notification chat after the Logto callback", async () => {
+  await beginSignIn(CHAT);
+  const beforeCallback = window.history.length;
+  open(CALLBACK);
+
+  await screen.findByText(/I cloned the repository/);
+  expect(window.location.pathname).toBe(CHAT);
+  expect(window.location.search).toBe("");
+  expect(window.history.length).toBe(beforeCallback);
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+  expect(callbackCalls).toBe(1);
+});
+
+test("restores only the metadata of another member's session", async () => {
+  const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.otherSession);
+  await beginSignIn(path);
+  open(CALLBACK);
+
+  await screen.findByText(
+    "This session belongs to another member. Only its owner reads the chat.",
+  );
+  expect(window.location.pathname).toBe(path);
+  expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
+});
+
+test.each([null, "https://other.test" + CHAT, "/orgs/../sessions/fixture"])(
+  "returns to the picker with an absent or invalid destination (%s)",
+  async (destination) => {
+    await beginSignIn("/");
+    if (destination !== null) {
+      window.sessionStorage.setItem(DESTINATION_KEY, destination);
+    }
+    open(CALLBACK);
+
+    await screen.findByRole("heading", { name: "Organizations" });
+    expect(window.location.pathname).toBe("/");
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+    expect(callbackCalls).toBe(1);
+  },
+);
+
+test("a new attempt from the picker discards the abandoned chat destination", async () => {
+  await beginSignIn(CHAT);
+  await beginSignIn("/");
+  open(CALLBACK);
+
+  await screen.findByRole("heading", { name: "Organizations" });
+  expect(window.location.pathname).toBe("/");
+});
+
+test.each(["idle", "failed", "unreadable"])(
+  "discards the saved chat after a callback in the %s state",
+  async (scenario) => {
+    await beginSignIn(CHAT);
+    if (scenario === "idle") window.sessionStorage.removeItem(SESSION_KEY);
+    if (scenario === "unreadable")
+      window.sessionStorage.setItem(SESSION_KEY, "{");
+    failCallback = scenario === "failed";
+    open(CALLBACK);
+
+    if (scenario === "idle") {
+      await screen.findByRole("button", { name: "Sign in with Delino" });
+      expect(window.location.pathname).toBe("/");
+    } else {
+      await screen.findByText("Something went wrong. Try again.");
+      expect(window.location.pathname + window.location.search).toBe(CALLBACK);
+    }
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+    expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
+  },
+);
+
+test("discards the destination if Logto cannot start sign-in", async () => {
+  failStart = true;
+  open(CHAT);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sign in with Delino" }),
+  );
+  await screen.findByText(
+    "Sign-in did not start. Check your connection and try again.",
+  );
+
+  expect(window.location.pathname).toBe(CHAT);
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+});

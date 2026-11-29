@@ -5,6 +5,7 @@ package sandruntest
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -245,18 +246,33 @@ func TestWatchQueueExitsWhenCanceledWhileWaiting(t *testing.T) {
 	t.Parallel()
 
 	s := New()
-	t.Cleanup(s.Close)
+	handlerDone := make(chan struct{})
+	handler := s.srv.Config.Handler
+	observed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		// Release a blocked watch before closing the server that observes it.
+		s.Close()
+		observed.Close()
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	t.Cleanup(cancelWatch)
 	org := s.AddOrganization("waiting").GetOrganizationId()
-	client := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	client := sandrunv1connect.NewWorkServiceClient(observed.Client(), observed.URL)
 	watch := openQueueWatch(t, watchCtx, client, org)
 
 	cancelWatch()
 	if watch.Receive() || connect.CodeOf(watch.Err()) != connect.CodeCanceled {
 		t.Fatalf("got %v (error: %v), want canceled stream", watch.Msg(), watch.Err())
+	}
+	select {
+	case <-handlerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch handler did not return after caller cancellation")
 	}
 }
 

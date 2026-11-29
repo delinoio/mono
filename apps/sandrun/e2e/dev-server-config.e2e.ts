@@ -37,6 +37,16 @@ describe("development server configuration", () => {
         "https://@api.test",
         "must use an authority without @, tabs or line breaks",
       ],
+      [
+        "an empty port on a DNS host",
+        "https://api.test:",
+        "must specify a port after the colon",
+      ],
+      [
+        "an empty port on an IPv6 host",
+        " https://[::1]:/ ",
+        "must specify a port after the colon",
+      ],
     ]) {
       test(`rejects ${scenario} in ${name} with app ID ${JSON.stringify(appId)} before listening`, () => {
         const result = spawnSync(

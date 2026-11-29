@@ -257,23 +257,150 @@ describe("billing Link dialog status refresh", () => {
   });
 });
 
-async function relinkAndRefreshBillingUsage() {
-  sessionStorage.setItem("ownsand-e2e-billing-relink", "true");
+function enableBillingUsageFixture(role: "owner" | "admin") {
+  sessionStorage.setItem("ownsand-e2e-billing-usage-role", role);
+  return true;
+}
+
+function readBillingUsageRequests() {
+  const read = (key: string) =>
+    JSON.parse(
+      sessionStorage.getItem(`ownsand-e2e-billing-usage-${key}`) ?? "[]",
+    ) as string[];
+  return { usage: read("reads").length, status: read("status-reads") };
+}
+
+async function refreshUsageStatus() {
+  await window.refreshBillingStatus!();
+  return true;
+}
+
+async function relinkAndRefreshUsageStatus() {
+  await window.relinkBillingUsageAccount!();
   sessionStorage.setItem("ownsand-e2e-billing-usage-result", "hold");
-  const now = Date.now;
-  // Make the cached queries stale for the normal tab-visibility refresh.
-  Date.now = () => now() + 11_000;
-  try {
-    window.dispatchEvent(new Event("visibilitychange"));
-    await Promise.resolve();
-  } finally {
-    Date.now = now;
-  }
+  await window.refreshBillingStatus!();
   return true;
 }
 
 describe("billing usage refresh", () => {
-  test("hides previous usage through a relink and failed refresh", async ({
+  for (const outcome of ["success", "failure"] as const) {
+    test(`refreshes usage after a status-only relink with ${outcome}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("heading", "Organizations", { level: 1 }),
+      ).toBeVisible();
+      await browser.evaluate(enableBillingUsageFixture, "owner");
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      const table = billing.getByRole("table", "Usage this month");
+      const unlink = billing.getByRole("button", "Unlink billing account");
+      const retry = billing.getByRole("button", "Try again");
+      const oldDetails = ["Acme Robotics billing", "$42.52", "$1.17"];
+      const expectPreviousUsageHidden = async () => {
+        for (const detail of oldDetails) {
+          await expect(billing.getByText(detail, { exact: true })).toBeHidden();
+        }
+        await expect(table).toBeHidden();
+      };
+      for (const detail of oldDetails) {
+        await expect(billing.getByText(detail, { exact: true })).toBeVisible();
+      }
+      await expect(table).toBeVisible();
+      const initialRequests = await browser.evaluate(readBillingUsageRequests);
+      await browser.evaluate(refreshUsageStatus);
+      expect(await browser.evaluate(readBillingUsageRequests)).toEqual({
+        usage: initialRequests.usage,
+        status: [...initialRequests.status, MOCK_IDS.acmeBillingAccount],
+      });
+      await expect(table).toBeVisible();
+
+      await unlink.tap();
+      const opening = screen.getByRole(
+        "alertdialog",
+        "Unlink Acme Robotics billing?",
+      );
+      await expect(opening).toBeVisible();
+      await browser.evaluate(relinkAndRefreshUsageStatus);
+      await expect(
+        billing.getByRole("status", "Loading the billing usage"),
+      ).toBeVisible();
+      await expect
+        .poll(() => browser.evaluate(readBillingUsageRequests))
+        .toEqual({
+          usage: initialRequests.usage + 1,
+          status: [
+            ...initialRequests.status,
+            MOCK_IDS.acmeBillingAccount,
+            MOCK_IDS.labBillingAccount,
+          ],
+        });
+      await expectPreviousUsageHidden();
+      await expect(opening).toBeVisible();
+      await app.screenshot(`billing-relink-${outcome}-loading`);
+
+      await browser.evaluate((result) => {
+        const key = "ownsand-e2e-billing-usage-result";
+        sessionStorage.setItem(key, result === "failure" ? "fail" : "read");
+        window.dispatchEvent(new Event(`${key}-release`));
+        return true;
+      }, outcome);
+      if (outcome === "failure") {
+        const error = billing.getByText(
+          "OwnSand is not available right now. Try again in a moment.",
+          { exact: true },
+        );
+        await expect(error).toBeVisible({ timeout: 10_000 });
+        await expectPreviousUsageHidden();
+        await opening.getByRole("button", "Unlink billing account").tap();
+        await expect(opening).toBeHidden({ timeout: 10_000 });
+        await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+        expect(
+          await browser.evaluate(() =>
+            JSON.parse(
+              sessionStorage.getItem("ownsand-e2e-billing-unlink-requests") ??
+                "[]",
+            ),
+          ),
+        ).toEqual([MOCK_IDS.acmeBillingAccount]);
+        await expect(retry).toBeVisible();
+        await expectPreviousUsageHidden();
+        await app.screenshot("billing-relink-usage-error");
+
+        await unlink.tap();
+        const nextOpening = screen.getByRole(
+          "alertdialog",
+          "Unlink the billing account?",
+        );
+        await expect(nextOpening).toBeVisible();
+        await nextOpening.getByRole("button", "Cancel").tap();
+        await expect(nextOpening).toBeHidden();
+
+        await browser.evaluate(() => {
+          sessionStorage.removeItem("ownsand-e2e-billing-usage-result");
+          return true;
+        });
+        await retry.tap();
+      } else {
+        await opening.getByRole("button", "Cancel").tap();
+        await expect(opening).toBeHidden();
+      }
+
+      await expect(billing.getByText("Research lab credits")).toBeVisible();
+      await expect(billing.getByText("-$1.23 (debt)")).toBeVisible();
+      await expect(billing.getByText("$3.66", { exact: true })).toBeVisible();
+      await expect(table.getByText("9,999 calls")).toBeVisible();
+      await expect(retry).toBeHidden();
+      await app.screenshot(`billing-relink-${outcome}-usage-loaded`);
+    });
+  }
+
+  test("shows admin usage when status omits the account ID", async ({
     app,
     browser,
     screen,
@@ -283,87 +410,115 @@ describe("billing usage refresh", () => {
     await expect(
       screen.getByRole("heading", "Organizations", { level: 1 }),
     ).toBeVisible();
-    await browser.evaluate(() => {
-      sessionStorage.setItem("ownsand-e2e-billing-usage-role", "owner");
-      return true;
-    });
+    await browser.evaluate(enableBillingUsageFixture, "admin");
     await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
-    const table = billing.getByRole("table", "Usage this month");
-    const unlink = billing.getByRole("button", "Unlink billing account");
-    const retry = billing.getByRole("button", "Try again");
-    const oldDetails = ["Acme Robotics billing", "$42.52", "$1.17"];
-    const expectPreviousUsageHidden = async () => {
-      for (const detail of oldDetails) {
-        await expect(billing.getByText(detail, { exact: true })).toBeHidden();
-      }
-      await expect(table).toBeHidden();
-    };
-    for (const detail of oldDetails) {
-      await expect(billing.getByText(detail, { exact: true })).toBeVisible();
-    }
-    await expect(table).toBeVisible();
-
-    await unlink.tap();
-    const opening = screen.getByRole(
-      "alertdialog",
-      "Unlink Acme Robotics billing?",
-    );
-    await expect(opening).toBeVisible();
-    await browser.evaluate(relinkAndRefreshBillingUsage);
+    await expect(billing.getByText("Acme Robotics billing")).toBeVisible();
+    await expect(billing.getByRole("table", "Usage this month")).toBeVisible();
     await expect(
-      billing.getByRole("status", "Loading the billing usage"),
-    ).toBeVisible();
-    await expectPreviousUsageHidden();
-    await expect(opening).toBeVisible();
-    await app.screenshot("billing-relink-usage-loading");
-
-    await browser.evaluate(() => {
-      const key = "ownsand-e2e-billing-usage-result";
-      sessionStorage.setItem(key, "fail");
-      window.dispatchEvent(new Event(`${key}-release`));
-      return true;
+      billing.getByRole("button", "Unlink billing account"),
+    ).toBeHidden();
+    expect(await browser.evaluate(readBillingUsageRequests)).toEqual({
+      usage: 1,
+      status: [""],
     });
-    const error = billing.getByText(
-      "OwnSand is not available right now. Try again in a moment.",
-      { exact: true },
-    );
-    await expect(error).toBeVisible({ timeout: 10_000 });
-    await expectPreviousUsageHidden();
-    await opening.getByRole("button", "Unlink billing account").tap();
-    await expect(opening).toBeHidden({ timeout: 10_000 });
-    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
-    expect(
-      await browser.evaluate(() =>
-        JSON.parse(
-          sessionStorage.getItem("ownsand-e2e-billing-unlink-requests") ?? "[]",
-        ),
-      ),
-    ).toEqual([MOCK_IDS.acmeBillingAccount]);
-    await expect(retry).toBeVisible();
-    await expectPreviousUsageHidden();
-    await app.screenshot("billing-relink-usage-error");
-
-    await unlink.tap();
-    const nextOpening = screen.getByRole(
-      "alertdialog",
-      "Unlink the billing account?",
-    );
-    await expect(nextOpening).toBeVisible();
-    await nextOpening.getByRole("button", "Cancel").tap();
-    await expect(nextOpening).toBeHidden();
-
-    await browser.evaluate(() => {
-      sessionStorage.removeItem("ownsand-e2e-billing-usage-result");
-      return true;
-    });
-    await retry.tap();
-    await expect(billing.getByText("Research lab credits")).toBeVisible();
-    await expect(billing.getByText("-$1.23 (debt)")).toBeVisible();
-    await expect(billing.getByText("$3.66", { exact: true })).toBeVisible();
-    await expect(table.getByText("9,999 calls")).toBeVisible();
-    await expect(retry).toBeHidden();
-    await app.screenshot("billing-relink-usage-recovered");
+    await app.screenshot("billing-admin-usage-without-status-account-id");
   });
+});
+
+describe("sandbox billing recovery", () => {
+  for (const { name, account, takePause, suspended, state } of [
+    {
+      name: "funded-recovery",
+      account: "Acme Robotics billing · Owner",
+      takePause: false,
+      suspended: false,
+      state: "Running",
+    },
+    {
+      name: "caller-pause-takeover",
+      account: "Acme Robotics billing · Owner",
+      takePause: true,
+      suspended: false,
+      state: "Paused",
+    },
+    {
+      name: "nonpaying-relink",
+      account: "Research lab credits · Admin",
+      takePause: false,
+      suspended: true,
+      state: "Paused",
+    },
+  ]) {
+    test(name, async ({ app, browser, screen }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-billing-status-seed", "suspended");
+        return true;
+      });
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      const banner = screen.getByRole(
+        "region",
+        "This organization is suspended",
+      );
+      await expect(banner).toBeVisible();
+
+      if (takePause) {
+        await browser.evaluate(async () => {
+          await window.pauseBillingSandbox!();
+          return true;
+        });
+      }
+      const billing = screen.getByRole("region", "Billing", { exact: true });
+      await billing.getByRole("button", "Unlink billing account").tap();
+      const confirmUnlink = screen.getByRole(
+        "alertdialog",
+        "Unlink Research lab credits?",
+      );
+      await confirmUnlink.getByRole("button", "Unlink billing account").tap();
+      await expect(confirmUnlink).toBeHidden();
+      const backdrop = browser.locator(".dui-dialog-backdrop");
+      await expect(backdrop).toHaveCount(0);
+      await billing.getByRole("button", settingsLink).tap();
+      const dialog = screen.getByRole("dialog", settingsLink);
+      await dialog.getByRole("radio", account).tap();
+      await dialog.getByRole("button", "Link").tap();
+      await expect(dialog).toBeHidden();
+      await expect(backdrop).toHaveCount(0);
+      if (suspended) {
+        await expect(banner).toBeVisible();
+      } else {
+        await expect(banner).toBeHidden();
+      }
+
+      const sandboxList = screen.getByRole("link", "Sandboxes", {
+        exact: true,
+      });
+      await sandboxList.tap();
+      const sandboxes = [
+        ["0193a000…00a1", state],
+        ["0193a000…00a2", "Paused"],
+      ] as const;
+      for (const [id, expected] of sandboxes) {
+        await expect(
+          screen
+            .getByRole("row", new RegExp(id))
+            .getByText(expected, { exact: true }),
+        ).toBeVisible();
+      }
+      await app.screenshot(`sandbox-billing-${name}-list`);
+
+      for (const [id, expected] of sandboxes) {
+        await screen.getByRole("link", id).tap();
+        await expect(screen.getByText(expected, { exact: true })).toBeVisible();
+        await app.screenshot(`sandbox-billing-${name}-${id.slice(-4)}`);
+        await sandboxList.tap();
+      }
+    });
+  }
 });

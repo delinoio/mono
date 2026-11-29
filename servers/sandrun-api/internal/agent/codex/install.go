@@ -70,8 +70,8 @@ var installCodes = map[int64]string{
 // the contract). Otherwise, when the guest has no Node.js 16 or later, the
 // script downloads the official Node.js archive of NodeVersion for the
 // machine, verifies its pinned SHA-256 and extracts it to $HOME/<nodeDir>;
-// then `npm install -g @openai/codex@<CodexVersion>` installs codex with
-// the npm prefix $HOME/.local and verifies that codex --version succeeds.
+// then npm installs the pinned Codex package and its optional platform
+// package under $HOME/.local and verifies that codex --version succeeds.
 func InstallScript(guest sandrunv1.GuestOs) string {
 	if agent.IsWindows(guest) {
 		return "exit 18\n"
@@ -127,7 +127,8 @@ if ! node_ok; then
   hash -r 2>/dev/null || true
   node_ok || exit 12
 fi
-npm install -g "@openai/codex@` + CodexVersion + `" >/dev/null 2>&1 || exit 14
+# Codex ships its native binary as an optional dependency. Include it even when npm omits optional packages by default.
+npm install -g --include=optional "@openai/codex@` + CodexVersion + `" >/dev/null 2>&1 || exit 14
 # A failed probe may have cached an older codex later on PATH.
 hash -r 2>/dev/null || true
 codex --version >/dev/null 2>&1 || exit 15

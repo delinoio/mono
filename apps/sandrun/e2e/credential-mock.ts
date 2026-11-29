@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import type { MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
   CREDENTIAL_FIXTURE,
@@ -10,11 +16,15 @@ import { createMockTransport as createInvitationMock } from "./invitation-mock.t
 
 type RequestKind = "list" | "create";
 
+const INVITATION_ACCEPTOR = "mock-user-credential-acceptor";
+const INVITATION_ACCEPTOR_HEADER = "x-sandrun-fixture-acceptor";
+
 interface CredentialFixture {
   holdNext?: RequestKind;
   release: Partial<Record<RequestKind, (fail?: boolean) => void>>;
   pageTokens: string[];
   oldPageDelivered: boolean;
+  acceptInvitation?: (secret: string) => Promise<string | null>;
 }
 
 declare global {
@@ -24,9 +34,28 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
-  const base = createInvitationMock(options);
   const mode = sessionStorage.getItem(CREDENTIAL_FIXTURE);
-  if (mode === null) return base;
+  if (mode === null) return createInvitationMock(options);
+
+  const issued = { invitation: 0, apiKey: 0 };
+  const base = createInvitationMock({
+    ...options,
+    createCredentialSecret(kind) {
+      const value = kind === "invitation" ? FIXTURE_INVITATION : FIXTURE_KEY;
+      const number = ++issued[kind];
+      return number === 1 ? value : `${value}_${number}`;
+    },
+    invitationAcceptor(context) {
+      if (
+        mode === "invitation" &&
+        context.requestHeader.get(INVITATION_ACCEPTOR_HEADER) ===
+          INVITATION_ACCEPTOR
+      ) {
+        return INVITATION_ACCEPTOR;
+      }
+      return options?.invitationAcceptor?.(context);
+    },
+  });
 
   const fixture: CredentialFixture = {
     holdNext: mode === "cold-key" ? "list" : undefined,
@@ -34,6 +63,16 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     pageTokens: [],
     oldPageDelivered: false,
   };
+  if (mode === "invitation") {
+    const members = createClient(MemberService, base);
+    fixture.acceptInvitation = async (invitationSecret) => {
+      const { organization } = await members.acceptInvitation(
+        { invitationSecret },
+        { headers: { [INVITATION_ACCEPTOR_HEADER]: INVITATION_ACCEPTOR } },
+      );
+      return organization?.organizationId ?? null;
+    };
+  }
   window.sandrunCredentialFixture = fixture;
 
   async function waitForRelease(kind: RequestKind) {
@@ -75,14 +114,6 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
       if (method.name === createMethod) {
         await waitForRelease("create");
-        const response = await base.unary(method, ...args);
-        Object.assign(
-          response.message,
-          mode === "invitation"
-            ? { invitationSecret: FIXTURE_INVITATION }
-            : { secret: FIXTURE_KEY },
-        );
-        return response;
       }
 
       return base.unary(method, ...args);

@@ -112,11 +112,11 @@ func TestSessionStreamLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 2}, Timing{})
-	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/true")))
-	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
+	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "two open streams", func() bool { return len(disp.startedStreams()) == 2 })
 
-	c.send(datapath.MustNewFrame(3, w.sandbox, w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(3, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejected(t, c, 3)
 	if n := s.openStreams(); n != 2 {
 		t.Fatalf("%d open streams after a rejection, want 2", n)
@@ -130,7 +130,7 @@ func TestSessionStreamLimit(t *testing.T) {
 
 	disp.releaseStream(1)
 	waitFor(t, "one open stream", func() bool { return s.openStreams() == 1 })
-	c.send(datapath.MustNewFrame(4, w.sandbox, w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(4, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "stream 4 to reach the dispatcher", func() bool { return len(disp.startedStreams()) == 3 })
 	if got := disp.startedStreams(); got[2] != 4 {
 		t.Fatalf("dispatcher saw streams %v, want stream 4 last", got)
@@ -143,9 +143,9 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
-	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
-	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejected(t, c, 2)
 
 	// The admitted request keeps the quiet session open.

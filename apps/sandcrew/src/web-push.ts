@@ -121,6 +121,52 @@ export async function activeWorker(
   });
 }
 
+async function subscribeWithCurrentKey(
+  registration: ServiceWorkerRegistration,
+  applicationServerKey: Uint8Array<ArrayBuffer>,
+): Promise<PushSubscription> {
+  const { pushManager } = registration;
+  const options = { userVisibleOnly: true, applicationServerKey };
+  const previous = await pushManager.getSubscription();
+  const previousKey = bytesToBase64Url(
+    previous?.options.applicationServerKey ?? null,
+  );
+  try {
+    return await pushManager.subscribe(options);
+  } catch (error) {
+    // The Push API also uses InvalidStateError when there is no active worker.
+    if (
+      !(error instanceof DOMException && error.name === "InvalidStateError") ||
+      !registration.active ||
+      !previous ||
+      previousKey === bytesToBase64Url(applicationServerKey.buffer)
+    ) {
+      throw error;
+    }
+
+    // Check the endpoint and options again. Another tab can replace the
+    // subscription, and getSubscription() can return a new object each time.
+    const current = await pushManager.getSubscription();
+    if (
+      !registration.active ||
+      !current ||
+      current.endpoint !== previous.endpoint ||
+      current.options.userVisibleOnly !== previous.options.userVisibleOnly ||
+      bytesToBase64Url(current.options.applicationServerKey) !== previousKey
+    ) {
+      throw error;
+    }
+
+    if (
+      !(await current.unsubscribe()) &&
+      (await pushManager.getSubscription())
+    ) {
+      throw error;
+    }
+    return pushManager.subscribe(options);
+  }
+}
+
 /**
  * Turns on Web Push for this browser after the user clicked the button:
  * asks for the browser permission, loads the VAPID public key, registers
@@ -148,10 +194,10 @@ export async function subscribeToPush(
   // On the first opt-in, register() can resolve while the worker is still
   // installing, and subscribe() needs an active worker.
   await activeWorker(registration);
-  const subscription = await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: base64UrlToBytes(vapidPublicKey),
-  });
+  const subscription = await subscribeWithCurrentKey(
+    registration,
+    base64UrlToBytes(vapidPublicKey),
+  );
   return {
     endpoint: subscription.endpoint,
     p256dhKey: bytesToBase64Url(subscription.getKey("p256dh")),
@@ -161,7 +207,7 @@ export async function subscribeToPush(
 
 /** A short browser name for the subscription list, for example "Firefox on Linux". */
 export function browserLabel(userAgent: string): string {
-  const browser = /Edg\//.test(userAgent)
+  const browser = /EdgA?\//.test(userAgent)
     ? "Edge"
     : /Firefox\//.test(userAgent)
       ? "Firefox"

@@ -131,12 +131,15 @@ exit "$status"`,
 	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
 if [ -d "$p" ]; then
   tar -c -f "$SANDRUN_DOWNLOAD_ARCHIVE" -C "$p" . || exit 1
-  printf 'dir %s\n' "$(wc -c < "$SANDRUN_DOWNLOAD_ARCHIVE" | tr -d ' ')"
+  kind=dir
+  p="$SANDRUN_DOWNLOAD_ARCHIVE"
 elif [ -f "$p" ]; then
-  printf 'file %s\n' "$(wc -c < "$p" | tr -d ' ')"
+  kind=file
 else
   exit 66
-fi`,
+fi
+size=$(wc -c < "$p") || exit 1
+printf '%s %s\n' "$kind" "$size"`,
 	opRemoveArchive: `rm -f "$SANDRUN_DOWNLOAD_ARCHIVE"`,
 }
 

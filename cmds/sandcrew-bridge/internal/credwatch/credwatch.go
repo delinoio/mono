@@ -2,8 +2,9 @@
 
 // Package credwatch detects changes of a credential file (the Codex
 // `auth.json`), which the agent rewrites when it refreshes its token. It
-// compares the SHA-256 of the content and never exposes the content. It checks the file after each file system
-// notification for it and at a fixed interval. The owning contract is
+// compares the SHA-256 of the content and never exposes the content. It
+// checks the file after notifications settle and at a fixed interval.
+// The owning contract is
 // docs/cmds-sandcrew-bridge-foundation.md#credential-updates.
 package credwatch
 
@@ -66,16 +67,21 @@ func (w *Watcher) Check() (changed bool, revision uint64, err error) {
 	if err != nil {
 		return false, w.revision, err
 	}
-	if !current.exists {
-		return false, w.revision, nil
-	}
-	if w.last.exists && current.digest == w.last.digest {
-		w.last = current
-		return false, w.revision, nil
+	changed = w.record(current)
+	return changed, w.revision, nil
+}
+
+func (w *Watcher) hasChange(current state) bool {
+	return current.exists && (!w.last.exists || current.digest != w.last.digest)
+}
+
+func (w *Watcher) record(current state) bool {
+	if !w.hasChange(current) {
+		return false
 	}
 	w.last = current
 	w.revision++
-	return true, w.revision, nil
+	return true
 }
 
 // Handlers receive the results of Run.
@@ -95,10 +101,6 @@ type Handlers struct {
 func (w *Watcher) Run(ctx context.Context, handlers Handlers) {
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
-	settle := time.NewTimer(w.debounce)
-	settle.Stop()
-	defer settle.Stop()
-
 	var events <-chan fsnotify.Event
 	var notifyErrors <-chan error
 	if watcher, err := w.notify(); err != nil {
@@ -110,9 +112,64 @@ func (w *Watcher) Run(ctx context.Context, handlers Handlers) {
 		events, notifyErrors = watcher.Events, watcher.Errors
 	}
 
+	w.run(ctx, handlers, ticker.C, events, notifyErrors, w.read)
+}
+
+func (w *Watcher) run(ctx context.Context, handlers Handlers, ticks <-chan time.Time, events <-chan fsnotify.Event, notifyErrors <-chan error, read func() (state, error)) {
+	settle := time.NewTimer(w.debounce)
+	settle.Stop()
+	defer settle.Stop()
+	var settling <-chan time.Time
+	restartSettling := func() {
+		settle.Reset(w.debounce)
+		settling = settle.C
+	}
+
+	name := filepath.Base(w.path)
+	matches := func(event fsnotify.Event, ok bool) bool {
+		if !ok {
+			events = nil
+		}
+		return ok && filepath.Base(event.Name) == name
+	}
+	notificationLost := func(ok bool) bool {
+		if !ok {
+			notifyErrors = nil
+		}
+		// An error (for example a full queue) can hide a change.
+		return ok
+	}
+	notificationPending := func() bool {
+		for {
+			select {
+			case <-ctx.Done():
+				return false
+			case event, ok := <-events:
+				if matches(event, ok) {
+					return true
+				}
+			case _, ok := <-notifyErrors:
+				if notificationLost(ok) {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	}
+
 	failing := false
-	check := func() {
-		changed, revision, err := w.Check()
+	check := func(settled bool) {
+		current, err := read()
+		// A notification can arrive while the file is being read. Discard
+		// the candidate before it can change the recorded digest or revision.
+		if notificationPending() {
+			restartSettling()
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			if !failing {
 				failing = true
@@ -121,35 +178,36 @@ func (w *Watcher) Run(ctx context.Context, handlers Handlers) {
 			return
 		}
 		failing = false
-		if changed {
-			handlers.Change(revision)
+		// A scan can see a write before its notification arrives. Confirm
+		// the change after the quiet period when notifications are active.
+		if !settled && events != nil && w.hasChange(current) {
+			restartSettling()
+			return
+		}
+		if w.record(current) {
+			handlers.Change(w.revision)
 		}
 	}
-	name := filepath.Base(w.path)
-	check()
+	check(false)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			check()
-		case <-settle.C:
-			check()
-		case event, ok := <-events:
-			if !ok {
-				events = nil
-				continue
+		case <-ticks:
+			if settling == nil {
+				check(false)
 			}
-			if filepath.Base(event.Name) == name {
-				settle.Reset(w.debounce)
+		case <-settling:
+			settling = nil
+			check(true)
+		case event, ok := <-events:
+			if matches(event, ok) {
+				restartSettling()
 			}
 		case _, ok := <-notifyErrors:
-			if !ok {
-				notifyErrors = nil
-				continue
+			if notificationLost(ok) {
+				restartSettling()
 			}
-			// An error (for example a full queue) can hide a change.
-			settle.Reset(w.debounce)
 		}
 	}
 }

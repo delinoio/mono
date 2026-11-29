@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.docs-nav-screen,
+.docs-nav-popover {
+  display: none;
+}
+
+@media (width <= 768px) {
+  .docs-nav-screen {
+    display: block;
+  }
+
+  /* The screen follows its trigger in the header so Tab enters the menu.
+   * Set its height explicitly because the header constrains its fixed box. */
+  .docs-nav-screen .rp-nav-screen {
+    height: calc(100dvh - var(--rp-nav-height) - var(--rp-banner-height, 0px));
+  }
+}
+
+@media (768px < width <= 1280px) {
+  .docs-nav-popover {
+    display: flex;
+    align-items: center;
+    height: 100%;
+  }
+
+  /* Rspress 2.1.3 starts the medium button at 769px. Extend it down to
+   * the end of the small range. Remove this rule when upstream does so. */
+  .docs-nav-popover .rp-nav-hamburger__md {
+    display: block;
+  }
+}

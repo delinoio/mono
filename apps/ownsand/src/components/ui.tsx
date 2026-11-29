@@ -25,6 +25,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -191,7 +192,11 @@ export function ErrorNotice({
       {unauthenticated ? (
         <SignInButton onSignIn={onSignIn} />
       ) : onRetry && !billing && !retryFutile ? (
-        <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+        <Button
+          variant={ButtonVariant.Secondary}
+          pendingAnnouncement={i18n.t("common.loading")}
+          onClick={onRetry}
+        >
           {i18n.t("common.tryAgain")}
         </Button>
       ) : null}
@@ -519,7 +524,11 @@ export function SecretDialog({
           <DialogClose>{t("common.done")}</DialogClose>
           {/* `data-autofocus` makes the SDK focus Copy on open; Done stays
               first in the DOM and visual order. */}
-          <Button onClick={copy} data-autofocus="">
+          <Button
+            pendingAnnouncement={t("common.loading")}
+            onClick={copy}
+            data-autofocus=""
+          >
             {t("secret.copy")}
           </Button>
         </DialogActions>
@@ -553,12 +562,13 @@ export interface DialogOpening {
  */
 function useDialogOpening(open: boolean) {
   const opening = useRef(0);
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    // End the opening in the commit, before a pending request can settle
+    // between a controlled close or unmount and passive cleanup.
+    return () => {
       opening.current += 1;
-    },
-    [open],
-  );
+    };
+  }, [open]);
   return {
     begin(): DialogOpening {
       const mine = opening.current;
@@ -646,6 +656,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
             {confirmLabel}

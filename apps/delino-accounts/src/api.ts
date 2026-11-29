@@ -9,7 +9,11 @@ import {
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
-import { QueryClient, type QueryFilters } from "@tanstack/react-query";
+import {
+  QueryClient,
+  type QueryFilters,
+  type QueryKey,
+} from "@tanstack/react-query";
 
 /**
  * Page size of the lists that the pages read in one request. The server
@@ -77,6 +81,25 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
+/** Cancels an active first read whose response could predate a mutation. */
+export function cancelPendingFirstRead(
+  queryClient: QueryClient,
+  filters: { queryKey: QueryKey; exact: boolean },
+): Promise<void> | undefined {
+  const pendingFirstRead = {
+    ...filters,
+    type: "active",
+    fetchStatus: "fetching",
+    predicate: (query) => query.state.data === undefined,
+  } satisfies QueryFilters;
+
+  // Invalidation reuses an in-flight fetch without cached data. Cancel the
+  // first read so a response from before the mutation cannot make it fresh.
+  if (queryClient.getQueryCache().find(pendingFirstRead)) {
+    return queryClient.cancelQueries(pendingFirstRead);
+  }
+}
+
 /** Refreshes the account list after a successful membership change. */
 export async function refreshBillingAccounts(
   queryClient: QueryClient,
@@ -88,19 +111,11 @@ export async function refreshBillingAccounts(
     schema: BillingAccountService.method.listBillingAccounts,
     cardinality: undefined,
   });
-  const pendingFirstRead = {
+  const cancellation = cancelPendingFirstRead(queryClient, {
     queryKey: listKey,
     exact: false,
-    type: "active",
-    fetchStatus: "fetching",
-    predicate: (query) => query.state.data === undefined,
-  } satisfies QueryFilters;
-
-  // Invalidation reuses an in-flight fetch without cached data. Cancel the
-  // first read so a response from before the mutation cannot make it fresh.
-  if (queryClient.getQueryCache().find(pendingFirstRead)) {
-    await queryClient.cancelQueries(pendingFirstRead);
-  }
+  });
+  if (cancellation) await cancellation;
 
   return "method" in scope
     ? invalidateServices(queryClient, scope)

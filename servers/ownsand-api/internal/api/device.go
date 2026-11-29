@@ -39,17 +39,21 @@ var (
 // Enrollment tokens.
 
 const enrollmentTokenColumns = `enrollment_token_id::text, organization_id::text, token_prefix, created_by_kind, created_by_id,
-	create_time, expire_time, use_time, COALESCE(device_id::text, ''), revoke_time`
+	create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder, use_time, COALESCE(device_id::text, ''), revoke_time`
 
 func (s *Service) scanEnrollmentToken(row pgx.Row) (*ownsandv1.EnrollmentToken, error) {
 	var t ownsandv1.EnrollmentToken
 	var kind int16
 	var createdBy string
 	var created, expires time.Time
+	var createdRemainder, expiresRemainder int16
 	var used, revoked *time.Time
-	if err := row.Scan(&t.EnrollmentTokenId, &t.OrganizationId, &t.TokenPrefix, &kind, &createdBy, &created, &expires, &used, &t.DeviceId, &revoked); err != nil {
+	if err := row.Scan(&t.EnrollmentTokenId, &t.OrganizationId, &t.TokenPrefix, &kind, &createdBy,
+		&created, &createdRemainder, &expires, &expiresRemainder, &used, &t.DeviceId, &revoked); err != nil {
 		return nil, err
 	}
+	created = created.Add(time.Duration(createdRemainder))
+	expires = expires.Add(time.Duration(expiresRemainder))
 	t.CreatedBy = principalProto(kind, createdBy)
 	t.CreateTime = ts(created)
 	t.ExpireTime = ts(expires)
@@ -94,9 +98,14 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		}
 		id := newID()
 		now := h.now()
-		token, err := h.scanEnrollmentToken(tx.QueryRow(ctx, `INSERT INTO enrollment_tokens (enrollment_token_id, organization_id, secret_sha256, token_prefix, created_by_kind, created_by_id, create_time, expire_time)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+enrollmentTokenColumns,
-			id, orgID, secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID, now, now.Add(req.Msg.GetTtl().AsDuration())))
+		expires := now.Add(req.Msg.GetTtl().AsDuration())
+		// PostgreSQL timestamps store whole microseconds. Store each timestamp's remaining nanoseconds separately.
+		token, err := h.scanEnrollmentToken(tx.QueryRow(ctx, `INSERT INTO enrollment_tokens (enrollment_token_id, organization_id, secret_sha256, token_prefix, created_by_kind, created_by_id,
+			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+enrollmentTokenColumns,
+			id, orgID, secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID,
+			now.Truncate(time.Microsecond), int16(now.Nanosecond()%int(time.Microsecond)),
+			expires.Truncate(time.Microsecond), int16(expires.Nanosecond()%int(time.Microsecond))))
 		if err != nil {
 			return err
 		}
@@ -673,7 +682,7 @@ func (s *Service) endSandboxesTx(ctx context.Context, tx pgx.Tx, where string, a
 	n := len(args)
 	args = append(args, int16(ownsandv1.SandboxState_SANDBOX_STATE_DELETED), int16(endReason), s.now(), terminalSandboxStates)
 	rows, err := tx.Query(ctx, fmt.Sprintf(`UPDATE sandboxes SET agent_state = $%d, end_reason = $%d, end_time = $%d,
-		delete_pending = false, billing_resume_command_id = NULL
+		delete_pending = false, billing_resume_command_id = NULL, caller_pause_command_id = NULL
 		WHERE %s AND NOT (agent_state = ANY($%d)) RETURNING sandbox_id::text, organization_id::text`, n+1, n+2, n+3, where, n+4), args...)
 	if err != nil {
 		return err

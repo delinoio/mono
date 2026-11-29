@@ -62,10 +62,12 @@ function compatibleResetDefault(
  * A labeled slider built from UI SDK `Field` and `Slider`. A number or
  * one-value array gives one thumb. A longer array gives one thumb per value.
  * Compatible controlled updates preserve the mounted mode. Omit `value`
- * to release control while keeping the current values.
+ * to release control while keeping the current values. Only a compatible
+ * value resumes control.
  *
- * An empty `defaultValue` is treated as absent. Passing `value={[]}` after
- * a controlled value resets the slider to the current default (or `min`).
+ * A scalar `NaN` value uses `min`. An empty array or scalar `NaN` counts
+ * as an absent `defaultValue`. Passing `value={[]}` after a controlled value
+ * resets the slider to the current default (or `min`).
  */
 export function Slider({
   label,
@@ -74,6 +76,7 @@ export function Slider({
   thumbLabels,
   className,
   disabled,
+  min = 0,
   value: valueProp,
   defaultValue: defaultValueProp,
   onValueChange,
@@ -82,11 +85,18 @@ export function Slider({
   ...props
 }: SliderProps) {
   const valueIsEmpty = thumbCount(valueProp) === 0;
-  const requestedValue = valueIsEmpty ? undefined : valueProp;
+  const requestedValue = valueIsEmpty
+    ? undefined
+    : Number.isNaN(valueProp)
+      ? min
+      : valueProp;
   const currentDefault =
-    thumbCount(defaultValueProp) === 0 ? undefined : defaultValueProp;
+    thumbCount(defaultValueProp) === 0 || Number.isNaN(defaultValueProp)
+      ? undefined
+      : defaultValueProp;
   const [configuration, setConfiguration] = React.useState(() => ({
     epoch: 0,
+    isControlled: requestedValue !== undefined,
     controlled:
       requestedValue === undefined
         ? undefined
@@ -96,27 +106,34 @@ export function Slider({
   }));
 
   let { controlled, resetDefault } = configuration;
+  let isControlled = configuration.isControlled && requestedValue !== undefined;
   if (valueIsEmpty && controlled !== undefined) {
     // The SDK keeps the current value when its value prop becomes undefined.
     // Remount only for the explicit empty-array reset. Remove this workaround
     // when the SDK can reset to the supplied default without a remount.
     setConfiguration({
       epoch: configuration.epoch + 1,
+      isControlled: false,
       controlled: undefined,
       resetDefault: currentDefault,
       defaultProp: currentDefault,
     });
   } else {
-    if (requestedValue !== undefined) {
+    if (
+      requestedValue !== undefined &&
+      (controlled === undefined ||
+        isRangeValue(requestedValue) === isRangeValue(controlled.value))
+    ) {
+      isControlled = true;
       if (controlled === undefined) {
         controlled = { initial: requestedValue, value: requestedValue };
-      } else if (
-        requestedValue !== controlled.value &&
-        isRangeValue(requestedValue) === isRangeValue(controlled.value)
-      ) {
+      } else if (requestedValue !== controlled.value) {
         controlled = { ...controlled, value: requestedValue };
       }
-    } else if (
+    }
+
+    if (
+      !isControlled &&
       currentDefault !== undefined &&
       currentDefault !== configuration.defaultProp &&
       thumbCount(currentDefault) ===
@@ -126,12 +143,14 @@ export function Slider({
     }
 
     if (
+      isControlled !== configuration.isControlled ||
       controlled !== configuration.controlled ||
       resetDefault !== configuration.resetDefault ||
       currentDefault !== configuration.defaultProp
     ) {
       setConfiguration({
         epoch: configuration.epoch,
+        isControlled,
         controlled,
         resetDefault,
         defaultProp: currentDefault,
@@ -139,7 +158,7 @@ export function Slider({
     }
   }
 
-  const value = requestedValue === undefined ? undefined : controlled?.value;
+  const value = isControlled ? controlled?.value : undefined;
   const defaultValue =
     value === undefined
       ? compatibleResetDefault(resetDefault, controlled?.initial)
@@ -166,12 +185,18 @@ export function Slider({
         key={configuration.epoch}
         className={mergeClassName("dui-slider", className)}
         disabled={disabled}
+        min={min}
         value={value}
         defaultValue={defaultValue}
         onValueChange={
           value === undefined
             ? (next, details) => {
-                if (isRangeValue(next) !== isRange) {
+                // The SDK shapes an empty write as undefined for scalar sliders.
+                if (
+                  next === undefined ||
+                  thumbCount(next) === 0 ||
+                  isRangeValue(next) !== isRange
+                ) {
                   details.cancel();
                   return;
                 }

@@ -119,6 +119,8 @@ func TestLoadCORSOrigins(t *testing.T) {
 		{"hostless with port", "https://:443", false},
 		{"hostless after valid", "https://a.example, https://:443", false},
 		{"percent in host", "https://exa%25mple.test", false},
+		{"left angle bracket in host", "https://ex<ample.test", false},
+		{"right angle bracket in host after valid", "https://a.example, https://ex>ample.test", false},
 		{"whitespace in host", "https://exam%C2%A0ple.test", false},
 		{"bare query", "https://console.example.org?", false},
 		{"user info", "https://user@console.example.org", false},
@@ -733,6 +735,28 @@ func TestLoadRejectsHostlessURLs(t *testing.T) {
 				t.Errorf("error %q contains the rejected value", err)
 			}
 		})
+	}
+}
+
+func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
+	for _, override := range []struct {
+		name, value string
+	}{
+		{},
+		{EnvLogtoJWKSURL, "https://keys.example.test/jwks"},
+		{EnvLogtoJWKSFile, "/local/jwks.json"},
+	} {
+		for _, suffix := range []string{"?key=value", "#fragment", "?", "#"} {
+			v := minimal()
+			v[EnvLogtoIssuer] += suffix
+			if override.name != "" {
+				v[override.name] = override.value
+			}
+			_, err := Load(env(v))
+			if err == nil || !strings.Contains(err.Error(), EnvLogtoIssuer) {
+				t.Errorf("issuer suffix %q with override %q: err = %v, want an error that names %s", suffix, override.name, err, EnvLogtoIssuer)
+			}
+		}
 	}
 }
 

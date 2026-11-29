@@ -14,21 +14,18 @@ type TestReportTimer interface {
 // SetReportTimerForTest replaces the factory of the reporter's idle timer.
 // Call it before Run; the seam exists only in test builds.
 func SetReportTimerForTest(m *Metering, newTimer func(time.Duration) TestReportTimer) {
-	m.newTimer = func(d time.Duration) reportTimer { return newTimer(d) }
+	m.newTimer = func(d time.Duration) workerTimer { return newTimer(d) }
 }
 
-// TestStatusTicker is the maintenance ticker of the status worker as a test
-// controls it.
-type TestStatusTicker interface {
+// TestStatusPollTimer is the poll scheduler timer as a test controls it.
+type TestStatusPollTimer interface {
 	C() <-chan time.Time
-	Stop()
+	Stop() bool
+	Reset(d time.Duration) bool
 }
 
-// SetRunSeamsForTest replaces the clock of the poll cadence, the factory of
-// the maintenance ticker and the start of the poll worker of Statuses.Run.
-// goPoll receives each poll in place of a worker goroutine and must run it;
-// Run does not wait for it on shutdown. Call it before Run; the seam exists
-// only in test builds.
-func SetRunSeamsForTest(s *Statuses, now func() time.Time, newTicker func(time.Duration) TestStatusTicker, goPoll func(poll func())) {
-	s.run = runSeams{now: now, newTicker: func(d time.Duration) statusTicker { return newTicker(d) }, goPoll: goPoll}
+// SetRunSeamsForTest replaces the clock and timer of the poll scheduler.
+// Call it before Run.
+func SetRunSeamsForTest(s *Statuses, now func() time.Time, newTimer func(time.Duration) TestStatusPollTimer) {
+	s.run = runSeams{now: now, newTimer: func(d time.Duration) workerTimer { return newTimer(d) }}
 }

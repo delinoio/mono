@@ -13,11 +13,7 @@ import {
   type WriteFileResponse,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { PeerUnavailableError, SessionEndedError } from "../p2p/session.ts";
-import {
-  type OperationContext,
-  Timing,
-  throwIfAborted,
-} from "../relay/context.ts";
+import { type OperationContext, Timing } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
@@ -150,7 +146,7 @@ async function* iterateSource(
   source: WriteSource,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<Uint8Array> {
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   if (typeof source === "string") {
     yield new TextEncoder().encode(source);
   } else if (isUint8Array(source)) {
@@ -162,7 +158,7 @@ async function* iterateSource(
     let finished = false;
     try {
       for (;;) {
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         const { done, value } = await abortable(reader.read(), signal);
         if (done) {
           finished = true;
@@ -195,7 +191,7 @@ async function* iterateSource(
     let finished = false;
     try {
       for (;;) {
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         const result = await abortable(
           Promise.resolve(iterator.next()),
           signal,
@@ -235,11 +231,11 @@ export async function runWriteFile(
   mode: number,
   signal: AbortSignal | undefined,
 ): Promise<WriteFileResult> {
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   const { controller, dispose } = linkedController(signal);
   const unwatch = selector.watchPeerClose((reason) => controller.abort(reason));
   try {
-    throwIfAborted(controller.signal);
+    controller.signal.throwIfAborted();
     const salt = newBindingSalt();
     // The agent admits an operation ID only while its UUID v7 timestamp is
     // within 15 minutes, so the ID is allocated when the first chunk is ready
@@ -255,7 +251,7 @@ export async function runWriteFile(
       MAX_FILE_CHUNK_SIZE,
       controller.signal,
     )) {
-      throwIfAborted(controller.signal);
+      controller.signal.throwIfAborted();
       writeId ??= ctx.ids.next();
       const request = create(WriteFileRequestSchema, {
         organizationId: ctx.organizationId,
@@ -283,8 +279,8 @@ export async function runWriteFile(
         signal,
       );
       if (peerClose !== undefined) {
-        throwIfAborted(signal);
-        throwIfAborted(peerClose);
+        signal?.throwIfAborted();
+        peerClose.throwIfAborted();
       }
       if (response.writeId !== request.writeId) {
         throw new DataPathError("the agent acknowledged a different write", {
@@ -348,14 +344,14 @@ async function sendChunk(
     }
   };
   for (;;) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const session = await selector.select(signal);
     let failure: unknown;
     if (session !== undefined) {
       const peerClose = selector.peerCloseSignal;
       const attemptSignal = selector.peerAttemptSignal(signal);
-      throwIfAborted(signal);
-      throwIfAborted(peerClose);
+      signal?.throwIfAborted();
+      peerClose.throwIfAborted();
       throwIfWindowUsedUp();
       try {
         const response = await session.writeFile(request, attemptSignal);
@@ -364,8 +360,8 @@ async function sendChunk(
         failure = error;
         lastFailure = error;
       }
-      throwIfAborted(signal);
-      throwIfAborted(peerClose);
+      signal?.throwIfAborted();
+      peerClose.throwIfAborted();
       if (failure instanceof SessionEndedError) {
         selector.sessionEnded(session);
         continue;
@@ -377,8 +373,8 @@ async function sendChunk(
       }
       await recoverOrThrow(ctx, window, failure, attemptSignal).catch(
         (error) => {
-          throwIfAborted(signal);
-          throwIfAborted(peerClose);
+          signal?.throwIfAborted();
+          peerClose.throwIfAborted();
           throw error;
         },
       );
@@ -409,7 +405,7 @@ async function sendChunk(
     } finally {
       grants.streamEnded();
     }
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     // The control plane's 5-minute call limit is retryable for a write,
     // which the write_id rules make safe. The grant decision and the
     // recovery rules must see the same (wrapped) failure.

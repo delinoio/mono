@@ -6,6 +6,7 @@ import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import {
   createMockTransport,
+  createMockTransportFactory,
   MOCK_IDS,
   MOCK_INVITATION_SECRET,
 } from "./mock-api.ts";
@@ -30,13 +31,15 @@ describe("mock invitation expiry", () => {
     rs.useRealTimers();
   });
 
-  const start = (userId?: string) => {
+  const start = () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(T0);
-    const transport = createMockTransport({ userId });
+    const transportFor = createMockTransportFactory();
+    const transport = transportFor();
     return {
       members: createClient(MemberService, transport),
       organizations: createClient(OrganizationService, transport),
+      transportFor,
     };
   };
 
@@ -188,15 +191,15 @@ describe("mock invitation expiry", () => {
   );
 
   test("rejects revocation of an accepted invitation and preserves the new membership", async () => {
-    const userId = "user-admin-jun";
-    const { members } = start(userId);
+    const userId = "fixture-invitee";
+    const { members, transportFor } = start();
+    const invitee = createClient(MemberService, transportFor(userId));
     const organizationId = MOCK_IDS.acme;
     const { invitation, invitationSecret } = await members.createInvitation({
       organizationId,
       role: Role.ADMIN,
     });
-    await members.removeMember({ organizationId, userId });
-    const accepted = await members.acceptInvitation({ invitationSecret });
+    const accepted = await invitee.acceptInvitation({ invitationSecret });
     expect(accepted.member).toMatchObject({ userId, role: Role.ADMIN });
     const memberships = await members.listMembers({ organizationId });
 
@@ -211,6 +214,75 @@ describe("mock invitation expiry", () => {
     });
     expect(await members.listMembers({ organizationId })).toEqual(memberships);
   });
+
+  test.each(["demotion", "removal", "self-leave"] as const)(
+    "revokes only live invitations from the creator on %s",
+    async (transition) => {
+      const { members: owner, transportFor } = start();
+      const userId = "user-admin-jun";
+      const creator = createClient(MemberService, transportFor(userId));
+      const invitee = createClient(
+        MemberService,
+        transportFor("fixture-invitee"),
+      );
+      const organizationId = MOCK_IDS.acme;
+      const invitationRequest = { organizationId, role: Role.MEMBER };
+      const memberRequest = { organizationId, userId };
+      const expired = await creator.createInvitation(invitationRequest);
+
+      rs.setSystemTime(T0 + 1);
+      const live = await creator.createInvitation(invitationRequest);
+      const used = await creator.createInvitation(invitationRequest);
+      const revoked = await creator.createInvitation(invitationRequest);
+      const control = await owner.createInvitation(invitationRequest);
+      await invitee.acceptInvitation({
+        invitationSecret: used.invitationSecret,
+      });
+      await owner.revokeInvitation({
+        organizationId,
+        invitationId: revoked.invitation!.invitationId,
+      });
+
+      rs.setSystemTime(T0 + CREATED_TTL_MS);
+      const list = async () =>
+        (await owner.listInvitations({ organizationId })).invitations.map(
+          ({ invitationId }) => invitationId,
+        );
+      expect(await list()).toEqual([
+        live.invitation?.invitationId,
+        control.invitation?.invitationId,
+      ]);
+
+      if (transition === "demotion") {
+        await owner.updateMemberRole({ ...memberRequest, role: Role.MEMBER });
+      } else if (transition === "removal") {
+        await owner.removeMember(memberRequest);
+      } else {
+        await creator.removeMember(memberRequest);
+      }
+      expect(await list()).toEqual([control.invitation?.invitationId]);
+
+      rs.setSystemTime(T0 + CREATED_TTL_MS - 1);
+      expect(await list()).toEqual([
+        expired.invitation?.invitationId,
+        control.invitation?.invitationId,
+      ]);
+      const newcomer = createClient(MemberService, transportFor("newcomer"));
+      for (const invite of [live, used, revoked]) {
+        expect(
+          await codeOf(
+            newcomer.acceptInvitation({
+              invitationSecret: invite.invitationSecret,
+            }),
+          ),
+        ).toBe(Code.NotFound);
+      }
+      const accepted = await newcomer.acceptInvitation({
+        invitationSecret: control.invitationSecret,
+      });
+      expect(accepted.member?.role).toBe(Role.MEMBER);
+    },
+  );
 
   test("checks access before looking up the invitation ID", async () => {
     const { members } = start();

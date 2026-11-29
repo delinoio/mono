@@ -117,6 +117,8 @@ function run(dir, env = {}, psOptions) {
     ...shellEnv,
     PORTLESS_STATE_DIR: join(dir, "state"),
     FAKE_PORTLESS_RECORD: record,
+    FAKE_PORTLESS_STATUS: "0",
+    FAKE_PORTLESS_STOP_STATUS: "0",
     ...env,
     ...ps.env,
   };

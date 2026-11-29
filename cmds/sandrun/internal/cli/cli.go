@@ -293,10 +293,13 @@ func endedWithTerminator(fs *flag.FlagSet, consumed []string) bool {
 	return false
 }
 
-const rootFlagSetName = "sandrun"
+const (
+	rootFlagSetName = "sandrun"
+	helpFlagSetName = "help"
+)
 
 func (a *app) printFlags(fs *flag.FlagSet) error {
-	if fs.Name() == rootFlagSetName {
+	if fs.Name() == rootFlagSetName || fs.Name() == helpFlagSetName {
 		return a.usage(a.env.Stdout)
 	}
 	// PrintDefaults has no error return. Capture the first write error
@@ -342,7 +345,7 @@ func (a *app) run(ctx context.Context, args []string) error {
 	}
 	group := rest[0]
 	switch group {
-	case "help", "-h", "--help":
+	case "-h", "--help":
 		return a.usage(a.env.Stdout)
 	}
 	dispatch := func(cmd commandFunc, name string, operands []string) error {
@@ -388,11 +391,12 @@ var (
 
 func init() {
 	singleCommands = map[string]commandFunc{
-		"login":   (*app).login,
-		"logout":  (*app).logout,
-		"status":  (*app).status,
-		"mcp":     (*app).mcp,
-		"version": (*app).version,
+		helpFlagSetName: (*app).help,
+		"login":         (*app).login,
+		"logout":        (*app).logout,
+		"status":        (*app).status,
+		"mcp":           (*app).mcp,
+		"version":       (*app).version,
 	}
 	commandTable = map[string]map[string]commandFunc{
 		"org": {
@@ -584,31 +588,38 @@ func (a *app) requireOrg() (string, error) {
 // sdk returns the SDK client. SANDRUN_API_KEY takes precedence over the
 // stored Logto tokens.
 func (a *app) sdk() (*sandrun.Client, error) {
-	return a.sdkWithTokenSource(a.tokenSource)
-}
-
-func (a *app) sdkWithTokenSource(loadTokenSource func() (sandrun.TokenSource, error)) (*sandrun.Client, error) {
 	if a.client != nil {
 		return a.client, nil
 	}
-	opts := sandrun.Options{BaseURL: a.apiURL(), HTTPClient: a.env.HTTPClient, Logger: a.logger}
-	if key := a.getenv(EnvAPIKey); key != "" {
-		opts.APIKey = key
-		a.logger.Debug("SandRun credential selected", "kind", "api_key")
-	} else {
-		src, err := loadTokenSource()
+	key := a.getenv(EnvAPIKey)
+	var src sandrun.TokenSource
+	if key == "" {
+		var err error
+		src, err = a.tokenSource()
 		if err != nil {
 			return nil, err
 		}
-		opts.TokenSource = src
-		a.tokens = src
-		a.logger.Debug("SandRun credential selected", "kind", "logto")
 	}
-	c, err := sandrun.New(opts)
+	c, err := a.newSDK(key, src)
+	if err != nil {
+		return nil, err
+	}
+	a.client, a.tokens = c, src
+	return c, nil
+}
+
+func (a *app) newSDK(key string, src sandrun.TokenSource) (*sandrun.Client, error) {
+	kind := "logto"
+	if key != "" {
+		kind = "api_key"
+	}
+	a.logger.Debug("SandRun credential selected", "kind", kind)
+	c, err := sandrun.New(sandrun.Options{
+		BaseURL: a.apiURL(), HTTPClient: a.env.HTTPClient, Logger: a.logger, APIKey: key, TokenSource: src,
+	})
 	if err != nil {
 		return nil, usageErr("%v", err)
 	}
-	a.client = c
 	return c, nil
 }
 

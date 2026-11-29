@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -55,6 +56,7 @@ describe("home", () => {
       ),
     );
     expect(hasSearch).toBe(false);
+    await app.screenshot("marketing-navbar-without-search");
   });
 
   test("gives every feature card a distinct title", async ({
@@ -98,6 +100,19 @@ describe("home", () => {
 });
 
 describe("languages", () => {
+  test("uses the visible Korean name for the 404 home link", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/ko/this-route-does-not-exist");
+
+    const homeLink = screen.getByRole("link", "홈으로", { exact: true });
+    await expect(homeLink).toHaveText("홈으로");
+    await homeLink.tap();
+    await expect(browser).toHaveURL("/ko/");
+  });
+
   test("renders the Korean home page with a language menu", async ({
     app,
     browser,
@@ -115,15 +130,231 @@ describe("languages", () => {
 
     // The menu shows the native label of the selected language and lists the
     // other languages as links to the same page in that language.
-    const menu = browser.locator(
-      ".rp-nav__others > .rp-nav-menu__item > .rp-nav-menu__item__container",
-    );
-    await expect(menu).toHaveText("한국어");
-    await menu.hover();
-    await expect(screen.getByRole("link", "English")).toHaveAttribute(
-      "href",
-      "/",
-    );
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await trigger.hover();
+    await expect(english).toHaveAttribute("href", "/");
+    await browser.mouse.move(10, 200);
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.mouse.move(10, 200);
+    await browser.mouse.down();
+    await browser.mouse.up();
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await english.click();
+    await expect(browser).toHaveURL("/");
+  });
+
+  test("selects English with the desktop language button", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/ko/");
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(english).not.toBeVisible();
+
+    for (let step = 0; step < 15; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches(
+              ".rp-nav-menu__languages-trigger",
+            ) ?? false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(english).not.toBeVisible();
+
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await browser.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL("/");
+    await expect(
+      screen.getByRole("button", "English · Languages", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  for (const width of [768, 769]) {
+    for (const { route, destination } of [
+      { route: "/ko/", destination: "/" },
+    ]) {
+      test(`uses compact languages on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const navigation = screen.getByRole("button", "탐색 메뉴", {
+          exact: true,
+        });
+        const languages = screen.getByRole("button", "한국어 · 언어", {
+          exact: true,
+        });
+        const english = screen.getByRole("link", "English", { exact: true });
+
+        async function tabTo(selector: string) {
+          for (let step = 0; step < 12; step++) {
+            await browser.keyboard.press("Tab");
+            if (
+              await browser.evaluate(
+                (target) => document.activeElement?.matches(target) ?? false,
+                selector,
+              )
+            )
+              return;
+          }
+          throw new Error(`Tab did not reach ${selector}`);
+        }
+
+        await expect(navigation).toBeVisible();
+        await tabTo(".rp-nav-hamburger");
+        await expect(navigation).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(navigation).toHaveAttribute("aria-expanded", "true");
+
+        const readScrollLock = () =>
+          Boolean(document.getElementById("rp-nav-screen-body-lock-style")) &&
+          getComputedStyle(document.body).overflowY === "hidden";
+        expect(await browser.evaluate(readScrollLock)).toBe(width === 768);
+
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+        await expect(languages).toHaveAttribute("aria-expanded", "false");
+        await expect(english).not.toBeVisible();
+        await browser.keyboard.press("Tab");
+        expect(
+          await browser.evaluate(() =>
+            Boolean(
+              document.activeElement?.closest(".rp-nav-screen-langs-group"),
+            ),
+          ),
+        ).toBe(false);
+        // Tab can leave the panel when there is no item after the disclosure.
+        await navigation.focus();
+        const navigationIsOpen = await browser.evaluate(() =>
+          Boolean(
+            document.querySelector('.rp-nav-hamburger[aria-expanded="true"]'),
+          ),
+        );
+        if (!navigationIsOpen) await browser.keyboard.press("Enter");
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+
+        for (const key of ["Enter", "Space"]) {
+          await browser.keyboard.press(key);
+          await expect(languages).toHaveAttribute("aria-expanded", "true");
+          await expect(english).toBeVisible();
+          await expect(english).toHaveAttribute("href", destination);
+          await expect(english).toHaveAttribute("lang", "en");
+          await expect(english).toHaveAttribute("hreflang", "en");
+          await expect(english).toHaveAttribute("rel", "alternate");
+          await expect(
+            browser.locator('.rp-nav-screen-langs-group [aria-current="page"]'),
+          ).toHaveText("한국어");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          if (key === "Enter") {
+            await browser.evaluate(async () => {
+              const panel = document.querySelector(
+                ".rp-nav-screen-langs-group:not([inert])",
+              );
+              await Promise.all(
+                panel?.getAnimations().map((animation) => animation.finished) ??
+                  [],
+              );
+              return null;
+            });
+            await app.screenshot("compact-language-disclosure-open");
+          }
+
+          await browser.keyboard.press("Escape");
+          await expect(languages).toBeFocused();
+          await expect(languages).toHaveAttribute("aria-expanded", "false");
+          await expect(navigation).toHaveAttribute("aria-expanded", "true");
+        }
+        await browser.keyboard.press("Escape");
+        await expect(navigation).toBeFocused();
+        await expect(navigation).toHaveAttribute("aria-expanded", "false");
+        expect(await browser.evaluate(readScrollLock)).toBe(false);
+
+        await navigation.click();
+        await languages.click();
+        await expect(english).toBeVisible();
+        await languages.click();
+        await expect(english).not.toBeVisible();
+
+        if (width === 768) {
+          await languages.click();
+          await english.click();
+        } else {
+          await browser.keyboard.press("Space");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          await browser.keyboard.press("Enter");
+        }
+        await expect(browser).toHaveURL(destination);
+        await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      });
+    }
+  }
+
+  test("keeps unopened compact language navigation hidden", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const width of [768, 1280]) {
+      await browser.setViewport({ width, height: 900 });
+      await app.open("/ko/");
+      await expect(browser.locator(".rp-home-hero__title-brand")).toBeVisible();
+      await expect(
+        screen.getByRole("button", "한국어 · 언어", { exact: true }),
+      ).not.toBeVisible();
+      await expect(
+        screen.getByRole("link", "English", { exact: true }),
+      ).not.toBeVisible();
+    }
   });
 
   test("keeps the selected language in links to the documentation site", async ({
@@ -138,6 +369,131 @@ describe("languages", () => {
     await expect(
       browser.locator(".rp-home-hero__action.rp-button--brand"),
     ).toHaveAttribute("href", "https://docs.delino.io/ko/");
+  });
+});
+
+describe("localized header navigation", () => {
+  for (const { route, headerName } of [
+    { route: "/", headerName: /^Navigation menu$/ },
+    { route: "/ko/", headerName: /^탐색 메뉴$/ },
+  ]) {
+    for (const { width, tabCount, panelSelector } of [
+      { width: 768, tabCount: 2, panelSelector: ".rp-nav-screen--open" },
+      {
+        width: 769,
+        tabCount: 4,
+        panelSelector: ".site-nav-popover .rp-hover-group",
+      },
+    ]) {
+      test(`activates the named header button on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const trigger = screen.getByRole("button", headerName);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+        for (let step = 0; step < tabCount; step++) {
+          await browser.keyboard.press("Tab");
+        }
+        await expect(trigger).toBeFocused();
+        await app.screenshot("localized-header-navigation-focused");
+
+        await browser.keyboard.press("Enter");
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(browser.locator(panelSelector)).toBeVisible();
+        await app.screenshot("localized-header-navigation-open");
+      });
+    }
+  }
+});
+
+async function tabTo(browser: WebFixtures["browser"], selector: string) {
+  for (let step = 0; step < 10; step++) {
+    await browser.keyboard.press("Tab");
+    if (
+      await browser.evaluate(
+        (target) => document.activeElement?.matches(target) ?? false,
+        selector,
+      )
+    )
+      return;
+  }
+  throw new Error(`Tab did not reach ${selector}`);
+}
+
+describe("small navigation screen", () => {
+  test("removes the small navigation resize listener when the screen closes", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/");
+    const trigger = browser.locator(".rp-nav-hamburger__sm");
+    const panel = browser.locator(".rp-nav-screen--open");
+    await expect(trigger).toBeVisible();
+    await browser.evaluate(() => {
+      const listeners = new Set<EventListenerOrEventListenerObject>();
+      const add = window.addEventListener.bind(window);
+      const remove = window.removeEventListener.bind(window);
+      window.addEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.add(listener);
+        add(type, listener, options);
+      };
+      window.removeEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.delete(listener);
+        remove(type, listener, options);
+      };
+      Object.defineProperty(window, "navResizeListenerCount", {
+        get: () => listeners.size,
+      });
+      return null;
+    });
+
+    const listeners = () =>
+      browser.evaluate(() => Reflect.get(window, "navResizeListenerCount"));
+    const resize = (width: number) =>
+      browser.evaluate((outerWidth) => {
+        // The hook uses the outer window width, which viewport emulation
+        // does not control consistently.
+        Object.defineProperty(window, "outerWidth", {
+          configurable: true,
+          value: outerWidth,
+        });
+        return window.dispatchEvent(new Event("resize"));
+      }, width);
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await trigger.tap();
+      await expect(panel).toBeVisible();
+      await expect.poll(listeners).toBe(1);
+      await trigger.tap();
+      await expect(panel).not.toBeVisible();
+      await expect.poll(listeners).toBe(0);
+    }
+
+    await trigger.tap();
+    await expect.poll(listeners).toBe(1);
+    await resize(767);
+    await expect(panel).toBeVisible();
+    await expect.poll(listeners).toBe(1);
+
+    await resize(768);
+    await expect(panel).not.toBeVisible();
+    await expect.poll(listeners).toBe(0);
   });
 });
 
@@ -178,7 +534,7 @@ describe("compact navigation focus", () => {
         await app.open("/");
         await browser.mouse.move(10, 200);
 
-        const trigger = screen.getByRole("button", "Menu");
+        const trigger = screen.getByRole("button", /^Navigation menu$/);
         await expect(trigger).toBeVisible();
         for (let step = 0; step < tabCount; step++) {
           await browser.keyboard.press("Tab");
@@ -201,6 +557,48 @@ describe("compact navigation focus", () => {
         expect(blurred.style).toBe("none");
       });
     }
+  }
+
+  for (const width of [768, 769]) {
+    test(`reaches the appearance and language controls at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/");
+      await browser.mouse.move(10, 200);
+
+      const trigger = screen.getByRole("button", /^Navigation menu$/);
+      await tabTo(browser, ".rp-nav-hamburger");
+      await expect(trigger).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await tabTo(browser, "button.rp-switch-appearance");
+      await expect(screen.getByRole("button", "Dark mode")).toBeFocused();
+      await tabTo(browser, ".rp-nav-screen-langs");
+      const languages = screen.getByRole("button", "English · Languages", {
+        exact: true,
+      });
+      await expect(languages).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(languages).toHaveAttribute("aria-expanded", "true");
+      await tabTo(browser, '.rp-nav-screen-langs-group a[hreflang="ko"]');
+      await expect(screen.getByRole("link", "한국어")).toBeFocused();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const link = document.activeElement!;
+            const bounds = link.getBoundingClientRect();
+            const group = link.closest(".rp-nav-screen-langs-group")!;
+            return bounds.bottom <= group.getBoundingClientRect().bottom;
+          }),
+        )
+        .toBe(true);
+      await browser.keyboard.press("Enter");
+      await browser.waitForURL(/\/ko\/$/);
+    });
   }
 
   test("skips both hidden navigation buttons at 1281px", async ({
@@ -231,6 +629,10 @@ describe("compact navigation focus", () => {
       await expect(header.getByRole("link", name)).toBeFocused();
     }
     await browser.keyboard.press("Tab");
+    await expect(
+      header.getByRole("button", "English · Languages", { exact: true }),
+    ).toBeFocused();
+    await browser.keyboard.press("Tab");
     await expect(header.getByRole("button", "Dark mode")).toBeFocused();
     await browser.keyboard.press("Tab");
     await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
@@ -238,20 +640,6 @@ describe("compact navigation focus", () => {
 });
 
 describe("appearance switch", () => {
-  async function tabTo(browser: WebFixtures["browser"], selector: string) {
-    for (let step = 0; step < 10; step++) {
-      await browser.keyboard.press("Tab");
-      if (
-        await browser.evaluate(
-          (target) => document.activeElement?.matches(target) ?? false,
-          selector,
-        )
-      )
-        return;
-    }
-    throw new Error(`Tab did not reach ${selector}`);
-  }
-
   for (const width of [1440, 1024, 375]) {
     test(`switches appearance with keyboard and pointer at ${width}px`, async ({
       app,
@@ -265,7 +653,7 @@ describe("appearance switch", () => {
       const toggle = screen.getByRole("button", "Dark mode");
       async function tabToToggle() {
         if (width < 1440) {
-          const trigger = screen.getByRole("button", "Menu");
+          const trigger = screen.getByRole("button", /^Navigation menu$/);
           await expect(trigger).toBeVisible();
           await tabTo(browser, ".rp-nav-hamburger");
           await expect(trigger).toBeFocused();
@@ -365,7 +753,7 @@ describe("appearance switch", () => {
   }) => {
     await browser.setViewport({ width: 1024, height: 900 });
     await app.open("/");
-    const trigger = screen.getByRole("button", "Menu");
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
     const toggle = screen.getByRole("button", "Dark mode");
 
     await expect(trigger).toBeVisible();
@@ -392,69 +780,8 @@ describe("appearance switch", () => {
 });
 
 describe("brand colors", () => {
-  // Reads the resolved brand custom properties and the Rspress dark surfaces
-  // in the page, then computes WCAG 2.1 contrast ratios. Adding the `rp-dark`
-  // class to `html` is what the Rspress theme switch does.
-  const readBrandContrast = () =>
-    function () {
-      const probe = document.createElement("span");
-      document.body.append(probe);
-      const resolve = (name: string): [number, number, number] => {
-        // An undefined custom property makes `var()` invalid at computed-value
-        // time, so the probe would silently inherit the body color and could
-        // pass the contrast check. Fail on an undefined variable instead.
-        if (
-          !getComputedStyle(document.documentElement)
-            .getPropertyValue(name)
-            .trim()
-        ) {
-          throw new Error(`${name} is not defined`);
-        }
-        probe.style.color = "";
-        probe.style.color = `var(${name})`;
-        const channels = getComputedStyle(probe).color.match(/[\d.]+/g) ?? [];
-        return [Number(channels[0]), Number(channels[1]), Number(channels[2])];
-      };
-      const luminance = ([r, g, b]: [number, number, number]) => {
-        const [lr, lg, lb] = [r, g, b].map((value) => {
-          const channel = value / 255;
-          return channel <= 0.03928
-            ? channel / 12.92
-            : ((channel + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * lr! + 0.7152 * lg! + 0.0722 * lb!;
-      };
-      const ratio = (foreground: string, background: string) => {
-        const first = luminance(resolve(foreground));
-        const second = luminance(resolve(background));
-        return (
-          (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
-        );
-      };
-      const surfaces = [
-        "--rp-c-bg",
-        "--rp-c-bg-soft",
-        "--rp-c-bg-mute",
-        "--rp-c-bg-alt",
-      ];
-      const lowest = (foreground: string) =>
-        Math.min(...surfaces.map((surface) => ratio(foreground, surface)));
-      const result = {
-        brand: resolve("--rp-c-brand").join(","),
-        brandLight: resolve("--rp-c-brand-light").join(","),
-        brandLighter: resolve("--rp-c-brand-lighter").join(","),
-        brandDark: resolve("--rp-c-brand-dark").join(","),
-        brandDarker: resolve("--rp-c-brand-darker").join(","),
-        brandLowest: lowest("--rp-c-brand"),
-        brandLightLowest: lowest("--rp-c-brand-light"),
-        brandLighterLowest: lowest("--rp-c-brand-lighter"),
-      };
-      probe.remove();
-      return result;
-    };
-
-  // Installs the `ColorKit` in the page. `resolve` fails on an undefined custom
-  // property, for the reason that `readBrandContrast` gives.
+  // An undefined custom property would make the probe inherit the body color.
+  // Fail before resolving the probe so that inherited color cannot pass a check.
   const installColorKit = () =>
     function () {
       const parse = (color: string): Rgba => {
@@ -526,6 +853,78 @@ describe("brand colors", () => {
       return true;
     };
 
+  type BrandContrast = { token: string; surface: string; ratio: number };
+
+  const readBrandContrast = () =>
+    function (checkDarkContrast: boolean) {
+      const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+      const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
+      const brand = kit.resolve("--rp-c-brand");
+      const brandLight = kit.resolve("--rp-c-brand-light");
+      const brandLighter = kit.resolve("--rp-c-brand-lighter");
+      const palette = {
+        brand: join(brand),
+        brandLight: join(brandLight),
+        brandLighter: join(brandLighter),
+        brandDark: join(kit.resolve("--rp-c-brand-dark")),
+        brandDarker: join(kit.resolve("--rp-c-brand-darker")),
+      };
+      if (!checkDarkContrast) {
+        return { ...palette, contrasts: [] };
+      }
+
+      const surfaces = [
+        "--rp-c-bg",
+        "--rp-c-bg-soft",
+        "--rp-c-bg-mute",
+        "--rp-c-bg-alt",
+      ].map((surface) => {
+        const background = kit.resolve(surface);
+        if (background.a !== 1) {
+          throw new Error(
+            `${surface} must be opaque, got alpha ${background.a}`,
+          );
+        }
+        return { surface, background };
+      });
+      const tokens = [
+        { token: "--rp-c-brand", foreground: brand },
+        { token: "--rp-c-brand-light", foreground: brandLight },
+        { token: "--rp-c-brand-lighter", foreground: brandLighter },
+      ];
+      const contrasts: BrandContrast[] = tokens.flatMap(
+        ({ token, foreground }) =>
+          surfaces.map(({ surface, background }) => ({
+            token,
+            surface,
+            ratio: kit.ratio(kit.over(foreground, background), background),
+          })),
+      );
+      return { ...palette, contrasts };
+    };
+
+  const expectDarkBrandContrast = ({
+    token,
+    surface,
+    ratio,
+  }: BrandContrast) => {
+    expect(ratio, `${token} over ${surface}`).toBeGreaterThanOrEqual(4.5);
+  };
+
+  const setBrandMode = (browser: WebFixtures["browser"], dark: boolean) =>
+    browser.evaluate((dark) => {
+      document.documentElement.classList.toggle("rp-dark", dark);
+      return true;
+    }, dark);
+
+  const openBrandHome = async ({
+    app,
+    browser,
+  }: Pick<WebFixtures, "app" | "browser">) => {
+    await app.open("/");
+    await browser.evaluate(installColorKit());
+  };
+
   // Adds a minimal overview group, which Rspress renders on its overview
   // pages, because neither app has such a page. It reuses the Rspress class
   // names, so the real Rspress and theme styles apply.
@@ -543,8 +942,8 @@ describe("brand colors", () => {
       return true;
     };
 
-  // Reads the hovered overview group title: its link text color against the
-  // translucent hover background composited over the page surfaces.
+  // Composites the hover background over each page surface, then composites
+  // the hovered link text over that background.
   const readOverviewHover = () =>
     function () {
       const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
@@ -558,114 +957,146 @@ describe("brand colors", () => {
       const text = kit.parse(getComputedStyle(link).color);
       const hover = kit.parse(getComputedStyle(title).backgroundColor);
       const expected = kit.resolve("--rp-c-overview-group-bg-hover");
+      const ratioOverSurface = (surface: string) => {
+        const background = kit.over(hover, kit.resolve(surface));
+        return kit.ratio(kit.over(text, background), background);
+      };
       const key = ({ r, g, b, a }: Rgba) =>
         [r, g, b, a].map((value) => value.toFixed(3)).join(",");
       return {
         // True once the title background transition reached its end value.
         settled: link.matches(":hover") && key(hover) === key(expected),
         textMatchesBrand: key(text) === key(kit.resolve("--rp-c-brand")),
-        ratioOverBg: kit.ratio(text, kit.over(hover, kit.resolve("--rp-c-bg"))),
-        ratioOverBgSoft: kit.ratio(
-          text,
-          kit.over(hover, kit.resolve("--rp-c-bg-soft")),
-        ),
+        ratioOverBg: ratioOverSurface("--rp-c-bg"),
+        ratioOverBgSoft: ratioOverSurface("--rp-c-bg-soft"),
       };
     };
 
-  const readHeroButtonContrast = () =>
-    function () {
-      const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
-      const button = document.querySelector(
-        ".rp-home-hero__action.rp-button--brand",
-      );
-      if (!button) {
-        throw new Error("The hero button is missing");
-      }
-      const buttonStyle = getComputedStyle(button);
-      const label = kit.parse(buttonStyle.color);
-      return {
-        label: [label.r, label.g, label.b, label.a].join(","),
-        buttonOpacity: Number(buttonStyle.opacity),
-        buttonTransition: buttonStyle.transitionProperty,
-        buttonShadow: buttonStyle.boxShadow,
-        buttonHovered: button.matches(":hover"),
-        buttonAnimating: button.getAnimations().length > 0,
-        buttonLabelLowest: Math.min(
-          ...kit
-            .stops(buttonStyle.backgroundImage)
-            .map((stop) => kit.ratio(label, stop)),
-        ),
-      };
-    };
-
+  const heroButtonSelector = ".rp-home-hero__action.rp-button--brand";
   const wordmarkSelector = ".rp-home-hero__title-brand";
 
-  const readWordmarkContrast = async (
+  const readHeroButtonContrast = async (fixtures: WebFixtures) => {
+    const { stops, label, buttonLabelLowest, ...state } =
+      await fixtures.browser.evaluate((selector) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const button = document.querySelector(selector);
+        if (!button) {
+          throw new Error("The hero button is missing");
+        }
+
+        const style = getComputedStyle(button);
+        const label = kit.parse(style.color);
+        const stops = kit.stops(style.backgroundImage);
+        const backing = stops.some((stop) => stop.a < 1)
+          ? kit.parse(style.backgroundColor)
+          : null;
+
+        return {
+          label,
+          stops,
+          buttonOpacity: Number(style.opacity),
+          buttonTransition: style.transitionProperty,
+          buttonShadow: style.boxShadow,
+          buttonHovered: button.matches(":hover"),
+          buttonAnimating: button.getAnimations().length > 0,
+          buttonLabelLowest:
+            backing && backing.a !== 1
+              ? null
+              : Math.min(
+                  ...stops.map((stop) => {
+                    const background = backing ? kit.over(stop, backing) : stop;
+                    return kit.ratio(kit.over(label, background), background);
+                  }),
+                ),
+        };
+      }, heroButtonSelector);
+
+    return {
+      ...state,
+      label: [label.r, label.g, label.b, label.a].join(","),
+      buttonLabelLowest:
+        buttonLabelLowest ??
+        (await readHeroBackdrop(
+          fixtures,
+          "hero-button-backing",
+          heroButtonSelector,
+          {
+            "background-image": "none",
+            color: "transparent",
+            "-webkit-text-fill-color": "transparent",
+            "text-shadow": "none",
+          },
+          stops,
+          label,
+        )),
+    };
+  };
+
+  const readHeroBackdrop = async (
     { app, browser }: WebFixtures,
     screenshotLabel: string,
+    selector: string,
+    hiddenStyles: Record<string, string>,
+    stops: Rgba[],
+    label?: Rgba,
   ) => {
-    const { visibility, priority, wordmarkBackgroundLowest, ...sample } =
-      await browser.evaluate(async (selector) => {
+    const { originalStyles, ...sample } = await browser.evaluate(
+      async ({ selector, hiddenStyles }) => {
         await document.fonts.ready;
         const element = document.querySelector<HTMLElement>(selector);
         if (!element) {
-          throw new Error("The hero wordmark is missing");
+          throw new Error(`Cannot find the hero backdrop target ${selector}`);
         }
-        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
-        const stops = kit.stops(getComputedStyle(element).backgroundImage);
-        const background = kit.resolve("--rp-c-bg");
+
         const text = document.createRange();
         text.selectNodeContents(element);
-        // Rspress gives the title a wider box than the wordmark text.
+        // The element can be wider than the text it paints.
         const rects = Array.from(
           text.getClientRects(),
-          ({ left, top, right, bottom }) => ({
-            left,
-            top,
-            right,
-            bottom,
-          }),
+          ({ left, top, right, bottom }) => ({ left, top, right, bottom }),
         );
-        const visibility = element.style.getPropertyValue("visibility");
-        const priority = element.style.getPropertyPriority("visibility");
-        element.style.setProperty("visibility", "hidden", "important");
+        const originalStyles = Object.entries(hiddenStyles).map(
+          ([property, value]) => {
+            const original = element.style.getPropertyValue(property);
+            const priority = element.style.getPropertyPriority(property);
+            element.style.setProperty(property, value, "important");
+            return { property, original, priority };
+          },
+        );
         return {
-          stops,
           rects,
           width: window.innerWidth,
           height: window.innerHeight,
-          visibility,
-          priority,
-          wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) => kit.ratio(stop, background)),
-          ),
+          originalStyles,
         };
-      }, wordmarkSelector);
+      },
+      { selector, hiddenStyles },
+    );
 
     let screenshot: string;
     try {
       screenshot = await app.screenshot(screenshotLabel);
     } finally {
       await browser.evaluate(
-        ({ selector, visibility, priority }) => {
+        ({ selector, originalStyles }) => {
           const element = document.querySelector<HTMLElement>(selector);
           if (!element) {
-            throw new Error("The hero wordmark is missing");
+            throw new Error(
+              `Cannot restore the hero backdrop target ${selector}`,
+            );
           }
-          element.style.setProperty("visibility", visibility, priority);
+          for (const { property, original, priority } of originalStyles) {
+            element.style.setProperty(property, original, priority);
+          }
           return true;
         },
-        {
-          selector: wordmarkSelector,
-          visibility,
-          priority,
-        },
+        { selector, originalStyles },
       );
     }
 
     const png = await readFile(screenshot, "base64");
-    const wordmarkGlowLowest = await browser.evaluate(
-      async ({ png, rects, stops, width, height }) => {
+    return browser.evaluate(
+      async ({ png, rects, stops, width, height, selector, label }) => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const image = new Image();
         image.src = `data:image/png;base64,${png}`;
@@ -675,7 +1106,9 @@ describe("brand colors", () => {
         canvas.height = image.naturalHeight;
         const context = canvas.getContext("2d");
         if (!context) {
-          throw new Error("Could not create a canvas for the hero backdrop");
+          throw new Error(
+            `Cannot sample the hero backdrop for ${selector}: canvas is unavailable`,
+          );
         }
         context.drawImage(image, 0, 0);
 
@@ -702,6 +1135,11 @@ describe("brand colors", () => {
             bottom - top,
           );
           for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] !== 255) {
+              throw new Error(
+                `Cannot sample the hero backdrop for ${selector}: a text backing pixel is translucent`,
+              );
+            }
             const backdrop = {
               r: data[i]!,
               g: data[i + 1]!,
@@ -709,24 +1147,63 @@ describe("brand colors", () => {
               a: 1,
             };
             for (const stop of stops) {
-              lowest = Math.min(lowest, kit.ratio(stop, backdrop));
+              const gradient = kit.over(stop, backdrop);
+              const contrast = label
+                ? kit.ratio(kit.over(label, gradient), gradient)
+                : kit.ratio(gradient, backdrop);
+              lowest = Math.min(lowest, contrast);
             }
           }
         }
         if (!Number.isFinite(lowest)) {
           throw new Error(
-            "The screenshot has no visible wordmark pixels to sample",
+            `Cannot sample the hero backdrop for ${selector}: the screenshot has no visible text pixels`,
           );
         }
         return lowest;
       },
-      { png, ...sample },
+      { png, ...sample, stops, selector, label: label ?? null },
+    );
+  };
+
+  const readWordmarkContrast = async (
+    fixtures: WebFixtures,
+    screenshotLabel: string,
+  ) => {
+    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
+      (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) {
+          throw new Error("The hero wordmark is missing");
+        }
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        const background = kit.resolve("--rp-c-bg");
+        if (background.a !== 1) {
+          throw new Error("The hero wordmark needs an opaque --rp-c-bg");
+        }
+        return {
+          stops,
+          wordmarkBackgroundLowest: Math.min(
+            ...stops.map((stop) =>
+              kit.ratio(kit.over(stop, background), background),
+            ),
+          ),
+        };
+      },
+      wordmarkSelector,
     );
 
     return {
-      stops: sample.stops,
+      stops,
       wordmarkBackgroundLowest,
-      wordmarkGlowLowest,
+      wordmarkGlowLowest: await readHeroBackdrop(
+        fixtures,
+        screenshotLabel,
+        wordmarkSelector,
+        { visibility: "hidden" },
+        stops,
+      ),
     };
   };
 
@@ -792,38 +1269,91 @@ describe("brand colors", () => {
     app,
     browser,
   }) => {
-    await app.open("/");
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
-    });
+    await openBrandHome({ app, browser });
+    await setBrandMode(browser, true);
 
-    const dark = await browser.evaluate(readBrandContrast());
+    const dark = await browser.evaluate(readBrandContrast(), true);
 
     expect(dark.brand).toBe("138,160,255");
     expect(dark.brandLight).toBe("163,180,255");
     expect(dark.brandLighter).toBe("192,204,255");
-    expect(dark.brandLowest).toBeGreaterThanOrEqual(4.5);
-    expect(dark.brandLightLowest).toBeGreaterThanOrEqual(4.5);
-    expect(dark.brandLighterLowest).toBeGreaterThanOrEqual(4.5);
+    expect(dark.contrasts).toHaveLength(12);
+    for (const contrast of dark.contrasts) {
+      expectDarkBrandContrast(contrast);
+    }
   });
 
   test("keeps the light brand and the hero gradient colors unchanged", async ({
     app,
     browser,
   }) => {
-    await app.open("/");
-    const light = await browser.evaluate(readBrandContrast());
-    await browser.evaluate(() => {
-      document.documentElement.classList.add("rp-dark");
-      return true;
-    });
-    const dark = await browser.evaluate(readBrandContrast());
+    await openBrandHome({ app, browser });
+    await setBrandMode(browser, false);
+    const light = await browser.evaluate(readBrandContrast(), false);
+    await setBrandMode(browser, true);
+    const dark = await browser.evaluate(readBrandContrast(), false);
 
     expect(light.brand).toBe("59,91,253");
     expect(dark.brandDark).toBe(light.brandDark);
     expect(dark.brandDarker).toBe(light.brandDarker);
   });
+
+  const overrideBrandProperty = (
+    browser: WebFixtures["browser"],
+    property: string,
+    value: string,
+  ) =>
+    browser.evaluate(
+      ({ property, value }) => {
+        document.documentElement.style.setProperty(property, value);
+        return true;
+      },
+      { property, value },
+    );
+
+  for (const [token, rgb] of [
+    ["--rp-c-brand", "138,160,255"],
+    ["--rp-c-brand-light", "163,180,255"],
+    ["--rp-c-brand-lighter", "192,204,255"],
+  ] as const) {
+    test(`rejects insufficient contrast for translucent ${token}`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, true);
+      await overrideBrandProperty(browser, token, `rgba(${rgb}, 0.01)`);
+
+      const dark = await browser.evaluate(readBrandContrast(), true);
+
+      const affected = dark.contrasts.filter(
+        (contrast) => contrast.token === token,
+      );
+      expect(affected).toHaveLength(4);
+      for (const contrast of affected) {
+        throws(
+          () => expectDarkBrandContrast(contrast),
+          new RegExp(`${token} over ${contrast.surface}`),
+        );
+      }
+    });
+  }
+
+  for (const [property, value, diagnostic] of [
+    ["--rp-c-bg-soft", "initial", /--rp-c-bg-soft is not defined/],
+    ["--rp-c-bg-mute", "rgb(52 58 70 / 50%)", /--rp-c-bg-mute must be opaque/],
+  ] as const) {
+    test(`rejects invalid dark surface ${property}`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, true);
+      await overrideBrandProperty(browser, property, value);
+
+      await rejects(browser.evaluate(readBrandContrast(), true), diagnostic);
+    });
+  }
 
   // Rspress uses the dark brand blue in light mode. Our dark theme uses the
   // light brand blue to keep the text and border visible on the dark page.
@@ -840,8 +1370,7 @@ describe("brand colors", () => {
         return true;
       }, mode === "dark");
 
-      // The visible text is "Take me home". The aria-label names the link.
-      await screen.getByRole("link", "go to home").hover();
+      await screen.getByRole("link", "Take me home", { exact: true }).hover();
       const stock = await readSettledNotFoundLink(browser);
       const brand = mode === "dark" ? "163,180,255" : stock.brandDark;
       expect(stock.color).toBe(brand);
@@ -891,6 +1420,32 @@ describe("brand colors", () => {
       expect(hovered.textMatchesBrand).toBe(true);
       expect(hovered.ratioOverBg).toBeGreaterThanOrEqual(4.5);
       expect(hovered.ratioOverBgSoft).toBeGreaterThanOrEqual(4.5);
+
+      await browser.evaluate(() => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const root = document.documentElement;
+        const hoverBackground = "--rp-c-overview-group-bg-hover";
+        const { r, g, b } = kit.resolve("--rp-c-brand");
+        // The light theme derives the hover background from the brand token.
+        // Keep that background fixed while changing the text alpha.
+        root.style.setProperty(
+          hoverBackground,
+          getComputedStyle(root).getPropertyValue(hoverBackground),
+        );
+        root.style.setProperty("--rp-c-brand", `rgba(${r}, ${g}, ${b}, 0.01)`);
+        return true;
+      });
+      await expect
+        .poll(async () => {
+          const { settled, textMatchesBrand } =
+            await browser.evaluate(readOverviewHover());
+          return settled && textMatchesBrand;
+        })
+        .toBe(true);
+      const translucent = await browser.evaluate(readOverviewHover());
+
+      expect(translucent.ratioOverBg).toBeLessThan(4.5);
+      expect(translucent.ratioOverBgSoft).toBeLessThan(4.5);
     });
   }
 
@@ -900,10 +1455,8 @@ describe("brand colors", () => {
       browser,
     }) => {
       await app.open("/");
-      await expect(
-        browser.locator(".rp-home-hero__action.rp-button--brand"),
-      ).toBeVisible();
-      await expect(browser.locator(".rp-home-hero__title-brand")).toBeVisible();
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
       await browser.evaluate(installColorKit());
       if (mode === "dark") {
         await browser.evaluate(() => {
@@ -912,7 +1465,7 @@ describe("brand colors", () => {
         });
       }
 
-      const hero = await browser.evaluate(readHeroButtonContrast());
+      const hero = await readHeroButtonContrast({ app, browser });
 
       expect(hero.label).toBe("255,255,255,1");
       expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
@@ -929,7 +1482,7 @@ describe("brand colors", () => {
         document.documentElement.classList.toggle("rp-dark", dark);
         return true;
       }, mode === "dark");
-      const readHero = () => browser.evaluate(readHeroButtonContrast());
+      const readHero = () => readHeroButtonContrast({ app, browser });
       const action = screen.getByRole("link", "Read the docs");
       await expect(action).toBeVisible();
       const rest = await readHero();
@@ -962,6 +1515,66 @@ describe("brand colors", () => {
       }
       expect(hovered.buttonShadow).not.toBe(rest.buttonShadow);
       expect(left.buttonShadow).toBe(rest.buttonShadow);
+    });
+
+    test(`detects translucent hero button stops at rest and on hover in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      const action = screen.getByRole("link", "Read the docs");
+      await expect(action).toBeVisible();
+      const readHero = () => readHeroButtonContrast({ app, browser });
+      const setGradient = (hovered: boolean, alpha: number, backing: string) =>
+        browser.evaluate(
+          ({ selector, hovered, alpha, backing }) => {
+            const id = "hero-button-contrast-fixture";
+            let style = document.getElementById(id);
+            if (!style) {
+              style = document.createElement("style");
+              style.id = id;
+              document.head.append(style);
+            }
+            // Use a known backing in both modes to compare the computed
+            // button color with the backing sampled through the button.
+            style.textContent = `
+              .rp-home-hero__actions { background-color: rgb(231, 232, 255); }
+              ${selector}${hovered ? ":hover" : ":not(:hover)"} {
+                background-color: ${backing} !important;
+                background-image: linear-gradient(rgb(44, 71, 216), rgba(91, 104, 230, ${alpha})) !important;
+              }
+            `;
+            return true;
+          },
+          { selector: heroButtonSelector, hovered, alpha, backing },
+        );
+
+      for (const phase of ["rest", "hover"] as const) {
+        const hovered = phase === "hover";
+        if (hovered) {
+          await action.hover();
+        }
+        const backing = "rgb(231, 232, 255)";
+        await setGradient(hovered, 1, backing);
+        const control = await readHero();
+        expect(control.buttonHovered).toBe(hovered);
+        expect(control.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+
+        await setGradient(hovered, 0.01, backing);
+        const translucent = await readHero();
+        expect(translucent.buttonOpacity).toBe(1);
+        expect(translucent.buttonLabelLowest, phase).toBeLessThan(4.5);
+
+        await setGradient(hovered, 0.01, "transparent");
+        await app.screenshot(`hero-button-${mode}-${phase}-translucent`);
+        const sampled = await readHero();
+        expect(sampled.buttonHovered).toBe(hovered);
+        expect(sampled.buttonLabelLowest, phase).toBe(
+          translucent.buttonLabelLowest,
+        );
+      }
     });
 
     test(`checks the hero wordmark gradient against the painted backdrop in ${mode} mode`, async ({
@@ -1021,6 +1634,47 @@ describe("brand colors", () => {
         );
       }
       await expect(browser.locator(wordmarkSelector)).toBeVisible();
+    });
+
+    test(`detects translucent hero wordmark stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+
+      const control = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-opaque-control`,
+      );
+      expect(control.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(3);
+      expect(control.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+      await browser.evaluate((selector) => {
+        const wordmark = document.querySelector<HTMLElement>(selector);
+        if (!wordmark) {
+          throw new Error("The hero wordmark is missing");
+        }
+        const { backgroundImage } = getComputedStyle(wordmark);
+        wordmark.style.setProperty(
+          "background-image",
+          backgroundImage.replace(/rgb\(([^)]+)\)/g, "rgba($1, 0.01)"),
+          "important",
+        );
+        return true;
+      }, wordmarkSelector);
+
+      await app.screenshot(`wordmark-${mode}-translucent`);
+      const translucent = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-translucent-backing`,
+      );
+      expect(translucent.stops).toEqual(
+        control.stops.map((stop) => ({ ...stop, a: 0.01 })),
+      );
+      expect(translucent.wordmarkBackgroundLowest).toBeLessThan(3);
+      expect(translucent.wordmarkGlowLowest).toBeLessThan(3);
     });
   }
 });

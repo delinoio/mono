@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sandrun
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDownloadResolvesLocalDestination(t *testing.T) {
+	needPOSIX(t)
+	c, server, org := newTestClient(t, "")
+	session := newSession(t, c, server, org, posixGuestOS())
+
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(t *testing.T, path, want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Errorf("read %q = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	write(filepath.Join(session.GetWorkspacePath(), "guest.txt"), "downloaded")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	if err := os.MkdirAll("target/child", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target/child", "link"); err != nil {
+		t.Fatal(err)
+	}
+	write("out.txt", "lexical sentinel")
+	write("old.txt", "symlink target sentinel")
+	if err := os.Symlink("../old.txt", "target/out.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink("link/../out.txt"); err != nil || got != "../old.txt" {
+		t.Fatalf("filesystem resolution = %q, %v, want ../old.txt", got, err)
+	}
+
+	for _, tc := range []struct{ name, input, want string }{
+		{"replace symlink", "link/../out.txt", "target/out.txt"},
+		{"create parents after traversal", root + "/link/../new/nested/out.txt", "target/new/nested/out.txt"},
+		{"relative path", "relative/out.txt", "relative/out.txt"},
+		{"absolute path", root + "/absolute/out.txt", "absolute/out.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := c.Download(t.Context(), DownloadParams{
+				OrganizationID: org, DevSessionID: session.GetDevSessionId(),
+				GuestPath: "guest.txt", LocalPath: tc.input,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(root, tc.want); res.LocalPath != want {
+				t.Errorf("download destination = %q, want %q", res.LocalPath, want)
+			}
+			read(t, tc.want, "downloaded")
+			read(t, "out.txt", "lexical sentinel")
+			read(t, "old.txt", "symlink target sentinel")
+		})
+	}
+}

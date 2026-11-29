@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package work
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+)
+
+func TestCreateReplayCutoff(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	e := &Engine{svc: &api.Service{Now: func() time.Time { return now }}}
+	cutoff := now.Add(e.timing.createTimeout() - createReplayWindow)
+	if !e.canReplayCreate(&Runner{CreateTime: cutoff.Add(time.Microsecond)}) {
+		t.Fatal("replay with time for the full RPC budget was refused")
+	}
+	if e.canReplayCreate(&Runner{CreateTime: cutoff}) || e.canReplayCreate(&Runner{CreateTime: now.Add(-24 * time.Hour)}) {
+		t.Fatal("replay at or beyond the cutoff was allowed")
+	}
+}
+
+type sandboxPageClient struct {
+	ownsandclient.Client
+	list func(string) (*ownsandv1.ListSandboxesResponse, error)
+}
+
+func (c sandboxPageClient) ListSandboxPage(_ context.Context, token string) (*ownsandv1.ListSandboxesResponse, error) {
+	return c.list(token)
+}
+
+func TestFindCreatedSandbox(t *testing.T) {
+	t.Parallel()
+	r := &Runner{ID: "runner", OrganizationID: "org", ProfileID: "profile"}
+	req := &ownsandv1.CreateSandboxRequest{Source: &ownsandv1.SandboxSource{
+		Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+	}}
+	sb := &ownsandv1.Sandbox{
+		SandboxId: "original", DeviceId: "device", Source: req.GetSource(),
+		State: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE,
+		Labels: map[string]string{
+			ownsandclient.LabelRunnerID: r.ID, ownsandclient.LabelOrganizationID: r.OrganizationID,
+			ownsandclient.LabelRunnerProfileID: r.ProfileID,
+		},
+	}
+	duplicate := proto.CloneOf(sb)
+	duplicate.SandboxId = "duplicate"
+	conflict := proto.CloneOf(sb)
+	delete(conflict.Labels, ownsandclient.LabelRunnerProfileID)
+	ended := proto.CloneOf(sb)
+	ended.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+	other := &ownsandv1.Sandbox{SandboxId: "other"}
+	e := &Engine{svc: &api.Service{Now: time.Now}}
+	for _, tc := range []struct {
+		name           string
+		first, second  *ownsandv1.Sandbox
+		secondToken    string
+		secondErr      error
+		wantID         string
+		wantUnresolved bool
+	}{
+		{name: "second page match", first: other, second: sb, wantID: "original"},
+		{name: "complete absence", first: other, second: other},
+		{name: "ended match", first: other, second: ended},
+		{name: "second page error", first: sb, secondErr: errors.New("list unavailable"), wantUnresolved: true},
+		{name: "multiple matches", first: sb, second: duplicate, wantUnresolved: true},
+		{name: "conflicting labels", first: other, second: conflict, wantUnresolved: true},
+		{name: "repeated page token", first: sb, second: other, secondToken: "next", wantUnresolved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := sandboxPageClient{list: func(token string) (*ownsandv1.ListSandboxesResponse, error) {
+				switch token {
+				case "":
+					return &ownsandv1.ListSandboxesResponse{Sandboxes: []*ownsandv1.Sandbox{tc.first}, NextPageToken: "next"}, nil
+				case "next":
+					if tc.secondErr != nil {
+						return nil, tc.secondErr
+					}
+					return &ownsandv1.ListSandboxesResponse{Sandboxes: []*ownsandv1.Sandbox{tc.second}, NextPageToken: tc.secondToken}, nil
+				default:
+					t.Fatalf("unexpected page token %q", token)
+					return nil, nil
+				}
+			}}
+			got, err := e.findCreatedSandbox(t.Context(), client, r, req)
+			if got.GetSandboxId() != tc.wantID || (err != nil) != tc.wantUnresolved {
+				t.Fatalf("sandbox ID = %q, error = %v, want %q, unresolved = %t", got.GetSandboxId(), err, tc.wantID, tc.wantUnresolved)
+			}
+		})
+	}
+}

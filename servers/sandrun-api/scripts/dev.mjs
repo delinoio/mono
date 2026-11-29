@@ -7,8 +7,9 @@
 // directory. On Windows, the launcher starts both phases directly and owns
 // the directory. The launcher waits for shutdown and cleanup before exiting.
 // It forwards SIGINT, SIGTERM and SIGQUIT toward the active phase, except for
-// SIGINT that the Windows console delivers. A stop before the server starts
-// prevents server startup.
+// SIGINT that the Windows console delivers. On POSIX, the server receives
+// SIGTERM for a SIGQUIT request. A stop before the server starts prevents
+// server startup.
 //
 // The server needs Postgres and SANDRUN_SECRET_KEYS. A value that is empty or
 // consists only of ASCII white space counts as unset for DATABASE_URL,
@@ -30,13 +31,14 @@
 //
 // Child processes use explicit argument arrays and `shell: false` according
 // to the repository environment contract.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, openSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { Socket } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
 
@@ -50,6 +52,8 @@ const useSupervisor = process.platform !== "win32";
 const CoordinateFlag = "--coordinate";
 const SuperviseFlag = "--supervise";
 const StopGraceMs = 5000;
+const GroupPollMs = 100;
+const GroupProbeTimeoutMs = 500;
 const Phase = Object.freeze({ Build: "build", Server: "server" });
 const BuildMessage = Object.freeze({
   Exited: "exited",
@@ -131,6 +135,36 @@ function logFailure(error) {
   );
 }
 
+function hasLiveGroupDescendants(groupId) {
+  // The supervisor keeps the group ID reserved and excludes itself. An
+  // orphaned zombie cannot run or hold a port, even if its reaper is slow.
+  const probe = spawnSync(
+    "ps",
+    ["-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
+    {
+      // Keep the probe itself outside the process group it checks.
+      detached: true,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: GroupProbeTimeoutMs,
+      killSignal: "SIGKILL",
+    },
+  );
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0)
+    throw new Error("Could not inspect the server process group");
+  const supervisor = String(groupId);
+  return probe.stdout
+    .trim()
+    .split("\n")
+    .some((row) => {
+      const [pid, group, state] = row.trim().split(/\s+/);
+      return (
+        group === supervisor && pid !== supervisor && !state?.startsWith("Z")
+      );
+    });
+}
+
 // Forced-stop protection (POSIX). A child that runs in its own process group
 // is outside the group that a task runner kills, and SIGKILL of the launcher
 // cannot be forwarded, so a build or server would survive it and keep its
@@ -139,8 +173,9 @@ function logFailure(error) {
 // private channel (file descriptor 3) to the coordinator. The supervisor runs the
 // build or server as its child in the same group. The build supervisor reads
 // stop requests from the channel and signals its whole group. The server
-// supervisor relays OS signals to the server once per delivery and sends
-// SIGKILL to the group after the server exits. When the launcher dies, the
+// supervisor relays OS signals to the server once per delivery. If the
+// server exits on its own, the supervisor gives descendants time to stop
+// before killing the group. When the launcher dies, the
 // coordinator requests a forced stop through the channel. The supervisor sends
 // SIGTERM to its group so a server can drain. A group stop ends with SIGKILL
 // when the child exits or the grace period expires. This ends surviving
@@ -153,6 +188,7 @@ function supervise(phase, command, args) {
   let serverStopRequested = false;
   let child = null;
   let childStatus = null;
+  let serverPipe;
   // The supervisor leads its group (the coordinator starts it detached), so the
   // group id is its own pid and the child and its descendants are members.
   const stopGroup = (signal) => {
@@ -164,13 +200,37 @@ function supervise(phase, command, args) {
       // relays OS signals, and only before a group stop.
       if (!isBuild && !stoppingGroup) {
         serverStopRequested = true;
-        child?.kill(signal);
+        // Go treats SIGQUIT as a diagnostic exit. Use the server's graceful
+        // SIGTERM path while the launcher retains the original stop status.
+        child?.kill(
+          signal === ForwardedSignal.Quit ? ForwardedSignal.Terminate : signal,
+        );
       }
     });
   }
   const finish = () => {
     if (stoppingGroup || serverStopRequested) stopGroup("SIGKILL");
     process.exit(childStatus);
+  };
+  const drainServerDescendants = () => {
+    stoppingGroup = true;
+    setTimeout(() => {
+      // SIGKILL also kills the supervisor. Send the direct child's status
+      // over the private channel before signaling the group.
+      serverPipe.write(Buffer.from([childStatus]), () => stopGroup("SIGKILL"));
+    }, StopGraceMs);
+    stopGroup(ForwardedSignal.Terminate);
+    const checkGroup = () => {
+      try {
+        if (!hasLiveGroupDescendants(process.pid)) process.exit(childStatus);
+      } catch (error) {
+        // If the probe fails, the scheduled group kill still stops descendants.
+        clearInterval(poll);
+        logFailure(error);
+      }
+    };
+    const poll = setInterval(checkGroup, GroupPollMs);
+    checkGroup();
   };
   const requestGroupStop = (signal) => {
     if (!stoppingGroup) {
@@ -197,10 +257,10 @@ function supervise(phase, command, args) {
       }
     });
   } else {
-    const pipe = new Socket({ fd: 3, readable: true, writable: false });
-    pipe.once("end", onLauncherGone);
-    pipe.once("error", onLauncherGone);
-    pipe.resume();
+    serverPipe = new Socket({ fd: 3, readable: true, writable: true });
+    serverPipe.once("end", onLauncherGone);
+    serverPipe.once("error", onLauncherGone);
+    serverPipe.resume();
   }
 
   // Descriptor 3 is the channel here. Spawning with an "ignore" entry would leave
@@ -228,6 +288,8 @@ function supervise(phase, command, args) {
       process.send(BuildMessage.Exited, (error) => {
         if (error) onLauncherGone();
       });
+    } else if (!isBuild && !stoppingGroup && !serverStopRequested) {
+      drainServerDescendants();
     } else {
       finish();
     }
@@ -263,9 +325,14 @@ function run(phase, command, args, env, launcherLifetime) {
           shell: false,
           env,
         });
-    // The server supervisor uses this pipe only to detect a forced stop.
+    // The server's private channel detects a forced stop and carries its
+    // exit status if the supervisor must kill its group after an unsolicited exit.
     const lifetimePipe = child.stdio[3];
+    let serverStatus;
     lifetimePipe?.on("error", () => {});
+    lifetimePipe?.once("data", (status) => {
+      serverStatus = status[0];
+    });
     const forceStop = () => {
       // Keep the build IPC open until the supervisor exits so Node emits close.
       if (superviseBuild) child.send(BuildMessage.ForceStop, () => {});
@@ -292,11 +359,22 @@ function run(phase, command, args, env, launcherLifetime) {
       forwardSignal = null;
       reject(error);
     });
-    child.once("close", (code, signal) => {
+    child.once("close", async (code, signal) => {
       forwardSignal = null;
       launcherLifetime?.removeEventListener("abort", forceStop);
       lifetimePipe?.destroy();
-      resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
+      if (signal === "SIGKILL" && serverStatus !== undefined) {
+        // The supervisor can close before SIGKILL finishes stopping the
+        // other group members. Wait before removing the build directory.
+        try {
+          while (hasLiveGroupDescendants(child.pid)) await delay(GroupPollMs);
+        } catch (error) {
+          logFailure(error);
+        }
+        resolvePromise(serverStatus);
+      } else {
+        resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
+      }
     });
   });
 }

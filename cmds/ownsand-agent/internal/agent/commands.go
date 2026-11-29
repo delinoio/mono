@@ -101,9 +101,9 @@ func (a *Agent) handleCommand(chanCtx, agentCtx context.Context, cmd *ownsandv1.
 }
 
 type commandReceipt struct {
-	snapshotCreate *sandboxes.SnapshotCreateClaim
-	snapshotDelete func() error
-	resumeDone     chan struct{}
+	snapshotCreate     *sandboxes.SnapshotCreateClaim
+	snapshotDelete     func() error
+	sandboxCommandDone chan struct{}
 }
 
 // receiveCommand registers commands in channel receive order, before their workers start.
@@ -113,27 +113,27 @@ func (a *Agent) receiveCommand(cmd *ownsandv1.AgentCommand) commandReceipt {
 		return commandReceipt{snapshotCreate: a.Sandboxes.ClaimSnapshotCreate(c.CreateSnapshot.GetSnapshotId())}
 	case *ownsandv1.AgentCommand_DeleteSnapshot:
 		return commandReceipt{snapshotDelete: a.Sandboxes.ReceiveSnapshotDelete(c.DeleteSnapshot)}
-	case *ownsandv1.AgentCommand_ResumeSandbox:
+	case *ownsandv1.AgentCommand_PauseSandbox, *ownsandv1.AgentCommand_ResumeSandbox:
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if a.resumes == nil {
-			a.resumes = make(map[string]chan struct{})
+		if a.pauseResumeCommands == nil {
+			a.pauseResumeCommands = make(map[string]chan struct{})
 		}
 		done := make(chan struct{})
-		a.resumes[cmd.GetCommandId()] = done
-		return commandReceipt{resumeDone: done}
+		a.pauseResumeCommands[cmd.GetCommandId()] = done
+		return commandReceipt{sandboxCommandDone: done}
 	default:
 		return commandReceipt{}
 	}
 }
 
 func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ownsandv1.AgentCommand, order uint64, receipt commandReceipt) {
-	if receipt.resumeDone != nil {
+	if receipt.sandboxCommandDone != nil {
 		defer func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			delete(a.resumes, cmd.GetCommandId())
-			close(receipt.resumeDone)
+			delete(a.pauseResumeCommands, cmd.GetCommandId())
+			close(receipt.sandboxCommandDone)
 		}()
 	}
 	if receipt.snapshotCreate != nil {
@@ -218,13 +218,13 @@ func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ow
 	}
 }
 
-// fenceResume waits for a received resume, including one from a closed channel.
-// The server sends each resume ID once. The reader registers it before it can
-// receive a fence on that stream. A replacement stream starts after the old
-// reader exits, so a resume that is absent here cannot arrive later.
+// fenceResume waits for a received pause or resume, including one from a closed
+// channel. The server sends each command ID once. The reader registers it
+// before it can receive a fence on that stream. A replacement stream starts
+// after the old reader exits, so a command absent here cannot arrive later.
 func (a *Agent) fenceResume(ctx context.Context, cmd *ownsandv1.FenceResumeCommand) (*ownsandv1.FenceResumeResult, error) {
 	a.mu.Lock()
-	done := a.resumes[cmd.GetResumeCommandId()]
+	done := a.pauseResumeCommands[cmd.GetResumeCommandId()]
 	a.mu.Unlock()
 	if done != nil {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -232,11 +232,11 @@ func (a *Agent) fenceResume(ctx context.Context, cmd *ownsandv1.FenceResumeComma
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "the resume is still in progress"}
+			return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "the sandbox command is still in progress"}
 		}
 	}
-	entry := a.Sandboxes.StateEntry(cmd.GetSandboxId())
-	if entry == nil {
+	entry, known := a.Sandboxes.PauseResumeFenceEntry(cmd.GetSandboxId())
+	if !known {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, Message: "sandbox is unknown on this device"}
 	}
 	return &ownsandv1.FenceResumeResult{ResumeCommandId: cmd.GetResumeCommandId(), Sandbox: entry}, nil

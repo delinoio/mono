@@ -112,7 +112,7 @@ func TestLateSendAfterCloseIsRejected(t *testing.T) {
 	var written atomic.Int64
 	errCh := make(chan error, 1)
 	reached, _ := startQueueTestWorker(t, "SendMetered", func(ctx context.Context) {
-		errCh <- s.SendMetered(ctx, raceKeepalive(), func(int64) { written.Add(1) })
+		errCh <- s.SendMetered(ctx, raceKeepalive(), func([]WireWrite) { written.Add(1) })
 	})
 	raceWaitForToken(t, reached)
 
@@ -162,7 +162,7 @@ func TestSendOnClosedStreamFailsWithoutWaiting(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	var written atomic.Int64
-	if err := s.SendMetered(ctx, raceKeepalive(), func(int64) { written.Add(1) }); !errors.Is(err, ErrStreamClosed) {
+	if err := s.SendMetered(ctx, raceKeepalive(), func([]WireWrite) { written.Add(1) }); !errors.Is(err, ErrStreamClosed) {
 		t.Fatalf("send on a closed stream = %v, want ErrStreamClosed", err)
 	}
 	if err := s.Send(ctx, raceKeepalive()); !errors.Is(err, ErrStreamClosed) {

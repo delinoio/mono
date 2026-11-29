@@ -24,11 +24,16 @@
       "inputs": ["$TURBO_DEFAULT$", ".env", ".env.*"]
     },
     "test": {
+      "dependsOn": ["^build", "test:hosting"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/*/e2e.config.ts",
         "$TURBO_ROOT$/apps/*/.env.example"
       ]
+    },
+    "test:hosting": {
+      "dependsOn": ["build"],
+      "cache": false
     }
   }
 }

@@ -43,7 +43,7 @@ const defaultPathExt = ".com;.exe;.bat;.cmd"
 // absolute path.
 func lookPathIn(name string, env []string) (string, error) {
 	pathValue, _ := envValue(env, pathEnvKey, envKeyFold)
-	pathExt, ok := envValue(env, "PATHEXT", envKeyFold)
+	pathExt, ok := envValue(env, pathExtEnvKey, envKeyFold)
 	if !ok || pathExt == "" {
 		pathExt = defaultPathExt
 	}
@@ -124,7 +124,7 @@ const treeRounds = 3
 // command's first instruction, so the job is created at the timeout and
 // finds the tree by parent process ID; a descendant whose parent already
 // exited is no longer linked to the tree and survives. taskkill /T /F
-// remains the fallback when the job cannot be created.
+// remains the fallback when job cleanup fails.
 func terminate(p *os.Process) {
 	if err := terminateTree(uint32(p.Pid)); err != nil {
 		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
@@ -226,13 +226,9 @@ func processTree(root uint32) ([]uint32, error) {
 		return nil, fmt.Errorf("process snapshot: %w", err)
 	}
 	defer windows.CloseHandle(snap)
-	children := map[uint32][]uint32{}
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if e.ProcessID != e.ParentProcessID {
-			children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
-		}
+	children, err := processChildren(snap, windows.Process32First, windows.Process32Next)
+	if err != nil {
+		return nil, err
 	}
 	tree := []uint32{root}
 	start := map[uint32]int64{root: startTime(root)}
@@ -251,6 +247,22 @@ func processTree(root uint32) ([]uint32, error) {
 		}
 	}
 	return tree, nil
+}
+
+func processChildren(snap windows.Handle, first, next func(windows.Handle, *windows.ProcessEntry32) error) (map[uint32][]uint32, error) {
+	children := map[uint32][]uint32{}
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	err := first(snap, &e)
+	for ; err == nil; err = next(snap, &e) {
+		if e.ProcessID != e.ParentProcessID {
+			children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
+		}
+	}
+	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return nil, fmt.Errorf("enumerate processes: %w", err)
+	}
+	return children, nil
 }
 
 // startTime returns the creation time of a process in 100 ns units, or zero

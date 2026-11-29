@@ -13,9 +13,17 @@ import {
   RequestEndReason,
   RequestState,
 } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  RunnerProfileService,
+  type UpdateRunnerProfileRequest,
+} from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
+import {
+  COMPLETE_LIST_FIXTURE,
+  completeListFixture,
+} from "./complete-list-fixture.ts";
 import {
   DEV_SESSION_DELETION_FIXTURE,
   devSessionDeletionFixtures,
@@ -30,8 +38,17 @@ import {
 } from "./integration-permission-fixture.ts";
 import {
   organizationCreationFixture,
+  OrganizationCreationMode,
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
+import {
+  MEMBER_IDENTITY_FIXTURE,
+  memberIdentityFixture,
+} from "./member-identity-fixture.ts";
+import {
+  MEMBERSHIP_INVITATION_FIXTURE,
+  membershipInvitation,
+} from "./membership-invitation-fixture.ts";
 import {
   MEMBER_REMOVAL_FIXTURE,
   memberRemovalFixture,
@@ -66,6 +83,7 @@ import {
   linkedSetupTransport,
   SETUP_GUIDANCE_FIXTURE,
   setupWithGitHubInstallations,
+  setupWithLinkRefresh,
 } from "./setup-guidance-fixture.ts";
 
 import {
@@ -75,10 +93,15 @@ import {
 
 declare global {
   interface Window {
+    sandrunCompleteList?: ReturnType<typeof completeListFixture>["state"];
     sandrunProfileDeletionFixture?: ReturnType<
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunProfileUpdates?: {
+      paths: string[];
+      source: { case: string; value: string | number } | null;
+    }[];
     sandrunMemberRemovalFixture?: Omit<
       ReturnType<typeof memberRemovalFixture>,
       "transport"
@@ -115,6 +138,56 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const completeListMode = sessionStorage.getItem(COMPLETE_LIST_FIXTURE);
+  if (
+    completeListMode === "repeat-organization" ||
+    completeListMode === "paged"
+  ) {
+    const invitation = membershipInvitation();
+    const { transport, state } = completeListFixture(
+      createSettingsMock({
+        ...options,
+        fillAcmeRoster: false,
+        invitationFixtures: [
+          {
+            ...invitation,
+            secret: "fixture-first",
+            secretPrefix: "first-page",
+          },
+          {
+            ...invitation,
+            invitationId: "0193b000-0000-7000-8000-000000000093",
+            secret: "fixture-second",
+            secretPrefix: "second-page",
+          },
+        ],
+      }),
+      completeListMode === "repeat-organization",
+    );
+    window.sandrunCompleteList = state;
+    return transport;
+  }
+
+  const memberIdentityMode = sessionStorage.getItem(MEMBER_IDENTITY_FIXTURE);
+  if (memberIdentityMode !== null) {
+    const { transport, ...fixture } = memberIdentityFixture(
+      createSettingsMock({ ...options, fillAcmeRoster: false }),
+      memberIdentityMode === "hold",
+    );
+    window.sandrunMemberIdentity = fixture;
+    return transport;
+  }
+
+  if (sessionStorage.getItem(MEMBERSHIP_INVITATION_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      invitationFixtures: [
+        ...(options?.invitationFixtures ?? []),
+        membershipInvitation(),
+      ],
+    });
+  }
+
   const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);
   if (memberRemovalMode === "success" || memberRemovalMode === "rejected") {
     const { transport, ...fixture } = memberRemovalFixture(
@@ -166,6 +239,28 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     };
   }
 
+  if (sessionStorage.getItem("sandrun.profile-update") === "enabled") {
+    const base = createSettingsMock(options);
+    const updates: NonNullable<Window["sandrunProfileUpdates"]> = [];
+    window.sandrunProfileUpdates = updates;
+    return {
+      ...base,
+      unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          const request = args[3] as UpdateRunnerProfileRequest;
+          const source = request.profile?.source;
+          updates.push({
+            paths: request.updateMask?.paths ?? [],
+            source: source?.case === undefined ? null : source,
+          });
+        }
+        return base.unary(method, ...args);
+      },
+    };
+  }
+
   const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
   if (profileDeletionMode === "success" || profileDeletionMode === "reject") {
     const { transport, fixture } = profileDeletionFixture(
@@ -174,6 +269,28 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     fixture.rejectDeletion = profileDeletionMode === "reject";
     window.sandrunProfileDeletionFixture = fixture;
     return transport;
+  }
+
+  if (
+    sessionStorage.getItem("sandrun.dev-session-profile-rename") === "enabled"
+  ) {
+    return createSettingsMock({
+      ...options,
+      workFixtures: [
+        {
+          organizationId: MOCK_IDS.acme,
+          devSessions: [
+            {
+              devSessionId: "other-profile-session",
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              runnerProfileName: "linux-build",
+              label: "other profile session",
+              state: RequestState.ENDED,
+            },
+          ],
+        },
+      ],
+    });
   }
 
   const deletionMode = sessionStorage.getItem(DEV_SESSION_DELETION_FIXTURE);
@@ -296,12 +413,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     window.sandrunOwnSandCapacityFixture = fixture;
     return transport;
   }
-  const createMode = sessionStorage.getItem(ORGANIZATION_CREATION_FIXTURE);
-  if (
-    createMode === "hold-list" ||
-    createMode === "hold-create" ||
-    createMode === "fail-create"
-  ) {
+  const storedCreateMode = sessionStorage.getItem(
+    ORGANIZATION_CREATION_FIXTURE,
+  );
+  const createMode = Object.values(OrganizationCreationMode).find(
+    (mode) => mode === storedCreateMode,
+  );
+  if (createMode !== undefined) {
     const { transport, ...fixture } = organizationCreationFixture(
       createSettingsMock(options),
       createMode,
@@ -328,6 +446,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   }
 
   switch (setup) {
+    case "link-refresh": {
+      const { transport, ...fixture } = setupWithLinkRefresh(
+        createSettingsMock(options),
+      );
+      window.sandrunSetupLinkRefreshFixture = fixture;
+      return transport;
+    }
     case "inactive-github":
       return setupWithGitHubInstallations(createSettingsMock(options), {
         continuation: GitHubInstallationState.DELETED,

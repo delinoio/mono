@@ -13,6 +13,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"log/slog"
 	"net"
@@ -23,6 +25,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
@@ -110,6 +114,10 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 
 	database, err := db.OpenWithDirect(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 	if err != nil {
+		if !quiescedV9Upgrade && databaseStartupCanceled(ctx, err) {
+			stop()
+			return nil
+		}
 		return err
 	}
 	defer database.Close()
@@ -119,6 +127,10 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 	}
 	if cfg.RunMigrations {
 		if err = database.Migrate(ctx, logger); err != nil {
+			if databaseStartupCanceled(ctx, err) {
+				stop()
+				return nil
+			}
 			return err
 		}
 	}
@@ -163,6 +175,37 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 
 	err = startAndServe(ctx, stop, cfg, tel, a.Handler(), net.Listen, a.Run)
 	return err
+}
+
+// databaseStartupCanceled reports whether a stop canceled database startup.
+func databaseStartupCanceled(ctx context.Context, err error) bool {
+	if ctx.Err() != context.Canceled {
+		return false
+	}
+	// Goose's lock retry can return the signal cause instead of context.Canceled.
+	cause := context.Cause(ctx)
+	return (errors.Is(err, context.Canceled) || errors.Is(err, cause)) && onlyDatabaseCancellationErrors(err, cause)
+}
+
+func onlyDatabaseCancellationErrors(err, cause error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, child := range wrapped.Unwrap() {
+			if !onlyDatabaseCancellationErrors(child, cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		if child := wrapped.Unwrap(); child != nil {
+			return onlyDatabaseCancellationErrors(child, cause)
+		}
+	}
+	// When pgx cancels an in-flight statement it can close the connection.
+	// Goose then appends errors from rollback, advisory unlock and close.
+	// These cleanup errors are expected only alongside a cancellation.
+	return errors.Is(err, context.Canceled) || errors.Is(err, cause) ||
+		errors.Is(err, sql.ErrTxDone) || errors.Is(err, pgconn.ErrConnClosed) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)
 }
 
 func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, handler http.Handler,

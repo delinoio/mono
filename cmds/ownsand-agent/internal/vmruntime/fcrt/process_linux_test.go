@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"golang.org/x/sys/unix"
 )
@@ -428,6 +429,50 @@ func TestDeleteOrphanWaitsForExit(t *testing.T) {
 	}
 }
 
+func TestStopForResetWaitsForOwnedProcess(t *testing.T) {
+	f := newFixture(t)
+	dir, owned := f.orphan("sb1", 10)
+	foreign := f.host.add(11, &fakeProc{start: 4243, args: fcArgs("sb1"), alive: true})
+	owned.immortal = true
+
+	err := stopForReset(f.vms, f.host, f.r.stopTimeout, f.r.logger)
+	if err == nil || !strings.Contains(err.Error(), "did not stop") {
+		t.Fatalf("stop with a surviving process: %v", err)
+	}
+	record := filepath.Join(dir, launchRecordFile)
+	if !f.exists(record) {
+		t.Fatal("launch record was removed before exit")
+	}
+
+	owned.immortal = false
+	if err := stopForReset(f.vms, f.host, f.r.stopTimeout, f.r.logger); err != nil {
+		t.Fatalf("retry stop: %v", err)
+	}
+	if owned.alive || !foreign.alive {
+		t.Fatalf("owned alive: %t, unowned same-ID process alive: %t", owned.alive, foreign.alive)
+	}
+	if got := f.host.signalled(); len(got) != 2 || got[0] != 10 || got[1] != 10 {
+		t.Fatalf("signalled %v, want [10 10]", got)
+	}
+	if !f.exists(record) {
+		t.Fatal("stop removed the launch record before the state wipe")
+	}
+}
+
+func TestStopForResetPreservesUnverifiedLaunchRecord(t *testing.T) {
+	f := newFixture(t)
+	dir, owned := f.orphan("sb1", 10)
+	f.host.openErr = syscall.EMFILE
+
+	err := stopForReset(f.vms, f.host, f.r.stopTimeout, f.r.logger)
+	if !errors.Is(err, syscall.EMFILE) || !strings.Contains(err.Error(), "sb1") {
+		t.Fatalf("stop with an unverified record: %v", err)
+	}
+	if !f.exists(filepath.Join(dir, launchRecordFile)) || !owned.alive || len(f.host.signalled()) != 0 {
+		t.Fatal("an inconclusive verification changed the launch record or process")
+	}
+}
+
 // An operational failure while verifying a process (here: no descriptor for
 // the process handle, or an unreadable command line) is not proof that the
 // process is not ours: Delete fails and keeps the directory and the launch
@@ -800,6 +845,41 @@ func TestRealProcessOrphanCleanup(t *testing.T) {
 	}
 	if !processAlive(foreign.Process.Pid) {
 		t.Fatal("process without a launch record was killed")
+	}
+}
+
+func TestRealProcessReset(t *testing.T) {
+	requireOrphanCleanupPrerequisites(t)
+	bin := helperBinary(t)
+	stateDir := t.TempDir()
+	vms := filepath.Join(stateDir, store.VMsDir)
+	dir := filepath.Join(vms, "sb1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	owned := startHelper(t, bin, dir, "sb1")
+	unowned := startHelper(t, bin, dir, "sb1")
+	if err := writeLaunchRecord(newLinuxProcs(), dir, "sb1", owned.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+
+	record := filepath.Join(dir, launchRecordFile)
+	if err := store.ResetDirBeforeWipe(stateDir, func() error {
+		if err := StopForReset(vms, quiet()); err != nil {
+			return err
+		}
+		if processAlive(owned.Process.Pid) || !processAlive(unowned.Process.Pid) {
+			t.Fatal("only the verified process must stop")
+		}
+		if _, err := os.Stat(record); err != nil {
+			t.Fatalf("launch record missing before wipe: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("launch record after reset: %v", err)
 	}
 }
 

@@ -45,7 +45,7 @@ export interface AllPages<Item> {
    * and `retryContinuation` resumes at the failed page.
    */
   continuationError: unknown;
-  refetch: () => void;
+  refetch: () => Promise<unknown>;
   retryContinuation: () => Promise<unknown>;
 }
 
@@ -114,7 +114,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const {
     data,
     hasNextPage,
-    isFetching,
+    fetchStatus,
     isFetchNextPageError,
     isRefetchError,
     fetchNextPage,
@@ -123,20 +123,22 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // Read the next page as soon as the previous one has loaded. A failed page
   // stops the loop until the user retries it, so a failing server is not
   // called in a tight loop. A failed refresh stops it too until the retry.
+  // Wait for an offline refresh to resume and settle. A refresh can also
+  // start after render, so the continuation call must preserve that fetch.
   // A fast response can update the data without a render in the fetching state.
   useEffect(() => {
     if (
       hasNextPage &&
-      !isFetching &&
+      fetchStatus === "idle" &&
       !isFetchNextPageError &&
       !isRefetchError
     ) {
-      void fetchNextPage();
+      void fetchNextPage({ cancelRefetch: false });
     }
   }, [
     data,
     hasNextPage,
-    isFetching,
+    fetchStatus,
     isFetchNextPageError,
     isRefetchError,
     fetchNextPage,
@@ -166,7 +168,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // is loading.
     isLoadingMore: hasNextPage && !isFetchNextPageError && !isRefetchError,
     continuationError: isFetchNextPageError ? query.error : undefined,
-    refetch: () => void refetch(),
+    refetch: () => refetch({ cancelRefetch: false }),
     retryContinuation: () => fetchNextPage({ cancelRefetch: false }),
   };
 }

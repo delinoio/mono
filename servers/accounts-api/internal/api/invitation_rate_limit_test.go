@@ -359,13 +359,38 @@ func TestInvitationLimitLeavesNormalFlowsAlone(t *testing.T) {
 	owner := newPerson(env, "owner")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
 
-	inviteAndRevoke(t, owner, accountID, "a@example.com")
-	invite(t, owner, accountID, "a@example.com", roleViewer)
+	const addr = "a@example.com"
+	first := invite(t, owner, accountID, addr, roleViewer)
+	revokeInvitation(t, owner, accountID, first.GetInvitationId())
+	second := invite(t, owner, accountID, addr, roleViewer)
 
 	env.Clock.Advance(8 * 24 * time.Hour)
-	invite(t, owner, accountID, "a@example.com", roleViewer)
-	if got := strings.Join(invitationRows(t, env, accountID), ","); !strings.Contains(got, "a@example.com=pending") {
-		t.Errorf("invitations = %s, want a pending invitation", got)
+	retry := invite(t, owner, accountID, addr, roleViewer)
+	retryID := retry.GetInvitationId()
+	if retryID == "" || retryID == first.GetInvitationId() || retryID == second.GetInvitationId() {
+		t.Fatalf("retry invitation ID = %q, want a new ID", retryID)
+	}
+	retryCreateTime := retry.GetCreateTime().AsTime()
+	if oldExpiry := second.GetExpireTime().AsTime(); !retryCreateTime.After(oldExpiry) {
+		t.Fatalf("retry creation time = %v, want a time after the previous expiry %v", retryCreateTime, oldExpiry)
+	}
+
+	var pending bool
+	var expireTime time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT accept_time IS NULL AND revoke_time IS NULL, expire_time
+		FROM billing_account_invitations WHERE billing_account_id = $1 AND invitation_id = $2 AND email = $3`,
+		accountID, retryID, addr).Scan(&pending, &expireTime); err != nil {
+		t.Fatalf("read retry invitation %q: %v", retryID, err)
+	}
+	if !pending {
+		t.Errorf("retry invitation %q is not pending", retryID)
+	}
+	wantExpiry := retryCreateTime.Add(7 * 24 * time.Hour)
+	if !expireTime.Equal(wantExpiry) {
+		t.Errorf("stored retry expiry = %v, want %v", expireTime, wantExpiry)
+	}
+	if got := retry.GetExpireTime().AsTime(); !got.Equal(wantExpiry) {
+		t.Errorf("response retry expiry = %v, want %v", got, wantExpiry)
 	}
 	if n := len(rateLimitRecords(t, env)); n != 0 {
 		t.Errorf("%d invitation_rate_limited records, want 0", n)

@@ -38,8 +38,8 @@ done
 built=vmlinux
 OUT_NAME="$out_name"
 cd "$STUB_LOG_DIR"
-printf 'kernel' >"$built"
-printf 'config' >.config
+printf 'kernel%s' "${STUB_KERNEL_GENERATION:-}" >"$built"
+printf 'config%s' "${STUB_KERNEL_GENERATION:-}" >.config
 if [ "${STUB_KERNEL_LATE_DIRECTORY:-}" = yes ]; then
   mkdir "$out_dir/$out_name"
   printf 'keep' >"$out_dir/$out_name/sentinel"

@@ -47,9 +47,15 @@ func TestCreateSandboxEnqueueFailureFailsCreate(t *testing.T) {
 		list, err := c.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
 		return err == nil && len(list.Msg.GetSandboxes()) == 1
 	})
+	testenv.Eventually(t, "create send entered", func() bool { return env.App.Service.PendingCommands() == 1 })
 	cancel()
-	if err := <-rpcDone; err == nil {
-		t.Fatal("CreateSandbox on a saturated channel succeeded")
+	select {
+	case err := <-rpcDone:
+		if connect.CodeOf(err) != connect.CodeCanceled {
+			t.Fatalf("create after cancellation = %v, want canceled", err)
+		}
+	case <-time.After(rpcTimeout):
+		t.Fatal("create did not return after cancellation")
 	}
 
 	list, err := c.Sandbox.ListSandboxes(ctx, connect.NewRequest(&ownsandv1.ListSandboxesRequest{OrganizationId: org.ID, IncludeEnded: true}))
@@ -91,4 +97,62 @@ func TestCreateSandboxEnqueueFailureFailsCreate(t *testing.T) {
 		t.Fatalf("a create after the failed one: %v", err)
 	}
 	waitState(t, c, org.ID, next.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+}
+
+// TestCreateSandboxAdmittedBeforeCancellationAppliesResult checks that a
+// create waiting for a full queue keeps its reservation if the writer
+// frees a slot before the caller cancels. The agent result can arrive later.
+func TestCreateSandboxAdmittedBeforeCancellationAppliesResult(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	env.App.Service.Hub.QueueFullWait = committedStateQueueFullWait
+	org := env.NewOrg("alice")
+	_, agent := setupAgent(t, env, org, nil)
+	results := make(chan *ownsandv1.AgentCommandResult, 1)
+	agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		result := a.DefaultAnswer(cmd)
+		if cmd.GetCreateSandbox() == nil {
+			return result
+		}
+		result.CommandId = cmd.GetCommandId()
+		results <- result
+		return nil
+	})
+	saturate(t, env, agent)
+
+	rpcCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rpcDone := make(chan error, 1)
+	go func() {
+		_, err := org.OwnerClient.Sandbox.CreateSandbox(rpcCtx, connect.NewRequest(createReq(org.ID)))
+		rpcDone <- err
+	}()
+	testenv.Eventually(t, "create send entered", func() bool { return env.App.Service.PendingCommands() == 1 })
+	select {
+	case err := <-rpcDone:
+		t.Fatalf("create finished before the agent resumed reads: %v", err)
+	default:
+	}
+	agent.ResumeReads()
+
+	var result *ownsandv1.AgentCommandResult
+	select {
+	case result = <-results:
+	case <-time.After(rpcTimeout):
+		t.Fatal("agent did not receive the create command")
+	}
+	cancel()
+	select {
+	case err := <-rpcDone:
+		if err != nil && connect.CodeOf(err) != connect.CodeCanceled {
+			t.Fatalf("create returned an unexpected error: %v", err)
+		}
+	case <-time.After(rpcTimeout):
+		t.Fatal("create did not return")
+	}
+
+	id := result.GetCreateSandbox().GetSandbox().GetSandboxId()
+	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_CREATING)
+	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: result}})
+	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }

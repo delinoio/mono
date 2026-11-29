@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"sync"
 )
@@ -21,6 +22,10 @@ import (
 // maxMessageSize limits one JSON-RPC message from the agent. Tool output
 // and file contents can make single updates large.
 const maxMessageSize = 64 << 20
+
+// maxAbandonedRequests bounds the FIFO of locally canceled calls that can
+// still receive a reply. A reply to an evicted ID is reported as unknown.
+const maxAbandonedRequests = 256
 
 // JSON-RPC error codes.
 const (
@@ -64,12 +69,33 @@ type message struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *RPCError       `json:"error,omitempty"`
+}
+
+type incomingMessage struct {
+	message
+	Error json.RawMessage `json:"error"`
+}
+
+type outgoingReply struct {
+	message
+	Error *RPCError `json:"error,omitempty"`
 }
 
 type response struct {
 	result json.RawMessage
 	err    error
+}
+
+func (r response) decode(method string, result any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if result != nil {
+		if err := json.Unmarshal(r.result, result); err != nil {
+			return fmt.Errorf("acp: decode %s result: %w", method, err)
+		}
+	}
+	return nil
 }
 
 // outgoing is one message for the writer goroutine.
@@ -85,18 +111,22 @@ type Conn struct {
 
 	// out passes messages to the writer goroutine. A write to an agent
 	// that stops reading blocks in the pipe; only the writer goroutine
-	// waits there, and senders give up when their context ends.
+	// waits there. Senders stop waiting when their context ends or the
+	// connection closes.
 	out chan outgoing
 
-	mu      sync.Mutex
-	nextID  int64
-	pending map[string]chan response
-	closed  bool
-	done    chan struct{}
-	err     error
+	mu        sync.Mutex
+	nextID    int64
+	pending   map[string]chan response
+	abandoned []string // oldest first, protected by mu
+	closed    bool
+	done      chan struct{}
+	err       error
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
+	requests sync.WaitGroup // only the reader starts requests
+	drained  chan struct{}
 }
 
 // NewConn starts reading r and returns the connection. Close it, or let r
@@ -109,6 +139,7 @@ func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 		out:     make(chan outgoing),
 		pending: make(map[string]chan response),
 		done:    make(chan struct{}),
+		drained: make(chan struct{}),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
@@ -117,10 +148,13 @@ func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 	return c
 }
 
-// Done is closed when the reader ends.
+// Done is closed when the reader ends and cancels the request contexts.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Err returns the reason why the reader ended, after Done is closed.
+// Drained is closed after the reader and all accepted request handlers end.
+func (c *Conn) Drained() <-chan struct{} { return c.drained }
+
+// Err returns why the reader ended, or nil while the reader is active.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -129,14 +163,15 @@ func (c *Conn) Err() error {
 
 // Call sends a request and waits for its response. When ctx ends first,
 // also while the request waits to be written, Call returns the context
-// error and drops the late response.
+// error. It ignores the first valid late reply to a retained ID that was
+// handed to the writer.
 func (c *Conn) Call(ctx context.Context, method string, params any, result any) error {
 	return c.CallSent(ctx, method, params, result, nil)
 }
 
-// CallSent is Call that calls sent once the request is written or cannot
-// be written any more, before it waits for the response. A message that
-// the caller sends after sent is therefore written after the request.
+// CallSent is Call with a callback. It calls sent once after it stops
+// waiting for the write, before waiting for the response or returning a
+// send error. The writer keeps accepted messages in order.
 func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func()) error {
 	var once sync.Once
 	markSent := func() {
@@ -144,8 +179,6 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 			once.Do(sent)
 		}
 	}
-	// An early return (a closed connection or a failed write) also counts
-	// as sent: nothing will be written for this request.
 	defer markSent()
 	c.mu.Lock()
 	if c.closed {
@@ -160,29 +193,31 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 
 	raw, err := json.Marshal(params)
 	if err != nil {
-		c.forget(id)
+		c.forget(id, false)
 		return err
 	}
-	if err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw}); err != nil {
-		c.forget(id)
+	handedOff, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
+	if err != nil {
+		c.forget(id, handedOff && err == ctx.Err())
+		if errors.Is(err, ErrClosed) {
+			// The reader can receive a reply and reach EOF before the
+			// caller observes that the writer finished.
+			select {
+			case resp := <-ch:
+				markSent()
+				return resp.decode(method, result)
+			default:
+			}
+		}
 		return err
 	}
 	markSent()
 	select {
 	case <-ctx.Done():
-		c.forget(id)
+		c.forget(id, true)
 		return ctx.Err()
 	case resp := <-ch:
-		if resp.err != nil {
-			return resp.err
-		}
-		if result == nil || len(resp.result) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(resp.result, result); err != nil {
-			return fmt.Errorf("acp: decode %s result: %w", method, err)
-		}
-		return nil
+		return resp.decode(method, result)
 	}
 }
 
@@ -193,7 +228,8 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 	if err != nil {
 		return err
 	}
-	return c.send(ctx, message{JSONRPC: "2.0", Method: method, Params: raw})
+	_, err = c.send(ctx, message{JSONRPC: "2.0", Method: method, Params: raw})
+	return err
 }
 
 // Close stops request handlers, the writer goroutine and pending calls.
@@ -204,33 +240,45 @@ func (c *Conn) Close() {
 	c.failPending(ErrClosed)
 }
 
-func (c *Conn) forget(id string) {
+func (c *Conn) forget(id string, abandon bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, pending := c.pending[id]; abandon && pending {
+		if len(c.abandoned) == maxAbandonedRequests {
+			c.abandoned = slices.Delete(c.abandoned, 0, 1)
+		}
+		c.abandoned = append(c.abandoned, id)
+	}
 	delete(c.pending, id)
-	c.mu.Unlock()
 }
 
 // send hands m to the writer goroutine and waits for the write. It returns
 // when ctx ends or the connection closes first; a message that the writer
-// already took is still written whole, so the stream stays valid.
-func (c *Conn) send(ctx context.Context, m message) error {
+// already took is still written whole, so the stream stays valid. The
+// boolean reports whether the writer took the message.
+func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 	data, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	req := outgoing{data: append(data, '\n'), result: make(chan error, 1)}
 	select {
 	case c.out <- req:
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	case <-c.ctx.Done():
-		return ErrClosed
+		return false, ErrClosed
 	}
 	select {
 	case err := <-req.result:
-		return err
+		return true, err
 	case <-ctx.Done():
-		return ctx.Err()
+		return true, ctx.Err()
+	case <-c.ctx.Done():
+		return true, ErrClosed
 	}
 }
 
@@ -252,6 +300,7 @@ func (c *Conn) failPending(err error) {
 	c.closed = true
 	pending := c.pending
 	c.pending = make(map[string]chan response)
+	c.abandoned = nil
 	c.mu.Unlock()
 	for _, ch := range pending {
 		ch <- response{err: err}
@@ -278,10 +327,12 @@ func (c *Conn) read(r io.Reader) {
 	c.failPending(ErrClosed)
 	c.cancel()
 	close(c.done)
+	c.requests.Wait()
+	close(c.drained)
 }
 
 func (c *Conn) dispatch(line []byte) {
-	var m message
+	var m incomingMessage
 	if err := json.Unmarshal(line, &m); err != nil {
 		c.handler.HandleMalformed(fmt.Errorf("acp: parse message: %w", err))
 		return
@@ -293,7 +344,7 @@ func (c *Conn) dispatch(line []byte) {
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
 	switch {
 	case m.Method != "" && hasID:
-		go c.serve(m)
+		c.requests.Go(func() { c.serve(m.message) })
 	case m.Method != "":
 		c.handler.HandleNotification(m.Method, m.Params)
 	case hasID:
@@ -303,31 +354,63 @@ func (c *Conn) dispatch(line []byte) {
 	}
 }
 
-func (c *Conn) resolve(m message) {
+func (c *Conn) resolve(m incomingMessage) {
 	id := string(m.ID)
 	// The bridge sends numeric IDs; accept an agent that echoes them as
 	// strings.
 	if unquoted, err := strconv.Unquote(id); err == nil {
 		id = unquoted
 	}
+	reply, protocolErr := m.outcome(id)
 	c.mu.Lock()
-	ch, ok := c.pending[id]
-	delete(c.pending, id)
+	ch := c.pending[id]
+	known := ch != nil
+	if known {
+		delete(c.pending, id)
+	} else if i := slices.Index(c.abandoned, id); i >= 0 {
+		known = true
+		if protocolErr == nil {
+			c.abandoned = slices.Delete(c.abandoned, i, i+1)
+		}
+	}
 	c.mu.Unlock()
-	if !ok {
+	if protocolErr != nil {
+		c.handler.HandleMalformed(protocolErr)
+		reply.err = protocolErr
+	} else if !known {
 		c.handler.HandleMalformed(fmt.Errorf("acp: response to unknown request %s", id))
-		return
 	}
-	if m.Error != nil {
-		ch <- response{err: m.Error}
-		return
+	if ch != nil {
+		ch <- reply
 	}
-	ch <- response{result: m.Result}
+}
+
+func (m incomingMessage) outcome(id string) (response, error) {
+	switch {
+	case len(m.Result) > 0 && len(m.Error) > 0:
+		return response{}, fmt.Errorf("acp: response to request %s with both result and error", id)
+	case len(m.Result) > 0:
+		return response{result: m.Result}, nil
+	case len(m.Error) == 0:
+		return response{}, fmt.Errorf("acp: response to request %s without result or error", id)
+	}
+	var fields struct {
+		Code    *int            `json:"code"`
+		Message *string         `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(m.Error, &fields); err != nil {
+		return response{}, fmt.Errorf("acp: parse message: %w", err)
+	}
+	if fields.Code == nil || fields.Message == nil {
+		return response{}, fmt.Errorf("acp: response to request %s with invalid error object", id)
+	}
+	return response{err: &RPCError{Code: *fields.Code, Message: *fields.Message, Data: fields.Data}}, nil
 }
 
 func (c *Conn) serve(m message) {
 	result, err := c.handler.HandleRequest(c.ctx, m.Method, m.Params)
-	reply := message{JSONRPC: "2.0", ID: m.ID}
+	reply := outgoingReply{message: message{JSONRPC: "2.0", ID: m.ID}}
 	if err != nil {
 		var rpcErr *RPCError
 		if !errors.As(err, &rpcErr) {
@@ -344,5 +427,5 @@ func (c *Conn) serve(m message) {
 	}
 	// A failed write means that the agent is gone; its exit ends the
 	// session.
-	_ = c.send(c.ctx, reply)
+	_, _ = c.send(c.ctx, reply)
 }

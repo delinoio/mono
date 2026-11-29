@@ -338,7 +338,7 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
 	defer stop()
 	defer op.grant.streamEnded()
 	stream, err := c.relayFor(op.grant).ReadFile(actx, relayRequest(op.grant, op.request()))
@@ -348,11 +348,12 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
-		if err := ctx.Err(); err != nil {
+		event := stream.Msg().GetEvent()
+		if err := op.rec.checkStreamFrame(ctx, event.GetAccepted() != nil); err != nil {
 			at.err = err
 			return at
 		}
-		done := op.handleEvent(stream.Msg().GetEvent(), &at)
+		done := op.handleEvent(event, &at)
 		if at.accepted || !op.rec.inRecovery() {
 			// The agent accepted the continuation, or progress ended the
 			// window: the recovery budget no longer bounds the stream.

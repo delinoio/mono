@@ -409,10 +409,24 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		if amountErr == nil && paid > 0 {
 			granted = min(paid, SubscriptionCreditUSDMicros)
 		}
-		if _, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
+		var grantID string
+		if grantID, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
 			Kind: LedgerSubscriptionCredit, Amount: granted, PaddleTransactionID: txn.ID, ExpireTime: expireTime,
 		}, now); err != nil {
 			return out, err
+		}
+		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
+			(source == accountSourceCheckout || source == accountSourceSubscription) {
+			invoiceID, err := newID()
+			if err != nil {
+				return out, err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO zero_credit_subscription_invoices
+				(invoice_id, billing_account_id, paddle_transaction_id, create_time)
+				VALUES ($1, $2, $3, $4) ON CONFLICT (paddle_transaction_id) DO NOTHING`,
+				invoiceID, accountID, txn.ID, now); err != nil {
+				return out, fmt.Errorf("record zero-credit subscription invoice: %w", err)
+			}
 		}
 		attrs := []slog.Attr{
 			slog.String("paddle_event_id", ev.EventID),
@@ -423,8 +437,10 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		if granted == 0 {
 			s.logger.LogAttrs(ctx, slog.LevelError, "billing_subscription_credit_skipped", attrs...)
 		} else if granted < SubscriptionCreditUSDMicros && out.Grant != nil {
-			s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_subscription_credit_reduced",
-				append(attrs, slog.Int64("granted_usd_micros", granted))...)
+			attrs = append(attrs, slog.Int64("granted_usd_micros", out.Grant.Amount))
+			observations.pending = append(observations.pending, func() {
+				s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_subscription_credit_reduced", attrs...)
+			})
 		}
 		if source == accountSourceCustomData {
 			// The custom data of a checkout that the browser opened can name
@@ -483,9 +499,10 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			out.Result = webhookIgnored
 			return out, nil
 		}
-		if t.Kind == TopUpAuto && t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
-			// Release the cap reservation. The timeout already counted the
-			// failure and queued the notice.
+		if t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
+			// Record the verified outcome for manual replay and release the
+			// cap reservation for automatic top-ups. The timeout already
+			// counted the failure and queued the notice.
 			if _, err := tx.Exec(ctx, `UPDATE top_ups SET failure_reason = $2, update_time = $3
 				WHERE top_up_id = $1`, t.ID, FailurePaymentFailed, now); err != nil {
 				return out, err
@@ -519,7 +536,7 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 			slog.String("billing_account_id", accountID),
 			slog.String("paddle_subscription_id", txn.SubscriptionID),
 			slog.String("paddle_transaction_id", txn.ID))
-		if err := s.enqueue(ctx, tx, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
+		if err := s.enqueue(ctx, tx, observations, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
 			map[string]string{
 				notifyDetailPaymentScope:   notifyScopeSubscription,
 				notifyDetailSubscriptionID: txn.SubscriptionID,
@@ -634,13 +651,17 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		if err != nil {
 			return out, err
 		}
-		s.logger.WarnContext(ctx, "billing_refund_pending",
+		attrs := []slog.Attr{
 			slog.String("paddle_event_id", ev.EventID),
 			slog.String("paddle_transaction_id", adj.TransactionID),
 			slog.String("paddle_adjustment_id", adj.ID),
 			slog.String("action", adj.Action),
 			slog.Int64("amount_usd_micros", amount),
-			slog.Bool("stored", tag.RowsAffected() > 0))
+			slog.Bool("stored", tag.RowsAffected() > 0),
+		}
+		observations.pending = append(observations.pending, func() {
+			s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_refund_pending", attrs...)
+		})
 		out.Result = webhookPending
 		return out, nil
 	}
@@ -708,7 +729,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	amount := min(adj.Amount, original-refunded)
 	var entryID *string
 	if amount > 0 {
-		id, err := s.removeCredit(ctx, tx, acct, grantID, adj.TransactionID, amount, now)
+		id, err := s.removeCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
 		if err != nil {
 			return false, err
 		}

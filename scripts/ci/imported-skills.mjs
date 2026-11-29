@@ -41,6 +41,8 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { isWorkspaceCli } from "./workspace-node.mjs";
 
 export const SkillsDirectory = ".agents/skills";
 export const LockFile = "skills-lock.json";
@@ -432,19 +434,21 @@ export function verifyImportedSkills(root) {
 }
 
 function parseArguments(argv) {
-  const options = { root: undefined, writeManifest: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
-    if (argument === "--write-manifest") {
-      options.writeManifest = true;
-    } else if (argument === "--root" && index + 1 < argv.length) {
-      index += 1;
-      options.root = resolve(argv[index]);
-    } else {
-      throw new Error(`unknown argument ${argument}`);
-    }
+  const { values, tokens } = parseArgs({
+    args: argv,
+    options: {
+      "write-manifest": { type: "boolean" },
+      root: { type: "string" },
+    },
+    tokens: true,
+  });
+  if (tokens.some(({ kind }) => kind === "option-terminator")) {
+    throw new Error("unknown argument --");
   }
-  return options;
+  return {
+    root: values.root === undefined ? undefined : resolve(values.root),
+    writeManifest: values["write-manifest"] === true,
+  };
 }
 
 export function main(
@@ -455,7 +459,8 @@ export function main(
   try {
     options = parseArguments(argv);
   } catch (error) {
-    stderr.write(`imported_skills_error ${error.message}\n`);
+    const message = error.message.replace(/\r\n|[\r\n\u2028\u2029]/gu, " ");
+    stderr.write(`imported_skills_error ${message}\n`);
     return 2;
   }
   const root =
@@ -493,9 +498,6 @@ export function main(
   return 0;
 }
 
-if (
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isWorkspaceCli(import.meta)) {
   process.exitCode = main(process.argv.slice(2));
 }

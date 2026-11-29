@@ -139,6 +139,7 @@
   "common.openBilling": "Open billing",
   "common.signInWithDelino": "Sign in with Delino",
   "common.language": "Language",
+  "common.notifications": "Notifications",
   "common.goToOrganizations": "Go to your organizations",
   "signIn.failed": "Sign-in did not start. Check your connection and try again.",
   "errors.refreshFailed": "The last refresh failed, so this page may be out of date. {error}",

@@ -64,7 +64,12 @@ async function runFixture(phase, args) {
   setInterval(checkStop, 20);
   if (phase === "descendant") {
     for (const signal of signals) {
-      process.on(signal, () => report({ event: "descendant_signal", signal }));
+      process.on(signal, () => {
+        report({ event: "descendant_signal", signal });
+        if (signal === "SIGTERM" && process.env.FIXTURE_STOP === "self-exit") {
+          process.exit(0);
+        }
+      });
     }
     process.send("ready");
     setInterval(() => {}, 1000);
@@ -116,6 +121,10 @@ async function runFixture(phase, args) {
   });
 
   setInterval(() => {
+    if (process.env.FIXTURE_STOP.startsWith("self-exit")) {
+      if (existsSync(process.env.FIXTURE_EXIT)) process.exit(42);
+      return;
+    }
     if (!canExit) return;
     if (
       process.env.FIXTURE_STOP === "wait" &&
@@ -444,10 +453,56 @@ if (process.argv[2] === "--fixture") {
     },
   );
 
-  for (const [requests, code] of [
-    [["SIGINT"], 130],
-    [["SIGTERM"], 143],
-    [["SIGQUIT", "SIGINT"], 131],
+  for (const stop of ["self-exit", "self-exit-resistant"]) {
+    test(
+      `an unsolicited server exit drains its descendant and keeps status 42 (${stop})`,
+      options,
+      async (t) => {
+        const run = startLauncher(t, "server", stop);
+        const active = await ready(run);
+        assert.ok(isRunning(active.pid) && isRunning(active.descendant));
+        const buildDir = buildDirectory(run);
+        const started = performance.now();
+        writeFileSync(run.exitFile, "");
+
+        await waitFor(
+          run,
+          () => observedSignals(run, "descendant_signal").length,
+          "the descendant to receive SIGTERM",
+          stopObservationTimeout,
+        );
+        if (stop === "self-exit-resistant") {
+          assert.equal(run.exit, null);
+          assert.ok(isRunning(active.descendant));
+          assert.ok(existsSync(buildDir));
+        }
+
+        const exit = await waitFor(
+          run,
+          () => run.exit,
+          "the launcher to return the server status after cleanup",
+          stop === "self-exit-resistant" ? 12_000 : stopObservationTimeout,
+        );
+        if (stop === "self-exit-resistant") {
+          assert.ok(performance.now() - started >= 4_900);
+        }
+        assert.deepEqual(exit, { code: 42, signal: null });
+        assert.ok(!isRunning(active.pid) && !isRunning(active.descendant));
+        assert.equal(existsSync(buildDir), false);
+        await run.closed;
+        assert.deepEqual(observedSignals(run), []);
+        assert.deepEqual(observedSignals(run, "descendant_signal"), [
+          "SIGTERM",
+        ]);
+        await assertPortsReleased(active.ports);
+      },
+    );
+  }
+
+  for (const [requests, forwarded, code] of [
+    [["SIGINT"], ["SIGINT"], 130],
+    [["SIGTERM"], ["SIGTERM"], 143],
+    [["SIGQUIT", "SIGINT"], ["SIGTERM", "SIGINT"], 131],
   ]) {
     test(
       `${requests.join(" then ")} reaches the server once per request and stops its descendants after drain (status ${code})`,
@@ -468,7 +523,7 @@ if (process.argv[2] === "--fixture") {
           await waitFor(
             run,
             () => observedSignals(run).length > index,
-            `the server to receive ${signal}`,
+            `the server to receive ${forwarded[index]}`,
           );
         }
         assert.equal(run.exit, null, "the launcher exited before its phase");
@@ -484,7 +539,7 @@ if (process.argv[2] === "--fixture") {
         );
         assert.deepEqual(await run.exited, { code, signal: null });
         await run.closed;
-        assert.deepEqual(observedSignals(run), requests);
+        assert.deepEqual(observedSignals(run), forwarded);
         assert.deepEqual(observedSignals(run, "descendant_signal"), []);
         assert.equal(
           run.records.filter(({ event }) => event === "completed").length,

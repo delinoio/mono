@@ -95,10 +95,11 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// InTx runs fn in a read-committed transaction and commits it when fn
-// returns nil.
+// InTx runs fn in a Read Committed transaction and commits it when fn
+// returns nil. Set isolation explicitly so reads after a lock wait can
+// see changes that committed during the wait.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{}, fn)
+	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
 }
 
 // Migrations returns the embedded migration files, rooted at the migrations

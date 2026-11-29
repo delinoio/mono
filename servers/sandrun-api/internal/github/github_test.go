@@ -5,6 +5,7 @@ package github_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,7 +166,9 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 	w.link(t, 501, "acme")
 	profile := ghProfile("windows", 0)
 	profile.GuestOs = guest
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: guest}
+	templateID := api.NewID()
+	w.os.SetTemplate(w.osOrg, templateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	profile.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
 	profileID := w.createProfile(t, profile)
 	w.send(t, "workflow_job", job("queued", 501, 9001, []string{"self-hosted", "sandrun-windows"}, ""))
 	if req := w.requestOfJob(t, 9001); req.GetRunnerProfileId() != profileID {
@@ -1078,7 +1081,9 @@ func TestRenamedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
-	w.l.GitHub.Wait()
+	eventually(t, "deletion of the old-label runner", func() bool {
+		return w.runner(t, old.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
 	if r := w.runner(t, old.GetRunnerId()); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED || r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
 		t.Fatalf("runner with the old label %v", r)
 	}
@@ -1301,12 +1306,14 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
 	tx, err := w.env.DB.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -1315,7 +1322,8 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 		_, status := w.gh.Send("workflow_job", job("queued", 501, 60, sandRunLinux, ""))
 		done <- status
 	}()
-	waitForDeactivationLookup(t, w, tx.Conn().PgConn().PID(), done)
+	waitForWorkflowJobRowLock(t, ctx, observer, tx.Conn().PgConn().PID(), done,
+		" FROM github_installations WHERE github_installation_id = $1 FOR SHARE")
 	if _, err := tx.Exec(ctx, "UPDATE github_installations SET state = $1 WHERE github_installation_id = 501",
 		int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED)); err != nil {
 		t.Fatal(err)
@@ -1323,51 +1331,11 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if status := <-done; status != http.StatusNoContent {
+	if status := waitForWorkflowJobResponse(t, ctx, done); status != http.StatusNoContent {
 		t.Fatalf("status %d", status)
 	}
 	if n := len(w.requests(t)); n != 0 {
 		t.Fatalf("%d requests for a suspended installation", n)
-	}
-}
-
-func waitForDeactivationLookup(t *testing.T, w *ghWorld, blocker uint32, done <-chan int) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	observer, err := w.env.DB.Pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire installation lock observer: %v", err)
-	}
-	defer observer.Release()
-
-	const lookupSuffix = " FROM github_installations WHERE github_installation_id = $1 FOR SHARE"
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case status := <-done:
-			t.Fatalf("delivery finished before the installation lock wait was observed (status %d)", status)
-		case <-ctx.Done():
-			t.Fatalf("waiting for the delivery's installation lock: %v", ctx.Err())
-		case <-ticker.C:
-		}
-
-		var waiting bool
-		if err := observer.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-				AND starts_with(query, 'SELECT ') AND right(query, length($2::text)) = $2
-				AND $1 = ANY(pg_blocking_pids(pid))
-		)`, blocker, lookupSuffix).Scan(&waiting); err != nil {
-			t.Fatalf("observe the delivery's installation lock: %v", err)
-		}
-		if waiting {
-			if err := ctx.Err(); err != nil {
-				t.Fatalf("waiting for the delivery's installation lock: %v", err)
-			}
-			return
-		}
 	}
 }
 
@@ -1385,12 +1353,14 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 			w := newGHWorld(t, worldOpts{manualDispatch: true})
 			w.link(t, 501, "acme")
 			profileID := w.createProfile(t, ghProfile("linux", 0))
-			ctx := t.Context()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			observer := newGitHubLockObserver(t, ctx, w)
 			tx, err := w.env.DB.Pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = tx.Rollback(context.Background()) }()
+			defer rollbackGitHubTestBarrier(t, tx)
 			if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
 				t.Fatal(err)
 			}
@@ -1399,26 +1369,15 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 				_, status := w.gh.Send("workflow_job", job(tc.action, 501, 60, sandRunLinux, ""))
 				done <- status
 			}()
-			eventually(t, "delivery to wait for the profile lock", func() bool {
-				select {
-				case status := <-done:
-					t.Fatalf("delivery finished before the profile changed (status %d)", status)
-				default:
-				}
-				var waiting bool
-				if err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-					WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				return waiting
-			})
+			waitForWorkflowJobRowLock(t, ctx, observer, tx.Conn().PgConn().PID(), done,
+				" FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE")
 			if _, err := tx.Exec(ctx, tc.change, profileID); err != nil {
 				t.Fatal(err)
 			}
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if status := <-done; status != http.StatusNoContent {
+			if status := waitForWorkflowJobResponse(t, ctx, done); status != http.StatusNoContent {
 				t.Fatalf("status %d, want %d", status, http.StatusNoContent)
 			}
 			if !strings.Contains(w.env.Logs.String(), `"detail":"labels match no runner profile"`) {
@@ -1432,6 +1391,33 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 				t.Errorf("%d GitHub jobs, want none (query error %v)", jobs, err)
 			}
 		})
+	}
+}
+
+func waitForWorkflowJobRowLock(t *testing.T, ctx context.Context, observer *pgx.Conn, blocker uint32, done <-chan int, querySuffix string) {
+	t.Helper()
+	_, query, err := observeGitHubTestBlock(ctx, observer, 0, blocker)
+	if err != nil {
+		select {
+		case status := <-done:
+			t.Fatalf("workflow job returned status %d before the row lock wait was observed: %v", status, err)
+		default:
+			t.Fatalf("observe workflow job row lock wait: %v", err)
+		}
+	}
+	if !strings.HasPrefix(query, "SELECT ") || !strings.HasSuffix(query, querySuffix) {
+		t.Fatalf("workflow job waited on %q, want a SELECT ending in %q", query, querySuffix)
+	}
+}
+
+func waitForWorkflowJobResponse(t *testing.T, ctx context.Context, done <-chan int) int {
+	t.Helper()
+	select {
+	case status := <-done:
+		return status
+	case <-ctx.Done():
+		t.Fatalf("wait for workflow job response: %v", ctx.Err())
+		return 0
 	}
 }
 
@@ -1492,7 +1478,32 @@ func TestQueuedJobsShareProfileLock(t *testing.T) {
 func TestInstallationSuspendedAndDeleted(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
-	w.link(t, 501, "acme")
+	installationID := w.link(t, 501, "acme").GetInstallationId()
+	if installationID == "" {
+		t.Fatal("LinkGitHubInstallation returned no installation ID")
+	}
+	member := w.env.User(w.org.Member).GitHub
+	assertInstallationState := func(event string, want sandrunv1.GitHubInstallationState) {
+		t.Helper()
+		list, err := member.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
+		if err != nil {
+			t.Fatalf("ListGitHubInstallations after %s: %v", event, err)
+		}
+		if list == nil || list.Msg == nil {
+			t.Fatalf("ListGitHubInstallations after %s returned no response message", event)
+		}
+		installations := list.Msg.GetInstallations()
+		if len(installations) != 1 {
+			t.Fatalf("ListGitHubInstallations after %s returned %d installations, want 1", event, len(installations))
+		}
+		installation := installations[0]
+		if got := installation.GetInstallationId(); got != installationID {
+			t.Fatalf("ListGitHubInstallations after %s returned installation ID %q, want %q", event, got, installationID)
+		}
+		if got := installation.GetState(); got != want {
+			t.Fatalf("installation %q state after %s = %v, want %v", installationID, event, got, want)
+		}
+	}
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
@@ -1506,10 +1517,7 @@ func TestInstallationSuspendedAndDeleted(t *testing.T) {
 
 	w.gh.SetSuspended(501, true)
 	w.send(t, "installation", installationEvent("suspend", 501, "acme"))
-	list, err := w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if err != nil || list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
-		t.Fatalf("list %v %v", list, err)
-	}
+	assertInstallationState("suspend", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED)
 	if q := w.requestOfJob(t, 2); q.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED || q.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED {
 		t.Fatalf("queued request %v", q)
 	}
@@ -1534,18 +1542,12 @@ func TestInstallationSuspendedAndDeleted(t *testing.T) {
 		t.Fatal("an unsuspended installation created no request")
 	}
 	w.send(t, "installation", installationEvent("deleted", 501, "acme"))
-	list, _ = w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		t.Fatal("not deleted")
-	}
+	assertInstallationState("deleted", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED)
 	if q := w.requestOfJob(t, 4); q.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
 		t.Fatalf("request %v", q)
 	}
 	w.send(t, "installation", installationEvent("unsuspend", 501, "acme"))
-	list, _ = w.env.User(w.org.Member).GitHub.ListGitHubInstallations(context.Background(), connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
-	if list.Msg.GetInstallations()[0].GetState() != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		t.Fatal("a deleted installation became active")
-	}
+	assertInstallationState("unsuspend after deletion", sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED)
 	w.l.GitHub.Wait()
 }
 
@@ -1769,6 +1771,79 @@ func TestLinkFlow(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	const code = "test-install-state-expiry-code"
+	const invalidState = "invalid state: unknown, expired, already used or created by another user or organization; start the installation again"
+	w.gh.AddInstallation(501, "acme", "Organization", "octo")
+	w.gh.AddCode(code, "octo")
+	link := func(user, state string) error {
+		_, err := w.env.User(user).GitHub.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+			OrganizationId: w.org.ID, GithubInstallationId: 501, Code: code, State: state,
+		}))
+		return err
+	}
+	rejected := func(label string, err error, wantExchanges int) {
+		t.Helper()
+		wantCode(t, label, err, connect.CodeInvalidArgument)
+		wantLinkErrorMessage(t, err, invalidState)
+		if got := w.gh.Calls("exchange_oauth_code"); got != wantExchanges {
+			t.Fatalf("%s: OAuth exchanges = %d, want %d", label, got, wantExchanges)
+		}
+	}
+	pool := w.env.DB.Pool
+	assertStateStored := func(state string) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(state))
+		var exists bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_install_states WHERE state_hash = $1)", hash[:]).Scan(&exists); err != nil || !exists {
+			t.Fatalf("expired state still stored = %v, error = %v", exists, err)
+		}
+	}
+	beforeExpiry := w.installState(t, w.org.Admin)
+	atExpiry := w.installState(t, w.org.Admin)
+	w.env.Clock.Advance(10*time.Minute - time.Microsecond)
+	rejected("wrong user", link(w.org.Owner, beforeExpiry), 0)
+	if err := link(w.org.Admin, beforeExpiry); err != nil {
+		t.Fatalf("one microsecond before expiry: %v", err)
+	}
+	rejected("replay", link(w.org.Admin, beforeExpiry), 1)
+	w.env.Clock.Advance(time.Microsecond)
+	rejected("at expiry", link(w.org.Admin, atExpiry), 1)
+	assertStateStored(atExpiry)
+
+	waiting := w.installState(t, w.org.Admin)
+	hash := sha256.Sum256([]byte(waiting))
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var blocker int32
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM github_install_states WHERE state_hash = $1 FOR UPDATE", hash[:]).Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Clock.Advance(10*time.Minute - time.Microsecond)
+	result := make(chan error, 1)
+	go func() { result <- link(w.org.Admin, waiting) }()
+	waitForGitHubTestLockMatchingSQL(t, ctx, pool, []int32{blocker}, "%github_install_states%")
+	w.env.Clock.Advance(2 * time.Microsecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		rejected("expired while waiting for row lock", err, 1)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	assertStateStored(waiting)
 }
 
 func TestLinkGitHubInstallationContention(t *testing.T) {
@@ -2314,10 +2389,32 @@ func TestOrganizationDeletion(t *testing.T) {
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
 	r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0]
+	runnerName := "sandrun-" + r.GetRunnerId()
+	sandboxID := r.GetOwnsandSandboxId()
+	if _, registered := w.gh.RunnerByName(runnerName); !registered {
+		t.Fatalf("runner %s has no GitHub registration before organization deletion", runnerName)
+	}
+
+	var sawSandboxDelete, registrationPresentAtDelete atomic.Bool
+	w.os.SetDeleteRequestHook(func(_ context.Context, id string) error {
+		if id == sandboxID {
+			if _, registered := w.gh.RunnerByName(runnerName); registered {
+				registrationPresentAtDelete.Store(true)
+			}
+			sawSandboxDelete.Store(true)
+		}
+		return nil
+	})
 	if _, err := w.env.User(w.org.Owner).Organization.DeleteOrganization(context.Background(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: w.org.ID})); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId()); ok {
+	if !sawSandboxDelete.Load() {
+		t.Fatalf("no OwnSand delete call for sandbox %s", sandboxID)
+	}
+	if registrationPresentAtDelete.Load() {
+		t.Fatalf("GitHub runner %s was still registered when OwnSand received the delete call for sandbox %s", runnerName, sandboxID)
+	}
+	if _, ok := w.gh.RunnerByName(runnerName); ok {
 		t.Fatal("registration not removed")
 	}
 	var n int

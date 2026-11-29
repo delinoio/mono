@@ -17,12 +17,12 @@ import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
-  type Invitation,
   ListInvitationsResponseSchema,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { collect, paginate } from "sandrun-sdk";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
@@ -45,7 +45,7 @@ import {
 import { formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
-import { displayName, useMembers } from "../members.ts";
+import { displayName, memberIdentity, useMembers } from "../members.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
@@ -61,6 +61,17 @@ export function MembersPage() {
   const refresh = () =>
     invalidateServices(queryClient, MemberService, OrganizationService);
   const roster = useMembers(organizationId);
+  const rosterLabelId = useId();
+  const repeatedNames = useMemo(() => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const member of roster.members) {
+      const name = displayName(member);
+      if (seen.has(name)) repeated.add(name);
+      seen.add(name);
+    }
+    return repeated;
+  }, [roster.members]);
   const updateRole = useMutation(MemberService.method.updateMemberRole, {
     onSuccess: refresh,
   });
@@ -105,13 +116,18 @@ export function MembersPage() {
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <MemberListStatus roster={roster}>
         <ul className="list" aria-label={t("members.title")}>
-          {roster.members.map((m) => {
+          {roster.members.map((m, index) => {
+            const name = displayName(m);
+            const repeated = repeatedNames.has(name);
+            const identity = repeated ? memberIdentity(m) : name;
+            const identityId = `${rosterLabelId}-member-${index}`;
+            const removeLabelId = `${identityId}-remove`;
             const manageable = canManageMember(role, userId, m);
             return (
-              <li key={m.userId} className="list-row">
+              <li key={m.userId} className="list-row member-row">
                 <div className="list-main">
                   <span className="list-title">
-                    {displayName(m)}
+                    <span id={identityId}>{identity}</span>
                     {m.userId === userId ? (
                       <span className="muted"> {t("common.you")}</span>
                     ) : null}
@@ -125,7 +141,7 @@ export function MembersPage() {
                 {manageable ? (
                   <div className="list-actions">
                     <Select
-                      label={t("members.roleOf", { name: displayName(m) })}
+                      label={t("members.roleOf", { name: identity })}
                       value={String(m.role)}
                       onValueChange={async (v) => {
                         if (v === null || Number(v) === m.role) return;
@@ -151,9 +167,12 @@ export function MembersPage() {
                     <Button
                       variant={ButtonVariant.Danger}
                       size={ButtonSize.Small}
+                      aria-labelledby={
+                        repeated ? `${removeLabelId} ${identityId}` : undefined
+                      }
                       onClick={() => setRemovingUserId(m.userId)}
                     >
-                      {t("members.remove")}
+                      <span id={removeLabelId}>{t("members.remove")}</span>
                     </Button>
                   </div>
                 ) : (
@@ -174,7 +193,7 @@ export function MembersPage() {
         }}
         title={t("members.removeDialog.title", {
           name: selectedMember
-            ? displayName(selectedMember)
+            ? memberIdentity(selectedMember)
             : (removingUserId ?? ""),
         })}
         description={t("members.removeDialog.description")}
@@ -230,18 +249,15 @@ function Invitations({
   const list = useReactQuery({
     ...query,
     queryFn: async ({ signal }) => {
-      const invitations: Invitation[] = [];
-      let pageToken = "";
-      do {
-        const page = await callUnaryMethod(
-          transport,
-          method,
-          { ...input, pageToken },
+      const invitations = await collect(
+        paginate(
+          (request, options) =>
+            callUnaryMethod(transport, method, request, options),
+          input,
+          (page) => page.invitations,
           { signal },
-        );
-        invitations.push(...page.invitations);
-        pageToken = page.nextPageToken;
-      } while (pageToken !== "");
+        ),
+      );
       return create(ListInvitationsResponseSchema, { invitations });
     },
   });
@@ -303,6 +319,7 @@ function Invitations({
                   <Button
                     variant={ButtonVariant.Secondary}
                     size={ButtonSize.Small}
+                    pendingAnnouncement={t("common.loading")}
                     onClick={async () => {
                       try {
                         await revoke.mutateAsync({

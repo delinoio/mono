@@ -46,10 +46,15 @@ export function parseGitHubCallback(
  * the address bar without a navigation.
  */
 export function stripCallbackFromAddress(
-  location: Pick<Location, "pathname" | "search" | "hash">,
+  location: Pick<Location, "origin" | "pathname" | "search" | "hash">,
   history: Pick<History, "replaceState">,
 ): void {
   if (location.search !== "") {
-    history.replaceState(null, "", location.pathname + location.hash);
+    // A pathname that starts with two slashes can be read as a host.
+    history.replaceState(
+      null,
+      "",
+      location.origin + location.pathname + location.hash,
+    );
   }
 }

@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import {
+  BillingAccountRole,
+  CreateInvitationRequestSchema,
+  CreateInvitationResponseSchema,
+  GetBillingAccountResponseSchema,
+  InvitationState,
+  ListInvitationsRequestSchema,
+  ListInvitationsResponseSchema,
+} from "@delino/accounts-protos/v1/billing_account_pb";
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+
+const billingAccountId = "0193a1b2-0000-7000-8000-000000000001";
+const invitee = "pending@example.test";
+const invitation = {
+  billingAccountId,
+  invitationId: "0193a1b2-0000-7000-8000-000000000002",
+  email: invitee,
+  role: BillingAccountRole.VIEWER,
+  state: InvitationState.PENDING,
+};
+const sentMessage = `An invitation is sent to ${invitee}.`;
+
+describe("sending a billing invitation", () => {
+  for (const scenario of [
+    { name: "replaces a pending first read", holdFirst: true, reject: false },
+    { name: "refreshes a cached list", holdFirst: false, reject: false },
+    {
+      name: "keeps the form open on rejection",
+      holdFirst: false,
+      reject: true,
+    },
+  ]) {
+    test(scenario.name, async ({ app, browser, screen }) => {
+      await seedFixtureSession(browser, app.baseUrl);
+      let releaseStaleResponse!: () => void;
+      const staleResponse = new Promise<void>((resolve) => {
+        releaseStaleResponse = resolve;
+      });
+      let markStaleResponseHandled!: () => void;
+      const staleResponseHandled = new Promise<void>((resolve) => {
+        markStaleResponseHandled = resolve;
+      });
+      const listRequests: {
+        body: string | null | undefined;
+        afterCreate: boolean;
+      }[] = [];
+      let sent = false;
+      await browser.route(`${API_ORIGIN}/**`, async (route) => {
+        const headers = {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "POST",
+          "access-control-allow-headers": "*",
+        };
+        if (route.request.method === "OPTIONS") {
+          await route.fulfill({ status: 204, headers });
+          return;
+        }
+
+        const method = new URL(route.request.url).pathname.split("/").pop();
+        let body: Uint8Array<ArrayBufferLike> = new Uint8Array();
+        if (method === "GetBillingAccount") {
+          body = toBinary(
+            GetBillingAccountResponseSchema,
+            create(GetBillingAccountResponseSchema, {
+              billingAccount: {
+                billingAccountId,
+                name: "Example account",
+                callerRole: BillingAccountRole.OWNER,
+              },
+            }),
+          );
+        } else if (method === "ListInvitations") {
+          listRequests.push({
+            body: route.request.postData,
+            afterCreate: sent,
+          });
+          body = toBinary(
+            ListInvitationsResponseSchema,
+            create(ListInvitationsResponseSchema, {
+              invitations: sent ? [invitation] : [],
+            }),
+          );
+          if (scenario.holdFirst && listRequests.length === 1) {
+            await staleResponse;
+            try {
+              await route.fulfill({
+                contentType: "application/proto",
+                headers,
+                body,
+              });
+            } finally {
+              markStaleResponseHandled();
+            }
+            return;
+          }
+        } else if (method === "CreateInvitation") {
+          const request = fromBinary(
+            CreateInvitationRequestSchema,
+            Buffer.from(route.request.postData ?? ""),
+          );
+          expect(request.billingAccountId).toBe(billingAccountId);
+          expect(request.email).toBe(invitee);
+          expect(request.role).toBe(BillingAccountRole.VIEWER);
+          if (scenario.reject) {
+            await route.fulfill({
+              status: 409,
+              headers,
+              json: {
+                code: "already_exists",
+                message: "Invitation already pending",
+              },
+            });
+            return;
+          }
+          sent = true;
+          body = toBinary(
+            CreateInvitationResponseSchema,
+            create(CreateInvitationResponseSchema, { invitation }),
+          );
+        }
+        await route.fulfill({
+          contentType: "application/proto",
+          headers,
+          body,
+        });
+      });
+
+      try {
+        await app.open(`/billing/${billingAccountId}`);
+        await screen.getByRole("tab", "Members").click();
+        const initialRequest = {
+          // The route API exposes request bytes as UTF-8 text.
+          body: Buffer.from(
+            toBinary(
+              ListInvitationsRequestSchema,
+              create(ListInvitationsRequestSchema, {
+                billingAccountId,
+                pageSize: 200,
+              }),
+            ),
+          ).toString("utf8"),
+          afterCreate: false,
+        };
+        if (scenario.holdFirst) {
+          await expect(
+            screen.getByRole("status", "Loading invitations"),
+          ).toBeVisible();
+          await expect.poll(() => listRequests.length).toBe(1);
+        } else {
+          await expect(
+            screen.getByText("No pending invitations"),
+          ).toBeVisible();
+        }
+        expect(listRequests).toEqual([initialRequest]);
+
+        const invite = screen.getByRole("button", "Invite by email");
+        await invite.click();
+        const dialog = screen.getByRole("dialog", "Invite by email");
+        const email = dialog.getByRole("textbox", "Email");
+        await email.fill(invitee);
+        await dialog.getByRole("button", "Send invitation").click();
+        if (scenario.reject) {
+          await expect(
+            dialog.getByText("Invitation already pending"),
+          ).toBeVisible();
+          await expect(email).toHaveValue(invitee);
+          await expect(screen.getByRole("listitem", sentMessage)).toBeHidden();
+          expect(listRequests).toEqual([initialRequest]);
+          return;
+        }
+
+        const row = screen
+          .getByRole("list", "Pending invitations")
+          .getByText(invitee);
+        await expect(row).toBeVisible();
+        expect(listRequests).toEqual([
+          initialRequest,
+          { ...initialRequest, afterCreate: true },
+        ]);
+        await expect(dialog).toBeHidden();
+        await expect(screen.getByRole("listitem", sentMessage)).toBeVisible();
+        if (scenario.holdFirst) {
+          releaseStaleResponse();
+          await staleResponseHandled;
+          await expect(row).toBeVisible();
+          await app.screenshot("invitation-after-stale-first-response");
+        }
+
+        await invite.click();
+        await expect(email).toHaveValue("");
+      } finally {
+        releaseStaleResponse();
+      }
+    });
+  }
+});

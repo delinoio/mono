@@ -658,3 +658,61 @@ test("malformed invitation emails stay in the dialog without an RPC", async ({
   );
   expect(sent.email).toBe("a.b@example.test");
 });
+
+describe("entry URL cleanup", () => {
+  for (const slashes of [1, 2, 3]) {
+    test(`preserves ${slashes} leading slashes`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(() => {
+        performance.mark("entry-history", {
+          detail: { url: location.href, length: history.length },
+        });
+      });
+      const expectAddress = async (url: string, initialUrl: string) => {
+        const address = await browser.evaluate(() => ({
+          url: location.href,
+          length: history.length,
+          entry: (
+            performance.getEntriesByName("entry-history")[0] as PerformanceMark
+          ).detail as { url: string; length: number },
+        }));
+        expect(address.url).toBe(url);
+        expect(address.entry).toEqual({
+          url: initialUrl,
+          length: address.length,
+        });
+      };
+
+      await seedFixtureSession(browser, app.baseUrl);
+      const fixture = await captureAcceptances(browser, {
+        firstResponse: null,
+      });
+
+      const invitation = `${app.baseUrl}${"/".repeat(slashes)}billing/invitations/accept?source=fixture`;
+      const initialUrl = `${invitation}#token=${FIRST_TOKEN}`;
+      await app.open(initialUrl);
+      const accept = screen.getByRole("button", "Accept invitation");
+      await expect(accept).toBeVisible();
+      await expectAddress(invitation, initialUrl);
+      await accept.tap();
+      const error = screen.getByRole("main").getByRole("alert");
+      await expect(error).toBeVisible();
+      await app.screenshot("accounts-before-replacement");
+      await browser.evaluate((token) => {
+        location.replace(`#token=${token}`);
+        return null;
+      }, REPLACEMENT_TOKEN);
+      await expect(error).toBeHidden();
+      await expectAddress(invitation, initialUrl);
+      await app.screenshot("accounts-after-replacement");
+      await accept.tap();
+      await expect(
+        screen.getByRole("heading", REPLACEMENT_ACCOUNT.name, { level: 1 }),
+      ).toBeVisible();
+      expect(fixture.accepted).toEqual([FIRST_TOKEN, REPLACEMENT_TOKEN]);
+    });
+  }
+});

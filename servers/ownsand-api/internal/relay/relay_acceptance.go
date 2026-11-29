@@ -27,16 +27,15 @@ func (a *streamAcceptance) extend(receivedAt time.Duration) {
 	}
 }
 
-func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int) *Stream {
+func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64) *Stream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.streams[f.GetStreamId()]
 	if s == nil || s.isClosed() {
 		return nil
 	}
-	receivedAt := c.clk.Elapsed()
 	if size >= LargeFrameBytes {
-		c.lastLarge.Store(c.clk.Now().UnixNano())
+		c.lastLarge.Store(receivedWall)
 		for _, stream := range c.streams {
 			stream.acceptance.extend(receivedAt)
 		}
@@ -61,5 +60,10 @@ func (s *Stream) AcceptanceExpired() bool {
 	c := s.conn
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return s.acceptance.expired(c.clk.Elapsed())
+	c.receiptMu.Lock()
+	defer c.receiptMu.Unlock()
+	// An earlier stream receipt may resolve this stream or extend its
+	// window. Let the reader finish processing it before reporting expiry.
+	return s.acceptance.expired(c.clk.Elapsed()) &&
+		!(c.pendingReceipt && c.receiptElapsed < s.acceptance.deadline)
 }

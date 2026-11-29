@@ -87,19 +87,25 @@ type CreditServiceClient interface {
 	// Start the 10 USD per month subscription. Owner and admin only.
 	// accounts-api creates a Paddle checkout transaction for the subscription
 	// price with the billing account ID in its custom data and returns its ID
-	// for Paddle.js checkout. The subscription becomes ACTIVE only after the
-	// verified payment webhook.
+	// for Paddle.js checkout. Either verified Paddle event can activate a
+	// pending checkout: subscription.created with the recorded checkout
+	// transaction ID and status active or trialing, or transaction.completed
+	// for the recorded checkout with the subscription price and a subscription
+	// ID. The server posts eligible credit when it processes the payment event.
 	// While the subscription is PENDING and has a stored checkout, the call
 	// reuses the checkout if Paddle confirms it is payable. If Paddle confirms
 	// the checkout is canceled or missing, the call returns a new checkout ID.
-	// An inconclusive lookup or a payment awaiting the verified webhook returns
-	// retryable `unavailable` and preserves the pending checkout.
+	// An inconclusive lookup returns retryable `unavailable` and preserves
+	// the pending checkout. A lookup that returns paid or completed while
+	// the subscription is still PENDING does the same. The server waits for
+	// a verified webhook that confirms the recorded checkout.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
-	// Cancel the subscription at the end of the paid period. Owner and admin
-	// only. The subscription stays ACTIVE until current_period_end. Calling it
-	// again while a cancellation is scheduled changes nothing. Fails with
-	// `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+	// Schedule cancellation at the end of the paid period. Owner and admin only.
+	// The response reports the cancellation schedule and current status separately.
+	// The status can remain PAST_DUE. A repeated call changes nothing while
+	// cancellation is scheduled. Fails with `failed_precondition` unless the
+	// status is ACTIVE or PAST_DUE.
 	CancelSubscription(context.Context, *connect.Request[v1.CancelSubscriptionRequest]) (*connect.Response[v1.CancelSubscriptionResponse], error)
 	// Remove a scheduled cancellation before the period ends. Owner and admin
 	// only. Calling it without a scheduled cancellation changes nothing. Fails
@@ -318,19 +324,25 @@ type CreditServiceHandler interface {
 	// Start the 10 USD per month subscription. Owner and admin only.
 	// accounts-api creates a Paddle checkout transaction for the subscription
 	// price with the billing account ID in its custom data and returns its ID
-	// for Paddle.js checkout. The subscription becomes ACTIVE only after the
-	// verified payment webhook.
+	// for Paddle.js checkout. Either verified Paddle event can activate a
+	// pending checkout: subscription.created with the recorded checkout
+	// transaction ID and status active or trialing, or transaction.completed
+	// for the recorded checkout with the subscription price and a subscription
+	// ID. The server posts eligible credit when it processes the payment event.
 	// While the subscription is PENDING and has a stored checkout, the call
 	// reuses the checkout if Paddle confirms it is payable. If Paddle confirms
 	// the checkout is canceled or missing, the call returns a new checkout ID.
-	// An inconclusive lookup or a payment awaiting the verified webhook returns
-	// retryable `unavailable` and preserves the pending checkout.
+	// An inconclusive lookup returns retryable `unavailable` and preserves
+	// the pending checkout. A lookup that returns paid or completed while
+	// the subscription is still PENDING does the same. The server waits for
+	// a verified webhook that confirms the recorded checkout.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
-	// Cancel the subscription at the end of the paid period. Owner and admin
-	// only. The subscription stays ACTIVE until current_period_end. Calling it
-	// again while a cancellation is scheduled changes nothing. Fails with
-	// `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+	// Schedule cancellation at the end of the paid period. Owner and admin only.
+	// The response reports the cancellation schedule and current status separately.
+	// The status can remain PAST_DUE. A repeated call changes nothing while
+	// cancellation is scheduled. Fails with `failed_precondition` unless the
+	// status is ACTIVE or PAST_DUE.
 	CancelSubscription(context.Context, *connect.Request[v1.CancelSubscriptionRequest]) (*connect.Response[v1.CancelSubscriptionResponse], error)
 	// Remove a scheduled cancellation before the period ends. Owner and admin
 	// only. Calling it without a scheduled cancellation changes nothing. Fails

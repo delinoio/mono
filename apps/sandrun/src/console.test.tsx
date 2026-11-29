@@ -94,6 +94,7 @@ import {
 import { isCancelledError, QueryClient } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
+import { completeListFixture } from "../e2e/complete-list-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
   devSessionRefreshFixture,
@@ -107,7 +108,10 @@ import {
   REMOVED_MEMBER_ID,
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
-import { organizationCreationFixture } from "../e2e/organization-creation-fixture.ts";
+import {
+  organizationCreationFixture,
+  OrganizationCreationMode,
+} from "../e2e/organization-creation-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
   caseInsensitiveAcmeTransport,
@@ -144,6 +148,7 @@ import {
 } from "./mock/mock-api.ts";
 import { organizationPages } from "./mock/organization-pages.ts";
 import { externalNavigation } from "./navigation.ts";
+import { refreshRunnerProfiles } from "./runner-profiles.ts";
 import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
 import * as actualCodexGuestOses from "./verified-codex-guest-oses.ts" with {
   rstest: "importActual",
@@ -291,14 +296,6 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   };
   return { transport, calls, mock };
 }
-
-/**
- * Text query options that skip the UI SDK announcer. A field shows its error
- * and the announcer repeats it 100ms later in a hidden live region that keeps
- * the text after the field clears it. Queries for a field error use these
- * options, so the result does not depend on how long the test takes.
- */
-const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
 
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
@@ -527,6 +524,25 @@ describe("entry URLs during session restoration", () => {
 });
 
 describe("organizations", () => {
+  test("stops a repeated organization token and offers a retry", async () => {
+    const { transport, state } = completeListFixture(
+      createMockTransport(),
+      true,
+    );
+    renderConsole("/", { transport });
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(retry.closest('[role="alert"]')).not.toBeNull();
+    expect(state.organizationTokens).toEqual(["", "1"]);
+
+    await click(retry);
+    const list = await screen.findByRole("list", {
+      name: "Your organizations",
+    });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(state.organizationTokens).toEqual(["", "1", "", "1", "2"]);
+  });
+
   test("shares all pages in server order between home and the switcher", async () => {
     const { transport, listRequests } = await organizationPages({
       lastRole: Role.ADMIN,
@@ -591,7 +607,7 @@ describe("organizations", () => {
   test("opens the created organization while the list continuation waits", async () => {
     const fixture = organizationCreationFixture(
       createMockTransport(),
-      "hold-list",
+      OrganizationCreationMode.HoldList,
     );
     renderConsole("/", { transport: fixture.transport, staleTime: 10_000 });
     await screen.findByRole("link", { name: /Acme Robotics/ });
@@ -649,11 +665,11 @@ describe("organizations", () => {
 
     await click(toggle);
     await click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText(error, visibleText)).toBeTruthy();
+    expect(screen.getByText(error)).toBeTruthy();
     expect(input.type).toBe("password");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await type(input, "editing the invitation");
-    expect(screen.queryByText(error, visibleText)).toBeNull();
+    expect(screen.queryByText(error)).toBeNull();
   });
 
   test.each([
@@ -972,7 +988,9 @@ describe("member removal confirmation", () => {
       },
     });
     await click(await screen.findByRole("button", { name: "Remove" }));
-    await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+    await screen.findByRole("alertdialog", {
+      name: "Remove Target Member (fixture-target)?",
+    });
     return { fixture, queryClient, remove };
   }
 
@@ -1009,7 +1027,9 @@ describe("member removal confirmation", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(remove).not.toHaveBeenCalled();
       await click(open);
-      await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+      await screen.findByRole("alertdialog", {
+        name: "Remove Target Member (fixture-target)?",
+      });
     },
   );
 
@@ -1032,7 +1052,7 @@ describe("member removal confirmation", () => {
     fixture.nextPageToken = "";
     await refetch(queryClient);
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Remove Renamed Member?",
+      name: "Remove Renamed Member (fixture-target)?",
     });
     const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
       name: "Remove member",
@@ -1252,7 +1272,9 @@ describe("organization member pagination", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
     await waitFor(() => expect(tokens(lists)).toEqual(["", "p2"]));
     await openOwnerPicker();
-    expect(screen.queryByRole("option", { name: "Mina Kim" })).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: `Mina Kim (${MOCK_USER})` }),
+    ).toBeNull();
     await click(await screen.findByRole("option", { name: laterMemberId }));
     await click(screen.getByRole("button", { name: "Transfer" }));
     const dialog = await screen.findByRole("alertdialog", {
@@ -1390,7 +1412,7 @@ describe("organization member pagination", () => {
     ).toBeTruthy();
     await openOwnerPicker();
     expect(
-      await screen.findByRole("option", { name: "Ada Park" }),
+      await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
     ).toBeTruthy();
     expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
     await act(async () => {
@@ -1426,7 +1448,9 @@ describe("organization member pagination", () => {
       } else {
         await openOwnerPicker();
         expect(
-          await screen.findByRole("option", { name: "Roster member 199" }),
+          await screen.findByRole("option", {
+            name: "Roster member 199 (mock-user-roster-199)",
+          }),
         ).toBeTruthy();
       }
     },
@@ -1869,11 +1893,13 @@ describe("OwnSand link", () => {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
     let createTime = { seconds: 1_700_000_000n, nanos: 0 };
+    let linkId: string = MOCK_IDS.ownsandAcmeLink;
     const readLink = rs.fn(() => {
       if (target === undefined) return {};
       return {
         link: {
           organizationId: MOCK_IDS.acme,
+          ownsandLinkId: linkId,
           ownsandOrganizationId: target,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
@@ -1914,6 +1940,10 @@ describe("OwnSand link", () => {
       async refresh(next: string | undefined, creationNanos = 0) {
         target = next;
         createTime = { ...createTime, nanos: creationNanos };
+        linkId =
+          next === MOCK_IDS.ownsandAcme && creationNanos === 0
+            ? MOCK_IDS.ownsandAcmeLink
+            : MOCK_IDS.ownsandNorthwindLink;
         await act(() => invalidateServices(queryClient, OwnSandLinkService));
       },
     };
@@ -2133,7 +2163,12 @@ describe("OwnSand link", () => {
       await click(remove);
       const fresh = await screen.findByRole("alertdialog");
       await click(within(fresh).getByRole("button", { name: "Remove link" }));
-      expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+      expect(removals).toMatchObject([
+        {
+          organizationId: MOCK_IDS.acme,
+          expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        },
+      ]);
     },
   );
 
@@ -2146,7 +2181,12 @@ describe("OwnSand link", () => {
     const dialog = await screen.findByRole("alertdialog");
     await click(within(dialog).getByRole("button", { name: "Remove link" }));
     expect(await screen.findByText("OwnSand is not linked")).toBeTruthy();
-    expect(removals).toMatchObject([{ organizationId: MOCK_IDS.acme }]);
+    expect(removals).toMatchObject([
+      {
+        organizationId: MOCK_IDS.acme,
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+      },
+    ]);
   });
 });
 
@@ -3284,6 +3324,91 @@ describe("GitHub setup callback", () => {
     expect(window.location.pathname).toBe(integrationsPath);
   });
 
+  test.each(["issuer ineligible", "issuer selected", "no selection"] as const)(
+    "requires confirmation after eligibility shrinks with %s",
+    async (scenario) => {
+      const fixture = await setupRefreshFixture();
+      const github = createClient(GitHubService, fixture.transport);
+      const { url } = await github.createGitHubInstallUrl({
+        organizationId: MOCK_IDS.globex,
+      });
+      const state = new URL(url).searchParams.get("state");
+      if (!state) throw new Error("Expected issued state");
+      const organizations = fixture.eligible.filter(
+        (org) => org.organizationId !== MOCK_IDS.northwind,
+      );
+      fixture.setList(async () => organizations);
+
+      const query = new URLSearchParams({
+        installation_id: "51000001",
+        code: "gh_code",
+        state,
+      });
+      const queryClient = renderConsole(`/github/setup?${query}`, fixture);
+      const originalPicker = await screen.findByRole("combobox", {
+        name: "SandRun organization",
+      });
+      if (scenario !== "no selection") {
+        await chooseOrganization("Globex (admin)");
+      }
+
+      const issuerLostEligibility = scenario === "issuer ineligible";
+      const ineligibleOrg = issuerLostEligibility
+        ? MOCK_IDS.globex
+        : MOCK_IDS.acme;
+      fixture.setList(async () =>
+        organizations.map((org) =>
+          org.organizationId === ineligibleOrg
+            ? { ...org, callerRole: Role.MEMBER }
+            : org,
+        ),
+      );
+      await refetch(queryClient);
+
+      await click(picker());
+      const remainingName = issuerLostEligibility
+        ? "Acme Robotics (owner)"
+        : "Globex (admin)";
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole("option").map((option) => option.textContent),
+        ).toEqual([remainingName]);
+      });
+      await act(async () => fireEvent.keyDown(picker(), { key: "Escape" }));
+
+      expect(fixture.linkRequest).not.toHaveBeenCalled();
+      expect(screen.queryByText(restartNotice)).toBeNull();
+      expect(picker()).toBe(originalPicker);
+      const hasSelection = scenario === "issuer selected";
+      expect(picker().textContent?.trim()).toBe(
+        hasSelection ? "Globex (admin)" : "",
+      );
+      expect(submitButton().disabled).toBe(!hasSelection);
+
+      if (issuerLostEligibility) {
+        fixture.setList(async () => organizations);
+        await refetch(queryClient);
+        expect(picker().textContent?.trim()).toBe("");
+        expect(submitButton().disabled).toBe(true);
+        expect(fixture.linkRequest).not.toHaveBeenCalled();
+      }
+      if (!hasSelection) await chooseOrganization("Globex (admin)");
+      await click(submitButton());
+      fixture.completeLink();
+
+      expect(await screen.findByText(installationName)).toBeTruthy();
+      expect(window.location.pathname).toBe(integrationsPath);
+      expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          organizationId: MOCK_IDS.globex,
+          githubInstallationId: 51000001n,
+          code: "gh_code",
+          state,
+        }),
+      );
+    },
+  );
+
   test.each([
     ["unavailable", new ConnectError("offline", Code.Unavailable)],
     ["internal", new ConnectError("internal", Code.Internal)],
@@ -3614,6 +3739,85 @@ describe("GitHub setup callback", () => {
       await click(await screen.findByRole("link", { name: "Integrations" }));
       expect(await screen.findByText(installationName)).toBeTruthy();
       expect(linkRequest).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
+    {
+      outcome: "success before render",
+      releaseInBatch: true,
+      error: undefined,
+    },
+    {
+      outcome: "success after render",
+      releaseInBatch: false,
+      error: undefined,
+    },
+    {
+      outcome: "failure after render",
+      releaseInBatch: false,
+      error: new ConnectError(
+        "Previous callback failed",
+        Code.FailedPrecondition,
+      ),
+    },
+  ])(
+    "preserves a batched setup return on $outcome",
+    async ({ releaseInBatch, error }) => {
+      const { transport, completeLink, linkRequest } = holdLinkRequest();
+      const queryClient = renderConsole(callbackPath, { transport });
+      const installations = createQueryOptions(
+        GitHubService.method.listGitHubInstallations,
+        { organizationId: MOCK_IDS.globex, pageSize: MAX_PAGE_SIZE },
+        { transport },
+      );
+      await queryClient.fetchQuery(installations);
+      await submitToGlobex();
+
+      const currentEntry = { entry: "returned setup" };
+      const returnedPath = "/github/setup#returned";
+      const historyLength = window.history.length + 2;
+      const [mutation] = queryClient.getMutationCache().getAll();
+      const settled = new Promise<void>((resolve) => {
+        const unsubscribe = queryClient.getMutationCache().subscribe(() => {
+          if (
+            mutation?.state.status ===
+            (error === undefined ? "success" : "error")
+          ) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      await act(async () => {
+        window.history.pushState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.history.pushState(currentEntry, "", returnedPath);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        if (releaseInBatch) {
+          completeLink(error);
+          await settled;
+        }
+      });
+      if (!releaseInBatch) {
+        await act(async () => {
+          completeLink(error);
+          await settled;
+        });
+      }
+
+      expect(
+        within(screen.getByRole("main")).getByRole("alert").textContent,
+      ).toMatch(/has no GitHub installation details/);
+      expect(window.location.pathname + window.location.hash).toBe(
+        returnedPath,
+      );
+      expect(window.history.state).toEqual(currentEntry);
+      expect(window.history.length).toBe(historyLength);
+      expect(linkRequest).toHaveBeenCalledTimes(1);
+      expect(
+        queryClient.getQueryState(installations.queryKey)?.isInvalidated,
+      ).toBe(error === undefined);
     },
   );
 
@@ -4408,6 +4612,21 @@ describe("runner profiles", () => {
       await screen.findByText("linux-build · GitHub job · Linux")
     ).closest("li")!;
     expect(row.textContent).toContain("queue wait at most 300 ms");
+  });
+
+  test("aborts a held runner profile continuation and restarts from the first page on refresh", async () => {
+    const { transport, state } = completeListFixture(createMockTransport());
+    const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+    });
+    await waitFor(() => expect(state.profileTokens).toEqual(["", "1"]));
+
+    await act(() => refreshRunnerProfiles(client));
+
+    expect(state.profileContinuationAborted).toBe(true);
+    const list = await screen.findByRole("list", { name: "Runner profiles" });
+    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(1);
+    expect(state.profileTokens.slice(0, 4)).toEqual(["", "1", "", "1"]);
   });
 
   test("follows the token after a full second page to an empty terminal page", async () => {
@@ -5836,11 +6055,16 @@ describe("audit", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/audit`);
 
     const table = await screen.findByRole("table", { name: "Audit events" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
     expect(auditActions(table)).toEqual([
       "Dev session created",
       "Dev session created",
       "OwnSand link set",
     ]);
+    expect(within(rows[0]!).getByTitle(MOCK_IDS.queuedDev)).toBeTruthy();
+    expect(within(rows[1]!).getByTitle(MOCK_IDS.devSessionOther)).toBeTruthy();
+    expect(within(rows[2]!).getByTitle(MOCK_IDS.acme)).toBeTruthy();
   });
 
   test("shows a request cancellation before the seeded audit events", async () => {
@@ -5872,19 +6096,23 @@ describe("audit", () => {
       pageToken: first.nextPageToken,
     });
 
-    expect(first.events.map((event) => event.action)).toEqual([
-      AuditAction.DEV_SESSION_CREATED,
+    expect(first.events).toMatchObject([
+      { action: AuditAction.DEV_SESSION_CREATED, targetId: MOCK_IDS.queuedDev },
     ]);
-    expect(second.events.map((event) => event.action)).toEqual([
-      AuditAction.DEV_SESSION_CREATED,
+    expect(second.events).toMatchObject([
+      {
+        action: AuditAction.DEV_SESSION_CREATED,
+        targetId: MOCK_IDS.devSessionOther,
+      },
     ]);
+    expect(second.nextPageToken).not.toBe("");
     const third = await client.listAuditEvents({
       organizationId,
       pageSize: 1,
       pageToken: second.nextPageToken,
     });
-    expect(third.events.map((event) => event.action)).toEqual([
-      AuditAction.OWNSAND_LINK_SET,
+    expect(third.events).toMatchObject([
+      { action: AuditAction.OWNSAND_LINK_SET, targetId: MOCK_IDS.acme },
     ]);
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,
@@ -5974,6 +6202,11 @@ describe("work", () => {
   test("shows active requests in queue order and can include ended requests", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
     const table = await screen.findByRole("table", { name: "Requests" });
+    expect(
+      screen.getByText(
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+      ),
+    ).toBeTruthy();
     const requestIds = (table: HTMLElement) =>
       within(table)
         .getAllByRole("row")
@@ -6021,19 +6254,19 @@ describe("work", () => {
       MOCK_IDS.queuedJob,
       MOCK_IDS.endedJob,
     ];
-    let pageToken = "";
+    let token = "";
     for (const [index, requestId] of expected.entries()) {
       const page = await client.listRequests({
         organizationId,
         includeEnded: true,
         pageSize: 1,
-        pageToken,
+        pageToken: token,
       });
       expect(page.requests.map((request) => request.requestId)).toEqual([
         requestId,
       ]);
-      pageToken = page.nextPageToken;
-      expect(pageToken === "").toBe(index === expected.length - 1);
+      token = page.nextPageToken;
+      expect(token === "").toBe(index === expected.length - 1);
     }
   });
 
@@ -8637,15 +8870,12 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret.", visibleText),
+      screen.getByText("Paste the invitation link or the secret."),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText(
-        "Paste the invitation link or the secret.",
-        visibleText,
-      ),
+      screen.queryByText("Paste the invitation link or the secret."),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -9034,11 +9264,11 @@ describe("settings", () => {
     await act(async () => fireEvent.blur(input));
     expect(input.value).toBe(invalid);
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(screen.getByText(limitError)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, String(stored));
-    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    expect(screen.queryByText(limitError)).toBeNull();
     expect(save.disabled).toBe(true);
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
@@ -9050,11 +9280,11 @@ describe("settings", () => {
     await refetch(1);
     expect(input.value).toBe("0");
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(screen.getByText(limitError)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, "2147483647");
-    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    expect(screen.queryByText(limitError)).toBeNull();
     await click(save);
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toMatchObject({

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 
@@ -33,8 +35,9 @@ type DownloadParams struct {
 	// workspace path.
 	GuestPath string
 	// LocalPath is the local destination. An existing file or directory
-	// there is replaced after the download succeeds; missing parent
-	// directories are created.
+	// there is replaced after the download succeeds. Missing parent
+	// directories are created. On Unix, parent components resolve in
+	// filesystem order, including ".." after a symbolic link.
 	LocalPath string
 	// Progress receives progress reports. Nil reports nothing.
 	Progress func(TransferProgress)
@@ -137,15 +140,11 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		return nil, limits.exceeded(dir, guestPath, probeSize)
 	}
 
-	dest, err := filepath.Abs(p.LocalPath)
+	dest, err := prepareDownloadDestination(p.LocalPath)
 	if err != nil {
 		return nil, err
 	}
-	parent := filepath.Dir(dest)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, err
-	}
-	tmp, err := os.MkdirTemp(parent, ".sandrun-download-*")
+	tmp, err := os.MkdirTemp(filepath.Dir(dest), ".sandrun-download-*")
 	if err != nil {
 		return nil, err
 	}
@@ -201,10 +200,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		}
 		res.Files, res.Bytes = 1, wireBytes
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	warning, err := replacePath(staged, dest, os.Rename)
+	warning, err := replacePath(ctx, staged, dest, os.Rename)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +209,46 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	report(TransferProgress{Phase: TransferDone, BytesDone: wireBytes, BytesTotal: wireBytes})
 	return res, nil
+}
+
+// prepareDownloadDestination creates and resolves the publication parent. It
+// leaves the final directory entry intact so replacement can move a symlink
+// at the destination without touching its target.
+func prepareDownloadDestination(local string) (string, error) {
+	if runtime.GOOS == "windows" {
+		dest, err := filepath.Abs(local)
+		if err != nil {
+			return "", err
+		}
+		return dest, os.MkdirAll(filepath.Dir(dest), 0o755)
+	}
+	if !filepath.IsAbs(local) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		local = wd + "/" + local
+	}
+
+	// Keep the original parent components until the filesystem has followed
+	// the symlinks, including those before a ".." component.
+	parent, name := filepath.Split(strings.TrimRight(local, "/"))
+	if parent == "" {
+		return "/", nil
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
+	// Keep the supplied absolute spelling if cleaning it cannot change
+	// which entry the filesystem reaches.
+	if !strings.Contains(parent, "/../") && name != "." && name != ".." {
+		return filepath.Join(parent, name), nil
+	}
+	resolved, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, name), nil
 }
 
 func (c *Client) cleanupDownloadArchive(ctx context.Context, s *sandrunv1.DevSession, archive string, probeErr error) {
@@ -243,11 +279,69 @@ func wrapLimit(err error) error {
 	return err
 }
 
+type downloadPublication struct {
+	parent os.FileInfo
+	name   string
+	done   chan struct{}
+}
+
+var downloadPublications = struct {
+	sync.Mutex
+	active map[*downloadPublication]struct{}
+}{active: make(map[*downloadPublication]struct{})}
+
+func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
+	parent, err := os.Stat(filepath.Dir(dest))
+	if err != nil {
+		return nil, err
+	}
+	publication := &downloadPublication{parent: parent, name: filepath.Base(dest), done: make(chan struct{})}
+	for {
+		downloadPublications.Lock()
+		var wait <-chan struct{}
+		for active := range downloadPublications.active {
+			// Compare the parent directories by identity. The final entry
+			// can be absent during replacement, or itself be a symlink.
+			if active.name == publication.name && os.SameFile(active.parent, publication.parent) {
+				wait = active.done
+				break
+			}
+		}
+		if wait == nil {
+			downloadPublications.active[publication] = struct{}{}
+			downloadPublications.Unlock()
+			return func() {
+				downloadPublications.Lock()
+				delete(downloadPublications.active, publication)
+				close(publication.done)
+				downloadPublications.Unlock()
+			}, nil
+		}
+		downloadPublications.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
 // replacePath moves staged to dest. It keeps the previous destination in a
 // short, separate backup path so that staging cleanup cannot delete it.
 // After installation succeeds, a failure to remove the backup is a warning.
-func replacePath(staged, dest string, rename func(string, string) error) (string, error) {
-	_, err := os.Lstat(dest)
+func replacePath(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	unlock, err := lockDownloadDestination(ctx, dest)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	_, err = os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", rename(staged, dest)
 	}

@@ -413,13 +413,14 @@ describe("direct relay opening failures are safe before the first read", () => {
 describe("credentials", () => {
   test("never sends a request or the credential to another origin", async () => {
     const seen: string[] = [];
+    const pending = Promise.withResolvers<Response>();
     const fetch = guardedFetch({
       origin: "https://ownsand.api.test",
       credential: { apiKey: API_KEY },
       organizationId: ORG,
       fetch: async (input) => {
         seen.push(String(input));
-        return new Response(null);
+        return pending.promise;
       },
       logger: undefined,
       activity: new ActivityRegistry(),
@@ -431,8 +432,27 @@ describe("credentials", () => {
       }),
     ).rejects.toThrow("origin");
     expect(seen).toHaveLength(0);
-    await fetch("https://ownsand.api.test/a/b", {});
-    expect(seen).toEqual(["https://ownsand.api.test/a/b"]);
+    const abort = new AbortController();
+    const reason = new Error("already canceled");
+    abort.abort(reason);
+    const url = `https://ownsand.api.test/${RelayService.typeName}/Exec`;
+    await expect(fetch(url, { signal: abort.signal })).rejects.toBe(reason);
+    expect(seen).toHaveLength(0);
+
+    const live = new AbortController();
+    const response = fetch(url, { signal: live.signal });
+    expect(getEventListeners(live.signal, "abort")).toHaveLength(1);
+    live.abort(reason);
+    await expect(response).rejects.toBe(reason);
+    expect(getEventListeners(live.signal, "abort")).toHaveLength(0);
+
+    const timely = new AbortController();
+    const timelyResponse = fetch(url, { signal: timely.signal });
+    const received = new Response(null);
+    pending.resolve(received);
+    await expect(timelyResponse).resolves.toBe(received);
+    expect(getEventListeners(timely.signal, "abort")).toHaveLength(0);
+    expect(seen).toEqual([url, url]);
   });
 
   test("sends relay RPCs with the credential only to the configured origin", async () => {

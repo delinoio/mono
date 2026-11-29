@@ -124,28 +124,40 @@ func TestWarmBindingSamePass(t *testing.T) {
 		name          string
 		first, second sandrunv1.RequestState
 		staleRunner   bool
+		alternateWarm bool
 		createCalls   int
 	}{
 		{name: "canceled", first: canceled, second: starting, createCalls: 1},
 		{name: "committed_binding", first: starting, second: queued, createCalls: 2},
 		{name: "binding_deadline", first: expired, second: starting, createCalls: 1},
-		{name: "stale_runner", first: queued, second: queued, staleRunner: true, createCalls: 2},
+		{name: "stale_runner", first: queued, second: queued, staleRunner: true, createCalls: 3},
+		{name: "stale_runner_with_alternate", first: starting, second: queued, staleRunner: true, alternateWarm: true, createCalls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			w := newWorkWorld(t, devsession.Timing{})
-			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
-			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
-			var runnerID string
-			eventually(t, "one warm runner", func() bool {
-				err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 AND state = $2",
-					profileID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM)).Scan(&runnerID)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			warmCount := int32(1)
+			if tc.alternateWarm {
+				warmCount = 2
+			}
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = int(warmCount) })
+			profileID := w.createProfile(t, devProfileProto("warm", warmCount, 0))
+			var runnerIDs []string
+			eventually(t, "warm runners", func() bool {
+				rows, err := w.env.DB.Pool.Query(ctx, `SELECT runner_id::text FROM runners
+					WHERE runner_profile_id = $1 AND state = $2 ORDER BY create_time, runner_id`,
+					profileID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM))
+				if err != nil {
 					t.Fatal(err)
 				}
-				return err == nil
+				runnerIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(runnerIDs) == int(warmCount)
 			})
+			runnerID := runnerIDs[0]
 
 			// Park the lease before creating demand so only the manual pass
 			// can dispatch it and the reconciler cannot advance the runner.
@@ -204,7 +216,7 @@ func TestWarmBindingSamePass(t *testing.T) {
 				w.env.Clock.Advance(time.Hour - time.Millisecond)
 			case tc.staleRunner:
 				if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET state = $2 WHERE runner_id = $1",
-					runnerID, int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING)); err != nil {
+					runnerID, int16(sandrunv1.RunnerState_RUNNER_STATE_DELETING)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -224,6 +236,9 @@ func TestWarmBindingSamePass(t *testing.T) {
 				var boundRunner string
 				if want.state == starting {
 					attempts, boundRunner = 1, runnerID
+					if tc.alternateWarm {
+						boundRunner = runnerIDs[1]
+					}
 				}
 				if req.GetState() != want.state || req.GetStartAttempts() != attempts || req.GetRunnerId() != boundRunner {
 					t.Fatalf("request %s after dispatch: state=%s, attempts=%d, runner=%q, want %s, %d, %q",
@@ -245,6 +260,9 @@ func TestWarmBindingSamePass(t *testing.T) {
 			}
 			if g.runnerLocks != wantLocks {
 				t.Fatalf("warm runner locks: %d, want %d", g.runnerLocks, wantLocks)
+			}
+			if tc.alternateWarm {
+				t.Log("one pass bound the older request to the second warm runner and left the younger request queued")
 			}
 		})
 	}
@@ -269,8 +287,8 @@ func TestWarmAssignmentRollback(t *testing.T) {
 	}{
 		{name: "statement_error", first: queued, second: starting, runnerReads: 1, runnerLocks: 2, createCalls: 1},
 		{name: "commit_rejected", deferred: true, first: queued, second: starting, runnerReads: 1, runnerLocks: 2, createCalls: 1},
-		{name: "runner_read_failed", failRunnerRead: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 2},
-		{name: "runner_changed_profile", runnerMoved: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 2},
+		{name: "runner_read_failed", failRunnerRead: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 3},
+		{name: "runner_changed_profile", runnerMoved: true, first: queued, second: queued, runnerReads: 1, runnerLocks: 1, createCalls: 3},
 		{name: "commit_ack_lost", dropCommitAck: true, first: starting, second: queued, runnerLocks: 1, createCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -409,8 +427,8 @@ func TestWarmAssignmentRollback(t *testing.T) {
 				replica.Engine.Pass(dispatchCtx, w.org.ID)
 				assertRequest(first, queued)
 				assertRequest(second, starting)
-				if trace.snapshots != 2 || w.fake.Calls("CreateSandbox") != 2 {
-					t.Fatalf("next pass: snapshots=%d, CreateSandbox calls=%d, want 2 and 2",
+				if trace.snapshots != 2 || w.fake.Calls("CreateSandbox") != 3 {
+					t.Fatalf("next pass: snapshots=%d, CreateSandbox calls=%d, want 2 and 3",
 						trace.snapshots, w.fake.Calls("CreateSandbox"))
 				}
 				t.Log("next pass loaded the idle runner again and assigned it to the second request")
@@ -445,6 +463,79 @@ func (g *warmAssignmentTrace) TraceQueryStart(ctx context.Context, conn *pgx.Con
 }
 
 func (*warmAssignmentTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestColdReservationQueueDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		advance time.Duration
+		expired bool
+	}{
+		{"at_deadline", time.Hour, true},
+		{"before_deadline", time.Hour - time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
+			coldID := w.createProfile(t, devProfileProto("cold", 0, 0))
+			warmID := w.createProfile(t, devProfileProto("unrelated-warm", 1, 0))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+
+			var warmRunnerID string
+			eventually(t, "one unrelated warm runner", func() bool {
+				err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE runner_profile_id = $1 AND state = $2",
+					warmID, int16(sandrunv1.RunnerState_RUNNER_STATE_WARM)).Scan(&warmRunnerID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatal(err)
+				}
+				return err == nil
+			})
+			w.env.StopBackground()
+			createCalls := w.fake.Calls("CreateSandbox")
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+				if tc.expired {
+					o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+				}
+			})
+
+			id := w.createSession(t, w.env.User(w.org.Member), coldID).GetDevSessionId()
+			holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", id)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				w.l.Engine.Pass(ctx, w.org.ID)
+			}()
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+			w.env.Clock.Advance(tc.advance)
+			holder.commit()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			var rows int
+			if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1", coldID).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			req := workRequest(t, w, id)
+			calls := w.fake.Calls("CreateSandbox") - createCalls
+			if tc.expired {
+				if rows != 0 || calls != 0 {
+					t.Fatalf("expired request runner rows = %d, CreateSandbox calls = %d, want zero", rows, calls)
+				}
+				assertQueueExpiry(t, req)
+			} else if rows != 1 || calls != 1 || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING ||
+				req.GetStartAttempts() != 1 || req.GetRunnerId() == "" {
+				t.Fatalf("eligible request = %v, runner rows = %d, CreateSandbox calls = %d", req, rows, calls)
+			}
+			if runner := w.runner(t, warmRunnerID); runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WARM {
+				t.Fatalf("unrelated runner after dispatch: %v", runner)
+			}
+			t.Logf("request %s, runner rows = %d, CreateSandbox calls = %d, unrelated runner still warm", req.GetState(), rows, calls)
+		})
+	}
+}
 
 func TestColdBindingQueueDeadline(t *testing.T) {
 	t.Parallel()

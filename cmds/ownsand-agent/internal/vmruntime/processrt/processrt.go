@@ -264,40 +264,15 @@ func (v *vm) waitHelperStopped(ctx context.Context) error {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	deadline, _ := waitCtx.Deadline()
-	active := func() bool {
-		// The deadline can pass before the context's timer has run.
-		return waitCtx.Err() == nil && time.Now().Before(deadline)
-	}
 	observe := processStopped
 	if v.observeStopped != nil {
 		observe = v.observeStopped
 	}
-	pid := v.helper.pid
-	ticker := time.NewTicker(stopPoll)
-	defer ticker.Stop()
-	var observeErr error
-	for active() {
-		// Check for an exit before every observation: the process ID of a
-		// reaped helper can belong to another process.
-		if v.hasExited() {
-			return nil
-		}
-		stopped, err := observe(waitCtx, pid)
-		if err == nil && stopped && active() {
-			return nil
-		}
-		// Keep the last probe failure if the current probe was canceled
-		// by the wait deadline.
-		if err != nil && !errors.Is(err, waitCtx.Err()) {
-			observeErr = err
-		}
-		select {
-		case <-v.exited:
-		case <-waitCtx.Done():
-		case <-ticker.C:
-		}
+	stopped, observeErr := pollProcessStopped(waitCtx, v.helper.pid, v.exited, observe)
+	if stopped {
+		return nil
 	}
+	deadline, _ := waitCtx.Deadline()
 	callerErr := ctx.Err()
 	if callerDeadline, ok := ctx.Deadline(); callerErr == nil && ok && callerDeadline.Equal(deadline) {
 		callerErr = context.DeadlineExceeded
@@ -312,6 +287,44 @@ func (v *vm) waitHelperStopped(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", err, observeErr)
 	}
 	return err
+}
+
+// pollProcessStopped shares a deadline across stop observations and returns the
+// last probe failure if the deadline expires. The supervisor owns the child
+// until Wait and can pass a nil exit channel.
+func pollProcessStopped(ctx context.Context, pid int, exited <-chan struct{}, observe func(context.Context, int) (bool, error)) (bool, error) {
+	deadline, _ := ctx.Deadline()
+	active := func() bool {
+		// The deadline can pass before the context's timer has run.
+		return ctx.Err() == nil && time.Now().Before(deadline)
+	}
+	ticker := time.NewTicker(stopPoll)
+	defer ticker.Stop()
+	var observeErr error
+	for active() {
+		// Check for an exit before every observation: the process ID of a
+		// reaped helper can belong to another process.
+		select {
+		case <-exited:
+			return true, nil
+		default:
+		}
+		stopped, err := observe(ctx, pid)
+		if err == nil && stopped && active() {
+			return true, nil
+		}
+		// Keep the last probe failure if the current probe was canceled
+		// by the wait deadline.
+		if err != nil && !errors.Is(err, ctx.Err()) {
+			observeErr = err
+		}
+		select {
+		case <-exited:
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	return false, observeErr
 }
 
 // ignoreExited drops errHelperExited from err. A rollback that finds the
@@ -639,14 +652,19 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 	return groups, nil
 }
 
-// signalGroups sends sig to each process group in groups and joins the
-// errors. It continues after an error, so that one failure does not leave the
-// other groups unsignaled.
 func (r *Runtime) signalGroups(v *vm, groups []int, sig syscall.Signal) error {
+	if err := signalExecGroups(groups, sig); err != nil {
+		return fmt.Errorf("processrt: signal exec process groups of sandbox %s: %w", v.id, err)
+	}
+	return nil
+}
+
+// signalExecGroups continues after a signal fails so it can reach every group.
+func signalExecGroups(groups []int, sig syscall.Signal) error {
 	var errs []error
 	for _, pgid := range groups {
 		if err := signalGroupID(pgid, sig); err != nil {
-			errs = append(errs, fmt.Errorf("processrt: signal exec process group of sandbox %s: %w", v.id, err))
+			errs = append(errs, fmt.Errorf("signal exec process group %d: %w", pgid, err))
 		}
 	}
 	return errors.Join(errs...)

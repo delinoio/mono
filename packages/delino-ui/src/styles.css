@@ -671,8 +671,11 @@
     cursor: pointer;
   }
 
-  .dui-select-option[data-highlighted] {
+  .dui-select-option[data-highlighted],
+  .dui-menu-item[data-highlighted] {
     background: var(--dui-color-neutral);
+    outline: 2px solid var(--dui-color-focus-ring);
+    outline-offset: -2px;
   }
 
   .dui-select-option[data-disabled] {
@@ -810,12 +813,8 @@
     scale: 0.96;
   }
 
-  /* Toast. Offsets keep 16px from each viewport edge plus the device safe area
-     (the UI SDK defaults the package layer overrides) and use logical edges so
-     start and end follow the writing direction. Stacking follows the UI SDK toast styling guide: toasts sit
-     absolutely in the region, the newest in front. */
-  /* The region can render as a top-layer popover, whose browser styles set
-     `inset: 0` and `margin: auto`. Reset them so only one edge applies. */
+  /* Toast. The newest toast sits in front of the stack. */
+  /* Reset the browser's top-layer popover insets and auto margins. */
   .dui-toast-region {
     position: fixed;
     inset: auto;
@@ -853,32 +852,20 @@
     bottom: auto;
   }
 
-  .dui-toast-region[data-align="start"] {
-    /* Reset the centered `left` first: the logical edge must be the later
-       declaration so it wins when it maps to `left` (LTR) and the other edge
-       stays `auto` in RTL. */
-    left: auto;
-    inset-inline-start: calc(16px + env(safe-area-inset-left, 0px));
+  /* Each physical edge keeps its own safe-area inset. The auto margin
+     absorbs the extra space on the opposite side in the computed direction. */
+  .dui-toast-region:is([data-align="start"], [data-align="end"]) {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
     translate: none;
+  }
+
+  .dui-toast-region[data-align="start"] {
+    margin-inline-end: auto;
   }
 
   .dui-toast-region[data-align="end"] {
-    left: auto;
-    inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
-    translate: none;
-  }
-
-  /* The safe-area insets are physical, but the logical edges mirror in
-     right-to-left text: the start edge is then the right edge and the end edge
-     is the left edge. Swap the insets so each edge clears the inset on its own
-     side. `:dir()` follows the computed direction, the one `inset-inline-*`
-     uses, including a direction inherited from an ancestor. */
-  .dui-toast-region[data-align="start"]:dir(rtl) {
-    inset-inline-start: calc(16px + env(safe-area-inset-right, 0px));
-  }
-
-  .dui-toast-region[data-align="end"]:dir(rtl) {
-    inset-inline-end: calc(16px + env(safe-area-inset-left, 0px));
+    margin-inline-start: auto;
   }
 
   .dui-toast-region[data-expanded] {
@@ -1340,10 +1327,6 @@
     border-radius: 8px;
     font-size: 15px;
     cursor: pointer;
-  }
-
-  .dui-menu-item[data-highlighted] {
-    background: var(--dui-color-neutral);
   }
 
   .dui-menu-item[data-destructive] {
@@ -2039,6 +2022,11 @@
   @media (forced-colors: active) {
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
+    }
+
+    .dui-select-option[data-highlighted],
+    .dui-menu-item[data-highlighted] {
+      outline-color: CanvasText;
     }
 
     /* SegmentedControl: forced colors remove the inset shadow. Draw a

@@ -5,11 +5,13 @@ package sandboxes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -150,7 +152,7 @@ func (s *snapshot) entry() *ownsandv1.SnapshotStateEntry {
 	}
 }
 
-func (m *Manager) loadSnapshots() error {
+func (m *Manager) loadSnapshots(removeIncomplete func(path string) error) error {
 	return m.st.LoadSnapshots(func(data []byte) error {
 		var rec SnapshotRecord
 		if err := json.Unmarshal(data, &rec); err != nil {
@@ -167,6 +169,11 @@ func (m *Manager) loadSnapshots() error {
 		}
 		m.snapshots[rec.SnapshotID] = &snapshot{rec: rec, dir: filepath.Join(dir, contentDir)}
 		return nil
+	}, func(path string) {
+		if err := removeIncomplete(path); err != nil {
+			// The next startup retries cleanup if the directory remains.
+			m.logger.Warn("remove unpublished snapshot failed", "snapshot_id", filepath.Base(path), "error", err)
+		}
 	})
 }
 
@@ -274,6 +281,10 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is no longer available")
 	}
+	if sb.snapshotPausedVM != nil {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox pause is being recorded")
+	}
 	state, vm, rec := sb.rec.State, sb.vm, sb.rec
 	if state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		m.mu.Unlock()
@@ -319,7 +330,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	info, err := m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
 	if err != nil {
 		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-			m.recordSourcePausedAfterSnapshot(sb)
+			m.recordSourcePausedAfterSnapshot(sb, vm)
 		}
 		if m.snapshotDeletedDuringCreate(claim) {
 			m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
@@ -390,23 +401,65 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	return snap.entry(), nil
 }
 
-// recordSourcePausedAfterSnapshot publishes the paused state of a source
-// sandbox that the runtime paused for a capture and could not resume (see
-// vmruntime.SnapshotInfo.SourceState). The VM is paused while the record says
-// running, and a resume command that finds a running record returns success
-// without reaching the runtime, so the record must follow the VM. The caller
-// holds sb.cmdMu, so no other command of the sandbox moves its state meanwhile;
-// the guard skips a sandbox that ended or was dropped in the meantime. The
-// snapshot stays failed when the state cannot be published: the failure is
-// only logged, because the snapshot error is the result of the command.
-func (m *Manager) recordSourcePausedAfterSnapshot(sb *sandbox) {
-	id := sb.rec.SandboxID
-	_, err := m.updateIf(sb, func() bool {
-		return m.sandboxes[id] == sb && !sb.ending && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-	}, func(r *Record) { r.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED })
-	if err != nil {
-		m.logger.Error("sandbox paused by a failed snapshot could not be recorded as paused", "sandbox_id", id, "error", err)
+// recordSourcePausedAfterSnapshot retains the runtime outcome even when
+// storage is unavailable. The caller holds sb.cmdMu. The snapshot command
+// returns the capture error independently of pause reconciliation.
+func (m *Manager) recordSourcePausedAfterSnapshot(sb *sandbox, vm vmruntime.VM) {
+	m.mu.Lock()
+	sb.snapshotPausedVM = vm
+	m.mu.Unlock()
+	if err := m.reconcileSnapshotPause(sb); err != nil && !errors.Is(err, errSandboxGone) {
+		m.logger.Error("sandbox paused by a failed snapshot could not be recorded as paused", "sandbox_id", sb.rec.SandboxID, "error", err)
 	}
+}
+
+// reconcileSnapshotPause saves the new revision before exposing the pause.
+// The caller holds sb.cmdMu through publication. A later Tick can retry
+// either storage write while the same VM and sandbox still own the pause.
+func (m *Manager) reconcileSnapshotPause(sb *sandbox) error {
+	m.mu.Lock()
+	vm := sb.snapshotPausedVM
+	if vm == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	if m.closed || m.removing || sb.ending || sb.vmExitPending ||
+		m.sandboxes[sb.rec.SandboxID] != sb || sb.vm != vm ||
+		sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
+		sb.endReasonAt(m.now()) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+		m.mu.Unlock()
+		return errSandboxGone
+	}
+	select {
+	case <-vm.Exited():
+		m.mu.Unlock()
+		return errSandboxGone
+	default:
+	}
+	rec := sb.rec
+	if err := m.commitLocked(&rec, func(r *Record) {
+		r.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	}); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	// The exit watcher waits for the command lock, but the VM can exit
+	// while the store writes. Let the watcher publish the terminal update.
+	select {
+	case <-vm.Exited():
+		m.mu.Unlock()
+		return errSandboxGone
+	default:
+	}
+	before := sb.rec.State
+	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
+	sb.snapshotPausedVM = nil
+	sb.pauseResumeSavePending = false
+	sb.idleDirty = false
+	entry, outbox := sb.rec.Entry(m.epoch), m.outbox
+	m.mu.Unlock()
+	m.sendUpdate(outbox, before, entry)
+	return nil
 }
 
 // existingSnapshotEntry answers a create for a snapshot ID that the device

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/internal/semver"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -56,6 +57,8 @@ type commandInfo struct {
 	orgID      string
 	sandboxID  string
 	snapshotID string
+	// updateOfferID identifies the offer a successful withdrawal can clear.
+	updateOfferID string
 }
 
 // errDeviceRemoved indicates that the device is removed or missing.
@@ -116,6 +119,10 @@ func abortStalledWrite(ctx context.Context) error {
 // sendCommand sends cmd on conn and remembers its command ID. A repeat
 // delete on that channel returns the outstanding delete's command ID.
 func (s *Service) sendCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand) (string, error) {
+	return s.sendAgentCommand(ctx, conn, info, cmd, conn.Send)
+}
+
+func (s *Service) sendAgentCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand, send func(context.Context, *ownsandv1.AgentEnvelope) error) (string, error) {
 	if cmd.CommandId == "" {
 		cmd.CommandId = newID()
 	}
@@ -124,7 +131,7 @@ func (s *Service) sendCommand(ctx context.Context, conn *hub.Conn, info commandI
 	if existingID := s.commands.add(cmd.CommandId, info, conn, s.commandRetentionNow()); existingID != "" {
 		return existingID, nil
 	}
-	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}); err != nil {
+	if err := send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}); err != nil {
 		s.commands.remove(cmd.CommandId)
 		return "", err
 	}
@@ -215,28 +222,16 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	go func() {
 		defer close(writerDone)
 		for {
-			// A closed channel wins over a queued envelope: with both ready,
-			// the select below picks at random, and a writer that keeps
-			// sending after the handler returned uses a finished response
-			// writer (a data race, and a panic in net/http). A saturated
-			// channel closes with a full queue, so this case is the normal
-			// one there.
-			select {
-			case <-conn.Done():
+			env, ok := conn.ReceiveOutbound()
+			if !ok {
 				return
-			default:
 			}
-			select {
-			case env := <-conn.Outbound():
-				if env == nil {
-					conn.Close(errDeviceRemoved)
-					return
-				}
-				if err := stream.Send(&ownsandv1.ChannelResponse{Envelope: env}); err != nil {
-					conn.Close(err)
-					return
-				}
-			case <-conn.Done():
+			if env == nil {
+				conn.Close(errDeviceRemoved)
+				return
+			}
+			if err := stream.Send(&ownsandv1.ChannelResponse{Envelope: env}); err != nil {
+				conn.Close(err)
 				return
 			}
 		}
@@ -269,7 +264,7 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		stalled := false
 		select {
 		case <-writerDone:
-		case <-time.After(h.writerDrainTimeout()):
+		case <-h.writerDrainExpiry():
 			select {
 			case <-writerDone:
 			default:
@@ -517,26 +512,79 @@ func (s *Service) handleEnvelope(ctx context.Context, conn *hub.Conn, env *ownsa
 	}
 }
 
+type agentReportRejectReason string
+
+const (
+	agentReportRejectReasonTooLong       agentReportRejectReason = "too_long"
+	agentReportRejectReasonNUL           agentReportRejectReason = "nul"
+	agentReportRejectReasonUndefinedEnum agentReportRejectReason = "undefined_enum"
+)
+
+func validAgentEnum(value int32, names map[int32]string) bool {
+	return value != 0 && names[value] != ""
+}
+
+func checkAgentVersion(field, version string) (agentReportRejectReason, error) {
+	if len(version) > maxVersionLength {
+		// Keep the error message that Enroll returns for a long version.
+		return agentReportRejectReasonTooLong, &validate.Error{Field: field, Rule: "is required"}
+	}
+	if err := validate.NoNUL(field, version); err != nil {
+		return agentReportRejectReasonNUL, err
+	}
+	return "", nil
+}
+
+func (s *Service) warnAgentReportField(ctx context.Context, conn *hub.Conn, field string, reason agentReportRejectReason) {
+	s.Logger.WarnContext(ctx, "agent_report_field_rejected", slog.String("device_id", conn.DeviceID),
+		slog.String("field", field), slog.String("reason", string(reason)))
+}
+
 func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsandv1.Heartbeat) error {
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: hb.GetSequence()}}}); err != nil {
 		return err
 	}
 	now := s.now()
-	// The first PENDING_IDLE report starts pending_idle_since, which survives
-	// restarts and lease handovers; any other state clears it.
+	var updateState *int16
+	if validAgentEnum(int32(hb.GetUpdateState()), ownsandv1.AgentUpdateState_name) {
+		state := int16(hb.GetUpdateState())
+		updateState = &state
+	} else {
+		s.warnAgentReportField(ctx, conn, "update_state", agentReportRejectReasonUndefinedEnum)
+	}
+	var updateTarget *string
+	target := hb.GetUpdateTargetVersion()
+	if reason, err := checkAgentVersion("update_target_version", target); err != nil {
+		s.warnAgentReportField(ctx, conn, "update_target_version", reason)
+	} else {
+		updateTarget = &target
+	}
+
+	// A rejected state leaves the pending-idle time alone. The first valid
+	// PENDING_IDLE report starts it, and any other valid state clears it.
 	var state int16
-	// $3 is cast explicitly: Postgres deduces one type per parameter, and the
-	// column assignment (smallint) and the comparison with 2 (integer) would
-	// otherwise deduce two.
-	err := s.DB.Pool.QueryRow(ctx, `UPDATE devices SET last_seen_time = $2, update_state = $3::smallint, update_target_version = $4,
-		pending_idle_since = CASE WHEN $3::smallint = 2 THEN COALESCE(pending_idle_since, $2) ELSE NULL END
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE devices SET last_seen_time = $2,
+		update_state = COALESCE($3::smallint, update_state), update_target_version = COALESCE($4::text, update_target_version),
+		pending_idle_since = CASE WHEN $3::smallint IS NULL THEN pending_idle_since
+			WHEN $3::smallint = 2 THEN COALESCE(pending_idle_since, $2) ELSE NULL END
 		WHERE device_id = $1 RETURNING state`,
-		conn.DeviceID, now, int16(hb.GetUpdateState()), hb.GetUpdateTargetVersion()).Scan(&state)
+		conn.DeviceID, now, updateState, updateTarget).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED) {
 		conn.Close(errDeviceRemoved)
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if conn.Reconciled() {
+		if conn.Value(releaseKey{}) == nil && updateState != nil && mayQueueUpdate(ownsandv1.AgentUpdateState(*updateState)) {
+			return s.evaluateUpdate(ctx, conn, updateEvaluationPendingHeartbeat)
+		}
+		if conn.Value(initialUpdateEvaluatedKey{}) == nil {
+			return s.evaluateUpdate(ctx, conn, updateEvaluationHeartbeat)
+		}
+	}
+	return nil
 }
 
 func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.CapabilityReport) error {
@@ -544,14 +592,30 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	if err != nil {
 		return err
 	}
+	hostOS := r.GetHostOs()
+	if hostOS != ownsandv1.HostOs_HOST_OS_UNSPECIFIED && !validAgentEnum(int32(hostOS), ownsandv1.HostOs_name) {
+		s.warnAgentReportField(ctx, conn, "host_os", agentReportRejectReasonUndefinedEnum)
+		hostOS = ownsandv1.HostOs_HOST_OS_UNSPECIFIED
+	}
+	arch := r.GetArch()
+	if arch != ownsandv1.Arch_ARCH_UNSPECIFIED && !validAgentEnum(int32(arch), ownsandv1.Arch_name) {
+		s.warnAgentReportField(ctx, conn, "arch", agentReportRejectReasonUndefinedEnum)
+		arch = ownsandv1.Arch_ARCH_UNSPECIFIED
+	}
+	version := r.GetAgentVersion()
+	if reason, err := checkAgentVersion("agent_version", version); err != nil {
+		s.warnAgentReportField(ctx, conn, "agent_version", reason)
+		version = ""
+	}
 	if _, err := s.DB.Pool.Exec(ctx, `UPDATE devices SET capabilities = $2,
 		host_os = CASE WHEN $3 > 0 THEN $3 ELSE host_os END, arch = CASE WHEN $4 > 0 THEN $4 ELSE arch END,
 		agent_version = CASE WHEN $5 <> '' THEN $5 ELSE agent_version END WHERE device_id = $1`,
-		conn.DeviceID, caps, int16(r.GetHostOs()), int16(r.GetArch()), r.GetAgentVersion()); err != nil {
+		conn.DeviceID, caps, int16(hostOS), int16(arch), version); err != nil {
 		return err
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
-	return s.evaluateUpdate(ctx, conn)
+	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
+	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
 func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport) error {
@@ -626,7 +690,7 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	for _, id := range res.snapshotDeletes {
 		s.sendDeleteSnapshot(ctx, conn, conn.OrganizationID, id)
 	}
-	return s.evaluateUpdate(ctx, conn)
+	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
 func (s *Service) handleSandboxUpdate(ctx context.Context, conn *hub.Conn, e *ownsandv1.SandboxStateEntry) error {
@@ -667,16 +731,27 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	switch {
 	case res.GetFenceResume() != nil && res.GetError() == nil && (outcome == takeUnknown || info.kind == cmdFenceResume):
 		fence := res.GetFenceResume()
-		handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox())
-	case outcome == takeUnknown || info.kind == cmdResumeSandbox:
-		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox())
+		entry := fence.GetSandbox()
+		// The fence can confirm completion without confirming VM state
+		// after a failed rollback. Release the attempt and keep ownership.
+		handled, err = s.settleCallerPause(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
+		if !handled && err == nil {
+			handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
+		}
+	case outcome == takeUnknown || info.kind == cmdPauseSandbox:
+		handled, err = s.settleCallerPause(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
+		if outcome == takeUnknown && !handled && err == nil {
+			handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
+		}
+	case info.kind == cmdResumeSandbox:
+		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
 	}
 	if outcome == takeUnknown {
 		switch {
 		case err != nil:
-			log.WarnContext(ctx, "billing_resume_result_apply_failed", slog.Any("error", err))
+			log.WarnContext(ctx, "pending_sandbox_command_result_apply_failed", slog.Any("error", err))
 		case handled:
-			log.InfoContext(ctx, "billing_resume_result_received")
+			log.InfoContext(ctx, "pending_sandbox_command_result_received")
 		default:
 			log.InfoContext(ctx, "agent_command_result_unknown")
 		}
@@ -725,9 +800,20 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		if res.GetError() == nil {
 			err = s.applyImportResult(ctx, conn, info, res, log)
 		}
+	case cmdWithdrawUpdate:
+		if res.GetError() == nil && info.updateOfferID != "" {
+			// An acknowledgement from either channel must leave any newer offer intact.
+			_, err = s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1 AND update_offer_id = $2",
+				conn.DeviceID, info.updateOfferID)
+		}
 	}
 	if err != nil {
 		log.WarnContext(ctx, "agent_command_result_apply_failed", slog.Any("error", err))
+		if res.GetError() == nil && (info.kind == cmdPauseSandbox || info.kind == cmdResumeSandbox) {
+			res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
+				Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the control plane could not record the sandbox command result",
+			}}
+		}
 	}
 	s.Hub.Commands.Deliver(res.GetCommandId(), res)
 }
@@ -850,12 +936,31 @@ func (s *Service) applyResultEntry(ctx context.Context, conn *hub.Conn, e *ownsa
 	return nil
 }
 
+// initialUpdateEvaluatedKey records a completed evaluation after reconciliation.
+type initialUpdateEvaluatedKey struct{}
+
+type updateEvaluationTrigger uint8
+
+const (
+	updateEvaluationRequired updateEvaluationTrigger = iota
+	updateEvaluationHeartbeat
+	updateEvaluationPendingHeartbeat
+)
+
 // releaseKey is the per-channel value of the last update decision queued.
 type releaseKey struct{}
 
-// withdrawKey is the releaseKey value after a withdrawal. It cannot equal a
-// target key, which has the form "<version>/<recovery>".
-const withdrawKey = "withdraw"
+// These keys identify withdrawals under each policy mode. Target keys use
+// the form "<version>/<recovery>".
+const (
+	holdWithdrawKey   = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD
+	followWithdrawKey = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT
+)
+
+func mayQueueUpdate(state ownsandv1.AgentUpdateState) bool {
+	return state == ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_DOWNLOADING ||
+		state == ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE
+}
 
 // updateDecision is what the control plane sends a device for an update.
 type updateDecision struct {
@@ -868,9 +973,10 @@ type updateDecision struct {
 	// the running version, because the agent may hold a queued update that
 	// the command for the running version drops.
 	pinned bool
-	// withdraw tells the agent to drop a queued update. It is set only under
-	// HOLD when no revocation recovery applies.
-	withdraw bool
+	// withdrawal is the decision key when no recovery applies and policy
+	// calls for withdrawing a queued update.
+	withdrawal ownsandv1.AgentVersionPolicyMode
+	offerID    string
 }
 
 // updateTarget computes the update decision of a device from the
@@ -880,14 +986,14 @@ type updateDecision struct {
 // lower than or equal to the running version. Under FOLLOW_DEFAULT the
 // platform default is a target only when it is strictly newer than the
 // running version, so a default that was rolled back never downgrades a
-// healthy device. HOLD
-// sends no target and asks the agent to withdraw an update that it queued
-// earlier.
+// healthy device. HOLD withdraws queued updates. FOLLOW_DEFAULT does so
+// when it has no eligible target and the device may still hold an update.
 func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDecision, error) {
-	var orgID, running string
-	var hostOS, arch int16
-	err := s.DB.Pool.QueryRow(ctx, "SELECT organization_id::text, agent_version, host_os, arch FROM devices WHERE device_id = $1 AND state <> $2",
-		deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).Scan(&orgID, &running, &hostOS, &arch)
+	var orgID, running, offerID string
+	var hostOS, arch, updateState int16
+	err := s.DB.Pool.QueryRow(ctx, `SELECT organization_id::text, agent_version, host_os, arch, update_state, COALESCE(update_offer_id::text, '')
+		FROM devices WHERE device_id = $1 AND state <> $2`, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)).
+		Scan(&orgID, &running, &hostOS, &arch, &updateState, &offerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return updateDecision{}, errDeviceRemoved
 	}
@@ -926,10 +1032,14 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 		}
 		return updateDecision{target: policy.GetPinnedVersion(), pinned: true}, nil
 	case ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD:
-		return updateDecision{withdraw: true}, nil
+		return updateDecision{withdrawal: holdWithdrawKey, offerID: offerID}, nil
+	}
+	var noTarget updateDecision
+	if offerID != "" || mayQueueUpdate(ownsandv1.AgentUpdateState(updateState)) {
+		noTarget = updateDecision{withdrawal: followWithdrawKey, offerID: offerID}
 	}
 	if def == "" {
-		return updateDecision{}, nil
+		return noTarget, nil
 	}
 	cmp, err := semver.CompareStrings(def, running)
 	if err != nil {
@@ -938,10 +1048,10 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 		s.Logger.WarnContext(ctx, "agent_update_skipped", slog.String("device_id", deviceID),
 			slog.String("reason", "version_not_comparable"), slog.String("default_version", def),
 			slog.String("running_version", running), slog.Any("error", err))
-		return updateDecision{}, nil
+		return noTarget, nil
 	}
 	if cmp <= 0 {
-		return updateDecision{}, nil
+		return noTarget, nil
 	}
 	return updateDecision{target: def}, nil
 }
@@ -950,30 +1060,48 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 // recovery mark differs from the last decision sent on the channel. A pin
 // or recovery targeting the running version can clear a queued update, so
 // the server sends it even when the agent already runs that version.
-// The evaluation also withdraws queued updates when the policy is HOLD and no
-// revocation recovery applies, once per channel and policy state: also after
-// reconciliation on a new channel, because the agent may still hold an
-// update that an earlier channel queued, and again after a target was sent in
-// between, so a change back to FOLLOW_DEFAULT resends the target.
+// The evaluation also withdraws queued updates under HOLD or when
+// FOLLOW_DEFAULT has no eligible target and the device may hold a prior
+// offer. A recorded offer survives a channel reconnect. A heartbeat can
+// also reveal work from before the control plane began recording offers.
 //
 // Mixed versions: an agent that predates the withdrawal command answers it
 // with UNIMPLEMENTED. The server only logs that result (agent_command_result)
 // and does not retry or negotiate; such an agent keeps its queued update.
 //
-// The channel handler (capability and state reports) and the control event
+// The channel handler (reports and startup retries) and the control event
 // processor (policy changes) both call it for the same channel, so the whole
 // decision, from reading the policy to queueing the command, runs under the
 // per-channel update lock. A decision that read an older policy then cannot
 // send its command after the command of a newer decision.
-func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
+func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger updateEvaluationTrigger) error {
 	unlock, err := conn.LockUpdates(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if conn.Context().Err() != nil {
+	if s.Hub.Get(conn.DeviceID) != conn {
 		return nil
 	}
+	reconciled := conn.Reconciled()
+	// A policy event may have completed the evaluation while the heartbeat
+	// handler was waiting for the lock.
+	if conn.Value(initialUpdateEvaluatedKey{}) != nil {
+		if trigger == updateEvaluationHeartbeat ||
+			(trigger == updateEvaluationPendingHeartbeat && conn.Value(releaseKey{}) != nil) {
+			return nil
+		}
+	}
+	if err := s.applyUpdateDecision(ctx, conn); err != nil {
+		return err
+	}
+	if reconciled {
+		conn.SetValue(initialUpdateEvaluatedKey{}, true)
+	}
+	return nil
+}
+
+func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error {
 	d, err := s.updateTarget(ctx, conn.DeviceID)
 	if errors.Is(err, errDeviceRemoved) {
 		return nil
@@ -982,14 +1110,14 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
 		return err
 	}
 	lastDecision := conn.Value(releaseKey{})
-	if d.withdraw {
-		if lastDecision == withdrawKey {
+	if d.withdrawal != ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_UNSPECIFIED {
+		if lastDecision == d.withdrawal {
 			return nil
 		}
-		_, err = s.sendCommand(ctx, conn, commandInfo{kind: cmdWithdrawUpdate, orgID: conn.OrganizationID},
+		_, err = s.sendCommand(ctx, conn, commandInfo{kind: cmdWithdrawUpdate, orgID: conn.OrganizationID, updateOfferID: d.offerID},
 			&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_WithdrawAgentUpdate{WithdrawAgentUpdate: &ownsandv1.WithdrawAgentUpdateCommand{}}})
 		if err == nil {
-			conn.SetValue(releaseKey{}, withdrawKey)
+			conn.SetValue(releaseKey{}, d.withdrawal)
 		}
 		return err
 	}
@@ -1008,13 +1136,21 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
 	if d.target == "" || (d.target == running && !d.pinned && !d.recovery) || lastDecision == sent {
 		// A completed decision can end the HOLD period even without a
 		// target. The next HOLD then sends its own withdrawal.
-		if lastDecision == withdrawKey {
+		if lastDecision == holdWithdrawKey {
 			conn.SetValue(releaseKey{}, nil)
 		}
 		return nil
 	}
+	// Persist the offer before sending it. The agent can receive the
+	// command and reconnect before sending any heartbeat about the update.
+	offerID := newID()
+	tag, err := s.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = $2 WHERE device_id = $1 AND state <> $3",
+		conn.DeviceID, offerID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
 	_, err = s.sendCommand(ctx, conn, commandInfo{kind: cmdUpdateAgent, orgID: conn.OrganizationID},
-		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_UpdateAgent{UpdateAgent: &ownsandv1.UpdateAgentCommand{TargetVersion: d.target, RevocationRecovery: d.recovery}}})
+		&ownsandv1.AgentCommand{CommandId: offerID, Command: &ownsandv1.AgentCommand_UpdateAgent{UpdateAgent: &ownsandv1.UpdateAgentCommand{TargetVersion: d.target, RevocationRecovery: d.recovery}}})
 	if err == nil {
 		conn.SetValue(releaseKey{}, sent)
 	}

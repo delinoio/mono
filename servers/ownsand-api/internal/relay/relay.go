@@ -121,14 +121,18 @@ type Conn struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 
+	// replaced is independent of the close cause because a connection can
+	// receive EOF while a replacement registers and its RPCs are still open.
+	replaced atomic.Bool
+
 	// pendingEcho coalesces echo requests while the writer is busy. It
 	// lets the receiver keep reading even when no ordinary slot is free.
 	pendingEcho chan struct{}
 
 	// sendInterrupt is set by SetSendInterrupt before Run starts.
 	sendInterrupt func() error
-	// wireBytes is set by SetWireBytes before Run starts.
-	wireBytes func() int64
+	// meterWireWrites is set by SetWireWriteMeter before Run starts.
+	meterWireWrites func(send func() error, onWritten func([]WireWrite)) error
 
 	// clk supplies monotonic readings for deadlines and wall timestamps
 	// for observers.
@@ -146,6 +150,12 @@ type Conn struct {
 	// frame that the connection received on an open stream (zero before the
 	// first one); see LargeFrameBytes.
 	lastLarge atomic.Int64
+
+	// receiptMu orders receipt publication against acceptance timeout checks.
+	// The reader releases it before dispatch takes mu.
+	receiptMu      sync.Mutex
+	pendingReceipt bool
+	receiptElapsed time.Duration
 
 	// openGate serializes Open: a holder allocates a stream_id and enqueues
 	// the stream open frame before the next Open starts, so the stream open
@@ -198,7 +208,7 @@ type outFrame struct {
 	grantID string
 	// onWritten, when set, receives the bytes that the send of the frame
 	// wrote (see Stream.SendMetered).
-	onWritten func(n int64)
+	onWritten func([]WireWrite)
 	// onDone releases the usage registration after accounting or discard.
 	onDone func()
 }
@@ -241,35 +251,38 @@ func NewConnWithClock(parent context.Context, deviceID string, gen uint64, limit
 // before Run.
 func (c *Conn) SetSendInterrupt(interrupt func() error) { c.sendInterrupt = interrupt }
 
-// SetWireBytes registers a function that returns the total bytes written to
-// the underlying connection so far. The writer uses it to measure the bytes
-// of a metered frame on the wire (see Stream.SendMetered); without it, a
-// metered frame counts its encoded ConnectResponse message plus the 5-byte
-// envelope prefix. Call it before Run.
-func (c *Conn) SetWireBytes(written func() int64) { c.wireBytes = written }
+// WireWrite is the positive byte count and time of one response body write.
+type WireWrite struct {
+	Bytes int64
+	At    time.Time
+}
+
+// SetWireWriteMeter registers the transport's scope for measuring a metered
+// frame. Without it, a successful send counts the encoded ConnectResponse
+// plus the envelope prefix. Call it before Run.
+func (c *Conn) SetWireWriteMeter(meter func(send func() error, onWritten func([]WireWrite)) error) {
+	c.meterWireWrites = meter
+}
 
 // envelopePrefix is the size of the Connect and gRPC message envelope
 // prefix (one flag byte and a 4-byte length).
 const envelopePrefix = 5
 
-// sendCounted sends of.frame with send and reports its bytes to
-// of.onWritten: the bytes that the send wrote, also when it failed after a
-// partial write.
+// sendCounted reports the bytes and times of writes made during send,
+// including positive bytes from a partial write.
 func (c *Conn) sendCounted(of outFrame, send func(*ownsandv1.DataFrame) error) error {
 	if of.onWritten == nil {
 		return send(of.frame)
 	}
-	if c.wireBytes == nil {
-		err := send(of.frame)
-		if err == nil {
-			of.onWritten(int64(proto.Size(&ownsandv1.ConnectResponse{Frame: of.frame})) + envelopePrefix)
-		}
-		return err
+	if c.meterWireWrites != nil {
+		return c.meterWireWrites(func() error { return send(of.frame) }, of.onWritten)
 	}
-	before := c.wireBytes()
 	err := send(of.frame)
-	if n := c.wireBytes() - before; n > 0 {
-		of.onWritten(n)
+	if err == nil {
+		of.onWritten([]WireWrite{{
+			Bytes: int64(proto.Size(&ownsandv1.ConnectResponse{Frame: of.frame})) + envelopePrefix,
+			At:    c.clk.Now(),
+		}})
 	}
 	return err
 }
@@ -282,6 +295,9 @@ func (c *Conn) Err() error { return context.Cause(c.ctx) }
 
 // Close closes the connection, fails its streams and discards queued frames.
 func (c *Conn) Close(cause error) {
+	if errors.Is(cause, ErrReplaced) {
+		c.replaced.Store(true)
+	}
 	c.cancel(cause)
 	c.mu.Lock()
 	streams := c.streams
@@ -309,6 +325,15 @@ func (c *Conn) StreamCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.streams)
+}
+
+// LastAllocatedStreamID returns the last stream ID allocated on this
+// connection, even if the stream has already closed. It is zero before the
+// first allocation.
+func (c *Conn) LastAllocatedStreamID() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.next
 }
 
 // LastReceive returns when the connection last received a frame.
@@ -508,8 +533,6 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 				c.Close(err)
 				return
 			}
-			c.lastRecv.Store(int64(c.clk.Elapsed()))
-			c.lastRecvWall.Store(c.clk.Now().UnixNano())
 			if err := c.dispatch(f); err != nil {
 				c.Close(err)
 				return
@@ -535,6 +558,25 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 }
 
 func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
+	// Sample the monotonic clock and publish the pending receipt together.
+	// A timer can fire before sizing or stream bookkeeping finishes.
+	c.receiptMu.Lock()
+	elapsed := c.clk.Elapsed()
+	c.pendingReceipt = f.GetStreamId() != 0
+	c.receiptElapsed = elapsed
+	c.receiptMu.Unlock()
+	c.lastRecv.Store(int64(elapsed))
+	wall := c.clk.Now().UnixNano()
+	c.lastRecvWall.Store(wall)
+
+	err := c.dispatchFrame(f, elapsed, wall)
+	c.receiptMu.Lock()
+	c.pendingReceipt = false
+	c.receiptMu.Unlock()
+	return err
+}
+
+func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, receivedWall int64) error {
 	size := datapath.EncodedSize(f)
 	if size > datapath.MaxFrameSize {
 		return errMalformedFrame
@@ -565,7 +607,7 @@ func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
 		// Unknown kinds on stream 0 are ignored.
 		return nil
 	}
-	s := c.recordStreamReceipt(f, size)
+	s := c.recordStreamReceipt(f, size, receivedAt, receivedWall)
 	if s == nil {
 		// A late frame of a closed stream is dropped.
 		return nil
@@ -689,10 +731,10 @@ func (s *Stream) Send(ctx context.Context, f *ownsandv1.DataFrame) error {
 	return s.SendMetered(ctx, f, nil)
 }
 
-// SendMetered is Send with a callback that receives the bytes of f on the
-// agent connection after the writer wrote it (relay egress metering). It is
-// not called when the frame is never written.
-func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(n int64)) error {
+// SendMetered is Send with a callback that receives the bytes and time of
+// each write of f on the agent connection. The callback runs once after
+// the send settles if the frame wrote any bytes.
+func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite)) error {
 	return s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten})
 }
 
@@ -724,7 +766,7 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 // result with Next after this returns. The stream has one write request.
 // SendWriteRequest takes ownership of onDone. It calls onDone on rejection,
 // or transfers it to the queue to run after accounting or discard.
-func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(int64), onDone func()) error {
+func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), onDone func()) error {
 	defer func() {
 		if onDone != nil {
 			onDone()
@@ -890,12 +932,24 @@ func (s *Stream) fail(err error) {
 	close(ch)
 }
 
-// Next returns the next frame from the agent. It returns the stream error
-// when the stream or connection failed, and ctx.Err() when ctx ended. wake,
-// when not nil, makes Next return (nil, nil) when it fires, for timers.
+// Replaced reports whether a newer connection replaced the stream's connection.
+func (s *Stream) Replaced() bool { return s.conn.replaced.Load() }
+
+// Next returns the next frame from the agent. Replacement takes precedence
+// over queued frames. For other failures Next drains the queue first so an
+// agent can send its terminal frame and then close its send side.
+// Next returns the stream error when the stream or connection fails, and
+// ctx.Err() when ctx ends. If wake fires, Next can return (nil, nil).
 func (s *Stream) Next(ctx context.Context, wake <-chan time.Time) (*ownsandv1.DataFrame, error) {
 	for {
 		s.mu.Lock()
+		if s.Replaced() {
+			s.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, ErrReplaced
+		}
 		if len(s.queue) > 0 {
 			f := s.queue[0]
 			s.queue[0] = nil
@@ -921,7 +975,9 @@ func (s *Stream) Next(ctx context.Context, wake <-chan time.Time) (*ownsandv1.Da
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-wake:
-			return nil, nil
+			if !s.Replaced() {
+				return nil, nil
+			}
 		}
 	}
 }
@@ -1034,6 +1090,10 @@ func (r *Registry) Register(c *Conn, current func() bool) error {
 		return ErrStaleChannel
 	}
 	old := r.conns[c.DeviceID]
+	if old != nil {
+		// Mark the old connection before new RPCs can use the replacement.
+		old.replaced.Store(true)
+	}
 	r.conns[c.DeviceID] = c
 	ch := r.changed
 	r.changed = make(chan struct{})

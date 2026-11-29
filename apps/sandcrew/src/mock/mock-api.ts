@@ -11,6 +11,7 @@ import {
 import {
   ConfigOptionSchema,
   type ConfigOption,
+  type ConfigOptionSelection,
   type SessionMode,
   SessionModeSchema,
   AgentActivity,
@@ -72,6 +73,8 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
+import { compareTimestamps } from "../format.ts";
+import { secretNameError } from "../session-secret.ts";
 
 /**
  * An in-browser fake of the SandCrew control plane for the development
@@ -111,25 +114,55 @@ export const MOCK_IDS = {
   otherSession: "0194c200-0000-7000-8000-000000000005",
   /** The device of this session is offline. */
   disconnectedSession: "0194c200-0000-7000-8000-000000000006",
+  /** Another member's session with a label at the length limit. */
+  otherLongLabelSession: "0194c200-0000-7000-8000-000000000007",
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
 export const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
+const LONG_UPLOAD_TEST_PATH =
+  "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
+
 /** The message of the SandRun session limit (control plane contract). */
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
 
+enum SessionRefreshFixture {
+  Chat = "chat",
+  List = "list",
+  QuietList = "quiet-list",
+  SnapshotFirst = "snapshot-first",
+  WatchFirst = "watch-first",
+  CachedList = "cached-list",
+}
+
 export interface MockTransportOptions {
+  /** Controls list and watch timing in browser tests. */
+  sessionRefreshFixture?: () => string | null;
+  /** Supplies the current VAPID key for notification tests. */
+  vapidPublicKey?: () => string | null;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Fails the first ListSessions call with `unavailable`. */
   failFirstSessionList?: boolean;
-  /** Fails every ListOrganizations call with this code. */
-  failOrganizations?: Code;
+  /** Fails ListOrganizations when the fixture supplies an error code. */
+  failOrganizations?: () => Code | undefined;
+  /** Fails WatchSessions when the fixture supplies an error code. */
+  failWatchSessions?: () => Code | undefined;
+  /** Fails GetAgentOptions while the browser test holds the failure. */
+  failAgentOptions?: () => boolean;
+  /** Simulates an administrator disallowing a profile outside the current page. */
+  disallowedRunnerProfile?: () => string | null;
+  /** Simulates a secret removed outside the current page. */
+  removedSessionSecret?: () => string | null;
+  /** Simulates a lost SendMessage response after the mock accepts the input. */
+  dropSendMessageResponse?: () => boolean;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
+  /** Limits list responses to one row so browser tests exercise continuation. */
+  singleRowListPages?: boolean;
   /**
    * Keeps a turn running after the agent's reply until CancelTurn ends it.
    * Without it, a turn ends on its own after `agentStepMs`, so a test that
@@ -146,9 +179,18 @@ interface OrgState {
   sessionLimit: number | undefined;
 }
 
+interface MockTurn {
+  ended?: true;
+  permission?: { requestId: string; toolCallId: string };
+}
+
 interface SessionRecord {
   session: Session;
   events: TranscriptEvent[];
+  acceptedInputs: Map<string, { session: Session; expiresAt: number }>;
+  activeTurn?: MockTurn;
+  // Pending requests stay answerable when the user sends another message.
+  permissionTurns: Map<string, MockTurn>;
 }
 
 type Listener<T> = (value: T) => void;
@@ -169,19 +211,25 @@ const CLAUDE_MODES: SessionMode[] = [
   }),
 ];
 
-function claudeConfigOptions(current = "sonnet"): ConfigOption[] {
+function claudeConfigOptions(): ConfigOption[] {
   return [
     create(ConfigOptionSchema, {
       configOptionId: "model",
       name: "Model",
       category: ConfigOptionCategory.MODEL,
-      currentValueId: current,
+      currentValueId: "sonnet",
       values: [
         { valueId: "sonnet", name: "Sonnet" },
         { valueId: "opus", name: "Opus" },
       ],
     }),
   ];
+}
+
+function mockAgentOptions(vendor: AgentVendor) {
+  return vendor === AgentVendor.CLAUDE_CODE
+    ? { availableModes: CLAUDE_MODES, configOptions: claudeConfigOptions() }
+    : { availableModes: [], configOptions: [] };
 }
 
 /** A changed copy of the agent information of a session. */
@@ -205,6 +253,21 @@ export function createMockTransport(
 ): Transport {
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
+  let usedSessionRefreshFixture = false;
+  const waitForBrowserEvent = (event: string) =>
+    new Promise<void>((resolve) => {
+      window.addEventListener(event, () => resolve(), { once: true });
+    });
+  const waitForSnapshotRelease = () =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot");
+  let captureListSnapshot = () => {};
+  const listSnapshotCaptured = new Promise<void>((resolve) => {
+    captureListSnapshot = resolve;
+  });
+  let deleteBeforeRegistration = () => {};
+  const deletedBeforeRegistration = new Promise<void>((resolve) => {
+    deleteBeforeRegistration = resolve;
+  });
   const now = () => Date.now();
   const orgs = new Map<string, OrgState>();
   const credentials: VendorCredential[] = [];
@@ -213,7 +276,19 @@ export function createMockTransport(
     userId: string;
     secret: SessionSecret;
   }[] = [];
-  const pushSubscriptions: PushSubscription[] = [];
+  function availableSecrets(organizationId: string) {
+    const removedName = options.removedSessionSecret?.();
+    return secrets
+      .filter(
+        (row) =>
+          row.organizationId === organizationId &&
+          row.userId === MOCK_USER &&
+          row.secret.name !== removedName,
+      )
+      .map((row) => row.secret);
+  }
+
+  const pushSubscriptions = new Map<string, PushSubscription>();
   const sessions = new Map<string, SessionRecord>();
   const sessionListeners = new Set<
     Listener<{ organizationId: string; response: WatchSessionsResponse }>
@@ -358,6 +433,9 @@ export function createMockTransport(
 
   // ---- Sessions and transcripts -------------------------------------------
 
+  const isLiveSession = (record: SessionRecord) =>
+    sessions.get(record.session.sessionId) === record;
+
   const publishSession = (record: SessionRecord) => {
     const { session } = record;
     for (const listener of sessionListeners) {
@@ -382,11 +460,27 @@ export function createMockTransport(
     state: SessionState,
     changes: Partial<Omit<Session, "$typeName">> = {},
   ) => {
+    if (!isLiveSession(record)) return;
     record.session = { ...record.session, ...changes, state };
     publishSession(record);
   };
 
+  const removeSession = (record: SessionRecord) => {
+    const { organizationId, sessionId } = record.session;
+    sessions.delete(sessionId);
+    record.acceptedInputs.clear();
+    for (const listener of sessionListeners) {
+      listener({
+        organizationId,
+        response: create(WatchSessionsResponseSchema, {
+          event: { case: "sessionDeleted", value: { sessionId } },
+        }),
+      });
+    }
+  };
+
   const append = (record: SessionRecord, event: EventInit) => {
+    if (!isLiveSession(record)) return;
     const transcriptEvent = create(TranscriptEventSchema, {
       sequence: BigInt(record.events.length + 1),
       time: timestampFromMs(now()),
@@ -420,9 +514,11 @@ export function createMockTransport(
         ...init,
       }),
       events: [],
+      acceptedInputs: new Map(),
+      permissionTurns: new Map(),
     };
-    for (const event of events) append(record, event);
     sessions.set(record.session.sessionId, record);
+    for (const event of events) append(record, event);
     return record;
   };
 
@@ -438,7 +534,8 @@ export function createMockTransport(
     },
   });
 
-  addSession(
+  const seededPermission = { requestId: "perm-2", toolCallId: "tool-3" };
+  const activeSession = addSession(
     {
       sessionId: MOCK_IDS.activeSession,
       organizationId: MOCK_IDS.acme,
@@ -488,7 +585,7 @@ export function createMockTransport(
               status: PlanEntryStatus.COMPLETED,
             },
             {
-              content: "Fix the race in the upload test",
+              content: `Fix the race in ${LONG_UPLOAD_TEST_PATH}`,
               priority: PlanEntryPriority.HIGH,
               status: PlanEntryStatus.IN_PROGRESS,
             },
@@ -578,15 +675,74 @@ export function createMockTransport(
               },
             },
           ],
-          locations: [{ path: "uploader/upload_test.go", line: 12 }],
+          locations: [
+            { path: "uploader/upload_test.go", line: 12 },
+            { path: LONG_UPLOAD_TEST_PATH, line: 12 },
+          ],
           rawInput: '{"path":"uploader/upload_test.go"}',
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-edit-line-endings",
+          title: "Edit final newlines",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.COMPLETED,
+          content: [
+            { path: "added.txt", oldText: "hello", newText: "hello\n" },
+            { path: "removed.txt", oldText: "hello\r\n", newText: "hello" },
+            { path: "equal.txt", oldText: "hello", newText: "hello" },
+            {
+              path: "normalized.txt",
+              oldText: "hello\r\n",
+              newText: "hello\n",
+            },
+            { path: "blank.txt", oldText: "hello\n", newText: "hello\n\n" },
+            { path: "new.txt", newText: "hello\n" },
+          ].map((value) => ({ content: { case: "diff", value } })),
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-check-retry",
+          title: "Check the retry wait",
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.COMPLETED,
+          rawOutput: '{"result":"Retry wait added"}',
+        },
+      },
+      {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: "tool-format",
+          rawOutput: '{"result":"Formatting started"}',
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-format",
+          title: "Format the upload test",
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.COMPLETED,
+          rawOutput: '{"result":"Formatting completed"}',
+        },
+      },
+      {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: "tool-2",
+          rawOutput: '{"result":<em>File saved</em>}',
         },
       },
       {
         case: "unknownUpdate",
         value: {
           sessionUpdate: "usage_update",
-          rawJson: '{"sessionUpdate":"usage_update","used":1200}',
+          rawJson:
+            '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
         },
       },
       {
@@ -609,9 +765,16 @@ export function createMockTransport(
       { case: "userMessageChunk", value: text("Run the tests now.") },
       { case: "sessionState", value: { state: AgentActivity.WORKING } },
       {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: seededPermission.toolCallId,
+          rawOutput: '{"result":"Waiting for permission"}',
+        },
+      },
+      {
         case: "toolCall",
         value: {
-          toolCallId: "tool-3",
+          toolCallId: seededPermission.toolCallId,
           title: "go test ./...",
           kind: ToolKind.EXECUTE,
           status: ToolCallStatus.PENDING,
@@ -621,8 +784,8 @@ export function createMockTransport(
       {
         case: "permissionRequest",
         value: {
-          permissionRequestId: "perm-2",
-          toolCallId: "tool-3",
+          permissionRequestId: seededPermission.requestId,
+          toolCallId: seededPermission.toolCallId,
           options: [
             {
               optionId: "allow",
@@ -648,6 +811,10 @@ export function createMockTransport(
       },
     ],
   );
+
+  const seededTurn = { permission: seededPermission };
+  activeSession.activeTurn = seededTurn;
+  activeSession.permissionTurns.set(seededPermission.requestId, seededTurn);
 
   addSession(
     {
@@ -730,6 +897,16 @@ export function createMockTransport(
     state: SessionState.RUNNING,
   });
 
+  addSession({
+    sessionId: MOCK_IDS.otherLongLabelSession,
+    organizationId: MOCK_IDS.acme,
+    ownerUserId: MOCK_OTHER_USER,
+    label: "W".repeat(100),
+    vendor: AgentVendor.OPENAI_CODEX,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    state: SessionState.RUNNING,
+  });
+
   addSession(
     {
       sessionId: MOCK_IDS.disconnectedSession,
@@ -780,28 +957,71 @@ export function createMockTransport(
     }
     return record;
   };
+  const acceptInput = (
+    req: { organizationId: string; sessionId: string; clientMessageId: string },
+    apply: (record: SessionRecord) => void,
+  ) => {
+    const record = ownSession(req.organizationId, req.sessionId);
+    const { acceptedInputs } = record;
+    const time = now();
+    for (const [id, input] of acceptedInputs) {
+      if (input.expiresAt <= time) acceptedInputs.delete(id);
+    }
+    const previous = acceptedInputs.get(req.clientMessageId);
+    if (previous) return { session: clone(SessionSchema, previous.session) };
+
+    // Apply and record the input before another request can run.
+    apply(record);
+    const session = record.session;
+    if (req.clientMessageId !== "") {
+      acceptedInputs.set(req.clientMessageId, {
+        session: clone(SessionSchema, session),
+        expiresAt: time + DAY_MS,
+      });
+    }
+    return { session };
+  };
+
   /** Other members get the metadata fields only. */
   const visibleSession = (session: Session): Session =>
     session.ownerUserId === MOCK_USER
       ? session
       : create(SessionSchema, { ...session, agent: undefined });
-  const profilesOf = (org: OrgState): RunnerProfile[] =>
-    org.profiles.map((p) =>
+  const profilesOf = (org: OrgState): RunnerProfile[] => {
+    const disallowedId = options.disallowedRunnerProfile?.();
+    return org.profiles.map((p) =>
       create(RunnerProfileSchema, {
         ...p,
-        allowed: org.settings.allowedRunnerProfileIds.includes(
-          p.runnerProfileId,
-        ),
+        allowed:
+          p.runnerProfileId !== disallowedId &&
+          org.settings.allowedRunnerProfileIds.includes(p.runnerProfileId),
       }),
     );
+  };
   const requireText = (value: string, field: string) => {
     if (value.trim() === "") {
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);
     }
   };
 
+  const startTurn = (record: SessionRecord): MockTurn => {
+    const turn: MockTurn = {};
+    record.activeTurn = turn;
+    return turn;
+  };
+
+  const isOpenTurn = (record: SessionRecord, turn: MockTurn) =>
+    isLiveSession(record) &&
+    !turn.ended &&
+    record.session.state !== SessionState.ENDED;
+
   /** Runs the agent's answer to a prompt in steps. */
-  const runTurn = async (record: SessionRecord, prompt: string) => {
+  const runTurn = async (
+    record: SessionRecord,
+    turn: MockTurn,
+    prompt: string,
+  ) => {
+    if (record.activeTurn !== turn || !isOpenTurn(record, turn)) return;
     append(record, { case: "userMessageChunk", value: text(prompt) });
     append(record, {
       case: "sessionState",
@@ -809,10 +1029,12 @@ export function createMockTransport(
     });
     setState(record, SessionState.RUNNING);
     await delay(stepMs);
-    if (record.session.state === SessionState.ENDED) return;
+    if (!isOpenTurn(record, turn)) return;
     if (/permission/i.test(prompt)) {
       const toolCallId = `tool-${uuidV7()}`;
       const permissionRequestId = `perm-${uuidV7()}`;
+      turn.permission = { requestId: permissionRequestId, toolCallId };
+      record.permissionTurns.set(permissionRequestId, turn);
       append(record, {
         case: "toolCall",
         value: {
@@ -843,13 +1065,15 @@ export function createMockTransport(
         },
       });
       if (record.session.permissionMode === PermissionMode.AUTO_APPROVE) {
-        await finishPermission(record, permissionRequestId, "allow", true);
+        await finishPermission(record, turn, "allow", true);
       } else {
         append(record, {
           case: "sessionState",
           value: { state: AgentActivity.WAITING_FOR_PERMISSION },
         });
-        setState(record, SessionState.WAITING_FOR_INPUT);
+        if (record.activeTurn === turn) {
+          setState(record, SessionState.WAITING_FOR_INPUT);
+        }
       }
       return;
     }
@@ -859,13 +1083,30 @@ export function createMockTransport(
     });
     // A held turn stays running; CancelTurn ends it.
     if (options.holdTurns) return;
-    await endTurn(record, StopReason.END_TURN);
+    await finishTurn(record, turn);
   };
 
-  const endTurn = async (record: SessionRecord, stopReason: StopReason) => {
-    await delay(stepMs / 2);
-    if (record.session.state === SessionState.ENDED) return;
+  const endTurn = (
+    record: SessionRecord,
+    turn: MockTurn,
+    stopReason: StopReason,
+  ) => {
+    if (!isOpenTurn(record, turn)) return;
+    turn.ended = true;
+    const isCurrent = record.activeTurn === turn;
+    if (isCurrent) record.activeTurn = undefined;
+    if (turn.permission !== undefined) {
+      record.permissionTurns.delete(turn.permission.requestId);
+      append(record, {
+        case: "permissionResponse",
+        value: {
+          permissionRequestId: turn.permission.requestId,
+          outcome: PermissionOutcome.CANCELLED,
+        },
+      });
+    }
     append(record, { case: "turnEnded", value: { stopReason } });
+    if (!isCurrent) return;
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
@@ -873,33 +1114,22 @@ export function createMockTransport(
     setState(record, SessionState.WAITING_FOR_INPUT);
   };
 
-  const pendingPermission = (record: SessionRecord, id: string) => {
-    let toolCallId: string | undefined;
-    let answered = false;
-    for (const e of record.events) {
-      if (
-        e.event.case === "permissionRequest" &&
-        e.event.value.permissionRequestId === id
-      ) {
-        toolCallId = e.event.value.toolCallId;
-      }
-      if (
-        e.event.case === "permissionResponse" &&
-        e.event.value.permissionRequestId === id
-      ) {
-        answered = true;
-      }
-    }
-    return answered ? undefined : toolCallId;
+  const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
+    await delay(stepMs / 2);
+    endTurn(record, turn, StopReason.END_TURN);
   };
 
   const finishPermission = async (
     record: SessionRecord,
-    permissionRequestId: string,
+    turn: MockTurn,
     optionId: string,
     autoApproved: boolean,
   ) => {
-    const toolCallId = pendingPermission(record, permissionRequestId);
+    if (!isOpenTurn(record, turn) || turn.permission === undefined) return;
+    const { requestId: permissionRequestId, toolCallId } = turn.permission;
+    turn.permission = undefined;
+    record.permissionTurns.delete(permissionRequestId);
+    if (!autoApproved) record.activeTurn = turn;
     append(record, {
       case: "permissionResponse",
       value: {
@@ -913,26 +1143,25 @@ export function createMockTransport(
       case: "sessionState",
       value: { state: AgentActivity.WORKING },
     });
-    setState(record, SessionState.RUNNING);
+    if (record.activeTurn === turn) setState(record, SessionState.RUNNING);
     await delay(stepMs / 2);
+    if (!isOpenTurn(record, turn)) return;
     const allowed = optionId !== "reject";
-    if (toolCallId !== undefined) {
-      append(record, {
-        case: "toolCallUpdate",
-        value: {
-          toolCallId,
-          status: allowed ? ToolCallStatus.COMPLETED : ToolCallStatus.FAILED,
-          rawOutput: allowed ? '{"exitCode":0}' : '{"rejected":true}',
-        },
-      });
-    }
+    append(record, {
+      case: "toolCallUpdate",
+      value: {
+        toolCallId,
+        status: allowed ? ToolCallStatus.COMPLETED : ToolCallStatus.FAILED,
+        rawOutput: allowed ? '{"exitCode":0}' : '{"rejected":true}',
+      },
+    });
     append(record, {
       case: "agentMessageChunk",
       value: text(
         allowed ? "The command finished." : "I did not run the command.",
       ),
     });
-    await endTurn(record, StopReason.END_TURN);
+    await finishTurn(record, turn);
   };
 
   /** Resumes a paused session in steps, then runs `then`. */
@@ -942,6 +1171,11 @@ export function createMockTransport(
       scheduledDeletionTime: undefined,
     });
     await delay(stepMs);
+    if (
+      !isLiveSession(record) ||
+      record.session.state !== SessionState.RESUMING
+    )
+      return;
     setState(record, SessionState.WAITING_FOR_INPUT, { pausedAt: undefined });
     if (then) await then();
   };
@@ -964,6 +1198,8 @@ export function createMockTransport(
       label: string;
       firstMessage: string;
       previousSessionId?: string;
+      modeId?: string;
+      configOptions?: ConfigOptionSelection[];
     },
   ) => {
     const org = orgFor(organizationId);
@@ -1015,19 +1251,45 @@ export function createMockTransport(
     publishSession(record);
     void (async () => {
       await delay(stepMs);
+      if (!isLiveSession(record)) return;
       setState(record, SessionState.STARTING, {
         startedAt: timestampFromMs(now()),
       });
       await delay(stepMs);
+      if (!isLiveSession(record)) return;
       append(record, hello(init.vendor));
-      const modes = init.vendor === AgentVendor.CLAUDE_CODE ? CLAUDE_MODES : [];
-      const configOptions =
-        init.vendor === AgentVendor.CLAUDE_CODE ? claudeConfigOptions() : [];
+      const { availableModes, configOptions } = mockAgentOptions(init.vendor);
+      const rejectOption = (message: string) => {
+        append(record, {
+          case: "bridgeError",
+          value: { kind: BridgeErrorKind.OPTION_REJECTED, message },
+        });
+      };
+      let currentModeId = availableModes[0]?.modeId ?? "";
+      if (init.modeId) {
+        if (availableModes.some((mode) => mode.modeId === init.modeId)) {
+          currentModeId = init.modeId;
+        } else {
+          rejectOption(`The agent rejected the mode ${init.modeId}.`);
+        }
+      }
+      for (const { configOptionId, valueId } of init.configOptions ?? []) {
+        const option = configOptions.find(
+          (option) => option.configOptionId === configOptionId,
+        );
+        if (option?.values.some((value) => value.valueId === valueId)) {
+          option.currentValueId = valueId;
+        } else {
+          rejectOption(
+            `The agent rejected the value ${valueId} for the option ${configOptionId}.`,
+          );
+        }
+      }
       append(record, {
         case: "modeChanged",
         value: {
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           permissionMode: PermissionMode.AUTO_APPROVE,
         },
       });
@@ -1041,12 +1303,12 @@ export function createMockTransport(
         ...record.session,
         agent: create(AgentInfoSchema, {
           agentVersion: "2.1.0",
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           configOptions,
         }),
       };
-      await runTurn(record, init.firstMessage);
+      await runTurn(record, startTurn(record), init.firstMessage);
     })();
     return record;
   };
@@ -1064,33 +1326,55 @@ export function createMockTransport(
     };
     async function* drain(): AsyncGenerator<T> {
       while (!signal.aborted) {
-        while (items.length > 0) yield items.shift()!;
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-          signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        wake = undefined;
+        if (items.length > 0) {
+          yield items.shift()!;
+        } else {
+          await new Promise<void>((resolve) => {
+            const resume = () => {
+              wake = undefined;
+              signal.removeEventListener("abort", resume);
+              resolve();
+            };
+            wake = resume;
+            signal.addEventListener("abort", resume, { once: true });
+          });
+        }
       }
     }
     return { push, drain };
+  }
+
+  function listPage<T>(
+    rows: readonly T[],
+    req: { pageSize: number; pageToken: string },
+  ) {
+    const pageSize = Math.min(
+      req.pageSize || 50,
+      options.singleRowListPages ? 1 : 200,
+    );
+    const start = req.pageToken === "" ? 0 : Number(req.pageToken);
+    const end = start + pageSize;
+    return {
+      rows: rows.slice(start, end),
+      nextPageToken: end < rows.length ? String(end) : "",
+    };
   }
 
   // ---- RPC handlers -------------------------------------------------------
 
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
-      async listOrganizations() {
+      async listOrganizations(req) {
         await respond();
-        if (options.failOrganizations !== undefined) {
-          throw new ConnectError(
-            "organizations failed",
-            options.failOrganizations,
-          );
+        const errorCode = options.failOrganizations?.();
+        if (errorCode !== undefined) {
+          throw new ConnectError("organizations failed", errorCode);
         }
-        return {
-          organizations: [...orgs.values()].map((o) => o.organization),
-          nextPageToken: "",
-        };
+        const { rows: organizations, nextPageToken } = listPage(
+          [...orgs.values()].map((o) => o.organization),
+          req,
+        );
+        return { organizations, nextPageToken };
       },
       async getOrganizationSettings(req) {
         await respond();
@@ -1156,7 +1440,12 @@ export function createMockTransport(
                 };
               } else {
                 const days = Number(r.value.seconds) / 86_400;
-                if (!Number.isInteger(days) || days < 1 || days > 365) {
+                if (
+                  r.value.nanos !== 0 ||
+                  !Number.isInteger(days) ||
+                  days < 1 ||
+                  days > 365
+                ) {
                   throw new ConnectError(
                     "paused_session_retention must be 1 to 365 whole days",
                     Code.InvalidArgument,
@@ -1181,14 +1470,45 @@ export function createMockTransport(
         }
         next.updateTime = timestampFromMs(now());
         org.settings = next;
+
+        const retention = next.pausedSessionRetention?.retention;
+        if (
+          paths.includes("paused_session_retention") &&
+          retention?.case === "duration"
+        ) {
+          for (const record of sessions.values()) {
+            const { organizationId, state, pausedAt, scheduledDeletionTime } =
+              record.session;
+            if (
+              organizationId !== req.organizationId ||
+              state !== SessionState.PAUSED ||
+              pausedAt === undefined
+            ) {
+              continue;
+            }
+
+            const deadline = {
+              ...pausedAt,
+              seconds: pausedAt.seconds + retention.value.seconds,
+            };
+            // Keep an earlier deadline that the console may already have shown.
+            if (
+              scheduledDeletionTime === undefined ||
+              compareTimestamps(deadline, scheduledDeletionTime) < 0
+            ) {
+              setState(record, state, { scheduledDeletionTime: deadline });
+            }
+          }
+        }
         return { settings: next };
       },
       async listRunnerProfiles(req) {
         await respond();
-        return {
-          profiles: profilesOf(orgFor(req.organizationId)),
-          nextPageToken: "",
-        };
+        const { rows: profiles, nextPageToken } = listPage(
+          profilesOf(orgFor(req.organizationId)),
+          req,
+        );
+        return { profiles, nextPageToken };
       },
     });
 
@@ -1223,15 +1543,16 @@ export function createMockTransport(
       async listVendorCredentials(req) {
         await respond();
         orgFor(req.organizationId);
-        return {
-          credentials: credentials.filter(
+        const { rows: visibleCredentials, nextPageToken } = listPage(
+          credentials.filter(
             (c) =>
               credentialOrg.get(c.vendorCredentialId) === req.organizationId &&
               (c.scope === CredentialScope.ORGANIZATION ||
                 c.ownerUserId === MOCK_USER),
           ),
-          nextPageToken: "",
-        };
+          req,
+        );
+        return { credentials: visibleCredentials, nextPageToken };
       },
       async deleteVendorCredential(req) {
         await respond();
@@ -1257,10 +1578,7 @@ export function createMockTransport(
       async setSessionSecret(req) {
         await respond();
         orgFor(req.organizationId);
-        if (
-          !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(req.name) ||
-          /^SANDCREW_/i.test(req.name)
-        ) {
+        if (secretNameError(req.name) !== undefined) {
           throw new ConnectError(
             "the secret name is not valid",
             Code.InvalidArgument,
@@ -1295,16 +1613,11 @@ export function createMockTransport(
       async listSessionSecrets(req) {
         await respond();
         orgFor(req.organizationId);
-        return {
-          secrets: secrets
-            .filter(
-              (s) =>
-                s.organizationId === req.organizationId &&
-                s.userId === MOCK_USER,
-            )
-            .map((s) => s.secret),
-          nextPageToken: "",
-        };
+        const { rows: secrets, nextPageToken } = listPage(
+          availableSecrets(req.organizationId),
+          req,
+        );
+        return { secrets, nextPageToken };
       },
       async deleteSessionSecret(req) {
         await respond();
@@ -1332,11 +1645,21 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        const secretIds = new Set(
+          availableSecrets(req.organizationId).map(
+            (secret) => secret.sessionSecretId,
+          ),
+        );
+        if (req.sessionSecretIds.some((id) => !secretIds.has(id))) {
+          throw new ConnectError("secret not found", Code.NotFound);
+        }
         const record = createSessionRecord(req.organizationId, {
           vendor: req.vendor,
           runnerProfileId: req.runnerProfileId,
           label: req.label,
           firstMessage: req.firstMessage,
+          modeId: req.modeId,
+          configOptions: req.configOptions,
         });
         return { session: record.session };
       },
@@ -1369,7 +1692,23 @@ export function createMockTransport(
         ) {
           throw new ConnectError("session not found", Code.NotFound);
         }
-        return { session: visibleSession(record.session) };
+        const session = visibleSession(record.session);
+        if (
+          !usedSessionRefreshFixture &&
+          options.sessionRefreshFixture?.() === SessionRefreshFixture.Chat &&
+          req.sessionId === MOCK_IDS.activeSession &&
+          transcriptListeners.has(req.sessionId)
+        ) {
+          usedSessionRefreshFixture = true;
+          const release = waitForSnapshotRelease();
+          setState(record, SessionState.ENDED, {
+            endReason: SessionEndReason.AGENT_EXITED,
+            endedAt: timestampFromMs(now()),
+          });
+          await release;
+          return { session: { ...session, state: SessionState.RUNNING } };
+        }
+        return { session };
       },
       async listSessions(req) {
         await respond();
@@ -1394,47 +1733,74 @@ export function createMockTransport(
           .filter(
             (s) => req.states.length === 0 || req.states.includes(s.state),
           )
-          .sort((a, b) =>
-            Number((b.createdAt?.seconds ?? 0n) - (a.createdAt?.seconds ?? 0n)),
+          .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
+        const { rows, nextPageToken } = listPage(list, req);
+        let snapshot = rows.map(visibleSession);
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.WatchFirst
+              ? waitForSnapshotRelease()
+              : deletedBeforeRegistration;
+          captureListSnapshot();
+          await release;
+        }
+        if (
+          !usedSessionRefreshFixture &&
+          (fixture === SessionRefreshFixture.List ||
+            fixture === SessionRefreshFixture.QuietList) &&
+          req.organizationId === MOCK_IDS.acme &&
+          sessionListeners.size > 0
+        ) {
+          usedSessionRefreshFixture = true;
+          if (fixture === SessionRefreshFixture.List) {
+            const release = waitForSnapshotRelease();
+            removeSession(
+              ownSession(req.organizationId, MOCK_IDS.activeSession),
+            );
+            await release;
+          }
+          // This change is visible only in the snapshot.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated while offline",
+          };
+          snapshot = snapshot.map((session) =>
+            session.sessionId === paused.session.sessionId
+              ? visibleSession(paused.session)
+              : session,
           );
-        const pageSize = Math.min(req.pageSize || 50, 200);
-        const start = req.pageToken === "" ? 0 : Number(req.pageToken);
-        const page = list.slice(start, start + pageSize);
-        return {
-          sessions: page.map(visibleSession),
-          nextPageToken:
-            start + pageSize < list.length ? String(start + pageSize) : "",
-        };
+        }
+        return { sessions: snapshot, nextPageToken };
       },
       async deleteSession(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        sessions.delete(req.sessionId);
-        record.session = { ...record.session, state: SessionState.ENDED };
-        for (const listener of sessionListeners) {
-          listener({
-            organizationId: req.organizationId,
-            response: create(WatchSessionsResponseSchema, {
-              event: {
-                case: "sessionDeleted",
-                value: { sessionId: req.sessionId },
-              },
-            }),
-          });
-        }
+        removeSession(ownSession(req.organizationId, req.sessionId));
         return {};
       },
       async sendMessage(req) {
         await respond();
-        requireText(req.text, "text");
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          void resume(record, () => runTurn(record, req.text));
-        } else {
-          void runTurn(record, req.text);
+        const response = acceptInput(req, (record) => {
+          requireText(req.text, "text");
+          requireNotEnded(record);
+          const turn = startTurn(record);
+          const run = () => runTurn(record, turn, req.text);
+          if (isPaused(record)) {
+            void resume(record, run);
+          } else {
+            void run();
+          }
+        });
+        if (options.dropSendMessageResponse?.()) {
+          throw new ConnectError("send response was lost", Code.Unavailable);
         }
-        return { session: record.session };
+        return response;
       },
       async resumeSession(req) {
         await respond();
@@ -1452,19 +1818,15 @@ export function createMockTransport(
         await respond();
         const record = ownSession(req.organizationId, req.sessionId);
         requireNotEnded(record);
-        if (pendingPermission(record, req.permissionRequestId) === undefined) {
+        const turn = record.permissionTurns.get(req.permissionRequestId);
+        if (turn === undefined) {
           throw new ConnectError(
             "the permission request is not pending",
             Code.FailedPrecondition,
           );
         }
         const answer = () =>
-          finishPermission(
-            record,
-            req.permissionRequestId,
-            req.optionId,
-            false,
-          );
+          finishPermission(record, turn, req.optionId, false);
         if (isPaused(record)) {
           void resume(record, answer);
         } else {
@@ -1474,106 +1836,108 @@ export function createMockTransport(
       },
       async cancelTurn(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
-          );
-        }
-        void endTurn(record, StopReason.CANCELLED);
-        return { session: record.session };
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
+            throw new ConnectError(
+              "the session is paused",
+              Code.FailedPrecondition,
+            );
+          }
+          const turn = record.activeTurn;
+          if (turn !== undefined) endTurn(record, turn, StopReason.CANCELLED);
+        });
       },
       async setSessionMode(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
-          );
-        }
-        const agent = record.session.agent;
-        const modes = agent?.availableModes ?? [];
-        let modeId = agent?.currentModeId ?? "";
-        let permissionMode = record.session.permissionMode;
-        if (req.mode.case === "modeId") {
-          if (!modes.some((m) => m.modeId === req.mode.value)) {
-            throw new ConnectError("unknown mode", Code.InvalidArgument);
-          }
-          modeId = req.mode.value;
-        } else if (req.mode.case === "permissionMode") {
-          if (req.mode.value === PermissionMode.UNSPECIFIED) {
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
             throw new ConnectError(
-              "permission_mode is unspecified",
-              Code.InvalidArgument,
+              "the session is paused",
+              Code.FailedPrecondition,
             );
           }
-          permissionMode = req.mode.value;
-        }
-        append(record, {
-          case: "modeChanged",
-          value: {
-            currentModeId: modeId,
-            availableModes: modes,
+          const agent = record.session.agent;
+          const modes = agent?.availableModes ?? [];
+          let modeId = agent?.currentModeId ?? "";
+          let permissionMode = record.session.permissionMode;
+          if (req.mode.case === "modeId") {
+            if (!modes.some((m) => m.modeId === req.mode.value)) {
+              throw new ConnectError("unknown mode", Code.InvalidArgument);
+            }
+            modeId = req.mode.value;
+          } else if (req.mode.case === "permissionMode") {
+            if (req.mode.value === PermissionMode.UNSPECIFIED) {
+              throw new ConnectError(
+                "permission_mode is unspecified",
+                Code.InvalidArgument,
+              );
+            }
+            permissionMode = req.mode.value;
+          }
+          append(record, {
+            case: "modeChanged",
+            value: {
+              currentModeId: modeId,
+              availableModes: modes,
+              permissionMode,
+            },
+          });
+          setState(record, record.session.state, {
             permissionMode,
-          },
+            agent: withAgent(agent, (a) => {
+              a.currentModeId = modeId;
+            }),
+          });
         });
-        setState(record, record.session.state, {
-          permissionMode,
-          agent: withAgent(agent, (a) => {
-            a.currentModeId = modeId;
-          }),
-        });
-        return { session: record.session };
       },
       async setSessionConfigOption(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        requireNotEnded(record);
-        if (isPaused(record)) {
-          throw new ConnectError(
-            "the session is paused",
-            Code.FailedPrecondition,
+        return acceptInput(req, (record) => {
+          requireNotEnded(record);
+          if (isPaused(record)) {
+            throw new ConnectError(
+              "the session is paused",
+              Code.FailedPrecondition,
+            );
+          }
+          const current = record.session.agent?.configOptions ?? [];
+          const option = current.find(
+            (o) => o.configOptionId === req.configOptionId,
           );
-        }
-        const current = record.session.agent?.configOptions ?? [];
-        const option = current.find(
-          (o) => o.configOptionId === req.configOptionId,
-        );
-        if (
-          option === undefined ||
-          !option.values.some((v) => v.valueId === req.valueId)
-        ) {
-          throw new ConnectError(
-            "unknown option or value",
-            Code.InvalidArgument,
+          if (
+            option === undefined ||
+            !option.values.some((v) => v.valueId === req.valueId)
+          ) {
+            throw new ConnectError(
+              "unknown option or value",
+              Code.InvalidArgument,
+            );
+          }
+          const options = current.map((o) =>
+            o.configOptionId === req.configOptionId
+              ? create(ConfigOptionSchema, {
+                  ...o,
+                  currentValueId: req.valueId,
+                })
+              : o,
           );
-        }
-        const options = current.map((o) =>
-          o.configOptionId === req.configOptionId
-            ? create(ConfigOptionSchema, { ...o, currentValueId: req.valueId })
-            : o,
-        );
-        append(record, { case: "configOptions", value: { options } });
-        setState(record, record.session.state, {
-          agent: withAgent(record.session.agent, (a) => {
-            a.configOptions = options;
-          }),
+          append(record, { case: "configOptions", value: { options } });
+          setState(record, record.session.state, {
+            agent: withAgent(record.session.agent, (a) => {
+              a.configOptions = options;
+            }),
+          });
         });
-        return { session: record.session };
       },
       async getAgentOptions(req) {
         await respond();
         orgFor(req.organizationId);
-        return req.vendor === AgentVendor.CLAUDE_CODE
-          ? {
-              availableModes: CLAUDE_MODES,
-              configOptions: claudeConfigOptions(),
-            }
-          : { availableModes: [], configOptions: [] };
+        if (options.failAgentOptions?.()) {
+          throw new ConnectError("agent options unavailable", Code.Unavailable);
+        }
+        return mockAgentOptions(req.vendor);
       },
       async listSessionEvents(req) {
         await respond();
@@ -1590,28 +1954,73 @@ export function createMockTransport(
       },
       async *watchSession(req, ctx: HandlerContext) {
         const record = ownSession(req.organizationId, req.sessionId);
+        if (ctx.signal.aborted) return;
         const queue = streamQueue<WatchSessionResponse>(ctx.signal);
         const listeners = transcriptListeners.get(req.sessionId) ?? new Set();
         transcriptListeners.set(req.sessionId, listeners);
         listeners.add(queue.push);
         try {
-          for (const e of record.events) {
-            if (e.sequence > req.afterSequence) {
-              yield create(WatchSessionResponseSchema, {
-                event: { case: "transcriptEvent", value: e },
-              });
-            }
+          // Capture replay before the first yield. The queue receives later
+          // updates while the client reads the stored events.
+          const replay = record.events.filter(
+            ({ sequence }) => sequence > req.afterSequence,
+          );
+          for (const event of replay) {
+            if (ctx.signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "transcriptEvent", value: event },
+            });
           }
+          if (ctx.signal.aborted) return;
           yield create(WatchSessionResponseSchema, {
             event: { case: "caughtUp", value: {} },
           });
           yield* queue.drain();
         } finally {
           listeners.delete(queue.push);
+          if (listeners.size === 0) transcriptListeners.delete(req.sessionId);
         }
       },
       async *watchSessions(req, ctx: HandlerContext) {
         orgFor(req.organizationId);
+        if (ctx.signal.aborted) return;
+        const error = options.failWatchSessions?.();
+        if (error !== undefined) {
+          throw new ConnectError("session watch failed", error);
+        }
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst ||
+            fixture === SessionRefreshFixture.CachedList)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.SnapshotFirst
+              ? waitForBrowserEvent("sandcrew:release-session-watch")
+              : undefined;
+          if (fixture !== SessionRefreshFixture.CachedList) {
+            await listSnapshotCaptured;
+          }
+          if (ctx.signal.aborted) return;
+          usedSessionRefreshFixture = true;
+          removeSession(ownSession(req.organizationId, MOCK_IDS.activeSession));
+          // Give the test a visible marker from the post-registration list.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated before registration",
+          };
+          deleteBeforeRegistration();
+          await release;
+          if (ctx.signal.aborted) return;
+          window.addEventListener(
+            "sandcrew:delete-session-after-watch",
+            () => removeSession(paused),
+            { once: true, signal: ctx.signal },
+          );
+        }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
         const listener: Listener<{
           organizationId: string;
@@ -1644,7 +2053,9 @@ export function createMockTransport(
     router.service(NotificationService, {
       async getWebPushConfig() {
         await respond();
-        return { vapidPublicKey: MOCK_VAPID_PUBLIC_KEY };
+        return {
+          vapidPublicKey: options.vapidPublicKey?.() ?? MOCK_VAPID_PUBLIC_KEY,
+        };
       },
       async registerPushSubscription(req) {
         await respond();
@@ -1654,28 +2065,35 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        const existing = pushSubscriptions.get(req.endpoint);
+        if (existing !== undefined) return { subscription: existing };
+
         const subscription = create(PushSubscriptionSchema, {
           pushSubscriptionId: uuidV7(),
           label: req.label,
           endpointOrigin: new URL(req.endpoint).origin,
           createdAt: timestampFromMs(now()),
         });
-        pushSubscriptions.push(subscription);
+        pushSubscriptions.set(req.endpoint, subscription);
         return { subscription };
       },
-      async listPushSubscriptions() {
+      async listPushSubscriptions(req) {
         await respond();
-        return { subscriptions: [...pushSubscriptions], nextPageToken: "" };
+        const { rows: subscriptions, nextPageToken } = listPage(
+          [...pushSubscriptions.values()],
+          req,
+        );
+        return { subscriptions, nextPageToken };
       },
       async deletePushSubscription(req) {
         await respond();
-        const index = pushSubscriptions.findIndex(
-          (s) => s.pushSubscriptionId === req.pushSubscriptionId,
-        );
-        if (index === -1)
-          throw new ConnectError("subscription not found", Code.NotFound);
-        pushSubscriptions.splice(index, 1);
-        return {};
+        for (const [endpoint, subscription] of pushSubscriptions) {
+          if (subscription.pushSubscriptionId === req.pushSubscriptionId) {
+            pushSubscriptions.delete(endpoint);
+            return {};
+          }
+        }
+        throw new ConnectError("subscription not found", Code.NotFound);
       },
     });
   });

@@ -1,5 +1,6 @@
 {
   "common.language": "Language",
+  "common.notifications": "Notifications",
   "common.cancel": "Cancel",
   "common.done": "Done",
   "common.copy": "Copy",
@@ -185,6 +186,7 @@
   "organizations.createDialog.submit": "Create",
   "organizations.createDialog.nameInvalid": "Enter an organization name of 1 to {max} characters.",
   "organizations.createDialog.nameLabel": "Organization name",
+  "organizations.createDialog.unconfirmed": "The organization may have been created. Close this dialog and check the organization list before trying again.",
   "setup.title": "Set up SandRun",
   "setup.stepDone": "Done",
   "setup.stepNumber": "{number}.",
@@ -303,7 +305,7 @@
   "common.column.priority": "Priority",
   "requests.title": "Requests",
   "requests.tableRegion": "Requests table",
-  "requests.description": "Each request is one GitHub Actions job, agent session or dev session. Waiting requests come first, in queue order.",
+  "requests.description": "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
   "requests.filter.allKinds": "All kinds",
   "requests.filter.showEnded": "Show ended requests",
   "requests.loading": "Loading requests",

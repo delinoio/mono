@@ -35,6 +35,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
 // Limits of the protos contract.
@@ -294,6 +295,11 @@ func validateCredentialValues(values map[sandrunv1.AgentCredential]string) error
 		for i := 0; i < len(v); i++ {
 			if v[i] < ' ' || v[i] == 0x7f {
 				return api.ErrInvalidf("invalid credentials: %s must not contain control characters", c)
+			}
+		}
+		if c == sandrunv1.AgentCredential_AGENT_CREDENTIAL_WEBHOOK_SECRET {
+			if _, err := webhook.StandardWebhookKey(v); err != nil {
+				return api.ErrInvalidf("invalid openai_codex_credentials.webhook_secret: %s", err)
 			}
 		}
 	}

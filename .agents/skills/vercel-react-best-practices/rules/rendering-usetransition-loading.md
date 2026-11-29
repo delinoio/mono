@@ -7,7 +7,7 @@ tags: rendering, transitions, useTransition, loading, state
 
 ## Use useTransition Over Manual Loading States
 
-Use `useTransition` instead of manual `useState` for loading states. This provides built-in `isPending` state and automatically manages transitions.
+Use `useTransition` when the loading indicator should cover the transition, including any async actions that React groups with it.
 
 **Incorrect (manual loading state):**
 
@@ -80,9 +80,13 @@ function SearchResults() {
 }
 ```
 
+React currently batches overlapping transitions. The request ID guard runs after the fetch settles. If the newer search response arrives first, the earlier action can keep `isPending` true until its fetch settles. The spinner can stay visible, and React can defer rendering the newer results until both actions finish.
+
+If the spinner should track only the latest request, track that request's loading state separately. Fetch outside the transition and use `startTransition` to render the latest results. Check the request ID before applying results, reporting errors, or clearing the loading state.
+
 **Benefits:**
 
-- **Automatic pending state**: No need to manually manage `setIsLoading(true/false)`
+- **Automatic pending state**: React tracks the pending state of the grouped transitions
 - **Error resilience**: Pending state correctly resets even if the transition throws
 - **Better responsiveness**: Keeps the UI responsive during updates
 - **Stale response guard**: The request id check keeps a slow earlier response from replacing newer results, and ignores the failure of a superseded request while the current request still rethrows to the error boundary

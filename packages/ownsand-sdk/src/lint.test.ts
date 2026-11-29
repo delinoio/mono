@@ -137,3 +137,31 @@ describe("ownsand-sdk lint server imports", () => {
     expect(result.stderr).toBe("");
   });
 });
+
+describe("ownsand-sdk lint console calls", () => {
+  test.each([
+    "export const value = 1;",
+    '// console.log("line comment");',
+    '/* console.log("block comment"); */',
+    `const example = 'console.log("string");';`,
+    'const example = `console.log("template");`;',
+    "const method = console.log;",
+  ])("allows %s", (source) => {
+    const result = lint({ "a.ts": `${header}\n${source}\n` });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  test.each([
+    'console.log("message");',
+    'console?.log?.("message");',
+    'console["log"]("message");',
+    'const example = `${console.log("interpolation")}`;',
+  ])("rejects %s outside test files", (source) => {
+    const content = `${header}\n${source}\n`;
+    const result = lint({ "a.ts": content });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("a.ts: the SDK must not log through console\n");
+    expect(lint({ "a.test.ts": content }).status).toBe(0);
+  });
+});

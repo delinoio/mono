@@ -253,6 +253,8 @@ describe("console configuration", () => {
     ["https://api.example.test", "https://api.example.test"],
     ["https://api.example.test/", "https://api.example.test"],
     ["http://127.0.0.1:18300/", "http://127.0.0.1:18300"],
+    ["http://[::1]", "http://[::1]"],
+    [" \thttp://[::1]:18300/ \n", "http://[::1]:18300"],
     ["HTTPS://api.example.test", "https://api.example.test"],
     ["  https://api.example.test/  ", "https://api.example.test"],
   ])("accepts the origin %s", (value, origin) => {
@@ -344,20 +346,26 @@ describe("invitation secrets", () => {
   test("removes the fragment from the address bar after reading it", () => {
     const calls: string[] = [];
     const secret = takeSecretFromAddress(
-      { hash: "#secret=osi_x", pathname: "/invitations/accept", search: "" },
+      {
+        hash: "#secret=osi_x",
+        origin: "https://ownsand.delino.io",
+        pathname: "/invitations/accept",
+        search: "",
+      },
       {
         replaceState: (_s: unknown, _t: string, url?: string | URL | null) =>
           calls.push(String(url)),
       },
     );
     expect(secret).toBe("osi_x");
-    expect(calls).toEqual(["/invitations/accept"]);
+    expect(calls).toEqual(["https://ownsand.delino.io/invitations/accept"]);
   });
 
   test("drops the stored secret only when the address carries a new one", () => {
     const history = { replaceState: () => {} };
     const at = (hash: string) => ({
       hash,
+      origin: "https://ownsand.delino.io",
       pathname: "/invitations/accept",
       search: "",
     });
@@ -805,33 +813,35 @@ describe("deviceLimitsInput", () => {
 
   test("asks for a blank field instead of sending zero", () => {
     expect(deviceLimitsInput({ ...base, vcpu: null })).toEqual({
-      error: "vCPU limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.vcpuRequired",
       field: DeviceLimitField.Vcpu,
     });
     expect(deviceLimitsInput({ ...base, memoryMib: "" })).toEqual({
-      error: "Memory limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.memoryRequired",
       field: DeviceLimitField.Memory,
     });
     expect(deviceLimitsInput({ ...base, diskGib: "  " })).toEqual({
-      error: "Disk limit is required. Enter 0 to allow none.",
+      error: "forms.deviceLimits.diskRequired",
       field: DeviceLimitField.Disk,
     });
   });
 
   test("rejects an out-of-range memory or disk limit", () => {
     expect(deviceLimitsInput({ ...base, memoryMib: "-1" })).toEqual({
-      error:
-        "Memory limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.memoryRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Memory,
     });
     expect(
       deviceLimitsInput({ ...base, diskGib: "9223372036854775808" }),
     ).toEqual({
-      error: "Disk limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.diskRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Disk,
     });
     expect(deviceLimitsInput({ ...base, diskGib: "1.5" })).toEqual({
-      error: "Disk limit must be a whole number from 0 to 9223372036854775807.",
+      error: "forms.deviceLimits.diskRange",
+      values: { max: "9223372036854775807" },
       field: DeviceLimitField.Disk,
     });
   });
@@ -909,6 +919,8 @@ describe("billing amounts", () => {
   test("shows byte counts in binary units", () => {
     expect(formatByteCount(0n)).toBe("0 B");
     expect(formatByteCount(1_000n)).toBe("1,000 B");
+    expect(formatByteCount(1_018n)).toBe("1,018 B");
+    expect(formatByteCount(1_019n)).toBe("1.00 KiB");
     // 1,023 bytes are 0.999 KiB, which shows as 1.00 KiB.
     expect(formatByteCount(1_023n)).toBe("1.00 KiB");
     expect(formatByteCount(1_024n)).toBe("1.00 KiB");
@@ -923,6 +935,7 @@ describe("billing amounts", () => {
   test("shows counts with thousands separators", () => {
     expect(formatCount(0n)).toBe("0");
     expect(formatCount(1_234_567n)).toBe("1,234,567");
+    expect(formatCount(-1_234_567n)).toBe("-1,234,567");
     expect(formatCount(9_223_372_036_854_775_807n)).toBe(
       "9,223,372,036,854,775,807",
     );

@@ -256,6 +256,33 @@ func TestInstallsRuntimeAndAdapter(t *testing.T) {
 	}
 }
 
+func TestRepairsRuntimeCacheWhenNodeIsMissing(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(initial.RuntimePath); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != initial || srv.requests.Load() != 2 || len(runner.npmRuns) != 1 {
+		t.Fatalf("recovered install %+v, %d downloads, %d npm runs", recovered, srv.requests.Load(), len(runner.npmRuns))
+	}
+	if data, err := os.ReadFile(recovered.RuntimePath); err != nil || string(data) != "#!/bin/sh\n" {
+		t.Fatalf("restored node %q: %v", data, err)
+	}
+}
+
 func TestInstallsZipRuntime(t *testing.T) {
 	archive := nodeZip(t, "node-win")
 	srv := newServer(t, archive, 0)
@@ -504,17 +531,17 @@ func TestPreinstalledRuntimeWithAnotherAdapterVersion(t *testing.T) {
 }
 
 func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
-	cases := map[string]func(prefix string){
+	cases := map[string]func(t *testing.T, prefix string){
 		// The hoisted agent has another patch version.
-		"hoisted": func(prefix string) {
+		"hoisted": func(t *testing.T, prefix string) {
 			writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(agentName)), "0.3.332")
 		},
 		// A nested copy wins over the matching hoisted one.
-		"nested": func(prefix string) {
+		"nested": func(t *testing.T, prefix string) {
 			writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(adapterName), "node_modules", filepath.FromSlash(agentName)), "0.3.330")
 		},
 		// No agent package at all.
-		"missing": func(prefix string) {
+		"missing": func(t *testing.T, prefix string) {
 			if err := os.RemoveAll(filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(agentName))); err != nil {
 				t.Fatal(err)
 			}
@@ -523,7 +550,7 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			prefix := preinstalledNode(t, "0.113.0", "0.3.331")
-			change(prefix)
+			change(t, prefix)
 			srv := newServer(t, nil, 100)
 			runner := &fakeRunner{version: "v" + testVersion}
 			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)

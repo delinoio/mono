@@ -82,7 +82,7 @@ type SyncResult struct {
 //     counts as empty unless it exceeds the manifest size limit. If the
 //     lock command finds a missing workspace, sync replans against an
 //     empty manifest.
-//  3. New and changed files and pending regular-file updates are uploaded.
+//  3. New and changed files and selected pending updates are uploaded.
 //     Manifest paths no longer listed are deleted. Guest files that are
 //     not in the manifest stay.
 //     With an older manifest that lacks UTF-8 validation, sync leaves an
@@ -102,7 +102,7 @@ type SyncResult struct {
 //     Sync checks the manifest and reads the pending update list under the lock.
 //  7. The changed files go in one tar archive next to the workspace, which
 //     the guest tar extracts into the workspace. Before apply, sync records
-//     overwrites and strict deletions of regular files in the pending list.
+//     overwrites and strict regular-file deletions in the pending list.
 //     After confirming the new manifest, sync removes the list, archive and lock.
 //
 // The deleted files are removed before the archive is extracted, so that a
@@ -110,7 +110,7 @@ type SyncResult struct {
 // held deleted files under the path of a new file are removed when they are
 // empty. A sync that stops before the new manifest is written leaves the
 // old manifest unless apply removed a stale one during workspace recovery.
-// A later sync uses the pending list to resend selected regular files even
+// A later sync uses the pending list to resend selected files and links even
 // if they match the old manifest. If the SDK loses the lock acquisition
 // stream, it releases the lock only if a recovered result confirms
 // acquisition. If the SDK loses the apply stream, it keeps the lock and
@@ -373,15 +373,12 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 
-	// Persist the union before apply can overwrite or delete a regular file
-	// that the current manifest still records.
+	// Record overwrites and strict regular-file deletions before apply can
+	// invalidate those entries in the current manifest.
 	previousCount := len(pending)
 	for _, f := range changed {
-		if f.entry.Mode == modeSymlink {
-			continue
-		}
 		switch cur.Files[f.rel].Mode {
-		case modeFile, modeExecutable:
+		case modeFile, modeExecutable, modeSymlink:
 			pending[f.rel] = struct{}{}
 		}
 	}
@@ -617,10 +614,9 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	for _, f := range local.files {
 		current[f.rel] = true
 		_, retry := pending[f.rel]
-		// Re-upload ambiguous paths and selected regular files that a
-		// previous apply may have changed without publishing the manifest.
-		if prev, ok := old.Files[f.rel]; ok && prev == f.entry && !old.ambiguousPath(f.rel) &&
-			!(retry && f.entry.Mode != modeSymlink) {
+		// Re-upload ambiguous paths and selected pending paths even when
+		// the local entry matches the last published manifest.
+		if prev, ok := old.Files[f.rel]; ok && prev == f.entry && !old.ambiguousPath(f.rel) && !retry {
 			plan.res.Skipped++
 			continue
 		}

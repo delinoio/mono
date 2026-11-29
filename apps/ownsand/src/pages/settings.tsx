@@ -26,13 +26,12 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
   Detail,
-  ErrorNotice,
   ListNoun,
   MorePagesNotice,
   PageHeader,
@@ -42,7 +41,8 @@ import {
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import { useMembers } from "../members.ts";
+import { membersBoundary, useMembers } from "../members.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -112,7 +112,7 @@ function AgentPolicy() {
     mode?: AgentVersionPolicyMode;
     version?: string;
   }>({});
-  const [versionError, setVersionError] = useState<string>();
+  const [missingVersion, setMissingVersion] = useState(false);
   const editable = can(role, Permission.ChangeAgentVersionPolicy);
   const current = policy.data?.policy;
   const mode =
@@ -130,7 +130,7 @@ function AgentPolicy() {
     event.preventDefault();
     if (saving.current) return;
     if (isPin && pinnedVersion === "") {
-      setVersionError(t("agentPolicy.versionRequired", { example: "1.4.2" }));
+      setMissingVersion(true);
       return;
     }
     saving.current = true;
@@ -141,7 +141,7 @@ function AgentPolicy() {
         pinnedVersion: isPin ? pinnedVersion : "",
       });
       setDraft({});
-      setVersionError(undefined);
+      setMissingVersion(false);
       toast.success(t("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
@@ -183,9 +183,13 @@ function AgentPolicy() {
                 value={version}
                 onValueChange={(v) => {
                   setDraft((draft) => ({ ...draft, version: v }));
-                  setVersionError(undefined);
+                  setMissingVersion(false);
                 }}
-                error={pinnedVersion === "" ? versionError : undefined}
+                error={
+                  missingVersion && pinnedVersion === ""
+                    ? t("agentPolicy.versionRequired", { example: "1.4.2" })
+                    : undefined
+                }
                 disabled={!editable || pending}
               />
             ) : null}
@@ -237,7 +241,19 @@ function OwnerActions() {
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const terminalMembersError = isTerminalError(members.error);
-  const candidates = members.members.filter((m) => m.role !== Role.OWNER);
+  const candidates = useMemo(() => {
+    const eligible = members.members
+      .filter(({ role }) => role !== Role.OWNER)
+      .map(({ displayName, userId }) => ({
+        userId,
+        name: displayName || userId,
+      }));
+    const repeatedNames = repeatedLabels(eligible.map(({ name }) => name));
+    return eligible.map(({ userId, name }) => ({
+      userId,
+      label: repeatedNames.has(name) ? `${name} (${userId})` : name,
+    }));
+  }, [members.members]);
   const selectedMember = candidates.find((m) => m.userId === target);
   const hasCompleteRoster =
     members.isLoaded &&
@@ -259,40 +275,40 @@ function OwnerActions() {
       <section className="section" aria-labelledby="transfer-title">
         <h2 id="transfer-title">{t("ownership.title")}</h2>
         <p className="muted">{t("ownership.description")}</p>
-        {terminalMembersError ? (
-          <ErrorNotice
-            error={members.error}
-            onRetry={() => void members.refetch()}
-          />
-        ) : (
-          <>
-            <div className="inline-form">
-              <Select
-                label={t("ownership.newOwner")}
-                placeholder={t("ownership.chooseMember")}
-                value={selectedMember?.userId ?? null}
-                onValueChange={(userId) => {
-                  setTarget(userId);
-                  setConfirmTransfer(false);
-                }}
-              >
-                {candidates.map((m) => (
-                  <SelectOption key={m.userId} value={m.userId}>
-                    {m.displayName || m.userId}
-                  </SelectOption>
-                ))}
-              </Select>
-              <Button
-                variant={ButtonVariant.Secondary}
-                disabled={selectedMember === undefined}
-                onClick={() => setConfirmTransfer(true)}
-              >
-                {t("ownership.transfer")}
-              </Button>
-            </div>
-            <MorePagesNotice noun={ListNoun.Members} pages={members} />
-          </>
-        )}
+        <QueryBoundary
+          query={membersBoundary(members)}
+          loading={t("members.loading")}
+        >
+          {() => (
+            <>
+              <div className="inline-form">
+                <Select
+                  label={t("ownership.newOwner")}
+                  placeholder={t("ownership.chooseMember")}
+                  value={selectedMember?.userId ?? null}
+                  onValueChange={(userId) => {
+                    setTarget(userId);
+                    setConfirmTransfer(false);
+                  }}
+                >
+                  {candidates.map((m) => (
+                    <SelectOption key={m.userId} value={m.userId}>
+                      {m.label}
+                    </SelectOption>
+                  ))}
+                </Select>
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={selectedMember === undefined}
+                  onClick={() => setConfirmTransfer(true)}
+                >
+                  {t("ownership.transfer")}
+                </Button>
+              </div>
+              <MorePagesNotice noun={ListNoun.Members} pages={members} />
+            </>
+          )}
+        </QueryBoundary>
       </section>
       <section className="section danger-zone" aria-labelledby="delete-title">
         <h2 id="delete-title">{t("deleteOrganization.title")}</h2>
@@ -315,7 +331,7 @@ function OwnerActions() {
           selectedMember === undefined
             ? t("ownership.title")
             : t("ownership.dialog.title", {
-                name: selectedMember.displayName || selectedMember.userId,
+                name: selectedMember.label,
               })
         }
         description={t("ownership.dialog.description")}

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// A 200-row render in happy-dom can take several seconds on a busy CI runner.
+// Use this timeout for waits that depend on that render until the fixtures can
+// use fewer rows or those waits reliably finish within the default timeout.
+export const HEAVY_LIST_WAIT_MS = 10_000;
+
 /**
  * The rows of a labelled list, read from the DOM: the `li` children of the
  * `ul` with the `aria-label` `label`, in document order.

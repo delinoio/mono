@@ -109,15 +109,8 @@ func TestCreateIdempotencyExpiryBoundary(t *testing.T) {
 	// clock has not moved since the first request.
 	expireOffset := 24 * time.Hour
 
-	// A request whose samples straddle the expiry. The script gives the
-	// samples of CreateSandbox in order: the billing check, the
-	// pre-transaction lookup (at the expiry, so the key reads as expired),
-	// the request's own time (one millisecond before the expiry, as if the
-	// samples were taken in the other order) and every later sample at the
-	// expiry. With one sample per request the key reads as active inside the
-	// transaction and replays. With separate samples the locked lookup reads
-	// the key as expired while the upsert still reads it as active, so the
-	// upsert matches no row and the request fails with an internal error.
+	// The unlocked lookup is at expiry, but the locked lookup uses a
+	// cutoff one millisecond earlier. The locked lookup must replay the key.
 	script.arm(expireOffset, expireOffset, expireOffset-time.Millisecond, expireOffset)
 	got, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 	if err != nil {
@@ -127,10 +120,10 @@ func TestCreateIdempotencyExpiryBoundary(t *testing.T) {
 		t.Fatalf("request with an active key: sandbox %s, want replay of %s", got.Msg.GetSandbox().GetSandboxId(), firstID)
 	}
 
-	// A request whose samples are all at the expiry reuses the key for a new
-	// sandbox, and the key then replays that sandbox.
-	script.disarm()
-	env.Clock.Advance(expireOffset)
+	// The cutoff is now exactly at expiry. Simulate a backward clock step
+	// at the reservation so the upsert would reject the reuse if it used
+	// the creation time as its cutoff.
+	script.arm(expireOffset, expireOffset, expireOffset, expireOffset, expireOffset-time.Millisecond)
 	reused, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 	if err != nil {
 		t.Fatalf("reuse after expiry: %v", err)
@@ -139,6 +132,8 @@ func TestCreateIdempotencyExpiryBoundary(t *testing.T) {
 	if reusedID == firstID {
 		t.Fatalf("reuse after expiry returned the old sandbox %s", firstID)
 	}
+	script.disarm()
+	env.Clock.Advance(expireOffset)
 	replay, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 	if err != nil || replay.Msg.GetSandbox().GetSandboxId() != reusedID {
 		t.Fatalf("replay after reuse: %v %v", replay, err)

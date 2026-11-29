@@ -30,9 +30,6 @@ const maxDeliveryIDLength = 100
 // installationStateTimeout leaves time for the database work within GitHub's 10-second delivery limit.
 const installationStateTimeout = 3 * time.Second
 
-// renameCleanupTimeout bounds the renamed-runner cleanup after a queued event.
-const renameCleanupTimeout = 2 * time.Minute
-
 // RunnerNamePrefix is the prefix of the GitHub runner name sandrun-<runner_id>.
 const RunnerNamePrefix = "sandrun-"
 
@@ -349,13 +346,10 @@ func (l *Layer) workflowJob(ctx context.Context, tx pgx.Tx, body []byte, o *outc
 			return o.ignore("labels match no runner profile")
 		}
 		o.requestID = req.ID
-		org, profileID, pool := inst.OrganizationID, req.ProfileID, inst.PoolKey()
-		o.after = append(o.after, func(ctx context.Context) {
-			ctx, cancel := context.WithTimeout(ctx, renameCleanupTimeout)
-			defer cancel()
-			_ = l.retireRenamed(ctx, org, profileID, pool) // Queued events try cleanup on a best-effort basis.
-		})
-		return nil
+		if req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+			return nil
+		}
+		return scheduleSurplusCheck(ctx, tx, inst, req.ProfileID, false)
 	case "in_progress":
 		return l.jobInProgress(ctx, tx, inst, &ev, o)
 	case "completed":
@@ -455,10 +449,7 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO github_surplus_checks (installation_id, runner_profile_id, organization_id, generation)
-		VALUES ($1, $2, $3, $4) ON CONFLICT (installation_id, runner_profile_id)
-		DO UPDATE SET generation = EXCLUDED.generation, check_after = EXCLUDED.check_after`,
-		inst.ID, req.ProfileID, inst.OrganizationID, api.NewID()); err != nil {
+	if err := scheduleSurplusCheck(ctx, tx, inst, req.ProfileID, true); err != nil {
 		return err
 	}
 	o.after = append(o.after, func(context.Context) { l.svc.WorkChanged(inst.OrganizationID) })
@@ -529,8 +520,9 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 
 // renamePool identifies the profile and pool used to select rename candidates.
 type renamePool struct {
-	profileID string
-	key       string
+	profileID    string
+	key          string
+	claimedLabel string // Set when a profile is trying to reuse this label.
 }
 
 // removeIdleRunner deletes a GITHUB_JOB runner of inst's pool with reason
@@ -683,7 +675,8 @@ func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, ru
 		// Finish retirement of this registration if GitHub already accepted
 		// removal based on a mismatch. A new registration must qualify again.
 		confirmed := removedID != 0 && reg.removed && reg.githubRunnerID == removedID
-		if !confirmed && strings.EqualFold(reg.label, label) {
+		if !confirmed && (strings.EqualFold(reg.label, label) ||
+			rename.claimedLabel != "" && !strings.EqualFold(reg.label, rename.claimedLabel)) {
 			return nil, false, nil
 		}
 	}
@@ -745,48 +738,62 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 		return o.ignore("installation not linked to this organization")
 	}
 	now := l.svc.NowUTC()
-	if login := ev.Installation.Account.Login; login != "" && login != inst.Login {
+	// Suspension deliveries use the current login from the locked GitHub lookup.
+	if login := ev.Installation.Account.Login; ev.Action != "suspend" && ev.Action != "unsuspend" && login != "" && login != inst.Login {
 		if _, err := tx.Exec(ctx, "UPDATE github_installations SET github_account_login = $2, update_time = $3 WHERE installation_id = $1", inst.ID, login, now); err != nil {
 			return err
 		}
 		inst.Login = login
 	}
 	var state sandrunv1.GitHubInstallationState
+	var noTransition string
 	switch ev.Action {
 	case "deleted":
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED
 	case "suspend":
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED
 		if inst.State == state {
-			return o.ignore("installation already suspended")
+			noTransition = "installation already suspended"
 		}
 	case "unsuspend":
-		if inst.State != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
-			return o.ignore("installation not suspended")
-		}
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE
+		if inst.State != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
+			noTransition = "installation not suspended"
+		}
 	default:
 		return o.ignore("action not handled")
 	}
 	if inst.State == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
 		return o.ignore("installation already deleted")
 	}
+	login := inst.Login
 	if state != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		// A redelivery can arrive after a newer suspension change. Read GitHub
-		// under the installation lock so concurrent deliveries cannot apply
-		// earlier state checks after later ones.
+		// For an already applied action, check GitHub only if the payload
+		// suggests that the login changed.
+		if noTransition != "" && (ev.Installation.Account.Login == "" || ev.Installation.Account.Login == login) {
+			return o.ignore(noTransition)
+		}
+		// Read GitHub under the installation lock so concurrent deliveries
+		// cannot apply earlier state and login checks after later ones.
 		lookupCtx, cancel := context.WithTimeout(ctx, installationStateTimeout)
-		suspended, err := l.gh.InstallationSuspended(lookupCtx, inst.GitHubID)
+		current, err := l.gh.InstallationState(lookupCtx, inst.GitHubID)
 		cancel()
 		if err != nil {
 			return err
 		}
-		if suspended != (state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED) {
+		if current.Suspended != (state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED) {
 			return o.ignore("suspension action disagrees with GitHub state")
 		}
+		login = current.Login
 	}
-	if _, err := tx.Exec(ctx, "UPDATE github_installations SET state = $2, update_time = $3 WHERE installation_id = $1", inst.ID, int16(state), now); err != nil {
-		return err
+	if noTransition == "" || login != inst.Login {
+		if _, err := tx.Exec(ctx, `UPDATE github_installations SET state = $2, update_time = $3, github_account_login = $4
+			WHERE installation_id = $1`, inst.ID, int16(state), now, login); err != nil {
+			return err
+		}
+	}
+	if noTransition != "" {
+		return o.ignore(noTransition)
 	}
 	if state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE {
 		return nil

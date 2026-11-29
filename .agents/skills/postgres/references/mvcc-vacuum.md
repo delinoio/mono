@@ -20,7 +20,16 @@ Use `VACUUM (TRUNCATE FALSE)` to skip tail truncation and avoid its `ACCESS EXCL
 
 ## Autovacuum Tuning
 
-Triggers when dead tuples > `Min(autovacuum_vacuum_max_threshold, autovacuum_vacuum_threshold + autovacuum_vacuum_scale_factor * reltuples)`. `autovacuum_vacuum_max_threshold` defaults to 100M (PG 18+), capping the threshold for very large tables. Also triggers on inserts exceeding `autovacuum_vacuum_insert_threshold + autovacuum_vacuum_insert_scale_factor * reltuples * pct_not_frozen` (ensures insert-only tables get frozen; PG 13+). For large/hot tables, set per-table overrides:
+Triggers when dead tuples > `Min(autovacuum_vacuum_max_threshold, autovacuum_vacuum_threshold + autovacuum_vacuum_scale_factor * reltuples)`. `autovacuum_vacuum_max_threshold` defaults to 100M (PG 18+), capping the threshold for very large tables.
+
+Insert-triggered autovacuum helps freeze tuples in insert-only tables. It triggers when the number of inserts since the last vacuum exceeds the threshold for the PostgreSQL version.
+
+- PostgreSQL 13–17 use `autovacuum_vacuum_insert_threshold + autovacuum_vacuum_insert_scale_factor * reltuples`.
+- PostgreSQL 18 uses `autovacuum_vacuum_insert_threshold + autovacuum_vacuum_insert_scale_factor * reltuples * unfrozen_fraction`.
+
+`reltuples` is the estimated number of tuples in the table. The unfrozen fraction is the fraction of table pages that are not all-frozen.
+
+For large/hot tables, set per-table overrides:
 
 - `autovacuum_vacuum_scale_factor` — default 0.2; lower to 0.01–0.05 for large tables.
 - `autovacuum_vacuum_cost_delay` — default 2 ms; set to 0 on fast storage.

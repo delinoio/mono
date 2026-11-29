@@ -9,6 +9,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import {
+  ApiKeyState,
   GuestOs,
   RequestState,
   WorkloadKind,
@@ -20,6 +21,7 @@ import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 export const MEMBER_REMOVAL_FIXTURE = "sandrun-e2e-member-removal";
 export const REMOVED_MEMBER_ID = "mock-user-lin";
 export const MEMBER_SESSION_LABEL = "member build";
+export const REMOVED_MEMBER_KEY_ID = "0193b000-0000-7000-8000-000000000092";
 
 export function memberRemovalFixture(
   createMock: (options?: MockTransportOptions) => Transport,
@@ -36,6 +38,17 @@ export function memberRemovalFixture(
   };
   const mock = createMock({
     ...options,
+    apiKeyFixtures: [
+      ...(options?.apiKeyFixtures ?? []),
+      {
+        organizationId: MOCK_IDS.acme,
+        userId: REMOVED_MEMBER_ID,
+        apiKeyId: REMOVED_MEMBER_KEY_ID,
+        name: "member fixture key",
+        state: ApiKeyState.ACTIVE,
+        createdAt: queued.queuedAt,
+      },
+    ],
     workFixtures: [
       ...(options?.workFixtures ?? []),
       {

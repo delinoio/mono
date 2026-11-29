@@ -143,7 +143,6 @@ func TestReconcilePendingAdjustmentsAfterOldReleaseGrant(t *testing.T) {
 func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	logs := f.captureAdjustmentLogs()
 	acct := f.account()
 	if code := f.webhook(paddle.EventAdjustmentCreated,
 		paddletest.Adjustment("adj_1", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
@@ -153,6 +152,7 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	if f.pendingCount() != 1 {
 		t.Fatalf("pending rows = %d", f.pendingCount())
 	}
+	logs := f.captureAdjustmentLogs()
 	pay := paddletest.Event("evt_pay_1", paddle.EventTransactionCompleted, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
 	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), pay)
@@ -262,10 +262,10 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			data := purchase(txnID, acct, tc.kind, tc.cents)
 			body := paddletest.Event(eventID, paddle.EventTransactionCompleted, eventTime, data)
 			sig := paddle.SignatureHeaderValue(whSecret, eventTime, body)
-			release := f.holdAccountLock(acct)
+			holderPID, release := f.holdAccountLock(acct)
 			status := make(chan int, 1)
 			go func() { status <- f.deliver(body, sig) }()
-			f.waitForAccountLockWait()
+			f.waitForAccountLockWait(holderPID)
 			f.clock.Set(accountingTime)
 			release()
 			if code := <-status; code != http.StatusOK {
@@ -508,12 +508,12 @@ func TestReconcilePendingAdjustmentsStopsOnCancellation(t *testing.T) {
 	f := newFixture(t)
 	first := f.seedPendingPurchase("txn_01", "refund", false)
 	f.seedPendingPurchase("txn_02", "chargeback", false)
-	release := f.holdAccountLock(first)
+	holderPID, release := f.holdAccountLock(first)
 	runCtx, cancel := context.WithCancel(ctx())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- f.s.ReconcilePendingAdjustments(runCtx) }()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 
 	cancel()
 	select {

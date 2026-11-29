@@ -136,6 +136,17 @@ const linuxOnly = { skip: process.platform !== "linux" };
 const unixOnly = { skip: !["darwin", "linux"].includes(process.platform) };
 const embedCef = '{"bundle":{"cef":{"embed":true}}}';
 
+function killFixtureGroups(...pids) {
+  for (const pid of pids) {
+    if (pid === undefined) continue;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+}
+
 test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
   const pinned = `    match self {
       Self::Wry => &[WEBKIT2GTK, GTK],
@@ -657,6 +668,77 @@ test(
   },
 );
 
+// Tauri combines CLI overrides before applying them as a JSON Merge Patch.
+function mergeFixtureConfig(base, patch, applyClears) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return patch;
+  const merged =
+    base && typeof base === "object" && !Array.isArray(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null && applyClears) delete merged[key];
+    else merged[key] = mergeFixtureConfig(merged[key], value, applyClears);
+  }
+  return merged;
+}
+
+test(
+  "retains Debian notices when the caller clears Debian or Linux settings",
+  linuxOnly,
+  (t) => {
+    const { root, run } = fixture(t);
+    const rpm = { release: "2" };
+    const base = {
+      bundle: {
+        linux: {
+          deb: { depends: ["libexample"] },
+          rpm,
+        },
+      },
+    };
+    const platform = {
+      bundle: {
+        linux: {
+          deb: { files: { "/usr/share/delidev/custom.txt": "custom.txt" } },
+        },
+      },
+    };
+    const configDir = join(root, "src-tauri");
+    writeFileSync(join(configDir, "tauri.conf.json"), JSON.stringify(base));
+    writeFileSync(
+      join(configDir, "tauri.linux.conf.json"),
+      JSON.stringify(platform),
+    );
+    const platformConfig = mergeFixtureConfig(base, platform, true);
+
+    for (const command of ["build", "bundle"]) {
+      for (const [linuxPatch, expectedRpm] of [
+        [{ deb: null }, rpm],
+        [null, undefined],
+      ]) {
+        const clear = JSON.stringify({ bundle: { linux: linuxPatch } });
+        const result = run(...debianArgs(command), "--config", clear);
+        assert.equal(result.cli, "patched");
+        const overrides = result.args.reduce(
+          (merged, arg, index, args) =>
+            arg === "--config"
+              ? mergeFixtureConfig(merged, JSON.parse(args[index + 1]), false)
+              : merged,
+          {},
+        );
+        const effective = mergeFixtureConfig(platformConfig, overrides, true);
+        assert.match(effective.build.beforeBundleCommand, /cef-notices\.mjs/);
+        const { deb, rpm: actualRpm } = effective.bundle.linux;
+        const license = "/usr/share/doc/delidev/cef/LICENSE.txt";
+        const credits = "/usr/share/doc/delidev/cef/CREDITS.html";
+        assert.deepEqual(Object.keys(deb), ["files"]);
+        assert.deepEqual(Object.keys(deb.files).sort(), [credits, license]);
+        assert.match(deb.files[license], /delidev-cef-.*\/LICENSE\.txt$/);
+        assert.match(deb.files[credits], /delidev-cef-.*\/CREDITS\.html$/);
+        assert.deepEqual(actualRpm, expectedRpm);
+      }
+    }
+  },
+);
+
 test(
   "cleans Debian notice staging on CLI exit and spawn failure",
   linuxOnly,
@@ -711,28 +793,27 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 process.stdin.resume();
 process.stdin.on("end", () => console.log(JSON.stringify({ deliveries })));
-console.log(JSON.stringify({ noticeDir }));
+console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
 `,
       );
       const wrapper = start(debianArgs(command));
       const exited = once(wrapper, "exit");
       const closed = once(wrapper, "close");
+      let completed = false;
+      let cliPid;
       t.after(async () => {
-        // Kill the fixture group even if the wrapper exits and leaves its CLI running.
-        if (wrapper.exitCode !== status) {
-          try {
-            process.kill(-wrapper.pid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
-        }
+        wrapper.stdin.destroy();
+        // An early wrapper exit can leave the CLI holding the fixture pipes open.
+        if (!completed) killFixtureGroups(cliPid, wrapper.pid);
         await closed;
       });
 
       const lines = createInterface({ input: wrapper.stdout })[
         Symbol.asyncIterator
       ]();
-      const { noticeDir } = JSON.parse((await lines.next()).value);
+      const ready = JSON.parse((await lines.next()).value);
+      cliPid = ready.cliPid;
+      const { noticeDir } = ready;
       assert.ok(existsSync(noticeDir));
       // A terminal Ctrl-C goes to the entire foreground process group.
       process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
@@ -751,6 +832,73 @@ console.log(JSON.stringify({ noticeDir }));
       });
       assert.deepEqual(await closed, [status, null]);
       assert.deepEqual(readdirSync(staging), []);
+      completed = true;
     },
   );
 }
+
+test(
+  "waits for active Linux hook processes after the CLI exits on SIGTERM",
+  { ...linuxOnly, timeout: 5000 },
+  async (t) => {
+    const { root, staging, start } = fixture(t);
+    const hook = join(root, "held-hook.mjs");
+    const hookExit = join(root, "hook-exit");
+    writeFileSync(
+      hook,
+      `import { existsSync, writeFileSync } from "node:fs";
+const [mode, hookExit] = process.argv.slice(2);
+const hold = setInterval(() => {}, 1000);
+process.on("SIGTERM", () => {
+  if (mode === "stubborn") return;
+  setTimeout(() => {
+    writeFileSync(hookExit, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
+    clearInterval(hold);
+  }, 100);
+});
+console.log(process.pid);`,
+    );
+    writeFileSync(
+      join(root, "cargo-tauri"),
+      `#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+
+const children = await Promise.all(["cooperative", "stubborn"].map(async (mode) => {
+  const child = spawn(process.execPath, [${JSON.stringify(hook)}, mode, ${JSON.stringify(hookExit)}], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await once(child.stdout, "data");
+  return child.pid;
+}));
+console.log(JSON.stringify({ cliPid: process.pid, children }));`,
+    );
+    const wrapper = start(debianArgs("bundle"));
+    const closed = once(wrapper, "close");
+    let cliPid;
+    let completed = false;
+    t.after(async () => {
+      if (!completed) killFixtureGroups(cliPid, wrapper.pid);
+      await closed;
+    });
+
+    const lines = createInterface({ input: wrapper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const ready = JSON.parse((await lines.next()).value);
+    cliPid = ready.cliPid;
+    wrapper.kill("SIGTERM");
+    assert.deepEqual(await closed, [143, null]);
+    assert.equal(readFileSync(hookExit, "utf8"), "true");
+    for (const pid of ready.children) {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        assert.equal(stat[stat.lastIndexOf(")") + 2], "Z");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    assert.deepEqual(readdirSync(staging), []);
+    completed = true;
+  },
+);

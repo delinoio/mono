@@ -10,3 +10,8 @@ packages:
   - cmds/sandrun
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
+
+patchedDependencies:
+  "@logto/react@4.1.3": patches/@logto__react@4.1.3.patch
+  "@rspress/core@2.1.3": patches/@rspress__core@2.1.3.patch
+  "@ui-sdk/core@0.1.0-beta.2": patches/@ui-sdk__core@0.1.0-beta.2.patch

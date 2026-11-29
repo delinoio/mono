@@ -470,16 +470,19 @@ export class ChatGPT {
 
 export async function completedText(response) {
   let buffer = "";
+  let previousChunkEndedWithCR = false;
   // Workaround: the live endpoint sends an empty `output` in `response.completed`
   // and delivers message items only through `response.output_item.done`. Scope:
   // this function only. Remove the fallback if completed events carry the output.
   const items = [];
   const decoder = new TextDecoder();
   for await (const chunk of response.body) {
-    buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(
-      /\r\n/gu,
-      "\n",
-    );
+    let text = decoder.decode(chunk, { stream: true });
+    if (!text) continue;
+    // A trailing CR already supplied a line ending, even if its LF arrives later.
+    if (previousChunkEndedWithCR && text.startsWith("\n")) text = text.slice(1);
+    previousChunkEndedWithCR = text.endsWith("\r");
+    buffer += text.replace(/\r\n?/gu, "\n");
     let boundary;
     while ((boundary = buffer.indexOf("\n\n")) !== -1) {
       const frame = buffer.slice(0, boundary);

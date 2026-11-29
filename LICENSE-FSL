@@ -6,8 +6,8 @@ cmds/ownsand-guest/LICENSE, which have the same text. It is kept at the
 repository root so that the repository license summary lists both licenses.
 The terms below apply only to source under servers/, cmds/ownsand-agent/ and
 cmds/ownsand-guest/. All other repository-owned content is licensed under the
-Apache License, Version 2.0; see LICENSE. Imported material keeps its original
-license and notices.
+Apache License, Version 2.0; see LICENSE-APACHE. Imported material keeps its
+original license and notices.
 
 --------------------------------------------------------------------------------
 

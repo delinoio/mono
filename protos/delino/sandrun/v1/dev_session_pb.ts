@@ -347,13 +347,16 @@ export type ListDevSessionsRequest = Message<"delino.sandrun.v1.ListDevSessionsR
   runnerProfileId: string;
 
   /**
+   * When nonempty, return only dev sessions in these states, regardless of
+   * include_ended.
+   *
    * @generated from field: repeated delino.sandrun.v1.RequestState states = 7;
    */
   states: RequestState[];
 
   /**
-   * Include terminal dev sessions. Default: only QUEUED, STARTING and
-   * RUNNING.
+   * Applies only when states is empty. If true, include terminal dev sessions.
+   * If false, return only QUEUED, STARTING and RUNNING dev sessions.
    *
    * @generated from field: bool include_ended = 8;
    */

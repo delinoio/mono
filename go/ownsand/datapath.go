@@ -124,11 +124,15 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 	if c.p2p.setupDone != nil {
 		c.p2p.setupDone()
 	}
-	// A session that the setup produced after Close is closed and never
-	// installed.
+	// Check the handle and the caller before publishing a successful setup.
 	d.mu.Lock()
 	closed := d.closed
 	if err == nil && !closed {
+		if callerErr := ctx.Err(); callerErr != nil {
+			d.mu.Unlock()
+			sess.close()
+			return nil, callerErr
+		}
 		d.sess = sess
 		d.inUse = ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER
 	}
@@ -662,17 +666,32 @@ func relayRequest[T any](g *relayGrant, msg *T) *connect.Request[T] {
 // window. A zero budget arms no such timer. The timer, not a context
 // deadline, cancels the stream, so a blocked Receive and keepalive-only
 // traffic obey the budget and Connect sends no request timeout.
-func (c *Client) stallContext(ctx context.Context, budget time.Duration) (actx context.Context, disarm func(), stop func()) {
+func (c *Client) stallContext(ctx context.Context, rec *recovery, budget time.Duration) (actx context.Context, disarm func(), stop func()) {
 	actx, cancel := context.WithCancelCause(ctx)
 	a := newActivity()
 	actx = withActivity(actx, a)
-	var timer *time.Timer
+	disarm = func() {}
 	if budget > 0 {
-		timer = time.AfterFunc(budget, func() { cancel(errRecoveryDeadline) })
-	}
-	disarm = func() {
-		if timer != nil {
+		armed := true // guarded by rec.mu
+		timer := time.AfterFunc(budget, func() {
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			// Acceptance can pause the clock before this callback runs.
+			// Disarm also prevents a stale callback after a later attempt
+			// resumes the clock.
+			if armed && rec.active && !rec.paused {
+				cancel(errRecoveryDeadline)
+			}
+		})
+		disarm = func() {
+			if timer == nil {
+				return
+			}
+			rec.mu.Lock()
+			armed = false
+			rec.mu.Unlock()
 			timer.Stop()
+			timer = nil
 		}
 	}
 	quit := make(chan struct{})

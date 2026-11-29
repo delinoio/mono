@@ -2,7 +2,6 @@
 import { create } from "@bufbuild/protobuf";
 import { FieldMaskSchema } from "@bufbuild/protobuf/wkt";
 import {
-  createConnectQueryKey,
   createQueryOptions,
   useInfiniteQuery,
   useMutation,
@@ -42,6 +41,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
+  refreshWorkSource,
   resetOrganizationWorkLists,
   useAgentIntegrations,
 } from "../api.ts";
@@ -104,7 +104,7 @@ function credentialText(
 
 type OwnSandLinkDialog =
   | { kind: "link" | "stale-replacement" }
-  | { kind: "replace"; ownsandOrganizationId: string };
+  | { kind: "replace"; target: OwnSandLinkIdentity };
 
 type OwnSandLinkIdentity = Pick<
   OwnSandLink,
@@ -181,7 +181,20 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     org?: MessageKey;
     key?: MessageKey;
   }>({});
-  const [removalTarget, setRemovalTarget] = useState<OwnSandLinkIdentity>();
+  const [removalTarget, setRemovalTarget] = useState<string>();
+  const getCachedLink = () => {
+    const { queryKey } = createQueryOptions(
+      getLink,
+      { organizationId },
+      { transport },
+    );
+    return queryClient.getQueryData<GetOwnSandLinkResponse>(queryKey)?.link;
+  };
+  const markReplacementStale = () => {
+    setDialog({ kind: "stale-replacement" });
+    setApiKey("");
+    setErrors({});
+  };
   const close = () => {
     setDialog(undefined);
     // Credential inputs are cleared, so the value exists only until it is sent.
@@ -193,7 +206,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   if (
     removalTarget !== undefined &&
     (!admin ||
-      (link.data !== undefined && !isSameOwnSandLink(removalTarget, current)))
+      (link.data !== undefined && removalTarget !== current?.ownsandLinkId))
   ) {
     setRemovalTarget(undefined);
   }
@@ -203,11 +216,9 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     // Only a returned link result can invalidate a replacement target.
     dialog?.kind === "replace" &&
     link.data !== undefined &&
-    current?.ownsandOrganizationId !== dialog.ownsandOrganizationId
+    !isSameOwnSandLink(dialog.target, current)
   ) {
-    setDialog({ kind: "stale-replacement" });
-    setApiKey("");
-    setErrors({});
+    markReplacementStale();
   }
   const replacementUnavailable = dialog?.kind === "stale-replacement";
   const replacing = dialog?.kind === "replace" || replacementUnavailable;
@@ -277,7 +288,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                     onClick={() =>
                       setDialog({
                         kind: "replace",
-                        ownsandOrganizationId: current.ownsandOrganizationId,
+                        target: current,
                       })
                     }
                   >
@@ -285,7 +296,8 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                   </Button>
                   <Button
                     variant={ButtonVariant.Danger}
-                    onClick={() => setRemovalTarget(current)}
+                    disabled={current.ownsandLinkId === ""}
+                    onClick={() => setRemovalTarget(current.ownsandLinkId)}
                   >
                     {t("integrations.ownSand.removeLink")}
                   </Button>
@@ -317,9 +329,17 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
             dialog.kind === "stale-replacement"
           )
             return;
+          // A refresh may update the cache before React displays the result.
+          if (
+            dialog.kind === "replace" &&
+            !isSameOwnSandLink(dialog.target, getCachedLink())
+          ) {
+            markReplacementStale();
+            return;
+          }
           const org =
             dialog.kind === "replace"
-              ? dialog.ownsandOrganizationId
+              ? dialog.target.ownsandOrganizationId
               : ownsandOrg.trim();
           const found: typeof errors = {};
           if (org === "") found.org = "integrations.ownSand.dialog.orgRequired";
@@ -382,18 +402,14 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
         onConfirm={async () => {
           if (!admin || removalTarget === undefined) return;
           // A refresh may update the cache before React displays the result.
-          const { queryKey } = createQueryOptions(
-            getLink,
-            { organizationId },
-            { transport },
-          );
-          const latest =
-            queryClient.getQueryData<GetOwnSandLinkResponse>(queryKey);
-          if (!isSameOwnSandLink(removalTarget, latest?.link)) {
+          if (removalTarget !== getCachedLink()?.ownsandLinkId) {
             setRemovalTarget(undefined);
             return;
           }
-          await removeLink.mutateAsync({ organizationId });
+          await removeLink.mutateAsync({
+            organizationId,
+            expectedOwnsandLinkId: removalTarget,
+          });
         }}
       />
     </section>
@@ -987,20 +1003,12 @@ function IntegrationDialog({
   const createIntegration = useMutation(
     AgentIntegrationService.method.createAgentIntegration,
     {
-      onSuccess: async (_, { organizationId }) => {
-        // Invalidation alone reuses an in-flight fetch when no page is cached.
-        // That first response may contain the list from before creation.
-        await queryClient.cancelQueries({
-          queryKey: createConnectQueryKey({
-            schema: AgentIntegrationService.method.listAgentIntegrations,
-            input: { organizationId },
-            cardinality: "infinite",
-          }),
-          fetchStatus: "fetching",
-          predicate: (query) => query.state.data === undefined,
-        });
-        await refresh();
-      },
+      onSuccess: (_, { organizationId }) =>
+        refreshWorkSource(
+          queryClient,
+          AgentIntegrationService.method.listAgentIntegrations,
+          organizationId,
+        ),
     },
   );
   const updateIntegration = useMutation(

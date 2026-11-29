@@ -36,6 +36,76 @@ func assertInvalidListFilter(t *testing.T, err error, message string) {
 	}
 }
 
+func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	profiles := sandrunv1connect.NewRunnerProfileServiceClient(http.DefaultClient, s.URL)
+	links := sandrunv1connect.NewOwnSandLinkServiceClient(http.DefaultClient, s.URL)
+	addFixtures := func(name, key string) (string, *sandrunv1.RunnerProfile, *sandrunv1.OwnSandLink) {
+		t.Helper()
+		orgID := s.AddOrganization(name).GetOrganizationId()
+		profile := s.AddDevSessionProfile(orgID, name, sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+		res, err := links.SetOwnSandLink(ctx, listTestRequest(&sandrunv1.SetOwnSandLinkRequest{
+			OrganizationId: orgID, OwnsandOrganizationId: s.newID(), OwnsandApiKey: key,
+		}))
+		if err != nil {
+			t.Fatalf("set OwnSand link for %s: %v", name, err)
+		}
+		return orgID, profile, res.Msg.GetLink()
+	}
+	target, targetProfile, targetLink := addFixtures("target", "target-fixture-key")
+	control, controlProfile, controlLink := addFixtures("control", "control-fixture-key")
+	if link, key := s.OwnSandLink(target); !proto.Equal(link, targetLink) || key != "target-fixture-key" {
+		t.Fatal("target OwnSand link or key missing before deletion")
+	}
+	if _, err := orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: target})); err != nil {
+		t.Fatalf("delete organization: %v", err)
+	}
+
+	if _, err := profiles.GetRunnerProfile(ctx, listTestRequest(&sandrunv1.GetRunnerProfileRequest{
+		OrganizationId: target, RunnerProfileId: targetProfile.GetRunnerProfileId(),
+	})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("get target runner profile: got %v, want not_found", err)
+	}
+	if _, err := profiles.ListRunnerProfiles(ctx, listTestRequest(&sandrunv1.ListRunnerProfilesRequest{
+		OrganizationId: target,
+	})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list target runner profiles: got %v, want not_found", err)
+	}
+	if link, key := s.OwnSandLink(target); link != nil || key != "" {
+		t.Error("target OwnSand link or key still visible after deletion")
+	}
+	s.mu.Lock()
+	_, targetKeyStored := s.linkKeys[target]
+	s.mu.Unlock()
+	if targetKeyStored {
+		t.Error("target OwnSand key still stored after deletion")
+	}
+
+	gotProfile, err := profiles.GetRunnerProfile(ctx, listTestRequest(&sandrunv1.GetRunnerProfileRequest{
+		OrganizationId: control, RunnerProfileId: controlProfile.GetRunnerProfileId(),
+	}))
+	if err != nil || !proto.Equal(gotProfile.Msg.GetProfile(), controlProfile) {
+		t.Errorf("get control runner profile: got %v, %v, want original profile", gotProfile, err)
+	}
+	gotList, err := profiles.ListRunnerProfiles(ctx, listTestRequest(&sandrunv1.ListRunnerProfilesRequest{
+		OrganizationId: control,
+	}))
+	if err != nil {
+		t.Fatalf("list control runner profiles: %v", err)
+	}
+	if list := gotList.Msg.GetProfiles(); len(list) != 1 || !proto.Equal(list[0], controlProfile) {
+		t.Errorf("control runner profiles = %v, want only the original profile", list)
+	}
+	if link, key := s.OwnSandLink(control); !proto.Equal(link, controlLink) || key != "control-fixture-key" {
+		t.Error("control OwnSand link or key changed after deletion")
+	}
+}
+
 func TestListRunnerProfilesFilters(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
@@ -460,6 +530,56 @@ func TestListRunnersFilters(t *testing.T) {
 			assertInvalidListFilter(t, err, "invalid states: must be a defined RunnerState value")
 		}
 	}
+}
+
+func TestCreateApiKeyName(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("test").GetOrganizationId()
+	client := sandrunv1connect.NewApiKeyServiceClient(http.DefaultClient, s.URL)
+
+	for _, tc := range []struct {
+		label   string
+		name    string
+		wantErr string
+	}{
+		{label: "64 ASCII", name: strings.Repeat("a", 64)},
+		{label: "65 ASCII", name: strings.Repeat("a", 65), wantErr: "invalid name: must be at most 64 characters"},
+		{label: "64 Hangul", name: strings.Repeat("한", 64)},
+		{label: "65 Hangul", name: strings.Repeat("한", 65), wantErr: "invalid name: must be at most 64 characters"},
+		{label: "preserve surrounding spaces", name: "  한  "},
+		{label: "empty", wantErr: "invalid name: is required"},
+		{label: "whitespace only", name: " \t\u3000", wantErr: "invalid name: is required"},
+		{label: "C0 control", name: "a\x1fb", wantErr: "invalid name: must not contain control characters"},
+		{label: "DEL control", name: "a\x7fb", wantErr: "invalid name: must not contain control characters"},
+		{label: "C1 control", name: "a\u0085b", wantErr: "invalid name: must not contain control characters"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			res, err := client.CreateApiKey(t.Context(), listTestRequest(&sandrunv1.CreateApiKeyRequest{
+				OrganizationId: org, Name: tc.name,
+			}))
+			if tc.wantErr != "" {
+				assertInvalidListFilter(t, err, tc.wantErr)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Msg.GetApiKey().GetName(); got != tc.name {
+				t.Errorf("created key name = %q, want %q", got, tc.name)
+			}
+		})
+	}
+
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		// The protobuf codec rejects invalid UTF-8 before it reaches the handler.
+		service := &apiKeyService{s: s}
+		_, err := service.CreateApiKey(t.Context(), connect.NewRequest(&sandrunv1.CreateApiKeyRequest{
+			OrganizationId: org, Name: "a\xffb",
+		}))
+		assertInvalidListFilter(t, err, "invalid name: must be valid UTF-8")
+	})
 }
 
 func TestCreateApiKeyExpiry(t *testing.T) {

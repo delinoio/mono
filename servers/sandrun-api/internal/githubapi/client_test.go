@@ -5,10 +5,14 @@ package githubapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,6 +23,8 @@ import (
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 func newClient(t *testing.T) (*githubapi.Client, *githubfake.Fake, *bytes.Buffer) {
@@ -50,6 +56,131 @@ func TestSignature(t *testing.T) {
 	}
 }
 
+func TestAppJWT(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return time.Unix(1_800_000_000, 0) }
+	f := githubfake.New(now)
+	t.Cleanup(f.Server.Close)
+	c := githubapi.New(f.Config(), f.Server.Client(), slog.New(slog.DiscardHandler), now)
+
+	raw, err := c.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := base64.RawURLEncoding.DecodeString(strings.SplitN(raw, ".", 2)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]string
+	if err := json.Unmarshal(header, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 2 || fields["alg"] != "RS256" || fields["typ"] != "JWT" {
+		t.Fatalf("unexpected protected header: %s", header)
+	}
+
+	var claims map[string]json.RawMessage
+	if err := token.Claims(&f.PrivateKey.PublicKey, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 3 || string(claims["iss"]) != fmt.Sprintf("%q", f.ClientID) ||
+		string(claims["iat"]) != "1799999940" || string(claims["exp"]) != "1800000540" {
+		t.Fatalf("unexpected claims: %s", claims)
+	}
+}
+
+type appJWTTestTransport func(*http.Request) (*http.Response, error)
+
+func (trip appJWTTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return trip(req)
+}
+
+func TestFakeRejectsInvalidAppJWT(t *testing.T) {
+	t.Parallel()
+	const unixNow = 1_800_000_000
+	now := func() time.Time { return time.Unix(unixNow, 0) }
+	f := githubfake.New(now)
+	t.Cleanup(f.Server.Close)
+	f.AddInstallation(1, "acme", "Organization")
+	f.ClientSecret = strings.Repeat("s", 32)
+	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	date := func(sec int64) *jwt.NumericDate { return jwt.NewNumericDate(time.Unix(sec, 0)) }
+	claims := jwt.Claims{Issuer: f.ClientID, IssuedAt: date(unixNow - 60), Expiry: date(unixNow + 540)}
+	sign := func(alg jose.SignatureAlgorithm, key any, claims jwt.Claims) string {
+		t.Helper()
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := encode([]byte(`{"alg":"none"}`)) + "." + encode(payload) + "."
+	rs256 := func(iss string, iat, exp *jwt.NumericDate) string {
+		return sign(jose.RS256, f.PrivateKey, jwt.Claims{Issuer: iss, IssuedAt: iat, Expiry: exp})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"wrong RSA key", "Bearer " + sign(jose.RS256, otherKey, claims)},
+		{"HS256", "Bearer " + sign(jose.HS256, []byte(f.ClientSecret), claims)},
+		{"RS384", "Bearer " + sign(jose.RS384, f.PrivateKey, claims)},
+		{"unsigned", "Bearer " + unsigned},
+		{"wrong issuer", "Bearer " + rs256("another-client", claims.IssuedAt, claims.Expiry)},
+		{"expired", "Bearer " + rs256(f.ClientID, claims.IssuedAt, date(unixNow))},
+		{"lifetime exceeds limit", "Bearer " + rs256(f.ClientID, claims.IssuedAt, date(unixNow+541))},
+		{"future issue time", "Bearer " + rs256(f.ClientID, date(unixNow+1), claims.Expiry)},
+		{"missing issue time", "Bearer " + rs256(f.ClientID, nil, claims.Expiry)},
+		{"missing expiry", "Bearer " + rs256(f.ClientID, claims.IssuedAt, nil)},
+		{"malformed", "Bearer abc"},
+		{"missing bearer prefix", rs256(f.ClientID, claims.IssuedAt, claims.Expiry)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := f.Server.Client()
+			client := &http.Client{Transport: appJWTTestTransport(func(req *http.Request) (*http.Response, error) {
+				req = req.Clone(req.Context())
+				req.Header.Set("Authorization", tc.header)
+				resp, err := httpClient.Do(req)
+				if err != nil {
+					return nil, err
+				}
+				var body struct {
+					Message string `json:"message"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					t.Errorf("decode fake response: %v", err)
+				}
+				if resp.StatusCode != http.StatusUnauthorized || body.Message != "bad jwt" {
+					t.Errorf("got HTTP %d with message %q, want HTTP 401 with message bad jwt", resp.StatusCode, body.Message)
+				}
+				return resp, nil
+			})}
+			c := githubapi.New(f.Config(), client, slog.New(slog.DiscardHandler), now)
+			if _, err := c.InstallationState(t.Context(), 1); githubapi.StatusOf(err) != http.StatusUnauthorized {
+				t.Fatalf("InstallationState returned %v, want HTTP 401", err)
+			}
+		})
+	}
+}
+
 func TestInstallationTokenCache(t *testing.T) {
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
@@ -71,13 +202,80 @@ func TestInstallationTokenCache(t *testing.T) {
 	}
 }
 
-func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
+func TestFakeInstallationTokenExpiry(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 123000000, time.UTC)
+	clock := func() time.Time { return now }
+	f := githubfake.New(clock)
+	t.Cleanup(f.Server.Close)
+	f.AddInstallation(1, "acme", "Organization")
+
+	httpClient := f.Server.Client()
+	c := githubapi.New(f.Config(), httpClient, slog.New(slog.DiscardHandler), clock)
+	jwt, err := c.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.Server.URL+"/app/installations/1/access_tokens", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("token issuance status = %d, want %d", resp.StatusCode, http.StatusCreated)
+	}
+	var issued struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued.Token == "" || issued.ExpiresAt.IsZero() {
+		t.Fatal("token response is missing the token or its expiry")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+		status int
+	}{
+		{"before", -time.Nanosecond, http.StatusOK},
+		{"at", 0, http.StatusUnauthorized},
+		{"after", time.Nanosecond, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.Update(func() { now = issued.ExpiresAt.Add(tc.offset) })
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+"/orgs/acme/actions/runner-groups", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+issued.Token)
+			resp, err := httpClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.status {
+				t.Fatalf("runner groups status = %d, want %d", resp.StatusCode, tc.status)
+			}
+			t.Logf("runner groups returned HTTP %d", resp.StatusCode)
+		})
+	}
+}
+
+func TestInstallationStateUsesAppJWT(t *testing.T) {
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
 	for _, want := range []bool{false, true, false} {
 		f.SetSuspended(1, want)
-		got, err := c.InstallationSuspended(t.Context(), 1)
-		if err != nil || got != want {
+		got, err := c.InstallationState(t.Context(), 1)
+		if err != nil || got.Suspended != want || got.Login != "acme" {
 			t.Fatalf("installation suspended = %v, error = %v, want %v", got, err, want)
 		}
 	}
@@ -105,8 +303,8 @@ func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 
 	for _, suspended := range []bool{false, true, false} {
 		f.SetSuspended(501, suspended)
-		got, err := c.InstallationSuspended(t.Context(), 501)
-		if err != nil || got != suspended {
+		got, err := c.InstallationState(t.Context(), 501)
+		if err != nil || got.Suspended != suspended || got.Login != "acme" {
 			t.Fatalf("app lookup suspended = %v, error = %v, want %v", got, err, suspended)
 		}
 		list, err := c.UserInstallations(t.Context(), token)
@@ -127,16 +325,18 @@ func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 	}
 }
 
-func TestInstallationSuspendedRejectsUnverifiableState(t *testing.T) {
+func TestInstallationStateRejectsUnverifiableResponse(t *testing.T) {
 	_, f, _ := newClient(t)
 	for _, tc := range []struct {
 		name string
 		body string
 	}{
-		{"missing state", `{"id":1}`},
-		{"invalid timestamp", `{"id":1,"suspended_at":"invalid"}`},
-		{"invalid type", `{"id":1,"suspended_at":false}`},
-		{"wrong installation", `{"id":2,"suspended_at":null}`},
+		{"missing state", `{"id":1,"account":{"login":"acme"}}`},
+		{"invalid timestamp", `{"id":1,"account":{"login":"acme"},"suspended_at":"invalid"}`},
+		{"invalid type", `{"id":1,"account":{"login":"acme"},"suspended_at":false}`},
+		{"wrong installation", `{"id":2,"account":{"login":"acme"},"suspended_at":null}`},
+		{"missing login", `{"id":1,"account":{},"suspended_at":null}`},
+		{"blank login", `{"id":1,"account":{"login":" "},"suspended_at":null}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -146,7 +346,7 @@ func TestInstallationSuspendedRejectsUnverifiableState(t *testing.T) {
 			cfg := f.Config()
 			cfg.APIOrigin = upstream.URL
 			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
-			if _, err := c.InstallationSuspended(t.Context(), 1); err == nil {
+			if _, err := c.InstallationState(t.Context(), 1); err == nil {
 				t.Fatal("accepted unverifiable installation state")
 			}
 		})
@@ -480,6 +680,120 @@ func TestOAuth(t *testing.T) {
 	}
 	if got := c.InstallURL("s t"); got != f.Server.URL+"/apps/sandrun-test/installations/new?state=s+t" {
 		t.Fatalf("install url = %s", got)
+	}
+}
+
+func TestFakeUserInstallationsPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddCode("pagination-code", "octo")
+	token, err := c.ExchangeCode(t.Context(), "pagination-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.AddInstallation(102, "private", "Organization", "someone")
+	if list, err := c.UserInstallations(t.Context(), token); err != nil || len(list) != 0 {
+		t.Fatalf("empty listing: got %d installations, error %v", len(list), err)
+	}
+	for id := int64(101); id >= 1; id-- {
+		f.AddInstallation(id, fmt.Sprintf("org-%d", id), "Organization", "octo")
+	}
+	f.SetSuspended(101, true)
+
+	list, err := c.UserInstallations(t.Context(), token)
+	if err != nil || len(list) != 101 {
+		t.Fatalf("got %d installations, error %v, want 101 installations", len(list), err)
+	}
+	if last := list[100]; last.ID != 101 || last.SuspendedAt == nil {
+		t.Errorf("last installation = %+v, want suspended installation 101", last)
+	}
+	if calls := f.Calls("list_user_installations"); calls != 3 {
+		t.Errorf("list requests = %d, want 1 for the empty list and 2 for 101 installations", calls)
+	}
+	checkFakeListPages(t, f, "/user/installations", token, "installations")
+}
+
+func TestFakeRunnerGroupsPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	inst := f.AddInstallation(1, "acme", "Organization")
+	f.Update(func() { inst.Groups = nil })
+	if list, err := c.RunnerGroups(t.Context(), 1, "acme"); err != nil || len(list) != 0 {
+		t.Fatalf("empty listing: got %d runner groups, error %v", len(list), err)
+	}
+	f.Update(func() {
+		for id := int64(1); id <= 101; id++ {
+			inst.Groups = append(inst.Groups, githubapi.RunnerGroup{ID: id, Name: fmt.Sprintf("group-%d", id)})
+		}
+	})
+
+	list, err := c.RunnerGroups(t.Context(), 1, "acme")
+	if err != nil || len(list) != 101 {
+		t.Fatalf("got %d runner groups, error %v, want 101 runner groups", len(list), err)
+	}
+	if last := list[100]; last.ID != 101 || last.Name != "group-101" {
+		t.Errorf("last runner group = %+v, want group-101", last)
+	}
+	if calls := f.Calls("list_runner_groups"); calls != 3 {
+		t.Errorf("list requests = %d, want 1 for the empty list and 2 for 101 runner groups", calls)
+	}
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
+}
+
+func checkFakeListPages(t *testing.T, f *githubfake.Fake, path, token, listKey string) {
+	t.Helper()
+	for _, tt := range []struct {
+		query string
+		first int64
+		count int
+	}{
+		{query: "page=1&per_page=100", first: 1, count: 100},
+		{query: "page=2&per_page=100", first: 101, count: 1},
+		{query: "page=3&per_page=100"},
+		{query: fmt.Sprintf("page=%d&per_page=100", math.MaxInt)},
+		{query: "page=2&per_page=2", first: 3, count: 2},
+		{query: "", first: 1, count: 30},
+		{query: "page=0&per_page=-1", first: 1, count: 30},
+		{query: "page=1&per_page=101", first: 1, count: 100},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+path+"?"+tt.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := f.Server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			var envelope map[string]json.RawMessage
+			if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+				t.Fatal(err)
+			}
+			var total int
+			if err := json.Unmarshal(envelope["total_count"], &total); err != nil || total != 101 {
+				t.Errorf("total_count = %d, error %v, want 101", total, err)
+			}
+			var items []struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal(envelope[listKey], &items); err != nil || items == nil || len(items) != tt.count {
+				t.Fatalf("%s = %s, error %v, want an array of %d items", listKey, envelope[listKey], err, tt.count)
+			}
+			for i, item := range items {
+				if want := tt.first + int64(i); item.ID != want {
+					t.Fatalf("item %d ID = %d, want %d", i, item.ID, want)
+				}
+			}
+		})
 	}
 }
 

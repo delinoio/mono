@@ -113,13 +113,21 @@ type DeletionHook struct {
 	InTx    func(ctx context.Context, tx pgx.Tx, orgID, profileID string) (afterCommit func(context.Context), err error)
 }
 
+// GitHubLabelClaim retires registrations before a GitHub profile claims a
+// name. Check runs in the transaction after the unique profile name is written.
+type GitHubLabelClaim struct {
+	Prepare func(context.Context, *Profile) error
+	Check   func(context.Context, pgx.Tx, *Profile) error
+}
+
 // Profiles stores runner profiles.
 type Profiles struct {
-	svc          *api.Service
-	links        *link.Links
-	integrations *integration.Store
-	rules        Rules
-	hooks        []DeletionHook
+	svc              *api.Service
+	links            *link.Links
+	integrations     *integration.Store
+	rules            Rules
+	hooks            []DeletionHook
+	githubLabelClaim GitHubLabelClaim
 }
 
 // Register mounts RunnerProfileService with the validation rules.
@@ -131,6 +139,23 @@ func Register(r *app.Registry, links *link.Links, integrations *integration.Stor
 
 // OnDeletion registers a deletion hook.
 func (ps *Profiles) OnDeletion(h DeletionHook) { ps.hooks = append(ps.hooks, h) }
+
+// OnGitHubLabelClaim registers the GitHub layer's name claim checks.
+func (ps *Profiles) OnGitHubLabelClaim(h GitHubLabelClaim) { ps.githubLabelClaim = h }
+
+func (ps *Profiles) prepareGitHubLabelClaim(ctx context.Context, p *Profile, claim bool) error {
+	if claim && ps.githubLabelClaim.Prepare != nil {
+		return ps.githubLabelClaim.Prepare(ctx, p)
+	}
+	return nil
+}
+
+func (ps *Profiles) checkGitHubLabelClaim(ctx context.Context, tx pgx.Tx, p *Profile, claim bool) error {
+	if claim && ps.githubLabelClaim.Check != nil {
+		return ps.githubLabelClaim.Check(ctx, tx, p)
+	}
+	return nil
+}
 
 const profileColumns = `runner_profile_id::text, organization_id::text, name, workload_kind, COALESCE(agent_integration_id::text, ''), workspace_path,
 	guest_os, COALESCE(base_image, 0), COALESCE(ownsand_template_id::text, ''), vcpu_count, memory_mib, disk_gib, network_mode,
@@ -328,10 +353,8 @@ func (ps *Profiles) vendorOf(ctx context.Context, q db.Querier, p *Profile) (san
 }
 
 // checkTemplate checks the guest OS of a template source with OwnSand when
-// the organization has an ACTIVE link. Without one, the template is checked
-// when a runner starts: OwnSand then fails the sandbox creation with
-// failed_precondition and the request ends with NO_ELIGIBLE_DEVICE or the
-// start fails.
+// the organization has an ACTIVE link. The dispatcher checks the template
+// again with the active link before provisioning a runner.
 func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 	if p.TemplateID == "" {
 		return nil
@@ -412,6 +435,10 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 		return nil, s.Internal(ctx, "create runner profile", err)
 	}
 	p.ID = api.NewID()
+	claim := p.GitHubLabel() != ""
+	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
+		return nil, s.Internal(ctx, "prepare GitHub label claim", err)
+	}
 	now := s.NowUTC()
 	p.CreateTime, p.UpdateTime = now, now
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -419,6 +446,9 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 			return err
 		}
 		if err := insert(ctx, tx, p); err != nil {
+			return err
+		}
+		if err := ps.checkGitHubLabelClaim(ctx, tx, p, claim); err != nil {
 			return err
 		}
 		return s.WriteAudit(ctx, tx, api.AuditEvent{
@@ -604,6 +634,10 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 			return nil, err
 		}
 	}
+	claim := p.GitHubLabel() != "" && p.Name != snapshot.Name
+	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
+		return nil, err
+	}
 	p.UpdateTime = s.NowUTC()
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
@@ -631,6 +665,9 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 			return api.ErrAlreadyExists("a runner profile with this name exists")
 		}
 		if err != nil {
+			return err
+		}
+		if err := ps.checkGitHubLabelClaim(ctx, tx, p, claim); err != nil {
 			return err
 		}
 		return s.WriteAudit(ctx, tx, api.AuditEvent{

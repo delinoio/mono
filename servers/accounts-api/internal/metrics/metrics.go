@@ -170,9 +170,9 @@ func (l *acceptErrorListener) acceptErr() error {
 }
 
 // Serve serves handler, the Prometheus exposition of the metrics, on listener
-// until ctx is done. On cancellation it drains active requests and closes any
-// remaining connections if the drain deadline expires. It returns any shutdown
-// or unexpected listener errors.
+// until cancellation or a listener error. On cancellation it drains active
+// requests. If the drain fails or the listener stops first, Serve closes any
+// remaining connections before returning the error.
 func Serve(ctx context.Context, listener net.Listener, handler http.Handler, logger *slog.Logger) error {
 	srv := &http.Server{
 		Handler:           handler,
@@ -188,13 +188,16 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler, log
 	logger.Info("metrics_listener_started", slog.String("addr", listener.Addr().String()))
 	select {
 	case err := <-errc:
+		if closeErr := srv.Close(); closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
 		return err
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	err := srv.Shutdown(shutdownCtx)
-	if errors.Is(err, context.DeadlineExceeded) {
+	if err != nil {
 		err = errors.Join(err, srv.Close())
 	}
 	serveErr := <-errc

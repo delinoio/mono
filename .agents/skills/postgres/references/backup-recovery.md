@@ -16,7 +16,23 @@ A full `pg_basebackup` copies the entire database cluster and can be faster for 
 
 For a move between hardware architectures, such as x86_64 to ARM64, use the [logical backup and restore procedure](#logical-backups-pg_dump). [PostgreSQL SQL dump documentation](https://www.postgresql.org/docs/18/backup-dump.html)
 
-Flags: `-Ft -z -P` for compressed tar with progress. Manual alternative (complex; `pg_basebackup` stays the primary path): call `pg_backup_start()`, copy PGDATA **and the data of every external tablespace**, archiving symbolic links as links rather than following them, then call `pg_backup_stop()` in the same session that called `pg_backup_start()`. `pg_backup_stop()` returns three fields; save the second field byte for byte as `backup_label` and the third field byte for byte as `tablespace_map` (only if it is nonempty), both in the backup root. WAL archiving must be working so that every WAL segment from the backup start through the backup stop is archived. See [Making a Base Backup Using the Low Level API](https://www.postgresql.org/docs/current/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP).
+Prefer `pg_basebackup` for physical backups. Use `-Ft -z -P` for compressed tar with progress.
+
+For a manual backup on PostgreSQL 15 or later, start the backup with a label that identifies it.
+
+```sql
+SELECT pg_backup_start('my-base-backup');
+```
+
+Copy PGDATA **and the data of every external tablespace**. Archive symbolic links as links. Keep the same database session open through the file copy, then run this command in that session.
+
+```sql
+SELECT * FROM pg_backup_stop();
+```
+
+The command returns one row with three fields. Write the second field byte for byte to `backup_label` in the backup root. If the third field is nonempty, write it byte for byte to `tablespace_map` in the backup root. Make sure the archive contains every WAL segment from the backup start through the backup stop. [PostgreSQL low-level base backup procedure](https://www.postgresql.org/docs/current/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP)
+
+On PostgreSQL 14 or earlier, use `pg_basebackup` or follow the nonexclusive backup procedure in the manual for your server version where available. [PostgreSQL 14 nonexclusive low-level base backup procedure](https://www.postgresql.org/docs/14/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP-NONEXCLUSIVE)
 
 ### Verify a physical backup
 
@@ -39,7 +55,11 @@ pg_verifybackup /path/to/plain-backup
 ```
 
 ## PITR (Point-in-Time Recovery)
-Requires base backup + continuous WAL archiving. Restores to any timestamp, transaction, or named restore point. Without PITR: restore only to backup time (potentially lose hours). With PITR: RPO = minutes. `archive_command` must return 0 ONLY when file is safely stored—premature 0 = data loss risk. `wal_level` must be `replica` or `logical` (not `minimal`).
+Requires base backup + continuous WAL archiving. Restores to any timestamp, transaction, or named restore point. Without PITR: restore only to backup time (potentially lose hours). For archive-based PITR, assess the recovery point objective (RPO) using the measured delay from transaction commit to durable storage of the WAL needed to recover that commit. `archive_command` must return 0 ONLY when file is safely stored—premature 0 = data loss risk. `wal_level` must be `replica` or `logical` (not `minimal`).
+
+PostgreSQL archives only completed WAL segments. With the default `archive_timeout = 0`, a low-write primary can leave committed transactions in an unfinished segment for a long time. If the primary loses its local WAL, recovery from the archive can only reach the latest point covered by a continuous sequence of durably archived WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT)
+
+A positive `archive_timeout` can force a switch after the configured interval if there has been database activity. When there has been WAL activity since the last switch, `pg_switch_wal()` can complete the current segment immediately. A switch makes the completed segment eligible for archiving. Monitor `pg_stat_archiver` for failures and verify when the required WAL reaches durable archive storage. If delivery fails, the archive recovery point stays at the last point covered by durable WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT) · [PostgreSQL backup control functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-BACKUP)
 
 ## WAL Archiving
 `archive_mode=on` plus an `archive_command` (or `archive_library`) that honors this contract. Prefer a dedicated archiver (pgBackRest, WAL-G or Barman) over a hand-written one-liner. **Do not use `test ! -f /archive/%f && cp %p /archive/%f`**: `cp` returning does not mean the data is durable, and the existence check treats every retry as a failure, even when an earlier attempt copied identical bytes, so archiving can stall on a file that is already stored. A custom archive script must follow these steps.
@@ -61,7 +81,9 @@ Requires base backup + continuous WAL archiving. Restores to any timestamp, tran
 | WAL-G | Cloud-native, S3/GCS/Azure |
 
 ## RPO/RTO
-Logical only: RPO = backup interval (hours); RTO = hours. PITR: RPO = minutes; RTO = hours. Synchronous replication: RPO = 0; RTO = seconds to minutes (failover).
+- Logical only: RPO = backup interval (hours). RTO = hours.
+- Archive-based PITR: Assess RPO from the measured commit-to-durable-archive delay, including the wait for WAL segment completion and any delay in archive delivery. RTO = hours.
+- Synchronous replication: RPO = 0. RTO = seconds to minutes (failover).
 
 ## Operational Rules
 - [Verify physical backup integrity](#verify-a-physical-backup) with `pg_verifybackup` (PG 13+)

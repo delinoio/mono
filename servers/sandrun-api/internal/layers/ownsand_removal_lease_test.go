@@ -38,7 +38,7 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 			var replicaLayers layers.Layers
 			replica := w.replica(t, &replicaLayers, false)
 			ctx := t.Context()
-			claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID)
+			claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
 			if err != nil || !claim.HasLink() {
 				t.Fatalf("claim the link without starting cleanup: %v", err)
 			}
@@ -331,8 +331,13 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 						if err := <-result; err != nil {
 							t.Fatalf("finalize after the former renewal timeout: %v", err)
 						}
-						if err := <-afterCommit; err != nil {
-							t.Fatal(err)
+						select {
+						case err := <-afterCommit:
+							if err != nil {
+								t.Fatal(err)
+							}
+						case <-ctx.Done():
+							t.Fatalf("waiting for the post-commit callback: %v", ctx.Err())
 						}
 						w.checkRemoved(t)
 						if rpc.audit == sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED {

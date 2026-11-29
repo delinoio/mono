@@ -74,6 +74,7 @@ func TestCreateInvitationUsesTimeAfterRateLimitLocks(t *testing.T) {
 						created, err = createInvitation(owner, accountID, addr)
 						return err
 					})
+					assertInvitationCreationAuditCount(t, env, seedAccountID, limit.count)
 					if !scenario.rollover {
 						wantRateLimited(t, err)
 						assertInvitationCounts(t, env, accountID, limit.count, 0, limit.count)
@@ -104,6 +105,7 @@ func TestCreateInvitationKeepsPendingDuplicateErrorAtRecipientLimit(t *testing.T
 
 	_, err := createInvitation(owner, accountID, addr)
 	wantCode(t, err, connect.CodeAlreadyExists)
+	assertInvitationCreationAuditCount(t, env, otherAccountID, rateEmailLimit-1)
 	assertInvitationCounts(t, env, accountID, rateEmailLimit, 1, rateEmailLimit)
 }
 
@@ -138,11 +140,16 @@ func assertInvitationCounts(t *testing.T, env *testenv.Env, accountID string, in
 	if got := totalInvitationRows(t, env); got != invitations {
 		t.Errorf("invitation rows = %d, want %d", got, invitations)
 	}
-	if got := auditRowCount(t, env, accountID, api.AuditInvitationCreated); got != audits {
-		t.Errorf("creation audit rows = %d, want %d", got, audits)
-	}
+	assertInvitationCreationAuditCount(t, env, accountID, audits)
 	if got := len(env.Email.Messages()); got != emails {
 		t.Errorf("emails = %d, want %d", got, emails)
+	}
+}
+
+func assertInvitationCreationAuditCount(t *testing.T, env *testenv.Env, accountID string, want int) {
+	t.Helper()
+	if got := auditRowCount(t, env, accountID, api.AuditInvitationCreated); got != want {
+		t.Errorf("account %s creation audit rows = %d, want %d", accountID, got, want)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -25,13 +26,12 @@ func (timeoutError) Temporary() bool { return true }
 // dialRecorder is an http.Client transport that fails the first failures
 // connection attempts with err and then connects to the real server. It
 // disables keep-alive, so every request dials, and records when each dial
-// started. onDial, when set, runs at the end of each failed dial.
+// started.
 type dialRecorder struct {
 	mu       sync.Mutex
 	starts   []time.Time
 	failures int
 	err      error
-	onDial   func(n int)
 }
 
 func (d *dialRecorder) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -40,9 +40,6 @@ func (d *dialRecorder) dialContext(ctx context.Context, network, addr string) (n
 	n := len(d.starts)
 	d.mu.Unlock()
 	if n <= d.failures {
-		if d.onDial != nil {
-			d.onDial(n)
-		}
 		return nil, d.err
 	}
 	var dialer net.Dialer
@@ -140,18 +137,49 @@ func TestPollTokenDialTimeoutExpiryDuringBackoffSendsNoRequest(t *testing.T) {
 }
 
 func TestPollTokenDialTimeoutCallerCancelDuringBackoffReturnsCallerError(t *testing.T) {
-	srv := tokenServer(t, "")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	rec := &dialRecorder{failures: 10, err: dialTimeout(), onDial: func(int) { cancel() }}
-	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
-	_, err := cfg.PollToken(ctx, &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, time.Millisecond)
-	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrExpired) {
-		t.Fatalf("got %v", err)
-	}
-	if n := len(rec.dials()); n != 1 {
-		t.Fatalf("%d dials, want 1", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		dials := 0
+		transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			dials++
+			return nil, dialTimeout()
+		})
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{Transport: transport}}
+		const base = time.Second
+		result := make(chan error, 1)
+		go func() {
+			_, err := cfg.PollToken(ctx, &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, base)
+			result <- err
+		}()
+
+		// Pass the first poll and the original retry interval. Stop just
+		// before the doubled interval ends, with the retry timer still active.
+		time.Sleep(3*base - time.Nanosecond)
+		synctest.Wait()
+		if dials != 1 {
+			t.Fatalf("%d dials before cancellation, want 1", dials)
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("polling returned before cancellation: %v", err)
+		default:
+		}
+
+		canceledAt := time.Now()
+		cancel()
+		err := <-result
+		if elapsed := time.Since(canceledAt); elapsed != 0 {
+			t.Errorf("polling returned %v after cancellation, want no advance of the retry timer", elapsed)
+		}
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrExpired) {
+			t.Errorf("got %v, want caller cancellation", err)
+		}
+		if dials != 1 {
+			t.Fatalf("%d dials after cancellation, want 1", dials)
+		}
+	})
 }
 
 func TestPollTokenOtherTransportFailuresEndThePolling(t *testing.T) {

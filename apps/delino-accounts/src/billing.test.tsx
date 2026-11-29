@@ -44,7 +44,7 @@ import {
 } from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
-import { listItems } from "./testing/list-rows.ts";
+import { HEAVY_LIST_WAIT_MS, listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
@@ -1024,7 +1024,7 @@ describe("top-up", () => {
     await click(within(dialog).getByRole("button", { name: "Top up" }));
     await settle(60);
     expect(within(dialog).getByRole("alert")).toBeTruthy();
-    await click(within(dialog).getByRole("button", { name: "Top up" }));
+    await click(within(dialog).getByRole("button", { name: "Retry top-up" }));
     await settle(60);
     const requests = calls(api, "CreateTopUp");
     expect(requests).toHaveLength(2);
@@ -2690,7 +2690,13 @@ describe("paged lists", () => {
       });
       await settle(100);
       expect(rowTitles(list)).toHaveLength(200);
-      expect(await screen.findByText(/Some items did not load/)).toBeTruthy();
+      expect(
+        await screen.findByText(
+          /Some items did not load/,
+          {},
+          { timeout: HEAVY_LIST_WAIT_MS },
+        ),
+      ).toBeTruthy();
       // The failure stops the loop: no further request until the retry.
       const requestsBeforeRetry = pageTokens(api, "ListBillingAccounts");
       expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
@@ -3452,8 +3458,27 @@ describe("continuation of the billing history lists", () => {
         await click(moreButton(entry));
         expect(pageTokens(api, entry.method)).toEqual(["", ""]);
 
+        const retry = screen.getByRole("button", { name: "Try again" });
+        let releaseRetry!: () => void;
+        api.gates.set(
+          entry.method,
+          new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          }),
+        );
+        try {
+          await click(retry);
+          expect(retry.getAttribute("aria-busy")).toBe("true");
+          await click(retry);
+          expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);
+          expect(rowCount(entry.list)).toBe(entry.firstPage);
+          expect(moreButton(entry).disabled).toBe(true);
+        } finally {
+          api.gates.delete(entry.method);
+          releaseRetry();
+        }
+
         // A successful retry supplies the token again.
-        await click(screen.getByRole("button", { name: "Try again" }));
         await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
         expect(screen.queryByText(BUSY)).toBeNull();
         expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);

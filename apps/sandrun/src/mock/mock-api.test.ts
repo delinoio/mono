@@ -14,12 +14,14 @@ import {
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   AuditAction,
+  type AuditEvent,
   AuditService,
   AuditTargetKind,
 } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   AgentVendor,
   ApiKeyState,
+  InvitationState,
   RequestEndReason,
   RequestState,
   ResourcesSchema,
@@ -49,6 +51,23 @@ import {
   MOCK_INVITATION_SECRET,
   MOCK_USER,
 } from "./mock-api.ts";
+
+const rejoinInvitation = {
+  organizationId: MOCK_IDS.acme,
+  invitationId: "rejoin",
+  secret: "sri_mock_ada_rejoin",
+  createdByUserId: "mock-user-ada",
+  role: Role.ADMIN,
+  state: InvitationState.PENDING,
+};
+
+function connectToAcmeWithRejoinInvitation() {
+  return createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+  });
+}
 
 const settingsMask = { paths: ["max_dev_sessions_per_user"] };
 const unknownSettingsPath = "unknown_setting";
@@ -281,8 +300,72 @@ test.each([
   },
 );
 
+test("caps oversized mock roster pages and continues after every full page", async () => {
+  const members = createClient(
+    MemberService,
+    createMockTransport({ failFirstAcmeMemberContinuation: false }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const oversized = { organizationId, pageSize: 201 };
+  const first = await members.listMembers(oversized);
+  expect(first).toEqual(
+    await members.listMembers({ ...oversized, pageSize: 200 }),
+  );
+  expect(first.members).toHaveLength(200);
+  expect(first.nextPageToken).not.toBe("");
+
+  const last = await members.listMembers({
+    ...oversized,
+    pageToken: first.nextPageToken,
+  });
+  expect(last.members).toHaveLength(1);
+  expect(first.members.map(({ userId }) => userId)).not.toContain(
+    last.members[0].userId,
+  );
+  expect(last.nextPageToken).toBe("");
+
+  const one = await members.listMembers({ ...oversized, pageSize: 1 });
+  const full = await members.listMembers({
+    ...oversized,
+    pageToken: one.nextPageToken,
+  });
+  expect(full.members).toEqual([...first.members.slice(1), ...last.members]);
+  expect(full.nextPageToken).not.toBe("");
+  const terminal = await members.listMembers({
+    ...oversized,
+    pageToken: full.nextPageToken,
+  });
+  expect(terminal.members).toEqual([]);
+  expect(terminal.nextPageToken).toBe("");
+});
+
+test("defaults mock roster page sizes to 50 and rejects invalid pagination", async () => {
+  const members = createClient(
+    MemberService,
+    createMockTransport({ failFirstAcmeMemberContinuation: false }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const first = await members.listMembers({ organizationId });
+  expect(first.members).toHaveLength(50);
+  expect(first.nextPageToken).not.toBe("");
+  expect(await members.listMembers({ organizationId, pageSize: 0 })).toEqual(
+    first,
+  );
+
+  await expect(
+    members.listMembers({ organizationId, pageSize: -1 }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    members.listMembers({
+      organizationId,
+      pageSize: 201,
+      pageToken: "invalid",
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
-  const transport = createMockTransport();
+  const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
   const members = createClient(MemberService, transport);
   const organizations = createClient(OrganizationService, transport);
@@ -293,10 +376,6 @@ test("ends the departing member's queued dev session and publishes one update", 
   const getRequest = (requestId: string) =>
     work.getRequest({ organizationId, requestId });
 
-  const { invitationSecret } = await members.createInvitation({
-    organizationId,
-    role: Role.ADMIN,
-  });
   await organizations.transferOwnership({
     organizationId,
     userId: "mock-user-ada",
@@ -328,7 +407,9 @@ test("ends the departing member's queued dev session and publishes one update", 
     await expect(getRequest(MOCK_IDS.queuedDev)).rejects.toMatchObject({
       code: Code.NotFound,
     });
-    const { member } = await members.acceptInvitation({ invitationSecret });
+    const { member } = await members.acceptInvitation({
+      invitationSecret: rejoinInvitation.secret,
+    });
     expect(member).toMatchObject({ userId: MOCK_USER, role: Role.ADMIN });
 
     const terminal = {
@@ -983,6 +1064,69 @@ test("dev session states override includeEnded and respect owner and profile fil
   expect(otherProfile.devSessions).toEqual([]);
 });
 
+test("dev sessions use the current name of their runner profile", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            devSessionId: "different-profile-session",
+            runnerProfileId: MOCK_IDS.linuxProfile,
+            runnerProfileName: "linux-build",
+            state: RequestState.ENDED,
+          },
+          {
+            devSessionId: "missing-profile-session",
+            runnerProfileId: "missing-profile",
+            runnerProfileName: "former-profile",
+            state: RequestState.ENDED,
+          },
+        ],
+      },
+    ],
+  });
+  const profiles = createClient(RunnerProfileService, transport);
+  const sessions = createClient(DevSessionService, transport);
+
+  await profiles.updateRunnerProfile({
+    organizationId,
+    runnerProfileId: MOCK_IDS.devProfile,
+    profile: { name: "windows-dev-renamed" },
+    updateMask: { paths: ["name"] },
+  });
+
+  const { devSessions } = await sessions.listDevSessions({
+    organizationId,
+    includeEnded: true,
+  });
+  expect(
+    Object.fromEntries(
+      devSessions.map((session) => [
+        session.devSessionId,
+        session.runnerProfileName,
+      ]),
+    ),
+  ).toEqual({
+    [MOCK_IDS.queuedDev]: "windows-dev-renamed",
+    [MOCK_IDS.devSessionOther]: "windows-dev-renamed",
+    "different-profile-session": "linux-build",
+    "missing-profile-session": "former-profile",
+  });
+  const { devSession } = await sessions.getDevSession({
+    organizationId,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  expect(devSession?.runnerProfileName).toBe("windows-dev-renamed");
+
+  const deleted = await sessions.deleteDevSession({
+    organizationId,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  expect(deleted.devSession?.runnerProfileName).toBe("windows-dev-renamed");
+});
+
 test("listing personal API keys reports expiry at the current time", async () => {
   const issuedAt = Date.UTC(2026, 0, 1);
   const expiresAt = timestampFromMs(issuedAt + 2_250);
@@ -1105,6 +1249,78 @@ test("repeating an API key revocation preserves its timestamp and audit event", 
   } finally {
     clock.mockRestore();
   }
+});
+
+test("leaving an organization audits each newly revoked personal key once", async () => {
+  const transport = connectToAcmeWithRejoinInvitation();
+  const { acme: organizationId } = MOCK_IDS;
+  const org = { organizationId };
+  const keys = createClient(ApiKeyService, transport);
+  const audit = createClient(AuditService, transport);
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+
+  const { apiKey: activeKey } = await keys.createApiKey({
+    ...org,
+    name: "active before leaving",
+  });
+  const { apiKey: previousKey } = await keys.createApiKey({
+    ...org,
+    name: "revoked before leaving",
+  });
+  if (!activeKey || !previousKey) throw new Error("Expected personal keys");
+  const previousRevocation = await keys.revokeApiKey({
+    ...org,
+    apiKeyId: previousKey.apiKeyId,
+  });
+  const auditBefore = await audit.listAuditEvents(org);
+
+  await organizations.transferOwnership({ ...org, userId: "mock-user-ada" });
+  await members.removeMember({ ...org, userId: MOCK_USER });
+  await expect(audit.listAuditEvents(org)).rejects.toMatchObject({
+    code: Code.NotFound,
+  });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
+
+  const { events } = await audit.listAuditEvents(org);
+  const revocations = events.filter(
+    (event) => event.action === AuditAction.API_KEY_REVOKED,
+  );
+  expect(revocations).toHaveLength(3);
+  const { apiKeys } = await keys.listApiKeys(org);
+  for (const keyId of [MOCK_IDS.apiKey, activeKey.apiKeyId]) {
+    const key = apiKeys.find((key) => key.apiKeyId === keyId);
+    expect(key).toMatchObject({ state: ApiKeyState.REVOKED });
+    expect(key?.revokedAt).toBeDefined();
+    expect(revocations.filter((event) => event.targetId === keyId)).toEqual([
+      expect.objectContaining({
+        actorUserId: MOCK_USER,
+        targetKind: AuditTargetKind.API_KEY,
+        subjectUserId: MOCK_USER,
+        createTime: key?.revokedAt,
+      }),
+    ]);
+  }
+  expect(apiKeys.find((key) => key.apiKeyId === previousKey.apiKeyId)).toEqual(
+    previousRevocation.apiKey,
+  );
+  expect(
+    revocations.find((event) => event.targetId === previousKey.apiKeyId),
+  ).toEqual(
+    auditBefore.events.find(
+      (event) => event.action === AuditAction.API_KEY_REVOKED,
+    ),
+  );
+  expect(
+    events.filter((event) => event.action === AuditAction.MEMBER_REMOVED),
+  ).toEqual([
+    expect.objectContaining({
+      actorUserId: MOCK_USER,
+      targetKind: AuditTargetKind.MEMBERSHIP,
+      targetId: MOCK_USER,
+      subjectUserId: MOCK_USER,
+    }),
+  ]);
 });
 
 const apiKeyClock = Date.UTC(2026, 0, 1) + 250;
@@ -1454,6 +1670,32 @@ test("capacity follows the OwnSand organization after relinking", async () => {
   const { link } = await links.getOwnSandLink(organization);
   expect(link?.ownsandOrganizationId).toBe(ownsandOrganizationId);
   expect((await work.getCapacity(organization)).devices).toEqual([]);
+});
+
+test("a stale unlink preserves the link recreated for the same destination", async () => {
+  const links = createClient(OwnSandLinkService, createMockTransport());
+  const organization = { organizationId: MOCK_IDS.acme };
+
+  await links.removeOwnSandLink(organization);
+  const { link: replacement } = await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_fixture",
+  });
+  expect(replacement?.ownsandLinkId).not.toBe(MOCK_IDS.ownsandAcmeLink);
+  await expect(
+    links.removeOwnSandLink({
+      ...organization,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  expect((await links.getOwnSandLink(organization)).link).toEqual(replacement);
+
+  await links.removeOwnSandLink({
+    ...organization,
+    expectedOwnsandLinkId: replacement!.ownsandLinkId,
+  });
+  expect((await links.getOwnSandLink(organization)).link).toBeUndefined();
 });
 
 test("capacity retains the device pool after a key replacement", async () => {
@@ -2047,6 +2289,109 @@ test("unlinking GitHub ends the installation's warm runner and keeps its history
   );
 });
 
+test("GitHub unlink ends only the installation's active requests in the queue", async () => {
+  const org = { organizationId: MOCK_IDS.acme };
+  const startingJob = "starting-github-job";
+  const unrelatedJob = "unrelated-github-job";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        ...org,
+        requests: [
+          {
+            requestId: startingJob,
+            kind: WorkloadKind.GITHUB_JOB,
+            state: RequestState.STARTING,
+            githubJob: { githubInstallationId: 41_000_001n },
+          },
+          {
+            requestId: unrelatedJob,
+            kind: WorkloadKind.GITHUB_JOB,
+            state: RequestState.RUNNING,
+            githubJob: { githubInstallationId: 51_000_099n },
+          },
+        ],
+      },
+    ],
+  });
+  const github = createClient(GitHubService, transport);
+  const work = createClient(WorkService, transport);
+  const getRequest = async (requestId: string) =>
+    (await work.getRequest({ ...org, requestId })).request;
+  const readSnapshot = async (stream: AsyncIterator<WatchQueueResponse>) => {
+    const requests = new Map<string, Request>();
+    for (;;) {
+      const { done, value } = await stream.next();
+      if (done) throw new Error("Expected a complete queue snapshot");
+      if (value.event.case === "snapshotComplete") return requests;
+      if (value.event.case === "request")
+        requests.set(value.event.value.requestId, value.event.value);
+    }
+  };
+  const transitions = [
+    [startingJob, RequestState.STARTING, RequestState.ENDED],
+    [MOCK_IDS.runningJob, RequestState.RUNNING, RequestState.ENDED],
+    [MOCK_IDS.queuedJob, RequestState.QUEUED, RequestState.CANCELED],
+  ] as const;
+  const endedBefore = await getRequest(MOCK_IDS.endedJob);
+  const live = work
+    .watchQueue(org, { timeoutMs: 5_000 })
+    [Symbol.asyncIterator]();
+  try {
+    const initial = await readSnapshot(live);
+    for (const [requestId, state] of transitions)
+      expect(initial.get(requestId)?.state).toBe(state);
+
+    await github.unlinkGitHubInstallation({
+      ...org,
+      installationId: MOCK_IDS.installation,
+    });
+
+    const ended = new Map<string, Request>();
+    for (const [requestId, , state] of transitions) {
+      const request = await getRequest(requestId);
+      if (!request) throw new Error(`Expected request ${requestId}`);
+      expect(request).toMatchObject({
+        state,
+        endReason: RequestEndReason.INTEGRATION_REMOVED,
+        endedAt: expect.any(Object),
+      });
+      ended.set(requestId, request);
+    }
+    expect(await getRequest(MOCK_IDS.endedJob)).toEqual(endedBefore);
+    expect(await getRequest(unrelatedJob)).toEqual(initial.get(unrelatedJob));
+
+    const updates: Request[] = [];
+    for (;;) {
+      const { done, value } = await live.next();
+      if (done) throw new Error("Expected queue updates after GitHub unlink");
+      if (
+        value.event.case === "runner" &&
+        value.event.value.runnerId === MOCK_IDS.warmRunner
+      )
+        break;
+      if (value.event.case === "request") updates.push(value.event.value);
+    }
+    expect(updates).toHaveLength(ended.size);
+    for (const update of updates) {
+      expect(update).toEqual(ended.get(update.requestId));
+      ended.delete(update.requestId);
+    }
+
+    const fresh = work
+      .watchQueue(org, { timeoutMs: 5_000 })
+      [Symbol.asyncIterator]();
+    try {
+      for (const [requestId] of transitions) initial.delete(requestId);
+      expect(await readSnapshot(fresh)).toEqual(initial);
+    } finally {
+      await fresh.return?.();
+    }
+  } finally {
+    await live.return?.();
+  }
+});
+
 test("unlinking a second GitHub installation leaves the original warm runner active", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
@@ -2085,11 +2430,24 @@ async function readSnapshotRunnerIds(
   }
 }
 
+function expectOneDevSessionDeletion(
+  events: AuditEvent[],
+  devSessionId: string,
+) {
+  expect(
+    events.filter(
+      (event) =>
+        event.action === AuditAction.DEV_SESSION_DELETED &&
+        event.targetId === devSessionId,
+    ),
+  ).toHaveLength(1);
+}
+
 test.each([
   { state: RequestState.STARTING, runnerState: RunnerState.PREPARING },
   { state: RequestState.RUNNING, runnerState: RunnerState.BUSY },
 ])(
-  "deleting a started dev session ends its paired runner ($runnerState)",
+  "replaying a started dev session deletion ends its paired runner once ($runnerState)",
   async ({ state, runnerState }) => {
     const organizationId = MOCK_IDS.acme;
     const devSessionId = "active-dev";
@@ -2129,6 +2487,7 @@ test.each([
     });
     const work = createClient(WorkService, transport);
     const sessions = createClient(DevSessionService, transport);
+    const audit = createClient(AuditService, transport);
     const org = { organizationId };
     const capacity = async () =>
       (await work.getCapacity(org)).devices.find(
@@ -2144,10 +2503,11 @@ test.each([
       [Symbol.asyncIterator]();
     try {
       expect(await readSnapshotRunnerIds(stream)).toContain(runnerId);
-      const { devSession } = await sessions.deleteDevSession({
-        ...org,
-        devSessionId,
-      });
+      const deletion = { ...org, devSessionId };
+      const firstResponse = structuredClone(
+        await sessions.deleteDevSession(deletion),
+      );
+      const { devSession } = firstResponse;
       const { request } = await work.getRequest({
         ...org,
         requestId: devSessionId,
@@ -2174,6 +2534,22 @@ test.each([
         (await work.listRunners({ ...org, includeEnded: true })).runners,
       ).toContainEqual(runner);
       expect(await capacity()).toEqual([]);
+      const firstRunner = structuredClone(runner);
+      const firstAudit = await audit.listAuditEvents(org);
+      expectOneDevSessionDeletion(firstAudit.events, devSessionId);
+
+      await expect(sessions.deleteDevSession(deletion)).resolves.toEqual(
+        firstResponse,
+      );
+      expect(await audit.listAuditEvents(org)).toEqual(firstAudit);
+      expect((await work.getRunner({ ...org, runnerId })).runner).toEqual(
+        firstRunner,
+      );
+
+      const { request: nextRequest } = await work.cancelRequest({
+        ...org,
+        requestId: MOCK_IDS.queuedAgent,
+      });
       await expect(stream.next()).resolves.toMatchObject({
         done: false,
         value: { event: { case: "request", value: request } },
@@ -2182,38 +2558,99 @@ test.each([
         done: false,
         value: { event: { case: "runner", value: runner } },
       });
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: nextRequest } },
+      });
     } finally {
       await stream.return?.();
     }
   },
 );
 
-test("deleting a queued dev session cancels its request and leaves runners alone", async () => {
+test("replaying a queued dev session deletion preserves the canceled request", async () => {
   const transport = createMockTransport();
   const sessions = createClient(DevSessionService, transport);
   const work = createClient(WorkService, transport);
+  const audit = createClient(AuditService, transport);
   const org = { organizationId: MOCK_IDS.acme };
+  const deletion = { ...org, devSessionId: MOCK_IDS.queuedDev };
   const runnerList = { ...org, includeEnded: true };
   const runnersBefore = await work.listRunners(runnerList);
   const capacityBefore = await work.getCapacity(org);
 
-  const { devSession } = await sessions.deleteDevSession({
-    ...org,
-    devSessionId: MOCK_IDS.queuedDev,
+  const stream = work
+    .watchQueue(org, { timeoutMs: 2000 })
+    [Symbol.asyncIterator]();
+  try {
+    await readSnapshotRunnerIds(stream);
+    const firstResponse = structuredClone(
+      await sessions.deleteDevSession(deletion),
+    );
+    const firstAudit = await audit.listAuditEvents(org);
+    expectOneDevSessionDeletion(firstAudit.events, deletion.devSessionId);
+    await expect(sessions.deleteDevSession(deletion)).resolves.toEqual(
+      firstResponse,
+    );
+    expect(await audit.listAuditEvents(org)).toEqual(firstAudit);
+
+    const { request } = await work.getRequest({
+      ...org,
+      requestId: deletion.devSessionId,
+    });
+    const canceled = {
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.CANCELED_BY_USER,
+      endedAt: expect.any(Object),
+    };
+    expect(firstResponse.devSession).toMatchObject(canceled);
+    expect(request).toMatchObject(canceled);
+    expect(firstResponse.devSession?.endedAt).toEqual(request?.endedAt);
+    expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
+    expect(await work.getCapacity(org)).toEqual(capacityBefore);
+
+    // A known update must follow the first deletion without an extra event.
+    const { request: nextRequest } = await work.cancelRequest({
+      ...org,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+    for (const update of [request, nextRequest]) {
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: update } },
+      });
+    }
+  } finally {
+    await stream.return?.();
+  }
+});
+
+test("deleting a terminal dev session still requires access to the session", async () => {
+  const organizationId = MOCK_IDS.northwind;
+  const devSessionId = "other-ended-dev";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            devSessionId,
+            ownerUserId: "mock-user-ada",
+            state: RequestState.ENDED,
+            endReason: RequestEndReason.SESSION_DELETED,
+          },
+        ],
+      },
+    ],
   });
-  const { request } = await work.getRequest({
-    ...org,
-    requestId: MOCK_IDS.queuedDev,
-  });
-  const canceled = {
-    state: RequestState.CANCELED,
-    endReason: RequestEndReason.CANCELED_BY_USER,
-    endedAt: expect.any(Object),
-  };
-  expect(devSession).toMatchObject(canceled);
-  expect(request).toMatchObject(canceled);
-  expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
-  expect(await work.getCapacity(org)).toEqual(capacityBefore);
+  const sessions = createClient(DevSessionService, transport);
+
+  await expect(
+    sessions.deleteDevSession({ organizationId, devSessionId }),
+  ).rejects.toMatchObject({ code: Code.PermissionDenied });
+  await expect(
+    sessions.deleteDevSession({ organizationId, devSessionId: "missing-dev" }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
 });
 
 test("GitHub unlink sends a terminal runner event and omits the runner from fresh queue snapshots", async () => {

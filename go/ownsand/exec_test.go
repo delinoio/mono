@@ -1224,6 +1224,83 @@ func TestExecPausedBeforeStartedResumesAndSends(t *testing.T) {
 	checkLines(t, res, r, 1)
 }
 
+func TestRelayExecNotFoundOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		suppliedID  bool
+		attachOnly  bool
+		priorAbort  bool
+		accepted    bool
+		wantCalls   string
+		wantRuns    int
+		wantUnknown bool
+	}{
+		{name: "fresh ID", wantCalls: "Exec"},
+		{name: "supplied ID", suppliedID: true, wantCalls: "Exec", wantUnknown: true},
+		{name: "attach only", attachOnly: true, wantCalls: "AttachExec", wantUnknown: true},
+		{name: "prior ambiguous send", priorAbort: true, wantCalls: "Exec,AttachExec,Exec", wantUnknown: true},
+		{name: "accepted before status", accepted: true, wantCalls: "Exec", wantRuns: 1, wantUnknown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cp := newFakeCP(t)
+			message := "operation expired, or the caller's clock may be behind"
+			if tc.accepted || tc.suppliedID {
+				message = "the exec result is no longer kept; its outcome is unknown"
+			}
+			if tc.attachOnly {
+				message = "exec not found"
+			}
+			rejected := connect.NewError(connect.CodeNotFound, errors.New(message))
+			cp.relayScript = func(method string, n int) relayAction {
+				if method == "AttachExec" && !tc.attachOnly {
+					return relayAction{} // Let the agent look up the missing exec.
+				}
+				if tc.priorAbort && n == 1 {
+					return relayAction{abortNow: true}
+				}
+				if tc.accepted {
+					return relayAction{errAfterAccept: rejected}
+				}
+				return relayAction{err: rejected}
+			}
+			s := cp.handle(t, cp.client(t, TransportRelay))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			var (
+				res *ExecResult
+				err error
+			)
+			if tc.attachOnly {
+				res, err = s.AttachExec(ctx, mustID(t), AttachParams{})
+			} else {
+				params := ExecParams{Command: []string{"x"}}
+				if tc.suppliedID {
+					params.ExecID = mustID(t)
+				}
+				res, err = s.Exec(ctx, params)
+			}
+			var dp *DataPathError
+			var status *connect.Error
+			if res != nil || !errors.As(err, &dp) || !errors.As(err, &status) ||
+				status.Code() != connect.CodeNotFound || status.Message() != message ||
+				dp.OutcomeUnknown != tc.wantUnknown {
+				t.Fatalf("result %+v, error %#v, want %v with OutcomeUnknown=%t", res, err, rejected, tc.wantUnknown)
+			}
+			cp.mu.Lock()
+			calls := strings.Join(cp.relayLog, ",")
+			cp.mu.Unlock()
+			if calls != tc.wantCalls {
+				t.Fatalf("relay calls %q, want %q", calls, tc.wantCalls)
+			}
+			if runs := cp.agent.totalRuns(); runs != tc.wantRuns {
+				t.Fatalf("guest execution count %d, want %d", runs, tc.wantRuns)
+			}
+		})
+	}
+}
+
 func TestAttachNotFoundAfterStartedIsUnknownOutcome(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
@@ -1272,8 +1349,14 @@ func TestAttachNotFoundAfterStartedIsUnknownOutcome(t *testing.T) {
 	if !errors.As(err, &dp) || !dp.OutcomeUnknown {
 		t.Fatalf("want an unknown outcome, got %v", err)
 	}
-	if cp.relayCount("Exec") != 1 {
-		t.Fatal("the exec was sent again after started")
+	if execs, attaches := cp.relayCount("Exec"), cp.relayCount("AttachExec"); execs != 1 || attaches != 1 {
+		t.Fatalf("relay calls: %d Exec, %d AttachExec, want one each", execs, attaches)
+	}
+	cp.agent.mu.Lock()
+	runs := len(cp.agent.execReqs)
+	cp.agent.mu.Unlock()
+	if runs != 1 {
+		t.Fatalf("guest execution count %d, want 1", runs)
 	}
 }
 

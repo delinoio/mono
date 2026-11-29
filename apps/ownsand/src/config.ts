@@ -86,6 +86,10 @@ export function resolveOrigin(
       `${name} must use an authority without @, tabs or line breaks`,
     );
   }
+  // The URL parser also drops a colon with no port.
+  if (authority.endsWith(":")) {
+    throw new Error(`${name} must specify a port after the colon`);
+  }
   return url.origin;
 }
 

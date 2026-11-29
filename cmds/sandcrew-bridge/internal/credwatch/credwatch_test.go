@@ -4,10 +4,15 @@ package credwatch
 
 import (
 	"context"
+	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 func TestCheckReportsContentChangesOnly(t *testing.T) {
@@ -27,16 +32,26 @@ func TestCheckReportsContentChangesOnly(t *testing.T) {
 		}
 	}
 	check(false, 0)
-	os.WriteFile(path, []byte("two"), 0o600)
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(true, 1)
 	later := time.Now().Add(time.Hour)
-	os.Chtimes(path, later, later)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatalf("set fixture timestamps: %v", err)
+	}
 	check(false, 1)
-	os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove fixture: %v", err)
+	}
 	check(false, 1)
-	os.WriteFile(path, []byte("two"), 0o600)
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(false, 1)
-	os.WriteFile(path, []byte("three"), 0o600)
+	if err := os.WriteFile(path, []byte("three"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(true, 2)
 }
 
@@ -69,14 +84,20 @@ func TestCheckFindsARewriteWithTheSameTimeAndSize(t *testing.T) {
 func TestRunReportsTheFirstErrorOnce(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth.json")
-	os.WriteFile(path, []byte("one"), 0o600)
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatalf("write initial fixture: %v", err)
+	}
 	w, err := New(path, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A directory in place of the file fails every read.
-	os.Remove(path)
-	os.Mkdir(path, 0o700)
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove fixture: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("create directory in place of fixture: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	errorsSeen := 0
@@ -170,4 +191,150 @@ func TestRunChecksAfterNotifications(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestRunSkipsPollsAndDiscardsReadsDuringSettling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		initial := state{exists: true, digest: sha256.Sum256([]byte("initial"))}
+		partial := state{exists: true, digest: sha256.Sum256([]byte("partial"))}
+		final := state{exists: true, digest: sha256.Sum256([]byte("partial and complete"))}
+		w := &Watcher{path: "auth.json", last: initial, debounce: Debounce}
+		event := fsnotify.Event{Name: w.path, Op: fsnotify.Write}
+		events := make(chan fsnotify.Event, 1)
+		ticks := make(chan time.Time, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var scans atomic.Int32
+		revisions := make(chan uint64, 4)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.run(ctx, Handlers{
+				Change: func(revision uint64) { revisions <- revision },
+				Error:  func(err error) { t.Errorf("scan failed: %v", err) },
+			}, ticks, events, nil, func() (state, error) {
+				switch scans.Add(1) {
+				case 1:
+					return initial, nil
+				case 2:
+					// Finish the write during the first scan after debounce.
+					events <- event
+					return partial, nil
+				default:
+					return final, nil
+				}
+			})
+		}()
+		synctest.Wait()
+
+		events <- event
+		synctest.Wait()
+		time.Sleep(Debounce / 2)
+		ticks <- time.Now()
+		synctest.Wait()
+		if scans.Load() != 1 || len(revisions) != 0 {
+			t.Fatalf("poll during debounce: %d scans, %d published revisions", scans.Load(), len(revisions))
+		}
+
+		time.Sleep(Debounce / 2)
+		synctest.Wait()
+		if scans.Load() != 2 || len(revisions) != 0 {
+			t.Fatalf("notification during scan: %d scans, %d published revisions", scans.Load(), len(revisions))
+		}
+
+		time.Sleep(Debounce - time.Nanosecond)
+		synctest.Wait()
+		if scans.Load() != 2 {
+			t.Fatalf("scanned before the new quiet period ended: %d scans", scans.Load())
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		cancel()
+		<-done
+		if scans.Load() != 3 || w.last != final || len(revisions) != 1 || <-revisions != 1 {
+			t.Fatalf("after settling: %d scans, final digest recorded %t, last revision %d", scans.Load(), w.last == final, w.revision)
+		}
+	})
+}
+
+func TestRunConfirmsPollChangeWhenNotificationsAreActive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &Watcher{path: "auth.json", debounce: Debounce}
+		events := make(chan fsnotify.Event)
+		ticks := make(chan time.Time, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var current atomic.Pointer[state]
+		current.Store(&state{})
+		revisions := make(chan uint64, 4)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.run(ctx, Handlers{
+				Change: func(revision uint64) { revisions <- revision },
+				Error:  func(err error) { t.Errorf("scan failed: %v", err) },
+			}, ticks, events, nil, func() (state, error) { return *current.Load(), nil })
+		}()
+		synctest.Wait()
+
+		// The scan sees the first part of the write before any notification.
+		current.Store(&state{exists: true, digest: sha256.Sum256([]byte("partial"))})
+		ticks <- time.Now()
+		synctest.Wait()
+		if len(revisions) != 0 {
+			t.Fatalf("poll published %d revisions before settling", len(revisions))
+		}
+
+		final := state{exists: true, digest: sha256.Sum256([]byte("partial and complete"))}
+		current.Store(&final)
+		time.Sleep(Debounce)
+		synctest.Wait()
+		cancel()
+		<-done
+		if w.last != final || len(revisions) != 1 || <-revisions != 1 {
+			t.Fatalf("after settling: final digest recorded %t, last revision %d", w.last == final, w.revision)
+		}
+	})
+}
+
+func TestRunPollsWhenNotificationsAreUnavailable(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing-at-start")
+	path := filepath.Join(dir, "auth.json")
+	w, err := New(path, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pollingOnly := false
+	var revisions []uint64
+	w.Run(ctx, Handlers{
+		Change: func(revision uint64) {
+			revisions = append(revisions, revision)
+			if revision == 1 {
+				// Change the file again after the first scan. Only a poll can find it.
+				if err := os.WriteFile(path, []byte("updated"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			cancel()
+		},
+		Error: func(err error) { t.Errorf("scan failed: %v", err) },
+		PollingOnly: func(error) {
+			pollingOnly = true
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("created"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	})
+	if !pollingOnly || len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 {
+		t.Fatalf("polling only %t, published %v, want revisions 1 and 2", pollingOnly, revisions)
+	}
 }

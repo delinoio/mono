@@ -47,7 +47,9 @@ export function SnapshotsPage() {
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const refresh = () => invalidateServices(queryClient, SnapshotService);
+  const refresh = () => {
+    void invalidateServices(queryClient, SnapshotService);
+  };
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
   const exportSnapshot = useMutation(SnapshotService.method.exportSnapshot, {
@@ -57,15 +59,23 @@ export function SnapshotsPage() {
     onSuccess: refresh,
   });
   const createTemplate = useMutation(SnapshotService.method.createTemplate, {
-    onSuccess: async (_, { organizationId: submittedOrganizationId }) => {
-      if (submittedOrganizationId !== undefined) {
-        await cancelUncachedList(
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+      if (submittedOrganizationId === undefined) {
+        refresh();
+        return;
+      }
+      void Promise.all([
+        cancelUncachedList(
           queryClient,
           templateListOptions(transport, submittedOrganizationId, "management")
             .queryKey,
-        );
-      }
-      return refresh();
+        ),
+        cancelUncachedList(
+          queryClient,
+          templateListOptions(transport, submittedOrganizationId, "picker")
+            .queryKey,
+        ),
+      ]).then(refresh);
     },
   });
   const deleteTemplate = useMutation(SnapshotService.method.deleteTemplate, {
@@ -78,6 +88,22 @@ export function SnapshotsPage() {
   const [templateName, setTemplateName] = useState("");
   const [deletingSnapshot, setDeletingSnapshot] = useState<Snapshot>();
   const [deletingTemplate, setDeletingTemplate] = useState<Template>();
+
+  // A null entry means more than one displayed snapshot has the abbreviation.
+  const snapshotIdByAbbreviation = new Map<string, string | null>();
+  for (const { snapshotId } of snapshots.rows) {
+    const shortId = shortIdText(snapshotId);
+    snapshotIdByAbbreviation.set(
+      shortId,
+      snapshotIdByAbbreviation.has(shortId) ? null : snapshotId,
+    );
+  }
+  const snapshotLabel = (snapshotId: string) => {
+    const shortId = shortIdText(snapshotId);
+    return snapshotIdByAbbreviation.get(shortId) === snapshotId
+      ? shortId
+      : snapshotId;
+  };
 
   const terminalSnapshotError = isTerminalError(snapshots.boundary.error);
   const sourceSnapshot = templateFrom
@@ -120,6 +146,7 @@ export function SnapshotsPage() {
           ) : (
             <ul className="list" aria-label={t("snapshots.list")}>
               {snapshots.rows.map((s) => {
+                const displayId = snapshotLabel(s.snapshotId);
                 const exportable =
                   s.state === SnapshotState.READY &&
                   (s.exportState === SnapshotExportState.NOT_EXPORTED ||
@@ -129,7 +156,12 @@ export function SnapshotsPage() {
                     <div className="list-main">
                       <span className="list-title">
                         {i18n.rich("snapshots.rowTitle", {
-                          id: <ShortId id={s.snapshotId} />,
+                          id:
+                            displayId === shortIdText(s.snapshotId) ? (
+                              <ShortId id={s.snapshotId} />
+                            ) : (
+                              <code>{displayId}</code>
+                            ),
                           state: enumText(i18n, labels.snapshotState, s.state),
                           exportState: enumText(
                             i18n,
@@ -168,8 +200,9 @@ export function SnapshotsPage() {
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           aria-label={t("snapshots.exportNamed", {
-                            id: shortIdText(s.snapshotId),
+                            id: displayId,
                           })}
+                          pendingAnnouncement={t("common.loading")}
                           onClick={async () => {
                             try {
                               await exportSnapshot.mutateAsync({
@@ -190,7 +223,7 @@ export function SnapshotsPage() {
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           aria-label={t("snapshots.makeTemplateNamed", {
-                            id: shortIdText(s.snapshotId),
+                            id: displayId,
                           })}
                           onClick={() =>
                             setTemplateFrom({
@@ -206,7 +239,7 @@ export function SnapshotsPage() {
                         variant={ButtonVariant.Danger}
                         size={ButtonSize.Small}
                         aria-label={t("snapshots.deleteNamed", {
-                          id: shortIdText(s.snapshotId),
+                          id: displayId,
                         })}
                         onClick={() => setDeletingSnapshot(s)}
                       >
@@ -309,7 +342,9 @@ export function SnapshotsPage() {
         open={deletingSnapshot !== undefined}
         onOpenChange={(open) => !open && setDeletingSnapshot(undefined)}
         title={t("snapshots.deleteDialog.title", {
-          id: deletingSnapshot ? shortIdText(deletingSnapshot.snapshotId) : "",
+          id: deletingSnapshot
+            ? snapshotLabel(deletingSnapshot.snapshotId)
+            : "",
         })}
         description={t("snapshots.deleteDialog.description")}
         confirmLabel={t("snapshots.deleteDialog.confirm")}

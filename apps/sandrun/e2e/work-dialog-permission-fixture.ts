@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isMessage } from "@bufbuild/protobuf";
 import {
+  Code,
+  ConnectError,
   createClient,
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
-import { RequestState, Role } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  RequestState,
+  Role,
+  RunnerState,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GetOrganizationResponseSchema } from "@delino/sandrun-protos/v1/organization_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
 export const WORK_DIALOG_PERMISSION_FIXTURE =
@@ -32,6 +39,16 @@ const otherSessionDelete: Opening = {
   role: "alertdialog",
   title: "Delete this dev session?",
   action: "Delete dev session",
+};
+
+export const runnerDelete: Opening = {
+  page: "runners",
+  row: "0193b000…00f2",
+  rowRole: "row",
+  opener: "Delete",
+  role: "alertdialog",
+  title: "Delete this runner?",
+  action: "Delete runner",
 };
 
 export const ownSessionDelete: Opening = {
@@ -60,15 +77,7 @@ export const workDialogOpenings: readonly Opening[] = [
     title: "Cancel this request?",
     action: "Cancel request",
   },
-  {
-    page: "runners",
-    row: "0193b000…00f2",
-    rowRole: "row",
-    opener: "Delete",
-    role: "alertdialog",
-    title: "Delete this runner?",
-    action: "Delete runner",
-  },
+  runnerDelete,
   {
     page: "profiles",
     row: "linux-build",
@@ -92,6 +101,9 @@ export const workDialogOpenings: readonly Opening[] = [
   otherSessionDelete,
 ];
 
+export type WorkListMode =
+  "active" | "ended" | "missing" | "deleting" | "unavailable";
+
 export function workDialogPermissionFixture(base: Transport) {
   const mutationMethods = new Set([
     "CancelRequest",
@@ -102,11 +114,43 @@ export function workDialogPermissionFixture(base: Transport) {
     "DeleteDevSession",
   ]);
   const sessions = createClient(DevSessionService, base);
-  const sessionFixture = createRouterTransport((router) => {
+  const work = createClient(WorkService, base);
+  let workListMode: WorkListMode = "active";
+  const workListReads: WorkListMode[] = [];
+  function recordWorkListRead() {
+    workListReads.push(workListMode);
+    if (workListMode === "unavailable") {
+      throw new ConnectError("Fixture list refresh failed.", Code.Unavailable);
+    }
+  }
+  const listFixture = createRouterTransport((router) => {
+    router.service(WorkService, {
+      async listRunners(request) {
+        if (request.organizationId !== MOCK_IDS.acme)
+          return work.listRunners(request);
+        recordWorkListRead();
+        const response = await work.listRunners(request);
+        if (workListMode === "missing") {
+          response.runners = response.runners.filter(
+            (runner) => runner.runnerId !== MOCK_IDS.warmRunner,
+          );
+        }
+        const selected = response.runners.find(
+          (runner) => runner.runnerId === MOCK_IDS.warmRunner,
+        );
+        if (selected && workListMode === "ended")
+          selected.state = RunnerState.DELETED;
+        if (selected && workListMode === "deleting")
+          selected.state = RunnerState.DELETING;
+        return response;
+      },
+    });
     router.service(DevSessionService, {
       async listDevSessions(request) {
+        if (request.organizationId !== MOCK_IDS.acme)
+          return sessions.listDevSessions(request);
+        recordWorkListRead();
         const response = await sessions.listDevSessions(request);
-        if (request.organizationId !== MOCK_IDS.acme) return response;
         const withEnded = request.includeEnded
           ? response
           : await sessions.listDevSessions({ ...request, includeEnded: true });
@@ -117,6 +161,16 @@ export function workDialogPermissionFixture(base: Transport) {
           other.state = RequestState.QUEUED;
           if (!request.includeEnded) response.devSessions.push(other);
         }
+        if (workListMode === "missing") {
+          response.devSessions = response.devSessions.filter(
+            (session) => session.devSessionId !== MOCK_IDS.queuedDev,
+          );
+        }
+        const selected = response.devSessions.find(
+          (session) => session.devSessionId === MOCK_IDS.queuedDev,
+        );
+        if (selected && workListMode === "ended")
+          selected.state = RequestState.ENDED;
         return response;
       },
     });
@@ -130,8 +184,11 @@ export function workDialogPermissionFixture(base: Transport) {
       if (mutationMethods.has(method.name)) {
         mutations.push({ method: method.name, input: args[3] });
       }
-      if (method.name === DevSessionService.method.listDevSessions.name) {
-        return sessionFixture.unary(method, ...args);
+      if (
+        method.name === DevSessionService.method.listDevSessions.name ||
+        method.name === WorkService.method.listRunners.name
+      ) {
+        return listFixture.unary(method, ...args);
       }
       const result = await base.unary(method, ...args);
       if (
@@ -148,6 +205,16 @@ export function workDialogPermissionFixture(base: Transport) {
     transport,
     organizationReads,
     mutations,
+    workListReads,
+    setWorkListMode(mode: WorkListMode) {
+      workListMode = mode;
+    },
+    replayOwnSessionDeletion() {
+      return sessions.deleteDevSession({
+        organizationId: MOCK_IDS.acme,
+        devSessionId: MOCK_IDS.queuedDev,
+      });
+    },
     setRole(next: Role) {
       role = next;
     },

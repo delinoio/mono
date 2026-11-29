@@ -95,6 +95,7 @@ type relayAction struct {
 	abortNow         bool          // abort the connection before anything
 	noAccept         bool          // end OK without accepted
 	abortAfterAccept bool          // abort after accepted (and after the exec was registered)
+	errAfterAccept   error         // return a Connect status after accepted
 	endAfter         int           // end OK after N output events (a rotation)
 	abortAfter       int           // abort after N output events
 	stallAfter       int           // stop sending after N output events until the caller gives up
@@ -994,6 +995,9 @@ func (f *fakeRelay) execLike(ctx context.Context, method string, h http.Header, 
 	}
 	if act.abortAfterAccept {
 		panic(http.ErrAbortHandler)
+	}
+	if act.errAfterAccept != nil {
+		return act.errAfterAccept
 	}
 	if act.stallAccepted {
 		<-ctx.Done()

@@ -110,7 +110,7 @@ type Metering struct {
 	rec      *Recorder
 	// newTimer creates the idle timer of the reporter. It is always the real
 	// timer outside tests, which replace it to control when the timer fires.
-	newTimer func(time.Duration) reportTimer
+	newTimer func(time.Duration) workerTimer
 
 	flushMu  sync.Mutex
 	reportMu sync.Mutex
@@ -138,24 +138,22 @@ func New(opts Options) *Metering {
 	return &Metering{
 		db: opts.DB, logger: opts.Logger, now: opts.Now, held: opts.Held, client: opts.Client, statuses: opts.Statuses,
 		timing: timing, metrics: newMetrics(opts.Metrics), rec: NewRecorder(opts.Logger), kick: make(chan struct{}, 1),
-		newTimer: newRealReportTimer,
+		newTimer: newWorkerTimer,
 	}
 }
 
-// reportTimer is the part of time.Timer that the reporter uses. It exists so
-// that a test can decide when the idle timer fires; production code always
-// uses the real timer.
-type reportTimer interface {
+// workerTimer lets tests control when a billing worker timer fires.
+type workerTimer interface {
 	C() <-chan time.Time
 	Stop() bool
 	Reset(d time.Duration) bool
 }
 
-type realReportTimer struct{ *time.Timer }
+type realWorkerTimer struct{ *time.Timer }
 
-func newRealReportTimer(d time.Duration) reportTimer { return realReportTimer{time.NewTimer(d)} }
+func newWorkerTimer(d time.Duration) workerTimer { return realWorkerTimer{time.NewTimer(d)} }
 
-func (t realReportTimer) C() <-chan time.Time { return t.Timer.C }
+func (t realWorkerTimer) C() <-chan time.Time { return t.Timer.C }
 
 // Add records quantity units of meter for the organization at the given
 // time. It only updates memory; Flush writes the counts to Postgres.
@@ -592,6 +590,8 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 		// accounts-api accepted the reports; the next attempt is a duplicate
 		// that deducts nothing again.
 		m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
+		// The accepted statuses can still be applied in separate transactions.
+		m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
 		return err
 	}
 	for i, r := range rows {
@@ -629,35 +629,48 @@ func checkResults(reports []*accountsv1.UsageReport, results []*accountsv1.Usage
 	return nil
 }
 
-// backoff returns the retry delay after the attempt-th failure (1-based):
-// BackoffMin doubled for each earlier failure, at most BackoffMax.
-func (m *Metering) backoff(attempt int) time.Duration {
-	d := m.timing.BackoffMin
-	for i := 1; i < attempt && d < m.timing.BackoffMax; i++ {
-		d *= 2
-	}
-	return min(d, m.timing.BackoffMax)
-}
-
 func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) {
 	code := connect.CodeOf(cause).String()
 	add(m.metrics.reportFailures, attribute.String("code", code))
+
 	now := m.now()
+	maxDelay := m.timing.BackoffMax
+	delay := min(m.timing.BackoffMin, maxDelay)
+	deadlines := []time.Time{now.Add(delay)}
+	for delay > 0 && delay < maxDelay {
+		delay += min(delay, maxDelay-delay)
+		deadlines = append(deadlines, now.Add(delay))
+	}
+
+	// Index the deadlines by the attempt being stored on the current row.
+	// Another lease holder can finish its RPC after these rows were loaded.
 	orgs, meters, windows := rowKeys(rows)
-	next := make([]time.Time, len(rows))
-	for i, r := range rows {
-		next[i] = now.Add(m.backoff(r.attempts + 1))
+	updated, err := m.db.Pool.Query(ctx, `UPDATE usage_outbox o
+		SET attempts = o.attempts + 1,
+		    next_attempt_time = ($4::timestamptz[])[GREATEST(1, LEAST(o.attempts + 1, cardinality($4::timestamptz[])))]
+		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[]) AS t(org, meter, w)
+		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL
+		RETURNING o.organization_id::text, o.meter, o.window_start, o.attempts, o.next_attempt_time`,
+		orgs, meters, windows, deadlines)
+	type retry struct {
+		Org         string
+		Meter       ownsandv1.BillingMeter
+		WindowStart time.Time
+		Attempt     int
+		Next        time.Time
 	}
-	if _, err := m.db.Pool.Exec(ctx, `UPDATE usage_outbox o SET attempts = o.attempts + 1, next_attempt_time = t.next
-		FROM unnest($1::uuid[], $2::smallint[], $3::timestamptz[], $4::timestamptz[]) AS t(org, meter, w, next)
-		WHERE o.organization_id = t.org AND o.meter = t.meter AND o.window_start = t.w AND o.report_time IS NULL`,
-		orgs, meters, windows, next); err != nil {
+	var retries []retry
+	if err == nil {
+		retries, err = pgx.CollectRows(updated, pgx.RowToStructByPos[retry])
+	}
+	if err != nil {
 		m.logger.Warn("billing_usage_report_retry_store_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
+		return
 	}
-	for i, r := range rows {
-		m.logger.Warn("billing_usage_report_failed", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
-			slog.Time("window_start", r.windowStart), slog.Int("attempt", r.attempts+1), slog.String("code", code),
-			slog.String("error", cause.Error()), slog.Time("next_attempt_time", next[i]))
+	for _, r := range retries {
+		m.logger.Warn("billing_usage_report_failed", slog.String("organization_id", r.Org), slog.String("meter", MeterID(r.Meter)),
+			slog.Time("window_start", r.WindowStart.UTC()), slog.Int("attempt", r.Attempt), slog.String("code", code),
+			slog.String("error", cause.Error()), slog.Time("next_attempt_time", r.Next))
 	}
 }
 

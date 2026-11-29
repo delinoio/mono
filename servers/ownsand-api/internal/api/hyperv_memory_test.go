@@ -58,12 +58,21 @@ func TestHyperVMemoryRounding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var listed *ownsandv1.Device
 		for _, d := range list.Msg.GetDevices() {
-			if d.GetDeviceId() == deviceID && d.GetAllocation().GetMemoryMib() != got.Msg.GetDevice().GetAllocation().GetMemoryMib() {
-				t.Fatalf("get and list disagree: %v and %v", got.Msg.GetDevice().GetAllocation(), d.GetAllocation())
+			if d.GetDeviceId() == deviceID {
+				listed = d
+				break
 			}
 		}
-		return got.Msg.GetDevice().GetAllocation().GetMemoryMib()
+		if listed == nil {
+			t.Fatalf("ListDevices did not return device %q", deviceID)
+		}
+		memory := got.Msg.GetDevice().GetAllocation().GetMemoryMib()
+		if listedMemory := listed.GetAllocation().GetMemoryMib(); listedMemory != memory {
+			t.Fatalf("ListDevices allocated memory for device %q = %d MiB, GetDevice = %d MiB", deviceID, listedMemory, memory)
+		}
+		return memory
 	}
 
 	// An odd request at an odd cap would reserve one MiB above the cap.

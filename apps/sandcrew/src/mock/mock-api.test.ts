@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: Apache-2.0
+import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { Code, createClient } from "@connectrpc/connect";
+import {
+  BridgeErrorKind,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+  PermissionMode,
+  SessionState,
+  VendorCredentialKind,
+} from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
+import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
+import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
+import { expect, rs, test } from "@rstest/core";
+import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+
+test.each([2, 0])(
+  "watchSession keeps live updates after caughtUp with %i stored events to replay",
+  async (replayCount) => {
+    const client = createClient(SessionService, createMockTransport());
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { events } = await client.listSessionEvents(target);
+    const tail = events.at(-1)!.sequence;
+    const afterSequence = tail - BigInt(replayCount);
+    const replay = events.filter(({ sequence }) => sequence > afterSequence);
+    const abort = new AbortController();
+    const responses = client.watchSession(
+      { ...target, afterSequence },
+      { signal: abort.signal },
+    );
+    const stream = responses[Symbol.asyncIterator]();
+    const readEvent = async () => (await stream.next()).value?.event;
+
+    try {
+      if (replayCount === 0) {
+        expect((await readEvent())?.case).toBe("caughtUp");
+      } else {
+        expect(await readEvent()).toEqual({
+          case: "transcriptEvent",
+          value: replay[0],
+        });
+      }
+
+      // Keep the stream paused while both RPCs enqueue a transcript event and a
+      // session update.
+      const modes = [PermissionMode.AUTO_APPROVE, PermissionMode.ASK];
+      const updates = [];
+      for (const value of modes) {
+        updates.push(
+          await client.setSessionMode({
+            ...target,
+            mode: { case: "permissionMode", value },
+          }),
+        );
+      }
+
+      if (replayCount > 0) {
+        expect(await readEvent()).toEqual({
+          case: "transcriptEvent",
+          value: replay[1],
+        });
+        expect((await readEvent())?.case).toBe("caughtUp");
+      }
+
+      for (const [index, { session }] of updates.entries()) {
+        expect(await readEvent()).toMatchObject({
+          case: "transcriptEvent",
+          value: {
+            sequence: tail + BigInt(index + 1),
+            event: {
+              case: "modeChanged",
+              value: { permissionMode: modes[index] },
+            },
+          },
+        });
+        expect(await readEvent()).toEqual({ case: "session", value: session });
+      }
+    } finally {
+      abort.abort();
+      await stream.return?.();
+    }
+  },
+);
+
+async function expectSingleRowPages<T>(
+  expected: T[],
+  read: (pageToken: string) => Promise<{ items: T[]; nextPageToken: string }>,
+) {
+  let pageToken = "";
+  for (const [index, id] of expected.entries()) {
+    const page = await read(pageToken);
+    expect(page.items).toEqual([id]);
+    if (index < expected.length - 1) {
+      expect(page.nextPageToken).not.toBe("");
+      expect(page.nextPageToken).not.toBe(pageToken);
+    } else {
+      expect(page.nextPageToken).toBe("");
+    }
+    pageToken = page.nextPageToken;
+  }
+}
+
+test("paginates mock organizations, runner profiles, credentials and session secrets", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+
+  await expectSingleRowPages(
+    [MOCK_IDS.acme, MOCK_IDS.northwind, MOCK_IDS.globex],
+    async (pageToken) => {
+      const page = await organizations.listOrganizations({
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.organizations.map((row) => row.organizationId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+  await expectSingleRowPages(
+    [
+      MOCK_IDS.linuxProfile,
+      MOCK_IDS.macosProfile,
+      MOCK_IDS.windowsProfile,
+      MOCK_IDS.shortProfile,
+    ],
+    async (pageToken) => {
+      const page = await organizations.listRunnerProfiles({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.profiles.map((row) => row.runnerProfileId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+
+  await credentials.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new Uint8Array([1]),
+  });
+  await expectSingleRowPages(
+    [AgentVendor.CLAUDE_CODE, AgentVendor.OPENAI_CODEX],
+    async (pageToken) => {
+      const page = await credentials.listVendorCredentials({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.credentials.map((row) => row.vendor),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+
+  await credentials.setSessionSecret({
+    organizationId: MOCK_IDS.globex,
+    name: "OTHER_ORG_TOKEN",
+  });
+  await credentials.setSessionSecret({ organizationId, name: "NPM_TOKEN" });
+  await expectSingleRowPages(
+    ["GITHUB_TOKEN", "NPM_TOKEN"],
+    async (pageToken) => {
+      const page = await credentials.listSessionSecrets({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.secrets.map((row) => row.name),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+});
+
+test("defaults to 50 rows and caps mock lists at 200 rows", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const labels = Array.from({ length: 201 }, (_, index) => String(index));
+  for (const label of labels) {
+    await client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${label}`,
+      label,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+    });
+  }
+
+  const first = await client.listPushSubscriptions({});
+  expect(first.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(0, 50),
+  );
+  expect(first.nextPageToken).not.toBe("");
+  const second = await client.listPushSubscriptions({
+    pageToken: first.nextPageToken,
+    pageSize: 500,
+  });
+  expect(second.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(50),
+  );
+  expect(second.nextPageToken).toBe("");
+
+  const capped = await client.listPushSubscriptions({ pageSize: 500 });
+  expect(capped.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(0, 200),
+  );
+  expect(capped.nextPageToken).not.toBe("");
+  const last = await client.listPushSubscriptions({
+    pageToken: capped.nextPageToken,
+  });
+  expect(last.subscriptions.map((row) => row.label)).toEqual(labels.slice(200));
+  expect(last.nextPageToken).toBe("");
+});
+
+test("resolves mock startup options before the first turn", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10 }),
+    );
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check startup options",
+    };
+    const advertised = await client.getAgentOptions(request);
+    const plan = advertised.availableModes.find(
+      (mode) => mode.modeId === "plan",
+    );
+    const model = advertised.configOptions.find(
+      (option) => option.configOptionId === "model",
+    );
+    const opus = model?.values.find((value) => value.valueId === "opus");
+    if (!plan || !model || !opus) throw new Error("Expected Plan and Opus");
+    const startingOptions = {
+      modeId: plan.modeId,
+      configOptions: [
+        { configOptionId: model.configOptionId, valueId: opus.valueId },
+      ],
+    };
+    const unsupportedModel = {
+      configOptionId: model.configOptionId,
+      valueId: "unknown",
+    };
+
+    for (const { options, modeId, modelId, rejections } of [
+      {
+        options: startingOptions,
+        modeId: "plan",
+        modelId: "opus",
+        rejections: 0,
+      },
+      { options: {}, modeId: "default", modelId: "sonnet", rejections: 0 },
+      {
+        options: {
+          modeId: "unknown",
+          configOptions: startingOptions.configOptions,
+        },
+        modeId: "default",
+        modelId: "opus",
+        rejections: 1,
+      },
+      {
+        options: {
+          modeId: plan.modeId,
+          configOptions: [
+            unsupportedModel,
+            { configOptionId: "unknown", valueId: opus.valueId },
+          ],
+        },
+        modeId: "plan",
+        modelId: "sonnet",
+        rejections: 2,
+      },
+    ]) {
+      const { session } = await client.createSession({
+        ...request,
+        ...options,
+      });
+      if (!session) throw new Error("Expected a created session");
+      const identity = {
+        organizationId: request.organizationId,
+        sessionId: session.sessionId,
+      };
+      await rs.advanceTimersByTimeAsync(20);
+      const { session: started } = await client.getSession(identity);
+      expect(started?.agent?.currentModeId).toBe(modeId);
+      expect(started?.agent?.configOptions).toMatchObject([
+        { configOptionId: "model", currentValueId: modelId },
+      ]);
+
+      const { events } = await client.listSessionEvents(identity);
+      const firstTurn = events.findIndex(
+        ({ event }) => event.case === "userMessageChunk",
+      );
+      expect(firstTurn).toBeGreaterThan(0);
+      const startup = events.slice(0, firstTurn).map(({ event }) => event);
+      expect(
+        startup.find((event) => event.case === "modeChanged"),
+      ).toMatchObject({
+        value: { currentModeId: modeId },
+      });
+      expect(
+        startup.find((event) => event.case === "configOptions"),
+      ).toMatchObject({
+        value: {
+          options: [{ configOptionId: "model", currentValueId: modelId }],
+        },
+      });
+      const errors = startup.filter((event) => event.case === "bridgeError");
+      expect(errors.map(({ value }) => value.kind)).toEqual(
+        Array.from(
+          { length: rejections },
+          () => BridgeErrorKind.OPTION_REJECTED,
+        ),
+      );
+    }
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("lists mock sessions newest first across continuation pages", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const second = Date.UTC(2026, 0, 1);
+    rs.setSystemTime(second);
+    const client = createClient(SessionService, createMockTransport());
+    const organizationId = MOCK_IDS.acme;
+    const filters = {
+      organizationId,
+      owner: { case: "ownedByCaller", value: true } as const,
+      vendors: [AgentVendor.CLAUDE_CODE],
+      states: [SessionState.QUEUED],
+    };
+
+    const sessionIds: string[] = [];
+    for (const offset of [1, 999, 999, 1000]) {
+      rs.setSystemTime(second + offset);
+      const { session } = await client.createSession({
+        organizationId,
+        vendor: AgentVendor.CLAUDE_CODE,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        firstMessage: "Check session order",
+      });
+      if (!session) throw new Error("Expected a created session");
+      sessionIds.push(session.sessionId);
+    }
+    const [older, newer, tied, nextSecond] = sessionIds;
+    const expected = [nextSecond, newer, tied, older];
+
+    const list = await client.listSessions(filters);
+    expect(list.sessions.map((session) => session.sessionId)).toEqual(expected);
+    expect(list.nextPageToken).toBe("");
+
+    const otherVendor = await client.listSessions({
+      ...filters,
+      vendors: [AgentVendor.OPENAI_CODEX],
+    });
+    expect(otherVendor.sessions).toEqual([]);
+
+    let pageToken = "";
+    for (const [index, sessionId] of expected.entries()) {
+      const page = await client.listSessions({
+        ...filters,
+        pageSize: 1,
+        pageToken,
+      });
+      expect(page.sessions.map((session) => session.sessionId)).toEqual([
+        sessionId,
+      ]);
+      pageToken = page.nextPageToken;
+      expect(pageToken).toBe(
+        index + 1 === expected.length ? "" : String(index + 1),
+      );
+    }
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("shortens paused-session deadlines in reads and watches after a retention update", async () => {
+  const controller = new AbortController();
+  rs.useFakeTimers();
+  try {
+    const now = Date.UTC(2026, 0, 1, 12, 0, 0, 123);
+    rs.setSystemTime(now);
+    const day = 86_400_000;
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const sessions = createClient(SessionService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const request = { organizationId, sessionId: MOCK_IDS.pausedSession };
+    const retentionUpdate = {
+      organizationId,
+      updateMask: { paths: ["paused_session_retention"] },
+    };
+    const days = (count: number) => ({
+      pausedSessionRetention: {
+        retention: {
+          case: "duration" as const,
+          value: durationFromMs(count * day),
+        },
+      },
+    });
+    const deadlineInDetail = async () =>
+      (await sessions.getSession(request)).session?.scheduledDeletionTime;
+    const deadlineInList = async () =>
+      (await sessions.listSessions({ organizationId })).sessions.find(
+        (session) => session.sessionId === request.sessionId,
+      )?.scheduledDeletionTime;
+
+    const originalDeadline = await deadlineInDetail();
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      organizationId: MOCK_IDS.globex,
+      settings: days(1),
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(originalDeadline);
+    await expect(
+      organizations.updateOrganizationSettings({
+        ...retentionUpdate,
+        settings: days(1.5),
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    await expect(deadlineInDetail()).resolves.toEqual(originalDeadline);
+
+    const { events } = await sessions.listSessionEvents(request);
+    const detailWatch = sessions
+      .watchSession(
+        { ...request, afterSequence: events.at(-1)?.sequence },
+        { signal: controller.signal },
+      )
+      [Symbol.asyncIterator]();
+    const listWatch = sessions
+      .watchSessions({ organizationId }, { signal: controller.signal })
+      [Symbol.asyncIterator]();
+    expect((await detailWatch.next()).value?.event.case).toBe("caughtUp");
+    expect((await listWatch.next()).value?.event.case).toBe("keepalive");
+
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: days(1),
+    });
+    const deadline = timestampFromMs(now - 2 * 3_600_000 + day);
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+    const update = {
+      value: {
+        event: {
+          case: "session",
+          value: {
+            sessionId: request.sessionId,
+            state: SessionState.PAUSED,
+            scheduledDeletionTime: deadline,
+          },
+        },
+      },
+    };
+    await expect(detailWatch.next()).resolves.toMatchObject(update);
+    await expect(listWatch.next()).resolves.toMatchObject(update);
+
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: days(60),
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+  } finally {
+    controller.abort();
+    rs.useRealTimers();
+  }
+});
+
+test("replays a paused send with the first session snapshot after resume", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.pausedSession,
+      clientMessageId: "send-retry",
+      text: "Check the build tool version",
+    };
+    const first = await client.sendMessage(request);
+    expect(first.session?.state).toBe(SessionState.RESUMING);
+
+    await rs.advanceTimersByTimeAsync(60);
+    const latest = await client.getSession(request);
+    expect(latest.session?.state).toBe(SessionState.WAITING_FOR_INPUT);
+    expect(await client.sendMessage(request)).toEqual(first);
+
+    const userMessages = async () =>
+      (await client.listSessionEvents(request)).events.filter(
+        ({ event }) => event.case === "userMessageChunk",
+      );
+    expect(await userMessages()).toHaveLength(2); // Seed message and first send.
+    await client.sendMessage({ ...request, clientMessageId: "another-send" });
+    expect(await userMessages()).toHaveLength(3);
+
+    const anotherSession = await client.sendMessage({
+      ...request,
+      sessionId: MOCK_IDS.activeSession,
+    });
+    expect(anotherSession.session?.sessionId).toBe(MOCK_IDS.activeSession);
+    expect(anotherSession.session?.state).toBe(SessionState.RUNNING);
+
+    await client.deleteSession(request);
+    await expect(client.sendMessage(request)).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("replays control inputs without repeating their transcript events", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const session = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const mode = {
+      ...session,
+      clientMessageId: "mode",
+      mode: { case: "modeId", value: "plan" } as const,
+    };
+    const config = {
+      ...session,
+      clientMessageId: "config",
+      configOptionId: "model",
+      valueId: "opus",
+    };
+    const cancel = { ...session, clientMessageId: "cancel" };
+    const before = (await client.listSessionEvents(session)).events.length;
+
+    const firstMode = await client.setSessionMode(mode);
+    const firstConfig = await client.setSessionConfigOption(config);
+    const [firstCancel, concurrentCancel] = await Promise.all([
+      client.cancelTurn(cancel),
+      client.cancelTurn(cancel),
+    ]);
+    await rs.advanceTimersByTimeAsync(20);
+
+    expect(concurrentCancel).toEqual(firstCancel);
+    expect(await client.cancelTurn(cancel)).toEqual(firstCancel);
+    expect(await client.setSessionMode(mode)).toEqual(firstMode);
+    expect(await client.setSessionConfigOption(config)).toEqual(firstConfig);
+    expect((await client.cancelTurn(mode)).session).toEqual(firstMode.session);
+
+    await client.setSessionMode({
+      ...mode,
+      clientMessageId: "new-mode",
+      mode: { case: "modeId", value: "default" },
+    });
+    await client.setSessionConfigOption({
+      ...config,
+      clientMessageId: "new-config",
+      valueId: "sonnet",
+    });
+    await client.cancelTurn({ ...cancel, clientMessageId: "idle-cancel" });
+    await client.sendMessage({
+      ...session,
+      clientMessageId: "new-send",
+      text: "Check the build tool version",
+    });
+    expect(await client.cancelTurn(cancel)).toEqual(firstCancel);
+    expect((await client.getSession(session)).session?.state).toBe(
+      SessionState.RUNNING,
+    );
+
+    await client.cancelTurn({ ...cancel, clientMessageId: "new-cancel" });
+    await rs.advanceTimersByTimeAsync(20);
+
+    const events = (await client.listSessionEvents(session)).events
+      .slice(before)
+      .map(({ event }) => event);
+    expect(events.filter((e) => e.case === "modeChanged")).toHaveLength(2);
+    expect(events.filter((e) => e.case === "configOptions")).toHaveLength(2);
+    expect(
+      events.filter(
+        (e) =>
+          e.case === "turnEnded" && e.value.stopReason === StopReason.CANCELLED,
+      ),
+    ).toHaveLength(2);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps authorization, validation, and the 24-hour replay window", async () => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const time = Date.UTC(2026, 0, 1);
+    rs.setSystemTime(time);
+    const client = createClient(SessionService, createMockTransport());
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+      clientMessageId: "mode-retry",
+      mode: { case: "modeId", value: "plan" } as const,
+    };
+    await expect(
+      client.setSessionMode({
+        ...request,
+        mode: { case: "modeId", value: "unknown" },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+    const first = await client.setSessionMode(request);
+    expect(first.session?.agent?.currentModeId).toBe("plan");
+
+    await expect(
+      client.setSessionMode({ ...request, organizationId: MOCK_IDS.globex }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+    await expect(
+      client.setSessionMode({ ...request, sessionId: MOCK_IDS.otherSession }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+    await expect(
+      client.setSessionMode({ ...request, sessionId: MOCK_IDS.pausedSession }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+
+    const changed = {
+      ...request,
+      mode: { case: "modeId", value: "default" } as const,
+    };
+    const dayMs = 24 * 3600_000;
+    rs.setSystemTime(time + dayMs - 1);
+    expect(await client.setSessionMode(changed)).toEqual(first);
+    rs.setSystemTime(time + dayMs);
+    expect(
+      (await client.setSessionMode(changed)).session?.agent?.currentModeId,
+    ).toBe("default");
+
+    await client.setSessionMode({ ...request, clientMessageId: "" });
+    expect(
+      (await client.setSessionMode({ ...changed, clientMessageId: "" })).session
+        ?.agent?.currentModeId,
+    ).toBe("default");
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("registers each mock push endpoint once and deletes it by ID", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const request = {
+    endpoint: "https://push.example.com/send/first",
+    p256dhKey: "browser-key",
+    authKey: "auth-key",
+    label: "Browser",
+  };
+  const { subscription: first } =
+    await client.registerPushSubscription(request);
+  const { subscription: repeated } =
+    await client.registerPushSubscription(request);
+  expect(repeated).toEqual(first);
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    first,
+  ]);
+
+  const { subscription: second } = await client.registerPushSubscription({
+    ...request,
+    endpoint: "https://push.example.com/send/second",
+  });
+  if (!first || !second) throw new Error("Expected registered subscriptions");
+  expect(second.pushSubscriptionId).not.toBe(first.pushSubscriptionId);
+  expect(first.endpointOrigin).toBe("https://push.example.com");
+  expect(second.endpointOrigin).toBe(first.endpointOrigin);
+  expect(first).not.toHaveProperty("endpoint");
+  expect(first).not.toHaveProperty("p256dhKey");
+  expect(first).not.toHaveProperty("authKey");
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    first,
+    second,
+  ]);
+
+  await expectSingleRowPages(
+    [first.pushSubscriptionId, second.pushSubscriptionId],
+    async (pageToken) => {
+      const page = await client.listPushSubscriptions({
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.subscriptions.map((row) => row.pushSubscriptionId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+
+  await client.deletePushSubscription({
+    pushSubscriptionId: first.pushSubscriptionId,
+  });
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    second,
+  ]);
+  await expect(
+    client.deletePushSubscription({
+      pushSubscriptionId: first.pushSubscriptionId,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+
+  const { subscription: registeredAgain } =
+    await client.registerPushSubscription(request);
+  expect(registeredAgain?.pushSubscriptionId).toBeDefined();
+  expect(registeredAgain?.pushSubscriptionId).not.toBe(
+    first.pushSubscriptionId,
+  );
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    second,
+    registeredAgain,
+  ]);
+});

@@ -93,9 +93,17 @@ type sandbox struct {
 	createCancel context.CancelFunc
 	// ending is true while the agent itself stops the VM.
 	ending bool
+	// createExpiryClaimed records that Tick owns the expiry of a create.
+	// The command reports progress while Tick waits for the command lock.
+	createExpiryClaimed bool
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
+	// runtimeStateUncertain prevents a failed undo from confirming the old record.
+	runtimeStateUncertain bool
+	// snapshotPausedVM owns a runtime-confirmed pause until the new record
+	// is saved. The visible record keeps its previous state and revision.
+	snapshotPausedVM vmruntime.VM
 	// vmExitPending is set when a confirmed VM exit could not be recorded
 	// as DELETING. Tick retries the end until the record enters DELETING.
 	vmExitPending bool
@@ -135,6 +143,9 @@ type Options struct {
 	// FreeDisk returns the free bytes of the state directory; nil uses
 	// sysinfo.
 	FreeDisk func() (int64, error)
+
+	// removeIncompleteSnapshot lets tests fail startup cleanup on any host.
+	removeIncompleteSnapshot func(path string) error
 }
 
 // Manager owns the sandboxes and snapshots of the device. It is safe for
@@ -191,6 +202,8 @@ type Manager struct {
 	// onRunningCommitFailed is a test hook that publishRunning calls after
 	// a failed RUNNING commit, before it waits for the next attempt.
 	onRunningCommitFailed func(attempt int, willRetry bool)
+	// beforeEndCommit is a test hook called after claiming the end and before recording it.
+	beforeEndCommit func()
 	// beforeIdleReports is a test hook that Tick calls after it collected the
 	// pending idle reports and released mu, before it publishes them.
 	beforeIdleReports func([]idleReport)
@@ -276,7 +289,10 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	for _, id := range cleanups {
 		m.cleanupPending[id] = cleanupFromFailedCreate
 	}
-	if err := m.loadSnapshots(); err != nil {
+	if opts.removeIncompleteSnapshot == nil {
+		opts.removeIncompleteSnapshot = fsutil.RemoveAll
+	}
+	if err := m.loadSnapshots(opts.removeIncompleteSnapshot); err != nil {
 		return nil, err
 	}
 	if err := m.reconcile(ctx); err != nil {
@@ -518,7 +534,7 @@ func (m *Manager) WithRunning(id string, fn func()) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.ending || sb.vm == nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.ending || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return false
 	}
 	fn()
@@ -542,7 +558,7 @@ func (m *Manager) Touch(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.vm == nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return
 	}
 	sb.rec.IdleDeadline = m.now().Add(sb.rec.IdleTTL)
@@ -682,8 +698,8 @@ func validateCreate(cmd *ownsandv1.CreateSandboxCommand) error {
 
 // existingCreateLocked handles a create for an id that already has a record.
 // found is false when the id is unknown. A deleted or terminal record yields a
-// failed-precondition error; a live record yields its current entry, like a
-// repeated create command. The caller must hold m.mu.
+// failed-precondition error except for a maximum TTL end. A live record
+// or maximum TTL end yields its current entry. The caller must hold m.mu.
 func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxStateEntry, err error, found bool) {
 	sb, ok := m.sandboxes[id]
 	if !ok {
@@ -693,6 +709,9 @@ func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxState
 		return nil, nil, false
 	}
 	entry = sb.rec.Entry(m.epoch)
+	if sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
+		return entry, nil, true
+	}
 	if sb.rec.DeleteMarker || sb.rec.Terminal() {
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox was deleted before its create"), true
 	}
@@ -706,6 +725,7 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		return nil, err
 	}
 	id := cmd.GetSandboxId()
+	deadline := cmd.GetMaxDeadline().AsTime()
 	m.mu.Lock()
 	if entry, err, found := m.existingCreateLocked(id); found {
 		m.mu.Unlock()
@@ -714,7 +734,8 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	gate := m.gate
 	m.mu.Unlock()
 	release := func() {}
-	if gate != nil {
+	expired := !m.now().Before(deadline)
+	if gate != nil && !expired {
 		r, err := gate.BeginCreate()
 		if err != nil {
 			return nil, err
@@ -738,9 +759,12 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
 	}
-	if err := m.checkLimitsLocked(cmd); err != nil {
-		m.mu.Unlock()
-		return nil, err
+	expired = expired || !m.now().Before(deadline)
+	if !expired {
+		if err := m.checkLimitsLocked(cmd); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
 	}
 	spec := vmruntime.Spec{
 		SandboxID:            id,
@@ -750,10 +774,15 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		GuestOS:              cmd.GetGuestOs(),
 		MemoryRestoreAllowed: cmd.GetMemoryRestoreAllowed(),
 	}
+	var snapshotID string
 	switch src := cmd.GetSource().(type) {
 	case *ownsandv1.CreateSandboxCommand_BaseImage:
 		spec.BaseImage = src.BaseImage
 	case *ownsandv1.CreateSandboxCommand_SnapshotId:
+		snapshotID = src.SnapshotId
+		if expired {
+			break
+		}
 		snap, ok := m.snapshots[src.SnapshotId]
 		if !ok || !snap.usable() {
 			m.mu.Unlock()
@@ -777,11 +806,13 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		GuestOS:     cmd.GetGuestOs(),
 		BaseImage:   spec.BaseImage,
 		CreateTime:  now,
-		MaxDeadline: cmd.GetMaxDeadline().AsTime(),
+		MaxDeadline: deadline,
 		IdleTTL:     cmd.GetIdleTtl().AsDuration(),
 	}}
-	if spec.Snapshot != nil {
-		sb.rec.SnapshotID = spec.Snapshot.SnapshotID
+	sb.rec.SnapshotID = snapshotID
+	if expired || !now.Before(deadline) {
+		sb.rec.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+		sb.rec.EndReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
@@ -801,20 +832,31 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		m.logger.Error("sandbox record failed", "sandbox_id", id, "error", err)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the sandbox")
 	}
+	if entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		m.sendUpdate(outbox, ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED, entry)
+		return entry, nil
+	}
 	if outbox != nil {
 		outbox.SendSandboxUpdate(entry)
 	}
 	m.logger.Info("sandbox creating", "sandbox_id", id, "vcpu_count", sb.rec.VCPUCount, "memory_mib", sb.rec.MemoryMiB, "disk_gib", sb.rec.DiskGiB, "network_mode", sb.rec.NetworkMode.String())
 
+	if !m.now().Before(deadline) {
+		return m.endExpiredCreate(sb)
+	}
 	vm, err := m.rt.Create(cctx, spec)
 	if err != nil {
 		m.logger.Warn("sandbox create failed", "sandbox_id", id, "error", err)
 		m.mu.Lock()
 		if m.removing || sb.ending || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 			// The operation that took over the sandbox handles its end.
-			entry := sb.rec.Entry(m.epoch)
+			entry, err := m.interruptedCreateLocked(sb)
 			m.mu.Unlock()
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+			return entry, err
+		}
+		if !m.now().Before(deadline) {
+			m.mu.Unlock()
+			return m.endExpiredCreate(sb)
 		}
 		// The runtime cleans up a failed create itself, but a runtime whose
 		// stop failed keeps the VM handle and files. Tick retries the stop
@@ -845,6 +887,40 @@ func (m *Manager) Create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	return m.publishRunning(ctx, sb, vm)
 }
 
+// interruptedCreateLocked reports the state owned by a concurrent end.
+// The caller holds m.mu.
+func (m *Manager) interruptedCreateLocked(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+	entry := sb.rec.Entry(m.epoch)
+	if sb.createExpiryClaimed && !m.removing {
+		// A command error can turn CREATING into CREATE_FAILED on the control
+		// plane before Tick has the command lock to report expiry.
+		return entry, nil
+	}
+	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+}
+
+// endExpiredCreate ends an expired startup while the caller holds sb.cmdMu.
+func (m *Manager) endExpiredCreate(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+	m.mu.Lock()
+	if m.removing || sb.ending || m.sandboxes[sb.rec.SandboxID] != sb {
+		entry, err := m.interruptedCreateLocked(sb)
+		m.mu.Unlock()
+		return entry, err
+	}
+	sb.ending = true
+	previous := sb.rec.Entry(m.epoch)
+	m.mu.Unlock()
+	reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+	entry, err := m.endLocked(context.Background(), sb, finalStateFor(reason), reason)
+	if err != nil {
+		m.logger.Error("end expired sandbox create failed; retrying on a later tick", "sandbox_id", sb.rec.SandboxID, "error", err)
+		// Tick can retry from the last saved state. Report that state so the
+		// control plane can still apply the later TTL end.
+		return previous, nil
+	}
+	return entry, nil
+}
+
 // commitCreateFailureLocked keeps the saved CREATING record visible until
 // the cleanup marker and failed-create transition commit. The caller holds
 // m.mu and checks that the failed create still owns the sandbox.
@@ -873,10 +949,11 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 //
 // A delete or a TTL end that took over (sb.ending, or a record that left
 // CREATING) keeps control of the teardown: publishRunning commits
-// nothing more and returns ABORTED, and that end stops the VM after the create
-// released sb.cmdMu. When the attempts run out or the context ends before
-// a retry, the create claims teardown if it still owns the sandbox and ends
-// it as CREATE_FAILED, which stops the VM. If teardown fails, the manager
+// nothing more, and that end stops the VM after the create releases sb.cmdMu.
+// If the maximum deadline passes, the create ends the sandbox as expired.
+// When the attempts run out or the context ends before a retry, the create
+// claims teardown if it still owns the sandbox and stops the VM as
+// CREATE_FAILED. If teardown fails, the manager
 // clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
 // tick, a delete or the VM exit can end it later.
 func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
@@ -893,6 +970,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			lastErr = errSandboxGone
 			break
 		}
+		if !m.now().Before(sb.rec.MaxDeadline) {
+			m.mu.Unlock()
+			return m.endExpiredCreate(sb)
+		}
 		if attempt > 1 && ctx.Err() != nil {
 			m.mu.Unlock()
 			break
@@ -904,6 +985,12 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
 		})
 		if err == nil {
+			// A slow save can cross the deadline. Keep RUNNING private
+			// until the deadline check allows publication.
+			if !m.now().Before(sb.rec.MaxDeadline) {
+				m.mu.Unlock()
+				return m.endExpiredCreate(sb)
+			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
 			entry, outbox := sb.rec.Entry(m.epoch), m.outbox
@@ -929,10 +1016,14 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 	// Tick can claim teardown while the create still holds sb.cmdMu.
 	m.mu.Lock()
 	if errors.Is(lastErr, errSandboxGone) || !live() {
-		entry := sb.rec.Entry(m.epoch)
+		entry, err := m.interruptedCreateLocked(sb)
 		m.mu.Unlock()
 		m.logger.Warn("sandbox ended during its create; the end stops the VM", "sandbox_id", id)
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+		return entry, err
+	}
+	if !m.now().Before(sb.rec.MaxDeadline) {
+		m.mu.Unlock()
+		return m.endExpiredCreate(sb)
 	}
 	sb.ending = true
 	m.mu.Unlock()
@@ -966,7 +1057,7 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 		m.mu.Unlock()
 		return
 	}
-	reason := sb.rec.endReasonAt(m.now())
+	reason := sb.endReasonAt(m.now())
 	if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
 		sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
 		sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER {
@@ -983,11 +1074,6 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	}
 	m.logger.Warn("sandbox VM ended unexpectedly", "sandbox_id", sb.rec.SandboxID)
 	if _, err := m.endLocked(context.Background(), sb, finalStateFor(reason), reason); err != nil {
-		m.mu.Lock()
-		if sb.vm == vm && sb.rec.Live() && sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
-			sb.vmExitPending = true
-		}
-		m.mu.Unlock()
 		m.logger.Error("record lost sandbox failed", "sandbox_id", sb.rec.SandboxID, "error", err)
 	}
 }
@@ -1016,18 +1102,31 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		}
 		m.mu.Lock()
 		if !m.closed && !sb.rec.Terminal() {
+			// The watcher may have returned while this end owned the sandbox.
+			// Retain a confirmed exit if the end failed before recording DELETING.
+			if sb.vm != nil && sb.rec.Live() && sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
+				select {
+				case <-sb.vm.Exited():
+					sb.vmExitPending = true
+				default:
+				}
+			}
 			sb.ending = false
 		}
 		m.mu.Unlock()
 	}()
 	if !stopped {
+		if m.beforeEndCommit != nil {
+			m.beforeEndCommit()
+		}
 		if _, err := m.update(sb, func(r *Record) {
-			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || sb.snapshotPausedVM != nil {
 				r.PausedAtEnd = true
 			}
 			r.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
 			r.EndReason = reason
 			sb.pauseResumeSavePending = false
+			sb.snapshotPausedVM = nil
 			sb.vmExitPending = false
 		}); err != nil {
 			return nil, err
@@ -1157,33 +1256,44 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
+	if err := m.reconcileSnapshotPause(sb); err != nil {
+		if errors.Is(err, errSandboxGone) {
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+		}
+		m.logger.Warn("sandbox command could not record the paused snapshot source", "sandbox_id", id, "error", err)
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the paused snapshot source")
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from
 	}
 	m.mu.Lock()
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
-	if state == to && sb.pauseResumeSavePending {
+	uncertain := sb.runtimeStateUncertain
+	switch {
+	case state != from && state != to:
+		m.mu.Unlock()
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
+	case vm == nil:
+		// A record kept live for a pending restart cleanup has no VM.
+		m.mu.Unlock()
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
+	case !m.canRetryPauseResumeSaveLocked(sb, m.now()):
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+	case state == to && !uncertain:
 		defer m.mu.Unlock()
-		if !m.canRetryPauseResumeSaveLocked(sb, m.now()) {
-			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
-		}
-		if err := m.saveCurrentRecordLocked(sb); err != nil {
-			return nil, err
+		if sb.pauseResumeSavePending {
+			if err := m.saveCurrentRecordLocked(sb); err != nil {
+				return nil, err
+			}
 		}
 		return entry, nil
 	}
 	m.mu.Unlock()
-	switch state {
-	case to:
-		return entry, nil
-	case from:
-	default:
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
-	}
-	if vm == nil {
-		// A record kept live for a pending restart cleanup has no VM.
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
+	if uncertain {
+		// The old entry cannot describe the runtime if this attempt also fails.
+		entry = nil
 	}
 	if pause {
 		if err := m.rt.Pause(ctx, vm); err != nil {
@@ -1201,16 +1311,28 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		cancel()
 	}
-	updated, err := m.update(sb, func(r *Record) {
+	updated, err := m.updateIf(sb, func() bool {
+		return !uncertain || m.canRetryPauseResumeSaveLocked(sb, m.now())
+	}, func(r *Record) {
 		r.State = to
 		if !pause {
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
 		}
+		sb.runtimeStateUncertain = false
 		// The revision is already allocated. The record write may still fail.
 		sb.pauseResumeSavePending = true
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, errSandboxGone):
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox is ending or no longer live")
+	case err != nil && state == from:
 		err = m.undoRuntimeMove(sb, id, from, err)
+	case err != nil:
+		// The runtime reached the state already in the record. There is no
+		// state change to undo if the revision write failed.
+		m.mu.Lock()
+		sb.runtimeStateUncertain = false
+		m.mu.Unlock()
 	}
 	return updated, err
 }
@@ -1247,11 +1369,13 @@ func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
 // request context can already be canceled, and the undo must not depend on it.
 func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.SandboxState, updateErr error) error {
 	m.mu.Lock()
-	state, vm := sb.rec.State, sb.vm
-	m.mu.Unlock()
-	if state != from {
+	if sb.rec.State != from {
+		m.mu.Unlock()
 		return updateErr
 	}
+	vm := sb.vm
+	sb.runtimeStateUncertain = true
+	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var err error
@@ -1262,11 +1386,24 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 		err = m.rt.Pause(ctx, vm)
 	}
 	if err != nil {
-		m.logger.Error("undo of the runtime move after a failed record update failed; the VM no longer matches the record", "sandbox_id", id, "state", from.String(), "error", err)
+		m.logger.Error("undo of the runtime move after a failed record update failed; the VM state is unknown", "sandbox_id", id, "state", from.String(), "error", err)
 		return errors.Join(updateErr, err)
 	}
+	m.mu.Lock()
+	sb.runtimeStateUncertain = false
+	m.mu.Unlock()
 	m.logger.Warn("undid the runtime move after a failed record update", "sandbox_id", id, "state", from.String(), "error", updateErr)
 	return updateErr
+}
+
+// endReasonAt applies paused TTL rules even while the confirmed pause waits
+// for storage. The caller holds m.mu.
+func (sb *sandbox) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
+	rec := sb.rec
+	if sb.snapshotPausedVM != nil {
+		rec.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	}
+	return rec.endReasonAt(now)
 }
 
 // retryReasonBeforeDeadline returns the reason for a failed end that Tick
@@ -1302,9 +1439,10 @@ type idleReport struct {
 }
 
 // Tick enforces the TTLs, retries failed creates, cleanup of exited VMs and
-// unsaved pause or resume records, and removes acknowledged terminal records
-// from disk. It reports moved idle deadlines at most once per minute and
-// resends unacknowledged updates when resend is true.
+// unsaved pause and resume records and pauses from failed snapshots. It
+// removes acknowledged terminal records from disk, reports moved idle
+// deadlines at most once per minute, and resends unacknowledged updates when
+// resend is true.
 func (m *Manager) Tick(ctx context.Context, resend bool) {
 	now := m.now()
 	type expiry struct {
@@ -1315,6 +1453,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	}
 	var expired []expiry
 	var reports []idleReport
+	var snapshotPauses []*sandbox
 	var failedCreates, unacked []*ownsandv1.SandboxStateEntry
 	m.mu.Lock()
 	if m.closed {
@@ -1336,15 +1475,16 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			}
 			continue
 		}
-		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && sb.vm != nil && !sb.vmExitPending &&
+		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && sb.vm != nil && !sb.vmExitPending && sb.snapshotPausedVM == nil &&
 			execs != nil && !now.Before(sb.rec.IdleDeadline) && execs.HasRunningExec(sb.rec.SandboxID) {
 			// A running exec keeps the sandbox active until the VM exits.
 			sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
 			sb.idleDirty = true
 		}
 		if !m.removing && sb.rec.Live() {
-			if reason := sb.rec.endReasonAt(now); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+			if reason := sb.endReasonAt(now); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 				sb.ending = true
+				sb.createExpiryClaimed = sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 				if sb.createCancel != nil {
 					sb.createCancel()
 				}
@@ -1364,6 +1504,10 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				continue
 			}
 			m.logger.Warn("save failed sandbox create; retrying on a later tick", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
+		if sb.snapshotPausedVM != nil {
+			snapshotPauses = append(snapshotPauses, sb)
+			continue
 		}
 		if sb.pauseResumeSavePending && m.canRetryPauseResumeSaveLocked(sb, now) {
 			if err := m.saveCurrentRecordLocked(sb); err != nil {
@@ -1418,6 +1562,17 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				m.logger.Error("end sandbox failed", "sandbox_id", e.sb.rec.SandboxID, "error", err)
 			}
 		}(e)
+	}
+	for _, sb := range snapshotPauses {
+		// Leave busy sandboxes for a later tick so their commands cannot
+		// delay housekeeping for other sandboxes.
+		if !sb.cmdMu.TryLock() {
+			continue
+		}
+		if err := m.reconcileSnapshotPause(sb); err != nil && !errors.Is(err, errSandboxGone) {
+			m.logger.Warn("retry paused snapshot source record failed", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
+		sb.cmdMu.Unlock()
 	}
 	if m.beforeIdleReports != nil {
 		m.beforeIdleReports(reports)
@@ -1518,7 +1673,7 @@ func (m *Manager) deleteVM(ctx context.Context, id string, cleanupTracked bool) 
 // new revision: that would recreate its deleted record file. The caller holds
 // m.mu.
 func (m *Manager) idleReportableLocked(sb *sandbox) bool {
-	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.rec.Live()
+	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.snapshotPausedVM == nil && sb.rec.Live()
 }
 
 // reportIdle publishes the moved idle deadline of sb with a new revision. Tick
@@ -1575,6 +1730,21 @@ func (m *Manager) StateEntry(id string) *ownsandv1.SandboxStateEntry {
 		return sb.rec.Entry(m.epoch)
 	}
 	return nil
+}
+
+// PauseResumeFenceEntry reports the current record for a completed command.
+// A known sandbox with an uncertain live VM has no state to confirm.
+func (m *Manager) PauseResumeFenceEntry(id string) (*ownsandv1.SandboxStateEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.sandboxes[id]
+	if sb == nil {
+		return nil, false
+	}
+	if sb.runtimeStateUncertain && sb.rec.Live() {
+		return nil, true
+	}
+	return sb.rec.Entry(m.epoch), true
 }
 
 // StateReport returns the full state of the device for a new channel.

@@ -10,10 +10,111 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/vendorhttp"
 )
+
+func TestWatchQueueRotationDeadline(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		override time.Duration
+		want     time.Duration
+	}{
+		{name: "configured", override: 1500 * time.Millisecond, want: 1500 * time.Millisecond},
+		{name: "default", want: 4*time.Minute + 30*time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const headerDelay = 250 * time.Millisecond
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				opened := make(chan context.Context, 1)
+				reading := make(chan struct{})
+				result := make(chan error, 1)
+				client := &vendorhttp.Client{
+					Vendor:  "DEVIN",
+					BaseURL: "https://devin.example",
+					HTTP: &http.Client{Transport: watchTransport(func(r *http.Request) (*http.Response, error) {
+						opened <- r.Context()
+						time.Sleep(headerDelay)
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": {"text/event-stream"}},
+							Body:       &watchBody{ctx: r.Context(), reading: reading},
+						}, nil
+					})},
+				}
+				v := &Vendor{opts: Options{WatchRefreshInterval: tc.override}}
+				go func() {
+					result <- v.watchQueue(parent, &agent.Watch{}, client, "outpost", "cursor")
+				}()
+				request := <-opened
+				wantDeadline := time.Now().Add(tc.want)
+				if deadline, ok := request.Deadline(); !ok || !deadline.Equal(wantDeadline) {
+					t.Errorf("watch request deadline = %v (set: %t), want %v", deadline, ok, wantDeadline)
+				}
+
+				time.Sleep(headerDelay)
+				synctest.Wait()
+				select {
+				case <-reading:
+				default:
+					t.Fatal("watch did not start reading after headers arrived")
+				}
+				time.Sleep(time.Until(wantDeadline) - time.Nanosecond)
+				synctest.Wait()
+				if err := request.Err(); err != nil {
+					t.Fatalf("watch request ended before the deadline: %v", err)
+				}
+				select {
+				case err := <-result:
+					t.Fatalf("watch returned before the deadline: %v", err)
+				default:
+				}
+
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if err := request.Err(); err != context.DeadlineExceeded {
+					t.Errorf("watch request error at the deadline = %v, want deadline exceeded", err)
+				}
+				if err := parent.Err(); err != nil {
+					t.Errorf("parent context ended at the watch deadline: %v", err)
+				}
+				select {
+				case err := <-result:
+					if err != nil {
+						t.Fatalf("watch returned %v at the deadline, want nil for scheduled rotation", err)
+					}
+				default:
+					t.Fatal("watch did not return at the deadline")
+				}
+			})
+		})
+	}
+}
+
+type watchTransport func(*http.Request) (*http.Response, error)
+
+func (f watchTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type watchBody struct {
+	ctx     context.Context
+	reading chan struct{}
+}
+
+func (b *watchBody) Read([]byte) (int, error) {
+	close(b.reading)
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*watchBody) Close() error { return nil }
 
 func TestWatchHTTPResponseHeaderTimeout(t *testing.T) {
 	if got := defaultWatchHTTP.Transport.(*http.Transport).ResponseHeaderTimeout; got != 30*time.Second || defaultWatchHTTP.Timeout != 0 {

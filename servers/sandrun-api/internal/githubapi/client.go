@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package githubapi is the GitHub REST client of sandrun-api for the SandRun
-// GitHub App, on net/http without a third-party client: the app JWT
-// (RS256), installation state and access tokens (cached until shortly before
-// they expire), the organization self-hosted runner endpoints (runner groups, JIT
-// configurations, runner lookup and removal), the OAuth code exchange with
-// GET /user/installations, and the app webhook deliveries with redelivery.
+// GitHub App. It sends REST requests with net/http and signs the RS256 app JWT
+// with go-jose. The client reads installation state and caches access tokens
+// until shortly before they expire. It handles organization runner groups, JIT
+// configurations, runner lookup and removal, user installation lookup with OAuth,
+// and app webhook deliveries with redelivery.
 // It also verifies webhook signatures.
 //
 // Every GitHub API error is logged with its operation and HTTP status. Tokens,
@@ -17,12 +17,9 @@ package githubapi
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,6 +34,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 // APIVersion is the X-GitHub-Api-Version that SandRun sends.
@@ -101,6 +100,8 @@ func (c *Client) AppID() int64 { return c.cfg.AppID }
 type Error struct {
 	Op     string
 	Status int
+
+	rateLimited bool
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github %s: HTTP %d", e.Op, e.Status) }
@@ -112,6 +113,12 @@ func StatusOf(err error) int {
 		return e.Status
 	}
 	return 0
+}
+
+// IsRateLimited reports a 429 or a 403 with GitHub rate-limit headers.
+func IsRateLimited(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.rateLimited)
 }
 
 // ErrRunnerRefused is the answer of DeleteRunner when GitHub refuses the
@@ -128,18 +135,21 @@ func IsNotFound(err error) bool { return StatusOf(err) == http.StatusNotFound }
 // ID, as GitHub recommends.
 func (c *Client) AppJWT() (string, error) {
 	now := c.now().Unix()
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
-	claims, err := json.Marshal(map[string]any{"iat": now - 60, "exp": now + 9*60, "iss": c.cfg.ClientID})
-	if err != nil {
-		return "", err
-	}
-	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(claims)
-	digest := sha256.Sum256([]byte(signingInput))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, c.cfg.PrivateKey, crypto.SHA256, digest[:])
+	opts := (&jose.SignerOptions{}).WithType("JWT")
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: c.cfg.PrivateKey}, opts)
 	if err != nil {
 		return "", fmt.Errorf("sign the app JWT: %w", err)
 	}
-	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+	claims := jwt.Claims{
+		Issuer:   c.cfg.ClientID,
+		IssuedAt: jwt.NewNumericDate(time.Unix(now-60, 0)),
+		Expiry:   jwt.NewNumericDate(time.Unix(now+9*60, 0)),
+	}
+	token, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		return "", fmt.Errorf("sign the app JWT: %w", err)
+	}
+	return token, nil
 }
 
 // request is one GitHub call.
@@ -223,37 +233,55 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 		c.dropToken(r.installationID, r.auth)
 	}
 	c.logger.WarnContext(ctx, "github_api_error", slog.String("op", r.op), slog.Int("status", resp.StatusCode))
-	return nil, &Error{Op: r.op, Status: resp.StatusCode}
+	apiErr := &Error{Op: r.op, Status: resp.StatusCode}
+	if resp.StatusCode == http.StatusForbidden {
+		// GitHub signals exhausted primary quota with remaining=0 and can
+		// supply Retry-After in seconds for a secondary limit.
+		_, retryAfterErr := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64)
+		apiErr.rateLimited = resp.Header.Get("X-RateLimit-Remaining") == "0" || retryAfterErr == nil
+	}
+	return nil, apiErr
 }
 
 func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }
 
-// InstallationSuspended reads the current installation state with the app JWT.
+// InstallationState is the current suspension state and account login.
+type InstallationState struct {
+	Suspended bool
+	Login     string
+}
+
+// InstallationState reads the current installation state with the app JWT.
 // GitHub can answer this request even when it refuses to issue an installation token.
-func (c *Client) InstallationSuspended(ctx context.Context, installationID int64) (bool, error) {
+func (c *Client) InstallationState(ctx context.Context, installationID int64) (InstallationState, error) {
 	jwt, err := c.AppJWT()
 	if err != nil {
-		return false, err
+		return InstallationState{}, err
 	}
 	var out struct {
 		ID          int64           `json:"id"`
+		Account     Account         `json:"account"`
 		SuspendedAt json.RawMessage `json:"suspended_at"`
 	}
 	if _, err := c.do(ctx, request{op: "get_installation", method: http.MethodGet,
 		url: c.api("/app/installations/" + strconv.FormatInt(installationID, 10)), auth: jwt,
 		ok: []int{http.StatusOK}, out: &out}); err != nil {
-		return false, err
+		return InstallationState{}, err
 	}
 	if out.ID != installationID {
-		return false, errors.New("github get_installation: unexpected installation ID")
+		return InstallationState{}, errors.New("github get_installation: unexpected installation ID")
 	}
 	// An explicit null means active. A missing field or invalid timestamp
 	// cannot confirm either state.
 	var suspendedAt *time.Time
 	if len(out.SuspendedAt) == 0 || json.Unmarshal(out.SuspendedAt, &suspendedAt) != nil {
-		return false, errors.New("github get_installation: invalid or missing suspended_at")
+		return InstallationState{}, errors.New("github get_installation: invalid or missing suspended_at")
 	}
-	return suspendedAt != nil, nil
+	login := out.Account.Login
+	if login == "" || strings.TrimSpace(login) != login {
+		return InstallationState{}, errors.New("github get_installation: invalid or missing account login")
+	}
+	return InstallationState{Suspended: suspendedAt != nil, Login: login}, nil
 }
 
 // InstallationToken returns an installation access token, from the cache
@@ -422,12 +450,23 @@ func (c *Client) RunnerExists(ctx context.Context, installationID int64, org str
 	return true, nil
 }
 
-// DeleteRunner removes a runner registration. A runner that is already gone
-// (404) counts as removed. A 422 answer returns ErrRunnerRefused.
+const deleteRunnerOp = "delete_runner"
+
+// RunnerDeletionStatus returns the HTTP status of a runner DELETE error, or 0.
+func RunnerDeletionStatus(err error) int {
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Op == deleteRunnerOp {
+		return apiErr.Status
+	}
+	return 0
+}
+
+// DeleteRunner removes a runner registration. A 404 from the runner DELETE
+// confirms absence. A 422 from the runner DELETE returns ErrRunnerRefused.
 func (c *Client) DeleteRunner(ctx context.Context, installationID int64, org string, runnerID int64) error {
-	_, err := c.installationRequest(ctx, installationID, request{op: "delete_runner", method: http.MethodDelete,
+	_, err := c.installationRequest(ctx, installationID, request{op: deleteRunnerOp, method: http.MethodDelete,
 		url: c.api(orgPath(org) + "/runners/" + strconv.FormatInt(runnerID, 10)), ok: []int{http.StatusNoContent}})
-	switch StatusOf(err) {
+	switch RunnerDeletionStatus(err) {
 	case http.StatusNotFound:
 		return nil
 	case http.StatusUnprocessableEntity:

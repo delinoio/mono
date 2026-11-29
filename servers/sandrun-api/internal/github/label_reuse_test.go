@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package github_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+)
+
+const reusedGitHubLabel = "sandrun-linux"
+
+func TestGitHubLabelReuse(t *testing.T) {
+	t.Parallel()
+	for _, update := range []bool{false, true} {
+		name := "create"
+		if update {
+			name = "rename"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{})
+			w.link(t, 501, "acme")
+			w.link(t, 502, "beta")
+
+			var destination string
+			if update {
+				destination = w.createProfile(t, ghProfile("destination", 0))
+			}
+			original := w.createProfile(t, ghProfile("linux", 1))
+			waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+			eventually(t, "old profile warm in both pools", func() bool {
+				return len(w.runnersIn(t, waiting)) == 2
+			})
+			for _, runner := range w.runnersIn(t, waiting) {
+				// Match legacy registrations even when the stored case differs.
+				if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE github_runners SET github_label = upper(github_label) WHERE runner_id = $1", runner.GetRunnerId()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			busy := w.runnersIn(t, waiting)[0]
+			busyName := "sandrun-" + busy.GetRunnerId()
+			renameGitHubProfile(t, w, original)
+
+			w.gh.Update(func() { w.gh.FailDelete = http.StatusServiceUnavailable })
+			_, err := claimLinuxLabel(t, w, destination)
+			wantCode(t, "reuse during GitHub failure", err, connect.CodeUnavailable)
+			if _, exists := w.gh.RunnerByName(busyName); !exists {
+				t.Fatal("failed deletion lost the old registration")
+			}
+
+			w.gh.SetBusy(busyName, true)
+			w.gh.Update(func() { w.gh.FailDelete = 0 })
+			_, err = claimLinuxLabel(t, w, destination)
+			wantCode(t, "reuse while GitHub refuses to remove a busy runner", err, connect.CodeFailedPrecondition)
+			if got := w.runner(t, busy.GetRunnerId()); got.GetState() != waiting {
+				t.Fatalf("GitHub refused removal but SandRun changed the runner to %s", got.GetState())
+			}
+			if _, exists := w.gh.RunnerByName(busyName); !exists {
+				t.Fatal("GitHub refused removal but the registration disappeared")
+			}
+
+			w.gh.SetBusy(busyName, false)
+			id, err := claimLinuxLabel(t, w, destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, reg := range w.gh.Runners() {
+				if slices.ContainsFunc(reg.Labels, func(label string) bool { return strings.EqualFold(label, reusedGitHubLabel) }) {
+					t.Fatalf("old label survived in GitHub organization %s", reg.Org)
+				}
+			}
+			assignReusedLabelJob(t, w, id, 10)
+			t.Log("Both installation pools released the old label. GitHub's 503 and busy refusal blocked reuse. After recovery, the job ran on the new profile.")
+		})
+	}
+}
+
+func TestGitHubLabelReuseDuringPendingJIT(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseJIT := sync.OnceFunc(func() { close(release) })
+	defer releaseJIT()
+	w.gh.Update(func() {
+		w.gh.JITGate = func() {
+			close(entered)
+			<-release
+		}
+	})
+	original := w.createProfile(t, ghProfile("linux", 1))
+	awaitUnlinkStep(t, "old-label JIT request", entered)
+	starting := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+	if len(starting) != 1 {
+		t.Fatalf("preparing runners = %d, want 1", len(starting))
+	}
+	oldID := starting[0].GetRunnerId()
+	w.gh.Update(func() {
+		w.gh.JITGate = nil
+		w.gh.FailDelete = http.StatusServiceUnavailable
+	})
+	renameGitHubProfile(t, w, original)
+	_, err := claimLinuxLabel(t, w, "")
+	wantCode(t, "reuse while old JIT is in flight", err, connect.CodeFailedPrecondition)
+	eventually(t, "old runner deleted during JIT", func() bool {
+		return w.runner(t, oldID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	releaseJIT()
+	eventually(t, "late registration ID and cleanup request", func() bool {
+		var pending bool
+		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT r.sandbox_cleanup AND g.github_runner_id IS NOT NULL AND NOT g.registration_removed
+			FROM runners r JOIN github_runners g USING (runner_id) WHERE r.runner_id = $1`, oldID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	})
+	_, err = claimLinuxLabel(t, w, "")
+	wantCode(t, "reuse while late registration removal fails", err, connect.CodeUnavailable)
+	w.gh.Update(func() { w.gh.FailDelete = 0 })
+	id, err := claimLinuxLabel(t, w, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := w.gh.RunnerByName("sandrun-" + oldID); exists {
+		t.Fatal("reused the label before settling the late registration")
+	}
+	assignReusedLabelJob(t, w, id, 20)
+	t.Log("An in-flight JIT reserved the label across sandbox deletion. A late registration kept it reserved until GitHub accepted removal.")
+}
+
+func TestGitHubLabelReuseRechecksAfterPreflight(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("AND NOT EXISTS (SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND name = $4)", true)
+	w := newGHWorld(t, worldOpts{}, gate.install(t))
+	defer gate.release()
+	w.link(t, 501, "acme")
+	original := w.createProfile(t, ghProfile("linux", 1))
+	eventually(t, "old profile warm", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
+	})
+	gate.armed.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		_, err := claimLinuxLabel(t, w, "")
+		done <- err
+	}()
+	awaitUnlinkStep(t, "candidate scan while the original profile still holds the name", gate.entered)
+	renameGitHubProfile(t, w, original)
+	gate.release()
+	wantCode(t, "reuse racing the old profile's rename", awaitUnlinkStep(t, "name claim", done), connect.CodeFailedPrecondition)
+	id, err := claimLinuxLabel(t, w, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignReusedLabelJob(t, w, id, 30)
+}
+
+func claimLinuxLabel(t *testing.T, w *ghWorld, existing string) (string, error) {
+	t.Helper()
+	client := w.env.User(w.org.Admin).Profile
+	if existing != "" {
+		response, err := client.UpdateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: existing, Profile: &sandrunv1.RunnerProfile{Name: "linux"},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
+		}))
+		if err != nil {
+			return "", err
+		}
+		return response.Msg.GetProfile().GetRunnerProfileId(), nil
+	}
+	response, err := client.CreateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+		OrganizationId: w.org.ID, Profile: ghProfile("linux", 0),
+	}))
+	if err != nil {
+		return "", err
+	}
+	return response.Msg.GetProfile().GetRunnerProfileId(), nil
+}
+
+func assignReusedLabelJob(t *testing.T, w *ghWorld, profileID string, jobID int64) {
+	t.Helper()
+	labels := []string{strings.ToUpper(reusedGitHubLabel)}
+	w.send(t, "workflow_job", job("queued", 501, jobID, labels, ""))
+	var name string
+	eventually(t, "a waiting runner matches the provider job labels", func() bool {
+		// The provider selects by organization and label. It cannot see the
+		// SandRun profile, so try the oldest matching registration first.
+		for _, reg := range w.gh.Runners() {
+			if reg.Org == "acme" && !reg.Busy &&
+				slices.ContainsFunc(reg.Labels, func(label string) bool { return strings.EqualFold(label, labels[0]) }) {
+				id := strings.TrimPrefix(reg.Name, "sandrun-")
+				runner := w.runner(t, id)
+				if runner.GetRunnerProfileId() != profileID {
+					t.Fatalf("provider selected an older profile's registration %s", reg.Name)
+				}
+				if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+					return false
+				}
+				name = reg.Name
+				return true
+			}
+		}
+		return false
+	})
+	w.gh.SetBusy(name, true)
+	w.send(t, "workflow_job", job("in_progress", 501, jobID, labels, name))
+	req := w.requestOfJob(t, jobID)
+	if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerProfileId() != profileID ||
+		req.GetRunnerId() != strings.TrimPrefix(name, "sandrun-") {
+		t.Fatalf("reused label request did not bind to the new profile: %v", req)
+	}
+}

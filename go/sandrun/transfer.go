@@ -72,19 +72,19 @@ type TransferProgress struct {
 func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, path string, mode uint32, r io.Reader, progress func(int64)) (int64, error) {
 	cur := make([]byte, ChunkSize)
 	nxt := make([]byte, ChunkSize)
-	n, err := io.ReadFull(r, cur)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+	n, eof, err := readUploadChunk(r, cur)
+	if err != nil {
 		return 0, err
 	}
 	cur = cur[:n]
 	var writeID string
 	var offset int64
 	for {
-		final := len(cur) < ChunkSize
+		final := eof
 		var m int
 		if !final {
-			m, err = io.ReadFull(r, nxt[:ChunkSize])
-			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			m, eof, err = readUploadChunk(r, nxt)
+			if err != nil {
 				return offset, err
 			}
 			final = m == 0
@@ -121,6 +121,23 @@ func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, pa
 		}
 		cur, nxt = nxt[:m], cur[:cap(cur)]
 	}
+}
+
+// readUploadChunk fills buf or stops at the first reader error. A clean EOF
+// marks the end of input. Other errors are returned even if the read fills buf.
+func readUploadChunk(r io.Reader, buf []byte) (int, bool, error) {
+	n := 0
+	for n < len(buf) {
+		m, err := r.Read(buf[n:])
+		n += m
+		if err == io.EOF {
+			return n, true, nil
+		}
+		if err != nil {
+			return n, false, err
+		}
+	}
+	return n, false, nil
 }
 
 type readLimitError struct {

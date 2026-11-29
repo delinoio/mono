@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -166,49 +167,110 @@ func countAction(actions []sandrunv1.AuditAction, a sandrunv1.AuditAction) int {
 	return n
 }
 
-// holdTx runs sql in a transaction that stays open until the returned
-// function commits it, so a test can make an RPC wait on its row locks.
-func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) (commit func()) {
+const lockWaitTimeout = 10 * time.Second
+
+type heldTx struct {
+	pid    uint32
+	commit func()
+}
+
+// holdTx runs SQL in a transaction that stays open until the test commits it.
+func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
 	t.Helper()
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
+	tx := beginLockHolder(t, ctx, env)
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+	return heldTx{
+		pid: tx.Conn().PgConn().PID(),
+		commit: func() {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+			defer cancel()
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+}
+
+func beginLockHolder(t *testing.T, ctx context.Context, env *testenv.Env) pgx.Tx {
+	t.Helper()
 	tx, err := env.DB.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
+		defer cancel()
 		_ = tx.Rollback(ctx)
+	})
+	return tx
+}
+
+type lockWait struct {
+	blockerPID       uint32
+	waiterPID        uint32 // Zero if the RPC owns the connection.
+	queryPrefix      string
+	excludeWaiterPID uint32
+}
+
+func waitForLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, wait lockWait) uint32 {
+	t.Helper()
+	pid, err := observeLockWaiter(ctx, env.DB.ConnectSession, wait)
+	if err != nil {
 		t.Fatal(err)
 	}
-	done := false
-	t.Cleanup(func() {
-		if !done {
-			_ = tx.Rollback(ctx)
+	return pid
+}
+
+func observeLockWaiter(ctx context.Context, connectSession func(context.Context) (*pgx.Conn, error), wait lockWait) (uint32, error) {
+	ctx, cancel := context.WithTimeout(ctx, lockWaitTimeout)
+	defer cancel()
+
+	// The holder and waiting RPCs can occupy every connection in the application pool.
+	observer, err := connectSession(ctx)
+	if err != nil {
+		return 0, wait.failure(fmt.Errorf("connect observer: %w", err))
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = observer.Close(ctx)
+	}()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var pid uint32
+		// Each query runs outside a transaction so it sees a fresh activity snapshot.
+		err := observer.QueryRow(ctx, `
+			SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND $1 = ANY(pg_blocking_pids(pid))
+			  AND ($2::int = 0 OR pid = $2)
+			  AND starts_with(query, $3) AND pid <> $4
+			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, wait.failure(ctxErr)
 		}
-	})
-	return func() {
-		t.Helper()
-		done = true
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
+		if err == nil {
+			return pid, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, wait.failure(err)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, wait.failure(ctx.Err())
+		case <-ticker.C:
 		}
 	}
 }
 
-// waitForLockWaiter waits until a session of the test database waits on a
-// lock.
-func waitForLockWaiter(t *testing.T, env *testenv.Env) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := env.DB.Pool.QueryRow(context.Background(),
-			"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("no session waits on a lock")
+func (wait lockWait) failure(err error) error {
+	return fmt.Errorf("observe PostgreSQL lock held by PID %d (waiter PID %d, SQL prefix %q): %w",
+		wait.blockerPID, wait.waiterPID, wait.queryPrefix, err)
 }

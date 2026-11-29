@@ -34,6 +34,69 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
+func TestCodexConfirmedFailureBlocksDelayedConnection(t *testing.T) {
+	t.Parallel()
+	w := newCodexWebhookWorld(t)
+	w.env.StopBackground()
+	const sessionID, environmentID = "sess_delayed", "ccarenv_delayed"
+	const actionID, failureID = "wh_delayed_connection", "wh_confirmed_failure"
+	w.openai.AddSession(sessionID, environmentID)
+
+	actionRead, releaseRead := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseRead) })
+	readStarted := sync.OnceFunc(func() { close(actionRead) })
+	var deliveries sync.WaitGroup
+	t.Cleanup(deliveries.Wait)
+	t.Cleanup(release)
+	w.openai.SetReadHook(func(ctx context.Context, snapshot codexfake.Session) {
+		if snapshot.ID != sessionID || !snapshot.NeedsConnection {
+			return
+		}
+		readStarted()
+		select {
+		case <-ctx.Done():
+		case <-releaseRead:
+		}
+	})
+	action := codexfake.ActionRequired(sessionID)
+	failed := codexfake.Event("agent.session.failed", sessionID)
+	done := make(chan int, 1)
+	deliveries.Go(func() {
+		defer close(done)
+		done <- w.deliver(t, actionID, action)
+	})
+	select {
+	case <-actionRead:
+	case <-time.After(lockWaitTimeout):
+		t.Fatal("connection webhook did not reach the active session read")
+	}
+
+	w.openai.Update(sessionID, func(s *codexfake.Session) {
+		s.Status, s.NeedsConnection = "failed", false
+	})
+	failureStatus := w.deliver(t, failureID, failed)
+	release()
+	actionStatus := <-done
+	if requests := w.requests(t); len(requests) != 0 {
+		t.Fatalf("delayed connection created %d requests for a failed session", len(requests))
+	}
+
+	w.assertDelivery(t, failureID, failureStatus, http.StatusOK, webhook.ResultProcessed)
+	w.assertDelivery(t, actionID, actionStatus, http.StatusOK, webhook.ResultIgnored)
+	reads := w.openai.Reads()
+	w.expectDelivery(t, actionID, action, http.StatusOK, webhook.ResultDuplicate)
+	w.expectDelivery(t, failureID, failed, http.StatusOK, webhook.ResultDuplicate)
+	if w.openai.Reads() != reads {
+		t.Fatal("duplicate deliveries repeated the session read")
+	}
+	t.Log("confirmed failure committed before the stale read returned; ListRequests found no compute")
+
+	const activeID = "sess_still_active"
+	w.openai.AddSession(activeID, environmentID)
+	w.expectDelivery(t, "wh_active_connection", codexfake.ActionRequired(activeID), http.StatusOK, webhook.ResultProcessed)
+	w.requestBySource(t, activeID+":"+environmentID)
+}
+
 func TestCodexSessionFailedReleasesComputeAfterAcknowledgment(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -97,7 +160,7 @@ func TestCodexSessionFailedReleasesComputeAfterAcknowledgment(t *testing.T) {
 			t.Cleanup(client.CloseIdleConnections)
 			w.openai.Update(sessionID, func(s *codexfake.Session) { s.Status, s.NeedsConnection = "failed", false })
 			body := codexfake.Event("agent.session.failed", sessionID)
-			key, err := codex.SecretKey(codexWebhookSecret)
+			key, err := webhook.StandardWebhookKey(codexWebhookSecret)
 			if err != nil {
 				t.Fatal(err)
 			}

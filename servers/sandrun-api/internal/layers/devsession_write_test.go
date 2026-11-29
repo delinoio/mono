@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -77,7 +78,7 @@ type gatedFileWrite struct {
 func (w *gatedFileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
 	first := w.provider.chunks.Add(1) == 1
 	res, err := w.FileWrite.WriteChunk(ctx, offset, data)
-	if !first || err != nil {
+	if !first || err != nil || w.provider.started == nil {
 		return res, err
 	}
 	// Hold the response after the guest retains the chunk. The credential
@@ -94,6 +95,23 @@ func (w *gatedFileWrite) WriteChunk(ctx context.Context, offset int64, data []by
 func (w *gatedFileWrite) Finish(ctx context.Context, offset int64, data []byte, size int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
 	w.provider.finishes.Add(1)
 	return w.FileWrite.Finish(ctx, offset, data, size, mode)
+}
+
+type writeWaitContext struct {
+	context.Context
+	reachedWait func()
+}
+
+func (c writeWaitContext) Done() <-chan struct{} {
+	// acquire reads Done when it selects on an existing write entry. The
+	// fixture holds that entry so the waiting chunk cannot acquire it yet.
+	var pcs [1]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frame, _ := runtime.CallersFrames(pcs[:n]).Next()
+	if frame.Function == "github.com/delinoio/mono/servers/sandrun-api/internal/devsession.(*writes).acquire" {
+		c.reachedWait()
+	}
+	return c.Context.Done()
 }
 
 func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {
@@ -215,11 +233,14 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(provider.resume) })
 	defer resume()
 
-	waiterStarted := make(chan struct{})
+	waiterReachedWait := make(chan struct{})
+	reachedWait := sync.OnceFunc(func() { close(waiterReachedWait) })
 	handler := w.env.App.Handler()
 	httpClient, baseURL := startStreamH2C(t, http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		close(waiterStarted)
-		handler.ServeHTTP(rw, req)
+		// Keep Connect from wrapping the observer in a deadline context.
+		// The client still cancels the request when the test context expires.
+		req.Header.Del("Connect-Timeout-Ms")
+		handler.ServeHTTP(rw, req.WithContext(writeWaitContext{Context: req.Context(), reachedWait: reachedWait}))
 	}), 1<<16)
 	waiter := sandrunv1connect.NewDevSessionServiceClient(httpClient, baseURL)
 
@@ -261,15 +282,13 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		waitingResult <- err
 	}()
 	select {
-	case <-waiterStarted:
-	case <-ctx.Done():
-		t.Fatal("waiting request did not reach SandRun")
-	}
-	select {
+	case <-waiterReachedWait:
 	case err := <-waitingResult:
-		t.Fatalf("waiting chunk returned while the first response was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+		t.Fatalf("waiting chunk returned before reaching the write entry wait: %v", err)
+	case <-ctx.Done():
+		t.Fatal("waiting chunk did not reach the write entry wait")
 	}
+	t.Log("The second chunk reached the write entry wait before credential rotation")
 
 	// AddOrg replaces the key for this fake organization and rejects further
 	// calls with the old key. It keeps the sandboxes and their write state.
@@ -293,16 +312,7 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		}
 	}
 
-	_, err := write(owner.DevSession, writeID, "wrong.txt", 2, "c", true)
-	wantCode(t, "path change after rotation", err, connect.CodeInvalidArgument)
-	res, err := write(owner.DevSession, writeID, path, 2, "c", true)
-	if err != nil || res.GetOffset() != 2 || res.GetLength() != 1 || !res.GetFinished() || res.GetSizeBytes() != 3 {
-		t.Fatalf("finish: %v, %v", res, err)
-	}
 	const resolved = "/home/dev/work/" + path
-	if got, ok := w.fake.File(w.osOrg, sandboxID, resolved); !ok || string(got) != "abc" {
-		t.Fatalf("file = %q (exists=%t), want abc", got, ok)
-	}
 	opens := provider.writeOpens()
 	if len(opens) != 3 {
 		t.Fatalf("opened %d handles, want one per write and one after rotation", len(opens))
@@ -313,7 +323,18 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		after.params.WriteID != writeID || after.params.Path != resolved || len(after.params.BindingSalt) == 0 ||
 		before.params.WriteID != after.params.WriteID || before.params.Path != after.params.Path ||
 		!slices.Equal(before.params.BindingSalt, after.params.BindingSalt) {
-		t.Fatal("the rotated handle did not use the replacement key and the original write binding")
+		t.Fatal("the waiting chunk did not open a handle with the replacement key and the original write binding")
+	}
+	t.Log("The waiting chunk used the replacement credential and the original write binding")
+
+	_, err := write(owner.DevSession, writeID, "wrong.txt", 2, "c", true)
+	wantCode(t, "path change after rotation", err, connect.CodeInvalidArgument)
+	res, err := write(owner.DevSession, writeID, path, 2, "c", true)
+	if err != nil || res.GetOffset() != 2 || res.GetLength() != 1 || !res.GetFinished() || res.GetSizeBytes() != 3 {
+		t.Fatalf("finish: %v, %v", res, err)
+	}
+	if got, ok := w.fake.File(w.osOrg, sandboxID, resolved); !ok || string(got) != "abc" {
+		t.Fatalf("file = %q (exists=%t), want abc", got, ok)
 	}
 
 	if _, err := write(owner.DevSession, writeID, path, 2, "c", true); err != nil {
@@ -399,4 +420,72 @@ func (d dropWriteResponse) Do(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("expected a successful response before simulating its loss")
 	}
 	return nil, connect.NewError(connect.CodeUnavailable, errors.New("finish response lost"))
+}
+
+func TestDevSessionFileWriteCap(t *testing.T) {
+	t.Parallel()
+	provider := &gatedWriteProvider{Fake: ownsandfake.New()}
+	w := newWorkWorldWithProvider(t, devsession.Timing{}, provider.Fake, provider)
+	profile := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	owner := w.env.User(w.org.Member)
+	startSession := func() *sandrunv1.DevSession {
+		t.Helper()
+		s := w.createSession(t, owner, profile)
+		return w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	}
+	first, second := startSession(), startSession()
+
+	write := func(session *sandrunv1.DevSession, id string, offset int64, final bool) (*sandrunv1.WriteDevSessionFileResponse, error) {
+		res, err := owner.DevSession.WriteDevSessionFile(t.Context(), connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), WriteId: id,
+			Path: "fixture.txt", Offset: offset, Data: []byte("a"), Final: final,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg, nil
+	}
+	mustWrite := func(session *sandrunv1.DevSession, id string, offset int64, final bool) {
+		t.Helper()
+		res, err := write(session, id, offset, final)
+		if err != nil || res.GetFinished() != final {
+			t.Fatalf("write at offset %d (final=%t): %v, %v", offset, final, res, err)
+		}
+	}
+
+	const limit = 64
+	var ids [limit]string
+	for i := range ids {
+		ids[i] = api.NewID()
+		mustWrite(first, ids[i], 0, false)
+	}
+	newID := api.NewID()
+	_, err := write(first, newID, 0, false)
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted ||
+		rpcErr.Message() != "too many open file writes for this sandbox" {
+		t.Fatalf("write at capacity: %v", err)
+	}
+	if opens, chunks, finishes := len(provider.writeOpens()), provider.chunks.Load(), provider.finishes.Load(); opens != limit || chunks != limit || finishes != 0 {
+		t.Fatalf("rejected write reached OwnSand: opens=%d chunks=%d finishes=%d", opens, chunks, finishes)
+	}
+
+	mustWrite(second, newID, 0, false)
+	mustWrite(first, ids[0], 1, false)
+	if got := len(provider.writeOpens()); got != limit+1 {
+		t.Fatalf("unexpected handle count after continuing a write: got %d, want %d", got, limit+1)
+	}
+	mustWrite(first, ids[0], 2, true)
+	mustWrite(first, newID, 0, false)
+
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.FileError = connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
+	})
+	_, err = write(first, ids[1], 1, false)
+	wantCode(t, "guest expiry", err, connect.CodeNotFound)
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.FileError = nil
+	})
+	mustWrite(first, api.NewID(), 0, false)
+	t.Logf("Connect rejected a new write at the sandbox limit of %d before any OwnSand call. Another sandbox and an existing write succeeded at the limit. Finish and guest not_found each freed a slot.", limit)
 }

@@ -19,8 +19,8 @@ import (
 // DeleteBillingAccount does, and returns the error that rolled it back.
 func (f *fixture) closeAccount(acct string) error {
 	f.t.Helper()
-	return f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		_, err := f.s.CloseAccount(ctx(), tx, acct)
+	return f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		_, err := f.s.CloseAccount(ctx(), tx, observations, acct)
 		return err
 	})
 }
@@ -86,33 +86,48 @@ func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) 
 	for name, tc := range map[string]struct {
 		failure *paddletest.Failure
 		raw     string
+		status  int
 		want    connect.Code
 	}{
 		"unavailable":     {failure: &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"}, want: connect.CodeUnavailable},
 		"timeout":         {failure: &paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway", Truncate: true}, want: connect.CodeUnavailable},
+		"empty 404":       {status: http.StatusNotFound, want: connect.CodeUnavailable},
+		"plain-text 404":  {status: http.StatusNotFound, raw: "Not Found", want: connect.CodeUnavailable},
+		"other-code 404":  {failure: &paddletest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}, want: connect.CodeUnavailable},
+		"unreadable 404":  {failure: &paddletest.Failure{Status: http.StatusNotFound, Truncate: true}, want: connect.CodeUnavailable},
 		"rate limited":    {failure: &paddletest.Failure{Status: http.StatusTooManyRequests, Code: "too_many_requests"}, want: connect.CodeUnavailable},
 		"rejected":        {failure: &paddletest.Failure{Status: http.StatusBadRequest, Code: "transaction_immutable"}, want: connect.CodeFailedPrecondition},
-		"empty object":    {raw: `{"data":{}}`, want: connect.CodeUnavailable},
-		"null entity":     {raw: `{"data":null}`, want: connect.CodeUnavailable},
-		"other ID":        {raw: `{"data":{"id":"txn_other","status":"canceled"}}`, want: connect.CodeUnavailable},
-		"not canceled":    {raw: `{"data":{"id":"%ID%","status":"billed"}}`, want: connect.CodeUnavailable},
-		"malformed 2xx":   {raw: `not json`, want: connect.CodeUnavailable},
-		"missing status":  {raw: `{"data":{"id":"%ID%"}}`, want: connect.CodeUnavailable},
-		"unknown success": {raw: `{"data":{"id":"%ID%","status":"completed"}}`, want: connect.CodeUnavailable},
+		"empty object":    {status: http.StatusOK, raw: `{"data":{}}`, want: connect.CodeUnavailable},
+		"null entity":     {status: http.StatusOK, raw: `{"data":null}`, want: connect.CodeUnavailable},
+		"other ID":        {status: http.StatusOK, raw: `{"data":{"id":"txn_other","status":"canceled"}}`, want: connect.CodeUnavailable},
+		"not canceled":    {status: http.StatusOK, raw: `{"data":{"id":"%ID%","status":"billed"}}`, want: connect.CodeUnavailable},
+		"malformed 2xx":   {status: http.StatusOK, raw: `not json`, want: connect.CodeUnavailable},
+		"missing status":  {status: http.StatusOK, raw: `{"data":{"id":"%ID%"}}`, want: connect.CodeUnavailable},
+		"unknown success": {status: http.StatusOK, raw: `{"data":{"id":"%ID%","status":"completed"}}`, want: connect.CodeUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			txnID := f.checkout(acct)
-			f.grant(acct, LedgerManualTopUp, 25*usd)
+			grantID := f.grant(acct, LedgerManualTopUp, 25*usd)
 			if tc.failure != nil {
 				f.paddle.Fail("PATCH /transactions/", tc.failure)
 			} else {
 				body := strings.ReplaceAll(tc.raw, "%ID%", txnID)
-				f.paddle.Respond("PATCH /transactions/", http.StatusOK, body)
+				f.paddle.Respond("PATCH /transactions/", tc.status, body)
 			}
 
+			before := len(f.paddle.Requests())
 			wantConnectCode(t, "close account", f.closeAccount(acct), tc.want)
+			if tc.want == connect.CodeUnavailable {
+				requests := f.paddle.Requests()[before:]
+				if len(requests) != 1 || requests[0].Method != http.MethodPatch || requests[0].Path != "/transactions/"+txnID {
+					t.Fatalf("Paddle requests = %+v, want only the checkout cancellation", requests)
+				}
+			}
+			if f.count(`SELECT count(*) FROM credit_grants WHERE credit_grant_id = $1 AND remaining_usd_micros = $2`, grantID, 25*usd) != 1 {
+				t.Fatal("remaining credit grant changed after the failed deletion")
+			}
 			f.wantPendingCheckout(acct, txnID)
 			if f.balance(acct) != 25*usd {
 				t.Fatalf("balance = %d, want the credit untouched", f.balance(acct))
@@ -280,8 +295,8 @@ func TestCloseAccountRetryAfterRollbackReconcilesWithPaddle(t *testing.T) {
 	subID := f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
 
-	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-		if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		if _, err := f.s.CloseAccount(ctx(), tx, observations, acct); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -343,8 +358,8 @@ func TestCloseAccountRetryAfterRollbackNeedsPaddleConfirmation(t *testing.T) {
 	}
 	t.Run("read fails", func(t *testing.T) {
 		f, acct, subID := setup(t)
-		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if _, err := f.s.CloseAccount(ctx(), tx, acct); err != nil {
+		err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+			if _, err := f.s.CloseAccount(ctx(), tx, observations, acct); err != nil {
 				return err
 			}
 			return errLaterWrite

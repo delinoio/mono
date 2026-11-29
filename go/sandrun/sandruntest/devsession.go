@@ -4,8 +4,10 @@ package sandruntest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"math"
@@ -15,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -56,9 +60,9 @@ func (s *Server) Sessions() []*sandrunv1.DevSession {
 	return out
 }
 
-// ExecRequests returns the exec requests that the server received, in
-// order. Tests use it to check that values (for example environment values
-// of the MCP server) reached the guest.
+// ExecRequests returns the admitted exec requests in order, with their
+// original exec IDs. Tests can check which values the caller sent to the
+// guest, such as environment variables.
 func (s *Server) ExecRequests() []*sandrunv1.ExecDevSessionRequest {
 	s.guest.mu.Lock()
 	defer s.guest.mu.Unlock()
@@ -114,6 +118,14 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if err != nil {
 		return nil, err
 	}
+	profileID := req.Msg.GetRunnerProfileId()
+	if profileID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: is required"))
+	}
+	profileID, err = normalizeRunnerProfileID(profileID)
+	if err != nil {
+		return nil, err
+	}
 	if utf8.RuneCountInString(req.Msg.GetLabel()) > 100 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("label has more than 100 characters"))
 	}
@@ -124,7 +136,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	}
 	var prof *sandrunv1.RunnerProfile
 	for _, p := range s.profiles {
-		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetRunnerProfileId() == req.Msg.GetRunnerProfileId() && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetRunnerProfileId() == profileID && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			prof = p
 		}
 	}
@@ -244,6 +256,20 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	limit, err := listPageSize(m.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	after := ""
+	if token := m.GetPageToken(); token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		id, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = id.String()
+	}
+
 	var mine []*sandrunv1.DevSession
 	for _, record := range s.sessions {
 		x := record.session
@@ -259,14 +285,19 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		if len(states) > 0 && !slices.Contains(states, x.GetState()) {
 			continue
 		}
-		mine = append(mine, x)
+		if x.GetDevSessionId() > after {
+			mine = append(mine, x)
+		}
 	}
-	items, next, err := page(mine, m.GetPageSize(), m.GetPageToken())
-	if err != nil {
-		return nil, err
+	slices.SortFunc(mine, func(a, b *sandrunv1.DevSession) int {
+		return cmp.Compare(a.GetDevSessionId(), b.GetDevSessionId())
+	})
+	res := &sandrunv1.ListDevSessionsResponse{}
+	if len(mine) > limit {
+		mine = mine[:limit]
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(mine[limit-1].GetDevSessionId()))
 	}
-	res := &sandrunv1.ListDevSessionsResponse{NextPageToken: next}
-	for _, it := range items {
+	for _, it := range mine {
 		res.DevSessions = append(res.DevSessions, proto.CloneOf(it))
 	}
 	return connect.NewResponse(res), nil
@@ -322,13 +353,29 @@ func (s *Server) waitSessionExecs(scopes map[string]*sessionExecs) {
 	}
 }
 
+func normalizeExecID(value string) (string, error) {
+	id, err := uuidv7.Parse(value)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid exec_id: must be a UUID v7"))
+	}
+	return id.String(), nil
+}
+
 func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {
 	ds, err := d.s.runningSession(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
 	if err != nil {
 		return err
 	}
-	if len(req.Msg.GetCommand()) == 0 || req.Msg.GetExecId() == "" {
+	execID, err := normalizeExecID(req.Msg.GetExecId())
+	if err != nil {
+		return err
+	}
+	command := req.Msg.GetCommand()
+	if len(command) == 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("exec_id and command are required"))
+	}
+	if command[0] == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid command: the program is required"))
 	}
 	if timeout := req.Msg.GetTimeout(); timeout != nil && (timeout.CheckValid() != nil || timeout.AsDuration() <= 0) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid timeout: must be greater than zero"))
@@ -336,7 +383,7 @@ func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Req
 	if d.s.BeforeExec != nil {
 		d.s.BeforeExec(proto.CloneOf(req.Msg))
 	}
-	p, err := d.s.guest.start(ds, req.Msg)
+	p, err := d.s.guest.start(ds, req.Msg, execID)
 	if err != nil {
 		return err
 	}
@@ -350,12 +397,16 @@ func (d *devSessionService) AttachDevSessionExec(ctx context.Context, req *conne
 	if _, err := d.s.runningSession(m.GetOrganizationId(), m.GetDevSessionId()); err != nil {
 		return err
 	}
+	execID, err := normalizeExecID(m.GetExecId())
+	if err != nil {
+		return err
+	}
 	stdout, stderr := m.GetStdoutOffset(), m.GetStderrOffset()
 	if stdout < 0 || stderr < 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid offsets: must not be negative"))
 	}
 	d.s.guest.mu.Lock()
-	p := d.s.guest.execs[m.GetExecId()]
+	p := d.s.guest.execs[execID]
 	d.s.guest.mu.Unlock()
 	if p == nil || p.session != m.GetDevSessionId() {
 		return notFound("exec")
@@ -390,8 +441,12 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	if off < 0 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("the offset is outside the file"))
 	}
-	if req.Msg.GetPath() == "" {
+	path := req.Msg.GetPath()
+	if path == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
+	}
+	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
 	}
 	data, err := guest.readSnapshot(ds, req.Msg)
 	if err != nil {
@@ -402,11 +457,6 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	}
 	sent := 0
 	for off < int64(len(data)) {
-		if d.s.ReadStreamChunkLimit > 0 && sent >= d.s.ReadStreamChunkLimit {
-			// Like the stream limit of sandrun-api: an OK status without the
-			// end message.
-			return nil
-		}
 		n := min(int64(len(data))-off, 1<<20)
 		if err := stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{Chunk: &sandrunv1.DevSessionFileChunk{Offset: off, Data: slices.Clone(data[off : off+n])}}}); err != nil {
 			return err
@@ -415,6 +465,11 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 		sent++
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if d.s.ReadStreamChunkLimit > 0 && sent >= d.s.ReadStreamChunkLimit {
+			// Like the stream limit of sandrun-api: an OK status without the
+			// end message.
+			return nil
 		}
 	}
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: off}}})
@@ -485,6 +540,9 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	}
 	if m.GetMode() > 0o7777 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid mode: must be at most 07777"))
+	}
+	if m.GetPath() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
 	}
 	key := writeKey{
 		organizationID: ds.GetOrganizationId(),
@@ -558,7 +616,8 @@ func stageWrite(path string, data []byte, mode fs.FileMode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err = file.Write(data); err == nil {
+	// The OwnSand Windows guest ignores the final mode. Chmod could make the file read-only.
+	if _, err = file.Write(data); err == nil && runtime.GOOS != "windows" {
 		err = file.Chmod(mode)
 	}
 	if err := errors.Join(err, file.Close()); err != nil {
@@ -733,7 +792,7 @@ func (p *proc) finish(ev *sandrunv1.DevSessionExecEvent) {
 }
 
 // admitExec registers the command before either deletion or Close can wait.
-func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionRequest) (*proc, *sessionExecs, error) {
+func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionRequest, execID string) (*proc, *sessionExecs, error) {
 	s := g.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -747,7 +806,7 @@ func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessio
 	if _, err := s.runningSessionLocked(ds.GetOrganizationId(), id); err != nil {
 		return nil, nil, err
 	}
-	if g.execs[req.GetExecId()] != nil {
+	if g.execs[execID] != nil {
 		return nil, nil, connect.NewError(connect.CodeAlreadyExists, errors.New("the exec_id is in use"))
 	}
 	execs := s.sessionExecs[id]
@@ -758,8 +817,8 @@ func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessio
 	} else if execs.ctx.Err() != nil {
 		return nil, nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the dev session is stopping"))
 	}
-	p := &proc{session: id, execID: req.GetExecId(), changed: make(chan struct{}), start: time.Now(), keep: s.OutputKeepBytes}
-	g.execs[req.GetExecId()] = p
+	p := &proc{session: id, execID: execID, changed: make(chan struct{}), start: time.Now(), keep: s.OutputKeepBytes}
+	g.execs[execID] = p
 	g.requests = append(g.requests, proto.CloneOf(req))
 	execs.wg.Add(1)
 	g.wg.Add(1)
@@ -767,8 +826,8 @@ func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessio
 }
 
 // start starts a local process for the exec request.
-func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionRequest) (*proc, error) {
-	p, execs, err := g.admitExec(ds, req)
+func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionRequest, execID string) (*proc, error) {
+	p, execs, err := g.admitExec(ds, req, execID)
 	if err != nil {
 		return nil, err
 	}

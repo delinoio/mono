@@ -263,13 +263,16 @@ func TestStartScriptWindows(t *testing.T) {
 func TestProgramExited(t *testing.T) {
 	zero, one := int64(0), int64(1)
 	a := &Adapter{}
-	if end, _ := a.ProgramExited(nil, &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &zero}); end.State != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+	if end, keep := a.ProgramExited(nil, &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &zero}); keep ||
+		end.State != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
 		end.Reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
-		t.Fatalf("exit 0: %+v", end)
+		t.Fatalf("exit 0: end=%+v, keep=%t", end, keep)
 	}
 	for _, res := range []*ownsand.ExecResult{{Kind: ownsand.ExecResultExited, ExitCode: &one}, {Kind: ownsand.ExecResultFailed}, {Kind: ownsand.ExecResultExited, ExitCode: &zero, TimedOut: true}} {
-		if end, _ := a.ProgramExited(nil, res); end.State != sandrunv1.RequestState_REQUEST_STATE_FAILED || end.Reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST {
-			t.Fatalf("%+v: %+v", res, end)
+		if end, keep := a.ProgramExited(nil, res); keep ||
+			end.State != sandrunv1.RequestState_REQUEST_STATE_FAILED ||
+			end.Reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST {
+			t.Fatalf("%+v: end=%+v, keep=%t", res, end, keep)
 		}
 	}
 }

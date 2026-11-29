@@ -51,8 +51,8 @@ type Timing struct {
 	// GaugeInterval is the interval of the gauge collector.
 	GaugeInterval time.Duration
 	// CreateTimeout bounds one CreateSandbox call (15 seconds when zero). A
-	// call that reaches it is an uncertain result: the runner keeps its key
-	// and its driver repeats the call.
+	// call that reaches it leaves the outcome uncertain. The runner keeps
+	// its key and the driver resolves the create.
 	CreateTimeout time.Duration
 	// DeleteTimeout bounds one DeleteSandbox call for a DELETING runner
 	// (15 seconds when zero). The driver retries after a timeout.
@@ -194,19 +194,28 @@ func priorityLabel(p sandrunv1.Priority) string    { return label(p, "PRIORITY_"
 
 // decorate runs the RequestDecorator of each kind on the API form of
 // requests of one organization.
-func (e *Engine) decorate(ctx context.Context, orgID string, reqs ...*sandrunv1.Request) {
+func (e *Engine) decorate(ctx context.Context, orgID string, reqs ...*sandrunv1.Request) error {
 	byKind := map[sandrunv1.WorkloadKind][]*sandrunv1.Request{}
 	for _, r := range reqs {
 		byKind[r.GetKind()] = append(byKind[r.GetKind()], r)
 	}
+	var decorateErr error
 	for kind, list := range byKind {
 		d, ok := e.adapters[kind].(RequestDecorator)
 		if !ok {
 			continue
 		}
-		if err := d.DecorateRequests(ctx, e.svc.DB.Pool, orgID, list); err != nil && ctx.Err() == nil {
-			e.svc.Logger.WarnContext(ctx, "request_decorate_failed", slog.String("organization_id", orgID), slog.String("kind", kindLabel(kind)), slog.Any("error", err))
+		if err := d.DecorateRequests(ctx, e.svc.DB.Pool, orgID, list); err != nil {
+			decorateErr = errors.Join(decorateErr, fmt.Errorf("decorate %s requests: %w", kindLabel(kind), err))
 		}
+	}
+	return decorateErr
+}
+
+// decorateBestEffort preserves the base request response for unary RPCs.
+func (e *Engine) decorateBestEffort(ctx context.Context, orgID string, reqs ...*sandrunv1.Request) {
+	if err := e.decorate(ctx, orgID, reqs...); err != nil && ctx.Err() == nil {
+		e.svc.Logger.WarnContext(ctx, "request_decorate_failed", slog.String("organization_id", orgID), slog.Any("error", err))
 	}
 }
 
@@ -395,6 +404,16 @@ func (e *Engine) EndRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 // a source reports that the work completed). It returns nil when the
 // request was already terminal. A runner of the request is not changed.
 func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
+	return e.endRequest(ctx, orgID, id, end, true)
+}
+
+// EndAgentRequestForClaimPoller ends a request within the caller's context.
+// The agent claim poller releases the held claim after the transaction commits.
+func (e *Engine) EndAgentRequestForClaimPoller(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
+	return e.endRequest(ctx, orgID, id, end, false)
+}
+
+func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEnd, releaseClaim bool) (*Request, error) {
 	var out *Request
 	var prev sandrunv1.RequestState
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -408,7 +427,7 @@ func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEn
 	if err != nil {
 		return nil, err
 	}
-	if out != nil && prev != reqRunning {
+	if releaseClaim && out != nil && prev != reqRunning {
 		e.releaseClaim(ctx, out)
 	}
 	e.Kick(orgID)

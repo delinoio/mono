@@ -736,12 +736,20 @@ func auditRecordCount(logs string, kind api.AuditKind) int {
 // account.
 func auditRowCount(t *testing.T, env *testenv.Env, accountID string, kind api.AuditKind) int {
 	t.Helper()
+	n, err := queryAuditRowCount(env, accountID, kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func queryAuditRowCount(env *testenv.Env, accountID string, kind api.AuditKind) (int, error) {
 	var n int
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM billing_audit_events
 		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(kind)).Scan(&n); err != nil {
-		t.Fatalf("count audit events: %v", err)
+		return 0, fmt.Errorf("count audit events: %w", err)
 	}
-	return n
+	return n, nil
 }
 
 // invitationRows returns the stored invitations of the billing account as
@@ -749,18 +757,26 @@ func auditRowCount(t *testing.T, env *testenv.Env, accountID string, kind api.Au
 // accepted.
 func invitationRows(t *testing.T, env *testenv.Env, accountID string) []string {
 	t.Helper()
+	rows, err := queryInvitationRows(env, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func queryInvitationRows(env *testenv.Env, accountID string) ([]string, error) {
 	rows, err := env.DB.Pool.Query(ctx(), `SELECT email || '=' || CASE
 			WHEN accept_time IS NOT NULL THEN 'accepted'
 			WHEN revoke_time IS NOT NULL THEN 'revoked' ELSE 'pending' END
 		FROM billing_account_invitations WHERE billing_account_id = $1 ORDER BY invitation_id`, accountID)
 	if err != nil {
-		t.Fatalf("read invitations: %v", err)
+		return nil, fmt.Errorf("read invitations: %w", err)
 	}
 	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		t.Fatalf("read invitations: %v", err)
+		return nil, fmt.Errorf("read invitations: %w", err)
 	}
-	return got
+	return got, nil
 }
 
 // An audit event is logged only after its transaction committed. The
@@ -777,7 +793,8 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 		firstSend := len(keys) == 1
 		keysMu.Unlock()
 		if firstSend {
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"name":"validation_error","message":"provider-only-text: undelivered@example.com"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"id":"invitation-email"}`))
@@ -816,8 +833,8 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 	if got := invitationRows(t, env, accountID); strings.Join(got, ",") != "undelivered@example.com=revoked" {
 		t.Errorf("invitations after a failed send = %v, want one revoked", got)
 	}
-	if strings.Contains(logs, "billing_email_sent") || !strings.Contains(logs, `"error_kind":"provider"`) {
-		t.Error("unusable acknowledgement should log only a provider failure")
+	if strings.Contains(logs, "provider-only-text") || strings.Contains(logs, "billing_email_sent") || !strings.Contains(logs, `"error_kind":"provider"`) {
+		t.Error("explicit rejection should log only a provider failure")
 	}
 
 	// The retry succeeds and logs one more creation record, with the new
@@ -864,14 +881,18 @@ func TestInvitationDeliveryAfterCommit(t *testing.T) {
 		called        bool
 		invitations   []string
 		creationCount int
+		err           error
 	}
 	var hookMu sync.Mutex
 	var hookResult sendResult
 	env.Email.SetOnSend(func(email.Message) {
-		invitations := invitationRows(t, env, accountID)
-		creationCount := auditRowCount(t, env, accountID, api.AuditInvitationCreated)
+		result := sendResult{called: true}
+		result.invitations, result.err = queryInvitationRows(env, accountID)
+		if result.err == nil {
+			result.creationCount, result.err = queryAuditRowCount(env, accountID, api.AuditInvitationCreated)
+		}
 		hookMu.Lock()
-		hookResult = sendResult{called: true, invitations: invitations, creationCount: creationCount}
+		hookResult = result
 		hookMu.Unlock()
 	})
 	snapshot := func() sendResult {
@@ -892,6 +913,9 @@ func TestInvitationDeliveryAfterCommit(t *testing.T) {
 	// Transient failure, then recovery: the address can be invited again.
 	invite(t, owner, accountID, "guest@example.com", roleViewer)
 	result := snapshot()
+	if result.err != nil {
+		t.Fatalf("send hook: %v", result.err)
+	}
 	if !result.called {
 		t.Fatal("the send hook did not run during the retry")
 	}
@@ -1524,14 +1548,24 @@ func TestAcceptInvitationBeforeExpiryRecordsAcceptanceTime(t *testing.T) {
 	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
 	token := env.InvitationToken(invitee.Email)
 
-	env.Directory.SetOnUser(func() { env.Clock.Advance(time.Hour) })
+	var holder <-chan lockHolderResult
+	env.Directory.SetOnUser(func() {
+		env.Directory.SetOnUser(nil)
+		holder = holdAccountLock(env, accountID, func() { env.Clock.Advance(time.Hour) })
+	})
 	resp, err := accept(invitee, token)
 	env.Directory.SetOnUser(nil)
+	if holder == nil {
+		t.Fatal("the directory hook did not run, so no lock was held")
+	}
+	if res := <-holder; res.waitErr != nil || res.commitErr != nil {
+		t.Fatalf("lock holder: wait error %v, release error %v", res.waitErr, res.commitErr)
+	}
 	if err != nil {
 		t.Fatalf("AcceptInvitation: %v", err)
 	}
 	if !resp.Msg.GetMember().GetCreateTime().AsTime().After(inv.GetCreateTime().AsTime().Add(time.Hour)) {
-		t.Fatalf("member create time %v does not include the lookup delay after %v",
+		t.Fatalf("member create time %v does not include the lock wait after %v",
 			resp.Msg.GetMember().GetCreateTime().AsTime(), inv.GetCreateTime().AsTime())
 	}
 	var memberTime, acceptTime time.Time

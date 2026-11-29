@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"google.golang.org/protobuf/proto"
@@ -285,10 +286,16 @@ func TestDevSessionEnds(t *testing.T) {
 	// the sandbox and returns the session to the queue; the third one fails it.
 	windowsProfile := devProfileProto("windows-dev", 0, 0)
 	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	w.useFakeWindowsTemplate(windowsProfile)
 	windowsProfile.WorkspacePath = `C:\work`
 	windowsProfileID := w.createProfile(t, windowsProfile)
+	failPreparation := make(chan struct{})
 	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		select {
+		case <-failPreparation:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		code := int64(1)
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, nil)
@@ -297,11 +304,34 @@ func TestDevSessionEnds(t *testing.T) {
 		before[sb.GetSandboxId()] = struct{}{}
 	}
 	s = w.createSession(t, member, windowsProfileID)
+	if s.GetQueuedAt() == nil {
+		t.Fatal("created Windows dev session has no queue timestamp")
+	}
+	originalQueueTime := s.GetQueuedAt().AsTime()
+	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	// Hold off the next sandbox so the first requeue stays observable.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	w.env.Clock.Advance(time.Minute)
+	close(failPreparation)
+	queued := w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_QUEUED)
+	if got := queued.GetQueuedAt().AsTime(); !got.Equal(originalQueueTime) {
+		t.Fatalf("queue timestamp after first failed start = %v, want %v", got, originalQueueTime)
+	}
+	if got := workRequest(t, w, s.GetDevSessionId()).GetStartAttempts(); got != 1 {
+		t.Fatalf("start attempts while requeued = %d, want 1", got)
+	}
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
-	req, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: s.GetDevSessionId()}))
-	if err != nil || s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.Msg.GetRequest().GetStartAttempts() != 3 ||
-		s.GetStartedAt() != nil || req.Msg.GetRequest().GetStartedAt() != nil || !req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
-		t.Fatalf("start failures %v %v %v", s, req, err)
+	req := workRequest(t, w, s.GetDevSessionId())
+	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.GetStartAttempts() != 3 ||
+		s.GetStartedAt() != nil || req.GetStartedAt() != nil {
+		t.Fatalf("start failures %v %v", s, req)
+	}
+	if sessionTime, requestTime := s.GetQueuedAt().AsTime(), req.GetQueuedAt().AsTime(); !sessionTime.Equal(originalQueueTime) || !requestTime.Equal(originalQueueTime) {
+		t.Fatalf("queue timestamps after all failed starts: session %v, request %v, want %v", sessionTime, requestTime, originalQueueTime)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
@@ -1105,7 +1135,7 @@ func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: profile.GuestOs}
+	w.useFakeWindowsTemplate(profile)
 	profile.WorkspacePath = workspace
 	owner := w.env.User(w.org.Member)
 	session := w.createSession(t, owner, w.createProfile(t, profile))
@@ -1396,6 +1426,20 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+
+	// The fixture transaction and the blocked RPC can fill the application pool.
+	observer, err := pgx.ConnectConfig(ctx, w.env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL lock observer: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelClose()
+		if err := observer.Close(closeCtx); err != nil {
+			t.Errorf("close PostgreSQL lock observer: %v", err)
+		}
+	})
+
 	tx, err := w.env.DB.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1428,7 +1472,7 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 		case <-ticker.C:
 		}
 		// Check which statement is blocked to verify the shared lock itself.
-		if err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (
+		if err := observer.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database()
 			  AND query LIKE 'SELECT 1 FROM runner_profiles WHERE % FOR SHARE'

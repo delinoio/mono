@@ -88,51 +88,67 @@ function Composer({
 
 **Correct: composition eliminates conditionals**
 
+Each variant uses the `Composer.Provider` from the compound component example.
+The caller supplies the state, actions, and input ref metadata for that variant.
+
 ```tsx
+type ComposerVariantProps = Pick<ProviderProps, 'state' | 'actions' | 'meta'>
+
 // Channel composer
-function ChannelComposer() {
+function ChannelComposer({ state, actions, meta }: ComposerVariantProps) {
   return (
-    <Composer.Frame>
-      <Composer.Header />
-      <Composer.Input />
-      <Composer.Footer>
-        <Composer.Attachments />
-        <Composer.Formatting />
-        <Composer.Emojis />
-        <Composer.Submit />
-      </Composer.Footer>
-    </Composer.Frame>
+    <Composer.Provider state={state} actions={actions} meta={meta}>
+      <Composer.Frame>
+        <Composer.Header />
+        <Composer.Input />
+        <Composer.Footer>
+          <Composer.Attachments />
+          <Composer.Formatting />
+          <Composer.Emojis />
+          <Composer.Submit />
+        </Composer.Footer>
+      </Composer.Frame>
+    </Composer.Provider>
   )
 }
 
 // Thread composer - adds "also send to channel" field
-function ThreadComposer({ channelId }: { channelId: string }) {
+function ThreadComposer({
+  channelId,
+  state,
+  actions,
+  meta,
+}: ComposerVariantProps & { channelId: string }) {
   return (
-    <Composer.Frame>
-      <Composer.Header />
-      <Composer.Input />
-      <AlsoSendToChannelField id={channelId} />
-      <Composer.Footer>
-        <Composer.Formatting />
-        <Composer.Emojis />
-        <Composer.Submit />
-      </Composer.Footer>
-    </Composer.Frame>
+    <Composer.Provider state={state} actions={actions} meta={meta}>
+      <Composer.Frame>
+        <Composer.Header />
+        <Composer.Input />
+        <AlsoSendToChannelField id={channelId} />
+        <Composer.Footer>
+          <Composer.Formatting />
+          <Composer.Emojis />
+          <Composer.Submit />
+        </Composer.Footer>
+      </Composer.Frame>
+    </Composer.Provider>
   )
 }
 
 // Edit composer - different footer actions
-function EditComposer() {
+function EditComposer({ state, actions, meta }: ComposerVariantProps) {
   return (
-    <Composer.Frame>
-      <Composer.Input />
-      <Composer.Footer>
-        <Composer.Formatting />
-        <Composer.Emojis />
-        <Composer.CancelEdit />
-        <Composer.SaveEdit />
-      </Composer.Footer>
-    </Composer.Frame>
+    <Composer.Provider state={state} actions={actions} meta={meta}>
+      <Composer.Frame>
+        <Composer.Input />
+        <Composer.Footer>
+          <Composer.Formatting />
+          <Composer.Emojis />
+          <Composer.CancelEdit />
+          <Composer.SaveEdit />
+        </Composer.Footer>
+      </Composer.Frame>
+    </Composer.Provider>
   )
 }
 ```
@@ -206,7 +222,7 @@ function ComposerFrame({ children }: { children: React.ReactNode }) {
   return <form>{children}</form>
 }
 
-function ComposerInput() {
+function ComposerInput({ placeholder }: { placeholder?: string }) {
   const {
     state,
     actions: { update },
@@ -215,6 +231,7 @@ function ComposerInput() {
   return (
     <TextInput
       ref={inputRef}
+      placeholder={placeholder}
       value={state.input}
       onChangeText={(text) => update((s) => ({ ...s, input: text }))}
     />
@@ -460,7 +477,7 @@ function useComposerContext() {
 **UI components consume the interface, not the implementation:**
 
 ```tsx
-function ComposerInput() {
+function ComposerInput({ placeholder }: { placeholder?: string }) {
   const {
     state,
     actions: { update },
@@ -471,6 +488,7 @@ function ComposerInput() {
   return (
     <TextInput
       ref={meta.inputRef}
+      placeholder={placeholder}
       value={state.input}
       onChangeText={(text) => update((s) => ({ ...s, input: text }))}
     />

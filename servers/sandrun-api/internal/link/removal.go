@@ -37,17 +37,18 @@ type RemovalClaim struct {
 func (c RemovalClaim) HasLink() bool { return c.linkID != "" }
 
 // ClaimRemoval stops dispatch before an unlink attempt starts cleanup.
-func (l *Links) ClaimRemoval(ctx context.Context, orgID string) (RemovalClaim, error) {
-	return l.claimRemoval(ctx, orgID, api.NewID())
+// A supplied expected ID must match the link when the claim takes the row lock.
+func (l *Links) ClaimRemoval(ctx context.Context, orgID string, expectedID *string) (RemovalClaim, error) {
+	return l.claimRemoval(ctx, orgID, api.NewID(), expectedID)
 }
 
 // ClaimOrganizationRemoval uses the authorized organization deletion ID as
 // the link lease token. The claim runs on the session that owns the intent.
 func (l *Links) ClaimOrganizationRemoval(ctx context.Context, d api.OrganizationDeletion) (RemovalClaim, error) {
-	return l.claimRemoval(ctx, d.OrganizationID, d.AttemptID)
+	return l.claimRemoval(ctx, d.OrganizationID, d.AttemptID, nil)
 }
 
-func (l *Links) claimRemoval(ctx context.Context, orgID, token string) (RemovalClaim, error) {
+func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedID *string) (RemovalClaim, error) {
 	if err := ctx.Err(); err != nil {
 		return RemovalClaim{}, err
 	}
@@ -62,20 +63,25 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string) (RemovalC
 	// Lock before evaluating expiry so a waiter uses the current claim and
 	// database time. Keep removing set through the entire takeover.
 	err := q.QueryRow(claimCtx, `WITH locked AS MATERIALIZED (
-		SELECT ownsand_link_id, removing, removal_token, removal_expires_at
+		SELECT ownsand_link_id, removing, removal_token, removal_expires_at,
+			($5::uuid IS NULL OR ownsand_link_id = $5) AS matches
 		FROM ownsand_links WHERE organization_id = $1 FOR UPDATE
 	), claimed AS (
 		UPDATE ownsand_links AS link SET removing = true, removal_token = $2,
 			removal_expires_at = clock_timestamp() + $3::interval, organization_deletion_attempt_id = NULL
 		FROM locked
-		WHERE link.ownsand_link_id = locked.ownsand_link_id
+		WHERE link.ownsand_link_id = locked.ownsand_link_id AND locked.matches
 			AND (NOT locked.removing OR locked.removal_expires_at <= clock_timestamp()
 				OR ($4 AND locked.removal_token IS NULL))
 		RETURNING link.ownsand_link_id
 	)
-	SELECT COALESCE((SELECT ownsand_link_id::text FROM claimed), ''), removing, removal_token IS NULL FROM locked`,
-		orgID, token, l.removalInterval(), l.removal.ReclaimLegacy).Scan(&claim.linkID, &wasRemoving, &legacy)
+	SELECT COALESCE((SELECT ownsand_link_id::text FROM claimed), ''), removing, removal_token IS NULL
+	FROM locked WHERE matches`,
+		orgID, token, l.removalInterval(), l.removal.ReclaimLegacy, expectedID).Scan(&claim.linkID, &wasRemoving, &legacy)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if expectedID != nil {
+			return RemovalClaim{}, api.ErrPrecondition("the OwnSand link changed; refresh and try again")
+		}
 		return claim, nil
 	}
 	if err != nil {

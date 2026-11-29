@@ -131,6 +131,8 @@ export function routePath(route: Route): string {
 
 interface RouterValue {
   route: Route;
+  visitId: number;
+  isCurrentVisit: () => boolean;
   navigate: (path: string, options?: { replace?: boolean }) => void;
 }
 
@@ -150,11 +152,21 @@ export function RouterProvider({
   children: ReactNode;
   onNavigate?: NavigationListener;
 }) {
-  const [pathname, setPathname] = useState(() => window.location.pathname);
-  // The route the console currently shows. A `popstate` event fires after the
-  // URL already changed, so the previous route cannot be read from
-  // `window.location` there.
-  const routeRef = useRef<Route>(parseRoute(pathname));
+  const [visit, setVisit] = useState(() => ({
+    pathname: window.location.pathname,
+    route: parseRoute(window.location.pathname),
+    id: 0,
+  }));
+  // Navigation can leave and return before React commits either update.
+  const activeVisit = useRef(visit);
+  const updateVisit = useCallback((pathname: string, route: Route) => {
+    // Fragment-only history changes belong to the current route visit.
+    if (pathname === activeVisit.current.pathname) return;
+    const next = { pathname, route, id: activeVisit.current.id + 1 };
+    activeVisit.current = next;
+    setVisit(next);
+  }, []);
+  const { pathname } = visit;
   // The popstate effect below runs once, so it reads the latest listener from
   // a ref instead of capturing a stale one.
   const onNavigateRef = useRef(onNavigate);
@@ -165,21 +177,20 @@ export function RouterProvider({
     // Back and Forward do not go through `navigate()`, so they run the
     // navigation listeners here.
     const onPop = () => {
-      const to = parseRoute(window.location.pathname);
-      onNavigateRef.current?.(routeRef.current, to);
-      routeRef.current = to;
-      setPathname(window.location.pathname);
+      const pathname = window.location.pathname;
+      const to = parseRoute(pathname);
+      onNavigateRef.current?.(activeVisit.current.route, to);
+      updateVisit(pathname, to);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [updateVisit]);
   const navigate = useCallback(
     (path: string, options: { replace?: boolean } = {}) => {
       const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
       const to = parseRoute(url.pathname);
       onNavigate?.(from, to);
-      routeRef.current = to;
       if (options.replace) {
         window.history.replaceState(
           null,
@@ -193,10 +204,10 @@ export function RouterProvider({
           url.pathname + url.search + url.hash,
         );
       }
-      setPathname(url.pathname);
+      updateVisit(url.pathname, to);
       window.scrollTo?.(0, 0);
     },
-    [onNavigate],
+    [onNavigate, updateVisit],
   );
   // After an in-console navigation, a keyboard user whose focus was in the
   // page that went away (a removed dialog opener, a deleted organization)
@@ -209,8 +220,15 @@ export function RouterProvider({
     focusPageHeadingAfterNavigation();
   }, [pathname]);
   const value = useMemo(
-    () => ({ route: parseRoute(pathname), navigate }),
-    [pathname, navigate],
+    () => ({
+      route: visit.route,
+      visitId: visit.id,
+      isCurrentVisit: () =>
+        activeVisit.current === visit &&
+        window.location.pathname === visit.pathname,
+      navigate,
+    }),
+    [visit, navigate],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>

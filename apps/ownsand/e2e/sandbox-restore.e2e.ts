@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
+import { HostOs } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { uuidV7 } from "../src/uuid.ts";
 
 const SANDBOXES = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
 
@@ -25,6 +29,69 @@ describe("sandbox restores", () => {
     expect(result.readAfterDelete).toEqual(result.created);
     expect(result.replay).toEqual(result.created);
   });
+
+  for (const source of ["snapshotId", "templateId"] as const) {
+    test(`checks host platform before availability for ${source}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/sandbox-idempotency.html");
+      await expect(screen.getByText("Sandbox RPC fixture ready")).toBeVisible();
+
+      const result = await browser.evaluate(
+        async ({ source, key, studioMac, hostOs }) => {
+          const fixture = await window.exportedSnapshotRestoreFixture(source);
+          const before = await fixture.listIds();
+          const explicit = await fixture.restore(key, { deviceId: studioMac });
+          const filtered = await fixture.restore(key, { hostOs });
+          const afterRejection = await fixture.listIds();
+          const retry = await fixture.restore(key);
+          const afterRetry = await fixture.listIds();
+
+          const offline = await window.exportedSnapshotRestoreFixture(
+            source,
+            true,
+          );
+          const beforeOffline = await offline.listIds();
+          const unavailable = await offline.restore(key);
+          const afterOffline = await offline.listIds();
+          return {
+            before,
+            explicit,
+            filtered,
+            afterRejection,
+            retry,
+            afterRetry,
+            beforeOffline,
+            unavailable,
+            afterOffline,
+          };
+        },
+        {
+          source,
+          key: uuidV7(),
+          studioMac: MOCK_IDS.studioMac,
+          hostOs: HostOs.MACOS,
+        },
+      );
+
+      expect(result.explicit).toEqual({
+        code: Code.FailedPrecondition,
+        message:
+          "the snapshot needs a device with the same OS and architecture",
+      });
+      expect(result.filtered).toMatchObject({ code: Code.FailedPrecondition });
+      expect(result.afterRejection).toEqual(result.before);
+      expect(result.retry).toMatchObject({
+        deviceId: MOCK_IDS.buildBox,
+        sourceSnapshotId: MOCK_IDS.snapshot,
+      });
+      expect(result.afterRetry.length).toBe(result.before.length + 1);
+      expect(result.unavailable).toMatchObject({ code: Code.Unavailable });
+      expect(result.afterOffline).toEqual(result.beforeOffline);
+    });
+  }
 
   for (const [kind, source] of [
     ["snapshot", /^Snapshot 0193a000…00b1 · /],

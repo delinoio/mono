@@ -67,7 +67,7 @@ Comprehensive performance optimization guide for React and Next.js applications,
    - 5.14 [Use useDeferredValue for Expensive Derived Renders](#514-use-usedeferredvalue-for-expensive-derived-renders)
    - 5.15 [Use useRef for Transient Values](#515-use-useref-for-transient-values)
 6. [Rendering Performance](#6-rendering-performance) — **MEDIUM**
-   - 6.1 [Animate SVG Wrapper Instead of SVG Element](#61-animate-svg-wrapper-instead-of-svg-element)
+   - 6.1 [Profile SVG Spinner Animation](#61-profile-svg-spinner-animation)
    - 6.2 [CSS content-visibility for Long Lists](#62-css-content-visibility-for-long-lists)
    - 6.3 [Hoist Static JSX Elements](#63-hoist-static-jsx-elements)
    - 6.4 [Optimize SVG Precision](#64-optimize-svg-precision)
@@ -722,7 +722,7 @@ function FlagsProvider({ children, flags }: Props) {
 }
 ```
 
-The `typeof window !== 'undefined'` check prevents bundling preloaded modules for SSR, optimizing server bundle size and build speed.
+The `typeof window !== 'undefined'` guard prevents the preload import from running on the server during SSR. The server build can still emit an async chunk for the literal dynamic import. To omit the chunk, the build must eliminate the guarded branch at build time or exclude the import from the server module graph.
 
 Preloading is best effort: a failed preload is only logged, and the explicit path that opens the editor (the `onClick` handler above) still loads the module on demand and reports its own errors.
 
@@ -968,23 +968,24 @@ For static assets and config, see [Hoist Static I/O to Module Level](./rules/ser
 ```typescript
 import { LRUCache } from 'lru-cache'
 
-const cache = new LRUCache<string, any>({
+type User = { id: string; name: string }
+
+const cache = new LRUCache<string, User>({
   max: 1000,
   ttl: 5 * 60 * 1000  // 5 minutes
 })
 
-export async function getUser(id: string) {
+export async function getUser(id: string): Promise<User | null> {
   const cached = cache.get(id)
-  if (cached) return cached
+  if (cached !== undefined) return cached
 
   const user = await db.user.findUnique({ where: { id } })
-  cache.set(id, user)
+  if (user !== null) cache.set(id, user)
   return user
 }
-
-// Request 1: DB query, result cached
-// Request 2: cache hit, no DB query
 ```
+
+The cache stores only found users. For a found user, the first lookup queries the database. Later lookups for the same ID on the same instance use the cached user until the entry expires or is evicted. For an absent user, the database returns `null`. Each lookup for that ID queries the database again while the user is absent.
 
 Use when sequential user actions hit multiple endpoints needing the same data within seconds.
 
@@ -1606,45 +1607,51 @@ function Profile() {
 
 **Impact: MEDIUM (eliminates scroll delay caused by event listeners)**
 
-Add `{ passive: true }` to touch and wheel event listeners to enable immediate scrolling. Browsers normally wait for listeners to finish to check if `preventDefault()` is called, causing scroll delay.
+Use `{ passive: true }` for touch and wheel listeners that only observe input. A non-passive listener can call `preventDefault()` on a cancelable event, so the browser may wait for the listener before scrolling. A passive listener lets the browser scroll without waiting for that decision.
 
-**Incorrect:**
+In both examples, `scrollRef` is attached to an ordinary scrollable `<div>` that stays mounted for the effect's lifetime. On that element, `touchstart` and `wheel` listeners are non-passive when you omit the option.
+
+**Non-passive by default:**
 
 ```typescript
 useEffect(() => {
+  const scrollElement = scrollRef.current
+  if (!scrollElement) return
+
   const handleTouch = (e: TouchEvent) => console.log(e.touches[0].clientX)
   const handleWheel = (e: WheelEvent) => console.log(e.deltaY)
-  
-  document.addEventListener('touchstart', handleTouch)
-  document.addEventListener('wheel', handleWheel)
-  
+
+  scrollElement.addEventListener('touchstart', handleTouch)
+  scrollElement.addEventListener('wheel', handleWheel)
+
   return () => {
-    document.removeEventListener('touchstart', handleTouch)
-    document.removeEventListener('wheel', handleWheel)
+    scrollElement.removeEventListener('touchstart', handleTouch)
+    scrollElement.removeEventListener('wheel', handleWheel)
   }
 }, [])
 ```
 
-**Correct:**
+**Passive for listeners that only observe input:**
 
 ```typescript
 useEffect(() => {
+  const scrollElement = scrollRef.current
+  if (!scrollElement) return
+
   const handleTouch = (e: TouchEvent) => console.log(e.touches[0].clientX)
   const handleWheel = (e: WheelEvent) => console.log(e.deltaY)
-  
-  document.addEventListener('touchstart', handleTouch, { passive: true })
-  document.addEventListener('wheel', handleWheel, { passive: true })
-  
+
+  scrollElement.addEventListener('touchstart', handleTouch, { passive: true })
+  scrollElement.addEventListener('wheel', handleWheel, { passive: true })
+
   return () => {
-    document.removeEventListener('touchstart', handleTouch)
-    document.removeEventListener('wheel', handleWheel)
+    scrollElement.removeEventListener('touchstart', handleTouch)
+    scrollElement.removeEventListener('wheel', handleWheel)
   }
 }, [])
 ```
 
-**Use passive when:** tracking/analytics, logging, any listener that doesn't call `preventDefault()`.
-
-**Don't use passive when:** implementing custom swipe gestures, custom zoom controls, or any listener that needs `preventDefault()`.
+The DOM Standard defaults `touchstart`, `touchmove`, `wheel`, and `mousewheel` listeners to passive on `window`, `document`, the document element, and the body. Use `{ passive: false }` when a listener must call `preventDefault()` to cancel the default action, for example in a custom swipe or zoom control. [DOM Standard](https://dom.spec.whatwg.org/#default-passive-value)
 
 ### 4.3 Use SWR for Automatic Deduplication
 
@@ -2223,7 +2230,7 @@ function Sidebar() {
 
 ```tsx
 function Sidebar() {
-  const isMobile = useMediaQuery('(max-width: 767px)')
+  const isMobile = useMediaQuery('(width < 768px)')
   return <nav className={isMobile ? 'mobile' : 'desktop'} />
 }
 ```
@@ -2587,13 +2594,13 @@ function Tracker() {
 
 Optimizing the rendering process reduces the work the browser needs to do.
 
-### 6.1 Animate SVG Wrapper Instead of SVG Element
+### 6.1 Profile SVG Spinner Animation
 
-**Impact: LOW (enables hardware acceleration)**
+**Impact: LOW (helps identify avoidable paints)**
 
-Many browsers don't have hardware acceleration for CSS3 animations on SVG elements. Wrap SVG in a `<div>` and animate the wrapper instead.
+Browsers can run eligible CSS transform animations on the compositor, including animations on an outer `<svg>`. Hardware acceleration depends on the browser, the animated property, and the element and its rendering context.
 
-**Incorrect: animating SVG directly - no hardware acceleration**
+**CSS rotation on the outer SVG**
 
 ```tsx
 function LoadingSpinner() {
@@ -2618,7 +2625,7 @@ function LoadingSpinner() {
 }
 ```
 
-**Correct: animating wrapper div - hardware accelerated**
+**CSS rotation on an HTML wrapper**
 
 ```tsx
 function LoadingSpinner() {
@@ -2644,7 +2651,9 @@ function LoadingSpinner() {
 }
 ```
 
-This applies to all CSS transforms and transitions (`transform`, `opacity`, `translate`, `scale`, `rotate`). The wrapper div allows browsers to use GPU acceleration for smoother animations.
+If a spinner stutters or the browser profile shows repeated paints during a transform-only spin, try animating an HTML wrapper. Compare both versions in the affected browser under the same conditions. Check for repeated paints and compare frame times before choosing the wrapper.
+
+[Chrome for Developers: Hardware-accelerated SVG animations](https://developer.chrome.com/blog/hardware-accelerated-animations#hardware_accelerated_svg_animations)
 
 ### 6.2 CSS content-visibility for Long Lists
 
@@ -2874,7 +2883,11 @@ function Dropdown({ isOpen }: Props) {
 }
 ```
 
-Avoids expensive re-renders and state loss.
+When the menu is hidden, React preserves its state and cleans up its Effects.
+If the menu receives new props while hidden, React can still render it at a lower priority than visible content.
+When the menu becomes visible again, React sets up its Effects again.
+
+See the [React Activity reference](https://react.dev/reference/react/Activity).
 
 ### 6.8 Use defer or async on Script Tags
 
@@ -3065,7 +3078,7 @@ Reference: [https://react.dev/reference/react-dom#resource-preloading-apis](http
 
 **Impact: LOW (reduces re-renders and improves code clarity)**
 
-Use `useTransition` instead of manual `useState` for loading states. This provides built-in `isPending` state and automatically manages transitions.
+Use `useTransition` when the loading indicator should cover the transition, including any async actions that React groups with it.
 
 **Incorrect: manual loading state**
 
@@ -3138,9 +3151,13 @@ function SearchResults() {
 }
 ```
 
+React currently batches overlapping transitions. The request ID guard runs after the fetch settles. If the newer search response arrives first, the earlier action can keep `isPending` true until its fetch settles. The spinner can stay visible, and React can defer rendering the newer results until both actions finish.
+
+If the spinner should track only the latest request, track that request's loading state separately. Fetch outside the transition and use `startTransition` to render the latest results. Check the request ID before applying results, reporting errors, or clearing the loading state.
+
 **Benefits:**
 
-- **Automatic pending state**: No need to manually manage `setIsLoading(true/false)`
+- **Automatic pending state**: React tracks the pending state of the grouped transitions
 
 - **Error resilience**: Pending state correctly resets even if the transition throws
 
@@ -3478,8 +3495,11 @@ Values stay raw: the cache does not decode them.
 
 **Important: invalidate on external changes**
 
-If storage can change externally (another tab, server-set cookies), invalidate cache.
-Cookie changes fire no `storage` event, so the cookie cache can only be reset on a known mutation (`invalidateCookieCache()`) or when the page becomes visible again:
+The `storage` event can invalidate `localStorage` entries after another tab changes them. Cookie changes do not fire a `storage` event. Another tab or a server response can change a script-visible cookie while the page stays visible. The cache can return the old value until the next invalidation.
+
+Where the browser exposes the Cookie Store API in a secure context, listen for `cookieStore`'s `change` event. It reports changes to cookies visible to the document through the event's `changed` and `deleted` lists. Delivery is asynchronous, so a read before the listener runs can still return the cached value. Keep invalidating after local writes and when the page becomes visible as fallbacks for browsers without Cookie Store support.
+
+When a call needs the current value, invalidate immediately before calling `getCookie`, or read `document.cookie` directly. Use a fresh read even on a visible page if the call cannot wait for an invalidation signal.
 
 ```typescript
 window.addEventListener('storage', (e) => {
@@ -3488,6 +3508,8 @@ window.addEventListener('storage', (e) => {
   if (e.key === null) storageCache.clear()
   else storageCache.delete(e.key)
 })
+
+window.cookieStore?.addEventListener('change', invalidateCookieCache)
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
@@ -3569,8 +3591,9 @@ function handleSearch(query: string) {
 
 **With timeout for required work:**
 
+If the callback is still pending when the timeout expires, the browser queues a task to run it. The task waits until the main thread can run it, so the callback can run after the timeout.
+
 ```typescript
-// Ensure analytics fires within 2 seconds even if browser stays busy
 requestIdleCallback(
   () => analytics.track('page_view', { path: location.pathname }),
   { timeout: 2000 }

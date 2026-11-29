@@ -64,10 +64,11 @@ type Agent interface {
 	// Start initializes the agent and creates its session with cwd as the
 	// working directory and no MCP servers.
 	Start(ctx context.Context, cwd string) (Info, error)
-	// Prompt runs one turn and returns the ACP stop reason. It calls sent
-	// once the session/prompt request is written (or cannot be), so a
-	// later Cancel reaches the agent after the prompt.
-	Prompt(ctx context.Context, text string, sent func()) (string, error)
+	// Prompt starts one turn. It calls sent once the session/prompt request
+	// is written (or cannot be), so a later Cancel follows the prompt.
+	// It then calls complete with the stop reason or error. The callbacks
+	// must return promptly.
+	Prompt(ctx context.Context, text string, sent func(), complete func(stopReason string, err error))
 	// Cancel asks the agent to end the current turn. It returns the
 	// context error when ctx ends before the request is sent.
 	Cancel(ctx context.Context) error
@@ -76,7 +77,10 @@ type Agent interface {
 	// SetConfigOption sets a configuration option and returns the new
 	// option list. value is a value ID, or a bool for boolean options.
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
-	// Done is closed when the agent process ended.
+	// InputClosed reports whether the agent can no longer handle input.
+	InputClosed() bool
+	// Done closes after the adapter exits and process group cleanup finishes.
+	// It also waits for callbacks and the active prompt to drain or time out.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
 	Exit() Exit
@@ -104,8 +108,8 @@ type Process interface {
 	Stdout() io.Reader
 	// Wait waits for the process and returns how it ended.
 	Wait() Exit
-	// Kill ends the process and its children.
-	Kill()
+	// Kill starts process group shutdown and returns its completion signal.
+	Kill() <-chan struct{}
 }
 
 // ExecProcess starts name with args as a child process in its own process
@@ -140,7 +144,10 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		stdout.Close()
 		return nil, err
 	}
-	return &execProcess{cmd: cmd, stdin: stdin, stdout: stdout, exited: make(chan struct{})}, nil
+	return &execProcess{
+		cmd: cmd, stdin: stdin, stdout: stdout,
+		exited: make(chan struct{}), stopped: make(chan struct{}),
+	}, nil
 }
 
 type execProcess struct {
@@ -150,26 +157,15 @@ type execProcess struct {
 	exited chan struct{}
 
 	killOnce sync.Once
-	mu       sync.Mutex
-	// stopped is closed when the stop that Kill started is complete; it
-	// is nil before Kill.
-	stopped chan struct{}
+	stopped  chan struct{}
 }
 
 func (p *execProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *execProcess) Stdout() io.Reader     { return p.stdout }
 
-// Wait waits for the process. After Kill, it also waits until the rest of
-// the process group ended or got SIGKILL.
 func (p *execProcess) Wait() Exit {
 	err := p.cmd.Wait()
 	close(p.exited)
-	p.mu.Lock()
-	stopped := p.stopped
-	p.mu.Unlock()
-	if stopped != nil {
-		<-stopped
-	}
 	state := p.cmd.ProcessState
 	if state == nil {
 		return Exit{Code: -1, Signal: fmt.Sprint(err)}
@@ -184,6 +180,10 @@ var killGrace = 5 * time.Second
 // waitDelay bounds the stderr copy after the exit of the adapter.
 const waitDelay = 2 * time.Second
 
+// stdoutExitGrace lets a normal process exit reach Wait after stdout EOF.
+// Include the time Cmd.Wait can spend draining stderr after reaping the adapter.
+const stdoutExitGrace = waitDelay + 250*time.Millisecond
+
 // groupPollInterval is the interval at which Kill checks whether the
 // process group still has processes after the leader exited.
 const groupPollInterval = 50 * time.Millisecond
@@ -193,19 +193,23 @@ const groupPollInterval = 50 * time.Millisecond
 // not end the stop: a tool of the agent can ignore SIGTERM. Windows has no
 // SIGTERM for a process group, so the SIGTERM fails there and the SIGKILL
 // ends the process.
-func (p *execProcess) Kill() {
+func (p *execProcess) Kill() <-chan struct{} {
 	p.killOnce.Do(func() {
-		stopped := make(chan struct{})
-		p.mu.Lock()
-		p.stopped = stopped
-		p.mu.Unlock()
+		select {
+		case <-p.exited:
+			if !groupAlive(p.cmd.Process) {
+				close(p.stopped)
+				return
+			}
+		default:
+		}
 		if err := procgroup.Signal(p.cmd.Process, syscall.SIGTERM); err != nil {
 			_ = procgroup.Signal(p.cmd.Process, syscall.SIGKILL)
-			close(stopped)
+			close(p.stopped)
 			return
 		}
 		go func() {
-			defer close(stopped)
+			defer close(p.stopped)
 			deadline := time.NewTimer(killGrace)
 			defer deadline.Stop()
 			ticker := time.NewTicker(groupPollInterval)
@@ -227,11 +231,12 @@ func (p *execProcess) Kill() {
 			}
 		}()
 	})
+	return p.stopped
 }
 
-// drainTimeout bounds the reading of the remaining ACP messages after the
-// agent process ended. A child of the adapter that keeps stdout open
-// would otherwise keep the reader waiting.
+// drainTimeout is the time to read buffered ACP messages after the process
+// ends. The full shutdown drain gives callbacks up to twice this interval
+// from process exit, even when a child keeps stdout open.
 var drainTimeout = 2 * time.Second
 
 // ACPAgent is the ACP implementation of Agent.
@@ -245,14 +250,19 @@ type ACPAgent struct {
 	// the agent offers it.
 	authMethodID string
 
-	mu        sync.Mutex
-	sessionID string
+	mu         sync.Mutex
+	sessionID  string
+	promptDone <-chan struct{}
 
-	// exited is closed when the process ended; done follows after the
-	// remaining output.
+	// exited is closed when the adapter ends. done also waits for group
+	// cleanup and the remaining output.
 	exited chan struct{}
 	done   chan struct{}
 	exit   Exit
+
+	stopOnce sync.Once
+	stopping chan struct{}
+	stopped  <-chan struct{}
 }
 
 // ACPOptions configure an ACPAgent.
@@ -276,46 +286,79 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		authMethodID: opts.AuthMethodID,
 		exited:       make(chan struct{}),
 		done:         make(chan struct{}),
+		stopping:     make(chan struct{}),
 	}
 	a.conn = acp.NewConn(process.Stdout(), process.Stdin(), connHandler{a})
-	go a.watchConn()
+	watchDone := make(chan struct{})
 	go func() {
-		exit := process.Wait()
+		defer close(watchDone)
+		a.watchConn()
+	}()
+	go func() {
+		a.exit = process.Wait()
 		close(a.exited)
-		// Handle the messages that the agent wrote before its exit, so
-		// agent_exited is the last event.
+		// Start cleanup even when the adapter exits on its own. Drain ACP
+		// output while shutdown of any remaining tools is in progress.
+		a.Stop()
+		defer close(a.done)
+		defer func() { <-a.stopped }()
+		defer a.conn.Close()
+		deadline := time.NewTimer(2 * drainTimeout)
+		defer deadline.Stop()
 		select {
 		case <-a.conn.Done():
 		case <-time.After(drainTimeout):
 			a.logger.Warn("the agent output did not end after the agent exit")
+			a.conn.Close()
 			if closer, ok := process.Stdout().(io.Closer); ok {
 				_ = closer.Close()
 			}
+		}
+		a.mu.Lock()
+		promptDone := a.promptDone
+		a.mu.Unlock()
+		// A pending prompt result, request handlers and the connection
+		// watcher can report after the reader stops.
+		for _, done := range []<-chan struct{}{promptDone, a.conn.Drained(), watchDone} {
+			if done == nil {
+				continue
+			}
 			select {
-			case <-a.conn.Done():
-			case <-time.After(drainTimeout):
+			case <-done:
+			case <-deadline.C:
+				a.logger.Warn("ACP callbacks did not finish before the shutdown deadline")
+				return
 			}
 		}
-		a.exit = exit
-		a.conn.Close()
-		close(a.done)
 	}()
 	return a
 }
 
-// watchConn stops the agent when the ACP connection fails while the
-// process runs, for example after a message larger than the size limit:
-// the stream position is lost, so no later message can be read, and the
-// session would accept prompts that never reach the agent.
+// watchConn stops a running agent when the ACP stream becomes unusable.
 func (a *ACPAgent) watchConn() {
-	<-a.conn.Done()
-	err := a.conn.Err()
-	if err == nil || errors.Is(err, io.EOF) {
+	select {
+	case <-a.exited:
 		return
+	case <-a.conn.Done():
+	}
+	err := a.conn.Err()
+	if errors.Is(err, io.EOF) {
+		// Normal exit can close stdout before Wait returns. The bridge
+		// stops admitting input as soon as the reader ends.
+		timer := time.NewTimer(stdoutExitGrace)
+		defer timer.Stop()
+		select {
+		case <-a.exited:
+			return
+		case <-a.stopping:
+			return
+		case <-timer.C:
+		}
 	}
 	select {
 	case <-a.exited:
-		// The bridge closed stdout after the exit (drainTimeout).
+		return
+	case <-a.stopping:
 		return
 	default:
 	}
@@ -378,16 +421,25 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 }
 
 // Prompt implements Agent.
-func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func()) (string, error) {
-	var resp acp.PromptResponse
-	err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, acp.PromptRequest{
-		SessionID: a.session(),
+func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	done := make(chan struct{})
+	a.mu.Lock()
+	a.promptDone = done
+	sessionID := a.sessionID
+	a.mu.Unlock()
+	req := acp.PromptRequest{
+		SessionID: sessionID,
 		Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},
-	}, &resp, sent)
-	if err = a.wrapClosed(err); err != nil {
-		return "", err
 	}
-	return resp.StopReason, nil
+	go func() {
+		defer close(done)
+		var resp acp.PromptResponse
+		if err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, req, &resp, sent); err != nil {
+			complete("", err)
+			return
+		}
+		complete(resp.StopReason, nil)
+	}()
 }
 
 // Cancel implements Agent.
@@ -413,6 +465,19 @@ func (a *ACPAgent) SetConfigOption(ctx context.Context, configID string, value a
 	return resp.ConfigOptions, nil
 }
 
+// InputClosed implements Agent.
+func (a *ACPAgent) InputClosed() bool {
+	select {
+	case <-a.exited:
+		return true
+	case <-a.stopping:
+		return true
+	default:
+		// The reader records the error before it releases pending calls.
+		return a.conn.Err() != nil
+	}
+}
+
 // Done implements Agent.
 func (a *ACPAgent) Done() <-chan struct{} { return a.done }
 
@@ -424,8 +489,11 @@ func (a *ACPAgent) Exit() Exit {
 
 // Stop implements Agent.
 func (a *ACPAgent) Stop() {
-	_ = a.process.Stdin().Close()
-	a.process.Kill()
+	a.stopOnce.Do(func() {
+		close(a.stopping)
+		_ = a.process.Stdin().Close()
+		a.stopped = a.process.Kill()
+	})
 }
 
 func (a *ACPAgent) session() string {

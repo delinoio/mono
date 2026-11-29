@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strconv"
 	"time"
 
@@ -114,21 +113,40 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 		}
 		return nil
 	}})
+	if err := startExecError(res, err); err != nil {
+		return work.StartResult{}, err
+	}
+	return work.StartResult{ProgramExecID: execID}, nil
+}
+
+func startExecError(res *ownsand.ExecResult, err error) error {
 	switch {
 	case errors.Is(err, errStarted):
+		return nil
 	case err != nil:
-		return work.StartResult{}, err
-	case res.Kind == ownsand.ExecResultFailed:
-		return work.StartResult{}, fmt.Errorf("the runner program did not start (%s)", res.FailureReason)
+		return err
+	case res == nil:
+		return errors.New("the runner program did not start (no exec result)")
 	}
-	// An exec that already exited is followed too: AttachExec returns its
-	// result, and the engine deletes the runner.
-	return work.StartResult{ProgramExecID: execID}, nil
+
+	switch res.Kind {
+	case ownsand.ExecResultExited:
+		// AttachExec returns the exit result so the engine can delete the runner.
+		return nil
+	case ownsand.ExecResultFailed:
+		return fmt.Errorf("the runner program did not start (%s)", res.FailureReason)
+	case ownsand.ExecResultSandboxEnded:
+		return fmt.Errorf("the sandbox ended before the runner program started (%s)", res.EndReason)
+	default:
+		return fmt.Errorf("the runner program did not start (unexpected exec result %s)", res.Kind)
+	}
 }
 
 // errDeletedWhileStarting fails a start whose runner was deleted (for
 // example as a surplus runner) before its registration was recorded.
 var errDeletedWhileStarting = errors.New("the runner was deleted while it started")
+
+var errPoolInstallationUnavailable = errors.New("the GitHub installation of the runner pool is not linked or not active")
 
 // startRegistration holds a share lock on the installation until it publishes
 // the runner ID. Unlink holds the exclusive lock before reading runner IDs.
@@ -139,36 +157,37 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 	if err != nil {
 		return nil, err
 	}
-	unavailable := errors.New("the GitHub installation of the runner pool is not linked or not active")
 	if inst == nil || !inst.Active() {
-		return nil, unavailable
+		return nil, errPoolInstallationUnavailable
 	}
-	label, err := l.publishRegistrationLabel(ctx, r, inst.GitHubID)
+	label, err := l.publishRegistrationLabel(ctx, r, inst)
 	if err != nil {
 		return nil, err
 	}
 
 	var jit *githubapi.JITConfig
-	var starting bool
+	var state sandrunv1.RunnerState
 	err = l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		cur, err := l.byGitHubID(ctx, tx, inst.GitHubID, lockShare)
 		if err != nil {
 			return err
 		}
 		if cur == nil || cur.ID != inst.ID || !cur.Active() {
-			return unavailable
+			return errPoolInstallationUnavailable
 		}
 		inst = cur
 
-		// A previous start may have registered this runner before a lease handover.
-		prev, err := l.registration(ctx, tx, r.ID)
+		if err := lockRegistrationStart(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		// Retirement can settle the reservation between the two transactions.
+		// Never send JIT unless the published label is still reserved.
+		pending, err := l.registration(ctx, tx, r.ID)
 		if err != nil {
 			return err
 		}
-		if prev != nil && !prev.removed && prev.githubRunnerID != 0 {
-			if err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, prev.githubRunnerID); err != nil {
-				return fmt.Errorf("remove the previous registration: %w", err)
-			}
+		if pending == nil || pending.removed || pending.githubRunnerID != 0 || pending.label != label {
+			return errDeletedWhileStarting
 		}
 		jit, err = l.generateJITConfig(ctx, inst, r.ID, label)
 		if err != nil {
@@ -179,7 +198,7 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		// registration before releasing the installation lock.
 		err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
 			var writeErr error
-			starting, writeErr = recordRegistration(ctx, tx, r.ID, label, jit.Runner.ID)
+			state, writeErr = recordRegistration(ctx, tx, r.ID, label, jit.Runner.ID)
 			return writeErr
 		})
 		if err != nil {
@@ -187,11 +206,18 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 			jit = nil
 			return err
 		}
-		if !starting {
-			// A surplus removal can delete the runner before its ID is stored.
-			// Preserve the ID so a later cleanup can retry a failed GitHub call.
-			if _, err := l.removeRegistration(ctx, tx, inst, r.ID); err != nil {
-				l.svc.Logger.WarnContext(ctx, "github_runner_removal_failed", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", r.ID), slog.Any("error", err))
+		if canPublishRegistration(state) {
+			return nil
+		}
+		if _, err := l.removeRegistration(ctx, tx, inst, r.ID); err != nil {
+			l.svc.Logger.WarnContext(ctx, "github_runner_removal_failed", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", r.ID), slog.Any("error", err))
+			if (deletionStarted(state) || state == sandrunv1.RunnerState_RUNNER_STATE_FAILED) && retryRegistrationRemoval(err) {
+				// Commit the cleanup mark with the ID while the runner row is locked.
+				if _, err := tx.Exec(ctx, "UPDATE runners SET sandbox_cleanup = true, update_time = $2 WHERE runner_id = $1", r.ID, l.svc.NowUTC()); err != nil {
+					l.rollbackRegistration(ctx, inst, r.ID, jit.Runner.ID)
+					jit = nil
+					return err
+				}
 			}
 		}
 		return nil
@@ -202,7 +228,7 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		}
 		return nil, err
 	}
-	if !starting {
+	if !canPublishRegistration(state) {
 		return nil, errDeletedWhileStarting
 	}
 	l.svc.Logger.InfoContext(ctx, "github_runner_registered", slog.String("organization_id", r.OrganizationID), slog.String("runner_id", r.ID),
@@ -213,11 +239,39 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 // publishRegistrationLabel serializes the label read and write with profile
 // updates. A rename that follows this commit can see the old label while
 // the GitHub request is still in flight.
-func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, installationID int64) (string, error) {
+func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, inst *Installation) (string, error) {
 	var label string
 	err := l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, r.OrganizationID); err != nil {
 			return err
+		}
+		current, err := l.byGitHubID(ctx, tx, inst.GitHubID, lockShare)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ID != inst.ID || !current.Active() {
+			return errPoolInstallationUnavailable
+		}
+		if err := lockRegistrationStart(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		// A lease handover can retry a start. Keep the previous label
+		// reserved until we confirm removal, even when the profile changed.
+		prev, err := l.registration(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
+		if prev != nil && !prev.removed {
+			var state int16
+			if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1", r.ID).Scan(&state); err != nil {
+				return err
+			}
+			if !canPublishRegistration(sandrunv1.RunnerState(state)) {
+				return errDeletedWhileStarting
+			}
+			if err := l.deleteStoredRegistration(ctx, current, r.ID, prev); err != nil {
+				return fmt.Errorf("remove the previous registration: %w", err)
+			}
 		}
 		if err := profile.LockShare(ctx, tx, r.OrganizationID, r.ProfileID); err != nil {
 			return err
@@ -226,18 +280,17 @@ func (l *Layer) publishRegistrationLabel(ctx context.Context, r *work.Runner, in
 		if err != nil {
 			return err
 		}
-		starting, err := lockRunnerForRegistration(ctx, tx, r.ID)
+		state, err := lockRunnerForRegistration(ctx, tx, r.ID)
 		if err != nil {
 			return err
 		}
-		if !starting {
+		if !canPublishRegistration(state) {
 			return errDeletedWhileStarting
 		}
 		label = p.GitHubLabel()
-		// A retry keeps the previous ID visible to cleanup until the new
-		// registration commits.
 		_, err = tx.Exec(ctx, `INSERT INTO github_runners (runner_id, organization_id, github_installation_id, github_label) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label`, r.ID, r.OrganizationID, installationID, label)
+			ON CONFLICT (runner_id) DO UPDATE SET github_label = EXCLUDED.github_label, github_runner_id = NULL, registration_removed = false`,
+			r.ID, r.OrganizationID, inst.GitHubID, label)
 		return err
 	})
 	return label, err
@@ -267,23 +320,34 @@ func (l *Layer) generateJITConfig(ctx context.Context, inst *Installation, runne
 // recordRegistration locks the runner row in the same order as surplus
 // removal. If deletion has already started, the caller removes the late
 // registration and skips starting the runner program.
-func recordRegistration(ctx context.Context, tx pgx.Tx, runnerID, label string, githubRunnerID int64) (bool, error) {
-	starting, err := lockRunnerForRegistration(ctx, tx, runnerID)
+func recordRegistration(ctx context.Context, tx pgx.Tx, runnerID, label string, githubRunnerID int64) (sandrunv1.RunnerState, error) {
+	state, err := lockRunnerForRegistration(ctx, tx, runnerID)
 	if err != nil {
-		return false, err
+		return state, err
 	}
 	_, err = tx.Exec(ctx, "UPDATE github_runners SET github_runner_id = $2, github_label = $3, registration_removed = false WHERE runner_id = $1",
 		runnerID, githubRunnerID, label)
-	return starting, err
+	return state, err
 }
 
-func lockRunnerForRegistration(ctx context.Context, tx pgx.Tx, runnerID string) (bool, error) {
+func lockRunnerForRegistration(ctx context.Context, tx pgx.Tx, runnerID string) (sandrunv1.RunnerState, error) {
 	var state int16
-	if err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1 FOR UPDATE", runnerID).Scan(&state); err != nil {
-		return false, err
-	}
-	s := sandrunv1.RunnerState(state)
-	return s == sandrunv1.RunnerState_RUNNER_STATE_PREPARING || s == sandrunv1.RunnerState_RUNNER_STATE_WARM, nil
+	err := tx.QueryRow(ctx, "SELECT state FROM runners WHERE runner_id = $1 FOR UPDATE", runnerID).Scan(&state)
+	return sandrunv1.RunnerState(state), err
+}
+
+func canPublishRegistration(state sandrunv1.RunnerState) bool {
+	return state == sandrunv1.RunnerState_RUNNER_STATE_PREPARING || state == sandrunv1.RunnerState_RUNNER_STATE_WARM
+}
+
+func deletionStarted(state sandrunv1.RunnerState) bool {
+	return state == sandrunv1.RunnerState_RUNNER_STATE_DELETING || state == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+}
+
+func retryRegistrationRemoval(err error) bool {
+	// Only a response from the runner DELETE can settle removal.
+	status := githubapi.RunnerDeletionStatus(err)
+	return status < 400 || status >= 500 || githubapi.IsRateLimited(err)
 }
 
 func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {
@@ -314,12 +378,11 @@ func (*Adapter) RunnerDeleted(*work.Request, work.DeleteCause) (work.RequestEnd,
 	return work.RequestEnd{}, true
 }
 
-// RemoveRegistration removes the GitHub registration of a runner before its
-// sandbox is deleted. It gives up (and lets the deletion go on) when the
-// installation is gone or inactive (GitHub gives no token then), when
-// GitHub refuses because the runner runs a job (the job ends with the
-// sandbox), on another 4xx answer, and after RegistrationGiveUp; it
-// returns an error only for answers that a retry can fix (5xx, network).
+// RemoveRegistration removes the GitHub registration during runner cleanup.
+// Cleanup proceeds if the installation is gone or inactive, or if GitHub
+// returns a permanent runner DELETE 4xx, including refusal for a busy runner.
+// Rate limits and token errors are retryable. DELETING and DELETED runners
+// give up after RegistrationGiveUp.
 // GitHub removes a JIT runner that never connects by itself.
 func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error {
 	l := a.l
@@ -334,13 +397,10 @@ func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error 
 		return nil
 	}
 	_, err = l.removeRegistration(ctx, l.svc.DB.Pool, inst, r.ID)
-	if err == nil {
+	if err == nil || !retryRegistrationRemoval(err) {
 		return nil
 	}
-	if status := githubapi.StatusOf(err); status >= 400 && status < 500 && status != http.StatusTooManyRequests {
-		return nil
-	}
-	if r.State == sandrunv1.RunnerState_RUNNER_STATE_DELETING && l.svc.NowUTC().Sub(r.UpdateTime) > l.timing.RegistrationGiveUp {
+	if deletionStarted(r.State) && l.svc.NowUTC().Sub(r.UpdateTime) > l.timing.RegistrationGiveUp {
 		l.svc.Logger.WarnContext(ctx, "github_runner_removal_given_up", slog.String("organization_id", r.OrganizationID), slog.String("runner_id", r.ID))
 		return nil
 	}

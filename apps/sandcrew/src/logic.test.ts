@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
@@ -12,6 +12,7 @@ import {
   ToolKind,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { OrganizationSettingsSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   type ListSessionsResponse,
@@ -31,14 +32,15 @@ import { canManageOrganization, visibleSections } from "./components/shell.tsx";
 import { AuthMode, readConsoleConfig, REQUIRED_API_SCOPE } from "./config.ts";
 import { diffLines, DiffLineKind, MAX_DIFF_CELLS } from "./diff.ts";
 import { safeHref } from "./markdown.tsx";
+import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { updateSessionPages } from "./pages/session-list.tsx";
 import {
   draftFromSettings,
   settingsUpdate,
   validateDraft,
 } from "./pages/settings-organization.tsx";
-import { secretNameError } from "./pages/settings-user.tsx";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
+import { secretNameError } from "./session-secret.ts";
 import {
   readSelectedOrganization,
   readSessionFilter,
@@ -237,6 +239,43 @@ describe("transcript", () => {
       rawOutput: '{"ok":true}',
     });
   });
+
+  test.each([
+    [undefined, "full output", undefined, "full output"],
+    ["earlier output", "full output", undefined, "full output"],
+    ["earlier output", undefined, undefined, "earlier output"],
+    ["earlier output", "full output", "later output", "later output"],
+    ["earlier output", "full output", "", ""],
+  ])(
+    "merges earlier (%s), full (%s), and later (%s) tool output",
+    (earlier, full, later, expected) => {
+      const updates: EventInit[] = [];
+      if (earlier !== undefined) {
+        updates.push({
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", rawOutput: earlier },
+        });
+      }
+      updates.push({
+        case: "toolCall",
+        value: { toolCallId: "t1", title: "Run tests", rawOutput: full },
+      });
+      if (later !== undefined) {
+        updates.push({
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", rawOutput: later },
+        });
+      }
+
+      expect(buildTranscript(events(...updates)).items).toEqual([
+        expect.objectContaining({
+          kind: ChatItemKind.ToolCall,
+          title: "Run tests",
+          rawOutput: expected,
+        }),
+      ]);
+    },
+  );
 
   test("keeps only the latest plan", () => {
     const t = buildTranscript(
@@ -476,13 +515,21 @@ describe("diff", () => {
     ]);
   });
 
-  test("does not search a very large diff", () => {
-    const big = Array.from(
-      { length: Math.sqrt(MAX_DIFF_CELLS) + 1 },
-      (_, i) => `l${i}`,
-    ).join("\n");
-    const lines = diffLines(big, big);
-    expect(lines.every((l) => l.kind !== DiffLineKind.Same)).toBe(true);
+  test("preserves every line in order in the large diff fallback", () => {
+    const numberedLineCount = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
+    const oldLines = [
+      "shared line",
+      ...Array.from({ length: numberedLineCount }, (_, i) => `old line ${i}`),
+    ];
+    const newLines = [
+      "shared line",
+      ...Array.from({ length: numberedLineCount }, (_, i) => `new line ${i}`),
+    ];
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(diffLines(oldLines.join("\n"), newLines.join("\n"))).toEqual([
+      ...oldLines.map((text) => ({ kind: DiffLineKind.Removed, text })),
+      ...newLines.map((text) => ({ kind: DiffLineKind.Added, text })),
+    ]);
   });
 });
 
@@ -604,15 +651,47 @@ describe("credentials and secrets", () => {
     );
   });
 
-  test("checks session secret names", () => {
+  test("checks session secret name syntax and length", () => {
     expect(secretNameError("GITHUB_TOKEN")).toBeUndefined();
+    expect(secretNameError("CODEX_HOME_OVERRIDE")).toBeUndefined();
     expect(secretNameError("_x1")).toBeUndefined();
-    expect(secretNameError("1X")).toBeDefined();
-    expect(secretNameError("A-B")).toBeDefined();
-    expect(secretNameError("SANDCREW_TOKEN")).toBe(
-      "secrets.error.nameReserved",
-    );
-    expect(secretNameError("A".repeat(129))).toBeDefined();
+    expect(secretNameError("A".repeat(128))).toBeUndefined();
+    expect(secretNameError("1X")).toBe("secrets.error.namePattern");
+    expect(secretNameError("A-B")).toBe("secrets.error.namePattern");
+    expect(secretNameError("A".repeat(129))).toBe("secrets.error.namePattern");
+  });
+
+  test("rejects reserved names in validation and direct mock calls", async () => {
+    const client = createClient(CredentialService, createMockTransport());
+    const reservedNames = [
+      "SANDCREW_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "CODEX_HOME",
+      "IS_SANDBOX",
+    ];
+    const request = { organizationId: MOCK_IDS.acme, value: "fixture-value" };
+    for (const reservedName of reservedNames) {
+      for (const name of [
+        reservedName,
+        reservedName.toLowerCase(),
+        reservedName[0] + reservedName.slice(1).toLowerCase(),
+      ]) {
+        expect(secretNameError(name)).toBe("secrets.error.nameReserved");
+        await expect(
+          client.setSessionSecret({ ...request, name }),
+        ).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+        });
+      }
+    }
+
+    const ordinaryName = "CODEX_HOME_OVERRIDE";
+    await expect(
+      client.setSessionSecret({ ...request, name: ordinaryName }),
+    ).resolves.toMatchObject({ secret: { name: ordinaryName } });
   });
 });
 
@@ -683,6 +762,7 @@ describe("web push", () => {
           calls.push(`register ${String(url)}`);
           return {
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async (options: PushSubscriptionOptionsInit) => {
                 calls.push(
                   `subscribe ${(options.applicationServerKey as Uint8Array).byteLength}`,
@@ -760,6 +840,7 @@ describe("web push", () => {
             installing: worker,
             waiting: null,
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async () => {
                 calls.push(`subscribe while ${worker.state}`);
                 return {
@@ -794,6 +875,154 @@ describe("web push", () => {
     expect(calls).toEqual(["requestPermission"]);
   });
 
+  function rotatingPush() {
+    const { env } = fakeEnvironment("granted", "granted");
+    const conflict = new DOMException(
+      "Push options conflict",
+      "InvalidStateError",
+    );
+    const state = {
+      key: null as string | null,
+      endpoint: "https://push.example.com/first",
+      active: true,
+      hideKey: false,
+      attempts: 0,
+      removals: 0,
+      beforeSubscribe: undefined as (() => void) | undefined,
+      remove: () => {
+        state.key = null;
+        return true;
+      },
+    };
+    const getSubscription = async () =>
+      state.key === null
+        ? null
+        : {
+            endpoint: state.endpoint,
+            options: {
+              userVisibleOnly: true,
+              applicationServerKey: state.hideKey
+                ? null
+                : base64UrlToBytes(state.key).buffer,
+            },
+            getKey: () => new Uint8Array([state.removals + 1]).buffer,
+            unsubscribe: async () => {
+              state.removals++;
+              return state.remove();
+            },
+          };
+    env.serviceWorker = {
+      register: async () =>
+        ({
+          get active() {
+            return state.active ? {} : null;
+          },
+          pushManager: {
+            getSubscription,
+            subscribe: async ({
+              applicationServerKey,
+            }: PushSubscriptionOptionsInit) => {
+              state.attempts++;
+              state.beforeSubscribe?.();
+              const key = bytesToBase64Url(
+                (applicationServerKey as Uint8Array).buffer as ArrayBuffer,
+              );
+              if (!state.active || (state.key !== null && state.key !== key)) {
+                throw conflict;
+              }
+              state.key = key;
+              if (state.removals > 0)
+                state.endpoint = "https://push.example.com/rotated";
+              return getSubscription();
+            },
+          },
+        }) as unknown as ServiceWorkerRegistration,
+    };
+    return {
+      state,
+      conflict,
+      subscribe: (key: string) => subscribeToPush(async () => key, env),
+    };
+  }
+
+  test("keeps a matching subscription and replaces a stale one once", async () => {
+    const { subscribe, state } = rotatingPush();
+    const first = await subscribe("AQ");
+    expect(await subscribe("AQ==")).toEqual(first);
+    expect(state.removals).toBe(0);
+
+    expect(await subscribe("Ag")).toEqual({
+      endpoint: "https://push.example.com/rotated",
+      p256dhKey: "Ag",
+      authKey: "Ag",
+    });
+    expect(state).toMatchObject({ attempts: 4, removals: 1, key: "Ag" });
+  });
+
+  test("recovers when the old key is hidden and unsubscribe finds it already gone", async () => {
+    const { subscribe, state } = rotatingPush();
+    await subscribe("AQ");
+    state.hideKey = true;
+    state.remove = () => {
+      state.key = null;
+      return false;
+    };
+    await subscribe("Ag");
+    expect(state).toMatchObject({ attempts: 3, removals: 1, key: "Ag" });
+  });
+
+  test("keeps a concurrent replacement when unsubscribe returns false", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.remove = () => {
+      state.key = "Aw";
+      return false;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 2, removals: 1, key: "Aw" });
+  });
+
+  test("preserves subscriptions after unrelated or superseded failures", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.active = false;
+    state.hideKey = true;
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+
+    state.active = true;
+    state.hideKey = false;
+    const unrelatedError = new DOMException(
+      "Push service offline",
+      "AbortError",
+    );
+    state.beforeSubscribe = () => {
+      throw unrelatedError;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(unrelatedError);
+    expect(state).toMatchObject({ attempts: 3, removals: 0, key: "AQ" });
+
+    // A different key can appear on the same endpoint during the attempt.
+    state.beforeSubscribe = () => {
+      state.key = "Aw";
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 4, removals: 0, key: "Aw" });
+  });
+
+  test("surfaces a failed replacement after one retry", async () => {
+    const { subscribe, state, conflict } = rotatingPush();
+    await subscribe("AQ");
+    state.remove = () => {
+      state.key = null;
+      state.beforeSubscribe = () => {
+        throw conflict;
+      };
+      return true;
+    };
+    await expect(subscribe("Ag")).rejects.toBe(conflict);
+    expect(state).toMatchObject({ attempts: 3, removals: 1, key: null });
+  });
+
   test("converts base64url keys", () => {
     expect([...base64UrlToBytes("AQID")]).toEqual([1, 2, 3]);
     expect([...base64UrlToBytes("-_8")]).toEqual([251, 255]);
@@ -811,5 +1040,25 @@ describe("web push", () => {
         "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
       ),
     ).toBe("Firefox on Linux");
+  });
+
+  test.each([
+    {
+      label: "Edge on Android",
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0",
+    },
+    {
+      label: "Chrome on Android",
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+    },
+    {
+      label: "Edge on Windows",
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
+    },
+  ])("labels the subscription $label", ({ label, userAgent }) => {
+    expect(browserLabel(userAgent)).toBe(label);
   });
 });

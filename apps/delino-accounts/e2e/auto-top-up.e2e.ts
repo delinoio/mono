@@ -202,11 +202,75 @@ describe("automatic top-up settings", () => {
     ]);
   });
 
+  for (const scenario of [
+    {
+      title:
+        "shows the confirmed save after an independent read resets the draft",
+      laterEdit: null,
+      finalAmount: "60.00",
+      screenshot: "automatic-top-up-confirmed-after-reset",
+    },
+    {
+      title: "keeps an edit made after an independent read resets the draft",
+      laterEdit: "75",
+      finalAmount: "75",
+      screenshot: "automatic-top-up-edit-after-reset",
+    },
+  ]) {
+    test(scenario.title, async ({ app, browser, screen }) => {
+      await browser.setViewport({ width: 1280, height: 1000 });
+      await app.open("/auto-top-up.html");
+      await screen.getByRole("tab", "Settings").click();
+      const form = screen.getByRole("form", "Automatic top-up");
+      const amount = form.getByRole("textbox", "Top-up amount (USD)");
+      const save = form.getByRole("button", "Save");
+
+      await amount.fill("60");
+      await browser.evaluate(() => window.autoTopUpFixture.holdSave());
+      await save.click();
+      await expect(save).toBeDisabled();
+
+      await browser.evaluate(() =>
+        window.autoTopUpFixture.refreshAmount(70_000_000),
+      );
+      await expect(amount).toHaveValue("70.00");
+      if (scenario.laterEdit !== null) await amount.fill(scenario.laterEdit);
+
+      const readsBeforeConfirmation = await browser.evaluate(() =>
+        window.autoTopUpFixture.holdConfirmation(),
+      );
+      await browser.evaluate(() => window.autoTopUpFixture.releaseSave());
+      await expect
+        .poll(() => browser.evaluate(() => window.autoTopUpFixture.readCount()))
+        .toBe(readsBeforeConfirmation + 1);
+      await expect(save).toBeDisabled();
+
+      await browser.evaluate(() =>
+        window.autoTopUpFixture.releaseConfirmation(),
+      );
+      await expect(save).toBeEnabled();
+      await expect(amount).toHaveValue(scenario.finalAmount);
+      const saves = await browser.evaluate(() =>
+        window.autoTopUpFixture.saves(),
+      );
+      expect(saves).toEqual([
+        {
+          enabled: true,
+          threshold: "10000000",
+          amount: "60000000",
+          cap: "200000000",
+        },
+      ]);
+      await app.screenshot(scenario.screenshot);
+    });
+  }
+
   test("resets the draft when a read changes editable values during a save", async ({
     app,
     browser,
     screen,
   }) => {
+    await browser.setViewport({ width: 1280, height: 1000 });
     await app.open("/auto-top-up.html");
     await screen.getByRole("tab", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
@@ -221,12 +285,25 @@ describe("automatic top-up settings", () => {
       .toBe("60000000");
     await amount.fill("75");
 
-    await browser.evaluate(() => window.autoTopUpFixture.refreshAmount());
-    await expect(amount).toHaveValue("40.00");
-    await expect(save).toBeDisabled();
+    await browser.evaluate(() =>
+      window.autoTopUpFixture.refreshAmount(70_000_000),
+    );
+    await expect(amount).toHaveValue("70.00");
+    const readsBeforeResponse = await browser.evaluate(() =>
+      window.autoTopUpFixture.holdConfirmation(),
+    );
     await browser.evaluate(() => window.autoTopUpFixture.releaseSaveResponse());
+    await expect
+      .poll(() => browser.evaluate(() => window.autoTopUpFixture.readCount()))
+      .toBe(readsBeforeResponse + 1);
+    await expect(save).toBeDisabled();
+
+    await browser.evaluate(() => window.autoTopUpFixture.releaseConfirmation());
     await expect(save).toBeEnabled();
-    await expect(amount).toHaveValue("40.00");
+    await expect(amount).toHaveValue("70.00");
+    const saves = await browser.evaluate(() => window.autoTopUpFixture.saves());
+    expect(saves.map((request) => request?.amount)).toEqual(["60000000"]);
+    await app.screenshot("automatic-top-up-later-saved-amount");
   });
 
   test("canonicalizes an equivalent save when the draft is still current", async ({

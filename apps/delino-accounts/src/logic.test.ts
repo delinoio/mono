@@ -10,6 +10,7 @@ import {
 } from "./forms.ts";
 import {
   addMonths,
+  formatCount,
   formatDate,
   formatMonth,
   formatQuantity,
@@ -405,7 +406,17 @@ describe("format", () => {
     ).toBe("Dec 1, 2026");
   });
 
-  test("moves and names UTC months", () => {
+  test("rounds a timestamp across midnight", () => {
+    const beforeMidnight = timestampFromDate(new Date("2026-11-30T23:59:59Z"));
+    expect(formatDate({ ...beforeMidnight, nanos: 999_499_999 })).toBe(
+      "Nov 30, 2026",
+    );
+    expect(formatDate({ ...beforeMidnight, nanos: 999_500_000 })).toBe(
+      "Dec 1, 2026",
+    );
+  });
+
+  test("moves across UTC years", () => {
     expect(addMonths({ year: 2026, month: 1 }, -1)).toEqual({
       year: 2025,
       month: 12,
@@ -414,8 +425,26 @@ describe("format", () => {
       year: 2027,
       month: 1,
     });
+  });
+
+  test("formats UTC months with their full year in the selected language", () => {
+    expect(formatMonth({ year: 99, month: 1 })).toBe("January 99");
+    expect(formatMonth({ year: 2026, month: 1 })).toBe("January 2026");
     expect(formatMonth({ year: 2026, month: 11 })).toBe("November 2026");
+    expect(formatMonth({ year: 2027, month: 12 })).toBe("December 2027");
     expect(formatMonth({ year: 2026, month: 11 }, "ja")).toBe("2026年11月");
+  });
+
+  test.each([
+    [0n, "0"],
+    [999n, "999"],
+    [1_000n, "1,000"],
+    [-1_000n, "-1,000"],
+    [1_234_567n, "1,234,567"],
+    [-1_234_567n, "-1,234,567"],
+    [9_223_372_036_854_775_807n, "9,223,372,036,854,775,807"],
+  ])("formats the exact count %s", (count, formatted) => {
+    expect(formatCount(count)).toBe(formatted);
   });
 
   test("formats quantities with the unit of the meter", () => {
@@ -435,13 +464,16 @@ describe("invitation token", () => {
     const token = takeTokenFromAddress(
       {
         hash: "#token=bai_abc",
+        origin: "https://accounts.delino.io",
         pathname: "/billing/invitations/accept",
         search: "",
       },
       { replaceState: (_d, _t, url) => void replaced.push(String(url)) },
     );
     expect(token).toBe("bai_abc");
-    expect(replaced).toEqual(["/billing/invitations/accept"]);
+    expect(replaced).toEqual([
+      "https://accounts.delino.io/billing/invitations/accept",
+    ]);
     expect(tokenFromFragment("#other=1")).toBeUndefined();
     expect(tokenFromFragment("#token=")).toBeUndefined();
   });
@@ -450,6 +482,7 @@ describe("invitation token", () => {
     const history = { replaceState: () => {} };
     const at = (hash: string) => ({
       hash,
+      origin: "https://accounts.delino.io",
       pathname: "/billing/invitations/accept",
       search: "",
     });

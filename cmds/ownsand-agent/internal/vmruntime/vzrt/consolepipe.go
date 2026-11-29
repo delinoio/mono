@@ -2,17 +2,46 @@
 
 package vzrt
 
-import "io"
+import (
+	"io"
+	"os"
+	"time"
+)
 
-// drainConsole copies the guest console bytes from r to w until EOF or a read
-// error, and then closes r when it is an io.Closer. It is the only code
-// between the console pipe and the bounded log writer: the writer consumes
-// every byte (see vmruntime.CappedLog), so the pipe never fills and the
-// guest never blocks on its console. It is tag-free so that Linux CI can test
-// it with an os.Pipe.
-func drainConsole(r io.Reader, w io.Writer) {
-	_, _ = io.Copy(w, r)
-	if c, ok := r.(io.Closer); ok {
-		_ = c.Close()
+// consoleDrain owns the output pipe of one VM attempt.
+type consoleDrain struct {
+	reader *os.File
+	done   chan struct{}
+}
+
+// startConsoleDrain copies guest output to the capped log. The log consumes
+// bytes above the cap so the guest can continue writing to the pipe.
+func startConsoleDrain(reader *os.File, log io.Writer) *consoleDrain {
+	drain := &consoleDrain{reader: reader, done: make(chan struct{})}
+	go func() {
+		defer close(drain.done)
+		defer reader.Close()
+		_, _ = io.Copy(log, reader)
+	}()
+	return drain
+}
+
+// finish waits for EOF after VM termination. If the framework keeps the write
+// end open, closing the reader interrupts its pending read. Join the drain
+// before another attempt can write to the shared log.
+func (d *consoleDrain) finish(timeout time.Duration) (timedOut bool) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-d.done:
+		return false
+	case <-timer.C:
+		d.abort()
+		return true
 	}
+}
+
+func (d *consoleDrain) abort() {
+	_ = d.reader.Close()
+	<-d.done
 }

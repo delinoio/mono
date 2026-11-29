@@ -22,9 +22,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
@@ -34,7 +36,6 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
@@ -150,6 +151,30 @@ func WithLayerOptions(opts layers.Options, out *layers.Layers) Option {
 // WithLimits replaces the generous test rate limits.
 func WithLimits(l api.Limits) Option {
 	return func(o *app.Options) { o.Limits = &l }
+}
+
+// WithPoolCapacityAtLeast raises the application pool limit for this fixture.
+func WithPoolCapacityAtLeast(t testing.TB, capacity int32) Option {
+	t.Helper()
+	return func(o *app.Options) {
+		t.Helper()
+		cfg := o.DB.Pool.Config()
+		if cfg.MaxConns >= capacity {
+			return
+		}
+		cfg.MaxConns = capacity
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		o.DB = &db.DB{Pool: pool}
+	}
 }
 
 // GenerousLimits returns limits that tests do not hit unless they test them.

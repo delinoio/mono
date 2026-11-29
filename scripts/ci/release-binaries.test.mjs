@@ -20,10 +20,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, matchesGlob } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { plan } from "./deploy-plan.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/release-binaries.sh");
@@ -89,7 +88,7 @@ const cli = {
   cgoPlatforms: [],
   versionVariable: "",
   entitlements: "",
-  licenseFiles: ["LICENSE", "NOTICE"],
+  licenseFiles: ["LICENSE-APACHE", "NOTICE"],
   manifestObjectKey: "",
   manifestPublicUrl: "",
 };
@@ -1169,7 +1168,7 @@ test(
     ]);
     assert.deepEqual(readdirSync(join(assets, "ownsand-cli")).sort(), [
       "GO-LICENSE",
-      "LICENSE",
+      "LICENSE-APACHE",
       "NOTICE",
       "SHA256SUMS",
       "THIRD-PARTY-LICENSES.txt",
@@ -1300,7 +1299,7 @@ test(
     const freshOutput = join(fresh, cli.name);
     const expected = [
       "GO-LICENSE",
-      "LICENSE",
+      "LICENSE-APACHE",
       "NOTICE",
       "THIRD-PARTY-LICENSES.txt",
       linuxAsset,
@@ -1326,7 +1325,7 @@ test(
   async (t) => {
     for (const [label, entry, create] of [
       ["unplanned dotfile", ".stale", (path) => write(path, "stale\n")],
-      ["directory", "LICENSE", (path) => mkdirSync(path)],
+      ["directory", "LICENSE-APACHE", (path) => mkdirSync(path)],
       [
         "symlink",
         "SHA256SUMS",
@@ -2241,144 +2240,282 @@ test(
   },
 );
 
-// The steps of a job in `deploy.yml`, as text.
-function deploySteps(name) {
+// A job in `deploy.yml`, as text.
+function deployJob(name) {
   const workflow = readFileSync(
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
-  );
+  ).replaceAll("\r\n", "\n");
   const job = workflow
     .split(/^ {2}(?=\S)/m)
     .find((section) => section.startsWith(`${name}:\n`));
   assert.ok(job, `expected workflow job ${name}`);
-  return job.split(/^ {6}- /m).slice(1);
+  return job;
+}
+
+function deploySteps(name) {
+  return deployJob(name)
+    .split(/^ {6}- /m)
+    .slice(1);
 }
 
 function publishSteps() {
   return deploySteps("publish-binaries");
 }
 
-test(
-  "Darwin signing selects unsigned artifacts for the planned revision",
-  { skip: macSkip },
-  async (t) => {
-    const revision = "${{ needs.plan.outputs.sha }}";
-    const prefix = `binaries-unsigned-darwin-${revision}-`;
-    const artifactName = (job, producer) => {
-      const name = `${prefix}${producer}`;
-      assert.ok(
-        deploySteps(job).some(
-          (step) =>
-            step.startsWith("uses: actions/upload-artifact@") &&
-            step.includes(`\n          name: ${name}\n`),
+function artifactStore() {
+  const artifacts = new Map();
+  const names = new Set();
+  const revision = "${{ needs.plan.outputs.sha }}";
+  const attempt = "${{ github.run_attempt }}";
+
+  return {
+    upload(job, output, expectedName, runAttempt, files) {
+      const steps = deploySteps(job);
+      const match = deployJob(job).match(
+        new RegExp(
+          `^ {6}${output}: \\$.+ steps\\.([\\w-]+)\\.outputs\\.artifact-id `,
+          "m",
         ),
-        `expected ${job} to upload ${name}`,
       );
-      return name;
+      assert.ok(match, `${job} must expose ${output} from an upload step`);
+      const step = steps.find((value) => value.startsWith(`id: ${match[1]}\n`));
+      assert.match(step ?? "", /uses: actions\/upload-artifact@/);
+      const name = step.match(/^ {10}name: (.+)$/m)?.[1];
+      assert.equal(name, expectedName);
+      const isUnsigned = output === "unsigned_darwin_artifact_id";
+      const retentionDays = Number(
+        step.match(/^ {10}retention-days: (\d+)$/m)?.[1],
+      );
+      assert.equal(retentionDays, isUnsigned ? 30 : 7);
+      assert.equal(
+        step.match(/^ {10}if-no-files-found: (.+)$/m)?.[1],
+        isUnsigned && job === "build-binaries" ? "ignore" : "error",
+      );
+      if (files === null) {
+        assert.ok(isUnsigned && job === "build-binaries");
+        return "";
+      }
+      const fullName = name
+        .replace(revision, sha)
+        .replace(attempt, String(runAttempt));
+      assert.ok(!names.has(fullName), `duplicate artifact name ${fullName}`);
+      if (files instanceof Error) throw files;
+      names.add(fullName);
+      const id = String(artifacts.size + 1);
+      artifacts.set(id, { files, retentionDays });
+      return id;
+    },
+    download(step, needs, path, ageInDays = 0) {
+      assert.match(step, /^uses: actions\/download-artifact@/);
+      assert.ok(!/^ {10}(?:name|pattern):/m.test(step));
+      assert.ok(step.includes(`\n          path: ${path}\n`));
+      const field = step.match(
+        /^ {10}artifact-ids: \$\{\{ (needs\.([\w-]+)\.outputs\.(\w+)) \}\}$/m,
+      );
+      assert.ok(field, "the download must use a producer output");
+      const [, expression, job, output] = field;
+      const id = needs[job]?.[output] ?? "";
+      if (path.endsWith("/unsigned")) {
+        assert.ok(step.includes(`\n        if: ${expression} != ''\n`));
+        if (!id) return {};
+      } else if (path.endsWith("/signed")) {
+        assert.ok(
+          step.includes(
+            "\n        if: needs.plan.outputs.has_darwin_binaries == 'true'\n",
+          ),
+        );
+        if (!needs.plan.outputs.has_darwin_binaries) return {};
+      }
+      assert.ok(id, "an empty artifact ID would download all artifacts");
+      const artifact = artifacts.get(id);
+      assert.ok(
+        artifact && ageInDays < artifact.retentionDays,
+        `artifact ${id} is unavailable`,
+      );
+      return artifact.files;
+    },
+  };
+}
+
+test("binary artifact retries select only successful producer outputs", async (t) => {
+  const store = artifactStore();
+  const crossJob = "build-binaries";
+  const cgoJob = "build-macos-binaries";
+  const signJob = "sign-macos-binaries";
+  const unsigned = "unsigned_darwin_artifact_id";
+  const manifest = "manifest_tool_artifact_id";
+  const release = "release_artifact_id";
+  const signed = "signed_darwin_artifact_id";
+  const attempt = "${{ github.run_attempt }}";
+  const prefix = "binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}";
+  const macArm = "ownsand-agent/ownsand-agent-darwin-arm64";
+  const macAmd = "ownsand-cli/ownsand-darwin-amd64";
+  const failedTool = store.upload(
+    crossJob,
+    manifest,
+    `release-manifest-tool-${attempt}`,
+    1,
+    { "release-manifest": "partial attempt" },
+  );
+  assert.throws(
+    () =>
+      store.upload(
+        crossJob,
+        release,
+        `binaries-release-${attempt}`,
+        1,
+        new Error("upload interrupted"),
+      ),
+    /upload interrupted/,
+  );
+  // The cgo build succeeded in the same attempt and does not rerun.
+  const cgoId = store.upload(cgoJob, unsigned, `${prefix}-cgo-${attempt}`, 1, {
+    [macArm]: "cgo",
+  });
+  const toolFiles = { "release-manifest": "retry tool" };
+  const releaseFiles = { "sandrun-cli/sandrun-linux-amd64": "retry archive" };
+  const crossFiles = { [macAmd]: "retry cross" };
+  const cross = {
+    [manifest]: store.upload(
+      crossJob,
+      manifest,
+      `release-manifest-tool-${attempt}`,
+      2,
+      toolFiles,
+    ),
+    [release]: store.upload(
+      crossJob,
+      release,
+      `binaries-release-${attempt}`,
+      2,
+      releaseFiles,
+    ),
+    [unsigned]: store.upload(
+      crossJob,
+      unsigned,
+      `${prefix}-cross-${attempt}`,
+      2,
+      crossFiles,
+    ),
+  };
+  assert.notEqual(cross[manifest], failedTool);
+  assert.equal(
+    store.upload(crossJob, unsigned, `${prefix}-cross-${attempt}`, 3, null),
+    "",
+  );
+  // A later upload with the same SHA and variant is also outside the selected
+  // cross build's outputs.
+  store.upload(crossJob, unsigned, `${prefix}-cross-${attempt}`, 4, {
+    [macAmd]: "unselected cross",
+  });
+
+  const signSteps = deploySteps(signJob).filter((step) =>
+    step.startsWith("uses: actions/download-artifact@"),
+  );
+  assert.equal(signSteps.length, 2);
+  const signInputs = (needs, ageInDays) =>
+    Object.assign(
+      {},
+      ...signSteps.map((step) =>
+        store.download(step, needs, "${{ runner.temp }}/unsigned", ageInDays),
+      ),
+    );
+  assert.deepEqual(signInputs({ [crossJob]: cross }), crossFiles);
+  assert.deepEqual(signInputs({ [cgoJob]: { [unsigned]: cgoId } }), {
+    [macArm]: "cgo",
+  });
+  const signNeeds = { [crossJob]: cross, [cgoJob]: { [unsigned]: cgoId } };
+  const unsignedFiles = { ...crossFiles, [macArm]: "cgo" };
+  assert.deepEqual(signInputs(signNeeds), unsignedFiles);
+  // A signing-only retry can use both unsigned artifacts on day 29.
+  assert.deepEqual(signInputs(signNeeds, 29), unsignedFiles);
+
+  for (const runAttempt of [2, 3]) {
+    const signedFiles = {
+      [macArm]: `signed cgo ${runAttempt}`,
+      [macAmd]: `signed cross ${runAttempt}`,
     };
-    const cross = artifactName("build-binaries", "cross");
-    const cgo = artifactName("build-macos-binaries", "cgo");
-    const download = deploySteps("sign-macos-binaries").find((step) =>
+    // A retry after the signed upload persists can publish a new signed ID.
+    const signedId = store.upload(
+      signJob,
+      signed,
+      `binaries-signed-darwin-${attempt}`,
+      runAttempt,
+      signedFiles,
+    );
+    const publishNeeds = {
+      plan: { outputs: { has_darwin_binaries: true } },
+      [crossJob]: cross,
+      [signJob]: { [signed]: signedId },
+    };
+    const downloads = publishSteps().filter((step) =>
       step.startsWith("uses: actions/download-artifact@"),
     );
-    const pattern = `${prefix}*`;
-    assert.ok(download?.includes(`\n          pattern: ${pattern}\n`));
-    assert.ok(
-      download.includes("\n          path: ${{ runner.temp }}/unsigned\n"),
-    );
-    assert.ok(download.includes("\n          merge-multiple: true\n"));
+    const paths = ["tools", "release", "signed"];
+    const artifactDir = "${{ runner.temp }}/artifacts";
+    assert.equal(downloads.length, paths.length);
+    const publishInputs = (ageInDays) =>
+      downloads.map((step, i) =>
+        store.download(
+          step,
+          publishNeeds,
+          `${artifactDir}/${paths[i]}`,
+          ageInDays,
+        ),
+      );
+    assert.deepEqual(publishInputs(0), [toolFiles, releaseFiles, signedFiles]);
+    // The publication-only retry gets exactly the same IDs from earlier jobs.
+    assert.deepEqual(publishInputs(1), [toolFiles, releaseFiles, signedFiles]);
+    publishNeeds.plan.outputs.has_darwin_binaries = false;
+    delete publishNeeds[signJob];
+    assert.deepEqual(publishInputs(1), [toolFiles, releaseFiles, {}]);
+  }
 
-    const dir = "cmds/sandrun";
-    const manifest = JSON.parse(
-      readFileSync(join(root, dir, "package.json"), "utf8"),
-    );
-    const status = {
-      changesets: [
-        { id: "sandrun", releases: [{ name: manifest.name, type: "patch" }] },
-      ],
-      releases: [
-        {
-          name: manifest.name,
-          type: "patch",
-          newVersion: "0.0.1",
-          changesets: ["sandrun"],
-        },
-      ],
-    };
-    const crossPlan = plan(status, [{ dir, manifest }]).binaries;
-    manifest.deploy.cgoPlatforms = ["darwin-arm64"];
-    const mixedPlan = plan(status, [{ dir, manifest }]).binaries;
-    assert.deepEqual(crossPlan[0].cgoPlatforms, []);
-    assert.deepEqual(mixedPlan[0].cgoPlatforms, ["darwin-arm64"]);
+  await t.test(
+    "signing uses both selected producer files",
+    { skip: macSkip },
+    (t) => {
+      const f = fixture(t, { bash: macBash });
+      const input = join(f.dir, "unsigned");
+      const out = join(f.dir, "signed");
+      for (const [path, bytes] of Object.entries(signInputs(signNeeds, 29))) {
+        write(join(input, path), bytes);
+      }
+      const result = f.run(["sign-macos", input, out], appleEnv, [agent, cli]);
+      assert.equal(result.status, 0, result.stderr);
+      for (const [path, bytes] of Object.entries(unsignedFiles)) {
+        assert.equal(readFileSync(join(out, path), "utf8"), bytes);
+      }
+    },
+  );
 
-    const arm = "sandrun-cli/sandrun-darwin-arm64";
-    const amd = "sandrun-cli/sandrun-darwin-amd64";
-    const oldSha = "a".repeat(40);
-    const mixedFiles = { [arm]: "old cgo\n", [amd]: "old cross\n" };
-    const oldCgo = [cgo.replace(revision, oldSha), { [arm]: mixedFiles[arm] }];
-    const oldCross = [
-      cross.replace(revision, oldSha),
-      { [amd]: mixedFiles[amd] },
-    ];
-    const currentAmd = { [amd]: "current amd64\n" };
-    const currentFiles = { ...currentAmd, [arm]: "current arm64\n" };
-    const currentCrossName = cross.replace(revision, sha);
-    const currentCross = [currentCrossName, currentFiles];
-
-    for (const [label, plannedSha, binaries, artifacts, expected] of [
-      [
-        "old artifact listed first",
-        sha,
-        crossPlan,
-        [oldCgo, currentCross],
-        currentFiles,
-      ],
-      [
-        "old artifact listed last",
-        sha,
-        crossPlan,
-        [currentCross, oldCgo],
-        currentFiles,
-      ],
-      ["signing-only rerun", oldSha, mixedPlan, [oldCgo, oldCross], mixedFiles],
-      [
-        "missing current output",
-        sha,
-        crossPlan,
-        [oldCgo, [currentCrossName, currentAmd]],
-        null,
-      ],
-    ]) {
-      await t.test(label, (t) => {
-        const f = fixture(t, { bash: macBash });
-        const input = join(f.dir, "unsigned");
-        const out = join(f.dir, "signed");
-        for (const [name, files] of artifacts) {
-          if (!matchesGlob(name, pattern.replace(revision, plannedSha)))
-            continue;
-          for (const [path, bytes] of Object.entries(files)) {
-            write(join(input, path), bytes);
-          }
-        }
-        const result = f.run(["sign-macos", input, out], appleEnv, binaries);
-        if (expected === null) {
-          assert.equal(result.status, 1, result.stderr);
-          assert.ok(
-            result.stderr.includes(
-              `The build artifact has no regular file ${arm}.`,
-            ),
-          );
-          assert.equal(existsSync(join(out, arm)), false);
-        } else {
-          assert.equal(result.status, 0, result.stderr);
-          for (const [path, bytes] of Object.entries(expected)) {
-            assert.equal(readFileSync(join(out, path), "utf8"), bytes);
-          }
-        }
-      });
-    }
-  },
-);
+  await t.test(
+    "signing fails when a planned executable is missing",
+    { skip: macSkip },
+    (t) => {
+      const f = fixture(t, { bash: macBash });
+      const input = join(f.dir, "unsigned");
+      const out = join(f.dir, "signed");
+      const native = { ...agent, platforms: ["darwin-arm64"] };
+      for (const [path, bytes] of Object.entries(
+        signInputs({ [crossJob]: cross }),
+      )) {
+        write(join(input, path), bytes);
+      }
+      const result = f.run(["sign-macos", input, out], appleEnv, [native]);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(
+        result.stderr,
+        /The build artifact has no regular file ownsand-agent\/ownsand-agent-darwin-arm64\./,
+      );
+      assert.equal(
+        existsSync(join(out, "ownsand-agent/ownsand-agent-darwin-arm64")),
+        false,
+      );
+    },
+  );
+});
 
 test("publish-binaries checks the signed manifest before it changes a release", () => {
   const steps = publishSteps();

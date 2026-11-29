@@ -13,6 +13,7 @@ import {
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { Role, SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Invitation,
@@ -234,6 +235,78 @@ describe("snapshot source lists", () => {
     },
     2 * WAIT.timeout + DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
+
+  test("updates the selected snapshot label when a later page introduces a collision", async () => {
+    const firstId = "0194993a-5800-7000-8000-00000000abcd";
+    const secondId = "0194993a-5800-7001-8000-00000000abcd";
+    const mock = createMockTransport({ extraSnapshotIds: [firstId, secondId] });
+    let releaseContinuation!: () => void;
+    const continuation = new Promise<void>((resolve) => {
+      releaseContinuation = resolve;
+    });
+    const createdSources: unknown[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === "CreateSandbox") {
+          createdSources.push((input as CreateSandboxRequest).source?.source);
+        }
+        if (method.name === "ListSnapshots") {
+          const request = input as typeof input & { pageToken: string };
+          if (request.pageToken) await continuation;
+          return mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            { ...request, pageSize: 2 },
+            contextValues,
+          );
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create sandbox" }),
+    );
+    const select = await screen.findByRole("combobox", { name: "Source" });
+    const shortLabel = /^Snapshot 0194993a…abcd · /;
+    const fullLabel = (id: string) => new RegExp(`^Snapshot ${id} · `);
+    try {
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: shortLabel }));
+      expect(select.textContent).toMatch(shortLabel);
+
+      await act(async () => releaseContinuation());
+      await waitFor(() =>
+        expect(select.textContent).toMatch(fullLabel(firstId)),
+      );
+      fireEvent.click(select);
+      expect(
+        screen.getByRole("option", { name: fullLabel(firstId) }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("option", { name: fullLabel(secondId) }),
+      ).toBeTruthy();
+      fireEvent.keyDown(select, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      await waitFor(() =>
+        expect(createdSources).toEqual([
+          { case: "snapshotId", value: firstId },
+        ]),
+      );
+    } finally {
+      releaseContinuation();
+    }
+  });
 
   test("offers a later snapshot once it becomes ready after invalidation", async () => {
     const { transport, state } = sourcePages();

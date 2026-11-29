@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
+import { scanMarkdownCode } from "./markdown-code.mjs";
+
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 export const fingerprint = (text) =>
-  createHash("sha256")
-    .update(text.replace(/\r\n/gu, "\n").trim())
-    .digest("hex");
+  sha256(text.replace(/\r\n/gu, "\n").trim());
+
+function unitFingerprint({ text, markdown }) {
+  return markdown ? fingerprint(text) : sha256(text);
+}
+
 export const json = async (path) => JSON.parse(await readFile(path, "utf8"));
 export async function optionalJson(path, fallback = {}) {
   try {
@@ -27,7 +37,23 @@ export async function optionalJson(path, fallback = {}) {
 }
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
+  const contents = `${JSON.stringify(data, null, 2)}\n`;
+  const previous = await stat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = await open(temporary, "wx", previous ? 0o600 : 0o666);
+  try {
+    try {
+      await file.writeFile(contents);
+      if (previous) await file.chmod(previous.mode & 0o777);
+    } finally {
+      await file.close();
+    }
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 export async function files(directory) {
@@ -51,25 +77,215 @@ export async function files(directory) {
   }
 }
 
-function strings(value, path = "") {
-  if (typeof value === "string") return [[path, value]];
-  if (!value || typeof value !== "object") return [[path, value]];
-  return Object.entries(value).flatMap(([key, item]) =>
-    strings(item, `${path}/${key}`),
-  );
-}
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
 
 function frontmatter(text) {
-  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u);
+  const match = text.match(FRONTMATTER);
   return {
     data: match ? yaml.load(match[1]) : null,
     body: match ? text.slice(match[0].length) : text,
   };
 }
 
-// These are content fields in Rspress frontmatter. All other values are structural.
-const TEXT_FIELD =
-  /\/(?:title|description|name|text|tagline|footer|details|alt)$/u;
+// The offset follows `](`. The destination span excludes angle delimiters
+// and the title. The closing index points to the final parenthesis.
+export function scanInlineLinkDestination(text, offset) {
+  const whitespace = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+  const start = offset + text.slice(offset).match(whitespace)[0].length;
+  let end = start;
+  let destinationStart = start;
+  let destinationEnd;
+
+  if (text[start] === "<") {
+    const enclosed = text
+      .slice(start)
+      .match(/^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u);
+    if (!enclosed) return null;
+    end += enclosed[0].length;
+    destinationStart++;
+    destinationEnd = end - 1;
+  } else {
+    let depth = 0;
+    for (; end < text.length; end++) {
+      const char = text[end];
+      if (char === "\\" && /[()\\]/u.test(text[end + 1] ?? "")) {
+        end++;
+      } else if (char === "(") {
+        depth++;
+      } else if (char === ")") {
+        if (depth === 0) break;
+        depth--;
+      } else if (/[\x00-\x20\x7f]/u.test(char)) {
+        break;
+      }
+    }
+    if (depth !== 0) return null;
+    destinationEnd = end;
+  }
+
+  const separator = text.slice(end).match(whitespace)[0];
+  let close = end + separator.length;
+  if (separator && text[close] !== ")") {
+    const title = text
+      .slice(close)
+      .match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u);
+    if (!title) return null;
+    close += title[0].length;
+    close += text.slice(close).match(whitespace)[0].length;
+  }
+  return text[close] === ")"
+    ? { start: destinationStart, end: destinationEnd, close }
+    : null;
+}
+
+function markdownLinkRanges(text) {
+  const links = [];
+  let end = 0;
+  for (const match of text.matchAll(
+    /\]\(|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
+  )) {
+    if (match.index < end) continue;
+    end = match.index + match[0].length;
+    if (match[0] === "](") {
+      const link = scanInlineLinkDestination(text, end);
+      if (!link) continue;
+      end = link.close + 1;
+    }
+    links.push({ start: match.index, end });
+  }
+  return links;
+}
+
+function* inlineDocumentLinks(text) {
+  const tokens = /\\[!\\[\]]|!?\[|\]/gu;
+  const labels = [];
+  for (let match; (match = tokens.exec(text));) {
+    const [token] = match;
+    if (token === "[" || token === "![") {
+      labels.push(token);
+    } else if (token === "]" && labels.length) {
+      const label = labels.pop();
+      if (text[tokens.lastIndex] !== "(") continue;
+      const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (!link) continue;
+      tokens.lastIndex = link.close + 1;
+      const destination = text.slice(link.start, link.end);
+      if (label === "[" && /^\/(?!\/)/u.test(destination)) {
+        yield { start: link.start, end: link.end, destination };
+      }
+    }
+  }
+}
+
+function protectedMarkdownLinks(text) {
+  return markdownLinkRanges(text)
+    .map(({ start, end }) => text.slice(start, end))
+    .sort();
+}
+
+function bareUrls(text) {
+  const urls = [];
+  const candidates =
+    /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
+  for (const match of text.matchAll(candidates)) {
+    const candidate = match[0];
+    // Keep balanced parentheses and brackets, including IPv6 host delimiters.
+    let parentheses = 0;
+    let brackets = 0;
+    for (const char of candidate) {
+      if (char === "(") parentheses++;
+      else if (char === ")") parentheses--;
+      else if (char === "[") brackets++;
+      else if (char === "]") brackets--;
+    }
+    let end = candidate.length;
+    while (end > 0) {
+      const char = candidate[end - 1];
+      if (char === ")" && parentheses < 0) parentheses++;
+      else if (char === "]" && brackets < 0) brackets++;
+      else if (!/[.,!?;:']/u.test(char)) break;
+      end--;
+    }
+    const url = candidate.slice(0, end);
+    if (!url.endsWith("://")) urls.push(url);
+  }
+  return urls.sort();
+}
+
+function validateBareUrls(source, target) {
+  if (!isDeepStrictEqual(bareUrls(source), bareUrls(target)))
+    throw new Error("Translation changed protected bare URLs.");
+}
+
+// Only strings in these Rspress frontmatter fields are translatable.
+const TEXT_FIELDS = new Set([
+  "title",
+  "description",
+  "name",
+  "text",
+  "tagline",
+  "footer",
+  "details",
+  "alt",
+]);
+
+function containerKind(value) {
+  if (Array.isArray(value)) return "sequence";
+  if (
+    value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  )
+    return "mapping";
+}
+
+function validateFrontmatter(source, target, key) {
+  if (typeof source === "string" && TEXT_FIELDS.has(key)) {
+    if (typeof target !== "string" || !target.trim())
+      throw new Error("Invalid translated frontmatter text.");
+    validateBareUrls(source, target);
+    return;
+  }
+  const kind = containerKind(source);
+  if (kind !== containerKind(target))
+    throw new Error("Translation changed protected frontmatter fields.");
+  if (kind) {
+    const keys = Object.keys(source);
+    if (!isDeepStrictEqual(keys, Object.keys(target)))
+      throw new Error("Translation changed protected frontmatter fields.");
+    for (const child of keys)
+      validateFrontmatter(source[child], target[child], child);
+  } else if (!isDeepStrictEqual(source, target)) {
+    throw new Error("Translation changed protected frontmatter values.");
+  }
+}
+
+function markdownHeadingLevels(prose) {
+  const levels = [];
+  let paragraph = false;
+  for (const line of prose.split(/\r\n?|\n/u)) {
+    const atx = line.match(/^ {0,3}(#{1,6})(?=[ \t]|$)/u);
+    const setext = line.match(/^ {0,3}(=+|-+)[ \t]*$/u);
+    // A hyphen underline takes precedence over a thematic break after a paragraph.
+    if (atx || (paragraph && setext)) {
+      levels.push(atx ? atx[1].length : setext[1][0] === "=" ? 1 : 2);
+      paragraph = false;
+    } else if (
+      /^[ \t]*$/u.test(line) ||
+      line === "\u0000" || // A masked fence ends the paragraph.
+      /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(
+        line,
+      ) ||
+      /^ {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))/u.test(line)
+    ) {
+      paragraph = false;
+    } else if (!/^(?: {4}| {0,3}\t)/u.test(line)) {
+      paragraph = true;
+    }
+  }
+  return levels;
+}
+
 export function validateTranslation(source, target, markdown = false) {
   if (typeof target !== "string" || !target.trim())
     throw new Error("Translation must be a nonempty string.");
@@ -84,55 +300,54 @@ export function validateTranslation(source, target, markdown = false) {
     captures(target, /\{\{[^{}]+\}\}|\{[A-Za-z_][\w.]*\}/gu),
     "placeholders",
   );
-  if (!markdown) return;
+  if (!markdown) {
+    validateBareUrls(source, target);
+    return;
+  }
   const original = frontmatter(source);
   const translated = frontmatter(target);
-  const sourceFields = strings(original.data);
-  const targetFields = strings(translated.data);
+  validateFrontmatter(original.data, translated.data);
+  const sourceCode = scanMarkdownCode(original.body);
+  const targetCode = scanMarkdownCode(translated.body);
+  const codeValues = (text, ranges, fenced) =>
+    ranges
+      .filter((range) => range.fenced === fenced)
+      .map(({ start, end }) => text.slice(start, end))
+      .sort();
   same(
-    sourceFields.map(([key]) => key),
-    targetFields.map(([key]) => key),
-    "frontmatter fields",
-  );
-  same(
-    sourceFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    targetFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    "frontmatter values",
-  );
-  for (const [key, value] of sourceFields.filter(([key]) =>
-    TEXT_FIELD.test(key),
-  )) {
-    const next = targetFields.find(([field]) => field === key)?.[1];
-    if (
-      typeof value !== typeof next ||
-      (typeof next === "string" && !next.trim())
-    )
-      throw new Error("Invalid translated frontmatter text.");
-  }
-  same(
-    captures(original.body, /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gmu),
-    captures(translated.body, /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gmu),
+    codeValues(original.body, sourceCode, true),
+    codeValues(translated.body, targetCode, true),
     "code blocks",
   );
   same(
-    captures(original.body, /`+[^`\n]+`+/gu),
-    captures(translated.body, /`+[^`\n]+`+/gu),
+    codeValues(original.body, sourceCode, false),
+    codeValues(translated.body, targetCode, false),
     "code spans",
   );
+  const withoutFences = (text, ranges) =>
+    replaceRanges(
+      text,
+      ranges.filter(({ fenced }) => fenced),
+      () => "\u0000",
+    );
+  const sourceProse = withoutFences(original.body, sourceCode);
+  const targetProse = withoutFences(translated.body, targetCode);
   same(
-    captures(
-      original.body,
-      /\]\([^\n)]*\)|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
-    ),
-    captures(
-      translated.body,
-      /\]\([^\n)]*\)|^\[[^\]\n]+\]:\s*\S+|<https?:\/\/[^>]+>/gmu,
-    ),
+    protectedMarkdownLinks(sourceProse),
+    protectedMarkdownLinks(targetProse),
     "links",
   );
+  const bareProse = (text, code) => {
+    const masked = replaceRanges(text, code, () => "\u0000");
+    return replaceRanges(masked, markdownLinkRanges(masked), () => "\u0000");
+  };
+  validateBareUrls(
+    bareProse(original.body, sourceCode),
+    bareProse(translated.body, targetCode),
+  );
   same(
-    [...original.body.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
-    [...translated.body.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
+    markdownHeadingLevels(sourceProse),
+    markdownHeadingLevels(targetProse),
     "heading structure",
   );
 }
@@ -146,16 +361,29 @@ export function documentRoute(path) {
   );
 }
 
+function replaceRanges(text, ranges, replacement) {
+  const parts = [];
+  let from = 0;
+  for (const [index, { start, end }] of ranges.entries()) {
+    parts.push(text.slice(from, start), replacement(index));
+    from = end;
+  }
+  parts.push(text.slice(from));
+  return parts.join("");
+}
+
 function maskCode(text, replace) {
-  const code = [];
-  const masked = text.replace(
-    /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$|`+[^`\n]+`+/gmu,
-    (value) => `\u0000CODE${code.push(value) - 1}\u0000`,
+  const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
+  const ranges = scanMarkdownCode(text, bodyStart);
+  const masked = replaceRanges(
+    text,
+    ranges,
+    (index) => `\u0000CODE${index}\u0000`,
   );
-  return replace(masked).replace(
-    /\u0000CODE(\d+)\u0000/gu,
-    (_token, index) => code[Number(index)],
-  );
+  return replace(masked).replace(/\u0000CODE(\d+)\u0000/gu, (_token, index) => {
+    const { start, end } = ranges[Number(index)];
+    return text.slice(start, end);
+  });
 }
 
 function translationSource(text, sections, path) {
@@ -182,36 +410,47 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
-export function localizeLinks(text, lang, sourceLang, sourceOnlyRoutes = []) {
+function routeFromDestination(destination) {
+  return documentRoute(
+    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
+  );
+}
+
+export function localizeLinks(
+  text,
+  lang,
+  sourceLang,
+  preservedRoutes = new Set(),
+) {
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
-  // Source-only destinations stay on their unprefixed English routes.
-  const localize = (_match, before, path) => {
-    const route = documentRoute(
-      decodeURIComponent(path.split(/[?#]/u)[0]).slice(1),
-    );
-    return `${before}${sourceOnlyRoutes.includes(route) ? "" : prefix}${path}`;
-  };
-  return maskCode(text, (masked) =>
-    masked
-      .replace(/(\]\()(\/(?!\/)[^\s)]*)/gu, localize)
+  // Keep explicit locale routes and unprefixed source-only routes.
+  const localizeDestination = (destination) =>
+    preservedRoutes.has(routeFromDestination(destination))
+      ? destination
+      : prefix + destination;
+  const localize = (_match, before, path) => before + localizeDestination(path);
+  return maskCode(text, (masked) => {
+    const links = [...inlineDocumentLinks(masked)];
+    return replaceRanges(masked, links, (index) =>
+      localizeDestination(links[index].destination),
+    )
       .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize),
-  );
+      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize);
+  });
 }
 
 function validateDocumentLinks(text, routes, path) {
   maskCode(text, (masked) => {
     const links = [
-      ...masked.matchAll(/\]\((\/(?!\/)[^\s)]*)/gu),
-      ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-      ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
+      ...[
+        ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
+        ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ].map(([, destination]) => destination),
     ];
-    for (const [, link] of links) {
-      const route = documentRoute(
-        decodeURIComponent(link.split(/[?#]/u)[0]).slice(1),
-      );
-      if (!routes.has(route))
+    for (const link of links) {
+      if (!routes.has(routeFromDestination(link)))
         throw new Error(`Unknown document route in ${path}: ${link}`);
     }
     return masked;
@@ -221,6 +460,8 @@ function validateDocumentLinks(text, routes, path) {
 export async function loadProject(root) {
   const registry = await json(join(root, "i18n/locales.json"));
   const { sourceLang, locales, context } = registry;
+  if (sourceLang !== "en")
+    throw new Error("Registry source language must be en.");
   if (context !== undefined && (typeof context !== "string" || !context.trim()))
     throw new Error("Registry context must be a nonempty string.");
   if (
@@ -232,11 +473,17 @@ export async function loadProject(root) {
   const seen = new Set();
   for (const locale of locales) {
     if (
+      typeof locale.lang !== "string" ||
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
       !locale.label?.trim() ||
       seen.has(locale.lang)
     )
       throw new Error("Invalid or duplicate language registry entry.");
+    try {
+      Intl.getCanonicalLocales(locale.lang);
+    } catch {
+      throw new Error(`Invalid language tag in registry: ${locale.lang}`);
+    }
     seen.add(locale.lang);
   }
   const messages = await json(join(root, `i18n/messages/${sourceLang}.json`));
@@ -258,6 +505,14 @@ export async function loadProject(root) {
       );
     return { id: `messages/${key}`, key, text, markdown: false };
   });
+  for (const { key } of units) {
+    const pluralForm = /^(.+)\.(?:zero|one|two|few|many)$/u.exec(key);
+    if (!pluralForm) continue;
+    const [, base] = pluralForm;
+    const fallback = `${base}.other`;
+    if (!Object.hasOwn(messages, fallback))
+      throw new Error(`Source plural group "${base}" requires "${fallback}".`);
+  }
   for (const path of await files(join(root, "docs", sourceLang))) {
     if (path.endsWith(".mdx"))
       throw new Error(
@@ -281,8 +536,6 @@ export async function loadProject(root) {
     )
   )
     throw new Error("Invalid source-only registry.");
-  if (registry.sourceOnly && sourceLang !== "en")
-    throw new Error("Source-only content requires English source language.");
   for (const [kind, markdown] of [
     ["pages", true],
     ["messages", false],
@@ -325,24 +578,26 @@ export async function loadProject(root) {
       unit.path,
     );
   }
-  const sourceOnlyRoutes = units
-    .filter((unit) => unit.markdown && unit.sourceOnly)
-    .map((unit) => documentRoute(unit.path));
-  // Validate the complete route set when opting into mixed language coverage.
-  // This also rejects an explicit localized link to a source-only page.
   const routes = new Set();
+  const preservedRoutes = new Set();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
     for (const unit of units.filter(
       (unit) => unit.markdown && !unit.sourceOnly,
-    ))
-      routes.add(documentRoute(`${locale.lang}/${unit.path}`));
+    )) {
+      const route = documentRoute(`${locale.lang}/${unit.path}`);
+      routes.add(route);
+      preservedRoutes.add(route);
+    }
   }
+  // Validate the complete route set when opting into mixed language coverage.
+  // This also rejects an explicit localized link to a source-only page.
   if (registry.sourceOnly) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
@@ -355,7 +610,7 @@ export async function loadProject(root) {
     locales,
     units,
     state,
-    sourceOnlyRoutes,
+    preservedRoutes,
     routes,
     validateRoutes: Boolean(registry.sourceOnly),
   };
@@ -384,8 +639,16 @@ async function output(project, locale) {
 }
 
 export async function inspect(project) {
-  const issues = [];
+  const obsolete = [];
   const pending = [];
+  const registered = new Set(project.locales.map(({ lang }) => lang));
+  for (const lang of Object.keys(project.state)) {
+    if (!registered.has(lang))
+      obsolete.push(
+        `${lang}: obsolete translation state in i18n/state.json. Remove this locale entry explicitly.`,
+      );
+  }
+  const issues = [...obsolete];
   for (const locale of project.locales.filter(
     (locale) => locale.lang !== project.sourceLang,
   )) {
@@ -400,10 +663,11 @@ export async function inspect(project) {
         .map((path) => `docs/${path}`),
       ...Object.keys(project.state[locale.lang] ?? {}),
     ].filter((id) => !known.has(id));
-    for (const id of new Set(extra))
-      issues.push(
-        `${locale.lang}: obsolete translation ${id}; remove it and its state entry explicitly.`,
-      );
+    for (const id of new Set(extra)) {
+      const issue = `${locale.lang}: obsolete translation ${id}; remove it and its state entry explicitly.`;
+      obsolete.push(issue);
+      issues.push(issue);
+    }
     for (const unit of project.units.filter((unit) => !unit.sourceOnly)) {
       const value = values[unit.id];
       let invalid;
@@ -419,12 +683,14 @@ export async function inspect(project) {
             `${locale.lang}/${unit.path}`,
           );
         validateTranslation(
-          localizeLinks(
-            unit.text,
-            locale.lang,
-            project.sourceLang,
-            project.sourceOnlyRoutes,
-          ),
+          unit.markdown
+            ? localizeLinks(
+                unit.text,
+                locale.lang,
+                project.sourceLang,
+                project.preservedRoutes,
+              )
+            : unit.text,
           value,
           unit.markdown,
         );
@@ -433,7 +699,7 @@ export async function inspect(project) {
       }
       if (
         invalid ||
-        project.state[locale.lang]?.[unit.id] !== fingerprint(unit.text)
+        project.state[locale.lang]?.[unit.id] !== unitFingerprint(unit)
       ) {
         pending.push({ locale, unit });
         issues.push(
@@ -442,7 +708,7 @@ export async function inspect(project) {
       }
     }
   }
-  return { issues, pending };
+  return { issues, obsolete, pending };
 }
 
 /** The default and maximum number of concurrent requests per app. */
@@ -501,10 +767,7 @@ async function generateProject(project, translate, lang, concurrency) {
     )
   )
     throw new Error("Unknown target language.");
-  const { pending, issues } = await inspect(project);
-  const obsolete = issues.filter((issue) =>
-    issue.includes(": obsolete translation "),
-  );
+  const { obsolete, pending } = await inspect(project);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
   let count = 0;
   for (const locale of project.locales.filter(
@@ -553,21 +816,21 @@ async function generateProject(project, translate, lang, concurrency) {
         if (results[offset].status === "rejected") continue;
         const result = results[offset].value;
         for (const unit of batch) {
-          const text = localizeLinks(
-            result[unit.id],
-            locale.lang,
-            project.sourceLang,
-            project.sourceOnlyRoutes,
-          );
           if (unit.markdown) {
+            const text = localizeLinks(
+              result[unit.id],
+              locale.lang,
+              project.sourceLang,
+              project.preservedRoutes,
+            );
             const path = join(project.root, "docs", locale.lang, unit.path);
             await mkdir(dirname(path), { recursive: true });
             await writeFile(path, text.endsWith("\n") ? text : `${text}\n`);
           } else {
-            messages[unit.key] = text;
+            messages[unit.key] = result[unit.id];
           }
           project.state[locale.lang] ??= {};
-          project.state[locale.lang][unit.id] = fingerprint(unit.text);
+          project.state[locale.lang][unit.id] = unitFingerprint(unit);
         }
         await writeJson(
           join(project.root, `i18n/messages/${locale.lang}.json`),

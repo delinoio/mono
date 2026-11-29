@@ -23,26 +23,51 @@ import (
 func TestInstallationWebhookIgnoresStaleSuspension(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
-	w.link(t, 501, "acme")
+	inst := w.link(t, 501, "acme")
+
+	// Record the old deliveries before the provider renames the organization.
+	oldSuspend := w.gh.SendLost("installation", installationEvent("suspend", 501, "acme"))
+	oldUnsuspend := w.gh.SendLost("installation", installationEvent("unsuspend", 501, "acme"))
+	w.gh.SetAccountLogin(501, "renamed")
+	w.send(t, "installation", installationEvent("unsuspend", 501, "renamed"))
+
+	checkActiveLink := func() {
+		t.Helper()
+		var state int16
+		var login string
+		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT state, github_account_login FROM github_installations WHERE github_installation_id = 501").Scan(&state, &login)
+		if err != nil || state != int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE) || login != "renamed" {
+			t.Fatalf("installation state = %d, login = %q, error = %v, want active under renamed", state, login, err)
+		}
+	}
+	checkActiveLink()
+
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
 	runnerID := w.runnersIn(t, waiting)[0].GetRunnerId()
 
-	old := w.gh.SendLost("installation", installationEvent("suspend", 501, "renamed"))
-	w.send(t, "installation", installationEvent("unsuspend", 501, "renamed"))
-	if n := w.l.GitHub.RedeliverOnce(t.Context()); n != 1 {
-		t.Fatalf("redelivery requests = %d, want 1", n)
+	if n := w.l.GitHub.RedeliverOnce(t.Context()); n != 2 {
+		t.Fatalf("redelivery requests = %d, want 2", n)
 	}
-	eventually(t, "successful stale suspension redelivery", func() bool {
+	eventually(t, "successful redelivery of both stale events", func() bool {
+		var suspend, unsuspend bool
 		for _, d := range w.gh.Deliveries() {
-			if d.GUID == old && d.Redelivery && d.StatusCode == http.StatusNoContent {
-				return true
+			if d.Redelivery && d.StatusCode == http.StatusNoContent {
+				suspend = suspend || d.GUID == oldSuspend
+				unsuspend = unsuspend || d.GUID == oldUnsuspend
 			}
 		}
-		return false
+		return suspend && unsuspend
 	})
+	checkActiveLink()
+	groups, err := w.env.User(w.org.Admin).GitHub.ListGitHubRunnerGroups(t.Context(), connect.NewRequest(&sandrunv1.ListGitHubRunnerGroupsRequest{
+		OrganizationId: w.org.ID, InstallationId: inst.GetInstallationId(),
+	}))
+	if err != nil || len(groups.Msg.GetRunnerGroups()) != 2 {
+		t.Fatalf("runner groups after redelivery = %v, error = %v", groups, err)
+	}
 	if req := w.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		t.Fatalf("stale suspension changed queued work: %v", req)
 	}
@@ -53,6 +78,15 @@ func TestInstallationWebhookIgnoresStaleSuspension(t *testing.T) {
 	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		t.Fatalf("installation did not admit a matching job: %v", req)
 	}
+	eventually(t, "JIT registration under the renamed organization after redelivery", func() bool {
+		for _, reg := range w.gh.Runners() {
+			if reg.Name != "sandrun-"+runnerID && reg.Org == "renamed" {
+				return true
+			}
+		}
+		return false
+	})
+	t.Log("both stale deliveries kept the link active under renamed; runner groups and a new JIT registration succeeded")
 }
 
 func TestInstallationWebhookLookupFailureCanRetry(t *testing.T) {
@@ -62,9 +96,10 @@ func TestInstallationWebhookLookupFailureCanRetry(t *testing.T) {
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 
+	w.gh.SetAccountLogin(501, "renamed")
 	w.gh.SetSuspended(501, true)
 	w.gh.Update(func() { w.gh.FailInstallationLookup = http.StatusServiceUnavailable })
-	body, err := json.Marshal(installationEvent("suspend", 501, "renamed"))
+	body, err := json.Marshal(installationEvent("suspend", 501, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

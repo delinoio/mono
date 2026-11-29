@@ -6,7 +6,7 @@ import {
   OwnSandError,
   RelayStreamCompletedError,
 } from "../errors.ts";
-import { type OperationContext, throwIfAborted, Timing } from "./context.ts";
+import { type OperationContext, Timing } from "./context.ts";
 import type { RecoveryWindow } from "./recovery.ts";
 
 /**
@@ -276,23 +276,21 @@ export async function* watchedRelayStream<T>(
         return;
       }
       lastActivity = clock.now();
-      if (
-        acceptanceBound &&
-        !stopDeadline.signal.aborted &&
-        acceptanceBound.isAccepted(result.value)
-      ) {
-        throwIfAborted(callerSignal);
+      if (acceptanceBound && !stopDeadline.signal.aborted) {
+        callerSignal?.throwIfAborted();
         const reason = call.signal.reason;
         if (reason instanceof AcceptanceDeadlineError) {
           throw reason;
         }
-        // The accepted frame can reach this handler before the deadline timer.
+        // A frame can reach this handler before the deadline timer fires.
         if (acceptanceBound.window.remainingMs() <= 0) {
           const error = new AcceptanceDeadlineError(acceptanceDeadlineMessage);
           call.abort(error);
           throw error;
         }
-        stopDeadline.abort();
+        if (acceptanceBound.isAccepted(result.value)) {
+          stopDeadline.abort();
+        }
       }
       holding = true;
       terminalYielded = isTerminal?.(result.value) === true;
@@ -355,7 +353,7 @@ export async function relayCallWithDeadline<T>(
       }
       throw error;
     }
-    throwIfAborted(callerSignal);
+    callerSignal?.throwIfAborted();
     // A response can reach this handler before an overdue timer callback.
     if (
       controller.signal.reason === deadlineError ||

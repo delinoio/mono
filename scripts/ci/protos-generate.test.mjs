@@ -473,6 +473,46 @@ for (const { target, label, binding, extra } of [
     },
   );
 
+  test(`check accepts Git CRLF conversion for ${label}`, { skip }, (t) => {
+    const f = fixture(t);
+    const generated = run(f, "generate");
+    assert.equal(generated.status, 0, generated.stderr);
+
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: f.repo, env: f.env });
+    const file = join(f.repo, binding);
+    const lf = readFileSync(file, "utf8");
+    const crlf = lf.replaceAll("\n", "\r\n");
+    git("add", "--", binding);
+    git("config", "core.autocrlf", "true");
+    rmSync(file);
+    git("checkout-index", "--", binding);
+    assert.equal(readFileSync(file, "utf8"), crlf);
+
+    const checked = run(f, "check");
+    assert.equal(checked.status, 0, checked.stderr);
+
+    for (const changed of ["changed content\r\n", lf.slice(0, -1), lf + "\r"]) {
+      write(file, changed);
+      const drift = run(f, "check");
+      assert.equal(drift.status, 1, drift.stderr);
+      assert.ok(
+        drift.stderr.includes(
+          `committed binding differs from the generated output: ${binding}`,
+        ),
+        drift.stderr,
+      );
+    }
+
+    rmSync(file);
+    const missing = run(f, "check");
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.ok(
+      missing.stderr.includes(`the set of committed ${label} differs`),
+      missing.stderr,
+    );
+  });
+
   test(`check compares the paths and bytes of ${label}`, { skip }, (t) => {
     const f = fixture(t);
     const generated = run(f, "generate");

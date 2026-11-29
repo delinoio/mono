@@ -831,16 +831,17 @@ func TestExecErrors(t *testing.T) {
 	srv.SetSessionState(ds.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 
 	// An unknown exec on attach reports an unknown outcome.
+	const missingExecID = "018f0000-0000-7000-8000-00000000000b"
 	var got collected
 	_, err = c.AttachExec(ctx, AttachParams{
-		OrganizationID: org, DevSessionID: ds.GetDevSessionId(), ExecID: "missing",
+		OrganizationID: org, DevSessionID: ds.GetDevSessionId(), ExecID: missingExecID,
 		StdoutOffset: 10, StderrOffset: 30, OnEvent: got.on,
 	})
 	if !errors.As(err, &se) || connect.CodeOf(se.Err) != connect.CodeNotFound {
 		t.Fatalf("attach error = %v, want ExecStreamError wrapping not_found", err)
 	}
-	if se.ExecID != "missing" || se.StdoutOffset != 10 || se.StderrOffset != 30 {
-		t.Fatalf("attach error = %+v, want exec ID missing and offsets (10, 30)", se)
+	if se.ExecID != missingExecID || se.StdoutOffset != 10 || se.StderrOffset != 30 {
+		t.Fatalf("attach error = %+v, want exec ID %s and offsets (10, 30)", se, missingExecID)
 	}
 	if se.Started || !se.OutcomeUnknown || got.started != 0 {
 		t.Fatalf("started = %t, outcome unknown = %t, start callbacks = %d", se.Started, se.OutcomeUnknown, got.started)

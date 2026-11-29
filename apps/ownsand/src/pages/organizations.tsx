@@ -39,13 +39,13 @@ export function OrganizationsPage() {
   const [name, setName] = useState("");
   const [nameTooLong, setNameTooLong] = useState(false);
   const [link, setLink] = useState("");
-  const [linkError, setLinkError] = useState<string>();
+  const [invalidLink, setInvalidLink] = useState(false);
 
   const join = (event: FormEvent) => {
     event.preventDefault();
     const secret = secretFromInput(link);
     if (secret === undefined) {
-      setLinkError(t("organizations.join.invalidLink"));
+      setInvalidLink(true);
       return;
     }
     setLink("");
@@ -106,9 +106,11 @@ export function OrganizationsPage() {
               value={link}
               onValueChange={(value) => {
                 setLink(value);
-                setLinkError(undefined);
+                setInvalidLink(false);
               }}
-              error={linkError}
+              error={
+                invalidLink ? t("organizations.join.invalidLink") : undefined
+              }
               autoComplete="off"
             />
             <Button type="submit" variant={ButtonVariant.Secondary}>

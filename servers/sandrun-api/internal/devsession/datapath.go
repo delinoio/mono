@@ -408,25 +408,36 @@ func fileTransferError(err error) error {
 // deployment handover, the new instance opens a new FileWrite with the same
 // write_id and the same derived binding salt, so the write continues.
 type writes struct {
-	mu      sync.Mutex
-	entries map[string]*writeEntry
+	mu              sync.Mutex
+	entries         map[string]*writeEntry
+	openBySandbox   map[string]int
+	limitPerSandbox int // Zero selects maxOpenWritesPerSandbox.
 }
 
 type writeEntry struct {
-	busy     chan struct{} // Holds one token while a chunk or the expiry callback owns the entry.
-	fw       ownsandclient.FileWrite
-	path     string
-	revision string
-	deadline time.Time
-	timer    *time.Timer
+	sandboxID string
+	busy      chan struct{} // Holds one token while a chunk or the expiry callback owns the entry.
+	fw        ownsandclient.FileWrite
+	path      string
+	revision  string
+	deadline  time.Time
+	timer     *time.Timer
 }
 
-const writeIdle = 20 * time.Minute
+const (
+	writeIdle               = 20 * time.Minute
+	maxOpenWritesPerSandbox = 64
+)
 
-func newWrites() *writes { return &writes{entries: map[string]*writeEntry{}} }
+func newWrites() *writes {
+	return &writes{
+		entries:       make(map[string]*writeEntry),
+		openBySandbox: make(map[string]int),
+	}
+}
 
 // acquire returns the current entry with exclusive ownership until release.
-func (w *writes) acquire(ctx context.Context, key, path string) (*writeEntry, error) {
+func (w *writes) acquire(ctx context.Context, sandboxID, key, path string) (*writeEntry, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -434,9 +445,23 @@ func (w *writes) acquire(ctx context.Context, key, path string) (*writeEntry, er
 		w.mu.Lock()
 		e := w.entries[key]
 		if e == nil {
-			e = &writeEntry{busy: make(chan struct{}, 1), path: path, deadline: time.Now().Add(writeIdle)}
+			limit := w.limitPerSandbox
+			if limit == 0 {
+				limit = maxOpenWritesPerSandbox
+			}
+			if w.openBySandbox[sandboxID] >= limit {
+				w.mu.Unlock()
+				return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many open file writes for this sandbox"))
+			}
+			e = &writeEntry{
+				sandboxID: sandboxID,
+				busy:      make(chan struct{}, 1),
+				path:      path,
+				deadline:  time.Now().Add(writeIdle),
+			}
 			e.busy <- struct{}{}
 			w.entries[key] = e
+			w.openBySandbox[sandboxID]++
 			e.timer = time.AfterFunc(time.Until(e.deadline), func() { w.expire(key, e) })
 			w.mu.Unlock()
 			return e, nil
@@ -486,7 +511,7 @@ func (w *writes) expire(key string, e *writeEntry) {
 		e.timer.Reset(remaining)
 		return
 	}
-	delete(w.entries, key)
+	w.removeLocked(key, e)
 }
 
 // drop removes the current entry while the caller owns it.
@@ -494,7 +519,18 @@ func (w *writes) drop(key string, e *writeEntry) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	e.timer.Stop()
+	if w.entries[key] == e {
+		w.removeLocked(key, e)
+	}
+}
+
+// removeLocked removes the matching entry with mu held.
+func (w *writes) removeLocked(key string, e *writeEntry) {
 	delete(w.entries, key)
+	w.openBySandbox[e.sandboxID]--
+	if w.openBySandbox[e.sandboxID] == 0 {
+		delete(w.openBySandbox, e.sandboxID)
+	}
 }
 
 func (w *writes) release(key string, e *writeEntry, finished bool, err error) {
@@ -541,7 +577,7 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 	}
 	sandboxID := sess.runner.SandboxID
 	key := sandboxID + "/" + writeID
-	entry, err := h.writes.acquire(ctx, key, path)
+	entry, err := h.writes.acquire(ctx, sandboxID, key, path)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, createClient } from "@connectrpc/connect";
-import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  AuditAction,
+  AuditService,
+  AuditTargetKind,
+} from "@delino/sandrun-protos/v1/audit_pb";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
@@ -12,19 +17,19 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { timestampMs } from "../format.ts";
 import {
   createMockTransport,
   MOCK_IDS,
   MOCK_INVITATION_SECRET,
   MOCK_USER,
+  type MockTransportOptions,
 } from "./mock-api.ts";
 
 const START_TIME = Date.UTC(2026, 0, 1);
 const CONTOSO_EXPIRY = START_TIME + 6 * 24 * 60 * 60 * 1000;
 
-function connectToMock() {
-  const transport = createMockTransport();
+function connectToMock(options?: MockTransportOptions) {
+  const transport = createMockTransport(options);
   return {
     members: createClient(MemberService, transport),
     organizations: createClient(OrganizationService, transport),
@@ -55,7 +60,7 @@ describe("mock invitation lifecycle", () => {
       });
     }
     const { invitation: expired } = await invite();
-    rs.setSystemTime(timestampMs(expired?.expireTime)!);
+    rs.setSystemTime(timestampMs(expired!.expireTime!));
     const { invitation: first } = await invite();
     const fullPage = await members.listInvitations({
       organizationId,
@@ -117,7 +122,7 @@ describe("mock invitation lifecycle", () => {
       members.acceptInvitation({ invitationSecret }),
     ).rejects.toMatchObject({ code: Code.NotFound });
 
-    const expiry = timestampMs(expiring?.expireTime)!;
+    const expiry = timestampMs(expiring!.expireTime!);
     rs.setSystemTime(expiry - 1);
     expect(
       (await members.listInvitations({ organizationId })).invitations,
@@ -136,21 +141,141 @@ describe("mock invitation lifecycle", () => {
     ).toEqual([expiring]);
   });
 
-  test("rejects revocation of an accepted invitation and preserves audit", async () => {
-    const { members, audit } = connectToMock();
+  test.each(["remove", "demote"] as const)(
+    "revokes only a creator's eligible invitations when an owner chooses to %s them",
+    async (action) => {
+      const organizationId = MOCK_IDS.acme;
+      const creator = "mock-user-ada";
+      const fixture = (
+        invitationId: string,
+        state = InvitationState.PENDING,
+        expireTime = START_TIME + 100,
+      ) => ({
+        organizationId,
+        invitationId,
+        secret: `sri_mock_${invitationId}`,
+        createdByUserId: creator,
+        role: Role.MEMBER,
+        state,
+        expireTime: timestampFromMs(expireTime),
+      });
+      const pending = [fixture("pending-1"), fixture("pending-2")];
+      const expired = fixture(
+        "expiring",
+        InvitationState.PENDING,
+        START_TIME + 1,
+      );
+      const accepted = fixture("accepted", InvitationState.ACCEPTED);
+      const revoked = fixture("revoked", InvitationState.REVOKED);
+      const { members, audit } = connectToMock({
+        invitationFixtures: [...pending, expired, accepted, revoked],
+      });
+      const { invitation: otherCreator } = await members.createInvitation({
+        organizationId,
+        role: Role.MEMBER,
+      });
+      const listIds = async () =>
+        (await members.listInvitations({ organizationId })).invitations.map(
+          (invitation) => invitation.invitationId,
+        );
+      const revocationEvents = async () =>
+        (await audit.listAuditEvents({ organizationId })).events.filter(
+          (event) => event.action === AuditAction.INVITATION_REVOKED,
+        );
+
+      rs.setSystemTime(START_TIME + 1);
+      if (action === "remove") {
+        await members.removeMember({ organizationId, userId: creator });
+      } else {
+        await members.updateMemberRole({
+          organizationId,
+          userId: creator,
+          role: Role.MEMBER,
+        });
+      }
+
+      expect(await listIds()).toEqual([otherCreator!.invitationId]);
+      const events = await revocationEvents();
+      expect(events).toHaveLength(pending.length);
+      for (const { invitationId, secret } of pending) {
+        expect(
+          events.filter((event) => event.targetId === invitationId),
+        ).toMatchObject([
+          {
+            actorUserId: MOCK_USER,
+            targetKind: AuditTargetKind.INVITATION,
+            subjectUserId: "",
+            createTime: timestampFromMs(START_TIME + 1),
+          },
+        ]);
+        await expect(
+          members.acceptInvitation({ invitationSecret: secret }),
+        ).rejects.toMatchObject({ code: Code.NotFound });
+      }
+
+      rs.setSystemTime(START_TIME);
+      expect(await listIds()).toEqual([
+        expired.invitationId,
+        otherCreator!.invitationId,
+      ]);
+      expect(await revocationEvents()).toEqual(events);
+    },
+  );
+
+  test("revokes an admin's link when they leave and accepts a link from the owner", async () => {
     const organizationId = MOCK_IDS.globex;
-    const { invitation, invitationSecret } = await members.createInvitation({
+    const rejoin = {
+      organizationId,
+      invitationId: "rejoin",
+      secret: "sri_mock_rejoin",
+      createdByUserId: "mock-user-ada",
+      role: Role.ADMIN,
+      state: InvitationState.PENDING,
+      expireTime: timestampFromMs(START_TIME + 100),
+    };
+    const { members, audit } = connectToMock({ invitationFixtures: [rejoin] });
+    const own = await members.createInvitation({
       organizationId,
       role: Role.ADMIN,
     });
-    await members.removeMember({ organizationId, userId: MOCK_USER });
-    await members.acceptInvitation({ invitationSecret });
-    const before = await audit.listAuditEvents({ organizationId });
+    const acme = await members.createInvitation({
+      organizationId: MOCK_IDS.acme,
+      role: Role.MEMBER,
+    });
 
+    await members.removeMember({ organizationId, userId: MOCK_USER });
+    await expect(
+      members.acceptInvitation({ invitationSecret: own.invitationSecret }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+    const joined = await members.acceptInvitation({
+      invitationSecret: rejoin.secret,
+    });
+    expect(joined.member).toMatchObject({
+      organizationId,
+      userId: MOCK_USER,
+      role: Role.ADMIN,
+    });
+    expect(
+      (await members.listInvitations({ organizationId: MOCK_IDS.acme }))
+        .invitations,
+    ).toEqual([acme.invitation]);
+
+    const before = await audit.listAuditEvents({ organizationId });
+    expect(
+      before.events.filter(
+        (event) => event.action === AuditAction.INVITATION_REVOKED,
+      ),
+    ).toMatchObject([
+      {
+        actorUserId: MOCK_USER,
+        targetId: own.invitation!.invitationId,
+        targetKind: AuditTargetKind.INVITATION,
+      },
+    ]);
     await expect(
       members.revokeInvitation({
         organizationId,
-        invitationId: invitation!.invitationId,
+        invitationId: rejoin.invitationId,
       }),
     ).rejects.toMatchObject({ code: Code.FailedPrecondition });
     expect(await audit.listAuditEvents({ organizationId })).toEqual(before);
@@ -215,7 +340,7 @@ describe("mock invitation lifecycle", () => {
     expect(
       (await members.listInvitations({ organizationId })).invitations,
     ).toEqual([invitation]);
-    rs.setSystemTime(timestampMs(invitation?.expireTime)!);
+    rs.setSystemTime(timestampMs(invitation!.expireTime!));
     await expect(
       members.acceptInvitation({ invitationSecret }),
     ).rejects.toMatchObject({ code: Code.NotFound });

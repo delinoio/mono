@@ -10,7 +10,12 @@
 // `systemctl`), and `deploy-release.sh` and `release-recovery.sh`
 // (against a local bare remote).
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  ChildProcess,
+  execFileSync,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -46,6 +51,8 @@ const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
 const vpsEnv = { ...baseEnv };
+delete vpsEnv.VPS_LOCK_TIMEOUT;
+delete vpsEnv.VPS_PROXY_LOCK_TIMEOUT;
 delete vpsEnv.VPS_STOP_TIMEOUT;
 const provider = join(root, "scripts/ci/deploy-provider.sh");
 // The scripts need Bash 4.4 or newer (`mapfile`, empty arrays under `set -u`);
@@ -1178,6 +1185,9 @@ function runRelease(
 
 const remoteGit = (remote, ...args) => git(remote, ...args);
 
+const remoteRefs = (remote) =>
+  remoteGit(remote, "for-each-ref", "--format=%(refname) %(objectname)");
+
 test("an empty plan publishes no changeset file artifact", { skip }, (t) => {
   const { work } = releaseFixture(t);
   const plan = planRelease(work);
@@ -1233,6 +1243,43 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
   );
   assert.match(result.summary, /`a@0.0.1`/);
 });
+
+test(
+  "release leaves all refs unchanged when the remote rejects a tag",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+    const before = remoteRefs(remote);
+    writeFileSync(
+      join(remote, "hooks/update"),
+      `#!/bin/sh
+if [ "$1" = "refs/tags/a@0.0.1" ]; then
+  echo "Fixture rejected refs/tags/a@0.0.1" >&2
+  exit 1
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const result = runRelease(work, sha, [
+      { name: "a", version: "0.0.1" },
+      { name: "b", version: "0.0.1" },
+    ]);
+    assert.match(result.stderr, /Fixture rejected refs\/tags\/a@0\.0\.1/);
+    assert.equal(
+      remoteRefs(remote),
+      before,
+      "the remote refs must match the snapshot",
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stdout,
+      /The push was rejected although main did not move\./,
+    );
+  },
+);
 
 test("release consumes none-only changesets without tags", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
@@ -1576,10 +1623,6 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
   }
   return { ...fixture, ...plan, sha, tag };
 }
-
-// Every ref of the remote, to prove that a recovery writes nothing.
-const remoteRefs = (remote) =>
-  remoteGit(remote, "for-each-ref", "--format=%(refname) %(objectname)");
 
 function runRecovery(t, state, { env = {}, responses } = {}) {
   const dir = scratch(t);
@@ -2367,16 +2410,70 @@ test(
   (t) => {
     const ok = runProvider(t, ["wait-pages", "site", "pages-1"], {
       responses: {
-        curl: [{ exit: 22 }, { exit: 22 }, pagesStage("deploy", "success")],
+        curl: [
+          { exit: 22 },
+          { exit: 22 },
+          pagesStage("deploy", "active"),
+          { exit: 22 },
+          { exit: 22 },
+          { exit: 22 },
+          pagesStage("deploy", "success"),
+        ],
       },
     });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-    assert.match(ok.stdout, /failure 2 of 5/);
+    assert.match(ok.stdout, /failure 3 of 5/);
     const failed = runProvider(t, ["wait-pages", "site", "pages-1"], {
       responses: { curl: [{ exit: 22 }] },
     });
     assert.equal(failed.status, 1);
     assert.match(failed.stdout, /5 times in a row/);
+  },
+);
+
+test(
+  "provider treats the Pages failed-read limit as decimal",
+  { skip: skipWait },
+  (t) => {
+    const responses = {
+      curl: [
+        ...Array.from({ length: 8 }, () => ({ exit: 22 })),
+        pagesStage("deploy", "success"),
+      ],
+    };
+    for (const [limit, status, reads, message] of [
+      ["08", 1, 8, /8 times in a row/],
+      ["010", 0, 9, /production deploy success/],
+      ["000", 1, 1, /0 times in a row/],
+    ]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses,
+        env: { DEPLOY_POLL_ERRORS: limit },
+      });
+      assert.equal(result.status, status, result.stdout + result.stderr);
+      assert.equal(result.calls.trimEnd().split("\n").length, reads, limit);
+      assert.match(result.stdout, message);
+      assert.equal(result.stderr, "stub failure\n".repeat(Math.min(reads, 8)));
+    }
+  },
+);
+
+test(
+  "provider rejects invalid Pages failed-read limits before polling",
+  { skip: skipWait },
+  (t) => {
+    for (const limit of ["1+1", "18446744073709551624"]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses: { curl: [pagesStage("deploy", "success")] },
+        env: { DEPLOY_POLL_ERRORS: limit },
+      });
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      assert.equal(result.calls, "");
+      assert.equal(
+        result.stderr.trim(),
+        "::error::DEPLOY_POLL_ERRORS must be a non-negative decimal integer in range.",
+      );
+    }
   },
 );
 
@@ -3272,7 +3369,8 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 
 // Runs vps-deploy.sh the way deploy-targets.sh does (`bash -s` with the
 // script on standard input) against stubbed `docker` and `curl`. `old` lists
-// the IDs of running containers of the service. Stub behavior:
+// the IDs of running containers of the setup service. Use `oldByService` to
+// seed a shared inventory for multiple services. Stub behavior:
 //   STUB_STATUS   `docker inspect` container status (default running).
 //   STUB_HEALTHY  `curl` completes a request when 1 (default 1); otherwise it
 //                 fails with a transport error and no status.
@@ -3282,7 +3380,8 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //                 it and loses the result, lost leaves the load pending.
 //   STUB_ADMIN    unavailable fails the verification read after a lost load.
 //   STUB_ADMIN_SNAPSHOT fails or corrupts the live config and tag read.
-//   STUB_OLD_IDS and STUB_RUNNING_IDS   override the two container lists.
+//   STUB_OLD_IDS and STUB_RUNNING_IDS override the two container lists for
+//   STUB_INVENTORY_SERVICE, which defaults to the setup service.
 //   STUB_STATE_ON_STOP expected image state when the named old container stops.
 //   STUB_LOGS     exit code of `docker logs` (default 0).
 //   STUB_STOP_FAIL  space-separated container name or ID patterns that
@@ -3319,6 +3418,8 @@ function setupVps(
   args = httpArgs,
   {
     old = [],
+    oldByService = { [args[0]]: old },
+    oldAlias = `${args[0]}-old`,
     envFile = "LOG_LEVEL=info\n",
     route,
     deploymentUuid = vpsDeploymentUuid,
@@ -3418,28 +3519,73 @@ if [[ "$1" == --host ]]; then
   [[ "$2" == "${systemDockerHost}" && -z "\${DOCKER_CONTEXT:-}" ]] || exit 2
   shift 2
 fi
+if [[ "$1" == run && "$2" == --rm ]]; then
+  set -- exec caddy-id caddy adapt
+fi
 case "$1" in
   container)
     case "$2" in
       ls) echo caddy-id ;;
-      inspect) echo '${caddyImage}|true|local' ;;
+      inspect) echo "\${STUB_CADDY_SETTINGS:-${caddyImage}|true|local}" ;;
       *) exit 1 ;;
     esac ;;
+  network)
+    [[ "$2" == inspect ]] || exit 1
+    printf "%s\\n" "\${STUB_ATTACHED_IDS:-}" ;;
   ps)
     [[ "\${STUB_PS_EXIT:-0}" == 0 ]] || exit "\$STUB_PS_EXIT"
     # The name check before the start: no container has the new name.
     [[ "$*" != *"--filter name="* ]] || exit 0
-    if [[ "$2" == --quiet && -n "\${STUB_RUNNING_IDS:-}" ]]; then
+    inventory_mode="$2"
+    inventory_service=
+    while (( $# > 1 )); do
+      if [[ "$1" == --filter && "$2" == label=io.delino.service=* ]]; then
+        inventory_service="\${2#label=io.delino.service=}"
+        break
+      fi
+      shift
+    done
+    [[ -n "$inventory_service" ]] || exit 0
+    if [[ "$inventory_service" == "$STUB_INVENTORY_SERVICE" && "$inventory_mode" == --quiet && -n "\${STUB_RUNNING_IDS:-}" ]]; then
       ids="$STUB_RUNNING_IDS"
-    elif [[ -n "\${STUB_OLD_IDS:-}" ]]; then
+    elif [[ "$inventory_service" == "$STUB_INVENTORY_SERVICE" && -n "\${STUB_OLD_IDS:-}" ]]; then
       ids="$STUB_OLD_IDS"
     else
-      ids="${old.join(" ")}"
+      ids=
+      while read -r seeded_service seeded_ids; do
+        if [[ "$seeded_service" == "$inventory_service" ]]; then
+          ids="$seeded_ids"
+          break
+        fi
+      done <<< "$STUB_SEEDED_INVENTORY"
     fi
     for id in $ids; do
       if [[ "\${STUB_INVENTORY_REMAINS:-0}" == 1 || ! -f "$STUB_DIR/removed-$id" ]]; then echo "$id"; fi
     done ;;
   inspect)
+    if [[ "$2" == --type && "$4" != --format ]]; then
+      set -o pipefail
+      for id in "\${@:4}"; do
+        if [[ -f "$STUB_DIR/container-$id.json" ]]; then
+          cat "$STUB_DIR/container-$id.json"
+          continue
+        fi
+        [[ " \${STUB_INSPECT_IMAGE_FAIL:-} " != *" $id "* ]] || exit 1
+        image="${olderImage}"
+        for pair in \${STUB_OLD_IMAGES:-}; do
+          [[ "\${pair%%=*}" != "$id" ]] || image="\${pair#*=}"
+        done
+        name="$id"
+        [[ "$id" != old1 ]] || name="$STUB_OLD_ALIAS"
+        jq -n --arg id "$id" --arg name "$name" --arg image "$image" \\
+          --arg service "$STUB_INVENTORY_SERVICE" '{
+          Id: $id, Name: ("/" + $name), Image: ($image | split("@")[1]),
+          Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": "none"}},
+          NetworkSettings: {Networks: {delino: {Aliases: [$name]}}}
+        }'
+      done | jq -s .
+      exit
+    fi
     case "$3" in
       *State.Status*Image*) echo "running ${olderImage.split("@")[1]}" ;;
       *Config.Env*)
@@ -3475,8 +3621,30 @@ case "$1" in
     code="\${STUB_RUN_EXIT:-0}"
     [[ "\$1" == run ]] || code="\${STUB_CREATE_EXIT:-0}"
     [[ "\$code" == 0 ]] || echo "docker: Error response from daemon: OCI runtime create failed" >&2
+    if [[ "$code" == 0 ]]; then
+      image="\${@: -1}"
+      while (( $# > 1 )); do
+        case "$1" in
+          --name) name="$2" ;;
+          --network-alias) alias="$2" ;;
+          --label)
+            case "$2" in
+              io.delino.service=*) service="\${2#*=}" ;;
+              io.delino.env-snapshot=*) snapshot="\${2#*=}" ;;
+            esac ;;
+        esac
+        shift
+      done
+      jq -n --arg name "$name" --arg alias "$alias" --arg image "$image" \\
+        --arg service "$service" --arg snapshot "$snapshot" '{
+        Id: $name, Name: ("/" + $name), Image: ($image | split("@")[1]),
+        Config: {Image: $image, Labels: {"io.delino.service": $service, "io.delino.env-snapshot": $snapshot}},
+        NetworkSettings: {Networks: {delino: {Aliases: [$alias]}}}
+      }' > "$STUB_DIR/container-$name.json"
+    fi
     exit "\$code" ;;
   exec)
+    if [[ "$2" == caddy && "$3" == wget ]]; then exit 0; fi
     if [[ "$4" == ownsand-rollback ]]; then
       case "$5" in
         status) echo "\${STUB_SANDRUN_STATUS:-open}" ;;
@@ -3491,6 +3659,7 @@ case "$1" in
       esac
       exit 0
     fi
+    if [[ "$2" == caddy-id && "$3" == wget ]]; then exit 0; fi
     active="$STUB_DIR/active-caddy.json"
     if [[ "$2" == -i && "\${STUB_CADDY_STALE:-}" == 1 ]]; then
       jq '.logging = {}' "$active" > "$active.new"
@@ -3568,7 +3737,9 @@ case "$1" in
   image)
     case "$2" in
       inspect)
-        if [[ "$4" == '{{.Id}}' ]]; then
+        if [[ "$4" == '{{json .Config.Env}}' ]]; then
+          echo '["PATH=/usr/bin"]'
+        elif [[ "$4" == '{{.Id}}' ]]; then
           echo "\${STUB_IMAGE_ID:-\${5##*@}}"
         elif [[ " \${STUB_UNLABELLED_IMAGES:-} " != *" $5 "* ]]; then
           case "$4" in
@@ -3619,6 +3790,11 @@ esac`,
     ...vpsEnv,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
     STUB_DIR: dir,
+    STUB_INVENTORY_SERVICE: args[0],
+    STUB_OLD_ALIAS: oldAlias,
+    STUB_SEEDED_INVENTORY: Object.entries(oldByService)
+      .map(([name, ids]) => `${name} ${ids.join(" ")}`)
+      .join("\n"),
     VPS_ROOT: deployRoot,
     VPS_ID_SOURCE: join(dir, "id-source"),
     VPS_HEALTH_TIMEOUT: "3",
@@ -3674,6 +3850,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker run",
       "docker inspect",
       "docker inspect",
@@ -3742,7 +3919,9 @@ test(
     const second = runVps(t, undefined, {
       old: ["old1"],
       route,
+      oldAlias: route.match(upstream)[1].split(":")[0],
       deploymentUuid: secondUuid,
+      env: { STUB_OLD_IMAGES: `old1=${vpsImage}` },
     });
     assert.equal(second.status, 0, second.stderr);
     assert.ok(second.calls.some(isProxyLoad));
@@ -3797,7 +3976,8 @@ test(
   { skip: skipVps },
   (t) => {
     const legacyID = oldestImage.split("@")[1];
-    const route = "# old route\n";
+    const route =
+      "api.example.com {\n reverse_proxy accounts-api-old:8080\n}\n";
     const setup = setupVps(t, accountsArgs, {
       old: ["old1", "legacy"],
       state: `${oldestImage}\n`,
@@ -4068,6 +4248,48 @@ test(
   },
 );
 
+function assertSandRunCutoverOrder(calls, timeout) {
+  const load = calls.findIndex(isProxyLoad);
+  const writePrevious = calls.findIndex(
+    (call) =>
+      call.startsWith("mv ") && call.endsWith("/state/sandrun-api.previous"),
+  );
+  const writeCurrent = calls.findIndex(
+    (call) =>
+      call.startsWith("mv ") && call.endsWith("/state/sandrun-api.current"),
+  );
+  const stop = calls.indexOf(`docker stop --time ${timeout} old1`);
+  assert.ok(
+    load >= 0 &&
+      load < writePrevious &&
+      writePrevious < writeCurrent &&
+      writeCurrent < stop,
+    calls.join("\n"),
+  );
+}
+
+test("SandRun cutover order rejects a missing or late Caddy load", () => {
+  const adapt = "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile";
+  const load =
+    "docker exec -i caddy curl --data-binary @- http://127.0.0.1:2019/config/";
+  const previous =
+    "mv -fT -- /deploy/state/previous.tmp /deploy/state/sandrun-api.previous";
+  const current =
+    "mv -fT -- /deploy/state/current.tmp /deploy/state/sandrun-api.current";
+  const stop = "docker stop --time 80 old1";
+  for (const [description, calls] of [
+    ["missing load", [adapt, previous, current, stop]],
+    ["load after .previous", [adapt, previous, load, current, stop]],
+    ["load after .current", [adapt, previous, current, load, stop]],
+  ]) {
+    assert.throws(
+      () => assertSandRunCutoverOrder(calls, 80),
+      { code: "ERR_ASSERTION" },
+      description,
+    );
+  }
+});
+
 test(
   "vps deploy publishes the SandRun route and image state before stopping the outgoing container",
   { skip: skipVps },
@@ -4085,26 +4307,7 @@ test(
         stubs: { mv: 'exec /bin/mv "$@"' },
       });
       assert.equal(result.status, 0, result.stderr);
-      const reload = result.calls.findIndex((call) =>
-        call.startsWith("docker exec caddy "),
-      );
-      const writePrevious = result.calls.findIndex(
-        (call) =>
-          call.startsWith("mv ") &&
-          call.endsWith("/state/sandrun-api.previous"),
-      );
-      const writeCurrent = result.calls.findIndex(
-        (call) =>
-          call.startsWith("mv ") && call.endsWith("/state/sandrun-api.current"),
-      );
-      const stop = result.calls.indexOf(`docker stop --time ${timeout} old1`);
-      assert.ok(
-        reload >= 0 &&
-          reload < writePrevious &&
-          writePrevious < writeCurrent &&
-          writeCurrent < stop,
-        result.calls.join("\n"),
-      );
+      assertSandRunCutoverOrder(result.calls, timeout);
       assert.equal(result.read("state/sandrun-api.current"), `${image}\n`);
       assert.equal(result.read("state/sandrun-api.previous"), `${current}\n`);
     }
@@ -4274,7 +4477,7 @@ test(
         [sandrunArgs[0], olderImage, ...sandrunArgs.slice(2)],
         {
           old: ["old1"],
-          route: "api.example.com {\n\treverse_proxy before:8080\n}\n",
+          route: "api.example.com {\n\treverse_proxy sandrun-api-old:8080\n}\n",
           state: `${vpsImage}\n`,
           env: {
             STUB_UNLABELLED_IMAGES: olderImage,
@@ -4427,7 +4630,7 @@ const udpArgs = [
 
 const ownsandArgs = ["ownsand-api", ...udpArgs.slice(1)];
 const ownsandRoute =
-  "api.example.com {\n  reverse_proxy h2c://ownsand-old:8080\n}\n";
+  "api.example.com {\n  reverse_proxy ownsand-api-old:8080\n}\n";
 const ownsandCurrent = "state/ownsand-api.current";
 const ownsandSite = "caddy/sites/ownsand-api.caddy";
 
@@ -4724,7 +4927,7 @@ test(
               ),
           launching ? "replacement launch" : "the replacement health check",
         );
-        run.child.kill(signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(
           join(setup.dir, launching ? "release-docker" : "release"),
           "",
@@ -4798,7 +5001,7 @@ test(
         );
         const replacement = readFileSync(created, "utf8").trim();
         assert.match(replacement, /^api-/);
-        process.kill(run.child.pid, signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
 
         const result = await run.done;
@@ -4855,7 +5058,7 @@ test(
         () => setup.calls().some((call) => call.startsWith("curl")),
         `${signal}: the health check of the replacement`,
       );
-      run.child.kill(signal);
+      assert.equal(await run.child.kill(signal), true);
       writeFileSync(join(setup.dir, "release"), "");
       const result = await run.done;
       assert.equal(result.status, status, `${signal}: ${result.stderr}`);
@@ -4894,7 +5097,7 @@ test(
       () => setup.calls().some((call) => call.startsWith("curl")),
       "the health check of the replacement",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release"), "");
     const result = await run.done;
     assert.equal(result.status, 143, result.stderr);
@@ -4909,29 +5112,69 @@ test(
   "vps deploy keeps the replacement when a signal arrives during the route switch",
   { skip: skipVps },
   async (t) => {
-    const route = "# old route\n";
-    const setup = setupVps(t, udpArgs, {
-      old: ["old1"],
-      route,
-      state: `${olderImage}\n`,
-    });
-    const run = startVps(t, setup, udpArgs, {
-      STUB_BLOCK_ON: "exec -i *",
-    });
-    await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
-    writeFileSync(join(setup.dir, "release-docker"), "");
-    const result = await run.done;
-    assert.equal(result.status, 143, result.stderr);
-    assert.match(result.stderr, /received SIGTERM during the route switch/);
-    const calls = setup.calls();
-    // The route names the replacement, which stays; the previous containers
-    // stay stopped and the state files name the replacement.
-    assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
-    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
-    assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
-    assert.ok(!calls.some((call) => call.startsWith("docker rm --force")));
-    assert.ok(!calls.some((call) => call === "docker start old1"));
+    for (const delaySignal of [false, true]) {
+      await t.test(
+        delaySignal ? "delayed signal IPC" : "normal signal IPC",
+        async (t) => {
+          const route = "# old route\n";
+          const setup = setupVps(t, udpArgs, {
+            old: ["old1"],
+            route,
+            state: `${olderImage}\n`,
+          });
+          const release = join(setup.dir, "release-docker");
+          let releasedBeforeDispatch;
+          if (delaySignal) {
+            const spawnChild = ChildProcess.prototype.spawn;
+            t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+              const result = spawnChild.call(this, options);
+              if (this.send) {
+                const send = this.send;
+                t.mock.method(this, "send", function (message, callback) {
+                  if (message.type !== "signalCommand")
+                    return send.call(this, message, callback);
+                  // Simulate a queued IPC write before the owner can process it.
+                  // The barrier must still be closed when we forward the request.
+                  callback(null);
+                  setImmediate(() => {
+                    releasedBeforeDispatch = existsSync(release);
+                    send.call(this, message, () => {});
+                  });
+                  return true;
+                });
+              }
+              return result;
+            });
+          }
+          const run = startVps(t, setup, udpArgs, {
+            STUB_BLOCK_ON: "exec -i *",
+          });
+          await waitFor(
+            () => setup.calls().some(isProxyLoad),
+            "the proxy reload",
+          );
+          assert.equal(await run.child.kill("SIGTERM"), true);
+          writeFileSync(release, "");
+          const result = await run.done;
+          assert.equal(result.status, 143, result.stderr);
+          if (delaySignal) assert.equal(releasedBeforeDispatch, false);
+          assert.match(
+            result.stderr,
+            /received SIGTERM during the route switch/,
+          );
+          const calls = setup.calls();
+          // The route names the replacement, which stays; the previous containers
+          // stay stopped and the state files name the replacement.
+          assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+          assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
+          assert.ok(
+            !calls.some((call) => call.startsWith("docker rm --force")),
+          );
+          assert.ok(!calls.some((call) => call === "docker start old1"));
+        },
+      );
+    }
   },
 );
 
@@ -4950,7 +5193,7 @@ test(
       STUB_RELOAD: "1",
     });
     await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release-docker"), "");
     const result = await run.done;
     assert.equal(result.status, 1, result.stderr);
@@ -5004,7 +5247,7 @@ exec /bin/mv "$@"`,
             phase,
           );
           assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           writeFileSync(
             join(setup.dir, duringReload ? "release-docker" : "release-state"),
             "",
@@ -5056,7 +5299,7 @@ test(
           () => setup.calls().some(isProxyLoad),
           "the proxy reload",
         );
-        run.child.kill("SIGTERM");
+        assert.equal(await run.child.kill("SIGTERM"), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
         const result = await run.done;
         assert.equal(result.status, 1, result.stderr);
@@ -5087,7 +5330,7 @@ test(
       () => setup.calls().some((call) => call === "docker rm old1"),
       "the cleanup of the previous container",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     // Without a trap the signal ends the script at once, but the blocked stub
     // keeps the output pipes open, so the stub is released shortly after the
     // signal. A script that ignored the signal would then finish normally and
@@ -5733,19 +5976,20 @@ test(
           "docker pull",
           "docker ps",
           "docker ps",
+          "docker network",
           "docker run",
           "docker logs",
           "docker rm",
         ],
         label,
       );
-      const replacement = result.calls[3].match(/--name (api-\S+)/)[1];
+      const replacement = result.calls[4].match(/--name (api-\S+)/)[1];
       assert.equal(
-        result.calls[4],
+        result.calls[5],
         `docker logs --tail 200 ${replacement}`,
         label,
       );
-      assert.equal(result.calls[5], `docker rm --force ${replacement}`, label);
+      assert.equal(result.calls[6], `docker rm --force ${replacement}`, label);
       assert.match(result.stdout, /server log line/, label);
       if (env.STUB_LOGS) {
         assert.ok(
@@ -6443,6 +6687,7 @@ test(
     const result = await next.done;
     assert.equal(result.status, 0, result.stderr);
     assert.equal(setup.read("state/api.current"), `${concurrentImage}\n`);
+    assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
     assert.deepEqual(
       setup.calls().filter((call) => /^docker rm /.test(call)),
       ["docker rm old1", `docker rm ${retained}`],
@@ -6464,6 +6709,173 @@ test(
       activeDial(setup.dir),
       `api-${nextUuid.replaceAll("-", "")}:8080`,
     );
+  },
+);
+
+test(
+  "vps deploy records the live snapshot after an unconfirmed switch",
+  { skip: skipVps },
+  (t) => {
+    const hostnames = "api.example.com,relay.example.com";
+    const initial = `${olderImage}\n`;
+    const previous = `${oldestImage}\n`;
+    const b = snapshotArgs();
+    b[3] = hostnames;
+    b[5] = udpArgs[5];
+    const setup = setupVps(t, b, {
+      old: ["old1"],
+      route: oldApiRoute,
+      state: initial,
+      previous,
+    });
+    const lost = executeVps(
+      setup,
+      b,
+      { STUB_RELOAD: "lost-applied", STUB_ADMIN: "unavailable" },
+      undefined,
+      snapshotEnv,
+    );
+    assert.equal(lost.status, 1, lost.stderr);
+    assert.match(lost.stderr, /route switch for api is unresolved/);
+    assert.equal(activeDial(setup.dir, "relay.example.com"), expectedApiDial);
+    assert.equal(lost.read("state/api.current"), initial);
+    assert.equal(lost.read("state/api.previous"), previous);
+    let retained = lost.calls
+      .find((call) => call.startsWith("docker create "))
+      .split(" ")[3];
+
+    for (const byte of ["a", "b"]) {
+      writeFileSync(join(setup.dir, "id-source"), byte.repeat(32));
+      const retry = executeVps(setup, b, {
+        STUB_OLD_IDS: `old1 ${retained}`,
+        STUB_RUNNING_IDS: retained,
+      });
+      assert.equal(retry.status, 0, retry.stderr);
+      assert.equal(retry.read("state/api.current"), `${b[1]}\n${b[6]}\n`);
+      assert.equal(retry.read("state/api.previous"), initial);
+      retained = retry.calls
+        .find((call) => call.startsWith("docker create "))
+        .split(" ")[3];
+    }
+
+    const nextEnv = "LOG_LEVEL=trace\n";
+    const c = [...b];
+    c[6] = `sha256:${createHash("sha256").update(nextEnv).digest("hex")}`;
+    writeFileSync(join(setup.dir, "id-source"), "c".repeat(32));
+    const next = executeVps(
+      setup,
+      c,
+      {
+        STUB_OLD_IDS: retained,
+        STUB_RUNNING_IDS: retained,
+      },
+      undefined,
+      nextEnv,
+    );
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(next.read("state/api.current"), `${c[1]}\n${c[6]}\n`);
+    const record = next.read("state/api.previous");
+    assert.equal(record, `${b[1]}\n${b[6]}\n`);
+    retained = next.calls
+      .find((call) => call.startsWith("docker create "))
+      .split(" ")[3];
+
+    writeFileSync(join(setup.dir, "id-source"), "d".repeat(32));
+    const [image, env] = record.trimEnd().split("\n");
+    const rollback = executeVps(setup, [c[0], image, ...c.slice(2, 6), env], {
+      STUB_OLD_IDS: retained,
+      STUB_RUNNING_IDS: retained,
+    });
+    assert.equal(rollback.status, 0, rollback.stderr);
+    assert.equal(rollback.read("state/api.current"), record);
+    assert.equal(rollback.read("state/api.previous"), `${c[1]}\n${c[6]}\n`);
+    assert.equal(
+      activeDial(setup.dir, "relay.example.com"),
+      `api-${"d".repeat(32)}:8080`,
+    );
+  },
+);
+
+test(
+  "vps deploy verifies the outgoing legacy env before loading a route",
+  { skip: skipVps },
+  (t) => {
+    for (const scenario of [
+      "verified",
+      "ambiguous env",
+      "unreadable",
+      "ambiguous alias",
+      "stale ETag",
+    ]) {
+      const current = `${vpsImage}\n`;
+      const previous = `${oldestImage}\n`;
+      const oldEnv = "LOG_LEVEL=warn\n";
+      const hash = (content) =>
+        createHash("sha256").update(content).digest("hex");
+      const digest = hash(oldEnv);
+      const setup = setupVps(t, udpArgs, {
+        old: ["old1"],
+        route: oldApiRoute,
+        state: current,
+        previous,
+        prepare(root) {
+          const snapshots = join(root, "env/api");
+          mkdirSync(snapshots);
+          writeFileSync(join(snapshots, `${digest}.env`), oldEnv);
+          if (scenario === "ambiguous env") {
+            const duplicate = oldEnv.trimEnd();
+            writeFileSync(join(snapshots, `${hash(duplicate)}.env`), duplicate);
+          }
+        },
+      });
+      const old = {
+        Id: "old1",
+        Name: "/old1",
+        Image: olderImage.split("@")[1],
+        Config: {
+          Image: olderImage,
+          Labels: { "io.delino.service": "api" },
+          Env: ["PATH=/usr/bin", "ADDR=:8080", "LOG_LEVEL=warn"],
+        },
+        NetworkSettings: { Networks: { delino: { Aliases: ["api-old"] } } },
+      };
+      if (scenario !== "unreadable") {
+        writeFileSync(
+          join(setup.dir, "container-old1.json"),
+          JSON.stringify(old),
+        );
+      }
+      if (scenario === "ambiguous alias") {
+        writeFileSync(
+          join(setup.dir, "container-external.json"),
+          JSON.stringify({ ...old, Id: "external" }),
+        );
+      }
+      const result = executeVps(setup, udpArgs, {
+        STUB_INSPECT_IMAGE_FAIL: scenario === "unreadable" ? "old1" : "",
+        STUB_ATTACHED_IDS: scenario === "ambiguous alias" ? "external" : "",
+        STUB_CADDY_STALE: scenario === "stale ETag" ? "1" : "",
+      });
+      if (scenario === "verified") {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+          result.read("state/api.previous"),
+          `${olderImage}\nsha256:${digest}\n`,
+        );
+        continue;
+      }
+      assert.equal(result.status, 1, scenario);
+      assert.equal(
+        result.calls.some(isProxyLoad),
+        scenario === "stale ETag",
+        scenario,
+      );
+      assert.equal(result.read("caddy/sites/api.caddy"), oldApiRoute, scenario);
+      assert.equal(result.read("state/api.current"), current, scenario);
+      assert.equal(result.read("state/api.previous"), previous, scenario);
+      assert.ok(result.calls.includes("docker start old1"), scenario);
+      assert.ok(!result.calls.includes("docker rm old1"), scenario);
+    }
   },
 );
 
@@ -6699,11 +7111,17 @@ test(
     );
     // The second run is the direct rollback of the documentation: another
     // image of the same service while the first deployment still runs.
+    const running = setup
+      .calls()
+      .find((call) => call.startsWith("docker run "))
+      .match(/ --name (\S+)/)[1];
+    writeFileSync(join(setup.dir, "id-source"), "c".repeat(32));
     const second = await startContendingVps(
       t,
       setup,
       ["api", concurrentImage, "8080", "api.example.com", "http1", "none"],
       "api.lock",
+      { STUB_OLD_IDS: running },
     );
     assert.deepEqual(
       setup.calls().filter((call) => call.includes(concurrentImage)),
@@ -6783,37 +7201,53 @@ test(
   "vps deploy does not make deployments of different services wait",
   { skip: skipVps },
   async (t) => {
-    const setup = setupVps(t, undefined, {
-      old: ["old1"],
-      stubs: { curl: blockingCurl },
-      prepare: (deployRoot) =>
-        writeFileSync(
-          join(deployRoot, "env", "worker.env"),
-          "LOG_LEVEL=info\n",
-        ),
-    });
-    const first = startVps(
-      t,
-      setup,
-      ["api", vpsImage, "8080", "api.example.com", "http1", "none"],
-      { STUB_BLOCK: "1" },
-    );
-    await waitFor(
-      () => setup.calls().some((call) => call.startsWith("curl")),
-      "the first deployment to reach its health check",
-    );
-    const other = await startVps(t, setup, [
-      "worker",
-      concurrentImage,
-      "9000",
-      "worker.example.com",
-      "http1",
-      "none",
-    ]).done;
-    assert.equal(other.status, 0, other.stderr);
-    assert.equal(setup.read("state/worker.current"), `${concurrentImage}\n`);
-    writeFileSync(join(setup.dir, "release"), "");
-    assert.equal((await first.done).status, 0);
+    for (const existing of [true, false]) {
+      await t.test(
+        existing ? "existing worker" : "first worker deploy",
+        async (t) => {
+          const setup = setupVps(t, apiArgs, {
+            oldByService: existing
+              ? { api: ["old1"], worker: ["worker-old"] }
+              : { api: ["old1"] },
+            stubs: { curl: blockingCurl },
+            prepare: (deployRoot) =>
+              writeFileSync(
+                join(deployRoot, "env/worker.env"),
+                "LOG_LEVEL=info\n",
+              ),
+          });
+          const cleanupCalls = () =>
+            setup.calls().filter((call) => /^docker (stop|rm) /.test(call));
+          const workerCleanup = existing
+            ? ["docker stop --time 30 worker-old", "docker rm worker-old"]
+            : [];
+          const api = startVps(t, setup, apiArgs, { STUB_BLOCK: "1" });
+          await waitFor(
+            () => setup.calls().some((call) => call.startsWith("curl")),
+            "the API deployment to reach its health check",
+          );
+
+          const worker = await startVps(t, setup, workerArgs).done;
+          assert.equal(worker.status, 0, worker.stderr);
+          assert.equal(
+            setup.read("state/worker.current"),
+            `${concurrentImage}\n`,
+          );
+          assert.equal(setup.read("state/api.current"), undefined);
+          assert.deepEqual(cleanupCalls(), workerCleanup);
+
+          writeFileSync(join(setup.dir, "release"), "");
+          const result = await api.done;
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+          assert.deepEqual(cleanupCalls(), [
+            ...workerCleanup,
+            "docker stop --time 30 old1",
+            "docker rm old1",
+          ]);
+        },
+      );
+    }
   },
 );
 
@@ -7485,7 +7919,7 @@ function setupCaddy(
   exit 2
 fi
 shift 2
-if [[ "\${STUB_FAIL:-}" == "$1" ]]; then
+if [[ "\${STUB_FAIL:-}" == "$1" && "\${3:-}" != wget && ( "$1" != run || "$2" != --rm ) ]]; then
   echo "Error response from daemon: stub $1 failed" >&2
   exit 1
 fi
@@ -7530,6 +7964,10 @@ case "$1" in
     ;;
   rm) rm "$STUB_DIR/container" ;;
   run)
+    if [[ "$2" == --rm ]]; then
+      printf '{}\\n'
+      exit 0
+    fi
     if [[ -n "\${STUB_RACING_CONTAINER:-}" ]]; then
       printf '%s\\n' "$STUB_RACING_CONTAINER" > "$STUB_DIR/container"
       echo 'Error response from daemon: the container name "/caddy" is already in use' >&2
@@ -7637,15 +8075,22 @@ const caddyRemove = `${systemDocker} rm --force caddy-id`;
 const caddyStart = `${systemDocker} start caddy`;
 const caddyState = `${systemDocker} inspect --format {{.State.Status}} caddy`;
 const caddyProbe = `${systemDocker} exec caddy wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/`;
+const oldCaddyImage = `caddy:2.10.0@sha256:${"a".repeat(64)}`;
 const caddyImageInspect = `${systemDocker} image inspect ${caddyImage}`;
 const caddyPull = `${systemDocker} pull ${caddyImage}`;
 const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+const caddyReplacementAdapt = (root = "/srv/delino") =>
+  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyAdminOptions =
   "curl --disable --silent --show-error --noproxy * --max-time 20";
 const caddyAdminUrl = "http://127.0.0.1:2019/config/";
 const caddyRead = `${systemDocker} exec caddy-id ${caddyAdminOptions} --fail --write-out \\n%{http_code}\\n%header{etag} ${caddyAdminUrl}`;
 const caddyLoad = `${systemDocker} exec -i caddy-id ${caddyAdminOptions} --header If-Match: "/config/ abcd" --header Content-Type: application/json --header Caddy-Config-Source-File: /etc/caddy/Caddyfile --header Caddy-Config-Source-Adapter: caddyfile --data-binary @- --output /dev/stderr --write-out %{http_code} ${caddyAdminUrl}`;
-const caddyReload = [caddyAdapt, caddyRead, caddyLoad];
+const caddyReloadReadiness = [
+  `${systemDocker} inspect --format {{.State.Status}} caddy-id`,
+  `${systemDocker} exec caddy-id wget -q -T 2 -O /dev/null ${caddyAdminUrl}`,
+];
+const caddyReload = [...caddyReloadReadiness, caddyAdapt, caddyRead, caddyLoad];
 const caddyLogs = `DOCKER_CONTEXT= ${systemDocker} logs caddy`;
 
 test(
@@ -7714,68 +8159,90 @@ test(
       state: `${olderImage}\n`,
       previous: `${oldestImage}\n`,
     };
-    for (const existing of [true, false]) {
-      const setup = setupVps(t, httpArgs, existing ? oldState : {});
-      const lost = executeVps(setup, httpArgs, { STUB_RELOAD: "lost" });
-      assert.equal(lost.status, 1, lost.stderr);
-      assert.match(lost.stderr, /route switch for api is unresolved/);
-      const site = "caddy/sites/api.caddy";
-      const backup = `${site}.previous.${vpsDeploymentUuid.replaceAll("-", "")}`;
-      const paths = [site, backup, "state/api.current", "state/api.previous"];
-      const before = paths.map(setup.read);
-      const liveFile = join(setup.dir, "active-caddy.json");
-      const active = readFileSync(liveFile, "utf8");
-      assert.match(before[0], new RegExp(expectedApiDial));
-      assert.deepEqual(
-        before.slice(1),
-        existing
-          ? [oldState.route, oldState.state, oldState.previous]
-          : [undefined, undefined, undefined],
-      );
+    for (const settings of [
+      undefined,
+      `${oldCaddyImage}|true|local`,
+      `${caddyImage}|true|json-file`,
+    ]) {
+      for (const existing of [true, false]) {
+        const setup = setupVps(t, httpArgs, existing ? oldState : {});
+        const lost = executeVps(setup, httpArgs, { STUB_RELOAD: "lost" });
+        assert.equal(lost.status, 1, lost.stderr);
+        assert.match(lost.stderr, /route switch for api is unresolved/);
+        const site = "caddy/sites/api.caddy";
+        const backup = `${site}.previous.${vpsDeploymentUuid.replaceAll("-", "")}`;
+        const paths = [site, backup, "state/api.current", "state/api.previous"];
+        const before = paths.map(setup.read);
+        const liveFile = join(setup.dir, "active-caddy.json");
+        const active = readFileSync(liveFile, "utf8");
+        assert.match(before[0], new RegExp(expectedApiDial));
+        assert.deepEqual(
+          before.slice(1),
+          existing
+            ? [oldState.route, oldState.state, oldState.previous]
+            : [undefined, undefined, undefined],
+        );
 
-      const blocked = reloadCaddyUnderLock(setup);
-      assert.equal(blocked.status, 1, blocked.stderr);
-      assert.match(blocked.stderr, /api\.example\.com.*deployment or rollback/);
-      assert.deepEqual(setup.calls(), [
-        caddyList,
-        caddyInspect,
-        caddyAdapt,
-        caddyRead,
-      ]);
-      assert.equal(readFileSync(liveFile, "utf8"), active);
-      assert.deepEqual(paths.map(setup.read), before);
-      assert.equal(existsSync(join(setup.dir, "removed-old1")), false);
+        const checkCalls = [
+          caddyList,
+          caddyInspect,
+          ...(settings
+            ? [caddyImageInspect, caddyReplacementAdapt(setup.deployRoot)]
+            : [...caddyReloadReadiness, caddyAdapt]),
+          caddyRead,
+        ];
+        const blocked = reloadCaddyUnderLock(setup, {
+          STUB_CADDY_SETTINGS: settings,
+        });
+        assert.equal(blocked.status, 1, blocked.stderr);
+        assert.match(
+          blocked.stderr,
+          /api\.example\.com.*deployment or rollback/,
+        );
+        assert.deepEqual(setup.calls(), checkCalls);
+        assert.equal(readFileSync(liveFile, "utf8"), active);
+        assert.deepEqual(paths.map(setup.read), before);
+        assert.equal(existsSync(join(setup.dir, "removed-old1")), false);
 
-      const retryUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
-      writeFileSync(join(setup.dir, "id-source"), `${retryUuid}\n`);
-      const retry = executeVps(setup, httpArgs, {}, undefined);
-      assert.equal(retry.status, 0, retry.stderr);
-      const dial = `api-${retryUuid.replaceAll("-", "")}:8080`;
-      assert.equal(activeDial(setup.dir), dial);
-      assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
-      assert.equal(
-        setup.read("state/api.previous"),
-        existing ? oldState.state : undefined,
-      );
-      const email = "updated@example.com";
-      const reload = reloadCaddyUnderLock(setup, { STUB_CADDY_EMAIL: email });
-      assert.equal(reload.status, 0, reload.stderr);
-      assert.deepEqual(setup.calls().slice(0, -1), [
-        caddyList,
-        caddyInspect,
-        caddyAdapt,
-        caddyRead,
-      ]);
-      assert.match(
-        setup.calls().at(-1),
-        /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
-      );
-      assert.equal(activeDial(setup.dir), dial);
-      const live = JSON.parse(readFileSync(liveFile, "utf8"));
-      assert.equal(
-        live.apps.tls.automation.policies[0].issuers[0].email,
-        email,
-      );
+        const retryUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+        writeFileSync(join(setup.dir, "id-source"), `${retryUuid}\n`);
+        const retry = executeVps(setup, httpArgs, {}, undefined);
+        assert.equal(retry.status, 0, retry.stderr);
+        const dial = `api-${retryUuid.replaceAll("-", "")}:8080`;
+        assert.equal(activeDial(setup.dir), dial);
+        assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+        assert.equal(
+          setup.read("state/api.previous"),
+          existing ? oldState.state : undefined,
+        );
+        const email = "updated@example.com";
+        const reload = reloadCaddyUnderLock(setup, {
+          STUB_CADDY_SETTINGS: settings,
+          STUB_CADDY_EMAIL: email,
+        });
+        assert.equal(reload.status, 0, reload.stderr);
+        if (settings) {
+          assert.deepEqual(setup.calls(), [
+            ...checkCalls,
+            caddyRemove,
+            caddyRun.replace("/srv/delino", setup.deployRoot),
+            caddyState,
+            caddyProbe,
+          ]);
+        } else {
+          assert.deepEqual(setup.calls().slice(0, -1), checkCalls);
+          assert.match(
+            setup.calls().at(-1),
+            /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
+          );
+          const live = JSON.parse(readFileSync(liveFile, "utf8"));
+          assert.equal(
+            live.apps.tls.automation.policies[0].issuers[0].email,
+            email,
+          );
+        }
+        assert.equal(activeDial(setup.dir), dial);
+      }
     }
   },
 );
@@ -7793,6 +8260,7 @@ test(
     assert.deepEqual(setup.calls(), [
       caddyList,
       caddyInspect,
+      ...caddyReloadReadiness,
       caddyAdapt,
       caddyRead,
     ]);
@@ -7863,7 +8331,9 @@ test(
     );
     const liveFile = join(setup.dir, "active-caddy.json");
     const active = readFileSync(liveFile, "utf8");
-    const result = reloadCaddyUnderLock(setup);
+    const result = reloadCaddyUnderLock(setup, {
+      STUB_CADDY_SETTINGS: `${oldCaddyImage}|true|local`,
+    });
     assert.equal(result.status, 1, result.stderr);
     assert.match(
       result.stderr,
@@ -7872,7 +8342,8 @@ test(
     assert.deepEqual(setup.calls(), [
       caddyList,
       caddyInspect,
-      caddyAdapt,
+      caddyImageInspect,
+      caddyReplacementAdapt(setup.deployRoot),
       caddyRead,
     ]);
     assert.equal(readFileSync(liveFile, "utf8"), active);
@@ -7902,16 +8373,23 @@ test(
         [caddyRead],
       ],
     ]) {
-      const result = reloadCaddyUnderLock(setup, env);
-      assert.equal(result.status, 1);
-      assert.match(result.stderr, diagnostic);
-      assert.deepEqual(setup.calls(), [
-        caddyList,
-        caddyInspect,
-        caddyAdapt,
-        ...calls,
-      ]);
-      assert.equal(readFileSync(liveFile, "utf8"), active);
+      for (const settings of [undefined, `${caddyImage}|true|json-file`]) {
+        const result = reloadCaddyUnderLock(setup, {
+          ...env,
+          STUB_CADDY_SETTINGS: settings,
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, diagnostic);
+        assert.deepEqual(setup.calls(), [
+          caddyList,
+          caddyInspect,
+          ...(settings
+            ? [caddyImageInspect, caddyReplacementAdapt(setup.deployRoot)]
+            : [...caddyReloadReadiness, caddyAdapt]),
+          ...calls,
+        ]);
+        assert.equal(readFileSync(liveFile, "utf8"), active);
+      }
     }
 
     for (const [live, diagnostic] of [
@@ -7949,6 +8427,7 @@ test(
       assert.deepEqual(setup.calls(), [
         caddyList,
         caddyInspect,
+        ...caddyReloadReadiness,
         caddyAdapt,
         caddyRead,
       ]);
@@ -7974,6 +8453,7 @@ test(
     assert.deepEqual(setup.calls().slice(0, -1), [
       caddyList,
       caddyInspect,
+      ...caddyReloadReadiness,
       caddyAdapt,
       caddyRead,
     ]);
@@ -8028,7 +8508,7 @@ test(
 
 test(
   "start-caddy recreates a container with another image",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const running of ["true", "false"]) {
       const result = runCaddy(t, {
@@ -8041,6 +8521,7 @@ test(
           caddyList,
           caddyInspect,
           caddyImageInspect,
+          ...(running === "true" ? [caddyReplacementAdapt(), caddyRead] : []),
           caddyRemove,
           caddyRun,
           caddyState,
@@ -8068,6 +8549,7 @@ test(
         caddyList,
         caddyInspect,
         caddyImageInspect,
+        ...(running === "true" ? [caddyReplacementAdapt(), caddyRead] : []),
         caddyRemove,
         caddyRun,
         caddyState,
@@ -8084,7 +8566,7 @@ test(
 
 test(
   "start-caddy pulls a missing image before it removes the container",
-  caddyReadiness,
+  caddyReloadFixture,
   (t) => {
     for (const inspect of [
       undefined,
@@ -8099,7 +8581,7 @@ test(
           ...(inspect ? [caddyInspect] : []),
           caddyImageInspect,
           caddyPull,
-          ...(inspect ? [caddyRemove] : []),
+          ...(inspect ? [caddyReplacementAdapt(), caddyRead, caddyRemove] : []),
           caddyRun,
           caddyState,
           caddyProbe,
@@ -8793,7 +9275,7 @@ test("start-caddy fails when Caddy never answers", caddyReadiness, (t) => {
   for (const [inspect, logDriver] of [
     [undefined, "local"],
     [`${caddyImage} false`, "local"],
-    [`${caddyImage} true`, "json-file"],
+    ...(hasPython ? [[`${caddyImage} true`, "json-file"]] : []),
   ]) {
     const result = runCaddy(t, { inspect, logDriver, wgetFails: "always" });
     const label = String(inspect);
@@ -8913,16 +9395,44 @@ test("start-caddy fails when the container disappears", caddyReadiness, (t) => {
 });
 
 test(
-  "start-caddy does not wait on the reload path",
+  "start-caddy waits for a running container before reload",
   caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, { inspect: `${caddyImage} true`, wgetFails: 2 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.container, `${caddyImage} true local`);
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      ...caddyReloadReadiness,
+      ...caddyReloadReadiness,
+      ...caddyReload,
+    ]);
+  },
+);
+
+test(
+  "start-caddy skips reload when a running container never answers",
+  caddyReadiness,
   (t) => {
     const result = runCaddy(t, {
       inspect: `${caddyImage} true`,
-      state: "exited",
       wgetFails: "always",
+      env: { START_CADDY_READY_TIMEOUT: "1" },
     });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.calls, [caddyList, caddyInspect, ...caddyReload]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /did not answer its admin API .* within 1 seconds; the container state is running/,
+    );
+    assert.ok(result.stderr.includes(caddyLogs));
+    assert.equal(result.container, `${caddyImage} true local`);
+    assert.deepEqual(result.calls.slice(0, 2), [caddyList, caddyInspect]);
+    const readinessCalls = result.calls.slice(2);
+    assert.ok(readinessCalls.includes(caddyReloadReadiness[1]));
+    assert.ok(
+      readinessCalls.every((call) => caddyReloadReadiness.includes(call)),
+    );
   },
 );
 
@@ -8973,9 +9483,13 @@ const loggingMv = 'exec "$(command -v -p mv)" "$@"';
 
 // Starts the deployment of `api` and pauses it inside the proxy reload, with
 // the route of `api` already installed. Returns the setup and the run.
-async function startPausedApiReload(t, env = {}) {
+async function startPausedApiReload(
+  t,
+  { env = {}, route = "# previous api route\n" } = {},
+) {
   const setup = setupVps(t, apiArgs, {
-    route: "# previous api route\n",
+    route,
+    old: route === oldApiRoute ? ["old1"] : [],
     stubs: { mv: loggingMv },
     prepare: (deployRoot) =>
       writeFileSync(join(deployRoot, "env", "worker.env"), "LOG_LEVEL=info\n"),
@@ -9014,7 +9528,7 @@ test(
     ]);
     await waitFor(() => existsSync(ready), "the proxy lock to be held");
     const run = await startContendingVps(t, setup, httpArgs, ".proxy.lock");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     lock.child.stdin.end("release\n");
     assert.equal((await lock.done).status, 0);
 
@@ -9047,7 +9561,7 @@ test(
       { name: "signal during the fresh probe", signal: "SIGTERM" },
     ]) {
       await t.test(name, async (t) => {
-        const route = "api.example.com {\n\treverse_proxy before:8080\n}\n";
+        const route = oldApiRoute;
         const state = `${olderImage}\n`;
         const previous = `${oldestImage}\n`;
         const args = [...httpArgs.slice(0, -1), udp];
@@ -9107,7 +9621,7 @@ cat "$response"`,
             () => existsSync(join(setup.dir, "probe-blocked")),
             "the fresh probe to block",
           );
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           rmSync(holdProbe);
         }
         if (!blockStatus && code !== "204") {
@@ -9225,9 +9739,8 @@ test(
       await t.test(
         existing ? "replacement route and UDP recovery" : "first route",
         (t) => {
-          const workerEnv = existing
-            ? { STUB_OLD_IDS: "worker-old", STUB_RUNNING_IDS: "worker-old" }
-            : {};
+          const workerEnv = {};
+          let workerContainer;
           const worker = existing
             ? [...workerArgs.slice(0, -1), "9001"]
             : workerArgs;
@@ -9246,6 +9759,14 @@ test(
               ...worker.slice(2),
             ]);
             assert.equal(seed.status, 0, seed.stderr);
+            workerContainer = seed.calls
+              .find((call) => call.startsWith("docker create "))
+              .match(/ --name (\S+)/)[1];
+            Object.assign(workerEnv, {
+              STUB_INVENTORY_SERVICE: worker[0],
+              STUB_OLD_IDS: workerContainer,
+              STUB_RUNNING_IDS: workerContainer,
+            });
           }
 
           const lost = executeVps(setup, apiArgs, {
@@ -9303,10 +9824,10 @@ test(
             ),
             existing
               ? [
-                  "docker stop --time 30 worker-old",
+                  `docker stop --time 30 ${workerContainer}`,
                   `docker start ${replacement}`,
                   `docker rm --force ${replacement}`,
-                  "docker start worker-old",
+                  `docker start ${workerContainer}`,
                 ]
               : [`docker rm --force ${replacement}`],
           );
@@ -9376,6 +9897,7 @@ const workerRelayArgs = [
 // the live configuration has both routes.
 function setupWorkerRelay(t) {
   const setup = setupVps(t, apiArgs, {
+    old: ["old1"],
     route: oldApiRoute,
     state: `${olderImage}\n`,
     prepare: (root) =>
@@ -9477,7 +9999,8 @@ test(
   { skip: skipVps },
   async (t) => {
     const { setup, first } = await startPausedApiReload(t, {
-      STUB_RELOAD: "1",
+      env: { STUB_RELOAD: "1" },
+      route: oldApiRoute,
     });
     const second = await startContendingVps(
       t,
@@ -9486,7 +10009,7 @@ test(
       ".proxy.lock",
     );
     // The rejected route of the first run is still installed while it reloads.
-    assert.match(setup.read("caddy/sites/api.caddy"), /api\.example\.com/);
+    assert.ok(setup.read("caddy/sites/api.caddy").includes(expectedApiDial));
     writeFileSync(join(setup.dir, "release-docker"), "");
     const [firstResult, secondResult] = await Promise.all([
       first.done,
@@ -9495,22 +10018,39 @@ test(
     assert.equal(firstResult.status, 1, firstResult.stderr);
     assert.match(firstResult.stderr, /rejected the route of api/);
     assert.equal(secondResult.status, 0, secondResult.stderr);
-    assert.equal(setup.read("caddy/sites/api.caddy"), "# previous api route\n");
+    assert.equal(setup.read("caddy/sites/api.caddy"), oldApiRoute);
     assert.match(
       setup.read("caddy/sites/worker.caddy"),
       /worker\.example\.com/,
     );
     const calls = setup.calls();
-    const restored = calls.findIndex(
-      (call) => call.includes("mv -f") && call.includes("api.caddy.previous"),
+    const apiRoutePath = join(setup.deployRoot, "caddy/sites/api.caddy");
+    const deploymentId = vpsDeploymentUuid.replaceAll("-", "");
+    const restoreApiRoute = `mv -f ${apiRoutePath}.previous.${deploymentId} ${apiRoutePath}`;
+    const adapt =
+      "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile";
+    const proxySteps = calls.flatMap((call) => {
+      if (call === restoreApiRoute) return ["restore API route"];
+      if (call === adapt) return ["adapt Caddyfile"];
+      if (isProxyLoad(call)) return ["post Caddy configuration"];
+      return [];
+    });
+    assert.deepEqual(
+      proxySteps,
+      [
+        "adapt Caddyfile",
+        "post Caddy configuration",
+        "restore API route",
+        "adapt Caddyfile",
+        "post Caddy configuration",
+      ],
+      calls.join("\n"),
     );
-    const execs = calls
-      .map((call, index) => (isProxyLoad(call) ? index : -1))
-      .filter((index) => index >= 0);
-    assert.equal(execs.length, 2, calls.join("\n"));
-    // The restore of the rejected route happens before the second reload,
-    // which adapts the Caddyfile with every route file.
-    assert.ok(restored >= 0 && restored < execs[1], calls.join("\n"));
+    assert.equal(activeDial(setup.dir), "api-old:8080");
+    assert.equal(
+      activeDial(setup.dir, "worker.example.com"),
+      `worker-${deploymentId}:9000`,
+    );
   },
 );
 

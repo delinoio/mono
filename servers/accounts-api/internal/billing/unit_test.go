@@ -267,14 +267,14 @@ func TestServiceAndMeterKeys(t *testing.T) {
 func TestDesiredStatus(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if s := evaluateStanding(SubscriptionActive, 1); !s.Good || s.Reason != ReasonNone {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0); !s.Good || s.Reason != ReasonNone {
 		t.Fatalf("active with credit = %+v", s)
 	}
-	if s := evaluateStanding(SubscriptionActive, 0); s.Good || s.Reason != ReasonNonPositiveBalance {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0); s.Good || s.Reason != ReasonNonPositiveBalance {
 		t.Fatalf("active without credit = %+v", s)
 	}
 	for _, sub := range []SubscriptionStatus{SubscriptionNone, SubscriptionPending, SubscriptionPastDue, SubscriptionCanceled} {
-		if s := evaluateStanding(sub, -5); s.Good || s.Reason != ReasonNoActiveSubscription {
+		if s := evaluateStanding(Subscription{Status: sub}, -5, t0); s.Good || s.Reason != ReasonNoActiveSubscription {
 			t.Fatalf("%s = %+v", sub, s)
 		}
 	}

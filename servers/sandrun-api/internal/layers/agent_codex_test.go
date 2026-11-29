@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -87,7 +89,11 @@ func newCodexWebhookWorld(t *testing.T) *codexWorld {
 
 func (w *codexWorld) expectDelivery(t *testing.T, id string, body []byte, wantCode int, wantResult webhook.Result) {
 	t.Helper()
-	code := w.deliver(t, id, body)
+	w.assertDelivery(t, id, w.deliver(t, id, body), wantCode, wantResult)
+}
+
+func (w *codexWorld) assertDelivery(t *testing.T, id string, code, wantCode int, wantResult webhook.Result) {
+	t.Helper()
 	seen, err := webhook.Seen(t.Context(), w.env.DB.Pool, webhook.SenderOpenAI, id)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +108,114 @@ func (w *codexWorld) expectDelivery(t *testing.T, id string, body []byte, wantCo
 	t.Logf("delivery %s: HTTP %d, recorded=%t, expected result %s", id, code, seen, wantResult)
 	if code != wantCode || seen != wantSeen || !strings.Contains(deliveryLog, `"result":"`+string(wantResult)+`"`) {
 		t.Fatalf("want HTTP %d, recorded=%t, result %s. Delivery log: %s", wantCode, wantSeen, wantResult, deliveryLog)
+	}
+}
+
+func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"removing", "removed", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			w := newCodexWebhookWorld(t)
+			w.env.StopBackground()
+			const sessionID, environmentID = "sess_unlink", "ccarenv_unlink"
+			const deliveryID = "wh_unlink"
+			w.openai.AddSession(sessionID, environmentID)
+			body := codexfake.ActionRequired(sessionID)
+
+			var deliveries sync.WaitGroup
+			t.Cleanup(deliveries.Wait)
+			// The webhook takes this advisory lock after reading the link and
+			// before it locks the organization or creates demand.
+			holder := holdTxOn(t, directAdmissionSession(t, w.env.DB).Begin, `SELECT pg_advisory_xact_lock(
+				hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
+				w.org.ID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX), sessionID)
+			sender := *w.sender
+			client := *sender.Client
+			client.Timeout = 3 * lockWaitTimeout
+			sender.Client = &client
+			done := make(chan int, 1)
+			deliveries.Go(func() {
+				defer close(done)
+				done <- sender.Send(t, codexfake.Delivery{ID: deliveryID, Body: body})
+			})
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("})
+
+			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+			defer cancel()
+			if change == "removing" {
+				claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+				if err != nil || !claim.HasLink() {
+					t.Fatalf("claim removal: has link = %t, error = %v", claim.HasLink(), err)
+				}
+				defer w.l.Links.ReleaseRemoval(context.WithoutCancel(ctx), claim)
+			} else {
+				client := w.env.User(w.org.Admin).OwnSandLink
+				if _, err := client.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if change == "replaced" {
+				if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holder.commit()
+			w.assertDelivery(t, deliveryID, directAdmissionResult(t, done, "paused Codex delivery"), http.StatusOK, webhook.ResultIgnored)
+			w.assertNoRequestsOrClaims(t)
+
+			if change == "replaced" {
+				reads := w.openai.Reads()
+				w.expectDelivery(t, deliveryID, body, http.StatusOK, webhook.ResultDuplicate)
+				if got := w.openai.Reads(); got != reads {
+					t.Fatalf("session reads after replay = %d, want %d", got, reads)
+				}
+				w.assertNoRequestsOrClaims(t)
+				w.expectDelivery(t, "wh_active_link", body, http.StatusOK, webhook.ResultProcessed)
+				requireDirectAdmissionRows(t, directAdmissionSession(t, w.env.DB), w.agentWorld, 1, 0)
+			}
+		})
+	}
+}
+
+func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
+	t.Parallel()
+	w := newCodexWebhookWorld(t)
+	w.env.StopBackground()
+	const environmentID = "ccarenv_unlink"
+	w.openai.AddSession(concurrentDemandID, environmentID)
+
+	var deliveries sync.WaitGroup
+	t.Cleanup(deliveries.Wait)
+	barrier := holdDirectAdmission(t, w.env.DB)
+	sender := *w.sender
+	client := *sender.Client
+	client.Timeout = 3 * lockWaitTimeout
+	sender.Client = &client
+	delivery := make(chan int, 1)
+	deliveries.Go(func() {
+		defer close(delivery)
+		delivery <- sender.Send(t, codexfake.Delivery{ID: "wh_before_unlink", Body: codexfake.ActionRequired(concurrentDemandID)})
+	})
+	admissionPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: barrier.pid, query: "commit"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*lockWaitTimeout)
+	defer cancel()
+	unlink := make(chan error, 1)
+	go func() {
+		_, err := w.env.User(w.org.Admin).OwnSandLink.RemoveOwnSandLink(ctx,
+			connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID}))
+		unlink <- err
+	}()
+	waitForLockWaiter(t, w.env, lockWait{blockerPID: admissionPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE"})
+	barrier.commit()
+
+	w.assertDelivery(t, "wh_before_unlink", directAdmissionResult(t, delivery, "Codex admission"), http.StatusOK, webhook.ResultProcessed)
+	if err := directAdmissionResult(t, unlink, "OwnSand unlink"); err != nil {
+		t.Fatal(err)
+	}
+	req := w.requestBySource(t, concurrentDemandID+":"+environmentID)
+	if got := req.GetState(); got != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("request state after unlink = %v, want CANCELED", got)
 	}
 }
 
@@ -215,8 +329,11 @@ func TestCodexSessionLifecycle(t *testing.T) {
 		}
 	}
 	all := w.guest.all()
-	for _, want := range []string{"mkdir -p '/tmp/codex-workspace'", `npm install -g "@openai/codex@` + codex.CodexVersion + `"`,
-		"https://nodejs.org/dist/v" + codex.NodeVersion + "/$file"} {
+	for _, want := range []string{
+		"mkdir -p '/tmp/codex-workspace'",
+		`npm install -g --include=optional "@openai/codex@` + codex.CodexVersion + `"`,
+		"https://nodejs.org/dist/v" + codex.NodeVersion + "/$file",
+	} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("guest execs lack %q", want)
 		}
@@ -404,6 +521,74 @@ func TestCodexWebhookSignature(t *testing.T) {
 	logs := w.env.Logs.String()
 	if strings.Count(logs, `"result":"invalid_signature"`) < 7 || strings.Count(logs, `"result":"ignored"`) < 2 {
 		t.Fatal("results are not logged")
+	}
+}
+
+func TestCodexAgentIntegrationWebhookCredential(t *testing.T) {
+	t.Parallel()
+	w := newCodexWebhookWorld(t)
+	admin := w.env.User(w.org.Admin).Integration
+	const literal = "fixture-literal-webhook-key"
+	assertInvalid := func(err error) {
+		t.Helper()
+		const message = "invalid openai_codex_credentials.webhook_secret: whsec_ must be followed by a non-empty standard base64 value"
+		var connectErr *connect.Error
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument || connectErr.Message() != message {
+			t.Fatalf("want invalid_argument for webhook_secret, got %v", err)
+		}
+	}
+	create := func(secret string) error {
+		_, err := admin.CreateAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{
+			OrganizationId: w.org.ID,
+			Vendor:         sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
+			Name:           "literal-codex",
+			Settings:       &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}},
+			Credentials: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodexCredentials{OpenaiCodexCredentials: &sandrunv1.OpenAiCodexCredentials{
+				EnvironmentKey: codexEnvKey, WebhookSecret: secret, ApiKey: codexAPIKey,
+			}},
+		}))
+		return err
+	}
+	rotate := func(credentials *sandrunv1.OpenAiCodexCredentials) error {
+		_, err := admin.UpdateAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.UpdateAgentIntegrationRequest{
+			OrganizationId:     w.org.ID,
+			AgentIntegrationId: w.integrationID,
+			UpdateMask:         &fieldmaskpb.FieldMask{Paths: []string{"openai_codex_credentials"}},
+			Credentials:        &sandrunv1.UpdateAgentIntegrationRequest_OpenaiCodexCredentials{OpenaiCodexCredentials: credentials},
+		}))
+		return err
+	}
+	for _, invalid := range []string{"whsec_", "whsec_invalid-encoding", "whsec_YQ", "whsec_YR=="} {
+		assertInvalid(create(invalid))
+		assertInvalid(rotate(&sandrunv1.OpenAiCodexCredentials{WebhookSecret: invalid, ApiKey: "rejected-api-key"}))
+	}
+	if got := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREATED); got != 1 {
+		t.Fatalf("create audit count = %d, want 1", got)
+	}
+	if got := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED); got != 0 {
+		t.Fatalf("rotation audit count = %d, want 0", got)
+	}
+	// The stub accepts only the original API key and returns 404 for this session.
+	body := codexfake.ActionRequired("sess_missing")
+	w.expectDelivery(t, "wh_after_rejected_rotation", body, http.StatusOK, webhook.ResultIgnored)
+	if err := create(literal); err != nil {
+		t.Fatalf("create with a literal secret: %v", err)
+	}
+	if err := rotate(&sandrunv1.OpenAiCodexCredentials{WebhookSecret: literal}); err != nil {
+		t.Fatalf("rotate to a literal secret: %v", err)
+	}
+	if err := rotate(&sandrunv1.OpenAiCodexCredentials{EnvironmentKey: codexEnvKey}); err != nil {
+		t.Fatalf("rotate with webhook secret omitted: %v", err)
+	}
+	w.sender.Secret = literal
+	w.expectDelivery(t, "wh_after_literal_rotation", body, http.StatusOK, webhook.ResultIgnored)
+	if err := rotate(&sandrunv1.OpenAiCodexCredentials{WebhookSecret: codexWebhookSecret}); err != nil {
+		t.Fatalf("rotate to a prefixed secret: %v", err)
+	}
+	w.sender.Secret = codexWebhookSecret
+	w.expectDelivery(t, "wh_after_prefixed_rotation", body, http.StatusOK, webhook.ResultIgnored)
+	if got := w.openai.Reads(); got != 3 {
+		t.Fatalf("Codex session reads = %d, want 3", got)
 	}
 }
 

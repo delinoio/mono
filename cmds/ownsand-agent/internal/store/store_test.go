@@ -123,11 +123,15 @@ func TestSandboxAndSnapshotRecords(t *testing.T) {
 	if err := os.MkdirAll(s.Path(SnapshotsDir, "partial"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadIDs(s.LoadSnapshots); !reflect.DeepEqual(got, []string{"s1"}) {
+	var incomplete []string
+	got := loadIDs(func(decode func([]byte) error) error {
+		return s.LoadSnapshots(decode, func(path string) { incomplete = append(incomplete, path) })
+	})
+	if !reflect.DeepEqual(got, []string{"s1"}) {
 		t.Fatalf("snapshots %v", got)
 	}
-	if _, err := os.Stat(s.Path(SnapshotsDir, "partial")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal("partial snapshot kept")
+	if want := []string{s.Path(SnapshotsDir, "partial")}; !reflect.DeepEqual(incomplete, want) {
+		t.Fatalf("incomplete snapshot directories = %v, want %v", incomplete, want)
 	}
 }
 
@@ -152,7 +156,9 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		n := 0
-		if err := s.LoadSnapshots(func([]byte) error { n++; return nil }); err != nil {
+		if err := s.LoadSnapshots(func([]byte) error { n++; return nil }, func(path string) {
+			t.Errorf("unexpected incomplete directory %s", path)
+		}); err != nil {
 			t.Fatalf("load %d: %v", i, err)
 		}
 		if n != 1 {

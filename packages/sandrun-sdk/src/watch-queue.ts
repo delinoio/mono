@@ -7,7 +7,7 @@ import type {
   WatchQueueRequestSchema,
   WatchQueueResponse,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { abortedBy, backoffMs } from "./backoff.ts";
+import { backoffMs } from "./backoff.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError } from "./errors.ts";
 
@@ -76,6 +76,8 @@ export interface WatchQueueOptions {
  * - Keepalive messages are not yielded.
  * - A status that is the server's answer (for example `permission_denied`
  *   or `not_found`) ends the iteration with that `ConnectError`.
+ * - Calling `return()` or breaking out of the loop closes the active stream.
+ *   If closing fails, the iterator rejects with that error and ends.
  * - Calling `throw(value)` at a yielded event ends the iterator and rejects
  *   with that value, even if closing the stream fails.
  * - Aborting the signal closes the stream and ends the iteration without
@@ -89,9 +91,10 @@ export async function* watchQueue(
   const signal = options.signal;
   const consumerThrow = Symbol("consumer throw");
   let failures = 0;
-  while (!abortedBy(signal)) {
+  while (signal?.aborted !== true) {
     let cause: unknown;
     let consumerError: unknown;
+    let yieldingToConsumer = false;
     let snapshotComplete = false;
     try {
       const stream = work.watchQueue(
@@ -99,7 +102,7 @@ export async function* watchQueue(
         { signal },
       );
       for await (const message of stream) {
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
         const event = message.event;
@@ -124,6 +127,7 @@ export async function* watchQueue(
             break;
         }
         if (output !== undefined) {
+          yieldingToConsumer = true;
           try {
             yield output;
           } catch (error) {
@@ -131,9 +135,11 @@ export async function* watchQueue(
             consumerError = error;
             throw consumerThrow;
           }
+          // A consumer return skips this reset and closes the upstream iterator.
+          yieldingToConsumer = false;
         }
         // The caller can abort while the generator is paused at a yield.
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
       }
@@ -141,7 +147,10 @@ export async function* watchQueue(
       if (error === consumerThrow) {
         throw consumerError;
       }
-      if (abortedBy(signal)) {
+      if (yieldingToConsumer) {
+        throw error;
+      }
+      if (signal?.aborted) {
         return;
       }
       if (!isRetryableStreamError(error)) {
@@ -149,7 +158,7 @@ export async function* watchQueue(
       }
       cause = error;
     }
-    if (abortedBy(signal)) {
+    if (signal?.aborted) {
       return;
     }
     if (!snapshotComplete) {
@@ -159,12 +168,12 @@ export async function* watchQueue(
     try {
       await clock.sleep(delayMs, signal);
     } catch (error) {
-      if (abortedBy(signal)) {
+      if (signal?.aborted) {
         return;
       }
       throw error;
     }
-    if (abortedBy(signal)) {
+    if (signal?.aborted) {
       return;
     }
     yield {

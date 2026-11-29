@@ -173,6 +173,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             {s.state === SandboxState.RUNNING ? (
               <Button
                 variant={ButtonVariant.Secondary}
+                pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   act(
                     () => pause.mutateAsync(ids),
@@ -191,6 +192,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             ) : null}
             {s.state === SandboxState.PAUSED ? (
               <Button
+                pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   act(
                     () => resume.mutateAsync(ids),
@@ -215,6 +217,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 // until the request and the refresh settle, so repeated
                 // activations send one request (see the "Take snapshot while
                 // a request is pending" test). Do not drop the return value.
+                pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   act(
                     () => snapshot.mutateAsync(ids),

@@ -76,6 +76,8 @@ type Manager struct {
 	refresh  func(refreshMode) error
 	// resolvConf is the host resolver file. Tests use a temporary file.
 	resolvConf string
+	// Tests can observe an attempt just before it takes refreshMu.
+	beforeRefreshLock func()
 	// Tests replace these host operations so that the manager runs without
 	// root.
 	run           func(name string, args ...string) error
@@ -229,6 +231,9 @@ func (m *Manager) Refresh() error {
 }
 
 func (m *Manager) refreshPolicy(mode refreshMode) error {
+	if m.beforeRefreshLock != nil {
+		m.beforeRefreshLock()
+	}
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
 	m.mu.Lock()

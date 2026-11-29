@@ -10,6 +10,7 @@ import {
   ErrorNotice,
   PageHeader,
   SignInFailureNotice,
+  SignInUnavailableNotice,
 } from "../components/ui.tsx";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { useI18n } from "../i18n.ts";
@@ -125,15 +126,18 @@ export function InvitationPage({ configured }: { configured: boolean }) {
           title={t("invitation.signIn.title")}
           description={t("invitation.signIn.description")}
         />
-        {configured ? (
+        {configured && !auth.storageUnavailable ? (
           <>
-            <Button onClick={() => signIn(token)}>
+            <Button
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => signIn(token)}
+            >
               {t("invitation.signIn.action")}
             </Button>
             <SignInFailureNotice />
           </>
         ) : (
-          <p role="alert">{t("auth.notConfigured")}</p>
+          <SignInUnavailableNotice />
         )}
       </Page>
     );
@@ -151,6 +155,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       <div className="actions">
         <Button
           key={attempt}
+          pendingAnnouncement={t("common.loading")}
           onClick={async () => {
             const clicked = currentAttempt.current;
             const response = await accept

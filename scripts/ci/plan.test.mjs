@@ -13,8 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, posix } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
@@ -1085,6 +1085,21 @@ test("the ownsand-api launcher selects the Go checks and the workspace jobs", (t
   assert.equal(selected.e2e, false);
 });
 
+for (const [path, selectsLauncherChecks] of [
+  ["scripts/ci/workspace-node.mjs", true],
+  ["scripts/ci/deploy-signing-budget.test.mjs", false],
+]) {
+  test(`affected checks for ${path}`, (t) => {
+    const f = fixture(t);
+    f.write(path);
+    const selected = plan(f.cwd, f.base, f.commit());
+    assert.equal(selected.go, selectsLauncherChecks);
+    assert.equal(selected.workspace, selectsLauncherChecks);
+    assert.equal(selected.quality, true);
+    assert.equal(selected.fixtures, true);
+  });
+}
+
 for (const script of [
   "build-image.sh",
   "build-kernel.sh",
@@ -1219,8 +1234,9 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
 
 function assertE2eWorkspacePackages(packages, plannerPackages) {
   const packageDirs = new Map(
-    packages.map(({ dir, manifest }) => [manifest.name, `${dir}/`]),
+    packages.map(({ dir, manifest }) => [manifest.name, dir]),
   );
+  const workspaceDirs = new Set(packages.map(({ dir }) => dir));
   const expected = new Set();
   for (const { dir, manifest: app } of packages) {
     if (!dir.startsWith("apps/")) continue;
@@ -1228,10 +1244,19 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
       for (const [key, spec] of Object.entries(dependencies ?? {})) {
         if (typeof spec !== "string" || !spec.startsWith("workspace:"))
           continue;
-        const name =
-          namedWorkspaceAlias(spec.slice("workspace:".length)) ?? key;
+        const target = spec.slice("workspace:".length);
+        if (target.startsWith("./") || target.startsWith("../")) {
+          const targetDir = posix.join(dir, target).replace(/\/+$/, "");
+          assert.ok(
+            workspaceDirs.has(targetDir),
+            `${targetDir} is not a workspace package`,
+          );
+          expected.add(`${targetDir}/`);
+          continue;
+        }
+        const name = namedWorkspaceAlias(target) ?? key;
         assert.ok(packageDirs.has(name), `${name} is not a workspace package`);
-        expected.add(packageDirs.get(name));
+        expected.add(`${packageDirs.get(name)}/`);
       }
     }
   }
@@ -1249,11 +1274,13 @@ test("the e2e workspace alias comparison uses target directories", () => {
     dependencies: {
       "ui-compat": "workspace:delino-ui@*",
       "runtime-tools": "workspace:*",
+      "relative-runtime": "workspace:../../packages/relative-runtime-tools",
       "registry-package": "npm:other-package@1.0.0",
     },
     devDependencies: {
       "accounts-client": "workspace:@delino/accounts-protos@^",
       "test-tools": "workspace:^",
+      "relative-testing": "workspace:./../../packages/relative-test-tools/",
       "registry-range": "^1.0.0",
     },
   };
@@ -1263,12 +1290,22 @@ test("the e2e workspace alias comparison uses target directories", () => {
     { dir: "packages/runtime", manifest: { name: "runtime-tools" } },
     { dir: "packages/testing", manifest: { name: "test-tools" } },
     {
+      dir: "packages/relative-runtime-tools",
+      manifest: { name: "relative-runtime-tools" },
+    },
+    {
+      dir: "packages/relative-test-tools",
+      manifest: { name: "relative-test-tools" },
+    },
+    {
       dir: "protos/delino/accounts",
       manifest: { name: "@delino/accounts-protos" },
     },
   ];
   const plannerPackages = [
     "packages/delino-ui/",
+    "packages/relative-runtime-tools/",
+    "packages/relative-test-tools/",
     "packages/runtime/",
     "packages/testing/",
     "protos/delino/accounts/",
@@ -1280,7 +1317,21 @@ test("the e2e workspace alias comparison uses target directories", () => {
     /@delino\/accounts-protos is not a workspace package/,
   );
   assert.throws(
-    () => assertE2eWorkspacePackages(packages, plannerPackages.slice(1)),
+    () =>
+      assertE2eWorkspacePackages(
+        packages.filter(({ dir }) => dir !== "packages/relative-test-tools"),
+        plannerPackages,
+      ),
+    /packages\/relative-test-tools is not a workspace package/,
+  );
+  assert.throws(
+    () =>
+      assertE2eWorkspacePackages(
+        packages,
+        plannerPackages.filter(
+          (dir) => dir !== "packages/relative-runtime-tools/",
+        ),
+      ),
     { name: "AssertionError", expected: plannerPackages },
   );
 });
@@ -1743,6 +1794,62 @@ test("Go changes select go for every event and keep the diff reason", (t) => {
     t.mock.restoreAll();
   }
 });
+
+const macOSInstallerSources = [
+  "cmds/ownsand-agent/internal/imagebuild/macos_install_darwin_arm64.m",
+  "cmds/ownsand-agent/internal/imagebuild/macos_install.h",
+];
+
+for (const [path, operations, selected] of [
+  ...macOSInstallerSources.map((path) => [path, ["edit", "delete"], true]),
+  [
+    "cmds/ownsand-agent/internal/imagebuild/macos_install_darwin.go",
+    ["edit"],
+    true,
+  ],
+  ["cmds/example/macos_install_darwin_arm64.m", ["edit"], false],
+  ["cmds/example/macos_install.h", ["edit"], false],
+]) {
+  for (const operation of operations) {
+    test(`macOS installer Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      for (const source of new Set([...macOSInstallerSources, path]))
+        f.write(source);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const head = f.commit();
+      const logged = [];
+      t.mock.method(console, "log", (line) => logged.push(line));
+      for (const [event, ref] of [
+        ["pull_request", "refs/pull/1/merge"],
+        ["workflow_dispatch", MAIN_REF],
+      ]) {
+        const output = join(f.cwd, `output-${event}`);
+        main(
+          {
+            CI_BASE: base,
+            CI_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+            GITHUB_EVENT_NAME: event,
+            GITHUB_REF: ref,
+          },
+          f.cwd,
+        );
+        const outputs = readFileSync(output, "utf8").split("\n");
+        assert.ok(outputs.includes(`go=${selected}`), event);
+        assert.ok(outputs.includes(`goPlatforms=${selected}`), event);
+        const record = JSON.parse(logged.at(-1));
+        assert.equal(record.goReason, OutputReason.Diff, event);
+        assert.equal(record.goPlatformsReason, OutputReason.Diff, event);
+      }
+    });
+  }
+}
 
 test("fixture and e2e changes keep the diff reason on a main push", (t) => {
   const f = fixture(t);
@@ -2533,9 +2640,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
   }
 });
 
-test("planner without installed dependencies defers missing and non-regular entries", (t) => {
-  // The planner cannot evaluate the shared exclusions, so it defers these
-  // paths, excluded or not, to the `quality` job's formatter.
+function dependencyFreePlannerArgs(t) {
   const bare = mkdtempSync(join(tmpdir(), "ci-plan-bare-"));
   t.after(() => rmSync(bare, { recursive: true, force: true }));
   for (const file of [
@@ -2546,6 +2651,39 @@ test("planner without installed dependencies defers missing and non-regular entr
   ]) {
     copyFileSync(join(root, "scripts/ci", file), join(bare, file));
   }
+
+  // TMPDIR can sit under a checkout with installed dependencies. Deny only
+  // the copied formatter's Rstack lookup, and verify the hook in each child.
+  const preload = join(bare, "without-rstack.mjs");
+  writeFileSync(
+    preload,
+    `import assert from "node:assert/strict";
+import { createRequire, registerHooks } from "node:module";
+
+const formatterUrl = new URL("./format-changed.mjs", import.meta.url);
+const rstackManifest = "rstack/package.json";
+const message = "Rstack is unavailable to the planner fixture";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === rstackManifest && context.parentURL === formatterUrl.href) {
+      throw Object.assign(new Error(message), { code: "MODULE_NOT_FOUND" });
+    }
+    return nextResolve(specifier, context);
+  },
+});
+assert.throws(() => createRequire(formatterUrl).resolve(rstackManifest), {
+  code: "MODULE_NOT_FOUND",
+  message,
+});
+`,
+  );
+  return ["--import", pathToFileURL(preload).href, join(bare, "plan.mjs")];
+}
+
+test("planner without installed dependencies defers missing and non-regular entries", (t) => {
+  // The planner cannot evaluate the shared exclusions, so it defers these
+  // paths, excluded or not, to the `quality` job's formatter.
+  const plannerArgs = dependencyFreePlannerArgs(t);
   for (const name of ["vendor/lib.ts", "src/lib.ts"]) {
     for (const kind of ["missing", "directory", "symbolic link"]) {
       if (kind === "symbolic link" && process.platform === "win32") continue;
@@ -2564,7 +2702,7 @@ test("planner without installed dependencies defers missing and non-regular entr
       }
       const output = join(f.cwd, "cli-output");
       const summary = join(f.cwd, "cli-summary");
-      const result = spawnSync(process.execPath, [join(bare, "plan.mjs")], {
+      const result = spawnSync(process.execPath, plannerArgs, {
         cwd: f.cwd,
         encoding: "utf8",
         env: plannerEnvironment({
@@ -2601,25 +2739,14 @@ test("planner skips index-recorded symlinks and gitlinks even when replaced by d
 });
 
 test("planner without installed dependencies publishes format=true for non-UTF-8 names", (t) => {
-  // Copy the planner next to no `node_modules` so Rstack cannot be resolved,
-  // as in the `changes` job, which installs nothing.
-  const bare = mkdtempSync(join(tmpdir(), "ci-plan-bare-"));
-  t.after(() => rmSync(bare, { recursive: true, force: true }));
-  for (const file of [
-    "plan.mjs",
-    "format-changed.mjs",
-    "workspace-packages.mjs",
-    "workspace-node.mjs",
-  ]) {
-    copyFileSync(join(root, "scripts/ci", file), join(bare, file));
-  }
+  const plannerArgs = dependencyFreePlannerArgs(t);
   for (const raw of [latin1Name(".ts", "vendor/"), latin1Name(".ts", "src_")]) {
     const f = fixture(t);
     if (!writeRawNames(f, raw)) return t.skip(unsupportedFileSystem);
     const head = f.commit();
     const output = join(f.cwd, "cli-output");
     const summary = join(f.cwd, "cli-summary");
-    const result = spawnSync(process.execPath, [join(bare, "plan.mjs")], {
+    const result = spawnSync(process.execPath, plannerArgs, {
       cwd: f.cwd,
       encoding: "utf8",
       env: plannerEnvironment({

@@ -335,11 +335,14 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 	t.Parallel()
 	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: 20 * time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: time.Hour, CleanupPoll: time.Hour, ImportWait: time.Second}
 	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	ctx := t.Context()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, _ := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	// The agent never answers the delete, so both calls wait.
@@ -352,14 +355,10 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 	req := func() *connect.Request[ownsandv1.DeleteSandboxRequest] {
 		return connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id})
 	}
-	// The service also polls the row once a second, so a one-second bound alone
-	// cannot tell a notification wake from a poll wake. The poll ticker of a
-	// waiter starts after the waiter's call starts, so no poll wake can come
-	// earlier than one poll period after the call started. A call that returns
-	// sooner was therefore woken by the change notification. The attempt is
-	// abandoned and repeated, without having changed the sandbox, when the
-	// fixture needs too long to reach the point where the update is sent; a slow
-	// runner then costs retries and not a false result.
+	// The poll ticker starts after the RPC starts. Once the waiter has read a
+	// nonterminal state, a terminal response within one poll period of the RPC
+	// start requires a notification. Retry slow setup before sending any update
+	// so the notification still has time to arrive before the test deadline.
 	const (
 		pollPeriod = time.Second            // fixed in Service.waitSandbox
 		sendBudget = 300 * time.Millisecond // latest start of the update, after the call started
@@ -370,29 +369,69 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 		err     error
 		elapsed time.Duration
 	}
+	// Count each wait context once, including across retries. Refresh reads
+	// from either call cannot stand in for the first read of a new caller.
+	reads := make(chan struct{}, 2)
+	var observed sync.Map
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(waitCtx context.Context, sandboxID string) {
+		if sandboxID != id {
+			return
+		}
+		if _, seen := observed.LoadOrStore(waitCtx, struct{}{}); !seen {
+			reads <- struct{}{}
+		}
+	})
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
+	awaitRead := func(attemptCtx context.Context) {
+		t.Helper()
+		select {
+		case <-reads:
+		case <-attemptCtx.Done():
+			t.Fatal("delete waiter did not read a nonterminal state")
+		}
+	}
 	for attempt := 1; attempt <= attempts; attempt++ {
-		cancelCtx, cancel := context.WithCancel(ctx)
-		secondCtx, cancelSecond := context.WithCancel(ctx)
+		attemptCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		t.Cleanup(stop)
+		cancelCtx, cancel := context.WithCancel(attemptCtx)
+		t.Cleanup(cancel)
 		firstDone := make(chan error, 1)
 		go func() { _, err := c.Sandbox.DeleteSandbox(cancelCtx, req()); firstDone <- err }()
+		// Observe the first call before starting the survivor.
+		awaitRead(attemptCtx)
+		secondCtx, cancelSecond := context.WithCancel(attemptCtx)
+		t.Cleanup(cancelSecond)
 		secondDone := make(chan result, 1)
 		t0 := time.Now()
 		go func() {
 			r, err := c.Sandbox.DeleteSandbox(secondCtx, req())
 			secondDone <- result{r, err, time.Since(t0)}
 		}()
+		// Only the survivor can produce the next first-read signal.
+		awaitRead(attemptCtx)
 		testenv.Eventually(t, "two watchers", func() bool { return env.App.Service.WatcherCount() == 2 })
 		cancel()
-		if err := <-firstDone; err == nil {
-			t.Fatal("cancelled delete succeeded")
+		select {
+		case err := <-firstDone:
+			if connect.CodeOf(err) != connect.CodeCanceled {
+				t.Fatalf("cancelled delete = %v, want canceled", err)
+			}
+		case <-attemptCtx.Done():
+			t.Fatal("first delete did not return on cancellation")
 		}
 		testenv.Eventually(t, "one watcher", func() bool { return env.App.Service.WatcherCount() == 1 })
 		if since := time.Since(t0); since > sendBudget {
 			t.Logf("attempt %d: fixture needed %v before the update, over %v; repeating", attempt, since, sendBudget)
 			cancelSecond()
-			if r := <-secondDone; r.err == nil {
-				t.Fatal("abandoned delete succeeded without an update")
+			select {
+			case r := <-secondDone:
+				if r.err == nil {
+					t.Fatal("abandoned delete succeeded without an update")
+				}
+			case <-attemptCtx.Done():
+				t.Fatal("abandoned delete did not return on cancellation")
 			}
+			stop()
 			testenv.Eventually(t, "no watchers", func() bool { return env.App.Service.WatcherCount() == 0 })
 			continue
 		}
@@ -406,11 +445,11 @@ func TestWaitSandboxCancelledWaiterLeavesOtherWaiter(t *testing.T) {
 			if r.elapsed >= pollPeriod {
 				t.Fatalf("second delete returned after %v, not before the first poll at %v after it started: it was not woken by the change notification", r.elapsed, pollPeriod)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("second waiter was not woken")
+		case <-time.After(time.Until(t0.Add(pollPeriod))):
+			t.Fatal("second delete did not return by notification before the first possible poll")
 		}
 		cancelSecond()
-		cancel()
+		stop()
 		testenv.Eventually(t, "no watchers", func() bool { return env.App.Service.WatcherCount() == 0 })
 		return
 	}
@@ -815,6 +854,83 @@ func TestConfigurationPushAndAgentUpdates(t *testing.T) {
 	if _, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID))); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("create on a revoked agent: %v", err)
 	}
+}
+
+func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+	if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+		OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD,
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fail policy reads without interrupting authentication, reconciliation,
+	// or heartbeats. Renaming the column back restores the committed HOLD
+	// without writing a new policy event.
+	renamePolicyColumn := func(from, to string) {
+		t.Helper()
+		if _, err := env.DB.Pool.Exec(ctx, "ALTER TABLE agent_version_policies RENAME COLUMN "+from+" TO "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policyReadFailures := func(envelope string) int {
+		count := 0
+		for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+			if strings.Contains(line, "agent_envelope_failed") && strings.Contains(line, envelope) && strings.Contains(line, "SQLSTATE 42703") {
+				count++
+			}
+		}
+		return count
+	}
+	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
+	dev, agent := setupAgent(t, env, org, nil)
+	channel := env.App.Service.Hub.Live(dev.ID)
+	testenv.Eventually(t, "both startup policy reads failed", func() bool {
+		return policyReadFailures("_CapabilityReport") == 1 && policyReadFailures("_StateReport") == 1
+	})
+	t.Log("capability and initial state report policy reads failed after HOLD committed")
+
+	heartbeat := func(seq uint64) {
+		t.Helper()
+		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
+			Heartbeat: &ownsandv1.Heartbeat{
+				Sequence: seq, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "1.1.0",
+			},
+		}})
+		agent.WaitFor("heartbeat acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetHeartbeatAck().GetSequence() == seq
+		})
+	}
+	heartbeat(1)
+	testenv.Eventually(t, "retry also failed while the column was unavailable", func() bool {
+		return policyReadFailures("_Heartbeat") == 1
+	})
+	renamePolicyColumn("unavailable_updated_by_id", "updated_by_id")
+	heartbeat(2)
+	agent.WaitFor("withdrawal on the original stream", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetWithdrawAgentUpdate() != nil
+	})
+
+	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
+	heartbeat(3)
+	// The next acknowledgement follows all work for heartbeat 3.
+	heartbeat(4)
+	if failures := policyReadFailures("_Heartbeat"); failures != 1 {
+		t.Fatalf("failed heartbeat policy reads = %d, want 1 before recovery", failures)
+	}
+	withdrawals := 0
+	for _, command := range agent.Commands() {
+		if command.GetWithdrawAgentUpdate() != nil {
+			withdrawals++
+		}
+	}
+	if withdrawals != 1 || env.App.Service.Hub.Live(dev.ID) != channel {
+		t.Fatalf("withdrawals = %d, original channel still live = %t", withdrawals, env.App.Service.Hub.Live(dev.ID) == channel)
+	}
+	t.Log("heartbeat 2 delivered one HOLD withdrawal on the original reconciled HTTP/2 stream; later heartbeats stopped retrying")
 }
 
 // TestHoldWithdrawsQueuedAgentUpdate checks the withdrawal of a queued update
@@ -1330,7 +1446,105 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 		dev, agent := setupAgent(t, env, org, nil)
 		settle(t, org, dev, agent)
 		wantUpdates(t, agent)
+		for _, cmd := range agent.Commands() {
+			if cmd.GetWithdrawAgentUpdate() != nil {
+				t.Fatal("fresh agent received a withdrawal")
+			}
+		}
 	})
+}
+
+func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
+	t.Parallel()
+	const (
+		follow = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT
+		pin    = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN
+	)
+	for _, tc := range []struct {
+		name, platformDefault string
+		reconnect             bool
+		legacyOffer           bool
+	}{
+		{name: "equal default on the same channel", platformDefault: "1.0.0"},
+		{name: "equal default on reconnect before the first heartbeat", platformDefault: "1.0.0", reconnect: true},
+		{name: "older default", platformDefault: "0.9.0"},
+		{name: "no default"},
+		{name: "offer from an older control plane appears in a later heartbeat", platformDefault: "1.0.0", reconnect: true, legacyOffer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			org := env.NewOrg("alice")
+			if tc.platformDefault != "" {
+				if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ($1, 1, 1, true, false)", tc.platformDefault); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy := func(mode ownsandv1.AgentVersionPolicyMode, version string) {
+				t.Helper()
+				if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+					OrganizationId: org.ID, Mode: mode, PinnedVersion: version,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy(pin, "0.8.0")
+			dev, agent := setupAgent(t, env, org, nil)
+			agent.WaitFor("pinned downgrade", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetUpdateAgent().GetTargetVersion() == "0.8.0"
+			})
+			if tc.reconnect {
+				agent.Close()
+			}
+			if tc.legacyOffer {
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1", dev.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy(follow, "")
+			if tc.reconnect {
+				agent = env.NewFakeAgent(dev)
+				agent.Connect()
+			}
+			if tc.legacyOffer {
+				agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
+					Sequence: 1, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "0.8.0",
+				}}})
+			}
+			agent.WaitFor("withdrawal", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetWithdrawAgentUpdate() != nil
+			})
+			testenv.Eventually(t, "successful withdrawal clears the recorded offer", func() bool {
+				var cleared bool
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT update_offer_id IS NULL FROM devices WHERE device_id = $1", dev.ID).Scan(&cleared); err != nil {
+					t.Fatal(err)
+				}
+				return cleared
+			})
+
+			agent.SendStateReport()
+			agent.Heartbeat(2)
+			agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetHeartbeatAck().GetSequence() == 2
+			})
+			var updates, withdrawals int
+			for _, cmd := range agent.Commands() {
+				if cmd.GetUpdateAgent() != nil {
+					updates++
+				}
+				if cmd.GetWithdrawAgentUpdate() != nil {
+					withdrawals++
+				}
+			}
+			wantUpdates := 1
+			if tc.reconnect {
+				wantUpdates = 0
+			}
+			if updates != wantUpdates || withdrawals != 1 {
+				t.Fatalf("got %d updates and %d withdrawals, want %d and 1", updates, withdrawals, wantUpdates)
+			}
+		})
+	}
 }
 
 func TestRevokedPinRecoversToRunningDefault(t *testing.T) {

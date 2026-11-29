@@ -192,6 +192,14 @@ h2 {
   margin-bottom: var(--app-gap);
 }
 
+.page-header-text {
+  min-width: 0;
+}
+
+.page-header-text h1 {
+  overflow-wrap: anywhere;
+}
+
 .page-header p {
   margin: 6px 0 0;
   max-width: 60ch;
@@ -206,10 +214,15 @@ h2 {
 
 .section-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.section-header > div {
+  flex: 1 1 16rem;
 }
 
 .list {
@@ -255,8 +268,14 @@ h2 {
   font-weight: 600;
 }
 
+.list-main > .list-title,
 .list-link > .list-title {
   overflow-wrap: anywhere;
+}
+
+.list-main + .row-actions {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .list-actions {
@@ -434,6 +453,11 @@ h2 {
 
   .topbar {
     flex-wrap: wrap;
+  }
+
+  .topbar-links {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .org-switcher {
@@ -651,6 +675,7 @@ h2 {
 .chat-tool-locations {
   margin: 0;
   padding-left: 20px;
+  overflow-wrap: anywhere;
 }
 
 .chat-permission-pending {
@@ -670,6 +695,7 @@ h2 {
 .chat-plan ol {
   margin: 0;
   padding-left: 20px;
+  overflow-wrap: anywhere;
 }
 
 .chat-divider {
@@ -765,6 +791,11 @@ h2 {
 .markdown h3,
 .markdown h4 {
   margin: 12px 0 4px;
+}
+
+.markdown img {
+  max-width: 100%;
+  height: auto;
 }
 
 /* GitHub Flavored Markdown tables scroll inside the message on a phone. */

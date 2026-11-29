@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fromBinary, toBinary } from "@bufbuild/protobuf";
+import { BinaryWriter } from "@bufbuild/protobuf/wire";
 import {
   type DataFrame,
   DataFrameKind,
@@ -144,17 +145,7 @@ export function encodeFrame(frame: DataFrame): Uint8Array {
       `frame of ${body.length} bytes exceeds the frame size limit`,
     );
   }
-  const prefix: number[] = [];
-  let n = body.length;
-  while (n >= 0x80) {
-    prefix.push((n & 0x7f) | 0x80);
-    n >>>= 7;
-  }
-  prefix.push(n);
-  const out = new Uint8Array(prefix.length + body.length);
-  out.set(prefix, 0);
-  out.set(body, prefix.length);
-  return out;
+  return new BinaryWriter().bytes(body).finish();
 }
 
 /** Encodes a frame and splits it into data channel messages. */
@@ -228,6 +219,8 @@ export class FrameDecoder {
   }
 }
 
+// sizeDelimitedPeek truncates the prefix to 32 bits. Read the full value
+// so the frame size check can reject oversized lengths.
 function readVarint(buf: Uint8Array): [number, number] | undefined {
   let value = 0;
   let shift = 0;

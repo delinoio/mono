@@ -116,9 +116,11 @@ message ListDevSessionsRequest {
     bool owned_by_caller = 5;
   }
   string runner_profile_id = 6;
+  // When nonempty, return only dev sessions in these states, regardless of
+  // include_ended.
   repeated RequestState states = 7;
-  // Include terminal dev sessions. Default: only QUEUED, STARTING and
-  // RUNNING.
+  // Applies only when states is empty. If true, include terminal dev sessions.
+  // If false, return only QUEUED, STARTING and RUNNING dev sessions.
   bool include_ended = 8;
 }
 

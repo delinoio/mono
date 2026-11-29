@@ -16,6 +16,8 @@ import { useI18n } from "./i18n.ts";
 export interface Auth {
   isLoading: boolean;
   isAuthenticated: boolean;
+  /** Browser policy prevented the initial Logto session read. */
+  storageUnavailable?: true;
   /** The Logto user ID (`sub`) of the signed-in user. */
   userId: string | undefined;
   /**
@@ -151,6 +153,23 @@ export const NOT_CONFIGURED: Auth = {
   getAccessToken: async () => undefined,
 };
 
+const STORAGE_UNAVAILABLE: Auth = {
+  ...NOT_CONFIGURED,
+  storageUnavailable: true,
+};
+
+function canReadLogtoSession(appId: string): boolean {
+  try {
+    // Logto 4.1.3 leaves its provider loading if the initial ID-token read
+    // rejects. Check the same key without changing storage before mounting
+    // the provider. Remove this guard when the SDK handles denied storage.
+    window.localStorage.getItem(`logto:${appId}:${PersistKey.IdToken}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Logto single-page application sign-in. The SDK requests access tokens for
  * the accounts-api resource with the scope `accounts:billing`; the app never
@@ -163,6 +182,10 @@ export function LogtoAuthProvider({
   settings: LogtoSettings;
   children: ReactNode;
 }) {
+  const canRestoreSession = useMemo(
+    () => canReadLogtoSession(settings.appId),
+    [settings.appId],
+  );
   const config = useMemo(
     () => ({
       endpoint: settings.endpoint,
@@ -172,6 +195,13 @@ export function LogtoAuthProvider({
     }),
     [settings],
   );
+  if (!canRestoreSession) {
+    return (
+      <AuthContextProvider value={STORAGE_UNAVAILABLE}>
+        {children}
+      </AuthContextProvider>
+    );
+  }
   return (
     <LogtoProvider config={config}>
       <LogtoBridge>{children}</LogtoBridge>

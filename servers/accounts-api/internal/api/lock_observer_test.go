@@ -28,7 +28,7 @@ func observeLockWaiters(pool *pgxpool.Pool, timeout time.Duration, observation, 
 	if err != nil {
 		return fmt.Errorf("%s: connect to PostgreSQL: %w", observation, err)
 	}
-	defer func() { _ = conn.Close(waitCtx) }()
+	defer closeLockObserver(conn)
 
 	for waitCtx.Err() == nil {
 		var waiting int
@@ -45,6 +45,12 @@ func observeLockWaiters(pool *pgxpool.Pool, timeout time.Duration, observation, 
 		pauseBetweenPolls(waitCtx)
 	}
 	return fmt.Errorf("%s: %w", observation, waitCtx.Err())
+}
+
+func closeLockObserver(conn *pgx.Conn) {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancel()
+	_ = conn.Close(cleanupCtx)
 }
 
 func waitForLockWaiterCount(t *testing.T, pool *pgxpool.Pool, lockName string, n int, query string) {
@@ -116,24 +122,13 @@ func TestLockObserverWithPostgres(t *testing.T) {
 			t.Fatalf("stalled observation error = %v, want a deadline error naming the observation and query", err)
 		}
 		t.Log(err)
+
+		// PostgreSQL can still be waiting after the client deadline. Keep the
+		// holder in place until cancellation or lock_timeout clears the waiter.
+		waitAdvisoryWaiters(t, env, 0)
 	})
 
-	// The stalled subtest has finished running the fixture's holder cleanup.
-	// The observer's timeout only sets a deadline on its client socket (the
-	// pgx default sends no cancel request), so its server backend keeps
-	// waiting for the key. When the holder rolls back, that backend takes the
-	// key and keeps it until its implicit transaction ends. Wait until no
-	// session of the test database holds or waits for the key, so the check
-	// below does not race that backend. A fixture that does not release the
-	// key makes this wait time out.
-	const keyFree = "observe the advisory lock released after the observer timeout"
-	if err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, keyFree, `SELECT count(*) FROM pg_locks
-			WHERE locktype = 'advisory' AND objsubid = 1
-			AND ((classid::bigint << 32) | objid::bigint) = $1::bigint
-			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
-		func(sessions int) (bool, error) { return sessions == 0, nil }, pauseReportKey); err != nil {
-		t.Fatal(err)
-	}
+	// The stalled subtest has finished running the holder cleanup.
 	checkCtx, cancel := context.WithTimeout(ctx(), shortTimeout)
 	defer cancel()
 	var acquired bool

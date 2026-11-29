@@ -152,7 +152,7 @@ function UsageSummary() {
                       <td>
                         <code>{row.organizationId}</code>
                       </td>
-                      <td>{t(labels.meter[row.meter])}</td>
+                      <td>{t(labels.meter(row.meter))}</td>
                       <td className="numeric">
                         {formatQuantity(row.quantity, row.meter, i18n)}
                       </td>
@@ -251,7 +251,7 @@ function Ledger() {
                 <li key={entry.ledgerEntryId} className="list-row">
                   <div className="list-main">
                     <span className="list-title">
-                      {t(labels.ledgerKind[entry.kind])}
+                      {t(labels.ledgerKind(entry.kind))}
                     </span>
                     <span className="muted">
                       {formatTime(entry.createTime, lang)}

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { useLayoutEffect } from "react";
 import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import { FormDialog, type DialogOpening } from "./components/ui.tsx";
 import {
   MOCK_IDS,
   MockBillingState,
@@ -23,6 +26,42 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+test("a submitted form opening ends in the commit that unmounts it", async () => {
+  let opening: DialogOpening | undefined;
+  let isCurrentAtCommit: boolean | undefined;
+  let finish!: () => void;
+  const request = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  function Destination() {
+    useLayoutEffect(() => {
+      isCurrentAtCommit = opening?.isCurrent();
+    }, []);
+    return null;
+  }
+
+  const view = render(
+    <FormDialog
+      open
+      title="Create an organization"
+      submitLabel="Create"
+      onOpenChange={() => {}}
+      onSubmit={(submittedOpening) => {
+        opening = submittedOpening;
+        return request;
+      }}
+    >
+      <input aria-label="Name" />
+    </FormDialog>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Create" }));
+  expect(opening?.isCurrent()).toBe(true);
+  view.rerender(<Destination />);
+  await act(() => finish());
+  expect(isCurrentAtCommit).toBe(false);
 });
 
 /** One form dialog and the request that its submit button sends. */

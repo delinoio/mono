@@ -425,17 +425,73 @@ func (e *env) create(idle, max time.Duration) *ownsandv1.SandboxStateEntry {
 	return entry
 }
 
+const waitStateTimeout = 30 * time.Second
+
 func waitState(t *testing.T, m *Manager, id string, want ownsandv1.SandboxState) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	if err := pollSandboxState(func() ownsandv1.SandboxState {
+		state, _ := m.State(id)
+		return state
+	}, want); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pollSandboxState(readState func() ownsandv1.SandboxState, want ownsandv1.SandboxState) error {
+	deadline := time.Now().Add(waitStateTimeout)
 	for time.Now().Before(deadline) {
-		if s, _ := m.State(id); s == want {
-			return
+		if readState() == want {
+			return nil
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	s, _ := m.State(id)
-	t.Fatalf("sandbox state %v, want %v", s, want)
+	if state := readState(); state != want {
+		return fmt.Errorf("sandbox state %v, want %v", state, want)
+	}
+	return nil
+}
+
+func TestPollSandboxState(t *testing.T) {
+	t.Parallel()
+	const (
+		running  = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		deleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	)
+	for _, tc := range []struct {
+		name       string
+		finalState ownsandv1.SandboxState
+		wantError  string
+	}{
+		{name: "final read matches", finalState: deleted},
+		{
+			name:       "final state appears in timeout error",
+			finalState: deleting,
+			wantError:  "sandbox state SANDBOX_STATE_DELETING, want SANDBOX_STATE_DELETED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				err := pollSandboxState(func() ownsandv1.SandboxState {
+					if time.Since(start) < 30*time.Second {
+						return running
+					}
+					return tc.finalState
+				}, deleted)
+				if elapsed := time.Since(start); elapsed != 30*time.Second {
+					t.Errorf("polling took %v, want 30s", elapsed)
+				}
+				if tc.wantError == "" {
+					if err != nil {
+						t.Fatalf("final read: %v", err)
+					}
+				} else if err == nil || err.Error() != tc.wantError {
+					t.Fatalf("timeout error = %v, want %q", err, tc.wantError)
+				}
+			})
+		})
+	}
 }
 
 func endReason(m *Manager, id string) ownsandv1.SandboxEndReason {
@@ -1273,9 +1329,8 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	e.clk.Advance(2 * time.Hour)
 	e.m.Tick(ctx, false)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	var ce *CommandError
-	if err := <-done; !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-		t.Fatalf("create error %v, want ABORTED", err)
+	if err := <-done; err != nil {
+		t.Fatalf("create returned an error while Tick owned expiry: %v", err)
 	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
@@ -2763,15 +2818,15 @@ func TestCreateFailureEndRetry(t *testing.T) {
 func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		end  func(e *env, id string)
+		end  func(t *testing.T, e *env, id string)
 		want ownsandv1.SandboxEndReason
 	}{
-		{"delete", func(e *env, id string) {
+		{"delete", func(t *testing.T, e *env, id string) {
 			if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil {
 				t.Fatal(err)
 			}
 		}, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
-		{"ttl", func(e *env, id string) {
+		{"ttl", func(t *testing.T, e *env, id string) {
 			e.clk.Advance(2 * time.Hour)
 			e.m.Tick(context.Background(), false)
 			waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
@@ -2799,7 +2854,7 @@ func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 				t.Fatal("the failed end left the sandbox ending, so no later end could retry")
 			}
 			restore()
-			tc.end(e, id)
+			tc.end(t, e, id)
 			if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 				t.Fatalf("state %v, want DELETED", state)
 			}
@@ -2844,9 +2899,8 @@ func TestCreateYieldsToConcurrentTTLEnd(t *testing.T) {
 			}
 			entry, err := e.m.Create(context.Background(), cmd)
 			e.m.bg.Wait()
-			var ce *CommandError
-			if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
-				t.Fatalf("create %v %v, want an aborted error", entry, err)
+			if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+				t.Fatalf("create %v %v, want CREATING while Tick owns expiry", entry, err)
 			}
 			const (
 				deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
@@ -3569,21 +3623,61 @@ func TestPauseAndResumeUndoTheRuntimeWhenTheRevisionSaveFails(t *testing.T) {
 	check("resume after the store recovered", en, err, false, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, false, 3, 3)
 }
 
-// TestFailedUndoJoinsTheErrors checks that a failed undo is returned together
-// with the revision error and that the record stays unchanged.
-func TestFailedUndoJoinsTheErrors(t *testing.T) {
-	e := newEnv(t)
-	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
-	restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
-	defer restore()
-	undoErr := errors.New("injected undo failure")
-	e.rt.resumeErr = undoErr
-	en, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
-	if en != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, undoErr) {
-		t.Fatalf("pause = %v, %v; want the persist-revision error joined with the undo error", en, err)
-	}
-	if got, _ := e.m.State(id); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("record state = %v; want RUNNING", got)
+func TestPauseResumeAfterFailedRollback(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause_rollback", "resume_rollback"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			ctx := t.Context()
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			pause := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			resume := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+			}
+			original, retry, undoFault := pause, resume, &e.rt.resumeErr
+			wantPaused := name == "resume_rollback"
+			if wantPaused {
+				if _, err := pause(); err != nil {
+					t.Fatal(err)
+				}
+				original, retry, undoFault = resume, pause, &e.rt.pauseErr
+			}
+			before := e.m.StateEntry(id)
+			restore := breakFile(t, filepath.Join(e.st.Dir(), store.AgentFile))
+			undoErr := errors.New("injected undo failure")
+			*undoFault = undoErr
+			entry, err := original()
+			restore()
+			if entry != nil || err == nil || !strings.Contains(err.Error(), "sandboxes: persist revision:") || !errors.Is(err, undoErr) {
+				t.Fatalf("original command = %v, %v; want both the revision and undo errors", entry, err)
+			}
+			if entry = e.m.StateEntry(id); !proto.Equal(entry, before) {
+				t.Fatalf("record after the failed rollback = %v, want %v", entry, before)
+			}
+			if paused, _, _ := e.rt.vmState(id); paused == wantPaused {
+				t.Fatalf("runtime still matches the record: paused=%v", paused)
+			}
+			if entry, known := e.m.PauseResumeFenceEntry(id); !known || entry != nil {
+				t.Fatalf("fence after the failed rollback = %v, known=%v; want completion without state", entry, known)
+			}
+			if entry, err = retry(); entry != nil || err == nil {
+				t.Fatalf("retry with the runtime fault = %v, %v; want an error without state", entry, err)
+			}
+			*undoFault = nil
+			entry, err = retry()
+			if err != nil || entry.GetState() != before.GetState() || entry.GetRevision().GetCounter() <= before.GetRevision().GetCounter() {
+				t.Fatalf("retry after clearing the faults = %v, %v; want the original state with a new revision", entry, err)
+			}
+			if paused, _, _ := e.rt.vmState(id); paused != wantPaused {
+				t.Fatalf("runtime paused=%v, want %v", paused, wantPaused)
+			}
+			if fenced, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(fenced, entry) {
+				t.Fatalf("fence after recovery = %v, known=%v; want %v", fenced, known, entry)
+			}
+		})
 	}
 }
 

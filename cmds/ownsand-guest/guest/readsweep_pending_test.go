@@ -249,21 +249,26 @@ func TestReadBeginSettlesPendingRemovalFirst(t *testing.T) {
 	}
 
 	// The read_id is free again, but the old file still blocks its path.
-	_, err := m.begin("read-1", src)
-	if detailOf(err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
-		t.Fatalf("begin = %v, want unavailable", err)
+	e, err := m.begin("read-1", src)
+	if err != nil {
+		t.Fatal(err)
 	}
+	waitClosed(t, e.ready)
+	if detailOf(e.err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("preparation error = %v, want unavailable", e.err)
+	}
+	m.end("read-1", e)
 	if _, ok := m.entries["read-1"]; ok {
-		t.Fatal("begin registered an entry although the old removal is pending")
+		t.Fatal("failed preparation kept the read entry")
 	}
-	if strings.Contains(err.Error(), f.snap) {
-		t.Fatalf("error leaks the path: %v", err)
+	if strings.Contains(e.err.Error(), f.snap) {
+		t.Fatalf("error leaks the path: %v", e.err)
 	}
 
 	// Once the removal works, begin clears it and starts a new snapshot that
 	// a later sweep retry does not delete.
 	f.rm.fail = false
-	e, err := m.begin("read-1", src)
+	e, err = m.begin("read-1", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +288,60 @@ func TestReadBeginSettlesPendingRemovalFirst(t *testing.T) {
 	if !f.exists(t) {
 		t.Fatal("a sweep removed the live snapshot of the new read")
 	}
+}
+
+func TestReadKeepaliveAndCancelWhileRemovalPending(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(c *Config) { c.KeepaliveInterval = 20 * time.Millisecond })
+	m := h.srv.reads
+	src := filepath.Join(t.TempDir(), "source")
+	const payload = "fresh snapshot"
+	if err := os.WriteFile(src, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := readReq(t, src)
+	id := req.GetReadId()
+	snap := filepath.Join(m.dir, id)
+	if err := os.WriteFile(snap, []byte("old snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate, started, release := newReadPreparationGate(t)
+	defer release()
+	m.pending[id] = &readRemoval{path: snap, failed: true}
+	m.removeFile = func(path string) error {
+		gate()
+		return os.Remove(path)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s := h.open(ctx)
+	defer s.s.CloseRequest()
+	defer s.s.CloseResponse()
+	s.send(1, req)
+	waitStarted(t, started)
+	if f := s.recv(); f.GetFileReadEvent().GetKeepalive() == nil {
+		t.Fatalf("read while removal is blocked returned %v, want keepalive", f)
+	}
+
+	// A competing caller cannot bind the ID to a different path while
+	// admission owns the old snapshot.
+	competing := readReq(t, filepath.Join(t.TempDir(), "competing"))
+	competing.ReadId = id
+	if _, _, got := h.readAll(competing); got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("competing read returned %v, want unavailable", got)
+	}
+	cancel()
+	_ = s.s.CloseResponse()
+	h.waitReadCallsEnded(id)
+	// The reservation remains with the worker after the stream ends.
+	if _, _, got := h.readAll(competing); got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("competing read after cancellation returned %v, want unavailable", got)
+	}
+	release()
+	m.wg.Wait()
+	requireReadPayload(t, h, req, payload)
+	t.Log("received a keepalive and canceled before releasing removal; competing reads stayed unavailable and retry read the fresh snapshot")
 }
 
 func TestReadPreparationRetriesFailedRemoval(t *testing.T) {
@@ -363,6 +422,7 @@ func TestReadPreparationRetriesFailedRemoval(t *testing.T) {
 			if _, _, got := h.readAll(req); got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 				t.Fatalf("retry while removal fails returned %v, want unavailable", got)
 			}
+			h.waitReadCallsEnded(id)
 			m.wg.Wait()
 			if got := logs.String(); strings.Count(got, "remove read snapshot failed") != 1 ||
 				strings.Contains(got, filepath.Base(m.dir)) || strings.Contains(got, filepath.Base(path)) ||

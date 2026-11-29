@@ -25,6 +25,8 @@ service SandboxService {
   rpc PauseSandbox(PauseSandboxRequest) returns (PauseSandboxResponse);
   // Resume a paused sandbox. Waits up to 60 seconds for the agent result.
   rpc ResumeSandbox(ResumeSandboxRequest) returns (ResumeSandboxResponse);
+  // Read the sandbox committed for an unexpired key and matching create request.
+  rpc GetSandboxByCreateRequest(GetSandboxByCreateRequestRequest) returns (GetSandboxByCreateRequestResponse);
 }
 
 // Source of a sandbox: exactly one of the fields.
@@ -154,5 +156,14 @@ message ResumeSandboxRequest {
 }
 
 message ResumeSandboxResponse {
+  Sandbox sandbox = 1;
+}
+
+message GetSandboxByCreateRequestRequest {
+  // The original create request, including its organization and idempotency key.
+  CreateSandboxRequest create_request = 1;
+}
+
+message GetSandboxByCreateRequestResponse {
   Sandbox sandbox = 1;
 }

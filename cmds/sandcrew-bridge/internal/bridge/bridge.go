@@ -130,6 +130,9 @@ type Config struct {
 }
 
 func (c *Config) defaults() error {
+	if c.Logger == nil {
+		c.Logger = slog.New(slog.DiscardHandler)
+	}
 	if c.StateDir == "" {
 		return errors.New("bridge: no state directory")
 	}
@@ -145,9 +148,6 @@ func (c *Config) defaults() error {
 	if c.AgentStderr == nil {
 		c.AgentStderr = io.Discard
 	}
-	if c.Logger == nil {
-		c.Logger = slog.New(slog.DiscardHandler)
-	}
 	if c.Pins == nil {
 		p, err := pins.Load()
 		if err != nil {
@@ -156,11 +156,13 @@ func (c *Config) defaults() error {
 		c.Pins = p
 	}
 	if c.Install == nil {
+		environ := c.Environ
 		installer := &install.Installer{
 			AgentsDir: filepath.Join(c.StateDir, AgentsDirName),
 			Target:    c.Target,
 			Pins:      c.Pins,
 			Logger:    c.Logger,
+			Environ:   func() []string { return vendor.FilterEnv(environ) },
 		}
 		c.Install = installer.Install
 	}
@@ -230,6 +232,7 @@ type Bridge struct {
 	turnDone chan turnResult
 	fatal    chan struct{}
 	failOnce sync.Once
+	inputMu  sync.Mutex // orders input acceptance and protocol errors
 
 	mu         sync.Mutex
 	activity   sandcrewv1.AgentActivity
@@ -313,7 +316,9 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 
 	if b.inbox, err = inbox.New(filepath.Join(b.cfg.StateDir, InboxDirName)); err != nil {
 		b.logger.Error("inbox unusable", "error", err)
-		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the inbox directory cannot be created")
+		if !b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the inbox directory cannot be created") {
+			return ExitEventLogFailed
+		}
 		return ExitStartFailed
 	}
 	b.mu.Lock()
@@ -324,7 +329,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 }
 
 // startAgent runs the start sequence up to the first IDLE. It writes the
-// bridge_error of a failure and returns false with the exit code.
+// terminal event on failure or shutdown and returns false with the exit code.
 func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool) {
 	fail := func(kind sandcrewv1.BridgeErrorKind, message string) (ExitCode, bool) {
 		b.logger.Error("start failed", "error_kind", kind.String(), "error", message)
@@ -386,6 +391,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	info, err := a.Start(startCtx, b.cfg.Workspace)
 	cancel()
 	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
+			return b.stopAndReportExit(), false
+		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErrorMessage(err))
 	}
 	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentReady{AgentReady: &sandcrewv1.AgentReady{
@@ -468,19 +476,11 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 		case <-b.fatal:
 			return ExitEventLogFailed
 		case <-ctx.Done():
-			b.logger.Info("stopping the agent")
-			b.stopAgent()
-			select {
-			case <-b.agent.Done():
-			case <-time.After(stopTimeout):
-				b.logger.Warn("the agent did not stop in time")
-				return ExitAgentExited
-			}
-			return b.agentExited()
+			return b.stopAndReportExit()
 		case <-b.agent.Done():
 			return b.agentExited()
 		case result := <-b.turnDone:
-			b.finishTurn(result)
+			b.finishTurn(result, true)
 		case <-notified:
 			b.processInbox()
 		case <-ticker.C:
@@ -492,7 +492,22 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 	}
 }
 
+func (b *Bridge) stopAndReportExit() ExitCode {
+	b.logger.Info("stopping the agent")
+	if b.stopAndWait() {
+		return b.agentExited()
+	}
+	return ExitAgentExited
+}
+
 func (b *Bridge) agentExited() ExitCode {
+	// Done normally follows prompt completion. Take the result here when
+	// the exit case won the select, without waiting past the drain deadline.
+	select {
+	case result := <-b.turnDone:
+		b.finishTurn(result, false)
+	default:
+	}
 	exit := b.agent.Exit()
 	event := &sandcrewv1.AgentExited{}
 	if exit.Signal != "" {
@@ -514,16 +529,18 @@ func (b *Bridge) stopAgent() {
 }
 
 // stopAndWait stops the agent and waits until its process ended, at most
-// stopTimeout.
-func (b *Bridge) stopAndWait() {
+// stopTimeout. It reports whether the stopped agent's exit is available.
+func (b *Bridge) stopAndWait() bool {
 	if b.agent == nil {
-		return
+		return false
 	}
 	b.stopAgent()
 	select {
 	case <-b.agent.Done():
+		return true
 	case <-time.After(stopTimeout):
 		b.logger.Warn("the agent did not stop in time")
+		return false
 	}
 }
 
@@ -581,13 +598,16 @@ func (b *Bridge) emitConfigOptionsLocked() {
 
 // processInbox applies every inbox file in input_id order.
 func (b *Bridge) processInbox() {
+	if b.agent.InputClosed() {
+		return
+	}
 	items, err := b.inbox.List()
 	if err != nil {
 		b.logger.Warn("inbox list failed", "error", err)
 		return
 	}
 	for _, item := range items {
-		if b.failed() {
+		if b.failed() || b.agent.InputClosed() {
 			return
 		}
 		if b.log.HasInput(item.InputID) {
@@ -610,6 +630,10 @@ func (b *Bridge) processInbox() {
 			b.logger.Warn("keeping the inbox file after an event log failure", "input_id", item.InputID)
 			return
 		}
+		// Keep an input when the connection closed before its acceptance.
+		if b.agent.InputClosed() && !b.log.HasInput(item.InputID) {
+			return
+		}
 		b.remove(item)
 	}
 }
@@ -621,6 +645,11 @@ func (b *Bridge) remove(item inbox.Item) {
 }
 
 func (b *Bridge) accept(id string) bool {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
+	if b.agent.InputClosed() {
+		return false
+	}
 	b.logger.Info("input accepted", "input_id", id)
 	return b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}})
 }
@@ -653,7 +682,12 @@ func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 		}
 		b.startTurnLocked(in.Prompt.GetText())
 	case *sandcrewv1.BridgeInput_PermissionAnswer:
-		b.answerPermission(id, in.PermissionAnswer)
+		answer := in.PermissionAnswer
+		if answer.GetPermissionRequestId() == "" || answer.GetOptionId() == "" {
+			b.reject(id, malformed)
+			return
+		}
+		b.answerPermission(id, answer)
 	case *sandcrewv1.BridgeInput_CancelTurn:
 		b.cancelTurn(id)
 	case *sandcrewv1.BridgeInput_SetMode:
@@ -700,13 +734,14 @@ func (b *Bridge) startTurnLocked(text string) {
 	sent := make(chan struct{})
 	b.promptSent = sent
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	go func() {
-		stopReason, err := b.agent.Prompt(b.ctx, text, func() { close(sent) })
+	// Stopping the agent closes the ACP connection after it drains stdout.
+	// Keep the prompt alive through that drain when the bridge is canceled.
+	b.agent.Prompt(context.WithoutCancel(b.ctx), text, func() { close(sent) }, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
-	}()
+	})
 }
 
-func (b *Bridge) finishTurn(result turnResult) {
+func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	stopReason := normalize.StopReason(result.stopReason)
@@ -719,6 +754,9 @@ func (b *Bridge) finishTurn(result turnResult) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_TurnEnded{TurnEnded: &sandcrewv1.TurnEnded{StopReason: stopReason}}})
 	b.logger.Info("turn ended", "stop_reason", stopReason.String())
 	b.turnActive = false
+	if !allowFollowUp || b.ctx.Err() != nil || b.agent.InputClosed() {
+		return
+	}
 	if len(b.queue) > 0 {
 		next := b.queue[0]
 		b.queue = b.queue[1:]
@@ -1078,6 +1116,8 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 
 // ProtocolError implements agent.Handler.
 func (b *Bridge) ProtocolError(err error) {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
 	b.logger.Warn("ACP protocol error", "error_kind", "ACP_PROTOCOL_ERROR", "error", err)
 	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, err.Error())
 }
@@ -1117,8 +1157,13 @@ func startErrorMessage(err error) string {
 	var rpcErr *acp.RPCError
 	if errors.As(err, &rpcErr) {
 		message := rpcErr.Message
-		if len(message) > 200 {
-			message = message[:200]
+		remaining := 200
+		for end := range message {
+			if remaining == 0 {
+				message = message[:end]
+				break
+			}
+			remaining--
 		}
 		return fmt.Sprintf("the agent did not start its session: JSON-RPC error %d: %s", rpcErr.Code, message)
 	}

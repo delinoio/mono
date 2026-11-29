@@ -1537,6 +1537,30 @@ func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 	}
 }
 
+func TestSessionWaitBoundUsageErrors(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected request: %s", r.URL.Path)
+		return nil, errors.New("unexpected request")
+	})}
+
+	for _, command := range []struct{ name, arg, flag string }{
+		{"create", "linux", "--wait"},
+		{"wait", "session-id", "--timeout"},
+	} {
+		for _, value := range []string{"0", "0s", "0d", "", "soon"} {
+			args := []string{"session", command.name, command.arg, command.flag + "=" + value}
+			r := f.run("", args...)
+			if r.code != ExitUsage || r.stdout != "" ||
+				!strings.Contains(r.stderr, command.flag+":") || !strings.Contains(r.stderr, "duration") {
+				t.Errorf("sandrun %v = %d, stdout %q, stderr %q, want usage error for %s", args, r.code, r.stdout, r.stderr, command.flag)
+			}
+		}
+	}
+}
+
 func TestSessionCommands(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")

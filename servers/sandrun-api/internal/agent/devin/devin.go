@@ -32,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -94,9 +95,6 @@ func Register(hub *agent.Hub, opts Options) *Vendor {
 	}
 	if opts.ReleaseGrace == 0 {
 		opts.ReleaseGrace = DefaultReleaseGrace
-	}
-	if opts.WatchRefreshInterval == 0 {
-		opts.WatchRefreshInterval = defaultWatchRefreshInterval
 	}
 	v := &Vendor{hub: hub, opts: opts, log: hub.Service().Logger}
 	hub.AddVendor(v)
@@ -245,18 +243,26 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 			break
 		}
 	}
+	return v.watchQueue(ctx, w, c, outpost, cursor)
+}
+
+func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, outpost, cursor string) error {
 	q := url.Values{"outpost": {outpost}, "watch": {"true"}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	streamCtx, cancel := context.WithTimeout(ctx, v.opts.WatchRefreshInterval)
+	refresh := v.opts.WatchRefreshInterval
+	if refresh == 0 {
+		refresh = defaultWatchRefreshInterval
+	}
+	streamCtx, cancel := context.WithTimeout(ctx, refresh)
 	defer cancel()
 	watch := *c
 	if watch.HTTP == nil {
 		watch.HTTP = defaultWatchHTTP
 	}
 	watch.StreamErrorBodyTimeout = v.opts.WatchErrorBodyTimeout
-	err = watch.Stream(streamCtx, "watch_queue", "/opbeta/outposts/devins", q, nil, func(e vendorhttp.Event) error {
+	err := watch.Stream(streamCtx, "watch_queue", "/opbeta/outposts/devins", q, nil, func(e vendorhttp.Event) error {
 		var ev watchEvent
 		if err := json.Unmarshal(e.Data, &ev); err != nil || ev.Object.Metadata.SessionID == "" {
 			w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("event", e.Name))
@@ -330,7 +336,17 @@ func (v *Vendor) entry(ctx context.Context, c *vendorhttp.Client, sid string) (*
 	if err := c.Do(ctx, "get_queue_entry", http.MethodGet, "/opbeta/outposts/devins/"+url.PathEscape(sid), nil, nil, &e); err != nil {
 		return nil, err
 	}
-	return &e, nil
+	if e.Metadata.SessionID == "" || e.Metadata.SessionID != sid {
+		return nil, errors.New("DEVIN get_queue_entry: invalid queue entry: missing or mismatched session ID")
+	}
+	switch {
+	case e.Status.Phase == "pending" && e.Status.AcceptorID == "":
+		return &e, nil
+	case e.Status.Phase == "claimed" && strings.TrimSpace(e.Status.AcceptorID) != "" && strings.TrimSpace(e.Status.SessionStatus) != "":
+		return &e, nil
+	default:
+		return nil, errors.New("DEVIN get_queue_entry: invalid queue entry: incomplete or inconsistent status")
+	}
 }
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's

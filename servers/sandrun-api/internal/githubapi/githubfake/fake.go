@@ -12,11 +12,9 @@ package githubfake
 
 import (
 	"bytes"
-	"crypto"
+	"cmp"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,6 +28,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 // Fake is the fake GitHub.
@@ -45,7 +45,7 @@ type Fake struct {
 	mu            sync.Mutex
 	now           func() time.Time
 	installations map[int64]*Installation
-	tokens        map[string]int64 // installation token -> installation ID
+	tokens        map[string]installationToken
 	codes         map[string]string
 	userTokens    map[string]string // user token -> user
 	runners       map[int64]*Runner
@@ -58,8 +58,12 @@ type Fake struct {
 	TargetClient *http.Client
 	// FailDelete makes DeleteRunner answer this status (0: normal).
 	FailDelete int
+	// DeleteErrorHeaders supplies headers when FailDelete is set.
+	DeleteErrorHeaders http.Header
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
+	// FailInstallationToken makes token issuance answer this status (0: normal).
+	FailInstallationToken int
 	// FailInstallationLookup makes the installation lookup answer this status once.
 	FailInstallationLookup int
 	// JITGate, when set, runs before a generate-jitconfig call is served,
@@ -78,6 +82,11 @@ type Installation struct {
 	// Users can see the installation in GET /user/installations.
 	Users  []string
 	Groups []githubapi.RunnerGroup
+}
+
+type installationToken struct {
+	installationID int64
+	expiresAt      time.Time
 }
 
 // Runner is a registered fake runner.
@@ -106,7 +115,7 @@ func New(now func() time.Time) *Fake {
 	}
 	f := &Fake{
 		ClientID: "Iv23fakeclient", ClientSecret: "fake-client-secret", AppID: 4242, WebhookSecret: "fake-webhook-secret-0123456789",
-		PrivateKey: key, now: now, installations: map[int64]*Installation{}, tokens: map[string]int64{}, codes: map[string]string{},
+		PrivateKey: key, now: now, installations: map[int64]*Installation{}, tokens: map[string]installationToken{}, codes: map[string]string{},
 		userTokens: map[string]string{}, runners: map[int64]*Runner{}, nextRunner: 100, nextDelivery: 9000, calls: map[string]int{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -141,6 +150,11 @@ func (f *Fake) Update(fn func()) {
 
 // SetSuspended suspends or unsuspends an installation.
 func (f *Fake) SetSuspended(id int64, v bool) { f.Update(func() { f.installations[id].Suspended = v }) }
+
+// SetAccountLogin changes the login of an installation's account.
+func (f *Fake) SetAccountLogin(id int64, login string) {
+	f.Update(func() { f.installations[id].Account.Login = login })
+}
 
 // AddCode registers an OAuth code of user.
 func (f *Fake) AddCode(code, user string) { f.Update(func() { f.codes[code] = user }) }
@@ -227,31 +241,21 @@ func (f *Fake) verifyJWT(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {
 		return false
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if rsa.VerifyPKCS1v15(&f.PrivateKey.PublicKey, crypto.SHA256, digest[:], sig) != nil {
+	var claims jwt.Claims
+	if err := token.Claims(&f.PrivateKey.PublicKey, &claims); err != nil {
 		return false
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return false
-	}
-	var claims struct {
-		Iat, Exp int64
-		Iss      string
-	}
-	if json.Unmarshal(payload, &claims) != nil {
+	if claims.Issuer != f.ClientID || claims.Expiry == nil || claims.IssuedAt == nil {
 		return false
 	}
 	now := f.now().Unix()
-	return claims.Iss == f.ClientID && claims.Exp > now && claims.Exp-claims.Iat <= 600 && claims.Iat <= now
+	expiry, issuedAt := int64(*claims.Expiry), int64(*claims.IssuedAt)
+	// The time checks order the dates, so unsigned subtraction keeps their span exact.
+	return expiry > now && issuedAt <= now && uint64(expiry)-uint64(issuedAt) <= 600
 }
 
 // suspendedAt projects installation state into the API response with f.mu held.
@@ -312,11 +316,15 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": f.suspendedAt(inst)})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "account": inst.Account, "suspended_at": f.suspendedAt(inst)})
 	case r.Method == http.MethodPost && len(parts) == 4 && parts[0] == "app" && parts[1] == "installations" && parts[3] == "access_tokens":
 		count("create_installation_token")
 		if !f.verifyJWT(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "bad jwt"})
+			return
+		}
+		if status := f.FailInstallationToken; status != 0 {
+			writeJSON(w, status, map[string]string{"message": "token issuance failed"})
 			return
 		}
 		id, _ := strconv.ParseInt(parts[2], 10, 64)
@@ -330,8 +338,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		token := "ghs_fake_" + randomHex(8)
-		f.tokens[token] = id
-		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": f.now().Add(time.Hour).UTC().Format(time.RFC3339)})
+		expiresAt := f.now().Add(time.Hour).UTC().Truncate(time.Second)
+		f.tokens[token] = installationToken{installationID: id, expiresAt: expiresAt}
+		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt.Format(time.RFC3339)})
 	case len(parts) >= 4 && parts[0] == "orgs" && parts[2] == "actions":
 		f.serveOrg(w, r, parts[1], parts[3:])
 	case r.Method == http.MethodPost && p == "/login/oauth/access_token":
@@ -356,15 +365,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		var list []githubapi.Installation
 		for _, inst := range f.installations {
-			for _, u := range inst.Users {
-				if u == user {
-					entry := inst.Installation
-					entry.SuspendedAt = f.suspendedAt(inst)
-					list = append(list, entry)
-				}
+			if slices.Contains(inst.Users, user) {
+				entry := inst.Installation
+				entry.SuspendedAt = f.suspendedAt(inst)
+				list = append(list, entry)
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "installations": list})
+		slices.SortFunc(list, func(a, b githubapi.Installation) int { return cmp.Compare(a.ID, b.ID) })
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "installations": pageOf(r, list)})
 	case r.Method == http.MethodGet && p == "/app/hook/deliveries":
 		count("list_hook_deliveries")
 		if !f.verifyJWT(r) {
@@ -395,11 +403,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	id, ok := f.tokens[token]
-	if !ok {
+	issued, ok := f.tokens[token]
+	if !ok || !f.now().Before(issued.expiresAt) {
 		return nil, http.StatusUnauthorized
 	}
-	inst := f.installations[id]
+	inst := f.installations[issued.installationID]
 	if inst == nil || inst.Suspended {
 		return nil, http.StatusForbidden
 	}
@@ -431,7 +439,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	}
 	switch op {
 	case "list_runner_groups":
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(inst.Groups), "runner_groups": inst.Groups})
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(inst.Groups), "runner_groups": pageOf(r, inst.Groups)})
 	case "generate_jitconfig":
 		if f.FailJIT != 0 {
 			s := f.FailJIT
@@ -481,6 +489,9 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		x := f.runners[id]
 		switch {
 		case f.FailDelete != 0:
+			for name, values := range f.DeleteErrorHeaders {
+				w.Header()[name] = values
+			}
 			writeJSON(w, f.FailDelete, map[string]string{"message": "failed"})
 		case x == nil || !strings.EqualFold(x.Org, org):
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
@@ -493,6 +504,26 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 	}
+}
+
+func pageOf[T any](r *http.Request, items []T) []T {
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	perPage, _ := strconv.Atoi(q.Get("per_page"))
+	if perPage < 1 {
+		perPage = 30
+	}
+	perPage = min(perPage, 100)
+
+	// Bound the page before multiplying so a large page cannot overflow the offset.
+	if len(items) == 0 || page-1 > (len(items)-1)/perPage {
+		return []T{}
+	}
+	start := (page - 1) * perPage
+	return items[start : start+min(perPage, len(items)-start)]
 }
 
 func (f *Fake) listDeliveries(w http.ResponseWriter, r *http.Request) {

@@ -127,6 +127,7 @@ export function orgPath(id: OrgRouteId, organizationId: string): string {
 
 interface RouterValue {
   route: Route;
+  visitId: number;
   navigate: (path: string, options?: { replace?: boolean }) => void;
   isCurrentVisit: () => boolean;
 }
@@ -140,12 +141,13 @@ const RouterContext = createContext<RouterValue | undefined>(undefined);
 export function RouterProvider({ children }: { children: ReactNode }) {
   const [visit, setVisit] = useState(() => ({
     pathname: window.location.pathname,
+    id: 0,
   }));
   const currentVisit = useRef(visit);
   const updateVisit = useCallback((pathname: string) => {
     if (pathname === currentVisit.current.pathname) return;
     // Record each transition before React can batch a leave and return.
-    const nextVisit = { pathname };
+    const nextVisit = { pathname, id: currentVisit.current.id + 1 };
     currentVisit.current = nextVisit;
     setVisit(nextVisit);
   }, []);
@@ -171,6 +173,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       route: parseRoute(visit.pathname),
+      visitId: visit.id,
       navigate,
       isCurrentVisit: () =>
         currentVisit.current === visit &&

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -116,7 +115,7 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		(&Vendor{}).serve(t.Context(), w, listener)
+		(&Vendor{}).serve(t.Context(), t.Context(), w, listener)
 	}()
 	for range 2 {
 		// A pre-warming request exercises the real hook exchange without a store.
@@ -140,9 +139,17 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 			continue
 		}
 		failures++
+		var record struct {
+			RetryIn time.Duration `json:"retry_in"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if delay := record.RetryIn; delay < hookAcceptBackoffMin-hookAcceptBackoffMin/5 || delay > hookAcceptBackoffMin {
+			t.Errorf("retry_in = %s, want 4–5ms", delay)
+		}
 		for _, field := range []string{
 			`"level":"ERROR"`, `"agent_integration_id":"test-integration"`, syscall.EMFILE.Error(),
-			fmt.Sprintf(`"retry_in":%d`, hookAcceptBackoffMin.Nanoseconds()),
 		} {
 			if !strings.Contains(line, field) {
 				t.Errorf("accept log is missing %q: %s", field, line)
@@ -165,7 +172,7 @@ func TestClaudeHookAcceptClosed(t *testing.T) {
 		}
 		return nil, &net.OpError{Op: "accept", Net: "unix", Err: net.ErrClosed}
 	})
-	(&Vendor{}).serve(t.Context(), w, listener)
+	(&Vendor{}).serve(t.Context(), t.Context(), w, listener)
 	if attempts != 1 || logs.Len() != 0 {
 		t.Fatalf("closed listener: %d accepts and %q logs, want one accept and no logs", attempts, logs.String())
 	}
@@ -188,7 +195,7 @@ func TestClaudeHookAcceptBackoff(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			(&Vendor{}).serve(ctx, w, listener)
+			(&Vendor{}).serve(ctx, t.Context(), w, listener)
 		}()
 		synctest.Wait()
 		if len(attempts) != 1 {
@@ -196,20 +203,21 @@ func TestClaudeHookAcceptBackoff(t *testing.T) {
 		}
 		previous := <-attempts
 		for i, ms := range delays {
-			delay := ms * time.Millisecond
-			time.Sleep(delay - time.Nanosecond)
+			step := ms * time.Millisecond
+			earliest := step - step/5
+			time.Sleep(time.Until(previous.Add(earliest - time.Nanosecond)))
 			synctest.Wait()
 			if len(attempts) != 0 {
-				t.Fatalf("accept retried before the %s delay", delay)
+				t.Fatalf("accept retried before the minimum %s delay", earliest)
 			}
-			time.Sleep(time.Nanosecond)
+			time.Sleep(time.Until(previous.Add(step)))
 			synctest.Wait()
 			if len(attempts) != 1 {
 				t.Fatalf("got %d accept attempts at retry %d, want one", len(attempts), i+1)
 			}
 			retry := <-attempts
-			if got := retry.Sub(previous); got != delay {
-				t.Fatalf("retry %d followed after %s, want %s", i+1, got, delay)
+			if got := retry.Sub(previous); got < earliest || got > step {
+				t.Fatalf("retry %d followed after %s, want %s–%s", i+1, got, earliest, step)
 			}
 			previous = retry
 		}

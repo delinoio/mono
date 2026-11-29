@@ -11,13 +11,24 @@ import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 export const ORGANIZATION_CREATION_FIXTURE =
   "sandrun-e2e-organization-creation";
 
+export enum OrganizationCreationMode {
+  HoldList = "hold-list",
+  HoldCreate = "hold-create",
+  HoldCreateMissingOrganization = "hold-create-missing-organization",
+  FailCreate = "fail-create",
+  MissingOrganization = "missing-organization",
+  EmptyId = "empty-id",
+  MalformedId = "malformed-id",
+}
+
 export function organizationCreationFixture(
   mock: Transport,
-  mode: "hold-list" | "hold-create" | "fail-create",
+  mode: OrganizationCreationMode,
 ) {
   const organizations = createClient(OrganizationService, mock);
   const state = {
     createdId: "",
+    createCalls: 0,
     createPending: false,
     continuationPending: false,
   };
@@ -29,30 +40,48 @@ export function organizationCreationFixture(
   const continuationGate = new Promise<void>((resolve) => {
     releaseContinuation = resolve;
   });
-  let failNextCreate = mode === "fail-create";
+  let failNextCreate = mode === OrganizationCreationMode.FailCreate;
 
   const fixture = createRouterTransport((router) => {
     router.service(OrganizationService, {
       async createOrganization(request) {
+        state.createCalls++;
         if (failNextCreate) {
           failNextCreate = false;
           throw new ConnectError("Organization creation failed", Code.Internal);
         }
-        if (mode === "hold-create") {
+        if (
+          mode === OrganizationCreationMode.HoldCreate ||
+          mode === OrganizationCreationMode.HoldCreateMissingOrganization
+        ) {
           state.createPending = true;
           await createGate;
           state.createPending = false;
         }
         const response = await organizations.createOrganization(request);
-        state.createdId = response.organization!.organizationId;
-        return response;
+        const organization = response.organization!;
+        state.createdId = organization.organizationId;
+        switch (mode) {
+          case OrganizationCreationMode.MissingOrganization:
+          case OrganizationCreationMode.HoldCreateMissingOrganization:
+            return {};
+          case OrganizationCreationMode.EmptyId:
+            return { organization: { ...organization, organizationId: "" } };
+          case OrganizationCreationMode.MalformedId:
+            return {
+              organization: { ...organization, organizationId: "invalid-id" },
+            };
+          default:
+            return response;
+        }
       },
       async listOrganizations(request, { signal }) {
         const response = await organizations.listOrganizations(
           { ...request, pageToken: "" },
           { signal },
         );
-        if (mode !== "hold-list" || !state.createdId) return response;
+        if (mode !== OrganizationCreationMode.HoldList || !state.createdId)
+          return response;
 
         if (!request.pageToken) {
           return {

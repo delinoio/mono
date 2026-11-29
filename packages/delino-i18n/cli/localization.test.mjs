@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs, {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   generateKeyPair,
   SignJWT,
@@ -84,6 +97,177 @@ test("unchanged translations make no inference requests; changed sources are inc
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
 });
 
+test("failed catalog and state replacements leave readable JSON and can resume", async (t) => {
+  const { root } = await project(t);
+  const catalog = join(root, "i18n/messages/ko.json");
+  const state = join(root, "i18n/state.json");
+  await writeJson(catalog, { greeting: "Hand edited {name}" });
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    added: "New source",
+  });
+  if (process.platform !== "win32") {
+    await chmod(catalog, 0o640);
+    await chmod(state, 0o660);
+  }
+  const originalCatalog = await readFile(catalog, "utf8");
+  const originalState = await readFile(state, "utf8");
+  const rename = fs.rename;
+  const translate = async (_locale, input) => {
+    assert.deepEqual(input, { "messages/added": "New source" });
+    return { "messages/added": "Translated new source" };
+  };
+
+  for (const destination of [catalog, state]) {
+    const injected = t.mock.method(fs, "rename", async (from, to) => {
+      if (to === destination) throw new Error("Injected rename failure");
+      await rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        generate(await loadProject(root), translate),
+        /Injected rename failure/u,
+      );
+    } finally {
+      injected.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(await readFile(state, "utf8"), originalState);
+    if (destination === catalog) {
+      assert.equal(await readFile(catalog, "utf8"), originalCatalog);
+    } else {
+      assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), {
+        greeting: "Hand edited {name}",
+        added: "Translated new source",
+      });
+    }
+    assert.deepEqual((await readdir(join(root, "i18n/messages"))).sort(), [
+      "en.json",
+      "ko.json",
+    ]);
+    assert.deepEqual((await readdir(join(root, "i18n"))).sort(), [
+      "locales.json",
+      "messages",
+      "state.json",
+    ]);
+  }
+
+  assert.equal(await generate(await loadProject(root), translate), 1);
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  assert.deepEqual(JSON.parse(await readFile(catalog, "utf8")), {
+    greeting: "Hand edited {name}",
+    added: "Translated new source",
+  });
+  if (process.platform !== "win32") {
+    assert.equal((await stat(catalog)).mode & 0o777, 0o640);
+    assert.equal((await stat(state)).mode & 0o777, 0o660);
+  }
+});
+
+test("translate reports zero work for current targets without provider access", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+
+  const expectCurrent = (language) => {
+    const result = translate(...(language ? [language] : []));
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(result.stdout.trimEnd().split("\n").map(JSON.parse), [
+      {
+        event: "translations_up_to_date",
+        result: "passed",
+        ...(language ? { language } : {}),
+        units: 0,
+      },
+    ]);
+  };
+
+  expectCurrent();
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  assert.deepEqual(
+    (await inspect(await loadProject(root))).pending.map(
+      ({ locale }) => locale.lang,
+    ),
+    ["fr"],
+  );
+  expectCurrent("ko");
+  await assert.rejects(stat(join(home, ".config")), { code: "ENOENT" });
+
+  const invalid = translate("en");
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.deepEqual(JSON.parse(invalid.stderr), {
+    event: "localization_failed",
+    message: "Unknown target language.",
+  });
+
+  await writeJson(join(root, "i18n/messages/fr.json"), { obsolete: "Old" });
+  const obsolete = translate("ko");
+  assert.equal(obsolete.status, 1);
+  assert.equal(obsolete.stdout, "");
+  const failure = JSON.parse(obsolete.stderr);
+  assert.equal(failure.event, "localization_failed");
+  assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
+});
+
+test("offline check detects catalog whitespace changes and generation saves exact hashes", async (t) => {
+  const { root } = await project(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const original = "Hello {name}";
+  const statePath = join(root, "i18n/state.json");
+  assert.equal(check().status, 0);
+
+  for (const greeting of [
+    `\u00a0${original}`,
+    original,
+    `${original}\u00a0`,
+    original,
+    `${original}\r\nSecond line`,
+    `${original}\nSecond line`,
+  ]) {
+    await writeJson(join(root, "i18n/messages/en.json"), { greeting });
+    const stale = check();
+    assert.equal(stale.status, 1, stale.stderr);
+    assert.match(stale.stderr, /ko: messages\/greeting: source changed/u);
+    assert.equal(
+      await generate(await loadProject(root), async (_locale, input) => {
+        assert.deepEqual(input, { "messages/greeting": greeting });
+        return input;
+      }),
+      1,
+    );
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    assert.equal(
+      state.ko["messages/greeting"],
+      createHash("sha256").update(greeting).digest("hex"),
+    );
+    const current = check();
+    assert.equal(current.status, 0, current.stderr);
+  }
+});
+
 test("missing, invalid and obsolete translations fail offline validation", async (t) => {
   const data = await project(t);
   await writeJson(join(data.root, "i18n/messages/ko.json"), {
@@ -101,17 +285,109 @@ test("missing, invalid and obsolete translations fail offline validation", async
   );
 });
 
+test("registries require English before reading the source catalog", async (t) => {
+  const { root } = await project(t);
+  const path = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(path, "utf8"));
+  const englishOnlyKey = "englishOnly";
+  const englishCatalog = {
+    greeting: "Hello {name}",
+    [englishOnlyKey]: "English-only text",
+  };
+  await writeJson(join(root, "i18n/messages/en.json"), englishCatalog);
+  await writeJson(path, {
+    ...registry,
+    sourceOnly: { messages: [englishOnlyKey] },
+  });
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await rm(join(root, "i18n/messages/ko.json"));
+  for (const settings of [{}, { sourceOnly: { messages: [englishOnlyKey] } }]) {
+    await writeJson(path, { ...registry, ...settings, sourceLang: "ko" });
+    await assert.rejects(
+      loadProject(root),
+      /Registry source language must be en/u,
+    );
+  }
+});
+
+test("removed locales require explicit cleanup of translation state", async (t) => {
+  const { root } = await project(t);
+  const registryPath = join(root, "i18n/locales.json");
+  const statePath = join(root, "i18n/state.json");
+  const removedCatalogPath = join(root, "i18n/messages/pt-BR.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "pt-BR", label: "Portuguese" });
+  await writeJson(registryPath, registry);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const previousProject = await loadProject(root);
+  assert.deepEqual((await inspect(previousProject)).issues, []);
+  const originalState = await readFile(statePath, "utf8");
+  const removedCatalog = await readFile(removedCatalogPath, "utf8");
+
+  registry.locales.pop();
+  await writeJson(registryPath, registry);
+  const result = await inspect(await loadProject(root));
+  assert.equal(result.issues.length, 1);
+  assert.match(
+    result.issues[0],
+    /^pt-BR: obsolete translation state in i18n\/state\.json/u,
+  );
+  assert.deepEqual(result.pending, []);
+  await assert.rejects(
+    generate(
+      previousProject,
+      () => assert.fail("must not call inference"),
+      "ko",
+    ),
+    /pt-BR: obsolete translation state/u,
+  );
+  assert.equal(await readFile(statePath, "utf8"), originalState);
+  assert.equal(await readFile(removedCatalogPath, "utf8"), removedCatalog);
+
+  const { ko } = JSON.parse(originalState);
+  await writeJson(statePath, { ko });
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
+test("source plural forms require an other fallback", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "i18n/messages/en.json");
+  for (const category of ["zero", "one", "two", "few", "many"]) {
+    await writeJson(sourcePath, {
+      [`billing.calls.${category}`]: "{count} call",
+    });
+    await assert.rejects(
+      loadProject(root),
+      /Source plural group "billing\.calls" requires "billing\.calls\.other"\./u,
+    );
+  }
+
+  const messages = {
+    "billing.calls.one": "{count} call",
+    "billing.calls.other": "{count} calls",
+    "billing.requests.other": "{count} requests",
+    "billing.status.other": "Other",
+    "billing.title": "Billing",
+  };
+  await writeJson(sourcePath, messages);
+  const data = await loadProject(root);
+  assert.equal(data.units.length, Object.keys(messages).length);
+});
+
 test("new locales use registry entries and reject traversal or duplicate languages", async (t) => {
   const data = await project(t);
   const path = join(data.root, "i18n/locales.json");
   const registry = JSON.parse(await readFile(path, "utf8"));
-  registry.locales.push({ lang: "pt-BR", label: "Portuguese" });
-  await writeJson(path, registry);
-  let next = await loadProject(data.root);
-  assert.equal(
-    await generate(next, async (_locale, input) => input, "pt-BR"),
-    1,
+  registry.locales.push(
+    { lang: "pt-BR", label: "Portuguese" },
+    { lang: "zh-Hans", label: "Simplified Chinese" },
   );
+  await writeJson(path, registry);
+  const next = await loadProject(data.root);
+  const translate = async (_locale, input) => input;
+  assert.equal(await generate(next, translate, "pt-BR"), 1);
+  assert.equal(await generate(next, translate, "zh-Hans"), 1);
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
   registry.locales.push({ lang: "../../secret", label: "Invalid" });
   await writeJson(path, registry);
@@ -120,6 +396,23 @@ test("new locales use registry entries and reject traversal or duplicate languag
   registry.locales.push(registry.locales[0]);
   await writeJson(path, registry);
   await assert.rejects(loadProject(data.root), /Invalid or duplicate/u);
+});
+
+test("registry rejects tags that Intl cannot use before reading catalogs", async (t) => {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "en-12", label: "Invalid" },
+    ],
+  });
+  await writeJson(join(root, "i18n/messages/en-12.json"), {
+    greeting: "Hello",
+  });
+  await assert.rejects(loadProject(root), {
+    message: "Invalid language tag in registry: en-12",
+  });
 });
 
 test("failed inference or invalid output does not write translations or fingerprints", async (t) => {
@@ -189,10 +482,402 @@ test("Markdown protects code, placeholders, links, heading structure and YAML se
   );
 });
 
+test("Markdown protects full inline destinations, definitions and autolinks", () => {
+  for (const link of [
+    "[Guide](https://example.test/guide_(notes)/original)",
+    "[Guide](https://example.test/guide_(a(b))/original)",
+    String.raw`[Guide](https://example.test/guide\)/original "A title with ())")`,
+    "[Guide](<https://example.test/guide_(notes)/original> 'Title')",
+    "[Guide](/original)",
+    "![Guide](/original)",
+    "[![Guide](</original>)](/guide)",
+    "[Guide][ref]\n\n[ref]: https://example.test/original",
+    "[Guide] <https://example.test/original>",
+  ]) {
+    const translated = link.replace("[Guide]", "[Translated]");
+    validateTranslation(link, translated, true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          link,
+          translated.replace("/original", "/changed"),
+          true,
+        ),
+      /protected links/u,
+      link,
+    );
+  }
+});
+
+test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
+  const { root } = await project(t);
+  const url = "https://example.test/guide?q=1#start";
+  const otherUrl = "http://[::1]:8080/FAQ_(notes)";
+  const english = `Visit ${url} and (${otherUrl}).`;
+  const korean = `먼저 「${otherUrl}」, 다음은 (${url})!`;
+  const markdown = (description, body, route) =>
+    [
+      "---",
+      `description: "${description}"`,
+      "---",
+      "",
+      body,
+      "",
+      `[Guide](${route}) [External](https://example.test/explicit)`,
+      "",
+      "`https://example.test/code`",
+      "",
+    ].join("\n");
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const sourcePage = join(root, "docs/en/guide.md");
+  const targetPage = join(root, "docs/ko/guide.md");
+  const targetCatalog = join(root, "i18n/messages/ko.json");
+  const state = join(root, "i18n/state.json");
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const generateKorean = async (message, description, body) =>
+    generate(await loadProject(root), async (_locale, input) =>
+      "messages/greeting" in input
+        ? { "messages/greeting": message }
+        : { "docs/guide.md": markdown(description, body, "/guide/") },
+    );
+
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePage, markdown(english, english, "/guide/"));
+  await writeJson(join(root, "i18n/messages/en.json"), { greeting: english });
+  const before = await Promise.all(
+    [targetCatalog, state].map((path) => readFile(path, "utf8")),
+  );
+  const invalidTranslations = [
+    korean.replace("/guide?", "/other?"),
+    korean.replace("q=1", "q=2"),
+    korean.replace("#start", "#end"),
+    korean.replace(url, "생략"),
+    `${korean} ${url}`,
+  ];
+  for (const invalid of invalidTranslations) {
+    await assert.rejects(
+      generateKorean(invalid, invalid, korean),
+      /protected bare URLs/u,
+    );
+    await assert.rejects(
+      generateKorean(invalid, korean, invalid),
+      /protected bare URLs/u,
+    );
+  }
+  await assert.rejects(stat(targetPage), { code: "ENOENT" });
+  assert.deepEqual(
+    await Promise.all(
+      [targetCatalog, state].map((path) => readFile(path, "utf8")),
+    ),
+    before,
+  );
+
+  assert.equal(await generateKorean(korean, korean, korean), 2);
+  const currentPage = markdown(korean, korean, "/ko/guide/");
+  assert.equal(await readFile(targetPage, "utf8"), currentPage);
+  const current = check();
+  assert.equal(current.status, 0, current.stderr);
+
+  for (const invalid of invalidTranslations) {
+    for (const [message, description, body] of [
+      [invalid, korean, korean],
+      [korean, invalid, korean],
+      [korean, korean, invalid],
+    ]) {
+      await writeJson(targetCatalog, { greeting: message });
+      await writeFile(targetPage, markdown(description, body, "/ko/guide/"));
+      const failed = check();
+      assert.equal(failed.status, 1, failed.stdout);
+      assert.match(failed.stderr, /Translation changed protected bare URLs/u);
+    }
+  }
+});
+
+test("offline check preserves the sequence of Markdown heading levels", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await mkdir(join(root, "docs/ko"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const fence = "   ~~~md\n   # Example\n   Example\n   ===\n   ~~~\n";
+  const source = `${fence}---\n\nTitle\n===\n\n   ## Section\n\n### Details\n`;
+  await writeFile(sourcePath, source);
+  await writeJson(join(root, "i18n/state.json"), {
+    ko: {
+      "messages/greeting": fingerprint("Hello {name}"),
+      "docs/index.md": fingerprint(source),
+    },
+  });
+
+  // Moving the thematic break and fence must not change the heading sequence.
+  const target = `제목\n===\n\n   ## 구역\n\n### 세부 정보\n\n${fence}* * *\n`;
+  await writeFile(targetPath, target);
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /translations_checked/u);
+
+  for (const [from, to] of [
+    ["제목\n===", "제목\n---"],
+    ["   ## 구역", "   ### 구역"],
+    ["\n### 세부 정보", "\n## 세부 정보"],
+    ["   ## 구역\n\n### 세부 정보", "   ### 구역\n\n## 세부 정보"],
+  ]) {
+    await writeFile(targetPath, target.replace(from, to));
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stdout);
+    assert.match(
+      invalid.stderr,
+      /Translation changed protected heading structure/u,
+    );
+  }
+});
+
+test("Markdown counts empty ATX headings and multiline Setext headings", () => {
+  const source = "##\r\n\r\nFirst line\r\nSecond line\r\n  -\r\n";
+  validateTranslation(source, "  ## 제목\n\n두 줄\n제목\n  ---\n", true);
+  assert.throws(
+    () =>
+      validateTranslation(source, "##\n\nFirst line\nSecond line\n  =\n", true),
+    /protected heading structure/u,
+  );
+  validateTranslation(
+    "    # Example\n\n> Quote\n---\n",
+    "    ## Example\n\n- Item\n---\n",
+    true,
+  );
+});
+
+test("generation and the offline check protect indented and nested Markdown fences", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const containers = [
+    { intro: "", opener: "", padding: "" },
+    { intro: "", opener: " ", padding: " " },
+    { intro: "", opener: "  ", padding: "  " },
+    { intro: "", opener: "   ", padding: "   " },
+    { intro: "100. List item\n\n", opener: "     ", padding: "     " },
+    { intro: "> Quotation\n>\n", opener: ">   ", padding: "> " },
+    { intro: "", opener: "> - > ", padding: ">   > " },
+  ];
+  const before = "[Before](/guide/)\n\n";
+  const localizedBefore = "[Before](/ko/guide/)\n\n";
+  const after = "[After](/guide_(notes)/original)\n";
+  const blocks = [];
+  for (const { intro, opener, padding } of containers) {
+    for (const marker of ["```", "~~~"]) {
+      const opening = marker + marker[0];
+      const line = `${padding}value = 1`;
+      const block = [
+        `${opener}${opening}md`,
+        line,
+        `${padding}# Literal heading`,
+        `${padding}[Literal](/guide/)`,
+        `${padding}${marker}`,
+        `${padding}[Still literal](/guide/)`,
+        `${padding}${opening}${marker[0]}  `,
+      ].join("\r\n");
+      blocks.push({ text: `${intro}${block}\n\n`, line });
+    }
+  }
+  const prose = [before, ...blocks.map(({ text }) => text), after].join("");
+  const expected = prose
+    .replace(before, localizedBefore)
+    .replace(after, "[After](/ko/guide_(notes)/original)\n");
+  await writeFile(sourcePath, prose);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(await readFile(targetPath, "utf8"), expected);
+  const intact = check();
+  assert.equal(intact.status, 0, intact.stderr);
+
+  let offset = localizedBefore.length;
+  for (const { text, line } of blocks) {
+    const changed = text.replace(line, line.replace("1", "2"));
+    await writeFile(
+      targetPath,
+      expected.slice(0, offset) +
+        changed +
+        expected.slice(offset + text.length),
+    );
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(invalid.stderr, /Translation changed protected code blocks/u);
+    offset += text.length;
+  }
+
+  await writeFile(targetPath, expected.replace("/original)", "/changed)"));
+  const invalidLink = check();
+  assert.equal(invalidLink.status, 1, invalidLink.stderr);
+  assert.match(invalidLink.stderr, /Translation changed protected links/u);
+});
+
+test("generation and the offline check preserve multiline spans after escaped backticks", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  const source = [
+    "An escaped \\` precedes `first line",
+    "literal one [Example](/guide/)`.",
+    "",
+    "An escaped \\``` leaves a two-backtick opener",
+    "literal two [Example](/guide/) ` \\``.",
+    "",
+    "See [Guide](/guide/).",
+    "",
+  ].join("\n");
+  const expected = source.replace("[Guide](/guide/)", "[Guide](/ko/guide/)");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePath, source);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(await readFile(targetPath, "utf8"), expected);
+
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  for (const line of ["literal one", "literal two"]) {
+    await writeFile(targetPath, expected.replace(line, "changed"));
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(invalid.stderr, /Translation changed protected code spans/u);
+  }
+  await writeFile(targetPath, expected);
+  const intact = check();
+  assert.equal(intact.status, 0, intact.stderr);
+});
+
+test("fenced boundaries isolate multiline code spans and adjacent prose", () => {
+  const source = [
+    "Unmatched ` [Before](/guide/)",
+    "~~~md",
+    "`[Literal](/guide/)",
+    "# Literal heading",
+    "~~~~",
+    "[After](/guide/)",
+    "",
+    "Inline ``[Multiline]",
+    "[Still literal](/guide/) ` literal`` and [Prose](/guide/).",
+  ].join("\n");
+  const localized = source
+    .replace("[Before](/guide/)", "[Before](/ko/guide/)")
+    .replace("[After](/guide/)", "[After](/ko/guide/)")
+    .replace("[Prose](/guide/)", "[Prose](/ko/guide/)");
+  assert.equal(localizeLinks(source, "ko", "en"), localized);
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        source.replace("literal``", "changed``"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+
+  const headings = "   ~~~\n## Literal\n   ~~~\n";
+  validateTranslation(headings + "# Before\n", "# After\n" + headings, true);
+
+  const unclosedQuote = "> ~~~md\n> [Literal](/guide/)\n[After](/guide/)\n";
+  assert.equal(
+    localizeLinks(unclosedQuote, "ko", "en"),
+    unclosedQuote.replace("[After](/guide/)", "[After](/ko/guide/)"),
+  );
+});
+
+test("Markdown frontmatter preserves sequence and mapping shapes", () => {
+  const source = `---
+features:
+  - title: Fast
+    link: https://example.com
+    description: "Read https://example.test/guide"
+    options:
+      - {}
+    badges: []
+    metadata: {}
+---
+`;
+  const target = source.replace("Fast", "빠름").replace("Read", "읽기");
+  validateTranslation(source, target, true);
+  for (const [from, to] of [
+    ["- title: 빠름", "0:\n    title: 빠름"],
+    ["- {}", "0: {}"],
+    ["    badges: []\n", ""],
+    ["metadata: {}", "metadata: []"],
+    ["https://example.com", "https://example.org"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, target.replace(from, to), true),
+      /protected frontmatter/u,
+    );
+  }
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        target.replace(
+          "https://example.test/guide",
+          "https://example.test/help",
+        ),
+        true,
+      ),
+    /protected bare URLs/u,
+  );
+});
+
+test("Markdown frontmatter preserves timestamps and quoted dates", () => {
+  const source = `---
+title: News
+date: 2026-11-28
+quoted: "2026-11-28"
+items:
+  - updated: 2026-11-29
+---
+`;
+  const target = source.replace("News", "소식");
+  validateTranslation(source, target, true);
+  for (const [from, to] of [
+    ["date: 2026-11-28", "date: 2025-01-02"],
+    ["date: 2026-11-28\n", ""],
+    ["date: 2026-11-28", 'date: "2026-11-28"'],
+    ['quoted: "2026-11-28"', "quoted: 2026-11-28"],
+    ['quoted: "2026-11-28"', 'quoted: "2025-01-02"'],
+    ["updated: 2026-11-29", "updated: 2026-11-30"],
+    ["- updated: 2026-11-29", "- {}"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, target.replace(from, to), true),
+      /protected frontmatter/u,
+    );
+  }
+});
+
 test("generation discovers new Markdown pages and detects missing translated pages", async (t) => {
   const data = await project(t);
   const source = "# Guide\n\nRead [Services](/services/).\n";
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(join(data.root, "docs/en/guide"), { recursive: true });
   await writeFile(join(data.root, "docs/en/guide/start.md"), source);
   let next = await loadProject(data.root);
@@ -208,8 +893,42 @@ test("generation discovers new Markdown pages and detects missing translated pag
   const outputPath = join(data.root, "docs/ko/guide/start.md");
   assert.match(await readFile(outputPath, "utf8"), /\/ko\/services\//u);
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+  for (const formattedSource of [
+    `\n${source}\n`,
+    source.replaceAll("\n", "\r\n"),
+  ]) {
+    await writeFile(join(data.root, "docs/en/guide/start.md"), formattedSource);
+    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+  }
   await rm(outputPath);
   assert.equal((await inspect(await loadProject(data.root))).pending.length, 1);
+});
+
+test("generation preserves literal catalog paths and localizes Markdown links", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    settings: "link: /settings",
+    percent: "link: /settings/%",
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(
+    join(root, "docs/en/index.md"),
+    "# Guide\n\n[Settings](/settings)\n",
+  );
+
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 3);
+  const catalog = JSON.parse(
+    await readFile(join(root, "i18n/messages/ko.json"), "utf8"),
+  );
+  assert.equal(catalog.settings, "link: /settings");
+  assert.equal(catalog.percent, "link: /settings/%");
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    "# Guide\n\n[Settings](/ko/settings)\n",
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
 
 test("authorization uses stable host, PKCE and issued registration on return", () => {
@@ -454,10 +1173,14 @@ test("refresh rotates tokens atomically and lock excludes concurrent operations"
   });
 });
 
-function events(items, split = 3) {
+function events(items, { split = 3, lineEnding = "\r\n" } = {}) {
   const body = items
-    .map((item) => `data: ${JSON.stringify(item)}\r\n\r\n`)
+    .map((item) => `data: ${JSON.stringify(item)}${lineEnding.repeat(2)}`)
     .join("");
+  return streamResponse(body, split);
+}
+
+function streamResponse(body, split) {
   const bytes = new TextEncoder().encode(body);
   return new Response(
     new ReadableStream({
@@ -477,34 +1200,48 @@ const completed = (text) => ({
   },
 });
 
-test("stream accepts completed output across arbitrary UTF-8 and CRLF boundaries", async () => {
-  assert.equal(
-    await completedText(
-      events([
-        { type: "response.output_text.delta", delta: "Partial" },
-        completed("Translation \uD55C\uAE00"),
-      ]),
-    ),
-    "Translation \uD55C\uAE00",
-  );
+test("stream accepts LF, CRLF and CR with line endings and UTF-8 split across chunks", async () => {
+  const translation = "Translation \uD55C\uAE00";
+  for (const lineEnding of ["\n", "\r\n", "\r"]) {
+    const body = [
+      'data: {"type":"response.completed",',
+      `data: "response":${JSON.stringify(completed(translation).response)}}`,
+      "",
+      "",
+    ].join(lineEnding);
+    assert.equal(await completedText(streamResponse(body, 1)), translation);
+  }
+});
+
+test("stream waits for a blank line before dispatching a completed event", async () => {
+  for (const lineEnding of ["", "\n", "\r\n", "\r"]) {
+    const body = `data: ${JSON.stringify(completed("Translation"))}${lineEnding}`;
+    await assert.rejects(
+      completedText(streamResponse(body, 1)),
+      /without response.completed/u,
+    );
+  }
 });
 
 test("stream falls back to output items when the completed event has empty output", async () => {
   assert.equal(
     await completedText(
-      events([
-        {
-          type: "response.output_item.done",
-          item: {
-            type: "message",
-            content: [{ type: "output_text", text: "Item \uD55C\uAE00" }],
+      events(
+        [
+          {
+            type: "response.output_item.done",
+            item: {
+              type: "message",
+              content: [{ type: "output_text", text: "Item \uD55C\uAE00" }],
+            },
           },
-        },
-        {
-          type: "response.completed",
-          response: { status: "completed", output: [] },
-        },
-      ]),
+          {
+            type: "response.completed",
+            response: { status: "completed", output: [] },
+          },
+        ],
+        { lineEnding: "\r", split: 1 },
+      ),
     ),
     "Item \uD55C\uAE00",
   );
@@ -518,7 +1255,10 @@ test("stream rejects truncation, errors after deltas, incomplete responses and r
     /without response.completed/u,
   );
   for (const type of ["response.failed", "response.incomplete", "error"])
-    await assert.rejects(completedText(events([{ type }])), /incomplete/u);
+    await assert.rejects(
+      completedText(events([{ type }], { lineEnding: "\r", split: 1 })),
+      /incomplete/u,
+    );
   await assert.rejects(completedText(events([completed("")])), /empty/u);
   await assert.rejects(
     completedText(

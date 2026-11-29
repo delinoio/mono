@@ -55,9 +55,12 @@ type Conn struct {
 	// export) store it to tell later channels from the one they belong to.
 	ID string
 
-	out    chan *ownsandv1.AgentEnvelope
-	ctx    context.Context
-	cancel context.CancelCauseFunc
+	out chan *ownsandv1.AgentEnvelope
+	// Each token represents a reserved or queued envelope. A writer frees
+	// its slot when it takes the envelope from out.
+	occupied chan struct{}
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
 	// queueFullWait is the bounded wait of Send on a full queue.
 	queueFullWait time.Duration
 	// reconciled is set when the server applied the reconnection state
@@ -89,8 +92,24 @@ func (c *Conn) Done() <-chan struct{} { return c.ctx.Done() }
 // Close closes the channel with cause.
 func (c *Conn) Close(cause error) { c.cancel(cause) }
 
-// Outbound returns the queue that the channel writer drains.
-func (c *Conn) Outbound() <-chan *ownsandv1.AgentEnvelope { return c.out }
+// ReceiveOutbound waits for the next envelope or returns false when the
+// connection closes. A nil envelope is valid and tells the writer to close.
+func (c *Conn) ReceiveOutbound() (*ownsandv1.AgentEnvelope, bool) {
+	// Prefer closure if it is already visible, even when envelopes remain.
+	if c.ctx.Err() != nil {
+		return nil, false
+	}
+	select {
+	case env := <-c.out:
+		<-c.occupied
+		return env, true
+	case <-c.Done():
+		return nil, false
+	}
+}
+
+// PendingOutbound returns the number of queued envelopes.
+func (c *Conn) PendingOutbound() int { return len(c.out) }
 
 // Reconciled reports whether the state report was applied.
 func (c *Conn) Reconciled() bool { return c.reconciled.Load() }
@@ -106,42 +125,62 @@ func (c *Conn) SetReconciled() { c.reconciled.Store(true) }
 // caller (the channel handler or the shared control event worker) is never
 // blocked by a stalled agent beyond that wait.
 func (c *Conn) Send(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
-	select {
-	case <-c.ctx.Done():
-		return ErrChannelClosed
-	default:
-	}
-	// A caller whose context already ended gets its error even when the
-	// queue has room, so the envelope is never queued for a request that
-	// stopped waiting for the result. select picks among ready cases at
-	// random, so the enqueue below needs this explicit check.
-	if err := ctx.Err(); err != nil {
+	return c.send(ctx, func() error {
+		if err := c.sendError(ctx); err != nil {
+			return err
+		}
+		c.out <- env
+		return nil
+	})
+}
+
+// send reserves queue capacity before running publish. A successful publish
+// transfers the slot to the writer, which releases it when it reads the envelope.
+func (c *Conn) send(ctx context.Context, publish func() error) error {
+	if err := c.sendError(ctx); err != nil {
 		return err
 	}
-	if c.trySend(env) {
-		return nil
-	}
-	timer := time.NewTimer(c.queueFullWait)
-	defer timer.Stop()
 	select {
-	case c.out <- env:
-		return nil
-	case <-c.ctx.Done():
-		return ErrChannelClosed
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		// Close keeps the first cause, so an earlier close reason wins.
-		c.Close(ErrQueueFull)
-		return ErrQueueFull
+	case c.occupied <- struct{}{}:
+	default:
+		timer := time.NewTimer(c.queueFullWait)
+		defer timer.Stop()
+		select {
+		case c.occupied <- struct{}{}:
+		case <-c.Done():
+			return ErrChannelClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			if err := c.sendError(ctx); err != nil {
+				return err
+			}
+			// Close keeps the first cause, so an earlier close reason wins.
+			c.Close(ErrQueueFull)
+			return ErrQueueFull
+		}
 	}
+
+	if err := publish(); err != nil {
+		<-c.occupied
+		return err
+	}
+	return nil
+}
+
+func (c *Conn) sendError(ctx context.Context) error {
+	if c.ctx.Err() != nil {
+		return ErrChannelClosed
+	}
+	return ctx.Err()
 }
 
 // trySend queues env only when there is room. The caller checks whether
 // the channel is closed.
 func (c *Conn) trySend(env *ownsandv1.AgentEnvelope) bool {
 	select {
-	case c.out <- env:
+	case c.occupied <- struct{}{}:
+		c.out <- env
 		return true
 	default:
 		return false
@@ -326,7 +365,8 @@ func (h *Hub) register(parent context.Context, deviceID, orgID string) *Conn {
 	h.gen++
 	c := &Conn{
 		DeviceID: deviceID, OrganizationID: orgID, Generation: h.gen, ID: id,
-		out: make(chan *ownsandv1.AgentEnvelope, outboundQueue), ctx: ctx, cancel: cancel,
+		out: make(chan *ownsandv1.AgentEnvelope, outboundQueue), occupied: make(chan struct{}, outboundQueue),
+		ctx: ctx, cancel: cancel,
 		queueFullWait: h.QueueFullWait, updateLock: make(chan struct{}, 1), configLock: make(chan struct{}, 1),
 	}
 	old := h.conns[deviceID]
@@ -402,6 +442,29 @@ func (h *Hub) CloseIfCurrent(c *Conn, cause error) bool {
 	}
 	c.Close(cause)
 	return true
+}
+
+// SendWithAdmission waits for a queue slot before calling admit. The callback
+// calls publish once, under its own state guard, and returns publish's result.
+// Publish queues without waiting and checks that c is still the current channel.
+func (h *Hub) SendWithAdmission(ctx context.Context, c *Conn, env *ownsandv1.AgentEnvelope, admit func(publish func() error) error) error {
+	return c.send(ctx, func() error {
+		if err := c.sendError(ctx); err != nil {
+			return err
+		}
+		return admit(func() error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.conns[c.DeviceID] != c {
+				return ErrChannelClosed
+			}
+			if err := c.sendError(ctx); err != nil {
+				return err
+			}
+			c.out <- env
+			return nil
+		})
+	})
 }
 
 // TrySend queues env immediately on the current channel of the given

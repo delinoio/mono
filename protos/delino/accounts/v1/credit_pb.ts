@@ -202,7 +202,8 @@ export type Subscription = Message<"delino.accounts.v1.Subscription"> & {
   status: SubscriptionStatus;
 
   /**
-   * True when the subscription ends at current_period_end.
+   * True when cancellation is scheduled for current_period_end.
+   * The current status can still be PAST_DUE.
    *
    * @generated from field: bool cancel_at_period_end = 2;
    */
@@ -922,16 +923,20 @@ export enum SubscriptionStatus {
   NONE = 1,
 
   /**
-   * StartSubscription created a checkout transaction, and no verified
-   * webhook confirmed the first payment yet.
+   * StartSubscription created a checkout transaction. The server is waiting
+   * for a verified webhook that confirms the recorded checkout. See
+   * StartSubscription for the events that can activate it.
    *
    * @generated from enum value: SUBSCRIPTION_STATUS_PENDING = 2;
    */
   PENDING = 2,
 
   /**
-   * The subscription is paid for the current period. It stays ACTIVE until
-   * current_period_end also when cancel_at_period_end is true.
+   * The server considers the subscription active. A verified
+   * subscription.created can activate a checkout before the server posts
+   * its credit grant. A completed checkout with no eligible credit also has
+   * no grant. A scheduled cancellation keeps the subscription ACTIVE until
+   * current_period_end.
    *
    * @generated from enum value: SUBSCRIPTION_STATUS_ACTIVE = 3;
    */
@@ -971,7 +976,8 @@ export enum LedgerEntryKind {
   UNSPECIFIED = 0,
 
   /**
-   * Credit of 10 USD from a paid subscription period. Positive amount.
+   * Positive credit from an eligible USD subscription payment. The grant is
+   * the smaller of 10 USD and the tax-exclusive amount paid after discounts.
    *
    * @generated from enum value: LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT = 1;
    */
@@ -1065,13 +1071,18 @@ export const CreditService: GenService<{
    * Start the 10 USD per month subscription. Owner and admin only.
    * accounts-api creates a Paddle checkout transaction for the subscription
    * price with the billing account ID in its custom data and returns its ID
-   * for Paddle.js checkout. The subscription becomes ACTIVE only after the
-   * verified payment webhook.
+   * for Paddle.js checkout. Either verified Paddle event can activate a
+   * pending checkout: subscription.created with the recorded checkout
+   * transaction ID and status active or trialing, or transaction.completed
+   * for the recorded checkout with the subscription price and a subscription
+   * ID. The server posts eligible credit when it processes the payment event.
    * While the subscription is PENDING and has a stored checkout, the call
    * reuses the checkout if Paddle confirms it is payable. If Paddle confirms
    * the checkout is canceled or missing, the call returns a new checkout ID.
-   * An inconclusive lookup or a payment awaiting the verified webhook returns
-   * retryable `unavailable` and preserves the pending checkout.
+   * An inconclusive lookup returns retryable `unavailable` and preserves
+   * the pending checkout. A lookup that returns paid or completed while
+   * the subscription is still PENDING does the same. The server waits for
+   * a verified webhook that confirms the recorded checkout.
    * Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
    *
    * @generated from rpc delino.accounts.v1.CreditService.StartSubscription
@@ -1082,10 +1093,11 @@ export const CreditService: GenService<{
     output: typeof StartSubscriptionResponseSchema;
   },
   /**
-   * Cancel the subscription at the end of the paid period. Owner and admin
-   * only. The subscription stays ACTIVE until current_period_end. Calling it
-   * again while a cancellation is scheduled changes nothing. Fails with
-   * `failed_precondition` unless the status is ACTIVE or PAST_DUE.
+   * Schedule cancellation at the end of the paid period. Owner and admin only.
+   * The response reports the cancellation schedule and current status separately.
+   * The status can remain PAST_DUE. A repeated call changes nothing while
+   * cancellation is scheduled. Fails with `failed_precondition` unless the
+   * status is ACTIVE or PAST_DUE.
    *
    * @generated from rpc delino.accounts.v1.CreditService.CancelSubscription
    */

@@ -25,7 +25,8 @@ import (
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
 //   - "wait": ends the turn with end_turn after release is closed.
-//   - "exit": ends the process with exit code 7.
+//   - "close stdout": closes stdout after release and keeps running.
+//   - "exit": sends a final update and ends the process with exit code 7.
 //   - anything else: answers with one agent message.
 type fakeAgent struct {
 	t *testing.T
@@ -52,17 +53,23 @@ type fakeAgent struct {
 	cancelled     chan struct{}
 	release       chan struct{}
 	exited        chan struct{}
+	scannerDone   chan struct{}
 	exitOnce      sync.Once
 	exitCode      int
 	exitSignal    string
 	withoutModes  bool
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
+	// holdMethod is observed on methodHeld without sending a reply.
+	holdMethod string
+	methodHeld chan struct{}
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
-	rejectModes    []string
-	failSessionNew bool
+	rejectModes []string
+	// incompleteReplyMode gets a response without a result or error.
+	incompleteReplyMode string
+	sessionNewError     string
 }
 
 func newFakeAgent(t *testing.T) *fakeAgent {
@@ -81,7 +88,10 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		cancelled:   make(chan struct{}, 8),
 		release:     make(chan struct{}),
 		exited:      make(chan struct{}),
+		scannerDone: make(chan struct{}),
 	}
+	// The bridge can fail before it takes ownership of the fake process.
+	t.Cleanup(func() { f.exit(-1, "terminated") })
 	go f.serve()
 	return f
 }
@@ -96,16 +106,17 @@ func (f *fakeAgent) Wait() agent.Exit {
 	return agent.Exit{Code: f.exitCode, Signal: f.exitSignal}
 }
 
-func (f *fakeAgent) Kill() {
+func (f *fakeAgent) Kill() <-chan struct{} {
 	if f.killDelay > 0 {
 		// Like a process group whose tools stop only after the escalation.
 		go func() {
 			time.Sleep(f.killDelay)
 			f.exit(-1, "killed")
 		}()
-		return
+		return f.exited
 	}
 	f.exit(-1, "terminated")
+	return f.exited
 }
 
 func (f *fakeAgent) exit(code int, signal string) {
@@ -172,6 +183,7 @@ func (f *fakeAgent) request(method string, params any) json.RawMessage {
 }
 
 func (f *fakeAgent) serve() {
+	defer close(f.scannerDone)
 	scanner := bufio.NewScanner(f.fromClient)
 	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for scanner.Scan() {
@@ -224,6 +236,10 @@ func (f *fakeAgent) modeState() map[string]any {
 }
 
 func (f *fakeAgent) handle(m rpc) {
+	if m.Method == f.holdMethod {
+		close(f.methodHeld)
+		return
+	}
 	switch m.Method {
 	case "initialize":
 		f.reply(m.ID, map[string]any{
@@ -248,8 +264,8 @@ func (f *fakeAgent) handle(m rpc) {
 		if f.onSessionNew != nil {
 			f.onSessionNew()
 		}
-		if f.failSessionNew {
-			f.replyError(m.ID, -32000, "Authentication required")
+		if f.sessionNewError != "" {
+			f.replyError(m.ID, -32000, f.sessionNewError)
 			return
 		}
 		result := map[string]any{"sessionId": "fake-session", "configOptions": f.configOptions()}
@@ -264,11 +280,16 @@ func (f *fakeAgent) handle(m rpc) {
 		_ = json.Unmarshal(m.Params, &params)
 		f.mu.Lock()
 		f.setModes = append(f.setModes, params.ModeID)
+		incomplete := f.incompleteReplyMode == params.ModeID
 		known := slices.Contains(f.modes, params.ModeID) && !slices.Contains(f.rejectModes, params.ModeID)
-		if known {
+		if known && !incomplete {
 			f.currentMode = params.ModeID
 		}
 		f.mu.Unlock()
+		if incomplete {
+			f.send(map[string]any{"jsonrpc": "2.0", "id": m.ID})
+			return
+		}
 		if !known {
 			f.replyError(m.ID, -32602, "unknown mode")
 			return
@@ -373,7 +394,14 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string) {
 			f.reply(id, map[string]any{"stopReason": "end_turn"})
 		case <-f.exited:
 		}
+	case "close stdout":
+		select {
+		case <-f.release:
+			f.toClient.Close()
+		case <-f.exited:
+		}
 	case "exit":
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "final update"}})
 		f.exit(7, "")
 	default:
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "echo: " + text}})

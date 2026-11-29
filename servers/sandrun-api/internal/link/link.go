@@ -60,7 +60,7 @@ func (l Link) Dispatchable() bool {
 
 func (l Link) proto() *sandrunv1.OwnSandLink {
 	return &sandrunv1.OwnSandLink{
-		OrganizationId: l.OrganizationID, OwnsandOrganizationId: l.OwnSandOrganizationID, State: l.State,
+		OwnsandLinkId: l.LinkID, OrganizationId: l.OrganizationID, OwnsandOrganizationId: l.OwnSandOrganizationID, State: l.State,
 		CredentialSet: true, CredentialSetAt: api.Timestamp(l.CredentialSetTime), CreateTime: api.Timestamp(l.CreateTime),
 	}
 }
@@ -141,6 +141,21 @@ func (l *Links) Get(ctx context.Context, q db.Querier, orgID string) (Link, bool
 	}
 	lk.State = sandrunv1.OwnSandLinkState(state)
 	return lk, true, nil
+}
+
+// LockDispatchable checks that the specified link can still dispatch and holds a
+// share lock until the transaction ends. Call it after locking the organization
+// and before locking the profile. Unlink must wait for this lock before marking
+// the link for removal.
+func (l *Links) LockDispatchable(ctx context.Context, tx pgx.Tx, orgID, linkID string) (bool, error) {
+	var row int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM ownsand_links
+		WHERE organization_id = $1 AND ownsand_link_id = $2 AND state = $3 AND NOT removing FOR SHARE`,
+		orgID, linkID, int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)).Scan(&row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func associatedData(orgID string) []byte { return secrets.AssociatedData("ownsand_link", orgID) }
@@ -448,10 +463,18 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	if err != nil {
 		return nil, err
 	}
+	expectedID := req.Msg.ExpectedOwnsandLinkId
+	if expectedID != nil {
+		id, err := api.NormalizeID("expected_ownsand_link_id", *expectedID)
+		if err != nil {
+			return nil, err
+		}
+		expectedID = &id
+	}
 	if err := s.DB.CheckOwnSandTeardownAdmission(ctx); err != nil {
 		return nil, s.Internal(ctx, "check OwnSand teardown admission", err)
 	}
-	claim, err := l.ClaimRemoval(ctx, c.OrganizationID)
+	claim, err := l.ClaimRemoval(ctx, c.OrganizationID, expectedID)
 	if err != nil {
 		return nil, s.Internal(ctx, "claim ownsand link removal", err)
 	}

@@ -3,10 +3,19 @@
 package testcp
 
 import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"os"
 	"testing"
 	"testing/synctest"
+	"time"
+
+	"connectrpc.com/connect"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 func TestSendRejectsClosedChannel(t *testing.T) {
@@ -87,4 +96,139 @@ func TestSendWakesOnCloseWithFullQueue(t *testing.T) {
 			t.Fatal("the full queue did not retain its original envelope")
 		}
 	})
+}
+
+func TestChannelCloseReleasesStalledResponse(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	gate := gatedResponseWriter{
+		blocked:  make(chan struct{}),
+		released: make(chan struct{}),
+		done:     make(chan struct{}),
+		ctx:      ctx,
+	}
+	handlerDone := make(chan struct{})
+	s := newServer(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == ownsandv1connect.AgentServiceChannelProcedure &&
+				r.Header.Get("Authorization") == "Bearer stalled" {
+				defer close(handlerDone)
+				gate.ResponseWriter = w
+				w = &gate
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	s.mu.Lock()
+	s.sessions["stalled"] = "device"
+	s.sessions["normal"] = "device"
+	s.mu.Unlock()
+
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: protocols}
+	t.Cleanup(transport.CloseIdleConnections)
+	client := ownsandv1connect.NewAgentServiceClient(&http.Client{Transport: transport}, s.URL)
+	connections := make(chan net.Conn, 2)
+	clientCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { connections <- info.Conn },
+	})
+	heartbeat := &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
+		Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: 42}},
+	}}
+	open := func(credential string) *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse] {
+		t.Helper()
+		stream := client.Channel(clientCtx)
+		stream.RequestHeader().Set("Authorization", "Bearer "+credential)
+		t.Cleanup(func() {
+			_ = stream.CloseRequest()
+			_ = stream.CloseResponse()
+		})
+		if err := stream.Send(heartbeat); err != nil {
+			t.Fatalf("send heartbeat on %s stream: %v", credential, err)
+		}
+		return stream
+	}
+
+	stalled := open("stalled")
+	select {
+	case <-gate.blocked:
+	case <-ctx.Done():
+		t.Fatal("heartbeat response did not reach the write gate")
+	}
+	firstConn := <-connections
+
+	s.Current().Close()
+	select {
+	case <-handlerDone:
+	case <-ctx.Done():
+		t.Fatal("handler did not return after closing the stalled channel")
+	}
+	select {
+	case <-gate.released:
+	default:
+		t.Fatal("handler returned without releasing the stalled writer")
+	}
+	select {
+	case <-gate.done:
+	default:
+		t.Fatal("handler returned before the gated write finished")
+	}
+	if _, err := stalled.Receive(); err == nil || ctx.Err() != nil {
+		t.Fatalf("stalled stream did not end while its client context was live: receive error = %v, context error = %v", err, ctx.Err())
+	}
+	t.Log("closing the stalled channel released the heartbeat write and let the handler return")
+
+	normal := open("normal")
+	reply, err := normal.Receive()
+	if err != nil {
+		t.Fatalf("receive normal heartbeat acknowledgment: %v", err)
+	}
+	if ack := reply.GetEnvelope().GetHeartbeatAck(); ack == nil || ack.GetSequence() != 42 {
+		t.Fatalf("unexpected heartbeat acknowledgment: %v", ack)
+	}
+	if secondConn := <-connections; secondConn != firstConn {
+		t.Fatal("closing the stalled channel closed the underlying HTTP/2 connection")
+	}
+	s.Current().Close()
+	if _, err := normal.Receive(); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("normal channel close: got %v, want unavailable", err)
+	}
+	t.Log("the same HTTP/2 connection delivered a normal heartbeat acknowledgment and close status")
+}
+
+type gatedResponseWriter struct {
+	http.ResponseWriter
+	blocked, released, done chan struct{}
+	ctx                     context.Context
+}
+
+func (w *gatedResponseWriter) Write(p []byte) (int, error) {
+	select {
+	case <-w.blocked:
+		return w.ResponseWriter.Write(p)
+	default:
+		close(w.blocked)
+	}
+	defer close(w.done)
+	select {
+	case <-w.released:
+		return 0, os.ErrDeadlineExceeded
+	case <-w.ctx.Done():
+		return 0, w.ctx.Err()
+	}
+}
+
+func (w *gatedResponseWriter) Flush() {
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *gatedResponseWriter) SetWriteDeadline(deadline time.Time) error {
+	if err := http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	close(w.released)
+	return nil
 }

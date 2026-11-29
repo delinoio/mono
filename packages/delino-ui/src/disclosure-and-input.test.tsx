@@ -12,6 +12,7 @@ import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   Accordion,
   AccordionHeadingLevel,
@@ -593,6 +594,75 @@ describe("Slider", () => {
     const thumbs = () => screen.getAllByRole<HTMLInputElement>("slider");
     const formValue = () => new FormData(thumbs()[0].form!).get("price");
 
+    test.each([
+      { scenario: "a controlled NaN", props: { value: NaN }, expected: "0" },
+      {
+        scenario: "a controlled NaN with a custom minimum",
+        props: { value: NaN, min: 10 },
+        expected: "10",
+      },
+      {
+        scenario: "a NaN default",
+        props: { defaultValue: NaN },
+        expected: "0",
+      },
+      {
+        scenario: "a NaN default with a custom minimum",
+        props: { defaultValue: NaN, min: 10 },
+        expected: "10",
+      },
+      {
+        scenario: "a finite controlled value and a NaN default",
+        props: { value: 40, defaultValue: NaN },
+        expected: "40",
+      },
+    ])("renders $scenario on the server", ({ props, expected }) => {
+      const container = document.createElement("div");
+      container.innerHTML = renderToStaticMarkup(price(props));
+      expect(
+        container.querySelector("input[type=range]")?.getAttribute("value"),
+      ).toBe(expected);
+      expect(container.querySelector("output")?.textContent).toBe(expected);
+    });
+
+    test("uses the current minimum for a controlled scalar NaN", () => {
+      const { rerender } = render(price({ value: NaN, min: 10 }));
+      const thumb = thumbs()[0];
+      expect(thumb.value).toBe("10");
+      expect(formValue()).toBe("10");
+
+      rerender(price({ value: 40, min: 10 }));
+      expect(thumb.value).toBe("40");
+
+      rerender(price({ value: NaN, min: 15 }));
+      expect(thumbs()).toEqual([thumb]);
+      expect(thumb.value).toBe("15");
+      expect(formValue()).toBe("15");
+      expect(screen.getByText("15")).toBeTruthy();
+
+      rerender(price({ value: [], defaultValue: NaN, min: 15 }));
+      expect(thumbs()[0].value).toBe("15");
+      expect(formValue()).toBe("15");
+    });
+
+    test("preserves the native reset target when a scalar default becomes NaN", async () => {
+      const { rerender } = render(price({ defaultValue: 40 }));
+      const thumb = thumbs()[0];
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "ArrowRight" });
+      });
+      expect(formValue()).toBe("41");
+
+      rerender(price({ defaultValue: NaN }));
+      expect(thumb.value).toBe("41");
+      await act(async () => {
+        thumb.form!.reset();
+      });
+      await waitFor(() => expect(formValue()).toBe("40"));
+      expect(thumb.value).toBe("40");
+      expect(screen.getByText("40")).toBeTruthy();
+    });
+
     test("keeps the focused single thumb when a range is supplied", () => {
       const { rerender } = render(price({ value: 40 }));
       const thumb = screen.getByRole<HTMLInputElement>("slider", {
@@ -619,7 +689,7 @@ describe("Slider", () => {
       const upper = screen.getByRole("slider", { name: "Price 3 of 3" });
       upper.focus();
 
-      for (const value of [40, [40]]) {
+      for (const value of [40, [40], NaN]) {
         rerender(price({ value }));
         expect(thumbs().map((thumb) => thumb.value)).toEqual([
           "20",
@@ -686,6 +756,85 @@ describe("Slider", () => {
       },
     );
 
+    test.each([
+      {
+        mode: "single-thumb",
+        value: 20,
+        incompatible: [30, 70],
+        suffix: [] as number[],
+      },
+      {
+        mode: "range",
+        value: [20, 80],
+        incompatible: 30,
+        suffix: [80],
+      },
+    ])(
+      "ignores incompatible $mode values without taking control after release",
+      async ({ value, incompatible, suffix }) => {
+        const onValueChange = rs.fn();
+        const { rerender, container } = render(price({ value, onValueChange }));
+        const originalThumbs = thumbs();
+        const first = originalThumbs[0];
+        first.focus();
+
+        const expectValue = (firstValue: number, changes: number) => {
+          const values = [firstValue, ...suffix];
+          const currentThumbs = thumbs();
+          expect(currentThumbs).toHaveLength(originalThumbs.length);
+          for (const [index, thumb] of currentThumbs.entries()) {
+            expect(thumb).toBe(originalThumbs[index]);
+          }
+          expect(document.activeElement).toBe(first);
+          expect(currentThumbs.map((thumb) => thumb.value)).toEqual(
+            values.map(String),
+          );
+          expect(container.querySelector("output")?.textContent).toBe(
+            values.join(" – "),
+          );
+          expect(formValue()).toBe(values.join("/"));
+          expect(onValueChange).toHaveBeenCalledTimes(changes);
+        };
+        const pressRight = async () => {
+          await act(async () => {
+            fireEvent.keyDown(first, { key: "ArrowRight" });
+          });
+        };
+
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(20, 0);
+        await pressRight();
+        expectValue(20, 1);
+
+        rerender(price({ onValueChange }));
+        await pressRight();
+        expectValue(21, 2);
+
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(21, 2);
+        await pressRight();
+        expectValue(22, 3);
+
+        rerender(price({ value, onValueChange }));
+        expectValue(20, 3);
+        await pressRight();
+        expectValue(20, 4);
+
+        rerender(price({ onValueChange }));
+        await pressRight();
+        rerender(price({ value: incompatible, onValueChange }));
+        expectValue(21, 5);
+
+        rerender(price({ value: [], onValueChange }));
+        expect(thumbs()).toHaveLength(1);
+        expect(thumbs()[0]).not.toBe(first);
+        expect(document.activeElement).not.toBe(first);
+        expect(formValue()).toBe("0");
+        expect(container.querySelector("output")?.textContent).toBe("0");
+        expect(onValueChange).toHaveBeenCalledTimes(5);
+      },
+    );
+
     test("keeps the original range default as the native reset target on control release", async () => {
       const defaultValue = [10, 90];
       const { rerender } = render(price({ value: [20, 80], defaultValue }));
@@ -709,52 +858,66 @@ describe("Slider", () => {
     });
   });
 
-  test("rejects a controller update that adds values to a single thumb", async () => {
-    const controller = createSliderController();
-    const changes: (number | number[])[] = [];
-    render(
-      <form>
-        <Slider
-          label="Price"
-          name="price"
-          defaultValue={[20]}
-          controller={controller}
-          onValueChange={(value) => changes.push(value)}
-          showValue
-          locale="en-US"
-        />
-      </form>,
-    );
-    const thumb = screen.getByRole<HTMLInputElement>("slider", {
-      name: "Price",
-    });
-    const form = thumb.form!;
-    thumb.focus();
+  test.each<{
+    defaultValue: number | number[];
+    rejected: number[][];
+    expected: [number | number[], number | number[]];
+  }>([
+    { defaultValue: [40], rejected: [[25, 75], []], expected: [[50], [60]] },
+    { defaultValue: 40, rejected: [[]], expected: [50, 60] },
+  ])(
+    "keeps controller writes and form data aligned for a single thumb starting at $defaultValue",
+    async ({ defaultValue, rejected, expected }) => {
+      const controller = createSliderController();
+      const changes: (number | number[])[] = [];
+      render(
+        <form>
+          <Slider
+            label="Price"
+            name="price"
+            defaultValue={defaultValue}
+            controller={controller}
+            onValueChange={(value) => changes.push(value)}
+            showValue
+            locale="en-US"
+          />
+        </form>,
+      );
+      const thumb = screen.getByRole<HTMLInputElement>("slider", {
+        name: "Price",
+      });
+      const form = thumb.form!;
+      thumb.focus();
 
-    await act(async () => {
-      expect(controller.setValue([25, 75])).toBe(false);
-    });
+      function expectValue(liveValue: number | number[], displayed: string) {
+        expect(controller.getValue()).toEqual(liveValue);
+        expect(screen.getAllByRole("slider")).toEqual([thumb]);
+        expect(document.activeElement).toBe(thumb);
+        expect(thumb.value).toBe(displayed);
+        expect(screen.getByText(displayed)).toBeTruthy();
+        expect(new FormData(form).get("price")).toBe(displayed);
+      }
 
-    expect(changes).toEqual([]);
-    expect(controller.getValue()).toEqual([20]);
-    expect(screen.getAllByRole("slider")).toEqual([thumb]);
-    expect(document.activeElement).toBe(thumb);
-    expect(thumb.value).toBe("20");
-    expect(screen.getByText("20")).toBeTruthy();
-    expect(new FormData(form).get("price")).toBe("20");
+      for (const value of rejected) {
+        await act(async () => {
+          expect(controller.setValue(value)).toBe(false);
+        });
+        expect(changes).toEqual([]);
+        expectValue(defaultValue, "40");
+      }
 
-    await act(async () => {
-      expect(controller.setValue([30])).toBe(true);
-    });
+      await act(async () => {
+        expect(controller.setValue(50)).toBe(true);
+      });
+      expectValue(expected[0], "50");
 
-    expect(changes).toEqual([[30]]);
-    expect(controller.getValue()).toEqual([30]);
-    expect(screen.getAllByRole("slider")).toEqual([thumb]);
-    expect(document.activeElement).toBe(thumb);
-    expect(thumb.value).toBe("30");
-    expect(screen.getByText("30")).toBeTruthy();
-    expect(new FormData(form).get("price")).toBe("30");
-  });
+      await act(async () => {
+        expect(controller.setValue([60])).toBe(true);
+      });
+      expectValue(expected[1], "60");
+      expect(changes).toEqual(expected);
+    },
+  );
 
   describe("when a controller changes the range values", () => {
     const thumbs = () =>
@@ -1378,13 +1541,15 @@ describe("Slider", () => {
     expectHiddenEmptyDescription(empty.container);
     empty.unmount();
 
-    const { container } = render(
+    render(
       <Slider label="Price" defaultValue={[20, 80]} description="Per night" />,
     );
     await act(async () => {});
-    const element = container.querySelector(".dui-text-field-description");
-    expect(element?.textContent).toBe("Per night");
-    expect(describedByIds(container)).toContain(element?.id);
+
+    const group = screen.getByRole("group", { name: "Price" });
+    const description = screen.getByText("Per night");
+    expect(description.id).toBeTruthy();
+    expect(group.getAttribute("aria-describedby")).toBe(description.id);
   });
 });
 
@@ -1537,6 +1702,158 @@ describe("NumberInput", () => {
       );
     },
   );
+
+  test.each(
+    [
+      { locale: "fr-FR", value: "1024.0000000000000001" },
+      { locale: "ar-EG", value: "1024.0000000000000001" },
+      { locale: "fr-FR", value: "1024,0000000000000001" },
+      { locale: "ar-EG", value: "١٠٢٤٫٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠١" },
+      { locale: "fr-FR", value: "1024.000", committed: 1024 },
+      { locale: "de-DE", value: "1.024", committed: 1024 },
+    ].flatMap((draft) =>
+      (["Enter", "blur"] as const).map((action) => ({ ...draft, action })),
+    ),
+  )(
+    "handles $value in $locale on $action",
+    async ({ action, locale, value, committed }) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          defaultValue={1}
+          step={1}
+          locale={locale}
+          draftRef={draftRef}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(committed === undefined);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+
+      if (committed === undefined) {
+        expect(input.value).toBe(value);
+        expect(draftRef.current?.hasFraction()).toBe(true);
+        expect(onValueCommit).not.toHaveBeenCalled();
+      } else {
+        expect(input.value).toBe(
+          new Intl.NumberFormat(locale).format(committed),
+        );
+        expect(draftRef.current?.hasFraction()).toBe(false);
+        expect(onValueCommit).toHaveBeenCalledExactlyOnceWith(
+          committed,
+          expect.anything(),
+        );
+      }
+    },
+  );
+
+  test("checks drafts against the current maximum without replacing the input", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const onDraftChange = rs.fn();
+    const field = (max: number) => (
+      <NumberInput
+        label="Tickets"
+        defaultValue={3}
+        min={1}
+        max={max}
+        draftRef={draftRef}
+        validateDraftBounds
+        onDraftChange={onDraftChange}
+      />
+    );
+    const { rerender } = render(field(10));
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () => input.focus());
+    rerender(field(5));
+    expect(screen.getByRole("textbox", { name: "Tickets" })).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(onDraftChange).not.toHaveBeenCalled();
+
+    await act(async () => fireEvent.input(input, { target: { value: "7" } }));
+    expect(onDraftChange).toHaveBeenLastCalledWith(true);
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+    expect(input.value).toBe("7");
+    await act(async () => input.blur());
+    expect(input.value).toBe("7");
+
+    for (const value of ["5", ""]) {
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(onDraftChange).toHaveBeenLastCalledWith(false);
+      expect(draftRef.current?.isInvalid()).toBe(false);
+    }
+    expect(onDraftChange.mock.calls).toEqual([[true], [false], [false]]);
+  });
+
+  test("updates bounds validation independently of below-minimum preservation", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const onDraftChange = rs.fn();
+    const field = (validateDraftBounds: boolean, min = 2, locale = "en-US") => (
+      <NumberInput
+        label="Tickets"
+        defaultValue={3}
+        min={min}
+        max={5}
+        locale={locale}
+        draftRef={draftRef}
+        preserveBelowMin
+        validateDraftBounds={validateDraftBounds}
+        onDraftChange={onDraftChange}
+      />
+    );
+    const { rerender } = render(field(false));
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () => input.focus());
+
+    const check = async (value: string, invalid: boolean) => {
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(onDraftChange).toHaveBeenLastCalledWith(invalid);
+      expect(draftRef.current?.isInvalid()).toBe(invalid);
+    };
+
+    await check("7", false);
+    rerender(field(true));
+    expect(document.activeElement).toBe(input);
+    expect(onDraftChange).toHaveBeenCalledTimes(1);
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    await check("1", true);
+    rerender(field(true, 1));
+    expect(draftRef.current?.isInvalid()).toBe(false);
+    await check("2", false);
+    rerender(field(false, 2, "de-DE"));
+    await check("2,5", true);
+    expect(draftRef.current?.hasFraction()).toBe(true);
+    await check("7", false);
+    await check("1", false);
+    expect(draftRef.current?.valueBelowMin()).toBe(1);
+    await act(async () => input.blur());
+    expect(input.value).toBe("1");
+    expect(onDraftChange.mock.calls).toEqual([
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+      [false],
+    ]);
+  });
 
   test("preserves drafts outside the bounds only when bounds validation is enabled", async () => {
     const draftRef = createRef<NumberInputDraft>();

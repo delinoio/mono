@@ -71,9 +71,14 @@ type heldTx struct {
 // holdTx runs sql and holds its locks until commit or test cleanup.
 func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
 	t.Helper()
+	return holdTxOn(t, env.DB.Pool.Begin, sql, args...)
+}
+
+func holdTxOn(t *testing.T, begin func(context.Context) (pgx.Tx, error), sql string, args ...any) heldTx {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
-	tx, err := env.DB.Pool.Begin(ctx)
+	tx, err := begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

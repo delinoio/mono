@@ -269,27 +269,21 @@ func TestLateBillingPauseUpdateAfterChannelReplacement(t *testing.T) {
 }
 
 type callerPauseTrace struct{}
-type afterMarkClearKey struct{}
-type beforeMarkCommitKey struct{}
+type afterPauseRecordKey struct{}
 
 func (callerPauseTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
-	switch {
-	case query.SQL == "commit":
-		if beforeCommit, ok := ctx.Value(beforeMarkCommitKey{}).(func()); ok {
-			beforeCommit()
-		}
-	case strings.HasPrefix(query.SQL, "UPDATE sandboxes SET paused_by_billing = false WHERE"):
+	if strings.HasPrefix(query.SQL, "UPDATE sandboxes SET caller_pause_command_id = $3") {
 		return ctx
 	}
-	if ctx.Value(afterMarkClearKey{}) != nil {
-		return context.WithValue(ctx, afterMarkClearKey{}, false)
+	if ctx.Value(afterPauseRecordKey{}) != nil {
+		return context.WithValue(ctx, afterPauseRecordKey{}, false)
 	}
 	return ctx
 }
 
 func (callerPauseTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryEndData) {
-	if afterClear, ok := ctx.Value(afterMarkClearKey{}).(func()); ok && query.Err == nil && query.CommandTag.RowsAffected() == 1 {
-		afterClear()
+	if afterRecord, ok := ctx.Value(afterPauseRecordKey{}).(func()); ok && query.Err == nil && query.CommandTag.RowsAffected() == 1 {
+		afterRecord()
 	}
 }
 
@@ -341,7 +335,7 @@ func TestCallerPauseEnqueueFailureKeepsBillingOwnership(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			faultReached := false
-			ctx = context.WithValue(ctx, afterMarkClearKey{}, func() {
+			ctx = context.WithValue(ctx, afterPauseRecordKey{}, func() {
 				faultReached = true
 				if closeChannel {
 					conn.Close(errors.New("test: close before enqueue"))
@@ -352,8 +346,8 @@ func TestCallerPauseEnqueueFailureKeepsBillingOwnership(t *testing.T) {
 			if err := f.invokeCallerPause(ctx, id); connect.CodeOf(err) != connect.CodeUnavailable || !faultReached {
 				t.Fatalf("PauseSandbox = %v, reached enqueue fault = %v", err, faultReached)
 			}
-			if !pausedByBilling(t, f.env, id) {
-				t.Fatal("failed enqueue cleared the billing mark")
+			if !pausedByBilling(t, f.env, id) || pendingCallerPause(t, f.env, id) != "" {
+				t.Fatal("failed enqueue changed billing ownership or left the caller attempt pending")
 			}
 			if got := countLogs(f.env, `"msg":"agent_command_sent"`); got != beforeSent {
 				t.Fatalf("command enqueues = %d, want %d", got, beforeSent)
@@ -375,25 +369,39 @@ func TestCallerPauseEnqueueFailureKeepsBillingOwnership(t *testing.T) {
 	}
 }
 
-func TestCallerPauseCommitSurvivesRequestCancellation(t *testing.T) {
+func pendingCallerPause(t *testing.T, env *testenv.Env, sandboxID string) string {
+	t.Helper()
+	var id string
+	if err := env.DB.Pool.QueryRow(t.Context(), `SELECT COALESCE(caller_pause_command_id::text, '')
+		FROM sandboxes WHERE sandbox_id = $1`, sandboxID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestCallerPauseSurvivesRequestCancellation(t *testing.T) {
 	t.Parallel()
-	f := newTracedLateFixture(t)
+	f := newLateFixture(t, func(o *app.Options) { o.Timing.CommandWait = 30 * time.Second })
 	id := f.create(t)
-	f.suspendedPass(t, id)
-	f.waitPauses(t, 1)
-	f.recoverWhileRunning(t, id)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	ctx = context.WithValue(ctx, beforeMarkCommitKey{}, func() { cancel() })
-	if err := f.invokeCallerPause(ctx, id); !errors.Is(err, context.Canceled) {
-		t.Fatalf("PauseSandbox = %v, want canceled while waiting for the agent", err)
+	done := make(chan error, 1)
+	go func() { done <- f.invokeCallerPause(ctx, id) }()
+	pauseID := f.waitPauses(t, 1)[0]
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("PauseSandbox = %v, want canceled while waiting for the agent", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the canceled caller did not return")
 	}
-	if pausedByBilling(t, f.env, id) {
-		t.Fatal("request cancellation prevented the ownership commit")
+	if got := pendingCallerPause(t, f.env, id); got != pauseID {
+		t.Fatalf("pending attempt = %q, want %q", got, pauseID)
 	}
-
-	sendPauseResult(f.agent, f.waitPauses(t, 2)[1], id)
+	sendPauseResult(f.agent, pauseID, id)
 	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	enforceBilling(t, f.env)
 	if got := resumeCommands(f.agent, id); got != 0 {
@@ -401,24 +409,24 @@ func TestCallerPauseCommitSurvivesRequestCancellation(t *testing.T) {
 	}
 }
 
-func TestCallerPauseCommitFailurePreservesResultReconciliation(t *testing.T) {
+func TestCallerPauseRecordCommitFailurePreventsDispatch(t *testing.T) {
 	t.Parallel()
 	f := newLateFixture(t)
 	id := f.create(t)
 	f.suspendedPass(t, id)
-	f.waitPauses(t, 1)
+	billingPauseID := f.waitPauses(t, 1)[0]
 	f.recoverWhileRunning(t, id)
 
 	// The UPDATE succeeds. PostgreSQL runs the trigger only at commit.
 	for _, sql := range []string{
-		`CREATE FUNCTION reject_mark_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		`CREATE FUNCTION reject_pause_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
-				RAISE EXCEPTION 'test: the billing mark commit failed';
+				RAISE EXCEPTION 'test: the pause attempt commit failed';
 			END $$`,
-		`CREATE CONSTRAINT TRIGGER reject_mark_commit AFTER UPDATE ON sandboxes
+		`CREATE CONSTRAINT TRIGGER reject_pause_commit AFTER UPDATE ON sandboxes
 			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-			WHEN (OLD.paused_by_billing AND NOT NEW.paused_by_billing)
-			EXECUTE FUNCTION reject_mark_commit()`,
+			WHEN (OLD.caller_pause_command_id IS NULL AND NEW.caller_pause_command_id IS NOT NULL)
+			EXECUTE FUNCTION reject_pause_commit()`,
 	} {
 		if _, err := f.env.DB.Pool.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
@@ -426,18 +434,144 @@ func TestCallerPauseCommitFailurePreservesResultReconciliation(t *testing.T) {
 	}
 	svc := f.env.App.Service
 	beforePending := svc.PendingCommands()
+	beforeSent := countLogs(f.env, `"msg":"agent_command_sent"`)
 	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeInternal {
 		t.Fatalf("PauseSandbox = %v, want internal", err)
 	}
-	if got := svc.PendingCommands(); got != beforePending+1 {
-		t.Fatalf("pending commands = %d, want %d", got, beforePending+1)
+	if got := svc.PendingCommands(); got != beforePending {
+		t.Fatalf("pending commands = %d, want %d", got, beforePending)
 	}
-	if !pausedByBilling(t, f.env, id) {
-		t.Fatal("failed commit cleared the billing mark")
+	if got := countLogs(f.env, `"msg":"agent_command_sent"`); got != beforeSent {
+		t.Fatalf("command enqueues = %d, want %d", got, beforeSent)
+	}
+	if !pausedByBilling(t, f.env, id) || pendingCallerPause(t, f.env, id) != "" {
+		t.Fatal("failed commit changed billing ownership or left the caller attempt pending")
 	}
 
-	sendPauseResult(f.agent, f.waitPauses(t, 2)[1], id)
+	sendPauseResult(f.agent, billingPauseID, id)
 	f.resumeLatePause(t, f.org.OwnerClient, id, 1)
+}
+
+func TestCallerPauseOutlivesWait(t *testing.T) {
+	t.Parallel()
+	f := newLateFixture(t)
+	id := f.create(t)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox = %v, want unavailable while the command is pending", err)
+	}
+	pauseID := f.waitPauses(t, 1)[0]
+	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	enforceBilling(t, f.env)
+	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != 1 {
+		t.Fatal("billing claimed or dispatched a pause while the caller attempt was pending")
+	}
+	if got := pendingCallerPause(t, f.env, id); got != pauseID {
+		t.Fatalf("pending attempt = %q, want %q", got, pauseID)
+	}
+	sendPauseResult(f.agent, pauseID, id)
+	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	enforceBilling(t, f.env)
+	if got := resumeCommands(f.agent, id); got != 0 {
+		t.Fatalf("automatic resume commands = %d, want 0", got)
+	}
+	if got := pendingCallerPause(t, f.env, id); got != "" {
+		t.Fatalf("the settled caller attempt is still recorded: %s", got)
+	}
+}
+
+func TestCallerPauseDefinitiveFailureReleasesBilling(t *testing.T) {
+	t.Parallel()
+	f := newLateFixture(t)
+	id := f.create(t)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("PauseSandbox = %v, want unavailable", err)
+	}
+	pauseID := f.waitPauses(t, 1)[0]
+	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	enforceBilling(t, f.env)
+	f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+		CommandId: pauseID,
+		Error:     &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+	}}})
+	testenv.Eventually(t, "the rejection releases the caller attempt", func() bool { return pendingCallerPause(t, f.env, id) == "" })
+
+	f.suspendedPass(t, id)
+	billingPauseID := f.waitPauses(t, 2)[1]
+	f.recoverWhileRunning(t, id)
+	sendPauseResult(f.agent, billingPauseID, id)
+	f.resumeLatePause(t, f.org.OwnerClient, id, 1)
+}
+
+func TestCallerPauseReconcilesAfterControlPlaneReplacement(t *testing.T) {
+	t.Parallel()
+	for _, useFence := range []bool{false, true} {
+		name := "late result"
+		if useFence {
+			name = "lost result fenced"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newLateFixture(t)
+			id := f.create(t)
+			f.suspendedPass(t, id)
+			f.waitPauses(t, 1)
+			f.recoverWhileRunning(t, id)
+			if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeUnavailable {
+				t.Fatalf("PauseSandbox = %v, want unavailable", err)
+			}
+			pauseID := f.waitPauses(t, 2)[1]
+
+			f.env.Restart()
+			select {
+			case <-f.agent.Closed():
+			case <-time.After(10 * time.Second):
+				t.Fatal("original agent channel stayed open after restart")
+			}
+			f.agent.ResumeFenceSupported = true // Legacy resume support alone cannot fence a pause.
+			f.agent.PauseFenceSupported = useFence
+			f.agent.Connect()
+			enforceBilling(t, f.env)
+			if got := pendingCallerPause(t, f.env, id); got != pauseID {
+				t.Fatalf("the reconnect report released the pending pause: got %q, want %q", got, pauseID)
+			}
+
+			if useFence {
+				fence := f.agent.WaitFor("caller pause fence", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetCommand().GetFenceResume().GetResumeCommandId() == pauseID
+				}).GetCommand()
+				entry := f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
+				// The update arrives ahead of the fence reply. Billing still
+				// has the old mark and must not resume the sandbox.
+				f.agent.SendUpdate(entry)
+				waitState(t, f.env.User(f.org.Owner), f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+				enforceBilling(t, f.env)
+				if got := resumeCommands(f.agent, id); got != 0 {
+					t.Fatalf("automatic resume before the fence reply = %d, want 0", got)
+				}
+				f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+					CommandId: fence.GetCommandId(),
+					Result: &ownsandv1.AgentCommandResult_FenceResume{FenceResume: &ownsandv1.FenceResumeResult{
+						ResumeCommandId: pauseID, Sandbox: entry,
+					}},
+				}}})
+			} else {
+				for _, cmd := range f.agent.Commands() {
+					if cmd.GetFenceResume().GetResumeCommandId() == pauseID {
+						t.Fatal("the control plane sent a pause fence to a legacy agent")
+					}
+				}
+				sendPauseResult(f.agent, pauseID, id)
+			}
+
+			c := f.env.User(f.org.Owner)
+			waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+			testenv.Eventually(t, "caller pause settles", func() bool { return pendingCallerPause(t, f.env, id) == "" })
+			enforceBilling(t, f.env)
+			if pausedByBilling(t, f.env, id) || resumeCommands(f.agent, id) != 0 {
+				t.Fatal("billing owned or resumed the reconciled caller pause")
+			}
+		})
+	}
 }
 
 // TestLateBillingPauseUpdateAfterControlPlaneReplacement recreates the
@@ -558,7 +692,7 @@ func TestCallerPauseAfterRecoveryTakesOwnership(t *testing.T) {
 
 // TestCallerPauseOfLateBillingPauseTakesOwnership covers the caller pause
 // that follows a late billing pause: the sandbox is marked and PAUSED, and
-// the idempotent caller pause clears the mark without another command, so the
+// the idempotent caller pause confirms the state and clears the mark, so the
 // recovery leaves it paused.
 func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	t.Parallel()
@@ -570,12 +704,13 @@ func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	sendPauseResult(f.agent, pauseID, id)
 	waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 
+	f.agent.SetOnCommand(nil)
 	pauses := pauseCommands(f.agent, id)
 	if sb, err := pauseRPC(c, f.org.ID, id); err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("PauseSandbox = %v, %v", sb.GetState(), err)
 	}
-	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != pauses {
-		t.Fatalf("after the idempotent pause: marked=%v pause commands=%d, want unmarked and %d", pausedByBilling(t, f.env, id), pauseCommands(f.agent, id), pauses)
+	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != pauses+1 {
+		t.Fatalf("after the idempotent pause: marked=%v pause commands=%d, want unmarked and %d", pausedByBilling(t, f.env, id), pauseCommands(f.agent, id), pauses+1)
 	}
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
 	enforceBilling(t, f.env)

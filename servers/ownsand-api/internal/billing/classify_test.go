@@ -32,7 +32,8 @@ var wantClasses = map[string]map[string]RPCClass{
 	},
 	"ApiKeyService": {"CreateApiKey": RPCClassA, "ListApiKeys": RPCClassB, "RevokeApiKey": RPCClassA},
 	"SandboxService": {
-		"CreateSandbox": RPCClassA, "GetSandbox": RPCClassB, "ListSandboxes": RPCClassB, "DeleteSandbox": RPCClassA,
+		"CreateSandbox": RPCClassA, "GetSandbox": RPCClassB, "GetSandboxByCreateRequest": RPCClassB,
+		"ListSandboxes": RPCClassB, "DeleteSandbox": RPCClassA,
 		"PauseSandbox": RPCClassA, "ResumeSandbox": RPCClassA,
 	},
 	"SnapshotService": {

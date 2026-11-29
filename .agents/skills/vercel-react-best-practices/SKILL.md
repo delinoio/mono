@@ -93,7 +93,7 @@ Reference these guidelines when:
 
 ### 6. Rendering Performance (MEDIUM)
 
-- `rendering-animate-svg-wrapper` - Animate div wrapper, not SVG element
+- `rendering-animate-svg-wrapper` - Profile SVG spinner animation on the SVG and an HTML wrapper
 - `rendering-content-visibility` - Use content-visibility for long lists
 - `rendering-hoist-jsx` - Extract static JSX outside components
 - `rendering-svg-precision` - Reduce SVG coordinate precision
@@ -127,7 +127,7 @@ Reference these guidelines when:
 - `advanced-effect-event-deps` - Don't put `useEffectEvent` results in effect deps
 - `advanced-event-handler-refs` - Store event handlers in refs
 - `advanced-init-once` - Initialize app once per app load
-- `advanced-use-latest` - useLatest for stable callback refs
+- `advanced-use-latest` - Use `useEffectEvent` to read the latest values in effect callbacks (React 19.2+)
 
 ## How to Use
 

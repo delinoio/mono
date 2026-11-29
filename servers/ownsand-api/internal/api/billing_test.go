@@ -44,8 +44,8 @@ func billingEnv(t *testing.T) (*testenv.Env, *accountstest.Server) {
 // ones.
 func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accountstest.Server) {
 	t.Helper()
-	var env *testenv.Env
-	fake := accountstest.New(t, func() time.Time { return env.Clock.Now() })
+	clock := testenv.NewClock()
+	fake := accountstest.New(t, clock.Now)
 	opts := append([]testenv.Option{testenv.WithAccounts(fake), func(o *app.Options) {
 		o.WriteOwnerUnlinks = true
 		o.BillingStatusTiming = &billing.StatusTiming{Poll: time.Hour, Tick: time.Hour, UnlinkBackoffMin: time.Second, UnlinkBackoffMax: 5 * time.Minute}
@@ -54,8 +54,43 @@ func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accou
 		// sync time that the fail-open test lets age.
 		o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
 	}}, extra...)
-	env = testenv.New(t, opts...)
-	return env, fake
+	return testenv.NewWithClock(t, clock, opts...), fake
+}
+
+func TestBillingFixtureClockDuringSetup(t *testing.T) {
+	t.Parallel()
+
+	var now func() time.Time
+	var elapsed func() time.Duration
+	env, fake := billingEnvWith(t, func(o *app.Options) {
+		now, elapsed = o.Now, o.CommandElapsed
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		// Complete a poll before fixture setup can return. The fake reads
+		// the clock even when its status feed is empty.
+		statuses := billing.NewStatuses(billing.StatusOptions{
+			DB: o.DB, Logger: o.Logger, Now: o.Now, Client: o.UsageClient,
+		})
+		if err := statuses.Poll(ctx); err != nil {
+			t.Fatalf("poll billing statuses during fixture setup: %v", err)
+		}
+	})
+
+	start := env.Clock.Now()
+	env.Clock.Advance(time.Hour)
+	want := start.Add(time.Hour)
+	if got := now(); !got.Equal(want) {
+		t.Fatalf("app wall time = %v, want %v", got, want)
+	}
+	if got := elapsed(); got != time.Hour {
+		t.Fatalf("app elapsed time = %v, want %v", got, time.Hour)
+	}
+	org := linkedOrg(t, env, fake, "alice", billingAccountA)
+	fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
+	// Accounts starts the block at link time when the link is newer.
+	if got := fake.Status(org.ID).GetBlockedSince().AsTime(); !got.Equal(want) {
+		t.Fatalf("Accounts block start = %v, want link time %v", got, want)
+	}
 }
 
 // linkedOrg creates an organization whose owner links it to a new billing
@@ -334,7 +369,9 @@ func pauseCommands(agent *testenv.FakeAgent, sandboxID string) int {
 // sandboxes and marks them, and the recovery resumes only those.
 func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	t.Parallel()
-	env, fake := billingEnv(t)
+	env, fake := billingEnvWith(t, func(o *app.Options) {
+		o.ManualBillingEnforcement = true
+	})
 	ctx := context.Background()
 	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	_, agent := setupAgent(t, env, org, nil)
@@ -423,10 +460,18 @@ func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	}
 	// A sandbox that becomes RUNNING again while the organization stays
 	// suspended (for example after its device reconnected) is paused again.
+	// Queue a kick so it is pending when the agent sends the update.
+	env.App.Enforcer.Kick()
 	agent.SendUpdate(agent.SetSandbox(running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0))
 	waitState(t, c, org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	if got := pauseCommands(agent, running); got != pauses {
+		t.Fatalf("pause commands before the explicit pass = %d, want %d", got, pauses)
+	}
 	enforceBilling(t, env)
 	waitState(t, c, org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if got := pauseCommands(agent, running); got != pauses+1 {
+		t.Fatalf("pause commands after the explicit pass = %d, want %d", got, pauses+1)
+	}
 	const pauseEvent = `"msg":"billing_sandbox_paused"`
 	if countLogs(env, pauseEvent) == 0 {
 		t.Fatal("billing_sandbox_paused not logged")
@@ -1236,7 +1281,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 		t.Fatalf("UnlinkOrganization calls after a repeated unlink = %d, want %d", n, before+2)
 	}
 	f.wantRows(t, 0, 0)
-	// While delino-accounts is down, the unlink fails and the record stays.
+	// A failed unlink keeps the record as pending cleanup.
 	f2 := newLinkAttemptFixture(t, "lena2")
 	f2.loseLinkResponse(t)
 	f2.env.Clock.Advance(time.Minute)
@@ -1244,7 +1289,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	if err := f2.unlink(f2.org.OwnerClient); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("unlink while delino-accounts is down: %v", err)
 	}
-	f2.wantRows(t, 1, 1)
+	f2.wantRows(t, 0, 1)
 	f2.wantRemoteLink(t, true)
 }
 

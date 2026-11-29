@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -214,19 +215,14 @@ func envValue(env []string, key string, fold func(string) string) (string, bool)
 }
 
 // newCommand returns the command for argv with env as its environment, where
-// env is commandEnv(reqEnv). os/exec resolves a bare program name when it
-// builds the command, with the PATH of the helper process, which is before
-// the request variables apply. When the request sets PATH, resolve a bare
-// name with the PATH of env instead, without changing the environment of the
-// helper process: the request PATH is an overlay on the helper environment,
-// like every other request variable. A request without PATH, a name with a
-// path separator and an empty name keep the os/exec lookup, which maps a
-// missing program to PROGRAM_NOT_FOUND through startFailure. The command
-// still runs the program directly, without a shell, and keeps the requested
+// env is commandEnv(reqEnv). os/exec resolves a bare name before applying the
+// request environment. If the request sets PATH or, on Windows, PATHEXT,
+// resolve the bare name with the merged environment. Empty names and explicit
+// paths use os/exec lookup. The command runs directly and keeps the requested
 // name as argv[0].
 func newCommand(argv []string, reqEnv map[string]string, env []string) *exec.Cmd {
 	name := argv[0]
-	if name == "" || hasPathSeparator(name) || !requestSetsPath(reqEnv) {
+	if name == "" || hasPathSeparator(name) || !requestOverridesLookup(reqEnv) {
 		return exec.Command(name, argv[1:]...)
 	}
 	// Like exec.Command, keep a lookup error in Err so that Start reports it.
@@ -237,20 +233,23 @@ func newCommand(argv []string, reqEnv map[string]string, env []string) *exec.Cmd
 	return &exec.Cmd{Path: path, Args: argv, Err: err}
 }
 
-// requestSetsPath reports whether the request environment names PATH, with
-// the key comparison of the guest OS.
-func requestSetsPath(reqEnv map[string]string) bool {
-	want := envKeyFold(pathEnvKey)
+// requestOverridesLookup reports whether the request sets a lookup variable.
+func requestOverridesLookup(reqEnv map[string]string) bool {
+	path := envKeyFold(pathEnvKey)
+	pathExt := envKeyFold(pathExtEnvKey)
 	for k := range reqEnv {
-		if envKeyFold(k) == want {
+		key := envKeyFold(k)
+		if key == path || (runtime.GOOS == "windows" && key == pathExt) {
 			return true
 		}
 	}
 	return false
 }
 
-// pathEnvKey is the canonical name of the program search path variable.
-const pathEnvKey = "PATH"
+const (
+	pathEnvKey    = "PATH"
+	pathExtEnvKey = "PATHEXT"
+)
 
 func startFailure(err error) *ownsandv1.ExecEvent {
 	switch {

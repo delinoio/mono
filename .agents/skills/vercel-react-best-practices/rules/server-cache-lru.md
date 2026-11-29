@@ -14,23 +14,24 @@ tags: server, cache, lru, cross-request
 ```typescript
 import { LRUCache } from 'lru-cache'
 
-const cache = new LRUCache<string, any>({
+type User = { id: string; name: string }
+
+const cache = new LRUCache<string, User>({
   max: 1000,
   ttl: 5 * 60 * 1000  // 5 minutes
 })
 
-export async function getUser(id: string) {
+export async function getUser(id: string): Promise<User | null> {
   const cached = cache.get(id)
-  if (cached) return cached
+  if (cached !== undefined) return cached
 
   const user = await db.user.findUnique({ where: { id } })
-  cache.set(id, user)
+  if (user !== null) cache.set(id, user)
   return user
 }
-
-// Request 1: DB query, result cached
-// Request 2: cache hit, no DB query
 ```
+
+The cache stores only found users. For a found user, the first lookup queries the database. Later lookups for the same ID on the same instance use the cached user until the entry expires or is evicted. For an absent user, the database returns `null`. Each lookup for that ID queries the database again while the user is absent.
 
 Use when sequential user actions hit multiple endpoints needing the same data within seconds.
 

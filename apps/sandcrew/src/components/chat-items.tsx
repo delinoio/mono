@@ -36,20 +36,14 @@ export interface PermissionActions {
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
 }
 
-/** Raw agent JSON, shown as text and never interpreted. */
+/** Raw agent JSON, shown as supplied to preserve numeric tokens. */
 function RawJson({ label, json }: { label: string; json: string }) {
   if (json === "") return null;
-  let text = json;
-  try {
-    text = JSON.stringify(JSON.parse(json), null, 2);
-  } catch {
-    // Not JSON: show the text as it is.
-  }
   return (
     <div className="raw-json">
       <p className="raw-json-label">{label}</p>
       <pre className="code-block">
-        <code>{text}</code>
+        <code>{json}</code>
       </pre>
     </div>
   );
@@ -107,7 +101,15 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
 
 function DiffView({ diff }: { diff: Diff }) {
   const { t } = useI18n();
-  const lines = diffLines(diff.oldText, diff.newText);
+  const { oldText, newText } = diff;
+  const lines = diffLines(oldText, newText);
+  // LF and CRLF both end in LF, the terminator used by the line diff.
+  const endsWithNewline = newText.endsWith("\n");
+  const finalNewlineChanged =
+    oldText !== undefined &&
+    oldText !== "" &&
+    newText !== "" &&
+    oldText.endsWith("\n") !== endsWithNewline;
   return (
     <figure className="diff">
       <figcaption>
@@ -130,6 +132,15 @@ function DiffView({ diff }: { diff: Diff }) {
           </span>
         ))}
       </pre>
+      {finalNewlineChanged ? (
+        <p className="muted">
+          {t(
+            endsWithNewline
+              ? "chat.diff.finalNewlineAdded"
+              : "chat.diff.finalNewlineRemoved",
+          )}
+        </p>
+      ) : null}
     </figure>
   );
 }
@@ -277,6 +288,7 @@ function PermissionView({
                 key={option.optionId}
                 size={ButtonSize.Small}
                 variant={optionVariant(option)}
+                pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   actions.answer!(item.permissionRequestId, option.optionId)
                 }

@@ -11,7 +11,7 @@ import {
   ReadFileRequestSchema,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { PeerUnavailableError, SessionEndedError } from "../p2p/session.ts";
-import { type OperationContext, throwIfAborted } from "../relay/context.ts";
+import type { OperationContext } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { watchedRelayStream } from "../relay/stream.ts";
@@ -57,15 +57,15 @@ export async function* runReadFile(
   const window = new RecoveryWindow(ctx.clock);
 
   for (;;) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const session = await selector.select(signal);
     const onRelay = session === undefined;
     const peerClose = onRelay ? undefined : selector.peerCloseSignal;
     const attemptSignal = onRelay ? signal : selector.peerAttemptSignal(signal);
     const checkPeer = () => {
       if (peerClose === undefined) return;
-      throwIfAborted(signal);
-      throwIfAborted(peerClose);
+      signal?.throwIfAborted();
+      peerClose.throwIfAborted();
     };
     let events: AsyncIterable<FileReadEvent | undefined>;
     if (onRelay) {
@@ -173,7 +173,7 @@ export async function* runReadFile(
       failure = error;
     }
 
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     if (failure instanceof SessionEndedError) {
       if (session !== undefined) selector.sessionEnded(session);
       continue;

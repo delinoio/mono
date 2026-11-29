@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -114,28 +115,37 @@ func TestFakeReadBinding(t *testing.T) {
 	const retainedID = "retained-read"
 	checkRead(t, read(first, retainedID, path, 0), original, int64(len(original)))
 
-	t.Run("empty path", func(t *testing.T) {
-		id, err := uuidv7.NewString()
-		if err != nil {
-			t.Fatal(err)
-		}
-		before := len(s.ReadRequests())
-		got := read(first, id, "", 0)
-		checkRejected(t, got, connect.CodeInvalidArgument)
-		var rpcErr *connect.Error
-		if !errors.As(got.err, &rpcErr) || rpcErr.Message() != "invalid path: is required" {
-			t.Fatalf("read returned %v, want the missing path error", got.err)
-		}
-		requests := s.ReadRequests()[before:]
-		if len(requests) != 1 {
-			t.Fatalf("recorded %d requests, want one", len(requests))
-		}
-		req := requests[0]
-		if req.GetReadId() != id || req.GetPath() != "" || req.GetOffset() != 0 {
-			t.Fatalf("recorded request %v, want read ID %q, empty path and offset zero", req, id)
-		}
-		checkRead(t, read(first, id, path, 0), original, int64(len(original)))
-	})
+	for _, tc := range []struct {
+		name    string
+		path    string
+		message string
+	}{
+		{"empty path", "", "invalid path: is required"},
+		{"path contains NUL", "bad\x00path", "invalid path: must be valid UTF-8 without NUL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(s.ReadRequests())
+			got := read(first, id, tc.path, 0)
+			checkRejected(t, got, connect.CodeInvalidArgument)
+			var rpcErr *connect.Error
+			if !errors.As(got.err, &rpcErr) || rpcErr.Message() != tc.message {
+				t.Fatalf("read returned %v, want %q", got.err, tc.message)
+			}
+			requests := s.ReadRequests()[before:]
+			if len(requests) != 1 {
+				t.Fatalf("recorded %d requests, want one", len(requests))
+			}
+			req := requests[0]
+			if req.GetReadId() != id || req.GetPath() != tc.path || req.GetOffset() != 0 {
+				t.Fatalf("recorded request %v, want read ID %q, path %q and offset zero", req, id, tc.path)
+			}
+			checkRead(t, read(first, id, path, 0), original, int64(len(original)))
+		})
+	}
 	t.Run("directory", func(t *testing.T) {
 		checkRejected(t, read(first, "directory-read", ".", 0), connect.CodeFailedPrecondition)
 	})
@@ -246,4 +256,77 @@ func TestFakeReadBinding(t *testing.T) {
 			checkNegative(t, "negative-read-missing-path", "missing.txt")
 		})
 	})
+}
+
+func TestFakeReadStreamChunkLimit(t *testing.T) {
+	const path = "fixture.txt"
+	chunk := &sandrunv1.ReadDevSessionFileResponse{
+		Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{
+			Chunk: &sandrunv1.DevSessionFileChunk{Data: []byte("x")},
+		},
+	}
+	end := &sandrunv1.ReadDevSessionFileResponse{
+		Event: &sandrunv1.ReadDevSessionFileResponse_End{
+			End: &sandrunv1.DevSessionFileEnd{SizeBytes: 1},
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		limit int
+		want  []*sandrunv1.ReadDevSessionFileResponse
+	}{
+		{name: "at limit", limit: 1, want: []*sandrunv1.ReadDevSessionFileResponse{chunk}},
+		{name: "below limit", limit: 2, want: []*sandrunv1.ReadDevSessionFileResponse{chunk, end}},
+		{name: "disabled", limit: 0, want: []*sandrunv1.ReadDevSessionFileResponse{chunk, end}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New()
+			s.ReadStreamChunkLimit = tc.limit
+			t.Cleanup(s.Close)
+			org := s.AddOrganization("chunk limit").GetOrganizationId()
+			profile := s.AddDevSessionProfile(org, "read", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+			client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			res, err := client.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{
+				OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := res.Msg.GetDevSession()
+			if err := os.WriteFile(filepath.Join(session.GetWorkspacePath(), path), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			checkStream := func(offset int64, want ...*sandrunv1.ReadDevSessionFileResponse) {
+				t.Helper()
+				stream, err := client.ReadDevSessionFile(ctx, listTestRequest(&sandrunv1.ReadDevSessionFileRequest{
+					OrganizationId: org, DevSessionId: session.GetDevSessionId(), ReadId: "read", Path: path, Offset: offset,
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stream.Close()
+				for i, event := range want {
+					if !stream.Receive() {
+						t.Fatalf("offset %d: stream closed before event %d: %v", offset, i, stream.Err())
+					}
+					if !proto.Equal(stream.Msg(), event) {
+						t.Fatalf("offset %d: event %d = %v, want %v", offset, i, stream.Msg(), event)
+					}
+				}
+				if stream.Receive() {
+					t.Fatalf("offset %d: unexpected event %v", offset, stream.Msg())
+				}
+				if err := stream.Err(); err != nil {
+					t.Fatalf("offset %d: stream failed: %v", offset, err)
+				}
+			}
+			checkStream(0, tc.want...)
+			if tc.limit == 1 {
+				checkStream(1, end)
+			}
+		})
+	}
 }

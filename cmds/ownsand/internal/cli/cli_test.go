@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1586,6 +1588,152 @@ func TestFileReadDanglingSymlinkThroughSymlinkedDirectory(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, "real")); len(entries) != 2 {
 		t.Fatalf("temporary files left: %v", entries)
+	}
+}
+
+func TestFileReadRootRelativeDanglingSymlink(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows volume-rooted symbolic links")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		target   string
+		want     string
+		relative bool
+		sibling  bool
+		chain    bool
+		alias    bool
+	}{
+		{name: "absolute", target: `sub\out.txt`, want: `sub\out.txt`},
+		{name: "unrelated sibling", target: `sub\out.txt`, want: `sub\out.txt`, sibling: true},
+		{name: "relative", target: `sub\out.txt`, want: `sub\out.txt`, relative: true},
+		{name: "chain", target: `sub\out.txt`, want: `sub\out.txt`, chain: true},
+		{name: "directory symlink before dot dot", target: `alias\..\out.txt`, want: `real\out.txt`, alias: true},
+		{name: "missing directory before dot dot", target: `sub\missing\..\out.txt`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeLink := func(target, path string) {
+				t.Helper()
+				const privilegeNotHeld = syscall.Errno(1314) // Windows ERROR_PRIVILEGE_NOT_HELD.
+				if err := os.Symlink(target, path); errors.Is(err, privilegeNotHeld) {
+					t.Skipf("symlink: %v", err)
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := t.TempDir()
+			volume := filepath.VolumeName(dir)
+			if volume == "" {
+				t.Fatalf("temporary directory %q has no volume", dir)
+			}
+			linkDir := filepath.Join(dir, "links")
+			for _, d := range []string{linkDir, filepath.Join(dir, "sub")} {
+				if err := os.Mkdir(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Append the target without cleaning any intermediate components.
+			root := strings.TrimPrefix(dir, volume) + `\`
+			target := root + tc.target
+			link := filepath.Join(linkDir, "link")
+			links := []string{link}
+			if tc.chain {
+				inner := filepath.Join(dir, "sub", "inner")
+				makeLink(target, inner)
+				links = append(links, inner)
+				target = root + `sub\inner`
+			}
+			makeLink(target, link)
+			if stored, err := os.Readlink(link); err != nil || stored != target {
+				t.Fatalf("stored target %q, %v, want %q", stored, err, target)
+			}
+			if tc.alias {
+				sub := filepath.Join(dir, "real", "sub")
+				if err := os.MkdirAll(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				makeLink(sub, filepath.Join(dir, "alias"))
+			}
+
+			// Mirror the full volume-rooted suffix under the link directory.
+			// This is the unrelated path the old resolution would overwrite.
+			wrong := filepath.Join(linkDir, target[1:])
+			if tc.sibling {
+				if err := os.MkdirAll(filepath.Dir(wrong), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(wrong, []byte("unrelated"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(link); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected a dangling link, got %v", err)
+			}
+
+			to := link
+			if tc.relative {
+				t.Chdir(dir)
+				to = filepath.Join("links", "link")
+			}
+			if tc.want == "" {
+				if _, err := resolveMissingTarget(to); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("resolveMissingTarget: %v, want an error wrapping os.ErrNotExist", err)
+				}
+			}
+
+			r := newRunner(t)
+			const contents = "downloaded contents"
+			r.f.files["/tmp/x"] = []byte(contents)
+			res := r.run("file", "read", "--to", to, r.f.sb, "/tmp/x")
+			if tc.want == "" {
+				if res.code != ExitError {
+					t.Fatalf("read through missing directory: %+v", res)
+				}
+				if entries := mustReadDir(t, filepath.Join(dir, "sub")); len(entries) != 0 {
+					t.Fatalf("failed download changed the target directory: %v", entries)
+				}
+			} else {
+				if res.code != 0 {
+					t.Fatalf("read --to: %+v", res)
+				}
+				if b, err := os.ReadFile(filepath.Join(dir, tc.want)); err != nil || string(b) != contents {
+					t.Fatalf("target content %q, %v", b, err)
+				}
+				if !tc.alias {
+					if b, err := os.ReadFile(link); err != nil || string(b) != contents {
+						t.Fatalf("read through link: %q, %v", b, err)
+					}
+				}
+			}
+			if tc.sibling {
+				if b, err := os.ReadFile(wrong); err != nil || string(b) != "unrelated" {
+					t.Fatalf("unrelated file content %q, %v", b, err)
+				}
+			} else if entries := mustReadDir(t, linkDir); !slices.Equal(entries, []string{"link"}) {
+				t.Fatalf("unexpected link directory entries: %v", entries)
+			}
+			if tc.alias || tc.want == "" {
+				cleaned := filepath.Join(volume, target)
+				if _, err := os.Lstat(cleaned); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("expected the lexically cleaned path %q to stay absent, got %v", cleaned, err)
+				}
+			}
+			for _, path := range links {
+				if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("expected %s to remain a symlink, got %v, %v", path, info, err)
+				}
+			}
+			if err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+				if err == nil && strings.HasPrefix(entry.Name(), ".ownsand-") {
+					t.Errorf("temporary file remains: %s", path)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

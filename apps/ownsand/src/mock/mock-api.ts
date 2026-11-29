@@ -66,6 +66,7 @@ import {
   type AgentVersionPolicy,
   AgentVersionPolicySchema,
   type Device,
+  DeviceAllocationSchema,
   DeviceSchema,
   DeviceService,
   type EnrollmentToken,
@@ -101,10 +102,15 @@ import {
   TemplateSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ACCOUNTS_URL } from "../config.ts";
-import { effectiveVcpuLimit, MAX_INT32 } from "../format.ts";
+import {
+  deviceAllocatedVcpu,
+  effectiveVcpuLimit,
+  MAX_INT32,
+} from "../format.ts";
 import {
   isDisplayNameTooLong,
   MAX_DISPLAY_NAME_BYTES,
+  MAX_INT64,
   MAX_TTL_SECONDS,
 } from "../forms.ts";
 import { uuidV7 } from "../uuid.ts";
@@ -278,6 +284,19 @@ function isPendingInvitation(
   );
 }
 
+function revokeInvitationsByCreator(org: OrgState, userId: string) {
+  const cutoff = now();
+  for (const { invitation } of org.invitations) {
+    if (
+      invitation.createdBy?.kind === PrincipalKind.USER &&
+      invitation.createdBy.id === userId &&
+      isPendingInvitation(invitation, cutoff)
+    ) {
+      invitation.state = InvitationState.REVOKED;
+    }
+  }
+}
+
 interface Membership {
   membershipId: string;
   member: Member;
@@ -291,6 +310,8 @@ interface OrgState {
   tokens: EnrollmentToken[];
   apiKeys: ApiKey[];
   sandboxes: Sandbox[];
+  /** Billing retains ownership after resume until the caller pauses or the sandbox ends. */
+  billingPausedSandboxIds: Set<string>;
   /**
    * Create idempotency bookkeeping, kept apart from the user-visible sandbox
    * labels. Each key reserves the sandbox and encoded request for 24 hours.
@@ -360,7 +381,10 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
       };
       // Like the suspension worker: running sandboxes are paused.
       for (const s of org.sandboxes) {
-        if (s.state === SandboxState.RUNNING) s.state = SandboxState.PAUSED;
+        if (s.state === SandboxState.RUNNING) {
+          org.billingPausedSandboxIds.add(s.sandboxId);
+          s.state = SandboxState.PAUSED;
+        }
       }
       return;
   }
@@ -398,6 +422,7 @@ function emptyOrg(id: string, name: string, createTime: Timestamp): OrgState {
     tokens: [],
     apiKeys: [],
     sandboxes: [],
+    billingPausedSandboxIds: new Set(),
     createKeys: new Map(),
     snapshots: [],
     templates: [],
@@ -703,6 +728,10 @@ export interface MockTransportOptions {
    * another guest.
    */
   deviceCapabilities?: Readonly<Record<string, MockDeviceCapabilities>>;
+  /** Platform and availability overrides for seeded devices, keyed by ID. */
+  devicePlacement?: Readonly<
+    Record<string, Partial<Pick<Device, "hostOs" | "arch" | "state">>>
+  >;
   /**
    * How many unused enrollment tokens to add to the Acme organization after
    * the seeded one, in listing order. A test uses this to fill more than one
@@ -724,6 +753,8 @@ export interface MockTransportOptions {
   extraDevices?: number;
   /** Ready snapshots to add after the seeded Acme snapshot. */
   extraSnapshots?: number;
+  /** IDs of additional copies of the seeded Acme snapshot. */
+  extraSnapshotIds?: readonly string[];
   /** Give Northwind a ready snapshot for tests that use two organizations. */
   northwindReadySnapshot?: boolean;
   /** Templates to add after the seeded Acme template. */
@@ -782,8 +813,14 @@ function placementMismatch(
   if (arch !== undefined && arch !== Arch.UNSPECIFIED && device.arch !== arch) {
     return "architecture does not match";
   }
-  const caps = device.capabilities;
   const { guestOs, baseImage, snapshot } = source;
+  if (
+    snapshot !== undefined &&
+    (device.hostOs !== snapshot.hostOs || device.arch !== snapshot.arch)
+  ) {
+    return "the snapshot needs a device with the same OS and architecture";
+  }
+  const caps = device.capabilities;
   if (
     !caps?.guestOses.includes(guestOs) ||
     (baseImage !== undefined && !caps.builtBaseImages.includes(baseImage))
@@ -987,18 +1024,51 @@ function decodePageToken(token: string, prefix: string): string {
   return after.toLowerCase();
 }
 
+function adjustDeviceAllocation(
+  device: Device,
+  sandbox: Sandbox,
+  direction: 1n | -1n,
+): void {
+  const { resources } = sandbox;
+  if (resources === undefined) return;
+
+  // Keep the fixture's existing allocation and apply each reservation once.
+  // As on the control plane, Windows reserves memory in whole 2 MiB units.
+  const { memoryMib } = resources;
+  const memory =
+    device.hostOs === HostOs.WINDOWS &&
+    memoryMib % 2n === 1n &&
+    memoryMib < MAX_INT64
+      ? memoryMib + 1n
+      : memoryMib;
+  const cpus =
+    deviceAllocatedVcpu(device) + direction * BigInt(resources.vcpuCount);
+  const allocation = device.allocation;
+  device.allocation = create(DeviceAllocationSchema, {
+    vcpuTotalCount: cpus,
+    vcpuCount: Number(cpus > BigInt(MAX_INT32) ? BigInt(MAX_INT32) : cpus),
+    memoryMib: (allocation?.memoryMib ?? 0n) + direction * memory,
+    diskGib: (allocation?.diskGib ?? 0n) + direction * resources.diskGib,
+    macosGuestCount:
+      (allocation?.macosGuestCount ?? 0) +
+      (sandbox.guestOs === GuestOs.MACOS ? Number(direction) : 0),
+  });
+}
+
 export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
-  const userId = options.userId ?? MOCK_USER;
+  return createMockTransportFactory(options)();
+}
+
+/** Creates transports for different users of the same mock control plane. */
+export function createMockTransportFactory(
+  options: MockTransportOptions = {},
+): (userId?: string) => Transport {
+  const defaultUserId = options.userId ?? MOCK_USER;
   const orgs = seed(options.northwindReadySnapshot ?? false);
-  for (const [orgId, state] of Object.entries({
-    ...DEFAULT_BILLING,
-    ...options.billing,
-  })) {
-    const org = orgs.get(orgId);
-    if (org !== undefined) applyBillingState(org, state);
-  }
+  // Extra rows exercise pagination without contributing to the seeded totals.
+  const paginationSandboxes = new WeakSet<Sandbox>();
   const acmeOrg = orgs.get(MOCK_IDS.acme);
   if (acmeOrg !== undefined) {
     for (let i = 0; i < (options.extraMembers ?? 0); i++) {
@@ -1014,9 +1084,13 @@ export function createMockTransport(
       );
     }
     const seededSnapshot = acmeOrg.snapshots[0]!;
-    for (let i = 0; i < (options.extraSnapshots ?? 0); i++) {
+    const snapshotIds = [
+      ...Array.from({ length: options.extraSnapshots ?? 0 }, () => newMockId()),
+      ...(options.extraSnapshotIds ?? []),
+    ];
+    for (const snapshotId of snapshotIds) {
       const snapshot = clone(SnapshotSchema, seededSnapshot);
-      snapshot.snapshotId = newMockId();
+      snapshot.snapshotId = snapshotId;
       acmeOrg.snapshots.push(snapshot);
     }
     const seededTemplate = acmeOrg.templates[0]!;
@@ -1042,7 +1116,7 @@ export function createMockTransport(
           enrollmentTokenId: newMockId(),
           organizationId: MOCK_IDS.acme,
           state: EnrollmentTokenState.PENDING,
-          createdBy: { kind: PrincipalKind.USER, id: userId },
+          createdBy: { kind: PrincipalKind.USER, id: defaultUserId },
           createTime: ts(),
           expireTime: ts(HOUR),
           tokenPrefix: `ose_${String(i).padStart(4, "0")}`,
@@ -1061,6 +1135,7 @@ export function createMockTransport(
       extra.sandboxId = newMockId();
       extra.labels = { extra: String(i) };
       acmeOrg.sandboxes.push(extra);
+      paginationSandboxes.add(extra);
     }
     const buildBox = acmeOrg.devices.find(
       (d) => d.deviceId === MOCK_IDS.buildBox,
@@ -1083,15 +1158,23 @@ export function createMockTransport(
           organizationId: MOCK_IDS.acme,
           name: `key-${i}`,
           state: ApiKeyState.ACTIVE,
-          createdBy: { kind: PrincipalKind.USER, id: userId },
+          createdBy: { kind: PrincipalKind.USER, id: defaultUserId },
           createTime: ts(),
           keyPrefix: `osk_${String(i).padStart(4, "0")}`,
         }),
       );
     }
   }
+  for (const [orgId, state] of Object.entries({
+    ...DEFAULT_BILLING,
+    ...options.billing,
+  })) {
+    const org = orgs.get(orgId);
+    if (org !== undefined) applyBillingState(org, state);
+  }
   for (const org of orgs.values()) {
     for (const device of org.devices) {
+      Object.assign(device, options.devicePlacement?.[device.deviceId]);
       const caps = options.deviceCapabilities?.[device.deviceId];
       if (caps === undefined || device.capabilities === undefined) continue;
       if (caps.guestOses !== undefined)
@@ -1114,6 +1197,29 @@ export function createMockTransport(
     ),
   );
 
+  return (userId = defaultUserId) =>
+    createMockTransportFor(userId, {
+      orgs,
+      linkable,
+      billingAccounts,
+      paginationSandboxes,
+    });
+}
+
+function createMockTransportFor(
+  userId: string,
+  {
+    orgs,
+    linkable,
+    billingAccounts,
+    paginationSandboxes,
+  }: {
+    orgs: Map<string, OrgState>;
+    linkable: MockBillingAccount[];
+    billingAccounts: Map<string, MockBillingAccount>;
+    paginationSandboxes: WeakSet<Sandbox>;
+  },
+): Transport {
   /** The billing phase of an organization, computed like the control plane. */
   const billingOf = (org: OrgState): OrganizationBilling => {
     const { billingAccountId, blockedSinceMs } = org.billing;
@@ -1482,6 +1588,9 @@ export function createMockTransport(
             Code.PermissionDenied,
           );
         }
+        if (target.role === Role.ADMIN && req.role === Role.MEMBER) {
+          revokeInvitationsByCreator(org, target.userId);
+        }
         target.role = req.role;
         return { member: target };
       },
@@ -1515,6 +1624,7 @@ export function createMockTransport(
             Code.PermissionDenied,
           );
         }
+        revokeInvitationsByCreator(org, target.userId);
         org.members = org.members.filter(
           ({ member }) => member.userId !== req.userId,
         );
@@ -1686,6 +1796,7 @@ export function createMockTransport(
             s.state !== SandboxState.DELETED
           ) {
             s.state = SandboxState.DELETED;
+            org.billingPausedSandboxIds.delete(s.sandboxId);
             delete s.lastKnownState;
             s.endReason = SandboxEndReason.DEVICE_REMOVED;
             s.endTime = endTime;
@@ -1896,6 +2007,7 @@ export function createMockTransport(
           createTime,
         });
         org.sandboxes.unshift(sandbox);
+        adjustDeviceAllocation(device, sandbox, 1n);
         org.createKeys.set(req.idempotencyKey, {
           sandboxId: sandbox.sandboxId,
           request,
@@ -1944,7 +2056,11 @@ export function createMockTransport(
           s.state !== SandboxState.FAILED
         ) {
           s.state = SandboxState.DELETED;
+          org.billingPausedSandboxIds.delete(s.sandboxId);
           delete s.lastKnownState;
+          if (!paginationSandboxes.has(s)) {
+            adjustDeviceAllocation(findDevice(org, s.deviceId), s, -1n);
+          }
           s.endReason = SandboxEndReason.DELETED_BY_CALLER;
           s.endTime = ts();
         }
@@ -1968,6 +2084,7 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         }
+        org.billingPausedSandboxIds.delete(s.sandboxId);
         s.state = SandboxState.PAUSED;
         return { sandbox: s };
       },
@@ -2191,6 +2308,14 @@ export function createMockTransport(
         // block start is kept, so relinking never restarts the 3 days.
         if (billing.phase === BillingPhase.ALLOWED) {
           org.billing.blockedSinceMs = undefined;
+          for (const sandbox of org.sandboxes) {
+            if (
+              sandbox.state === SandboxState.PAUSED &&
+              org.billingPausedSandboxIds.has(sandbox.sandboxId)
+            ) {
+              sandbox.state = SandboxState.RUNNING;
+            }
+          }
         }
         return { billing, billingAccountName: account.name };
       },

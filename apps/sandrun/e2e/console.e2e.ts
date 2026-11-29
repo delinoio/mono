@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
+import { Code } from "@connectrpc/connect";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import {
   DELETION_RUNNER_ID,
@@ -17,12 +18,21 @@ import {
   integrationOpenings,
 } from "./integration-permission-fixture.ts";
 import {
+  MEMBERSHIP_INVITATION_FIXTURE,
+  MEMBERSHIP_INVITATION_ID,
+  MEMBERSHIP_INVITATION_SECRET,
+} from "./membership-invitation-fixture.ts";
+import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
   REMOVED_MEMBER_ID,
+  REMOVED_MEMBER_KEY_ID,
 } from "./member-removal-fixture.ts";
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
-import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
+import {
+  ORGANIZATION_CREATION_FIXTURE,
+  OrganizationCreationMode,
+} from "./organization-creation-fixture.ts";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import {
   PROFILE_DELETION_CASES,
@@ -42,11 +52,14 @@ import {
   ACME_UUID_SPELLINGS,
   ORGANIZATION_SWITCHER_FIXTURE,
 } from "./organization-switcher-fixture.ts";
+import { HOLD_SETTINGS_UPDATE } from "./settings-mock.ts";
 import { SETUP_GUIDANCE_FIXTURE } from "./setup-guidance-fixture.ts";
 
 import {
   editProfile,
   ownSessionDelete,
+  runnerDelete,
+  type WorkListMode,
   WORK_DIALOG_PERMISSION_FIXTURE,
   workDialogOpenings,
 } from "./work-dialog-permission-fixture.ts";
@@ -87,45 +100,50 @@ describe("sign-in", () => {
     });
   }
 
-  test("clears a replacement invitation fragment while signed out", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const path = "/invitations/accept?source=fixture";
-    const notice = screen.getByText(
-      "Sign in, then open the invitation link again.",
-    );
-    await app.open(path);
-    await expect(notice).toBeVisible();
+  for (const slashes of [1, 2, 3]) {
+    test(`clears a replacement invitation fragment while signed out with ${slashes} leading slashes`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const notice = screen.getByText(
+        "Sign in, then open the invitation link again.",
+      );
+      await app.open(`${path}#secret=${INVITATION_SECRET}`);
+      await expect(notice).toBeVisible();
+      await expect(browser).toHaveURL(path);
 
-    const historyLength = await browser.evaluate(async () => {
-      const length = window.history.length;
-      const changed = new Promise<void>((resolve) => {
-        window.addEventListener("hashchange", () => resolve(), { once: true });
+      const historyLength = await browser.evaluate(async () => {
+        const length = window.history.length;
+        const changed = new Promise<void>((resolve) => {
+          window.addEventListener("hashchange", () => resolve(), {
+            once: true,
+          });
+        });
+        window.location.replace("#secret=sri_replacement_fixture");
+        await changed;
+        return length;
       });
-      window.location.replace("#secret=sri_replacement_fixture");
-      await changed;
-      return length;
-    });
 
-    await expect(browser).toHaveURL(path);
-    await expect(notice).toBeVisible();
-    expect(
-      await browser.evaluate(() => ({
-        historyLength: window.history.length,
-        historyState: window.history.state,
-        localStorageLength: window.localStorage.length,
-        sessionStorageLength: window.sessionStorage.length,
-      })),
-    ).toEqual({
-      historyLength,
-      historyState: null,
-      localStorageLength: 0,
-      sessionStorageLength: 0,
+      await expect(browser).toHaveURL(path);
+      await expect(notice).toBeVisible();
+      expect(
+        await browser.evaluate(() => ({
+          historyLength: window.history.length,
+          historyState: window.history.state,
+          localStorageLength: window.localStorage.length,
+          sessionStorageLength: window.sessionStorage.length,
+        })),
+      ).toEqual({
+        historyLength,
+        historyState: null,
+        localStorageLength: 0,
+        sessionStorageLength: 0,
+      });
+      await app.screenshot("signed-out-invitation-fragment-cleared");
     });
-    await app.screenshot("signed-out-invitation-fragment-cleared");
-  });
+  }
 
   test("returns to sign-in from a direct mock callback visit", async ({
     app,
@@ -183,9 +201,6 @@ describe("capacity after changing the OwnSand link", () => {
       await screen.getByRole("link", "Northwind Labs Member").tap();
       const pool = screen.getByRole("region", "Device pool");
       await expect(pool.getByText("northwind-build-box")).toBeVisible();
-      const otherReads = await browser.evaluate(
-        () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
-      );
 
       const switcher = screen.getByRole("combobox", "Organization");
       await switcher.tap();
@@ -257,14 +272,19 @@ describe("capacity after changing the OwnSand link", () => {
           pool.getByText(REPLACEMENT_DEVICE, { exact: true }),
         ).toBeVisible();
         await app.screenshot("relinked-overview-replacement-pool");
+        // The relink must reset only this organization's capacity. Northwind's
+        // entry can be stale by now and refetch, so hold every new read: the
+        // pool then shows Northwind's devices only if the cache kept them.
+        await browser.evaluate(() => {
+          window.sandrunOwnSandCapacityFixture!.holdCapacityReads();
+          return null;
+        });
         await switcher.tap();
         await screen.getByRole("option", "Northwind Labs").tap();
         await expect(pool.getByText("northwind-build-box")).toBeVisible();
-        expect(
-          await browser.evaluate(
-            () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
-          ),
-        ).toBe(otherReads);
+        await expect(
+          pool.getByRole("status", "Loading the device pool"),
+        ).toHaveCount(0);
       } else {
         const retry = pool.getByRole("button", "Try again");
         await expect(retry).toBeVisible();
@@ -314,9 +334,6 @@ describe("capacity after changing the OwnSand link", () => {
     const pool = screen.getByRole("region", "Device pool");
     await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
 
-    const originalReads = await browser.evaluate(
-      () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
-    );
     await browser.evaluate(() => {
       window.sandrunOwnSandCapacityFixture!.rejectNextRemoval();
       return null;
@@ -329,13 +346,17 @@ describe("capacity after changing the OwnSand link", () => {
     await app.screenshot("rejected-removal");
     await confirm.getByRole("button", "Cancel").tap();
 
+    // A stale entry can refetch here, so hold every new read: the pool then
+    // shows the current devices only if the rejected removal kept the cache.
+    await browser.evaluate(() => {
+      window.sandrunOwnSandCapacityFixture!.holdCapacityReads();
+      return null;
+    });
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
-    expect(
-      await browser.evaluate(
-        () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
-      ),
-    ).toBe(originalReads);
+    await expect(
+      pool.getByRole("status", "Loading the device pool"),
+    ).toHaveCount(0);
   });
 });
 
@@ -557,6 +578,8 @@ describe("leave organization confirmation", () => {
 
 describe("organization creation", () => {
   const name = "New testing org";
+  const recoveryNotice =
+    "The organization may have been created. Close this dialog and check the organization list before trying again.";
 
   test("opens the returned organization while the list continuation is held", async ({
     app,
@@ -564,10 +587,13 @@ describe("organization creation", () => {
     screen,
   }) => {
     await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "hold-list");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
+    await browser.evaluate(
+      ([key, mode]) => {
+        sessionStorage.setItem(key, mode);
+        return null;
+      },
+      [ORGANIZATION_CREATION_FIXTURE, OrganizationCreationMode.HoldList],
+    );
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();
@@ -606,51 +632,107 @@ describe("organization creation", () => {
     await app.screenshot("organization-switcher-after-list-refresh");
   });
 
-  test("keeps the current route and newer dialog after a late create succeeds", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "hold-create");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    const open = screen.getByRole("button", "Create organization");
-    const dialog = screen.getByRole("dialog", "Create an organization");
-    const input = dialog.getByLabel("Organization name");
-    const submit = dialog.getByRole("button", "Create");
-    await open.tap();
-    await input.fill(name);
-    await submit.tap();
-    await expect
-      .poll(() =>
-        browser.evaluate(
-          () => window.sandrunOrganizationCreationFixture!.state.createPending,
-        ),
-      )
-      .toBe(true);
+  for (const mode of [
+    OrganizationCreationMode.MissingOrganization,
+    OrganizationCreationMode.EmptyId,
+    OrganizationCreationMode.MalformedId,
+  ]) {
+    test(`keeps the name and refreshes the list for ${mode}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, mode]) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        [ORGANIZATION_CREATION_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await screen.getByRole("button", "Create organization").tap();
+      const dialog = screen.getByRole("dialog", "Create an organization");
+      const input = dialog.getByLabel("Organization name");
+      await input.fill(name);
+      await dialog.getByRole("button", "Create").tap();
 
-    await browser.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await waitForDialogExit(browser);
-    await open.tap();
-    await input.fill("Newer draft");
-    await browser.evaluate(() => {
-      window.sandrunOrganizationCreationFixture!.releaseCreate();
-      return null;
+      await expect(dialog.getByText(recoveryNotice)).toBeVisible();
+      await expect(input).toHaveValue(name);
+      await expect(browser).toHaveURL("/");
+      await app.screenshot(`organization-create-${mode}`);
+      await browser.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(screen.getByRole("link", `${name} Owner`)).toBeVisible();
+      expect(
+        await browser.evaluate(
+          () => window.sandrunOrganizationCreationFixture!.state.createCalls,
+        ),
+      ).toBe(1);
+      await app.screenshot(`organization-list-${mode}`);
     });
-    await expect(
-      browser.locator('ul[aria-label="Your organizations"]'),
-    ).toContainText(name);
-    await expect(browser).toHaveURL("/");
-    await expect(dialog).toBeVisible();
-    await expect(input).toHaveValue("Newer draft");
-    await expect(submit).toBeEnabled();
-    await app.screenshot("newer-dialog-after-late-organization-create");
-  });
+  }
+
+  for (const mode of [
+    OrganizationCreationMode.HoldCreate,
+    OrganizationCreationMode.HoldCreateMissingOrganization,
+  ]) {
+    test(`keeps the current route and newer dialog for ${mode}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, mode]) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        [ORGANIZATION_CREATION_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      const open = screen.getByRole("button", "Create organization");
+      const dialog = screen.getByRole("dialog", "Create an organization");
+      const input = dialog.getByLabel("Organization name");
+      const submit = dialog.getByRole("button", "Create");
+      await open.tap();
+      await input.fill(name);
+      await submit.tap();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              window.sandrunOrganizationCreationFixture!.state.createPending,
+          ),
+        )
+        .toBe(true);
+
+      await browser.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await waitForDialogExit(browser);
+      await open.tap();
+      await input.fill("Newer draft");
+      await browser.evaluate(() => {
+        window.sandrunOrganizationCreationFixture!.releaseCreate();
+        return null;
+      });
+      await expect(
+        browser.locator('ul[aria-label="Your organizations"]'),
+      ).toContainText(name);
+      await expect(browser).toHaveURL("/");
+      await expect(dialog).toBeVisible();
+      await expect(input).toHaveValue("Newer draft");
+      await expect(submit).toBeEnabled();
+      await expect(dialog.getByText(recoveryNotice)).toHaveCount(0);
+      await app.screenshot(`newer-dialog-after-${mode}`);
+    });
+  }
 
   test("shows a create error and allows retry in the same dialog", async ({
     app,
@@ -658,10 +740,13 @@ describe("organization creation", () => {
     screen,
   }) => {
     await app.open("/");
-    await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "fail-create");
-      return null;
-    }, ORGANIZATION_CREATION_FIXTURE);
+    await browser.evaluate(
+      ([key, mode]) => {
+        sessionStorage.setItem(key, mode);
+        return null;
+      },
+      [ORGANIZATION_CREATION_FIXTURE, OrganizationCreationMode.FailCreate],
+    );
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await screen.getByRole("button", "Create organization").tap();
@@ -1197,6 +1282,55 @@ describe("organization layout", () => {
 });
 
 describe("organization settings", () => {
+  test("disables Save when a step restores the saved limit", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun-e2e-settings-limit", "1");
+      return null;
+    });
+    await app.open(`/orgs/${GLOBEX}/settings`);
+
+    const limit = screen.getByRole("region", "Dev sessions per user");
+    const input = limit.getByLabel("Limit per user");
+    const save = limit.getByRole("button", "Save limit");
+    const updates = () =>
+      browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
+
+    await expect(input).toHaveValue("1");
+    for (const method of ["button", "keyboard"]) {
+      await input.fill("0");
+      await expect(save).toBeEnabled();
+      if (method === "button") {
+        await limit.getByRole("button", "Increase").tap();
+      } else {
+        await browser.keyboard.press("ArrowUp");
+      }
+      await expect(input).toHaveValue("1");
+      await expect(save).toBeDisabled();
+      await browser.evaluate(() => {
+        const form = document
+          .getElementById("limit-title")
+          ?.parentElement?.querySelector("form");
+        if (!(form instanceof HTMLFormElement)) {
+          throw new Error("Expected the dev session limit form");
+        }
+        form.querySelector<HTMLButtonElement>("button[type=submit]")?.click();
+        form.requestSubmit();
+        form.querySelector("input")?.focus();
+        return null;
+      });
+      await browser.keyboard.press("Enter");
+      expect(await updates()).toEqual([]);
+      await app.screenshot(`settings-saved-limit-restored-by-${method}`);
+    }
+  });
+
   for (const [stored, invalid] of [
     [5, "0"],
     [5, "1.5"],
@@ -1265,6 +1399,59 @@ describe("organization settings", () => {
     });
   }
 
+  for (const [action, value, notice] of [
+    ["save", "4", "La limite de sessions de développement a été enregistrée."],
+    [
+      "clear",
+      "",
+      "Il n’y a plus de limite de sessions de développement par utilisateur.",
+    ],
+  ] as const) {
+    test(`localizes the delayed limit ${action} success notice`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+      await browser.evaluate((holdKey) => {
+        sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
+        sessionStorage.setItem(holdKey, "true");
+        return null;
+      }, HOLD_SETTINGS_UPDATE);
+      await app.open(`/orgs/${GLOBEX}/settings`);
+
+      const input = screen.getByLabel("Limit per user");
+      const save = screen.getByRole("button", "Save limit");
+      await expect(input).toHaveValue("5");
+      await input.fill(value);
+      await expect(save).toBeEnabled();
+      await save.tap();
+      await expect(save).toBeDisabled();
+
+      await screen.getByRole("combobox", "Language").tap();
+      await screen.getByRole("option", "Français").tap();
+      await expect(
+        screen.getByRole("button", "Enregistrer la limite"),
+      ).toBeDisabled();
+      await browser.evaluate(() => {
+        if (!window.sandrunReleaseSettingsUpdate) {
+          throw new Error("Expected a pending settings update.");
+        }
+        window.sandrunReleaseSettingsUpdate();
+        return null;
+      });
+      await expect(screen.getByText(notice, { exact: true })).toBeVisible();
+      await expect(screen.getByLabel("Limite par utilisateur")).toHaveValue(
+        value,
+      );
+      await app.screenshot(
+        `organization-settings-delayed-limit-${action}-french`,
+      );
+    });
+  }
+
   test("audits setting and clearing the limit for a signed-in admin", async ({
     app,
     browser,
@@ -1291,6 +1478,7 @@ describe("organization settings", () => {
         .getByRole("region", "Notifications")
         .getByText("The dev session limit is saved."),
     ).toBeVisible();
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(1);
     await expect(input).toHaveValue("4");
     await expect(save).toBeDisabled();
     await input.fill("4");
@@ -1389,15 +1577,22 @@ describe("organization member pagination", () => {
       screen.getByText("Some members are not shown yet."),
     ).toBeVisible();
     await screen.getByRole("button", "Try again").tap();
+    await expect(
+      screen.getByText("Some members are not shown yet."),
+    ).toBeHidden();
 
     const picker = screen.getByRole("combobox", "New owner");
     await picker.tap();
-    await expect(screen.getByRole("option", "Mina Kim")).toBeHidden();
-    await screen.getByRole("option", "Nora Lee").tap();
+    await expect(
+      screen.getByRole("option", "Mina Kim (mock-user-owner)"),
+    ).toBeHidden();
+    await screen
+      .getByRole("option", "Nora Lee (mock-user-nora)", { exact: true })
+      .tap();
     const transfer = screen.getByRole("button", "Transfer");
     const confirmation = screen.getByRole(
       "alertdialog",
-      "Make Nora Lee the owner?",
+      "Make Nora Lee (mock-user-nora) the owner?",
     );
     await transfer.tap();
     await expect(confirmation).toBeVisible();
@@ -1601,6 +1796,76 @@ describe("setup with an invalid OwnSand link", () => {
     await app.screenshot("invalid-ownsand-overview");
   });
 
+  for (const error of [Code.NotFound, Code.PermissionDenied]) {
+    test(`hides stale OwnSand setup guidance after ${Code[error]}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "link-refresh");
+        return null;
+      }, SETUP_GUIDANCE_FIXTURE);
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(organizationPath);
+
+      const checklist = screen.getByRole("region", "Set up SandRun");
+      const banner = screen.getByRole("alert", "OwnSand link");
+      const pool = screen.getByRole("region", "Device pool");
+      const replaceKey = "Replace OwnSand API key";
+      await expect(checklist.getByRole("link", replaceKey)).toBeVisible();
+      await expect(banner).toBeVisible();
+
+      await browser.evaluate((code) => {
+        window.sandrunSetupLinkRefreshFixture!.setLinkError(code);
+        // Age the cached lookup and trigger React Query's tab-focus refresh.
+        const now = Date.now;
+        Date.now = () => now() + 10_001;
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: "hidden",
+        });
+        window.dispatchEvent(new Event("visibilitychange"));
+        Reflect.deleteProperty(document, "visibilityState");
+        window.dispatchEvent(new Event("visibilitychange"));
+        return null;
+      }, error);
+
+      const poolError = pool.getByRole("alert");
+      await expect(poolError).toContainText("Could not load the OwnSand link.");
+      await expect(checklist).toBeHidden();
+      await expect(banner).toBeHidden();
+      await app.screenshot(`ownsand-${Code[error]}-overview`);
+
+      await screen.getByRole("link", "Runners").tap();
+      await expect(
+        screen.getByText("Runners start for waiting requests", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await expect(screen.getByRole("link", replaceKey)).toBeHidden();
+      await expect(banner).toBeHidden();
+      await app.screenshot(`ownsand-${Code[error]}-runners`);
+
+      await screen.getByRole("link", "Overview").tap();
+      await expect(poolError).toBeVisible();
+      await browser.evaluate(() => {
+        window.sandrunSetupLinkRefreshFixture!.setLinkError();
+        return null;
+      });
+      await pool.getByRole("button", "Try again").tap();
+
+      await expect(poolError).toBeHidden();
+      await expect(checklist.getByRole("link", replaceKey)).toBeVisible();
+      await expect(banner).toBeVisible();
+      await app.screenshot(`ownsand-${Code[error]}-recovered`);
+
+      await screen.getByRole("link", "Runners").tap();
+      await expect(screen.getByRole("link", replaceKey)).toBeVisible();
+    });
+  }
+
   test("opens the organization's Integrations from empty Runners", async ({
     app,
     browser,
@@ -1701,6 +1966,86 @@ describe("setup with inactive GitHub installations", () => {
 });
 
 describe("runners", () => {
+  test("reflects explicit states in Show ended runners", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/runners`);
+
+    const state = screen.getByRole("combobox", "State");
+    const showEnded = screen.getByRole("checkbox", "Show ended runners");
+    const runners = screen.getByRole("table", "Runners");
+    const busy = runners.getByRole("cell", "Busy", { exact: true });
+    const deleted = runners.getByRole("cell", "Deleted", { exact: true });
+
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "Deleted", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(deleted).toBeVisible();
+    await expect(busy).toBeHidden();
+    await app.screenshot("runners-filter-deleted");
+
+    await state.tap();
+    await screen.getByRole("option", "Busy", { exact: true }).tap();
+    await expect(showEnded).toBeDisabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeHidden();
+    await app.screenshot("runners-filter-busy");
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await showEnded.tap();
+    await expect(deleted).toBeVisible();
+
+    await state.tap();
+    await screen.getByRole("option", "Busy", { exact: true }).tap();
+    await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(deleted).toBeHidden();
+
+    await state.tap();
+    await screen.getByRole("option", "All states", { exact: true }).tap();
+    await expect(showEnded).toBeEnabled();
+    await expect(showEnded).toHaveAttribute("aria-checked", "true");
+    await expect(busy).toBeVisible();
+    await expect(deleted).toBeVisible();
+    await app.screenshot("runners-filter-all-states");
+  });
+
+  test("attributes runner deletion to the user in Simplified Chinese", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/runners`);
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "简体中文").tap();
+
+    const runners = screen.getByRole("table", "运行器", { exact: true });
+    const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
+    await warm.getByRole("button", "删除", { exact: true }).tap();
+    const dialog = screen.getByRole("alertdialog", "删除此运行器？");
+    await dialog.getByRole("button", "删除运行器").tap();
+    await expect(dialog).toBeHidden();
+
+    await screen.getByRole("checkbox", "显示已结束的运行器").tap();
+    await expect(
+      warm.getByRole("cell", "由用户删除", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("runner-deleted-by-user-zh-hans");
+  });
+
   test("shows the new and existing outcomes after deleting a warm runner", async ({
     app,
     browser,
@@ -1742,6 +2087,26 @@ describe("runners", () => {
 });
 
 describe("audit", () => {
+  function auditRows(browser: WebFixtures["browser"]) {
+    return browser.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('table[aria-label="Audit events"] tbody tr'),
+        (row) => ({
+          action: row.querySelector("td:nth-child(2)")?.textContent ?? null,
+          targetId:
+            row.querySelector("td:nth-child(4) code")?.getAttribute("title") ??
+            null,
+        }),
+      ),
+    );
+  }
+
+  const seededRows = [
+    { action: "Dev session created", targetId: MOCK_IDS.queuedDev },
+    { action: "Dev session created", targetId: MOCK_IDS.devSessionOther },
+    { action: "OwnSand link set", targetId: MOCK_IDS.acme },
+  ];
+
   test("loads each older audit event once when a new event arrives", async ({
     app,
     browser,
@@ -1758,17 +2123,14 @@ describe("audit", () => {
 
     const audit = screen.getByRole("table", "Audit events");
     const showMore = screen.getByRole("button", "Show more");
-    await expect(
-      audit.getByRole("row").filter({ hasText: "Mina Kim" }),
-    ).toBeVisible();
+    await expect(audit.getByRole("row")).toHaveCount(2);
     await showMore.tap();
-    await expect(
-      audit.getByRole("cell", "mock-user-nora").first(),
-    ).toBeVisible();
+    await expect(audit.getByRole("row")).toHaveCount(3);
     await showMore.tap();
-    await expect(audit.getByRole("cell", "OwnSand link set")).toBeVisible();
     await expect(audit.getByRole("row")).toHaveCount(4);
     await expect(showMore).toBeHidden();
+    await app.screenshot("audit-paginated-order");
+    expect(await auditRows(browser)).toEqual(seededRows);
   });
 
   test("shows the newest event first", async ({ app, browser, screen }) => {
@@ -1777,19 +2139,8 @@ describe("audit", () => {
     await app.open(`/orgs/${ACME}/audit`);
 
     await expect(screen.getByRole("table", "Audit events")).toBeVisible();
-    const actions = await browser.evaluate(() =>
-      Array.from(
-        document.querySelectorAll(
-          'table[aria-label="Audit events"] tbody td:nth-child(2)',
-        ),
-        (cell) => cell.textContent,
-      ),
-    );
-    expect(actions).toEqual([
-      "Dev session created",
-      "Dev session created",
-      "OwnSand link set",
-    ]);
+    await app.screenshot("audit-single-page-order");
+    expect(await auditRows(browser)).toEqual(seededRows);
   });
 });
 
@@ -2017,6 +2368,52 @@ describe("OwnSand removal and work lists", () => {
   }
 });
 
+describe("Dev Sessions after profile rename", () => {
+  test("reloads dev session rows with the renamed profile", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.dev-session-profile-rename", "enabled");
+      return null;
+    });
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    const windows = screen
+      .getByRole("listitem")
+      .filter({ hasText: "windows-dev ·" });
+    await windows.getByRole("button", "Edit").tap();
+    const edit = screen.getByRole("dialog", "Edit windows-dev");
+    await edit.getByLabel("Name").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("windows-dev-renamed");
+    await edit.getByRole("button", "Save changes").tap();
+    await waitForDialogExit(browser);
+    await expect(
+      screen.getByText("windows-dev-renamed ·", { exact: false }),
+    ).toBeVisible();
+
+    await screen.getByRole("link", "Dev sessions").tap();
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    const rows = screen.getByRole("table", "Dev sessions").getByRole("row");
+    for (const label of ["msvc build", "compiler check"]) {
+      const row = rows.filter({ hasText: label });
+      await expect(
+        row.getByRole("cell", "windows-dev-renamed", { exact: true }),
+      ).toBeVisible();
+    }
+    const other = rows.filter({ hasText: "other profile session" });
+    await expect(
+      other.getByRole("cell", "linux-build", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("dev-sessions-after-profile-rename");
+  });
+});
+
 describe("Dev Sessions after member removal", () => {
   for (const outcome of ["confirmed", "dismissed", "rejected"] as const) {
     test(`refreshes Dev Sessions after a ${outcome} member removal`, async ({
@@ -2186,6 +2583,35 @@ describe("Dev Sessions after member removal", () => {
           ),
       ).toBe(true);
       await app.screenshot(`member-removal-${outcome}-history`);
+      if (outcome === "confirmed") {
+        await screen.getByRole("link", "Audit events").tap();
+        const audit = screen.getByRole("table", "Audit events");
+        const revocations = audit.getByRole("row").filter({
+          hasText: "API key revoked",
+        });
+        await expect(revocations).toHaveCount(1);
+        await expect(
+          revocations.getByRole("cell", REMOVED_MEMBER_ID, { exact: true }),
+        ).toBeVisible();
+        expect(
+          await browser.evaluate(
+            () =>
+              Array.from(
+                document.querySelectorAll<HTMLTableRowElement>(
+                  'table[aria-label="Audit events"] tbody tr',
+                ),
+              )
+                .find((row) => row.cells[1]?.textContent === "API key revoked")
+                ?.querySelector("code")?.title ?? null,
+          ),
+        ).toBe(REMOVED_MEMBER_KEY_ID);
+        await expect(audit.getByRole("cell", "Member removed")).toBeVisible();
+        await app.screenshot("member-removal-audit");
+        await screen.getByRole("link", "API keys").tap();
+        await expect(
+          screen.getByText("claude-on-laptop · Active"),
+        ).toBeVisible();
+      }
     });
   }
 });
@@ -2630,16 +3056,41 @@ describe("requests", () => {
     browser,
     screen,
   }) => {
+    await browser.setViewport({ width: 1280, height: 900 });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/requests`);
+
+    await expect(
+      screen.getByText(
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        { exact: true },
+      ),
+    ).toBeVisible();
 
     const table = screen.getByRole("table", "Requests");
     const endedRequest = screen.getByText("acme-robotics/site · deploy", {
       exact: true,
     });
+    const sources = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:nth-child(4)',
+          ),
+          (cell) => cell.textContent,
+        ),
+      );
+    const activeSources = [
+      "acme-robotics/firmware · build (ubuntu)",
+      "acme-robotics/firmware · test (ubuntu)",
+      "sess_codex_4711",
+      "—",
+    ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    expect(await sources()).toEqual(activeSources);
+    await app.screenshot("requests-active-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("deploy");
     const queuedJob = table
@@ -2657,21 +3108,11 @@ describe("requests", () => {
     await expect(
       endedJob.getByRole("cell", "3 min", { exact: true }),
     ).toBeVisible();
-    const sources = await browser.evaluate(() =>
-      Array.from(
-        document.querySelectorAll(
-          'table[aria-label="Requests"] tbody td:nth-child(4)',
-        ),
-        (cell) => cell.textContent,
-      ),
-    );
-    expect(sources).toEqual([
-      "acme-robotics/firmware · build (ubuntu)",
-      "acme-robotics/firmware · test (ubuntu)",
-      "sess_codex_4711",
-      "—",
+    expect(await sources()).toEqual([
+      ...activeSources,
       "acme-robotics/site · deploy",
     ]);
+    await app.screenshot("requests-active-and-ended-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
@@ -2679,6 +3120,23 @@ describe("requests", () => {
 });
 
 describe("work management dialogs and organization role refresh", () => {
+  function focusTab() {
+    // Age cached data before triggering the normal tab-focus refresh.
+    const now = Date.now;
+    Date.now = () => now() + 10_001;
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    window.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    window.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }
+
   async function openWorkDialog(
     { app, browser, screen }: WebFixtures & Pick<TestFixtures, "screen">,
     opening: (typeof workDialogOpenings)[number],
@@ -2707,18 +3165,9 @@ describe("work management dialogs and organization role refresh", () => {
         const fixture = window.sandrunWorkDialogPermissionFixture!;
         const count = fixture.organizationReads.length;
         fixture.setRole(next);
-        // Age the organization query and exercise the tab-focus refresh.
-        const now = Date.now;
-        Date.now = () => now() + 10_001;
-        Object.defineProperty(document, "visibilityState", {
-          configurable: true,
-          value: "hidden",
-        });
-        window.dispatchEvent(new Event("visibilitychange"));
-        Reflect.deleteProperty(document, "visibilityState");
-        window.dispatchEvent(new Event("visibilitychange"));
         return count;
       }, role);
+      await browser.evaluate(focusTab);
       await expect
         .poll(() =>
           browser.evaluate(
@@ -2774,6 +3223,118 @@ describe("work management dialogs and organization role refresh", () => {
     });
   }
 
+  async function refreshWorkList(
+    browser: WebFixtures["browser"],
+    mode: WorkListMode,
+  ) {
+    const before = await browser.evaluate((next) => {
+      const fixture = window.sandrunWorkDialogPermissionFixture!;
+      fixture.setWorkListMode(next);
+      return fixture.workListReads.length;
+    }, mode);
+    await browser.evaluate(focusTab);
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          (count) =>
+            window.sandrunWorkDialogPermissionFixture!.workListReads.slice(
+              count,
+            ),
+          before,
+        ),
+      )
+      .toContain(mode);
+  }
+
+  for (const { opening, method, modes } of [
+    {
+      opening: runnerDelete,
+      method: "DeleteRunner",
+      modes: ["ended", "missing", "deleting"],
+    },
+    {
+      opening: ownSessionDelete,
+      method: "DeleteDevSession",
+      modes: ["ended", "missing"],
+    },
+  ] as const) {
+    for (const mode of modes) {
+      test(`withdraws the ${opening.page} deletion confirmation when the row is ${mode}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const { dialog, row, opener, mutations } = await openWorkDialog(
+          { app, browser, screen },
+          opening,
+        );
+        await app.screenshot(`${opening.page}-delete-before-${mode}`);
+        // Keep the original button to attempt submission after its dialog closes.
+        await browser.evaluate((name) => {
+          const button = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[role="alertdialog"] button',
+            ),
+          ).find((element) => element.textContent?.trim() === name);
+          if (!button) throw new Error("Missing delete confirmation button");
+          document.addEventListener(
+            "attempt-stale-delete",
+            () => button.click(),
+            { once: true },
+          );
+          return null;
+        }, opening.action);
+        await refreshWorkList(browser, mode);
+
+        await expect(dialog).toHaveCount(0);
+        await expect(opener).toHaveCount(0);
+        if (mode === "missing") {
+          await expect(row).toHaveCount(0);
+        } else {
+          await expect(row).toBeVisible();
+        }
+        await browser.evaluate(() =>
+          document.dispatchEvent(new Event("attempt-stale-delete")),
+        );
+        expect(await mutations()).toEqual([]);
+        await app.screenshot(`${opening.page}-delete-after-${mode}`);
+      });
+    }
+
+    for (const mode of ["active", "unavailable"] as const) {
+      const outcome =
+        mode === "active"
+          ? "a refresh that keeps the row active"
+          : "a transient refresh failure";
+      test(`keeps the ${opening.page} deletion confirmation after ${outcome}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const { dialog, mutations } = await openWorkDialog(
+          { app, browser, screen },
+          opening,
+        );
+        await refreshWorkList(browser, mode);
+        if (mode === "unavailable") {
+          await expect(
+            screen.getByText(/The last refresh failed/),
+          ).toBeVisible();
+          await browser.evaluate(() => {
+            window.sandrunWorkDialogPermissionFixture!.setWorkListMode(
+              "active",
+            );
+            return null;
+          });
+        }
+        await expect(dialog).toBeVisible();
+        await app.screenshot(`${opening.page}-delete-after-${mode}`);
+        await dialog.getByRole("button", opening.action).tap();
+        await expect.poll(mutations).toEqual([method]);
+      });
+    }
+  }
+
   test("keeps a profile draft across a refresh that preserves permission", async ({
     app,
     browser,
@@ -2809,6 +3370,37 @@ describe("work management dialogs and organization role refresh", () => {
     await app.screenshot("work-dialog-member-own-dev-session");
     await dialog.getByRole("button", ownSessionDelete.action).tap();
     await expect.poll(mutations).toEqual(["DeleteDevSession"]);
+  });
+
+  test("replays dev session deletion through the mock without a second audit event", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, row } = await openWorkDialog(
+      { app, browser, screen },
+      ownSessionDelete,
+    );
+    await dialog.getByRole("button", ownSessionDelete.action).tap();
+    await expect(dialog).toBeHidden();
+    await browser.evaluate(async () => {
+      await window.sandrunWorkDialogPermissionFixture!.replayOwnSessionDeletion();
+      return null;
+    });
+
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    await expect(
+      row.getByRole("cell", "Canceled", { exact: true }),
+    ).toBeVisible();
+    await expect(row.getByRole("cell", "Canceled by user")).toBeVisible();
+    await app.screenshot("dev-session-after-deletion-replay");
+
+    await screen.getByRole("link", "Audit events").tap();
+    const audit = screen.getByRole("table", "Audit events");
+    const deletions = audit.getByRole("cell", "Dev session deleted");
+    await expect(deletions).toHaveCount(1);
+    await expect(deletions).toBeVisible();
+    await app.screenshot("audit-after-dev-session-deletion-replay");
   });
 });
 
@@ -3558,6 +4150,56 @@ describe("integrations", () => {
       .filter({ hasText: "acme-robotics/firmware · build (ubuntu)" });
     await expect(job.getByRole("cell", "Failed")).toBeVisible();
     await expect(job.getByRole("cell", "Integration removed")).toBeVisible();
+  });
+
+  test("moves GitHub jobs into request history after unlinking their installation", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}`);
+    const queue = screen.getByRole("table", "Waiting requests");
+    const active = screen.getByText("1 request is starting or running.");
+    await expect(active).toBeVisible();
+    await expect(queue).toContainText("GitHub job");
+
+    await screen.getByRole("link", "Integrations", { exact: true }).tap();
+    const installation = screen
+      .getByRole("list", "GitHub installations")
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics · Active" });
+    await installation.getByRole("button", "Unlink").tap();
+    const confirm = screen.getByRole("alertdialog", "Unlink acme-robotics?");
+    await confirm.getByRole("button", "Unlink").tap();
+    await expect(installation).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Overview", { exact: true }).tap();
+    await expect(queue).toContainText("Agent session");
+    await expect(queue).not.toContainText("GitHub job");
+    await expect(active).toBeHidden();
+
+    await screen.getByRole("link", "Requests", { exact: true }).tap();
+    const table = screen.getByRole("table", "Requests");
+    await expect(table).toContainText("sess_codex_4711");
+    const running = table.getByRole("row").filter({
+      hasText: "acme-robotics/firmware · build (ubuntu)",
+    });
+    const queued = table.getByRole("row").filter({
+      hasText: "acme-robotics/firmware · test (ubuntu)",
+    });
+    await expect(running).toBeHidden();
+    await expect(queued).toBeHidden();
+    await screen.getByRole("checkbox", "Show ended requests").tap();
+    await expect(
+      running.getByRole("cell", "Ended", { exact: true }),
+    ).toBeVisible();
+    await expect(queued.getByRole("cell", "Canceled")).toBeVisible();
+    for (const row of [running, queued])
+      await expect(row.getByRole("cell", "Integration removed")).toBeVisible();
+    await app.screenshot("github-unlink-request-history");
   });
 
   test("the GitHub callback links the installation and removes code and state", async ({
@@ -4780,6 +5422,7 @@ describe("runner profiles", () => {
       .getByRole("listitem")
       .filter({ hasText: "precise-linux ·" });
     await expect(row).toContainText("queue wait at most 300 ms");
+    await app.screenshot("runner-profile-millisecond-duration");
     await row.getByRole("button", "Edit").tap();
     const edit = screen.getByRole("dialog", "Edit precise-linux");
     await expect(edit.getByLabel("Idle TTL (minutes)")).toHaveValue("0.005");
@@ -5375,12 +6018,57 @@ describe("invitations", () => {
     await expect(screen.getByRole("link", "Contoso Member")).toBeVisible();
   });
 
+  test("revokes an admin's invitation when the owner removes that admin", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, MEMBERSHIP_INVITATION_FIXTURE);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await screen.getByRole("link", "Members").tap();
+    await expect(screen.getByText("sri_ada_…")).toBeVisible();
+
+    const admin = screen.getByRole("listitem").filter({ hasText: "Ada Park" });
+    await admin.getByRole("button", "Remove", { exact: true }).tap();
+    await screen
+      .getByRole("alertdialog", "Remove Ada Park (mock-user-ada)?", {
+        exact: true,
+      })
+      .getByRole("button", "Remove member")
+      .tap();
+    await waitForDialogExit(browser);
+    await expect(screen.getByText("No pending invitations")).toBeVisible();
+    await app.screenshot("invitations-after-creator-removal");
+
+    await screen.getByRole("link", "Audit events").tap();
+    const revocations = screen
+      .getByRole("table", "Audit events")
+      .getByRole("row")
+      .filter({ hasText: "Invitation revoked" });
+    await expect(revocations).toHaveCount(1);
+    await expect(
+      browser.locator(
+        `table[aria-label="Audit events"] code[title="${MEMBERSHIP_INVITATION_ID}"]`,
+      ),
+    ).toBeVisible();
+    await app.screenshot("invitation-revocation-audit");
+  });
+
   test("shows the canceled dev session after leaving and rejoining an organization", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, MEMBERSHIP_INVITATION_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await screen.getByRole("link", "Acme Robotics Owner").tap();
     const queue = screen.getByRole("table", "Waiting requests");
@@ -5403,10 +6091,12 @@ describe("invitations", () => {
 
     await screen.getByRole("link", "Settings").tap();
     await screen.getByRole("combobox", "New owner").tap();
-    await screen.getByRole("option", "Ada Park").tap();
+    await screen
+      .getByRole("option", "Ada Park (mock-user-ada)", { exact: true })
+      .tap();
     await screen.getByRole("button", "Transfer", { exact: true }).tap();
     await screen
-      .getByRole("alertdialog", "Make Ada Park the owner?")
+      .getByRole("alertdialog", "Make Ada Park (mock-user-ada) the owner?")
       .getByRole("button", "Transfer ownership")
       .tap();
     await expect(
@@ -5430,7 +6120,15 @@ describe("invitations", () => {
     await screen.getByLabel("Invitation link or secret").tap();
     await browser.keyboard.type(link);
     await screen.getByRole("button", "Continue").tap();
-    await screen.getByRole("button", "Join organization").tap();
+    const join = screen.getByRole("button", "Join organization");
+    await join.tap();
+    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await browser.evaluate((secret) => {
+      window.location.hash = `secret=${secret}`;
+      return null;
+    }, MEMBERSHIP_INVITATION_SECRET);
+    await expect(screen.getByText(invalidInvitationNotice)).toBeHidden();
+    await join.tap();
     await expect(browser).toHaveURL(`/orgs/${ACME}`);
     await expect(queue).toContainText("GitHub job");
     await expect(queue).not.toContainText("Dev session");
@@ -5740,5 +6438,84 @@ describe("stale invitation revoke", () => {
         );
       },
     );
+  }
+});
+
+describe("entry URL cleanup", () => {
+  beforeEach(async ({ app, browser, screen }) => {
+    await browser.addInitScript(() => {
+      performance.mark("entry-history", {
+        detail: { url: location.href, length: history.length },
+      });
+    });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  });
+
+  async function expectAddress(
+    browser: WebFixtures["browser"],
+    url: string,
+    initialUrl: string,
+  ) {
+    const address = await browser.evaluate(() => ({
+      url: location.href,
+      length: history.length,
+      entry: (
+        performance.getEntriesByName("entry-history")[0] as PerformanceMark
+      ).detail as { url: string; length: number },
+    }));
+    expect(address.url).toBe(url);
+    expect(address.entry).toEqual({
+      url: initialUrl,
+      length: address.length,
+    });
+  }
+
+  for (const slashes of [1, 2, 3]) {
+    test(`preserves ${slashes} leading slashes in GitHub setup`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const setup = `${app.baseUrl}${"/".repeat(slashes)}github/setup`;
+      const callback = `${setup}?installation_id=51000001&code=e2e_code&state=mock-state#return`;
+      await app.open(callback);
+      await expect(
+        screen.getByRole("combobox", "SandRun organization"),
+      ).toBeVisible();
+      await expectAddress(browser, `${setup}#return`, callback);
+      await app.screenshot("github-setup-query-cleared");
+    });
+
+    test(`preserves ${slashes} leading slashes in an invitation`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invitation = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const initialUrl = `${invitation}#secret=sri_fixture_invalid`;
+      await app.open(initialUrl);
+      const join = screen.getByRole("button", "Join organization");
+      await expect(join).toBeVisible();
+      await expectAddress(browser, invitation, initialUrl);
+      await join.tap();
+      const error = screen.getByText(
+        "It was not found, or you no longer have access to it.",
+      );
+      await expect(error).toBeVisible();
+      await app.screenshot("sandrun-before-replacement");
+      await browser.evaluate(() => {
+        location.replace("#secret=sri_mock_contoso_invitation");
+        return null;
+      });
+      await expect(error).toBeHidden();
+      await expectAddress(browser, invitation, initialUrl);
+      await app.screenshot("sandrun-after-replacement");
+      await join.tap();
+      await expect(screen.getByRole("combobox", "Organization")).toContainText(
+        "Contoso",
+      );
+    });
   }
 });

@@ -326,7 +326,15 @@ test("a push rejects an invalid or unknown prior commit", (t) => {
   const f = fixture(t);
   f.commit("docs/guide.md");
   const env = { GITHUB_EVENT_NAME: ComparisonEvent.Push };
-  for (const before of [undefined, "", "main", "HEAD~1"]) {
+  for (const before of [
+    undefined,
+    "",
+    "main",
+    "HEAD~1",
+    "0",
+    "0".repeat(39),
+    "0".repeat(41),
+  ]) {
     assert.throws(
       () => resolveComparison({ ...env, PUSH_BASE: before }, f.cwd),
       /PUSH_BASE must be a nonzero 40-character commit SHA/u,

@@ -26,6 +26,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
@@ -34,7 +35,6 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
 // userTokenPrefix marks a fake Logto access token: the rest is the user ID.
@@ -138,7 +138,15 @@ type Option func(*app.Options)
 // no test database is configured.
 func New(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, false, opts...)
+	return newEnv(t, nil, false, opts...)
+}
+
+// NewWithClock starts a control plane with a clock supplied by the caller.
+// Use it when another fixture needs the same clock before the app starts.
+// A nil clock selects a new clock.
+func NewWithClock(t testing.TB, clock *Clock, opts ...Option) *Env {
+	t.Helper()
+	return newEnv(t, clock, false, opts...)
 }
 
 // NewWithoutPeriodicRevocationSweep starts a control plane whose background
@@ -146,17 +154,19 @@ func New(t testing.TB, opts ...Option) *Env {
 // Deferred enqueues retry only on explicit sweeps.
 func NewWithoutPeriodicRevocationSweep(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, true, opts...)
+	return newEnv(t, nil, true, opts...)
 }
 
 type withoutPeriodicRevocationSweep struct{ api.DataPathHooks }
 
 func (withoutPeriodicRevocationSweep) SweepExpired(context.Context) {}
 
-func newEnv(t testing.TB, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
+func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts ...Option) *Env {
 	t.Helper()
 	database := dbtest.New(t)
-	clock := NewClock()
+	if clock == nil {
+		clock = NewClock()
+	}
 	logs := &SafeBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	// Generous limits so tests are not rate-limited unless they test it.

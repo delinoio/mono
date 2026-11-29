@@ -34,7 +34,6 @@ for candidate in timeout gtimeout; do
     break
   fi
 done
-max_errors="${DEPLOY_POLL_ERRORS:-5}"
 
 # Prints the last `pages-deploy` deployment ID of a Wrangler output file
 # (`WRANGLER_OUTPUT_FILE_PATH`, newline-delimited JSON). Lines that are not
@@ -63,6 +62,14 @@ pages_id() {
 poll() {
   local label="$1" timeout="$2" read_command="$3" classify="$4" name="$5" id="$6"
   local interval="${DEPLOY_POLL_INTERVAL:-10}"
+  local max_errors="${DEPLOY_POLL_ERRORS:-5}"
+  # Compare the decimal conversion with the unpadded digits to detect overflow.
+  if ! [[ "$max_errors" =~ ^0*([1-9][0-9]*|0)$ ]] ||
+    [[ "$((10#${BASH_REMATCH[1]}))" != "${BASH_REMATCH[1]}" ]]; then
+    echo "::error::DEPLOY_POLL_ERRORS must be a non-negative decimal integer in range." >&2
+    return 2
+  fi
+  max_errors="${BASH_REMATCH[1]}"
   # Bash treats a leading zero as octal unless the base is explicit.
   if [[ "$interval" =~ ^[0-9]+$ ]]; then
     interval=$((10#$interval))

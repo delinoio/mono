@@ -1,15 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { TransportProvider } from "@connectrpc/connect-query";
-import { Role } from "@delino/sandcrew-protos/v1/common_pb";
-import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import {
+  createConnectQueryKey,
+  TransportProvider,
+} from "@connectrpc/connect-query";
+import {
+  PermissionOutcome,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentVendor,
+  Role,
+  SessionEndReason,
+  SessionState,
+} from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
+import {
+  GetOrganizationSettingsResponseSchema,
+  ListRunnerProfilesResponseSchema,
+  OrganizationSchema,
+  OrganizationService,
+  UpdateOrganizationSettingsResponseSchema,
+  type GetOrganizationSettingsResponse,
+} from "@delino/sandcrew-protos/v1/organization_pb";
+import {
+  SessionService,
   TranscriptEventSchema,
+  type GetSessionResponse,
+  type ListSessionsRequest,
+  type ListSessionsResponse,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { create } from "@bufbuild/protobuf";
+import { create, isMessage } from "@bufbuild/protobuf";
+import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -19,8 +57,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { invalidateServices } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
 import {
@@ -34,7 +74,7 @@ import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
 import { buildTranscript } from "./transcript.ts";
-import type { PushEnvironment } from "./web-push.ts";
+import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
 const config = {
   apiOrigin: "https://api.test",
@@ -89,6 +129,7 @@ function renderConsole(
   path: string,
   options: {
     mock?: MockTransportOptions;
+    queryClient?: QueryClient;
     transport?: Transport;
     signedIn?: boolean;
   } = {},
@@ -102,7 +143,7 @@ function renderConsole(
       <Console
         config={config}
         transport={transport}
-        queryClient={testQueryClient()}
+        queryClient={options.queryClient ?? testQueryClient()}
       />
     </AuthContextProvider>,
   );
@@ -201,7 +242,7 @@ describe("organization picker", () => {
   });
 
   test("shows an error with a retry", async () => {
-    renderConsole("/", { mock: { failOrganizations: Code.Unavailable } });
+    renderConsole("/", { mock: { failOrganizations: () => Code.Unavailable } });
     expect(
       await screen.findByText(
         "SandCrew is not available right now. Try again in a moment.",
@@ -278,16 +319,26 @@ describe("session list", () => {
         within(list).getByText("Refactor the billing module"),
       ).toBeTruthy(),
     );
-    expect(within(list).getByText(/Another member/)).toBeTruthy();
+    expect(within(list).getAllByText(/Another member/).length).toBeGreaterThan(
+      0,
+    );
     expect(window.localStorage.getItem("sandcrew.session-filter")).toBe("all");
   });
 
-  test("reloads the list after its change stream reconnects", async () => {
+  test("shows changes missed before the list stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions" && watches > 1) {
+          const { sessions } = response.message as ListSessionsResponse;
+          const first = sessions[0]!;
+          sessions[0] = { ...first, label: "Updated before reconnect" };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSessions" || ++watches > 1) return response;
@@ -303,14 +354,81 @@ describe("session list", () => {
         };
       },
     };
-    const lists = () => calls.filter((c) => c.method === "ListSessions").length;
     renderConsole(`/orgs/${ACME}/sessions`, { transport });
     await screen.findByRole("list", { name: "Sessions" });
-    const before = lists();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(lists()).toBeGreaterThan(before), {
-      timeout: 3000,
+    expect(
+      await screen.findByText(
+        "Updated before reconnect",
+        {},
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+  });
+
+  test("keeps a streamed deletion from the first page while loading another page", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    let releaseContinuation = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseContinuation = resolve;
     });
+    let continuationStarted = false;
+    let firstSessionId = "";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (!input.pageToken) {
+            firstSessionId = (response.message as ListSessionsResponse)
+              .sessions[0]!.sessionId;
+          } else {
+            continuationStarted = true;
+            await held;
+          }
+        }
+        return response;
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const fetchStatus = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+        .fetchStatus;
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      const title = within(list).getByRole("link").textContent!;
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(continuationStarted).toBe(true));
+      await act(async () => {
+        await client.deleteSession({
+          organizationId: ACME,
+          sessionId: firstSessionId,
+        });
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: title })).toBeNull(),
+      );
+      expect(fetchStatus()).toBe("fetching");
+
+      await act(async () => releaseContinuation());
+      await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    } finally {
+      releaseContinuation();
+    }
   });
 
   test("reloads the list when its first change stream starts", async () => {
@@ -337,13 +455,33 @@ describe("session list", () => {
         throw new ConnectError("unavailable", Code.Unavailable);
       },
     };
-    renderConsole(`/orgs/${ACME}/sessions`, { transport });
-    await screen.findByRole("list", { name: "Sessions" });
-    await waitFor(() => expect(watches).toBe(1));
-    // Attempts at 0, 1 and 3 seconds; without backoff, one every second.
-    await new Promise((resolve) => setTimeout(resolve, 4_500));
-    expect(watches).toBe(3);
-  }, 10_000);
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(0);
+      expect(watches).toBe(1);
+
+      await advance(999);
+      expect(watches).toBe(1);
+      await advance(1);
+      expect(watches).toBe(2);
+
+      await advance(1_999);
+      expect(watches).toBe(2);
+      await advance(1);
+      expect(watches).toBe(3);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
 
   test("shows a stopped change stream with the sign-in action", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
@@ -363,11 +501,44 @@ describe("session list", () => {
   });
 
   test("keeps a failed first load recoverable", async () => {
-    renderConsole(`/orgs/${ACME}/sessions`, {
-      mock: { failFirstSessionList: true },
+    const base = createMockTransport({ failFirstSessionList: true });
+    let releaseWatch = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseWatch = resolve;
     });
-    await click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("list", { name: "Sessions" })).toBeTruthy();
+    let registered = false;
+    const { transport, calls } = recording({
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            await held;
+            for await (const message of response.message) {
+              yield message;
+              registered = true;
+            }
+          })(),
+        };
+      },
+    });
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      await act(async () => releaseWatch());
+      await waitFor(() => expect(registered).toBe(true));
+      expect(
+        calls.filter((call) => call.method === "ListSessions"),
+      ).toHaveLength(1);
+      await click(retry);
+      expect(
+        await screen.findByRole("list", { name: "Sessions" }),
+      ).toBeTruthy();
+    } finally {
+      releaseWatch();
+    }
   });
 
   test("shows an empty state", async () => {
@@ -439,6 +610,41 @@ describe("new-session form", () => {
     ).toBe(false);
   });
 
+  test("retries the current vendor and clears the error for an empty reply", async () => {
+    let failOptions = true;
+    const { transport, calls } = recording(
+      createMockTransport({ failAgentOptions: () => failOptions }),
+    );
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await screen.findByText(/Could not load agent options/);
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    failOptions = false;
+    await click(retry);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(),
+    );
+    expect(
+      calls
+        .filter((call) => call.method === "GetAgentOptions")
+        .map((call) => call.input),
+    ).toEqual([
+      expect.objectContaining({ vendor: AgentVendor.CLAUDE_CODE }),
+      expect.objectContaining({ vendor: AgentVendor.OPENAI_CODEX }),
+      expect.objectContaining({ vendor: AgentVendor.OPENAI_CODEX }),
+    ]);
+    expect(
+      screen.queryByRole("status", { name: "Loading agent options" }),
+    ).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
+  });
+
   test("focuses the first message and starts a session with the selected secret", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -470,11 +676,13 @@ describe("new-session form", () => {
     const create = calls.find((c) => c.method === "CreateSession")!.input as {
       firstMessage: string;
       label: string;
+      runnerProfileId: string;
       sessionSecretIds: string[];
       configOptions: { configOptionId: string; valueId: string }[];
     };
     expect(create.firstMessage).toBe("Clone the repository");
     expect(create.label).toBe("Clone");
+    expect(create.runnerProfileId).toBe(MOCK_IDS.linuxProfile);
     expect(create.sessionSecretIds).toHaveLength(1);
     expect(create.configOptions).toEqual([
       expect.objectContaining({ configOptionId: "model", valueId: "opus" }),
@@ -482,6 +690,191 @@ describe("new-session form", () => {
     expect(
       await screen.findByText("I read your message: Clone the repository"),
     ).toBeTruthy();
+  });
+
+  test.each([
+    {
+      change: "missing",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+    {
+      change: "disallowed",
+      selectedId: MOCK_IDS.linuxProfile,
+      selectedName: "Linux 4 vCPU",
+      replacementId: MOCK_IDS.macosProfile,
+      replacementName: "macOS 4 vCPU",
+    },
+    {
+      change: "unselectable",
+      selectedId: MOCK_IDS.macosProfile,
+      selectedName: "macOS 4 vCPU",
+      replacementId: MOCK_IDS.linuxProfile,
+      replacementName: "Linux 4 vCPU",
+    },
+  ])(
+    "requires a replacement when an explicit profile becomes $change",
+    async ({
+      change,
+      selectedId,
+      selectedName,
+      replacementId,
+      replacementName,
+    }) => {
+      const mock = createMockTransport({ agentStepMs: 5 });
+      const otherAdmin = createClient(OrganizationService, mock);
+      let reorder = false;
+      let changed = false;
+      const { transport, calls } = recording({
+        ...mock,
+        async unary(method, ...rest) {
+          const response = await mock.unary(method, ...rest);
+          if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+            const profiles = response.message.profiles;
+            if (reorder) profiles.reverse();
+            if (changed && change === "missing") {
+              response.message.profiles = profiles.filter(
+                (profile) => profile.runnerProfileId !== selectedId,
+              );
+            }
+            if (changed && change === "unselectable") {
+              const profile = profiles.find(
+                (profile) => profile.runnerProfileId === selectedId,
+              );
+              if (profile) profile.selectable = false;
+            }
+          }
+          return response;
+        },
+      });
+      const queryClient = testQueryClient();
+      const refresh = () =>
+        act(() => invalidateServices(queryClient, OrganizationService));
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+      const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message",
+      });
+      const label = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Label (optional)",
+      });
+      const picker = screen.getByRole("combobox", { name: "Runner profile" });
+      await type(message, "Keep this message");
+      await type(label, "Keep this label");
+      expect(picker.textContent).toContain("Linux 4 vCPU");
+      await choose(picker, selectedName);
+
+      reorder = true;
+      await refresh();
+      expect(picker.textContent).toContain(selectedName);
+
+      changed = true;
+      if (change === "disallowed") {
+        await otherAdmin.updateOrganizationSettings({
+          organizationId: ACME,
+          settings: { allowedRunnerProfileIds: [replacementId] },
+          updateMask: { paths: ["allowed_runner_profile_ids"] },
+        });
+      }
+      await refresh();
+
+      const start = screen.getByRole("button", { name: "Start session" });
+      expect(
+        await screen.findByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeTruthy();
+      expect(picker.textContent).toBe("");
+      expect(start).toHaveProperty("disabled", true);
+      expect(message.value).toBe("Keep this message");
+      expect(label.value).toBe("Keep this label");
+      await act(async () => fireEvent.submit(start.closest("form")!));
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual(
+        [],
+      );
+
+      await choose(picker, replacementName);
+      await click(start);
+      expect(calls.filter((call) => call.method === "CreateSession")).toEqual([
+        {
+          method: "CreateSession",
+          input: expect.objectContaining({
+            runnerProfileId: replacementId,
+            firstMessage: "Keep this message",
+            label: "Keep this label",
+          }),
+        },
+      ]);
+    },
+  );
+
+  test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
+    const transport = createMockTransport();
+    const organization = createClient(OrganizationService, transport);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await screen.findByRole("button", { name: "Start session" });
+    await organization.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: { allowedRunnerProfileIds: [] },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
+    await act(() => invalidateServices(queryClient, OrganizationService));
+
+    expect(
+      await screen.findByRole("link", {
+        name: "Go to the organization settings",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+  });
+
+  test("submits only the selected secrets that remain after a refresh", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const credentials = createClient(CredentialService, mock);
+    const {
+      secrets: [removed],
+    } = await credentials.listSessionSecrets({
+      organizationId: ACME,
+    });
+    const { secret: kept } = await credentials.setSessionSecret({
+      organizationId: ACME,
+      name: "BUILD_TOKEN",
+      value: "fixture-value",
+    });
+    const { transport, calls } = recording(mock);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Build",
+    );
+    await click(await screen.findByRole("checkbox", { name: removed!.name }));
+    await click(screen.getByRole("checkbox", { name: kept!.name }));
+
+    await credentials.deleteSessionSecret({
+      organizationId: ACME,
+      sessionSecretId: removed!.sessionSecretId,
+    });
+    await act(() => invalidateServices(queryClient, CredentialService));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("checkbox", { name: removed!.name }),
+      ).toBeNull(),
+    );
+    expect(
+      screen
+        .getByRole("checkbox", { name: kept!.name })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(
+      calls.find((call) => call.method === "CreateSession")?.input,
+    ).toEqual(
+      expect.objectContaining({ sessionSecretIds: [kept!.sessionSecretId] }),
+    );
   });
 
   test("explains a missing vendor credential", async () => {
@@ -538,12 +931,23 @@ describe("new-session form", () => {
 describe("chat view", () => {
   const chatPath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
 
-  test("reloads the session after its stream reconnects", async () => {
+  test("shows a session change missed before the chat stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession" && watches > 1) {
+          const metadata = response.message as GetSessionResponse;
+          metadata.session = {
+            ...metadata.session!,
+            state: SessionState.ENDED,
+            endReason: SessionEndReason.AGENT_EXITED,
+          };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSession" || ++watches > 1) return response;
@@ -561,15 +965,26 @@ describe("chat view", () => {
         };
       },
     };
-    const gets = () => calls.filter((c) => c.method === "GetSession").length;
     renderConsole(chatPath, { transport });
-    await screen.findByRole("region", { name: "Transcript" });
-    await waitFor(() => expect(watches).toBe(1));
-    const before = gets();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(gets()).toBeGreaterThan(before), {
-      timeout: 3000,
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
     });
+    const messages = () =>
+      within(transcript)
+        .getAllByRole("article", { name: "Your message" })
+        .map((element) => element.textContent);
+    const before = messages();
+    expect(
+      await screen.findByRole(
+        "region",
+        { name: "Session ended" },
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+    expect(messages()).toEqual(before);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
   test("reloads the session after the first stream catches up", async () => {
@@ -664,7 +1079,11 @@ describe("chat view", () => {
     });
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(within(transcript).getByText(/"used": 1200/)).toBeTruthy();
+    expect(
+      within(transcript).getByText(
+        '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
+      ),
+    ).toBeTruthy();
   });
 
   test("answers a permission request with one button per option", async () => {
@@ -736,6 +1155,176 @@ describe("chat view", () => {
     await click(stop);
     expect(calls.some((c) => c.method === "CancelTurn")).toBe(true);
     expect(await screen.findByText("Turn stopped")).toBeTruthy();
+  });
+
+  test.each([
+    { prompt: "Delayed reply", elapsed: 0, beforeStop: [] },
+    { prompt: "Delayed permission", elapsed: 0, beforeStop: [] },
+    {
+      prompt: "Reply before stop",
+      elapsed: 100,
+      beforeStop: ["agentMessageChunk"],
+    },
+    {
+      prompt: "permission",
+      elapsed: 100,
+      beforeStop: ["toolCall", "permissionRequest"],
+    },
+  ])(
+    "cancels outstanding work for $prompt",
+    async ({ prompt, elapsed, beforeStop }) => {
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const client = createClient(
+          SessionService,
+          createMockTransport({ agentStepMs: 100 }),
+        );
+        const session = {
+          organizationId: ACME,
+          sessionId: MOCK_IDS.activeSession,
+        };
+        const baseline = await client.listSessionEvents(session);
+        const afterSequence = baseline.events.at(-1)?.sequence;
+        const events = async () =>
+          (
+            await client.listSessionEvents({ ...session, afterSequence })
+          ).events.map(({ event }) => event);
+
+        await client.sendMessage({
+          ...session,
+          clientMessageId: "send-first",
+          text: prompt,
+        });
+        await rs.advanceTimersByTimeAsync(elapsed);
+        await client.cancelTurn({ ...session, clientMessageId: "stop" });
+        await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
+        await rs.advanceTimersByTimeAsync(200);
+
+        const stopped = await events();
+        expect(stopped.map(({ case: kind }) => kind)).toEqual([
+          "userMessageChunk",
+          "sessionState",
+          ...beforeStop,
+          ...(beforeStop.includes("permissionRequest")
+            ? ["sessionState", "permissionResponse"]
+            : []),
+          "turnEnded",
+          "sessionState",
+        ]);
+        expect(
+          stopped.filter(({ case: kind }) => kind === "turnEnded"),
+        ).toEqual([
+          {
+            case: "turnEnded",
+            value: expect.objectContaining({
+              stopReason: StopReason.CANCELLED,
+            }),
+          },
+        ]);
+        const request = stopped.find(
+          (event) => event.case === "permissionRequest",
+        );
+        if (request) {
+          expect(
+            stopped.find(({ case: kind }) => kind === "permissionResponse"),
+          ).toMatchObject({
+            value: {
+              permissionRequestId: request.value.permissionRequestId,
+              outcome: PermissionOutcome.CANCELLED,
+            },
+          });
+          await expect(
+            client.answerPermission({
+              ...session,
+              permissionRequestId: request.value.permissionRequestId,
+              optionId: "allow",
+            }),
+          ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+        }
+
+        await client.sendMessage({
+          ...session,
+          clientMessageId: "send-next",
+          text: "Next prompt",
+        });
+        await rs.advanceTimersByTimeAsync(200);
+        const next = (await events()).slice(stopped.length);
+        expect(next.map(({ case: kind }) => kind)).toEqual([
+          "userMessageChunk",
+          "sessionState",
+          "agentMessageChunk",
+          "turnEnded",
+          "sessionState",
+        ]);
+        expect(next[2]).toMatchObject({
+          value: {
+            content: { block: { value: "I read your message: Next prompt" } },
+          },
+        });
+        expect(next[3]).toMatchObject({
+          value: { stopReason: StopReason.END_TURN },
+        });
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
+
+  test("stops permission work after the answer and leaves the next turn running", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: 100 }),
+      );
+      const session = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.activeSession,
+      };
+      const { events } = await client.listSessionEvents(session);
+      const afterSequence = events.at(-1)?.sequence;
+
+      await client.answerPermission({
+        ...session,
+        permissionRequestId: "perm-2",
+        optionId: "allow",
+      });
+      await client.cancelTurn({ ...session, clientMessageId: "stop" });
+      await client.sendMessage({
+        ...session,
+        clientMessageId: "send-next",
+        text: "Next prompt",
+      });
+      await rs.advanceTimersByTimeAsync(50);
+      expect((await client.getSession(session)).session?.state).toBe(
+        SessionState.RUNNING,
+      );
+      await rs.advanceTimersByTimeAsync(150);
+
+      const { events: result } = await client.listSessionEvents({
+        ...session,
+        afterSequence,
+      });
+      expect(result.map(({ event }) => event.case)).toEqual([
+        "permissionResponse",
+        "sessionState",
+        "turnEnded",
+        "sessionState",
+        "userMessageChunk",
+        "sessionState",
+        "agentMessageChunk",
+        "turnEnded",
+        "sessionState",
+      ]);
+      expect(
+        result
+          .map(({ event }) => event)
+          .filter((event) => event.case === "turnEnded")
+          .map((event) => event.value.stopReason),
+      ).toEqual([StopReason.CANCELLED, StopReason.END_TURN]);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   test("reuses the message ID when a failed send is retried", async () => {
@@ -906,6 +1495,51 @@ describe("chat view", () => {
     await waitFor(() =>
       expect(window.location.pathname).not.toContain(MOCK_IDS.endedSession),
     );
+  });
+
+  test("focuses the restart message when an open chat ends and keeps later focus", async () => {
+    const queryClient = testQueryClient();
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(chatPath, { queryClient, transport });
+    await screen.findByRole("textbox", { name: "Message" });
+    const sessionKey = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: { organizationId: ACME, sessionId: MOCK_IDS.activeSession },
+      transport,
+      cardinality: "finite",
+    });
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === "GetSession")).toHaveLength(
+        2,
+      );
+      expect(queryClient.getQueryState(sessionKey)?.fetchStatus).toBe("idle");
+    });
+    const response = queryClient.getQueryData<GetSessionResponse>(sessionKey)!;
+    await act(async () => {
+      queryClient.setQueryData<GetSessionResponse>(sessionKey, {
+        ...response,
+        session: {
+          ...response.session!,
+          state: SessionState.ENDED,
+          endReason: SessionEndReason.AGENT_EXITED,
+        },
+      });
+    });
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const restartMessage = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    });
+    expect(document.activeElement).toBe(restartMessage);
+
+    const restart = within(ended).getByRole("button", {
+      name: "Start new session from transcript",
+    });
+    restart.focus();
+    await click(restart);
+    expect(
+      within(ended).getByText("Enter the first message of the new session."),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(restart);
   });
 
   test("stays on another page when a restart finishes after the user left", async () => {
@@ -1152,10 +1786,8 @@ describe("settings", () => {
     expect(within(dialog).queryByText("Selected: auth.json")).toBeNull();
   });
 
-  test("does not save an earlier file while its replacement loads", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
+  test("preserves file errors until a readable, valid selection replaces them", async () => {
+    const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(
       await screen.findByRole("button", {
@@ -1163,47 +1795,202 @@ describe("settings", () => {
       }),
     );
     const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
     await choose(
-      within(dialog).getByRole("combobox", { name: "Kind" }),
+      form.getByRole("combobox", { name: "Kind" }),
       "Codex auth.json",
     );
-    const input = within(dialog).getByLabelText("auth.json file");
-    const first = new File(['{"account":"a"}'], "a.json", {
-      type: "application/json",
-    });
-    await act(async () => {
-      fireEvent.change(input, { target: { files: [first] } });
-    });
-    await settle();
-    expect(within(dialog).getByText("Selected: a.json")).toBeTruthy();
-    const second = new File(['{"account":"b"}'], "b.json", {
-      type: "application/json",
-    });
-    second.arrayBuffer = () => new Promise(() => {});
-    await act(async () => {
-      fireEvent.change(input, { target: { files: [second] } });
-    });
-    await click(
-      within(dialog).getByRole("button", { name: "Save credential" }),
+    const input = form.getByLabelText("auth.json file");
+    const save = form.getByRole("button", { name: "Save credential" });
+    const credentialWrites = () =>
+      calls.filter((c) => c.method === "SetVendorCredential");
+
+    const oversized = new File(
+      [new Uint8Array(MAX_AUTH_JSON_BYTES + 1)],
+      "oversized.json",
     );
-    expect(within(dialog).queryByText("Selected: a.json")).toBeNull();
-    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+    let reads = 0;
+    oversized.arrayBuffer = async () => {
+      reads++;
+      return new ArrayBuffer(0);
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [oversized] } }),
+    );
+    expect(form.getByRole("alert").textContent).toBe(
+      "The file is larger than 64 KiB.",
+    );
+    expect(form.queryByText("Selected: oversized.json")).toBeNull();
+    await click(save);
+    expect(form.getByRole("alert").textContent).toBe(
+      "The file is larger than 64 KiB.",
+    );
+    expect(reads).toBe(0);
+    expect(credentialWrites()).toHaveLength(0);
+
+    const unreadable = new File(["{}"], "unreadable.json");
+    unreadable.arrayBuffer = async () => {
+      throw new DOMException("Synthetic read failure", "NotReadableError");
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [unreadable] } }),
+    );
+    expect(form.getByRole("alert").textContent).toBe(
+      "Could not read the file.",
+    );
+    await click(save);
+    expect(form.getByRole("alert").textContent).toBe(
+      "Could not read the file.",
+    );
+    expect(credentialWrites()).toHaveLength(0);
+
+    const validJson = '{"account":"fixture"}'.padEnd(MAX_AUTH_JSON_BYTES);
+    const valid = new File([validJson], "valid.json");
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [valid] } }),
+    );
+    expect(await form.findByText("Selected: valid.json")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
+    await click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(credentialWrites()).toHaveLength(1);
+    const inputBytes = (credentialWrites()[0]!.input as { value: Uint8Array })
+      .value;
+    expect(new TextDecoder().decode(inputBytes)).toBe(validJson);
   });
 
+  test("clears an early Save prompt and submits only the current file", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file");
+    const first = new File(['{"account":"previous"}'], "previous.json");
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [first] } }),
+    );
+    expect(await form.findByText("Selected: previous.json")).toBeTruthy();
+
+    const second = new File(['{"account":"current"}'], "current.json");
+    const read = second.arrayBuffer.bind(second);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    second.arrayBuffer = async () => {
+      await held;
+      return read();
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [second] } }),
+    );
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(form.queryByText("Selected: previous.json")).toBeNull();
+    expect(form.getByRole("alert").textContent).toBe(
+      "Choose the auth.json file.",
+    );
+    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+
+    await act(async () => release());
+    expect(await form.findByText("Selected: current.json")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const writes = calls.filter((c) => c.method === "SetVendorCredential");
+    expect(writes).toHaveLength(1);
+    const inputBytes = (writes[0]!.input as { value: Uint8Array }).value;
+    expect(new TextDecoder().decode(inputBytes)).toBe('{"account":"current"}');
+  });
+
+  test.each(["replacement", "kind change", "dismissal"] as const)(
+    "ignores a file read rejection after %s",
+    async (transition) => {
+      renderConsole(`/orgs/${ACME}/settings`);
+      const open = async () => {
+        await click(
+          await screen.findByRole("button", {
+            name: "Set the OpenAI Codex credential",
+          }),
+        );
+        const dialog = await screen.findByRole("dialog");
+        await choose(
+          within(dialog).getByRole("combobox", { name: "Kind" }),
+          "Codex auth.json",
+        );
+        return dialog;
+      };
+      const selectFile = async (dialog: HTMLElement, file: File) => {
+        await act(async () =>
+          fireEvent.change(within(dialog).getByLabelText("auth.json file"), {
+            target: { files: [file] },
+          }),
+        );
+      };
+      let dialog = await open();
+      const obsolete = new File(["{}"], "obsolete.json");
+      let rejectRead = () => {};
+      obsolete.arrayBuffer = () =>
+        new Promise((_, reject) => {
+          rejectRead = () =>
+            reject(
+              new DOMException("Synthetic read failure", "NotReadableError"),
+            );
+        });
+      await selectFile(dialog, obsolete);
+
+      if (transition === "kind change") {
+        const kind = within(dialog).getByRole("combobox", { name: "Kind" });
+        await choose(kind, "API key");
+        await choose(kind, "Codex auth.json");
+      }
+      if (transition === "dismissal") {
+        await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        dialog = await open();
+      }
+      if (transition === "replacement") {
+        await selectFile(dialog, new File(["{}"], "current.json"));
+        expect(
+          await within(dialog).findByText("Selected: current.json"),
+        ).toBeTruthy();
+      }
+      await act(async () => rejectRead());
+      if (transition === "replacement") {
+        expect(within(dialog).getByText("Selected: current.json")).toBeTruthy();
+      }
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    },
+  );
+
   test("adds a session secret and shows only its name", async () => {
-    renderConsole(`/orgs/${ACME}/settings`);
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(await screen.findByRole("button", { name: "Add secret" }));
     const dialog = await screen.findByRole("dialog");
     const name = within(dialog).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(document.activeElement).toBe(name));
-    await type(name, "SANDCREW_X");
     await type(within(dialog).getByLabelText("Value"), "super-secret");
-    await click(within(dialog).getByRole("button", { name: "Save secret" }));
-    expect(
-      await within(dialog).findByText(
-        "Names that start with SANDCREW_ are reserved.",
-      ),
-    ).toBeTruthy();
+    for (const reservedName of ["sAndcrew_X", "  Codex_home  "]) {
+      await type(name, reservedName);
+      await click(within(dialog).getByRole("button", { name: "Save secret" }));
+      expect(
+        await within(dialog).findByText(
+          "This environment variable name is reserved. Choose a different name.",
+        ),
+      ).toBeTruthy();
+      expect(
+        calls.filter((call) => call.method === "SetSessionSecret"),
+      ).toHaveLength(0);
+    }
     await type(name, "NPM_TOKEN");
     await click(within(dialog).getByRole("button", { name: "Save secret" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1211,6 +1998,9 @@ describe("settings", () => {
     await waitFor(() =>
       expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
     );
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
   });
@@ -1268,13 +2058,215 @@ describe("settings", () => {
     expect(await screen.findByText("Settings saved")).toBeTruthy();
   });
 
-  test("compares edits with the latest save, even within one second", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
+  test.each([
+    ["1", 60n],
+    ["1440", 86400n],
+  ])(
+    "sends the pause delay boundary %s as seconds",
+    async (minutes, seconds) => {
+      const { transport, calls } = recording(
+        createMockTransport({ agentStepMs: 5 }),
+      );
+      renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+      const delay = await screen.findByRole("textbox", {
+        name: "Pause delay in minutes",
+      });
+      await type(delay, minutes);
+      await act(async () => fireEvent.blur(delay));
+      await click(screen.getByRole("button", { name: "Save settings" }));
+
+      expect(
+        calls.find((call) => call.method === "UpdateOrganizationSettings")
+          ?.input,
+      ).toMatchObject({
+        settings: { pauseDelay: { seconds } },
+        updateMask: { paths: ["pause_delay"] },
+      });
+    },
+  );
+
+  test("merges settings from another admin without losing the draft", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    const refresh = async () => {
+      await act(async () =>
+        invalidateServices(queryClient, OrganizationService),
+      );
+    };
+    const changeDelay = (minutes: number) =>
+      otherAdmin.updateOrganizationSettings({
+        organizationId: ACME,
+        settings: { pauseDelay: { seconds: BigInt(minutes * 60) } },
+        updateMask: { paths: ["pause_delay"] },
+      });
+
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    await otherAdmin.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    await refresh();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Paused-session retention" })
+          .textContent,
+      ).toContain("Unlimited"),
     );
+    expect(delay).toHaveProperty("value", "20");
+    expect(save).toHaveProperty("disabled", false);
+    await click(save);
+    expect(
+      calls.find((call) => call.method === "UpdateOrganizationSettings")?.input,
+    ).toMatchObject({
+      updateMask: { paths: ["pause_delay"] },
+    });
+    const { settings } = await otherAdmin.getOrganizationSettings({
+      organizationId: ACME,
+    });
+    expect(settings).toMatchObject({
+      pauseDelay: { seconds: 1200n },
+      pausedSessionRetention: { retention: { case: "unlimited", value: true } },
+    });
+
+    await type(delay, "40");
+    await act(async () => fireEvent.blur(delay));
+    await changeDelay(25);
+    await refresh();
+    expect(delay).toHaveProperty("value", "40");
+    expect(save).toHaveProperty("disabled", false);
+    await changeDelay(40);
+    await refresh();
+    await waitFor(() => expect(save).toHaveProperty("disabled", true));
+    await changeDelay(50);
+    await refresh();
+    await waitFor(() => expect(delay).toHaveProperty("value", "50"));
+    expect(save).toHaveProperty("disabled", true);
+
+    await type(delay, "60");
+    await act(async () => fireEvent.blur(delay));
+    await act(async () => {
+      window.history.pushState(
+        null,
+        "",
+        `/orgs/${MOCK_IDS.globex}/settings/organization`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", { name: "Pause delay in minutes" }),
+      ).toHaveProperty("value", "10"),
+    );
+    expect(
+      screen.getByRole("button", { name: "Save settings" }),
+    ).toHaveProperty("disabled", true);
+  });
+
+  test("keeps a failed save editable and adopts a successful retry before refetch", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failSave = true;
+    let failRead = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "UpdateOrganizationSettings") {
+          if (failSave) throw new ConnectError("save failed", Code.Unavailable);
+          failRead = true;
+        }
+        if (method.name === "GetOrganizationSettings" && failRead) {
+          throw new ConnectError("read failed", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
     renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    await click(save);
+    expect(
+      await screen.findByText(/SandCrew is not available right now/),
+    ).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+    expect(save).toHaveProperty("disabled", false);
+    failSave = false;
+    await click(save);
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+    expect(delay).toHaveProperty("disabled", false);
+    expect(save).toHaveProperty("disabled", true);
+    await type(delay, "10");
+    await act(async () => fireEvent.blur(delay));
+    expect(save).toHaveProperty("disabled", false);
+  });
+
+  test("compares edits with the latest save, even within one second", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const saveSecond = 1_700_000_000n;
+    let completedSaves = 0;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        const message = response.message;
+        const isSave = isMessage(
+          message,
+          UpdateOrganizationSettingsResponseSchema,
+        );
+        if (isSave) completedSaves++;
+        if (
+          (isSave ||
+            isMessage(message, GetOrganizationSettingsResponseSchema)) &&
+          message.settings
+        ) {
+          message.settings = {
+            ...message.settings,
+            updateTime: create(TimestampSchema, {
+              // Start in the preceding second so the first save advances the baseline.
+              seconds: completedSaves === 0 ? saveSecond - 1n : saveSecond,
+              nanos: completedSaves,
+            }),
+          };
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const settingsKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganizationSettings,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "finite",
+    });
     const saves = () =>
       calls.filter((c) => c.method === "UpdateOrganizationSettings");
+    const delayField = () =>
+      screen.getByRole("textbox", { name: "Pause delay in minutes" });
+    const saveButton = () =>
+      screen.getByRole("button", { name: "Save settings" });
     const setDelay = async (minutes: string) => {
       const delay = await screen.findByRole("textbox", {
         name: "Pause delay in minutes",
@@ -1283,17 +2275,20 @@ describe("settings", () => {
       await act(async () => fireEvent.blur(delay));
     };
     const save = async (count: number) => {
-      await click(screen.getByRole("button", { name: "Save settings" }));
-      await waitFor(() => expect(saves()).toHaveLength(count));
-      await waitFor(() =>
-        expect(
-          (
-            screen.getByRole("button", {
-              name: "Save settings",
-            }) as HTMLButtonElement
-          ).disabled,
-        ).toBe(true),
-      );
+      expect(saveButton()).toHaveProperty("disabled", false);
+      await click(saveButton());
+      expect(saves()).toHaveLength(count);
+      await waitFor(() => {
+        const response =
+          queryClient.getQueryData<GetOrganizationSettingsResponse>(
+            settingsKey,
+          );
+        expect(response?.settings?.updateTime).toMatchObject({
+          seconds: saveSecond,
+          nanos: count,
+        });
+        expect(delayField()).toHaveProperty("disabled", false);
+      });
     };
     await setDelay("20");
     await save(1);
@@ -1304,11 +2299,16 @@ describe("settings", () => {
     await save(3);
     expect(saves()[2]!.input).toMatchObject({
       settings: { pauseDelay: { seconds: 1200n } },
+      updateMask: { paths: ["pause_delay"] },
     });
+    expect(saveButton()).toHaveProperty("disabled", true);
   });
 
-  test("locks the settings while a save is pending", async () => {
+  test("locks settings during a save and keeps a newer read than the save response", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    let saveAccepted = false;
+    let failRead = false;
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -1316,11 +2316,22 @@ describe("settings", () => {
     const transport: Transport = {
       ...base,
       async unary(method, ...rest) {
-        if (method.name === "UpdateOrganizationSettings") await held;
-        return base.unary(method, ...rest);
+        if (method.name === "GetOrganizationSettings" && failRead) {
+          throw new ConnectError("read failed", Code.Unavailable);
+        }
+        const response = await base.unary(method, ...rest);
+        if (method.name === "UpdateOrganizationSettings") {
+          saveAccepted = true;
+          await held;
+        }
+        return response;
       },
     };
-    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
     const delay = await screen.findByRole("textbox", {
       name: "Pause delay in minutes",
     });
@@ -1332,11 +2343,27 @@ describe("settings", () => {
       screen.getByRole("combobox", { name: "Paused-session retention" }),
       ...screen.getAllByRole("checkbox"),
     ];
+    await waitFor(() => expect(saveAccepted).toBe(true));
+    await otherAdmin.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+      updateMask: { paths: ["paused_session_retention"] },
+    });
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    const retention = screen.getByRole("combobox", {
+      name: "Paused-session retention",
+    });
+    await waitFor(() => expect(retention.textContent).toContain("Unlimited"));
     for (const control of controls()) {
       expect(
         control.matches(":disabled, [aria-disabled='true'], [data-disabled]"),
       ).toBe(true);
     }
+    failRead = true;
     await act(async () => release());
     await waitFor(() =>
       expect(
@@ -1347,6 +2374,11 @@ describe("settings", () => {
         ).disabled,
       ).toBe(false),
     );
+    expect(retention.textContent).toContain("Unlimited");
+    expect(delay).toHaveProperty("value", "20");
+    expect(
+      screen.getByRole("button", { name: "Save settings" }),
+    ).toHaveProperty("disabled", true);
   });
 
   test("requires a pause delay", async () => {
@@ -1359,15 +2391,17 @@ describe("settings", () => {
     await click(screen.getByRole("button", { name: "Save settings" }));
     expect(
       await screen.findByText(
-        "Enter a whole number of minutes from 1 to 1440.",
+        "Enter a whole number of minutes from 1 to 1,440.",
       ),
     ).toBeTruthy();
   });
 });
 
 describe("web push opt-in", () => {
-  function renderSettings(env: PushEnvironment) {
-    const transport = createMockTransport({ agentStepMs: 5 });
+  function renderSettings(
+    env: PushEnvironment,
+    transport = createMockTransport({ agentStepMs: 5 }),
+  ) {
     const organization = create(OrganizationSchema, {
       organizationId: ACME,
       name: "Acme Robotics",
@@ -1396,6 +2430,117 @@ describe("web push opt-in", () => {
     );
   }
 
+  test("registers the rotated subscription and reuses it after an RPC failure", async () => {
+    let vapidPublicKey = "AQ";
+    let subscription: PushSubscription | null = null;
+    let removals = 0;
+    const base = createMockTransport({ vapidPublicKey: () => vapidPublicKey });
+    let failRegistration = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...args) {
+        if (
+          method.name ===
+            NotificationService.method.registerPushSubscription.name &&
+          failRegistration
+        ) {
+          throw new ConnectError(
+            "The notification service is unavailable.",
+            Code.Unavailable,
+          );
+        }
+        return base.unary(method, ...args);
+      },
+    });
+    renderSettings(
+      {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () =>
+            ({
+              active: {},
+              pushManager: {
+                getSubscription: async () => subscription,
+                subscribe: async ({
+                  applicationServerKey,
+                }: PushSubscriptionOptionsInit) => {
+                  const key = (applicationServerKey as Uint8Array<ArrayBuffer>)
+                    .buffer;
+                  if (subscription !== null) {
+                    if (
+                      bytesToBase64Url(
+                        subscription.options.applicationServerKey,
+                      ) !== bytesToBase64Url(key)
+                    ) {
+                      throw new DOMException(
+                        "Push options conflict",
+                        "InvalidStateError",
+                      );
+                    }
+                    return subscription;
+                  }
+                  subscription = {
+                    endpoint: `https://push.example.com/send/${removals}`,
+                    options: {
+                      applicationServerKey: key,
+                      userVisibleOnly: true,
+                    },
+                    getKey: (name: PushEncryptionKeyName) =>
+                      new Uint8Array([name === "auth" ? 1 : 2, removals])
+                        .buffer,
+                    unsubscribe: async () => {
+                      subscription = null;
+                      removals++;
+                      return true;
+                    },
+                  } as PushSubscription;
+                  return subscription;
+                },
+              },
+            }) as unknown as ServiceWorkerRegistration,
+        },
+      },
+      transport,
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "Turn on notifications on this browser",
+    });
+    await click(button);
+    vapidPublicKey = "Ag";
+    failRegistration = true;
+    await click(button);
+    expect(
+      await screen.findByText(
+        "SandCrew is not available right now. Try again in a moment.",
+      ),
+    ).toBeTruthy();
+    expect(removals).toBe(1);
+
+    failRegistration = false;
+    await click(button);
+    const requests = calls.filter(
+      (call) => call.method === "RegisterPushSubscription",
+    );
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/0",
+      p256dhKey: "AgA",
+      authKey: "AQA",
+    });
+    expect(requests[1]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/1",
+      p256dhKey: "AgE",
+      authKey: "AQE",
+    });
+    expect(requests[2]?.input).toEqual(requests[1]?.input);
+    expect(removals).toBe(1);
+  });
+
   test("asks for permission only after the click and lists the subscription", async () => {
     let asked = 0;
     const env: PushEnvironment = {
@@ -1411,6 +2556,7 @@ describe("web push opt-in", () => {
         register: async () =>
           ({
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async () => ({
                 endpoint: "https://push.example.com/send/abc",
                 getKey: () => new Uint8Array([1, 2, 3]).buffer,

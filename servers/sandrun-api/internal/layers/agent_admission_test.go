@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -65,8 +67,11 @@ func TestCursorAdmissionCommitOutcome(t *testing.T) {
 			eventually(t, "a dispatch notification or a vendor release", func() bool {
 				return kicks.Load() > 0 || fake.ReleaseAttempts(key) > 0
 			})
-			if proxy.armed.Load() || kicks.Load() != 1 || fake.ReleaseAttempts(key) != 0 {
-				t.Fatalf("fault armed = %t, dispatch notifications = %d, vendor release attempts = %d", proxy.armed.Load(), kicks.Load(), fake.ReleaseAttempts(key))
+			if tc.fault != admissionNoFault {
+				proxy.requireFaultConsumed(t)
+			}
+			if kicks.Load() != 1 || fake.ReleaseAttempts(key) != 0 {
+				t.Fatalf("dispatch notifications = %d, vendor release attempts = %d", kicks.Load(), fake.ReleaseAttempts(key))
 			}
 			c, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
 			if err != nil || c.State != agent.ClaimHeld {
@@ -94,6 +99,7 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 		Devin:       devin.Options{BaseURL: fake.Server.URL, ReleaseGrace: time.Minute},
 	}
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts, proxy.option(t, &kicks))
+	replica := w.admissionReplica(t)
 	eventually(t, "the Devin stream", func() bool { return fake.Streams() == 1 })
 	kicks.Store(0)
 	const key = "devin-admission"
@@ -101,6 +107,7 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	eventually(t, "admission returns with an unresolved commit", func() bool {
 		return strings.Contains(w.env.Logs.String(), "agent_admit_failed")
 	})
+	proxy.requireFaultConsumed(t)
 	w.assertNoRequestsOrClaims(t)
 	w.l.Agents.Poll(t.Context())
 	if got := fake.ReleaseAttempts(key); got != 0 {
@@ -119,6 +126,14 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	}
 	w.assertNoRequestsOrClaims(t)
 
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("replica DeleteOrganization while release fails = %v, want failed_precondition", err)
+	}
+	if attempts := fake.ReleaseAttempts(key); attempts != 1 {
+		t.Fatalf("release attempts after replica deletion = %d, want only the holder's attempt", attempts)
+	}
+	w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_API_TOKEN, devinAPIToken)
+
 	fake.FailReleases(false)
 	w.l.Agents.Poll(t.Context())
 	w.l.Agents.Poll(t.Context())
@@ -132,7 +147,31 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 		t.Fatalf("dispatch notifications = %d, want none", got)
 	}
 	w.assertNoRequestsOrClaims(t)
-	t.Log("No release while COMMIT was unresolved. After rollback, release failed once and a poll retried it without a vendor event.")
+	if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
+		t.Fatalf("replica DeleteOrganization after confirmed release: %v", err)
+	}
+	t.Log("The replica refused organization deletion during the Devin release failure. The original lease holder released the claim on its next poll. The replica then deleted the organization.")
+}
+
+func (w *agentWorld) admissionReplica(t *testing.T) *testenv.Env {
+	t.Helper()
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake}, &layers.Layers{}))
+	if !w.env.App.Lease.Held() || replica.App.Lease.Held() {
+		t.Fatal("the original instance must hold the watcher lease")
+	}
+	return replica
+}
+
+func (w *agentWorld) assertAdmissionCredential(t *testing.T, kind sandrunv1.AgentCredential, want string) {
+	t.Helper()
+	var integrationID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT agent_integration_id FROM pending_agent_claims
+		WHERE organization_id = $1`, w.org.ID).Scan(&integrationID); err != nil {
+		t.Fatalf("load pending admission: %v", err)
+	}
+	if got, err := w.l.Integrations.Credential(t.Context(), w.org.ID, integrationID, kind); err != nil || got != want {
+		t.Fatalf("the claim's credential was unavailable or changed: %v", err)
+	}
 }
 
 type admissionFault uint8
@@ -166,6 +205,14 @@ func newAdmissionProxy(t *testing.T, fault admissionFault) *admissionProxy {
 	return p
 }
 
+func (p *admissionProxy) requireFaultConsumed(t *testing.T) {
+	t.Helper()
+	if p.armed.Load() {
+		t.Fatal("the PostgreSQL wire proxy did not consume the armed COMMIT fault")
+	}
+	t.Log("The PostgreSQL wire proxy consumed the armed COMMIT fault.")
+}
+
 func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Option {
 	t.Helper()
 	return func(opts *app.Options) {
@@ -174,6 +221,10 @@ func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Optio
 			if cfg.ConnConfig.TLSConfig != nil || len(cfg.ConnConfig.Fallbacks) != 0 {
 				t.Skip("the PostgreSQL wire fault fixture requires sslmode=disable")
 			}
+			// The proxy matches the claim INSERT by its Parse message.
+			// Exec sends Parse for each parameterized query and pgx sends
+			// the parameterless COMMIT as a simple Query.
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 			cfg.ConnConfig.DialFunc = p.dial
 			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 			if err != nil {

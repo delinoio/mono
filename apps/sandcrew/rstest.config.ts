@@ -5,6 +5,7 @@ export default defineConfig({
   // Pages need a DOM for routing, dialogs and focus.
   testEnvironment: "happy-dom",
   include: ["src/**/*.test.{ts,tsx}"],
+  setupFiles: ["./src/testing/setup.ts"],
   tools: {
     swc: {
       jsc: {

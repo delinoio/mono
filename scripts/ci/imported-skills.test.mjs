@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildManifest,
   LockFile,
@@ -121,12 +121,42 @@ test("the checked-in skills match their lock entries and manifest", () => {
   assert.deepEqual(verifyImportedSkills(repositoryRoot), []);
 });
 
-test("the manifest of the checked-in skills is the one that --write-manifest builds", () => {
-  const manifest = buildManifest(repositoryRoot);
+function assertCanonicalManifest(root) {
+  const manifest = buildManifest(root);
   assert.equal(
-    readFileSync(join(repositoryRoot, ManifestFile), "utf8"),
+    readFileSync(join(root, ManifestFile), "utf8").replaceAll("\r\n", "\n"),
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
+}
+
+test("the manifest of the checked-in skills is the one that --write-manifest builds", () => {
+  assertCanonicalManifest(repositoryRoot);
+});
+
+test("the manifest comparison accepts LF and CRLF", (t) => {
+  const f = fixture(t);
+  assertCanonicalManifest(f.root);
+
+  f.write(ManifestFile, f.read(ManifestFile).replaceAll("\n", "\r\n"));
+  assertCanonicalManifest(f.root);
+});
+
+test("the manifest comparison rejects a changed hash or reordered entries", (t) => {
+  const f = fixture(t);
+  const text = f.read(ManifestFile);
+  const manifest = JSON.parse(text);
+  manifest.skills.demo.files["SKILL.md"] = "0".repeat(64);
+  f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  assert.throws(() => assertCanonicalManifest(f.root), {
+    code: "ERR_ASSERTION",
+  });
+
+  const { demo, licensed } = JSON.parse(text).skills;
+  manifest.skills = { licensed, demo };
+  f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  assert.throws(() => assertCanonicalManifest(f.root), {
+    code: "ERR_ASSERTION",
+  });
 });
 
 test("a missing NOTICE is reported", (t) => {
@@ -352,6 +382,48 @@ test("a missing lock file and a missing manifest are reported", (t) => {
   assert.deepEqual(kinds(f.root), [ProblemKind.LockMissing]);
 });
 
+test("the CLI reports the same missing lock through a symlinked script path", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "imported-skills-cli-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = join(root, "ci");
+  symlinkSync(
+    dirname(script),
+    link,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const options = { encoding: "utf8" };
+  const direct = spawnSync(process.execPath, [script, "--root", root], options);
+  const linked = spawnSync(
+    process.execPath,
+    [join(link, "imported-skills.mjs"), "--root", root],
+    options,
+  );
+
+  assert.equal(direct.status, 1, direct.stderr);
+  assert.equal(direct.stdout, "");
+  assert.match(direct.stderr, /^imported_skills_problem kind=lock-missing /u);
+  assert.equal(linked.status, direct.status, linked.stderr);
+  assert.equal(linked.stdout, direct.stdout);
+  assert.equal(linked.stderr, direct.stderr);
+});
+
+test("importing the verifier does not run the CLI", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      "await import(process.argv[1]);",
+      pathToFileURL(script).href,
+    ],
+    { encoding: "utf8" },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "");
+});
+
 test("the check never writes the lock file or the manifest", (t) => {
   const f = fixture(t);
   f.write(`${SkillsDirectory}/demo/rules/one.md`, "changed\n");
@@ -402,12 +474,42 @@ test("--write-manifest records a deliberate correction and the check then passes
   assert.equal(f.read(LockFile), lock);
 });
 
-test("an unknown argument exits with status 2", () => {
-  const result = spawnSync(process.execPath, [script, "--bogus"], {
+test("the command line accepts an inline root and writes the manifest", (t) => {
+  const f = fixture(t);
+  f.remove(ManifestFile);
+  const write = spawnSync(
+    process.execPath,
+    [script, "--write-manifest", `--root=${f.root}`],
+    { encoding: "utf8" },
+  );
+  assert.equal(write.status, 0, write.stderr);
+  assert.match(write.stdout, /^imported_skills_manifest_written /u);
+
+  const verify = spawnSync(process.execPath, [script, `--root=${f.root}`], {
     encoding: "utf8",
   });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /imported_skills_error/u);
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.equal(verify.stdout, "imported_skills_ok\n");
+});
+
+test("invalid command-line arguments exit with one usage error", async (t) => {
+  for (const args of [
+    ["--bogus"],
+    ["--"],
+    ["extra"],
+    ["--root"],
+    ["--root", "--write-manifest"],
+    ["--write-manifest=1"],
+  ]) {
+    await t.test(JSON.stringify(args), () => {
+      const result = spawnSync(process.execPath, [script, ...args], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^imported_skills_error [^\r\n]+\n$/u);
+    });
+  }
 });
 
 test("the repository copy test reads the checked-in tree unchanged", (t) => {

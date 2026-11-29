@@ -8,6 +8,7 @@ package codexfake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
 // Session is a fake agent session.
@@ -41,6 +43,7 @@ type Fake struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	reads    int
+	readHook func(context.Context, Session)
 	// fail makes session reads answer this status (0: normal).
 	fail int
 }
@@ -96,6 +99,13 @@ func (f *Fake) Reads() int {
 	return f.reads
 }
 
+// SetReadHook sets a hook that runs after the fake snapshots a session.
+func (f *Fake) SetReadHook(hook func(context.Context, Session)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readHook = hook
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+f.apiKey || r.Header.Get("OpenAI-Beta") != "agents=v1" {
 		http.Error(w, `{"error":{"message":"unauthorized","code":"invalid_api_key"}}`, http.StatusUnauthorized)
@@ -108,7 +118,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.reads++
-	fail := f.fail
+	fail, hook := f.fail, f.readHook
 	s := f.sessions[id]
 	var cp Session
 	if s != nil {
@@ -122,6 +132,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		http.Error(w, `{"error":{"message":"not found"}}`, http.StatusNotFound)
 		return
+	}
+	if hook != nil {
+		hook(r.Context(), cp)
 	}
 	actions := []map[string]string{}
 	if cp.NeedsConnection {
@@ -191,7 +204,7 @@ func (s *Sender) Send(t testing.TB, d Delivery) int {
 	tsText := strconv.FormatInt(ts, 10)
 	sig := d.Signature
 	if sig == "" {
-		key, err := codex.SecretKey(s.Secret)
+		key, err := webhook.StandardWebhookKey(s.Secret)
 		if err != nil {
 			t.Fatal(err)
 		}

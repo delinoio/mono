@@ -110,6 +110,9 @@ func SessionUpdate(raw json.RawMessage) (Update, error) {
 		if err := json.Unmarshal(raw, &update); err != nil {
 			return Update{}, fmt.Errorf("normalize: config_option_update: %w", err)
 		}
+		if update.ConfigOptions == nil {
+			return Update{}, errors.New("normalize: config_option_update requires a configOptions array")
+		}
 		options, err := ConfigOptions(update.ConfigOptions)
 		if err != nil {
 			return Update{}, err
@@ -357,6 +360,9 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	}
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return nil, fmt.Errorf("normalize: plan: %w", err)
+	}
+	if plan.Entries == nil {
+		return nil, errors.New("normalize: plan requires an entries array")
 	}
 	out := &sandcrewv1.Plan{}
 	for _, entry := range plan.Entries {

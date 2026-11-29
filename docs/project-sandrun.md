@@ -57,7 +57,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 ### Layering on OwnSand
 
 - SandRun uses OwnSand only through the public Connect RPC API of `ownsand-api`, with the [OwnSand Go SDK](packages-ownsand-sdk-foundation.md) and one OwnSand organization API key per SandRun organization. SandRun never connects to a device agent and never imports code from `servers/ownsand-api/`.
-- OwnSand has no sandrun-specific behavior. The only OwnSand change that SandRun needs is the general [vCPU overcommit rule](servers-ownsand-api-foundation.md#vcpu-overcommit). A later SandRun feature that needs another OwnSand capability must add it to the OwnSand contracts as a general sandbox capability.
+- OwnSand has no sandrun-specific behavior. SandRun uses the general [vCPU overcommit rule](servers-ownsand-api-foundation.md#vcpu-overcommit) and the [read by create request](protos-ownsand-api-contract.md#read-by-create-request). A later SandRun feature that needs another OwnSand capability must add it to the OwnSand contracts as a general sandbox capability.
 - One SandRun organization links to exactly one OwnSand organization, and one OwnSand organization links to at most one SandRun organization. Two SandRun organizations on the same devices would split the queue again, which is the problem that SandRun solves.
 - OwnSand stays the owner of devices, device limits and sandbox placement. SandRun decides only which request asks OwnSand for a sandbox next. The OwnSand scheduler selects the device.
 - Other callers of the same OwnSand organization (people, the OwnSand CLI or other programs) can still create sandboxes. SandRun counts their resources as used capacity and never deletes their sandboxes.

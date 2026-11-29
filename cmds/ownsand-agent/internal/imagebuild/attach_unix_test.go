@@ -138,6 +138,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 				attachFail = "1"
 			}
 			t.Setenv("FAKE_ATTACH_FAIL", attachFail)
+			t.Setenv("FAKE_DETACH_FAIL_ALWAYS", "")
 			if tc.failDetach {
 				t.Setenv("FAKE_DETACH_FAIL_ONCE", "1")
 			} else {

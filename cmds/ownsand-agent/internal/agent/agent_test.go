@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -424,6 +425,77 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
+	const gib = 1 << 30
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	samples := []int64{
+		10 * gib, // Initial capability report.
+		8 * gib,  // First heartbeat probe.
+		6 * gib,  // Free space changes again as the refresh is built.
+		8 * gib,  // Second heartbeat probe.
+	}
+	var sample atomic.Int64
+	h := startWith(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) {
+			i := min(sample.Add(1)-1, int64(len(samples)-1))
+			return samples[i], nil
+		}
+	})
+	next := func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
+	}
+	env, index := h.wait(0, "initial capability report", next)
+	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
+		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
+	}
+	for i, want := range []int64{6 * gib, 8 * gib} {
+		env, index = h.wait(index+1, "heartbeat", next)
+		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
+			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
+		}
+		env, index = h.wait(index+1, "free disk refresh", next)
+		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
+			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
+		}
+	}
+}
+
+func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
+	const lastFree = 10 << 30
+	const free = lastFree - (1 << 29)
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free, nil }
+		opts.HeartbeatInterval = CapabilityInterval / 2
+		opts.AckTimeout = 2 * CapabilityInterval
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		go a.heartbeats(ctx, c, cancel, time.Now(), lastFree)
+
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 1 || (<-c.queue).GetHeartbeat().GetSequence() != 1 {
+			t.Fatal("expected only the first heartbeat before the periodic refresh")
+		}
+
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 2 || (<-c.queue).GetHeartbeat().GetSequence() != 2 {
+			t.Fatal("expected the second heartbeat and a periodic refresh")
+		}
+		if got := (<-c.queue).GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != free {
+			t.Fatalf("periodic refresh free disk = %d, want %d", got, free)
+		}
+	})
 }
 
 // TestStatusRecordsCapabilities checks that the status file holds the
@@ -2015,76 +2087,112 @@ func TestUpdateDefersToSandboxDuringTransfers(t *testing.T) {
 	}
 }
 
-type resumeGateRuntime struct {
+type pauseResumeGateRuntime struct {
 	vmruntime.Runtime
-	started chan struct{}
-	release chan struct{}
+	started   chan struct{}
+	release   chan struct{}
+	gatePause bool
 }
 
-func (r *resumeGateRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
+func (r *pauseResumeGateRuntime) Resume(ctx context.Context, vm vmruntime.VM) error {
+	if !r.gatePause {
+		if err := r.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Runtime.Resume(ctx, vm)
+}
+
+func (r *pauseResumeGateRuntime) Pause(ctx context.Context, vm vmruntime.VM) error {
+	if r.gatePause {
+		if err := r.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Runtime.Pause(ctx, vm)
+}
+
+func (r *pauseResumeGateRuntime) wait(ctx context.Context) error {
 	close(r.started)
 	select {
 	case <-r.release:
-		return r.Runtime.Resume(ctx, vm)
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
 func TestResumeFenceWaitsAcrossAgentChannels(t *testing.T) {
+	testSandboxFenceAcrossAgentChannels(t, false)
+}
+
+func TestPauseFenceWaitsAcrossAgentChannels(t *testing.T) {
+	testSandboxFenceAcrossAgentChannels(t, true)
+}
+
+func testSandboxFenceAcrossAgentChannels(t *testing.T, pause bool) {
+	t.Helper()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
-	var gate *resumeGateRuntime
+	var gate *pauseResumeGateRuntime
 	h := startWith(t, cp, st, id, func(o *Options) {
-		gate = &resumeGateRuntime{Runtime: o.Runtime, started: make(chan struct{}), release: make(chan struct{})}
+		gate = &pauseResumeGateRuntime{Runtime: o.Runtime, started: make(chan struct{}), release: make(chan struct{}), gatePause: pause}
 		o.Runtime = gate
 	})
-	h.wait(0, "resume fence capability", func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetCapabilityReport().GetResumeFenceSupported()
+	h.wait(0, "sandbox fence capabilities", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCapabilityReport().GetResumeFenceSupported() && e.GetCapabilityReport().GetPauseFenceSupported()
 	})
 	sandboxID, _ := uuidv7.NewString()
 	if res := h.command(createCommand(sandboxID)); res.GetError() != nil {
 		t.Fatalf("create: %v", res.GetError())
 	}
-	if res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
+	commandID, _ := uuidv7.NewString()
+	pauseCommand := &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
 		PauseSandbox: &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID},
-	}}); res.GetSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-		t.Fatalf("pause: %v", res)
+	}}
+	running, paused := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	before, after := running, paused
+	cmd := pauseCommand
+	if !pause {
+		if res := h.command(pauseCommand); res.GetSandbox().GetSandbox().GetState() != paused {
+			t.Fatalf("pause: %v", res)
+		}
+		cmd = &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ResumeSandbox{
+			ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID},
+		}}
+		before, after = paused, running
 	}
-	resumeID, _ := uuidv7.NewString()
-	if !cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: &ownsandv1.AgentCommand{
-		CommandId: resumeID,
-		Command:   &ownsandv1.AgentCommand_ResumeSandbox{ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID}},
-	}}}) {
+	cmd.CommandId = commandID
+	if !cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}) {
 		t.Fatal("no original channel")
 	}
 	select {
 	case <-gate.started:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the resume did not reach the runtime")
+		t.Fatal("the command did not reach the runtime")
 	}
 	from := cp.Received()
 	cp.Current().Close()
-	h.wait(from, "replacement channel's PAUSED report", func(e *ownsandv1.AgentEnvelope) bool {
+	h.wait(from, "replacement channel's pre-command state report", func(e *ownsandv1.AgentEnvelope) bool {
 		for _, entry := range e.GetStateReport().GetSandboxes() {
-			if entry.GetSandboxId() == sandboxID && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			if entry.GetSandboxId() == sandboxID && entry.GetState() == before {
 				return true
 			}
 		}
 		return false
 	})
 
-	fence := &ownsandv1.FenceResumeCommand{SandboxId: sandboxID, ResumeCommandId: resumeID}
+	fence := &ownsandv1.FenceResumeCommand{SandboxId: sandboxID, ResumeCommandId: commandID}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if res, err := h.agent.fenceResume(ctx, fence); res != nil || err == nil || errorDetail(err).GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
-		t.Fatalf("fence while resume is blocked = %v, %v", res, err)
+		t.Fatalf("fence while the command is blocked = %v, %v", res, err)
 	}
 	close(gate.release)
 	res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_FenceResume{FenceResume: fence}})
-	if ack := res.GetFenceResume(); res.GetError() != nil || ack.GetResumeCommandId() != resumeID ||
-		ack.GetSandbox().GetSandboxId() != sandboxID || ack.GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("fence after releasing the resume = %v", res)
+	if ack := res.GetFenceResume(); res.GetError() != nil || ack.GetResumeCommandId() != commandID ||
+		ack.GetSandbox().GetSandboxId() != sandboxID || ack.GetSandbox().GetState() != after {
+		t.Fatalf("fence after releasing the command = %v", res)
 	}
 }
 

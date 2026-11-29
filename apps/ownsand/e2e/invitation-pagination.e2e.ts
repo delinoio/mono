@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
+import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
@@ -157,4 +158,27 @@ describe("pending invitation pagination", () => {
       await expect(region).toBeHidden();
     },
   );
+});
+
+describe("invitation creator access", () => {
+  for (const transition of ["demotion", "removal"] as const) {
+    test(`revokes the creator's invitation after ${transition}`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/invitation-revocation.html");
+      const result = await browser.evaluate(
+        (action) => window.checkCreatorRevocation(action),
+        transition,
+      );
+
+      expect(result.before.includes(result.affectedId)).toEqual(true);
+      expect(result.before.includes(result.controlId)).toEqual(true);
+      expect(result.after).toEqual(
+        result.before.filter((id) => id !== result.affectedId),
+      );
+      expect(result.affected).toEqual({ code: Code.NotFound, role: null });
+      expect(result.control).toEqual({ code: null, role: Role.MEMBER });
+    });
+  }
 });

@@ -20,7 +20,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -167,13 +166,18 @@ func TestTransferWriteAllocatesIDAfterPreparingFirstChunk(t *testing.T) {
 }
 
 func TestTransferWriteSourceErrorBeforeFirstRequest(t *testing.T) {
-	wantErr := errors.New("upload source failed")
 	for _, tc := range []struct {
 		name       string
 		prefixSize int
+		errorSize  int
+		wantErr    error
 	}{
-		{name: "first read"},
-		{name: "lookahead after full first chunk", prefixSize: ChunkSize},
+		{name: "first read", wantErr: errors.New("upload source failed")},
+		{name: "unexpected EOF on first read", wantErr: io.ErrUnexpectedEOF},
+		{name: "unexpected EOF on first lookahead", prefixSize: ChunkSize, wantErr: io.ErrUnexpectedEOF},
+		{name: "unexpected EOF with a short read", errorSize: 3, wantErr: io.ErrUnexpectedEOF},
+		{name: "unexpected EOF with a full read", errorSize: ChunkSize, wantErr: io.ErrUnexpectedEOF},
+		{name: "unexpected EOF with a full lookahead", prefixSize: ChunkSize, errorSize: ChunkSize, wantErr: io.ErrUnexpectedEOF},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -181,12 +185,16 @@ func TestTransferWriteSourceErrorBeforeFirstRequest(t *testing.T) {
 				calls.Add(1)
 				return connect.NewResponse(writeAcknowledgement(req.Msg)), nil
 			}})
-			source := io.MultiReader(strings.NewReader(strings.Repeat("a", tc.prefixSize)), iotest.ErrReader(wantErr))
+			data := strings.NewReader(strings.Repeat("a", tc.errorSize))
+			source := io.MultiReader(strings.NewReader(strings.Repeat("a", tc.prefixSize)), archiveReadFunc(func(p []byte) (int, error) {
+				n, _ := data.Read(p)
+				return n, tc.wantErr
+			}))
 			var progress int
 			n, err := c.writeGuestFile(t.Context(), &sandrunv1.DevSession{}, "/test", 0o644, source, func(int64) { progress++ })
-			if err != wantErr || n != 0 || calls.Load() != 0 || progress != 0 {
+			if err != tc.wantErr || n != 0 || calls.Load() != 0 || progress != 0 {
 				t.Fatalf("upload = %d bytes in %d requests, %d progress callbacks, error %v, want only %v",
-					n, calls.Load(), progress, err, wantErr)
+					n, calls.Load(), progress, err, tc.wantErr)
 			}
 		})
 	}
@@ -194,14 +202,17 @@ func TestTransferWriteSourceErrorBeforeFirstRequest(t *testing.T) {
 
 func TestTransferWriteAcknowledgement(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		dataSize int
-		progress []int64
+		name        string
+		dataSize    int
+		progress    []int64
+		eofWithData bool
 	}{
 		{name: "empty", progress: []int64{0}},
 		{name: "single chunk", dataSize: 3, progress: []int64{3}},
 		{name: "full final chunk", dataSize: ChunkSize, progress: []int64{ChunkSize}},
 		{name: "multiple chunks", dataSize: ChunkSize + 1, progress: []int64{ChunkSize, ChunkSize + 1}},
+		{name: "EOF with full first chunk", dataSize: ChunkSize, progress: []int64{ChunkSize}, eofWithData: true},
+		{name: "EOF with full lookahead", dataSize: 2 * ChunkSize, progress: []int64{ChunkSize, 2 * ChunkSize}, eofWithData: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -209,9 +220,23 @@ func TestTransferWriteAcknowledgement(t *testing.T) {
 				calls.Add(1)
 				return connect.NewResponse(writeAcknowledgement(req.Msg)), nil
 			}})
+			data := strings.NewReader(strings.Repeat("a", tc.dataSize))
+			var source io.Reader = data
+			if tc.eofWithData {
+				source = archiveReadFunc(func(p []byte) (int, error) {
+					if data.Len() == 0 {
+						t.Fatal("read after EOF")
+					}
+					n, err := data.Read(p)
+					if data.Len() == 0 {
+						return n, io.EOF
+					}
+					return n, err
+				})
+			}
 			var progress []int64
 			n, err := c.writeGuestFile(t.Context(), &sandrunv1.DevSession{}, "/test", 0o644,
-				strings.NewReader(strings.Repeat("a", tc.dataSize)), func(done int64) { progress = append(progress, done) })
+				source, func(done int64) { progress = append(progress, done) })
 			if err != nil || n != int64(tc.dataSize) || calls.Load() != int32(len(tc.progress)) || !slices.Equal(progress, tc.progress) {
 				t.Fatalf("upload = %d bytes, %v, %d requests, progress %v", n, err, calls.Load(), progress)
 			}
@@ -461,30 +486,34 @@ func TestTransferReadDeadline(t *testing.T) {
 }
 
 func TestTransferReadProgressRenewsIdleBudget(t *testing.T) {
-	const budget = 600 * time.Millisecond
-	c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-		if err := transferTestChunk(stream, 0, "a"); err != nil {
-			return err
-		}
-		for i, data := range []string{"b", "c"} {
-			if err := sleep(ctx, 350*time.Millisecond); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		// Each 350 ms gap fits in the idle budget, and the two gaps exceed it.
+		const budget = 600 * time.Millisecond
+		c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+			if err := transferTestChunk(stream, 0, "a"); err != nil {
 				return err
 			}
-			if err := transferTestChunk(stream, int64(i+1), data); err != nil {
-				return err
+			for i, data := range []string{"b", "c"} {
+				if err := sleep(ctx, 350*time.Millisecond); err != nil {
+					return err
+				}
+				if err := transferTestChunk(stream, int64(i+1), data); err != nil {
+					return err
+				}
 			}
+			return transferTestEnd(stream, 3)
+		}})
+		c.timing.retryBudget = budget
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		start := time.Now()
+		n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
+		elapsed := time.Since(start)
+		if err != nil || n != 3 || out.String() != "abc" || elapsed <= budget {
+			t.Fatalf("read %q (%d bytes) after %v: %v", out.String(), n, elapsed, err)
 		}
-		return transferTestEnd(stream, 3)
-	}})
-	c.timing.retryBudget = budget
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	var out bytes.Buffer
-	start := time.Now()
-	n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
-	if err != nil || n != 3 || out.String() != "abc" || time.Since(start) <= budget {
-		t.Fatalf("read %q (%d bytes): %v", out.String(), n, err)
-	}
+	})
 }
 
 func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {

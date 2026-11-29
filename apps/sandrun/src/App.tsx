@@ -92,11 +92,16 @@ export function Console({
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider>
-        <ToastRegion />
+        <Toasts />
         <Routes config={config} />
       </RouterProvider>
     </ApiProviders>
   );
+}
+
+function Toasts() {
+  const { t } = useI18n();
+  return <ToastRegion aria-label={t("common.notifications")} />;
 }
 
 const NOT_CONFIGURED: Auth = {
@@ -140,7 +145,7 @@ function ApiProviders({
 function Routes({ config }: { config: ConsoleConfig }) {
   const auth = useAuth();
   const { t } = useI18n();
-  const { route } = useRouter();
+  const { route, visitId } = useRouter();
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
   if (route.id === RouteId.Callback) {
@@ -151,7 +156,13 @@ function Routes({ config }: { config: ConsoleConfig }) {
     return <SignIn configured={false} />;
   }
   if (route.id === RouteId.Invitation || route.id === RouteId.GitHubSetup) {
-    return <EntryRoute key={route.id} id={route.id} configured={configured} />;
+    return (
+      <EntryRoute
+        key={route.id === RouteId.GitHubSetup ? visitId : route.id}
+        id={route.id}
+        configured={configured}
+      />
+    );
   }
   if (auth.isLoading) {
     return null;

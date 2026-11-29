@@ -243,6 +243,20 @@ func TestWindowsGuestApplyInvalidAliasReplacementRecords(t *testing.T) {
 	}
 }
 
+func TestWindowsGuestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
+	ws := t.TempDir()
+	target := filepath.Join(ws, "target.txt")
+	writeWindowsFixtureFile(t, target)
+	const link = "probe-link"
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{
+		guestEnvLinks: windowsLinkList([]localFile{localSymlink(link, target)}),
+	})
+	if bytes.Contains(out, []byte("SANDRUN-LINK-FAILED "+link)) {
+		t.Skip("PowerShell cannot create a symbolic link on this host")
+	}
+	testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS, false)
+}
+
 func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 	for _, tc := range []struct{ name, first string }{
 		{"U+FEFF first", "\ufefffirst"},

@@ -57,6 +57,6 @@ function FlagsProvider({ children, flags }: Props) {
 }
 ```
 
-The `typeof window !== 'undefined'` check prevents bundling preloaded modules for SSR, optimizing server bundle size and build speed.
+The `typeof window !== 'undefined'` guard prevents the preload import from running on the server during SSR. The server build can still emit an async chunk for the literal dynamic import. To omit the chunk, the build must eliminate the guarded branch at build time or exclude the import from the server module graph.
 
 Preloading is best effort: a failed preload is only logged, and the explicit path that opens the editor (the `onClick` handler above) still loads the module on demand and reports its own errors.

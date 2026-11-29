@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
-import { listRows } from "./testing/list-rows.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 const noticeText = /Some items did not load/;
@@ -82,7 +82,7 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       );
       // The test client's default stale time is zero and retries are disabled.
       renderApp("/billing", { api });
-      await screen.findByText(noticeText);
+      await screen.findByText(noticeText, {}, { timeout: HEAVY_LIST_WAIT_MS });
       expect(rows()).toHaveLength(200);
       expect(pageTokens(api)).toEqual(initialTokens);
       const failedRequest = requests(api)[1];
@@ -95,7 +95,9 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       await click(
         continuationNotice().getByRole("button", { name: "Try again" }),
       );
-      await waitFor(() => expect(rows()).toHaveLength(201));
+      await waitFor(() => expect(rows()).toHaveLength(201), {
+        timeout: HEAVY_LIST_WAIT_MS,
+      });
       expect(requests(api)[2]).toEqual(failedRequest);
       expect(pageTokens(api)).toEqual([...initialTokens, "p200"]);
       expect(screen.queryByText(noticeText)).toBeNull();
@@ -105,7 +107,9 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       const api = createFakeApi();
       addBillingAccounts(api, 200);
       renderApp("/billing", { api });
-      await waitFor(() => expect(rows()).toHaveLength(201));
+      await waitFor(() => expect(rows()).toHaveLength(201), {
+        timeout: HEAVY_LIST_WAIT_MS,
+      });
       expect(pageTokens(api)).toEqual(initialTokens);
 
       await trigger();
@@ -125,7 +129,7 @@ test("an expired session keeps its sign-in action across lifecycle events", asyn
     new ConnectError("token expired", Code.Unauthenticated),
   );
   const { signIns } = renderApp("/billing", { api });
-  await screen.findByText(noticeText);
+  await screen.findByText(noticeText, {}, { timeout: HEAVY_LIST_WAIT_MS });
 
   for (const trigger of Object.values(lifecycleEvents)) {
     await trigger();

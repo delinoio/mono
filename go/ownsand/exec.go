@@ -162,7 +162,8 @@ var errNotAccepted = errors.New("ownsand: relay stream ended before the agent ac
 // or on the relay.
 func (s *Sandbox) Exec(ctx context.Context, p ExecParams) (*ExecResult, error) {
 	execID := p.ExecID
-	if execID == "" {
+	generatedID := execID == ""
+	if generatedID {
 		id, err := uuidv7.NewString()
 		if err != nil {
 			return nil, err
@@ -189,13 +190,14 @@ func (s *Sandbox) Exec(ctx context.Context, p ExecParams) (*ExecResult, error) {
 		return nil, err
 	}
 	op := &execOp{
-		s:        s,
-		req:      req,
-		execID:   execID,
-		needExec: true,
-		onEvent:  p.OnEvent,
-		rec:      newRecovery(s.c.timing.recoveryWindow),
-		grant:    newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, execID, relaybinding.ExecDigest(req)),
+		s:           s,
+		req:         req,
+		execID:      execID,
+		generatedID: generatedID,
+		needExec:    true,
+		onEvent:     p.OnEvent,
+		rec:         newRecovery(s.c.timing.recoveryWindow),
+		grant:       newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, execID, relaybinding.ExecDigest(req)),
 	}
 	return op.run(ctx)
 }
@@ -220,10 +222,11 @@ func (s *Sandbox) AttachExec(ctx context.Context, execID string, p AttachParams)
 }
 
 type execOp struct {
-	s       *Sandbox
-	req     *ownsandv1.ExecRequest // nil for an attach-only caller
-	execID  string
-	onEvent func(ExecEvent) error
+	s           *Sandbox
+	req         *ownsandv1.ExecRequest // nil for an attach-only caller
+	execID      string
+	generatedID bool
+	onEvent     func(ExecEvent) error
 
 	needExec   bool // the next attempt sends the identical ExecRequest
 	started    bool
@@ -269,6 +272,7 @@ func (op *execOp) sandboxEnded(e *ErrSandboxEnded) *ExecResult {
 func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 	s := op.s
 	sessionErrors := 0
+	execAttempted := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -283,7 +287,9 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		} else {
 			at = op.relayAttempt(ctx)
 		}
+		priorExecAttempt := execAttempted
 		if at.sentExec {
+			execAttempted = true
 			op.needExec = false
 		}
 		if at.result != nil {
@@ -368,6 +374,11 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					// identical ExecRequest (the same exec_id makes it safe).
 					op.needExec = true
 					continue
+				}
+				if sess == nil && at.sentExec && op.generatedID && !priorExecAttempt && !at.accepted && !op.started {
+					// A fresh SDK ID with no evidence of admission has
+					// no earlier execution whose result could be missing.
+					return nil, op.dpErr(err, false)
 				}
 				return nil, op.dpErr(err, true)
 			case connect.CodeFailedPrecondition:
@@ -534,7 +545,7 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
 	defer stop()
 	defer op.grant.streamEnded()
 	var stream serverStream
@@ -556,12 +567,12 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	}
 	defer stream.Close()
 	for stream.Receive() {
-		// A response body read can finish successfully after the caller cancels.
-		if err := ctx.Err(); err != nil {
+		event := next()
+		if err := op.rec.checkStreamFrame(ctx, event.GetAccepted() != nil); err != nil {
 			at.err = err
 			return at
 		}
-		done := op.handleEvent(ctx, next(), &at, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
+		done := op.handleEvent(ctx, event, &at, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 		if at.accepted || !op.rec.inRecovery() {
 			// The agent accepted the continuation, or progress ended the
 			// window: the recovery budget no longer bounds the stream.

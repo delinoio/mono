@@ -39,6 +39,7 @@ import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { uuidV7 } from "../uuid.ts";
 import {
   createMockTransport,
+  createMockTransportFactory,
   MOCK_IDS,
   MOCK_INVITATION_SECRET,
   MOCK_USER,
@@ -664,6 +665,74 @@ describe("mock idempotent createSandbox", () => {
 
   const timestampNs = ({ seconds, nanos }: Timestamp) =>
     seconds * 1_000_000_000n + BigInt(nanos);
+
+  test("charges each reservation once in device list and detail", async () => {
+    const transport = createMockTransport();
+    const devices = createClient(DeviceService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+    const deviceId = MOCK_IDS.buildBox;
+    const readAllocation = async () => {
+      const { devices: list } = await devices.listDevices({ organizationId });
+      for (const device of list) {
+        const detail = await devices.getDevice({
+          organizationId,
+          deviceId: device.deviceId,
+        });
+        expect(detail.device?.allocation).toEqual(device.allocation);
+      }
+      return list.map((device) => device.allocation);
+    };
+    const before = await readAllocation();
+    expect(before[0]).toMatchObject({
+      vcpuTotalCount: 10n,
+      memoryMib: 20480n,
+      diskGib: 80n,
+    });
+
+    const params = {
+      ...request(uuidV7()),
+      placement: { deviceId },
+      resources: {
+        vcpuCount: 2147483647,
+        memoryMib: 9007199254740993n,
+        diskGib: 17n,
+      },
+    };
+    const first = await sandboxes.createSandbox(params);
+    const afterCreate = await readAllocation();
+    expect(afterCreate[0]).toMatchObject({
+      vcpuCount: 2147483647,
+      vcpuTotalCount: 2147483657n,
+      memoryMib: 9007199254761473n,
+      diskGib: 97n,
+    });
+    expect(afterCreate[1]).toEqual(before[1]);
+
+    await expect(sandboxes.createSandbox(params)).resolves.toEqual(first);
+    expect(await readAllocation()).toEqual(afterCreate);
+
+    const target = { organizationId, sandboxId: first.sandbox!.sandboxId };
+    const deleted = await sandboxes.deleteSandbox(target);
+    expect(await readAllocation()).toEqual(before);
+
+    await expect(sandboxes.deleteSandbox(target)).resolves.toEqual(deleted);
+    expect((await sandboxes.createSandbox(params)).sandbox).toEqual(
+      deleted.sandbox,
+    );
+    expect(await readAllocation()).toEqual(before);
+
+    await sandboxes.deleteSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.pausedSandbox,
+    });
+    const afterSeedDelete = await readAllocation();
+    expect(afterSeedDelete[0]).toMatchObject({
+      vcpuTotalCount: 8n,
+      memoryMib: 16384n,
+      diskGib: 60n,
+    });
+    expect(afterSeedDelete[1]).toEqual(before[1]);
+  });
 
   test("keeps the full subsecond deadlines on replay", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
@@ -1485,6 +1554,10 @@ describe("mock linkable billing account pagination", () => {
 describe("mock createSandbox restore restrictions", () => {
   const organizationId = MOCK_IDS.acme;
   const baseImage = { case: "baseImage", value: BaseImage.LINUX } as const;
+  const restoreSources = [
+    { case: "snapshotId", value: MOCK_IDS.snapshot },
+    { case: "templateId", value: MOCK_IDS.template },
+  ] as const;
   const request = (source: SandboxSource["source"], deviceId?: string) => ({
     organizationId,
     source: { source },
@@ -1515,10 +1588,7 @@ describe("mock createSandbox restore restrictions", () => {
     };
   }
 
-  test.each([
-    { case: "snapshotId", value: MOCK_IDS.snapshot },
-    { case: "templateId", value: MOCK_IDS.template },
-  ] as const)(
+  test.each(restoreSources)(
     "enforces the disk minimum for $case before placement",
     async (source) => {
       const sandboxes = createClient(SandboxService, createMockTransport());
@@ -1569,10 +1639,7 @@ describe("mock createSandbox restore restrictions", () => {
     });
   });
 
-  test.each([
-    { case: "snapshotId", value: MOCK_IDS.snapshot },
-    { case: "templateId", value: MOCK_IDS.template },
-  ] as const)(
+  test.each(restoreSources)(
     "rejects explicit non-holder placement for $case",
     async (source) => {
       const { sandboxes, otherDeviceId } = await twoLinuxDevices();
@@ -1597,6 +1664,140 @@ describe("mock createSandbox restore restrictions", () => {
       });
       const replay = await sandboxes.createSandbox(corrected);
       expect(replay.sandbox?.sandboxId).toBe(sandbox?.sandboxId);
+    },
+  );
+
+  test.each(restoreSources)(
+    "rejects the incompatible offline device and preserves the create key for $case",
+    async (source) => {
+      const transport = createMockTransport();
+      const sandboxes = createClient(SandboxService, transport);
+      const snapshots = createClient(SnapshotService, transport);
+      const restore = request(source, MOCK_IDS.studioMac);
+      const list = () =>
+        sandboxes.listSandboxes({ organizationId, includeEnded: true });
+      const before = await list();
+
+      for (const exported of [false, true]) {
+        if (exported) {
+          await snapshots.exportSnapshot({
+            organizationId,
+            snapshotId: MOCK_IDS.snapshot,
+          });
+        }
+        await expect(sandboxes.createSandbox(restore)).rejects.toMatchObject({
+          code: Code.FailedPrecondition,
+          rawMessage:
+            "the snapshot needs a device with the same OS and architecture",
+        });
+        expect(await list()).toEqual(before);
+      }
+      await expect(
+        sandboxes.createSandbox({
+          ...restore,
+          placement: { deviceId: MOCK_IDS.studioMac, hostOs: HostOs.LINUX },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: "host OS does not match",
+      });
+      await expect(
+        sandboxes.createSandbox({
+          ...restore,
+          placement: { hostOs: HostOs.MACOS },
+        }),
+      ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      expect(await list()).toEqual(before);
+
+      const { sandbox } = await sandboxes.createSandbox({
+        ...restore,
+        placement: undefined,
+      });
+      expect(sandbox).toMatchObject({
+        deviceId: MOCK_IDS.buildBox,
+        sourceSnapshotId: MOCK_IDS.snapshot,
+      });
+      expect((await list()).sandboxes).toHaveLength(
+        before.sandboxes.length + 1,
+      );
+
+      const devices = createClient(DeviceService, transport);
+      await devices.removeDevice({
+        organizationId,
+        deviceId: MOCK_IDS.buildBox,
+      });
+      const afterRemoval = await list();
+      await expect(
+        sandboxes.createSandbox(request(source)),
+      ).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+      });
+      expect(await list()).toEqual(afterRemoval);
+    },
+  );
+
+  test.each([
+    { hostOs: HostOs.MACOS, arch: Arch.AMD64 },
+    { hostOs: HostOs.LINUX, arch: Arch.ARM64 },
+  ])(
+    "rejects an online device that differs in one platform field %j",
+    async (platform) => {
+      const transport = createMockTransport({
+        devicePlacement: {
+          [MOCK_IDS.studioMac]: { ...platform, state: DeviceState.ONLINE },
+        },
+        deviceCapabilities: {
+          [MOCK_IDS.studioMac]: { guestOses: [] },
+        },
+      });
+      const snapshots = createClient(SnapshotService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      await snapshots.exportSnapshot({
+        organizationId,
+        snapshotId: MOCK_IDS.snapshot,
+      });
+
+      await expect(
+        sandboxes.createSandbox(request(restoreSources[0], MOCK_IDS.studioMac)),
+      ).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage:
+          "the snapshot needs a device with the same OS and architecture",
+      });
+    },
+  );
+
+  test.each(restoreSources)(
+    "reports a compatible offline holder as unavailable for $case",
+    async (source) => {
+      const transport = createMockTransport({
+        devicePlacement: {
+          [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE },
+          [MOCK_IDS.studioMac]: { state: DeviceState.ONLINE },
+        },
+      });
+      const snapshots = createClient(SnapshotService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      await snapshots.exportSnapshot({
+        organizationId,
+        snapshotId: MOCK_IDS.snapshot,
+      });
+      const before = await sandboxes.listSandboxes({
+        organizationId,
+        includeEnded: true,
+      });
+
+      await expect(
+        sandboxes.createSandbox(request(source, MOCK_IDS.buildBox)),
+      ).rejects.toMatchObject({ code: Code.Unavailable });
+      await expect(
+        sandboxes.createSandbox(request(source)),
+      ).rejects.toMatchObject({
+        code: Code.Unavailable,
+      });
+      expect(
+        await sandboxes.listSandboxes({ organizationId, includeEnded: true }),
+      ).toEqual(before);
     },
   );
 
@@ -1855,6 +2056,61 @@ describe("mock billing", () => {
     expect(after.billing?.blockedSince).toEqual(before.billing?.blockedSince);
   });
 
+  test("retains the billing pause through nonpayment and skips a sandbox deleted before recovery", async () => {
+    const transport = createMockTransport({
+      billing: { [organizationId]: MockBillingState.Suspended },
+      extraSandboxes: 1,
+    });
+    const client = createClient(BillingService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+    const { billing: before } = await client.getBillingStatus({
+      organizationId,
+    });
+    const { sandboxes: suspended } = await sandboxes.listSandboxes({
+      organizationId,
+    });
+    const extra = suspended.find((sandbox) => sandbox.labels.extra === "0")!;
+    expect(
+      suspended.find((sandbox) => sandbox.sandboxId === MOCK_IDS.runningSandbox)
+        ?.state,
+    ).toBe(SandboxState.PAUSED);
+    expect(extra.state).toBe(SandboxState.PAUSED);
+
+    await client.unlinkBillingAccount({ organizationId });
+    const { billing: nonpaying } = await client.linkBillingAccount({
+      organizationId,
+      billingAccountId: MOCK_IDS.labBillingAccount,
+    });
+    expect(nonpaying?.blockedSince).toEqual(before?.blockedSince);
+    expect(nonpaying?.phase).toBe(BillingPhase.SUSPENDED);
+    const { sandbox: stillPaused } = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: extra.sandboxId,
+    });
+    expect(stillPaused?.state).toBe(SandboxState.PAUSED);
+
+    const deleted = await sandboxes.deleteSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.runningSandbox,
+    });
+    await client.unlinkBillingAccount({ organizationId });
+    await client.linkBillingAccount({
+      organizationId,
+      billingAccountId: MOCK_IDS.acmeBillingAccount,
+    });
+    expect(
+      await sandboxes.getSandbox({
+        organizationId,
+        sandboxId: MOCK_IDS.runningSandbox,
+      }),
+    ).toMatchObject({ sandbox: deleted.sandbox });
+    const { sandbox: recovered } = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: extra.sandboxId,
+    });
+    expect(recovered?.state).toBe(SandboxState.RUNNING);
+  });
+
   test("an ownership transfer removes the link", async () => {
     const transport = createMockTransport();
     await createClient(OrganizationService, transport).transferOwnership({
@@ -2111,14 +2367,13 @@ describe("mock member pagination", () => {
   });
 
   test("places a returning user after their former membership cursor", async () => {
-    const client = createClient(
-      MemberService,
-      createMockTransport({ userId: admin }),
-    );
+    const transportFor = createMockTransportFactory();
+    const client = createClient(MemberService, transportFor(admin));
+    const owner = createClient(MemberService, transportFor());
     const first = await client.listMembers({ organizationId, pageSize: 2 });
     expect(first.members.at(-1)?.userId).toBe(admin);
     expect(first.nextPageToken).not.toBe("");
-    const { invitationSecret } = await client.createInvitation({
+    const { invitationSecret } = await owner.createInvitation({
       organizationId,
       role: Role.MEMBER,
     });

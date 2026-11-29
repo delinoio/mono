@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
@@ -62,108 +61,38 @@ func exportedSnapshotOnDevice(t *testing.T, org *testenv.Org, deviceID string) s
 	return snapshotID
 }
 
-func waitForLockWaiterCountOnConn(t *testing.T, observer *pgx.Conn, count int) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting >= count {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d transactions wait for a lock, want %d", waiting, count)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func waitForOrganizationShareLockWaiter(t *testing.T, observer *pgx.Conn) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
-			AND query LIKE '%FROM organizations WHERE organization_id = $1 FOR KEY SHARE%'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("DeleteSnapshot did not wait for the organization FOR KEY SHARE lock")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 func TestConcurrentOrganizationAndSnapshotDeletion(t *testing.T) {
 	t.Parallel()
 	for _, order := range []string{"organization first", "snapshot first"} {
 		t.Run(order, func(t *testing.T) {
 			t.Parallel()
 			env := testenv.New(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			org := env.NewOrg("alice")
 			snapshotID, importerID := detachedExportedSnapshotWithCopy(t, env, org)
-			observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig.Copy())
-			if err != nil {
-				t.Fatal(err)
+			deleteOrg := func(ctx context.Context) error { return deleteOrganizationWithContext(ctx, org) }
+			deleteSnapshot := func(ctx context.Context) error {
+				_, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx,
+					connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapshotID}))
+				return err
 			}
-			defer func() { _ = observer.Close(context.Background()) }()
-
-			holder, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = holder.Rollback(ctx) }()
-
-			orgResult := make(chan error, 1)
-			snapshotResult := make(chan error, 1)
-			startDeleteOrganization := func() {
-				go func() {
-					_, err := org.OwnerClient.Organization.DeleteOrganization(ctx,
-						connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-					orgResult <- err
-				}()
-			}
-			startDeleteSnapshot := func() {
-				go func() {
-					_, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx,
-						connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapshotID}))
-					snapshotResult <- err
-				}()
-			}
-
+			var orgResult, snapshotResult <-chan error
 			if order == "organization first" {
 				secondSnapshotID := exportedSnapshotOnDevice(t, org, importerID)
-				if _, err := holder.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", secondSnapshotID); err != nil {
-					t.Fatal(err)
-				}
-				startDeleteOrganization()
-				waitForLockWaiterCountOnConn(t, observer, 1)
-				startDeleteSnapshot()
-				waitForOrganizationShareLockWaiter(t, observer)
+				holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", secondSnapshotID)
+				orgResult = startFixtureLockWorker(t, "DeleteOrganization", deleteOrg)
+				orgPID := waitForBlockedFixtureQuery(t, env, deviceSnapshotLock, holder.Conn().PgConn().PID())
+				snapshotResult = startFixtureLockWorker(t, "DeleteSnapshot", deleteSnapshot)
+				waitForBlockedFixtureQuery(t, env, organizationShareLock, orgPID)
+				finishFixtureLock(t, "roll back", holder.Rollback)
 			} else {
-				if _, err := holder.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE", snapshotID); err != nil {
-					t.Fatal(err)
-				}
-				startDeleteSnapshot()
-				waitForLockWaiterCountOnConn(t, observer, 1)
-				startDeleteOrganization()
-			}
-			waitForLockWaiterCountOnConn(t, observer, 2)
-			if err := holder.Rollback(ctx); err != nil {
-				t.Fatal(err)
+				holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE", snapshotID)
+				snapshotResult = startFixtureLockWorker(t, "DeleteSnapshot", deleteSnapshot)
+				snapshotPID := waitForBlockedFixtureQuery(t, env, snapshotDeletionLock, holder.Conn().PgConn().PID())
+				orgResult = startFixtureLockWorker(t, "DeleteOrganization", deleteOrg)
+				waitForBlockedFixtureQuery(t, env, organizationUpdateLock, snapshotPID)
+				finishFixtureLock(t, "roll back", holder.Rollback)
 			}
 
 			orgErr := <-orgResult

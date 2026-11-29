@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "./index.css";
+import { Code } from "@connectrpc/connect";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
@@ -13,19 +14,21 @@ if (!root) {
   throw new Error("Missing #root element");
 }
 
+function mockSetting(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The response delay of the mock API, so the end-to-end suite can show the
  * loading states. Only mock builds read it.
  */
 function mockResponseDelayMs(): number {
-  try {
-    const value = Number(
-      window.sessionStorage.getItem("sandcrew.mock-response-delay-ms") ?? "0",
-    );
-    return Number.isFinite(value) && value > 0 ? value : 0;
-  } catch {
-    return 0;
-  }
+  const value = Number(mockSetting("sandcrew.mock-response-delay-ms"));
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 async function start() {
@@ -37,7 +40,38 @@ async function start() {
     import.meta.env.PUBLIC_SANDCREW_MOCK_API === "true" &&
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
+          sessionRefreshFixture: () =>
+            mockSetting("sandcrew.mock-session-refresh"),
           responseDelayMs: mockResponseDelayMs(),
+          singleRowListPages:
+            mockSetting("sandcrew.mock-single-row-list-pages") === "true",
+          vapidPublicKey: () => mockSetting("sandcrew.mock-vapid-public-key"),
+          dropSendMessageResponse: () =>
+            mockSetting("sandcrew.mock-drop-send-response") === "true",
+          failOrganizations: () => {
+            switch (mockSetting("sandcrew.mock-organizations-error")) {
+              case "unavailable":
+                return Code.Unavailable;
+              case "unauthenticated":
+                return Code.Unauthenticated;
+            }
+          },
+          failWatchSessions: () => {
+            switch (mockSetting("sandcrew.mock-watch-sessions-error")) {
+              case "not_found":
+                return Code.NotFound;
+              case "unavailable":
+                return Code.Unavailable;
+              case "permission_denied":
+                return Code.PermissionDenied;
+            }
+          },
+          failAgentOptions: () =>
+            mockSetting("sandcrew.mock-agent-options-fail") === "true",
+          disallowedRunnerProfile: () =>
+            mockSetting("sandcrew.mock-disallowed-runner-profile"),
+          removedSessionSecret: () =>
+            mockSetting("sandcrew.mock-removed-session-secret"),
         })
       : undefined;
   // Load the selected catalog before the first render, so the first render

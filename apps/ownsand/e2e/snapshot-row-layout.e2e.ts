@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import {
+  FIRST_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_SNAPSHOT_ID,
+  SNAPSHOT_COLLISION_FIXTURE,
+} from "./snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const SOURCE_SANDBOX = "0193a000-0000-7000-8000-0000000000a1";
@@ -11,10 +16,11 @@ const ACTION_NAMES = [
 ];
 
 const snapshotPage = test.extend<{
-  openSnapshots: (exportFailed?: boolean) => Promise<void>;
+  openSnapshots: (exportFailed?: boolean, collision?: boolean) => Promise<void>;
+  snapshotRequests: () => Promise<unknown>;
 }>({
   openSnapshots: async ({ app, browser, screen }, use) => {
-    await use(async (exportFailed = false) => {
+    await use(async (exportFailed = false, collision = false) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await expect(
@@ -26,14 +32,32 @@ const snapshotPage = test.extend<{
           return true;
         });
       }
+      if (collision) {
+        await browser.evaluate((key) => {
+          sessionStorage.setItem(key, "true");
+          return true;
+        }, SNAPSHOT_COLLISION_FIXTURE);
+      }
       await app.open("/orgs/" + ACME + "/snapshots");
     });
   },
+  snapshotRequests: async ({ browser }, use) => {
+    await use(() =>
+      browser.evaluate(
+        (key) => JSON.parse(sessionStorage.getItem(key) ?? "[]"),
+        `${SNAPSHOT_COLLISION_FIXTURE}-requests`,
+      ),
+    );
+  },
 });
 
-function measureSnapshotRow(browser: Browser) {
-  return browser.evaluate(() => {
-    const row = document.querySelector('ul[aria-label="Snapshots"] > li')!;
+function measureSnapshotRow(browser: Browser, id = "0193a000…00b1") {
+  return browser.evaluate((snapshotId) => {
+    const rows = document.querySelectorAll('ul[aria-label="Snapshots"] > li');
+    const row = Array.from(rows).find(
+      (candidate) =>
+        candidate.querySelector("code")?.textContent === snapshotId,
+    )!;
     const details = row.firstElementChild!;
     const actions = row.lastElementChild!;
     const detailBox = details.getBoundingClientRect();
@@ -63,7 +87,7 @@ function measureSnapshotRow(browser: Browser) {
         detailBox.top < actionBox.bottom &&
         actionBox.top < detailBox.bottom,
       detailsFit,
-      shortIdsFit:
+      idsFit:
         ids.length === 2 &&
         ids.every((id) => isInside(id.getBoundingClientRect(), detailBox)),
       actionsFit: isInside(actionBox, rowBox),
@@ -71,7 +95,7 @@ function measureSnapshotRow(browser: Browser) {
         (button) => isInside(button.getBoundingClientRect(), rowBox),
       ),
     };
-  });
+  }, id);
 }
 
 describe("snapshot row layout", () => {
@@ -103,7 +127,7 @@ describe("snapshot row layout", () => {
             detailsAboveActions: true,
             detailsBesideActions: false,
             detailsFit: true,
-            shortIdsFit: true,
+            idsFit: true,
             actionsFit: true,
             buttonsFit: true,
           });
@@ -170,6 +194,155 @@ describe("snapshot row layout", () => {
         await browser.keyboard.press("Tab");
         await expect(action).toBeFocused();
       }
+    },
+  );
+});
+
+function waitForVisibleConfirmation(browser: Browser) {
+  return expect
+    .poll(() =>
+      browser.evaluate(() => {
+        const dialog = document.querySelector('[role="alertdialog"]');
+        return dialog ? getComputedStyle(dialog).opacity : "";
+      }),
+    )
+    .toBe("1");
+}
+
+describe("snapshot IDs with the same abbreviation", () => {
+  snapshotPage(
+    "distinguishes both rows and deletes only the confirmed snapshot",
+    async ({ app, browser, openSnapshots, screen, snapshotRequests }) => {
+      await browser.setViewport({ width: 320, height: 844 });
+      await openSnapshots(false, true);
+      const rows = screen.getByRole("list", "Snapshots").getByRole("listitem");
+      const firstId = FIRST_COLLIDING_SNAPSHOT_ID;
+      const secondId = SECOND_COLLIDING_SNAPSHOT_ID;
+      for (const id of [firstId, secondId]) {
+        const row = rows.filter({ hasText: id });
+        await expect(
+          row.getByText(`Snapshot ${id} · Ready · Only on its device`),
+        ).toBeVisible();
+        for (const action of [
+          `Export snapshot ${id}`,
+          `Make template from snapshot ${id}`,
+          `Delete snapshot ${id}`,
+        ]) {
+          await expect(row.getByRole("button", action)).toBeVisible();
+        }
+        expect(await measureSnapshotRow(browser, id)).toMatchObject({
+          documentFits: true,
+          detailsAboveActions: true,
+          detailsFit: true,
+          idsFit: true,
+          buttonsFit: true,
+        });
+      }
+      const control = rows.filter({ hasText: "0193a000…00b1" });
+      for (const action of ACTION_NAMES) {
+        await expect(control.getByRole("button", action)).toBeVisible();
+      }
+      await browser.evaluate(() => {
+        document
+          .querySelector('ul[aria-label="Snapshots"]')
+          ?.scrollIntoView({ block: "end" });
+        return true;
+      });
+      await app.screenshot("snapshot-id-collision-narrow-rows");
+
+      await control.getByRole("button", ACTION_NAMES[2]).tap();
+      const controlDialog = screen.getByRole(
+        "alertdialog",
+        "Delete the snapshot 0193a000…00b1?",
+      );
+      await expect(controlDialog).toBeVisible();
+      await controlDialog.getByRole("button", "Cancel").tap();
+      await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+
+      const firstDelete = rows
+        .filter({ hasText: firstId })
+        .getByRole("button", `Delete snapshot ${firstId}`);
+      await firstDelete.tap();
+      const firstDialog = screen.getByRole(
+        "alertdialog",
+        `Delete the snapshot ${firstId}?`,
+      );
+      await expect(firstDialog).toBeVisible();
+      await waitForVisibleConfirmation(browser);
+      await app.screenshot("snapshot-id-collision-first-confirmation");
+      await firstDialog.getByRole("button", "Cancel").tap();
+      await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      expect(await snapshotRequests()).toEqual([]);
+
+      const secondDelete = rows
+        .filter({ hasText: secondId })
+        .getByRole("button", `Delete snapshot ${secondId}`);
+      await secondDelete.tap();
+      const secondDialog = screen.getByRole(
+        "alertdialog",
+        `Delete the snapshot ${secondId}?`,
+      );
+      await expect(secondDialog).toBeVisible();
+      await waitForVisibleConfirmation(browser);
+      await app.screenshot("snapshot-id-collision-second-confirmation");
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      expect(await snapshotRequests()).toEqual([]);
+
+      await secondDelete.tap();
+      await secondDialog.getByRole("button", "Delete snapshot").tap();
+      await expect(rows.filter({ hasText: secondId })).toHaveCount(0);
+      await expect(
+        rows
+          .filter({ hasText: "0193a001…1234" })
+          .getByRole("button", "Delete snapshot 0193a001…1234"),
+      ).toBeVisible();
+      expect(await snapshotRequests()).toEqual([
+        {
+          method: "DeleteSnapshot",
+          organizationId: ACME,
+          snapshotId: secondId,
+        },
+      ]);
+    },
+  );
+
+  snapshotPage(
+    "exports and creates a template from the selected snapshots",
+    async ({ openSnapshots, screen, snapshotRequests }) => {
+      await openSnapshots(false, true);
+      const firstId = FIRST_COLLIDING_SNAPSHOT_ID;
+      const secondId = SECOND_COLLIDING_SNAPSHOT_ID;
+      const rows = screen.getByRole("list", "Snapshots").getByRole("listitem");
+      const firstRow = rows.filter({ hasText: firstId });
+      const exportButton = firstRow.getByRole(
+        "button",
+        `Export snapshot ${firstId}`,
+      );
+      await exportButton.tap();
+      await expect(
+        firstRow.getByText(`Snapshot ${firstId} · Ready · Exported`),
+      ).toBeVisible();
+      await expect(exportButton).toHaveCount(0);
+
+      await rows
+        .filter({ hasText: secondId })
+        .getByRole("button", `Make template from snapshot ${secondId}`)
+        .tap();
+      const dialog = screen.getByRole("dialog", "Make a template");
+      await dialog
+        .getByRole("textbox", "Template name")
+        .fill("collision-template");
+      await dialog.getByRole("button", "Create template").tap();
+      await expect(screen.getByText("collision-template")).toBeVisible();
+      expect(await snapshotRequests()).toEqual([
+        { method: "ExportSnapshot", organizationId: ACME, snapshotId: firstId },
+        {
+          method: "CreateTemplate",
+          organizationId: ACME,
+          snapshotId: secondId,
+        },
+      ]);
     },
   );
 });

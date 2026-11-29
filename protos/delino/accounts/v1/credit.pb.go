@@ -32,11 +32,15 @@ const (
 	SubscriptionStatus_SUBSCRIPTION_STATUS_UNSPECIFIED SubscriptionStatus = 0
 	// The billing account never had a subscription.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_NONE SubscriptionStatus = 1
-	// StartSubscription created a checkout transaction, and no verified
-	// webhook confirmed the first payment yet.
+	// StartSubscription created a checkout transaction. The server is waiting
+	// for a verified webhook that confirms the recorded checkout. See
+	// StartSubscription for the events that can activate it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PENDING SubscriptionStatus = 2
-	// The subscription is paid for the current period. It stays ACTIVE until
-	// current_period_end also when cancel_at_period_end is true.
+	// The server considers the subscription active. A verified
+	// subscription.created can activate a checkout before the server posts
+	// its credit grant. A completed checkout with no eligible credit also has
+	// no grant. A scheduled cancellation keeps the subscription ACTIVE until
+	// current_period_end.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE SubscriptionStatus = 3
 	// A renewal payment failed, and Paddle retries it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE SubscriptionStatus = 4
@@ -97,7 +101,8 @@ type LedgerEntryKind int32
 
 const (
 	LedgerEntryKind_LEDGER_ENTRY_KIND_UNSPECIFIED LedgerEntryKind = 0
-	// Credit of 10 USD from a paid subscription period. Positive amount.
+	// Positive credit from an eligible USD subscription payment. The grant is
+	// the smaller of 10 USD and the tax-exclusive amount paid after discounts.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT LedgerEntryKind = 1
 	// Credit from a manual top-up (CreditService.CreateTopUp). Positive amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_MANUAL_TOP_UP LedgerEntryKind = 2
@@ -428,7 +433,8 @@ func (x *CreditGrant) GetExpireTime() *timestamppb.Timestamp {
 type Subscription struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status SubscriptionStatus     `protobuf:"varint,1,opt,name=status,proto3,enum=delino.accounts.v1.SubscriptionStatus" json:"status,omitempty"`
-	// True when the subscription ends at current_period_end.
+	// True when cancellation is scheduled for current_period_end.
+	// The current status can still be PAST_DUE.
 	CancelAtPeriodEnd bool `protobuf:"varint,2,opt,name=cancel_at_period_end,json=cancelAtPeriodEnd,proto3" json:"cancel_at_period_end,omitempty"`
 	// End of the paid period. Unset for NONE and PENDING.
 	CurrentPeriodEnd *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=current_period_end,json=currentPeriodEnd,proto3" json:"current_period_end,omitempty"`

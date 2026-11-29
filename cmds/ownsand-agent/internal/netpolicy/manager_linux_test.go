@@ -1327,7 +1327,22 @@ func TestManagerRefreshSerializesRouteSnapshots(t *testing.T) {
 	firstEntered := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	secondEntered := make(chan struct{})
+	secondContended := make(chan struct{})
 	openRelease := onceFunc(releaseFirst)
+	m.beforeRefreshLock = func() {
+		select {
+		case <-firstEntered:
+		default:
+			return
+		}
+		// Check contention inside Refresh while the first route read is held.
+		// If the mutex is free, let the second refresh proceed to the route read.
+		if m.refreshMu.TryLock() {
+			m.refreshMu.Unlock()
+			return
+		}
+		close(secondContended)
+	}
 	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
 		switch reads.Add(1) {
 		case 1:
@@ -1345,7 +1360,9 @@ func TestManagerRefreshSerializesRouteSnapshots(t *testing.T) {
 	select {
 	case <-secondEntered:
 		t.Fatal("the second refresh read the routes while the first was in flight")
-	case <-time.After(100 * time.Millisecond):
+	case <-secondContended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for the second refresh to reach the lock")
 	}
 	openRelease()
 	if err := waitFirst(); err != nil {

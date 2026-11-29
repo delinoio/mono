@@ -9,6 +9,7 @@
 import { create } from "@bufbuild/protobuf";
 import {
   durationFromMs,
+  durationMs,
   type FieldMask,
   FieldMaskSchema,
 } from "@bufbuild/protobuf/wkt";
@@ -24,7 +25,6 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
-import { durationMs } from "./format.ts";
 import type { MessageKey, Translate } from "./i18n.ts";
 import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
 
@@ -305,6 +305,14 @@ export function profileErrors(
   return errors;
 }
 
+function profileSourceFromForm(
+  values: ProfileFormValues,
+): RunnerProfile["source"] {
+  return values.sourceKind === SourceKind.BaseImage
+    ? { case: "baseImage", value: values.guestOs }
+    : { case: "ownsandTemplateId", value: values.templateId.trim() };
+}
+
 /** Builds the runner profile of a valid form. */
 export function profileFromForm(values: ProfileFormValues): RunnerProfile {
   return create(RunnerProfileSchema, {
@@ -319,10 +327,7 @@ export function profileFromForm(values: ProfileFormValues): RunnerProfile {
         ? values.workspacePath
         : "",
     guestOs: values.guestOs,
-    source:
-      values.sourceKind === SourceKind.BaseImage
-        ? { case: "baseImage", value: values.guestOs }
-        : { case: "ownsandTemplateId", value: values.templateId.trim() },
+    source: profileSourceFromForm(values),
     resources: {
       vcpuCount: values.vcpuCount!,
       memoryMib: BigInt(values.memoryMib!),
@@ -364,9 +369,17 @@ export function formFromProfile(profile: RunnerProfile): ProfileFormValues {
       profile.resources === undefined
         ? null
         : Number(profile.resources.diskGib),
-    idleTtlMinutes: minutes(durationMs(profile.idleTtl)),
-    maxTtlHours: hours(durationMs(profile.maxTtl)),
-    maxQueueWaitMinutes: minutes(durationMs(profile.maxQueueWait)),
+    idleTtlMinutes: minutes(
+      profile.idleTtl === undefined ? undefined : durationMs(profile.idleTtl),
+    ),
+    maxTtlHours: hours(
+      profile.maxTtl === undefined ? undefined : durationMs(profile.maxTtl),
+    ),
+    maxQueueWaitMinutes: minutes(
+      profile.maxQueueWait === undefined
+        ? undefined
+        : durationMs(profile.maxQueueWait),
+    ),
     priority: profile.priority,
     warmCount: profile.warmCount,
   };
@@ -398,10 +411,11 @@ export function profileUpdateMask(
     paths.push("workspace_path");
   }
   if (before.guestOs !== after.guestOs) paths.push("guest_os");
+  const beforeSource = profileSourceFromForm(before);
+  const afterSource = profileSourceFromForm(after);
   if (
-    before.guestOs !== after.guestOs ||
-    before.sourceKind !== after.sourceKind ||
-    before.templateId !== after.templateId
+    beforeSource.case !== afterSource.case ||
+    beforeSource.value !== afterSource.value
   ) {
     paths.push("source");
   }

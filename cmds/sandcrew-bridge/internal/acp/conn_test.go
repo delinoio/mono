@@ -7,7 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,91 +43,173 @@ func (h *recordingHandler) HandleMalformed(err error) {
 	h.malformed = append(h.malformed, err)
 }
 
+func (h *recordingHandler) checkMalformed(t *testing.T, want ...string) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var got []string
+	for _, err := range h.malformed {
+		got = append(got, err.Error())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("protocol diagnostics = %q, want %q", got, want)
+	}
+}
+
 func TestConn(t *testing.T) {
-	agentOut, connIn := io.Pipe()
-	connOut, agentIn := io.Pipe()
+	const exchangeTimeout = 5 * time.Second
+	agentOut, connIn := net.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := net.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
 	handler := &recordingHandler{}
 	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
 	fromConn := bufio.NewScanner(connOut)
-	send := func(line string) {
+	send := func(exchange, line string) {
 		t.Helper()
+		if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+			t.Fatalf("%s: set write deadline: %v", exchange, err)
+		}
 		if _, err := connIn.Write([]byte(line + "\n")); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: send message: %v", exchange, err)
 		}
 	}
-	read := func() map[string]any {
+	read := func(exchange string) map[string]any {
 		t.Helper()
+		if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+			t.Fatalf("%s: set read deadline: %v", exchange, err)
+		}
 		if !fromConn.Scan() {
-			t.Fatal("no message from the connection")
+			t.Fatalf("%s: no message from the connection (scan error: %v)", exchange, fromConn.Err())
 		}
 		var m map[string]any
 		if err := json.Unmarshal(fromConn.Bytes(), &m); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: decode message: %v", exchange, err)
+		}
+		if m["jsonrpc"] != "2.0" {
+			t.Fatalf("%s: unexpected JSON-RPC message: %v", exchange, m)
 		}
 		return m
 	}
 
-	// A call and its response, with a string ID echo.
 	result := make(chan error, 1)
-	var got struct{ OK bool }
-	go func() { result <- conn.Call(context.Background(), "session/new", map[string]any{}, &got) }()
-	request := read()
-	if request["method"] != "session/new" || request["jsonrpc"] != "2.0" {
-		t.Fatalf("request %v", request)
+	call := func(exchange, method string, params, dst any) map[string]any {
+		t.Helper()
+		go func() { result <- conn.Call(t.Context(), method, params, dst) }()
+		request := read(exchange)
+		if request["method"] != method || request["id"] == nil {
+			t.Fatalf("%s: unexpected request: %v", exchange, request)
+		}
+		return request
 	}
-	send(`{"jsonrpc":"2.0","id":"` + strings.TrimSpace(jsonText(request["id"])) + `","result":{"OK":true}}`)
-	if err := <-result; err != nil || !got.OK {
-		t.Fatalf("call: %v %v", err, got)
+	awaitCall := func(exchange string) error {
+		t.Helper()
+		select {
+		case err := <-result:
+			return err
+		case <-time.After(exchangeTimeout):
+			t.Fatalf("%s: timed out waiting for the call result", exchange)
+			return nil
+		}
+	}
+
+	// A call and its response, with a string ID echo.
+	const newSession = "session/new string ID"
+	var got struct{ OK bool }
+	request := call(newSession, "session/new", map[string]any{}, &got)
+	send(newSession, `{"jsonrpc":"2.0","id":"`+strings.TrimSpace(jsonText(request["id"]))+`","result":{"OK":true}}`)
+	if err := awaitCall(newSession); err != nil || !got.OK {
+		t.Fatalf("%s: Call error = %v, result = %v", newSession, err, got)
+	}
+
+	// A matched response without an outcome fails the call and reports a protocol error.
+	const incompleteResponse = "session/set_mode incomplete response"
+	request = call(incompleteResponse, "session/set_mode", nil, nil)
+	send(incompleteResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`}`)
+	err := awaitCall(incompleteResponse)
+	handler.mu.Lock()
+	malformed := append([]error(nil), handler.malformed...)
+	handler.malformed = nil
+	handler.mu.Unlock()
+	if err == nil || len(malformed) != 1 || malformed[0] != err {
+		t.Fatalf("%s: Call error = %v, malformed errors = %v", incompleteResponse, err, malformed)
+	}
+
+	// An explicit null is a result.
+	const nullResponse = "session/set_mode null response"
+	var nullResult json.RawMessage
+	request = call(nullResponse, "session/set_mode", nil, &nullResult)
+	send(nullResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`,"result":null}`)
+	if err := awaitCall(nullResponse); err != nil || string(nullResult) != "null" {
+		t.Fatalf("%s: Call error = %v, result = %s", nullResponse, err, nullResult)
 	}
 
 	// An error response.
-	go func() { result <- conn.Call(context.Background(), "session/set_mode", map[string]any{}, nil) }()
-	request = read()
-	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `,"error":{"code":-32602,"message":"bad"}}`)
+	const errorResponse = "session/set_mode error response"
+	request = call(errorResponse, "session/set_mode", map[string]any{}, nil)
+	send(errorResponse, `{"jsonrpc":"2.0","id":`+jsonText(request["id"])+`,"error":{"code":-32602,"message":"bad"}}`)
 	var rpcErr *RPCError
-	if err := <-result; !errors.As(err, &rpcErr) || rpcErr.Code != CodeInvalidParams {
-		t.Fatalf("error %v", err)
+	if err := awaitCall(errorResponse); !errors.As(err, &rpcErr) || rpcErr.Code != CodeInvalidParams {
+		t.Fatalf("%s: unexpected Call error: %v", errorResponse, err)
 	}
 
 	// Requests of the agent are answered; unsupported ones with an error.
-	send(`{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}`)
-	if reply := read(); reply["error"].(map[string]any)["code"] != float64(CodeMethodNotFound) || reply["id"] != float64(7) {
-		t.Fatalf("reply %v", reply)
+	const readFile = "fs/read_text_file"
+	send(readFile, `{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","params":{}}`)
+	reply := read(readFile)
+	replyError, _ := reply["error"].(map[string]any)
+	if replyError["code"] != float64(CodeMethodNotFound) || reply["id"] != float64(7) {
+		t.Fatalf("%s: unexpected reply: %v", readFile, reply)
 	}
-	send(`{"jsonrpc":"2.0","id":"x","method":"session/request_permission","params":{}}`)
-	if reply := read(); reply["result"].(map[string]any)["echo"] != "session/request_permission" {
-		t.Fatalf("reply %v", reply)
+
+	const requestPermission = "session/request_permission"
+	send(requestPermission, `{"jsonrpc":"2.0","id":"x","method":"session/request_permission","params":{}}`)
+	reply = read(requestPermission)
+	replyResult, _ := reply["result"].(map[string]any)
+	if replyResult["echo"] != requestPermission || reply["id"] != "x" {
+		t.Fatalf("%s: unexpected reply: %v", requestPermission, reply)
 	}
 
 	// Notifications, malformed lines and unknown responses.
-	send(`{"jsonrpc":"2.0","method":"session/update","params":{}}`)
-	send(`not json`)
-	send(`{"jsonrpc":"1.0","method":"x"}`)
-	send(`{"jsonrpc":"2.0","id":999,"result":{}}`)
-	deadline := time.Now().Add(5 * time.Second)
+	send("session/update", `{"jsonrpc":"2.0","method":"session/update","params":{}}`)
+	send("invalid JSON", `not json`)
+	send("unsupported JSON-RPC version", `{"jsonrpc":"1.0","method":"x"}`)
+	send("unknown response ID", `{"jsonrpc":"2.0","id":999,"result":{}}`)
+	deadline := time.Now().Add(exchangeTimeout)
 	for {
 		handler.mu.Lock()
 		done := len(handler.notifications) == 1 && len(handler.malformed) == 3
+		if !done && time.Now().After(deadline) {
+			notifications := append([]string(nil), handler.notifications...)
+			malformed := append([]error(nil), handler.malformed...)
+			handler.mu.Unlock()
+			t.Fatalf("waiting for recorded messages: notifications %v, malformed %v", notifications, malformed)
+		}
 		handler.mu.Unlock()
 		if done {
 			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("notifications %v, malformed %v", handler.notifications, handler.malformed)
 		}
 		time.Sleep(time.Millisecond)
 	}
 
 	// A closed reader fails pending and later calls.
-	go func() { result <- conn.Call(context.Background(), "session/prompt", map[string]any{}, nil) }()
-	read()
-	connIn.Close()
-	if err := <-result; !errors.Is(err, ErrClosed) {
-		t.Fatalf("pending call after close: %v", err)
+	const pendingCall = "pending session/prompt after close"
+	call(pendingCall, "session/prompt", map[string]any{}, nil)
+	_ = connIn.Close()
+	if err := awaitCall(pendingCall); !errors.Is(err, ErrClosed) {
+		t.Fatalf("%s: Call error = %v", pendingCall, err)
 	}
-	<-conn.Done()
-	if err := conn.Call(context.Background(), "x", nil, nil); !errors.Is(err, ErrClosed) {
-		t.Fatalf("call after close: %v", err)
+	select {
+	case <-conn.Done():
+	case <-time.After(exchangeTimeout):
+		t.Fatal("timed out waiting for the connection reader to stop after close")
+	}
+	go func() { result <- conn.Call(t.Context(), "x", nil, nil) }()
+	if err := awaitCall("new call after close"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("new call after close: %v", err)
 	}
 }
 
@@ -134,36 +220,362 @@ func jsonText(v any) string {
 
 func TestBlockedWritesEndWithTheContext(t *testing.T) {
 	agentOut, connIn := io.Pipe()
-	defer connIn.Close()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
 	// Nobody reads the agent stdin, so every write blocks.
 	connOut, agentIn := io.Pipe()
-	conn := NewConn(agentOut, agentIn, &recordingHandler{})
-	defer conn.Close()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
+	started := make(chan struct{})
+	handler := &recordingHandler{}
+	conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, handler)
+	t.Cleanup(conn.Close)
+
+	acceptedCtx, cancelAccepted := context.WithCancel(context.Background())
+	defer cancelAccepted()
+	accepted := make(chan error, 1)
+	go func() { accepted <- conn.Call(acceptedCtx, "session/set_mode", map[string]any{}, nil) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer did not accept the call")
+	}
+	cancelAccepted()
+	select {
+	case err := <-accepted:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("accepted Call() = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted Call stayed blocked after caller cancellation")
+	}
 
 	call := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		return conn.Call(ctx, "session/set_mode", map[string]any{}, nil)
 	}
-	// The first call blocks in the write; the second waits for the
-	// writer. Both end with their deadline.
-	for range 2 {
-		done := make(chan error, 1)
-		go func() { done <- call() }()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("Call() = %v, want the deadline error", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Call blocked after its deadline")
-		}
+	// The accepted write still owns the writer. A queued call and a
+	// queued notification each return when their own deadline expires.
+	if err := call(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Call() = %v, want the deadline error", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := conn.Notify(ctx, "session/cancel", map[string]any{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Notify() = %v, want the deadline error", err)
 	}
-	// Closing the pipe ends the blocked write.
-	connOut.Close()
+	// The accepted request still reaches the agent whole and before a later
+	// notification, even though its caller returned with a deadline error.
+	lines := make(chan string, 2)
+	go func() {
+		scanner := bufio.NewScanner(connOut)
+		for range 2 {
+			if !scanner.Scan() {
+				break
+			}
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	followUpCtx, cancelFollowUp := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFollowUp()
+	if err := conn.Notify(followUpCtx, "session/cancel", nil); err != nil {
+		t.Fatalf("follow-up Notify() = %v", err)
+	}
+	for _, want := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{}}`,
+		`{"jsonrpc":"2.0","method":"session/cancel","params":null}`,
+	} {
+		select {
+		case got := <-lines:
+			if got != want {
+				t.Fatalf("wire message = %q, want %q", got, want)
+			}
+		case <-followUpCtx.Done():
+			t.Fatal("agent did not receive both newline-delimited messages")
+		}
+	}
+	for _, reply := range []string{
+		`{"jsonrpc":"2.0","id":2,"result":null}`,
+		`{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"bad"}}`,
+		`{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"bad"}}`,
+	} {
+		if _, err := io.WriteString(connIn, reply+"\n"); err != nil {
+			t.Fatalf("send response: %v", err)
+		}
+	}
+	_ = connIn.Close()
+	select {
+	case <-conn.Done():
+	case <-followUpCtx.Done():
+		t.Fatal("connection reader did not stop")
+	}
+	handler.checkMalformed(t,
+		"acp: response to unknown request 2",
+		"acp: response to unknown request 1",
+	)
+}
+
+func TestConnAbandonedRepliesOverOSPipes(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	agentOut, connIn := localPipe(t)
+	connOut, agentIn := localPipe(t)
+	handler := &recordingHandler{}
+	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
+
+	requests := make(chan string)
+	go func() {
+		defer close(requests)
+		scanner := bufio.NewScanner(connOut)
+		for scanner.Scan() {
+			select {
+			case requests <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	readID := func() string {
+		t.Helper()
+		select {
+		case line := <-requests:
+			var request message
+			if err := json.Unmarshal([]byte(line), &request); err != nil || request.Method != "session/set_mode" || len(request.ID) == 0 {
+				t.Fatalf("invalid request %q: %v", line, err)
+			}
+			return string(request.ID)
+		case <-ctx.Done():
+			t.Fatal("agent did not receive the request")
+			return ""
+		}
+	}
+	sendReply := func(id, outcome string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(connIn, `{"jsonrpc":"2.0","id":%s%s}`+"\n", id, outcome); err != nil {
+			t.Fatalf("send reply for request %s: %v", id, err)
+		}
+	}
+	result := make(chan error, 1)
+	awaitResult := func() error {
+		t.Helper()
+		select {
+		case err := <-result:
+			return err
+		case <-ctx.Done():
+			t.Fatal("call did not return")
+			return nil
+		}
+	}
+	cancelCall := func() string {
+		t.Helper()
+		callCtx, cancelRequest := context.WithCancel(ctx)
+		defer cancelRequest()
+		written := make(chan struct{})
+		go func() {
+			result <- conn.CallSent(callCtx, "session/set_mode", nil, nil, func() { close(written) })
+		}()
+		id := readID()
+		select {
+		case <-written:
+		case <-ctx.Done():
+			t.Fatalf("write did not complete for request %s", id)
+		}
+		cancelRequest()
+		if err := awaitResult(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("request %s returned %v, want context.Canceled", id, err)
+		}
+		return id
+	}
+
+	id := cancelCall()
+	sendReply(id, "")
+	sendReply(id, `,"result":null,"error":{"code":-32602,"message":"bad"}`)
+	sendReply(id, `,"error":{"code":-32602}`)
+	sendReply(id, `,"error":null`)
+	sendReply(id, `,"result":null`)
+	sendReply(id, `,"result":null`)
+
+	const capacity = 256
+	ids := make([]string, capacity+1)
+	for i := range ids {
+		ids[i] = cancelCall()
+	}
+	sendReply(ids[0], `,"result":null`)
+	sendReply(ids[1], `,"result":null`)
+	sendReply(ids[capacity], `,"result":null`)
+	sendReply("9999", `,"result":null`)
+
+	var got struct{ OK bool }
+	go func() { result <- conn.Call(ctx, "session/set_mode", nil, &got) }()
+	sendReply(readID(), `,"result":{"OK":true}`)
+	if err := awaitResult(); err != nil || !got.OK {
+		t.Fatalf("follow-up call returned %v with result %v", err, got)
+	}
+
+	// Close clears retained IDs even while the reader can still drain input.
+	conn.Close()
+	sendReply(ids[2], `,"result":null`)
+	_ = connIn.Close()
+	select {
+	case <-conn.Done():
+	case <-ctx.Done():
+		t.Fatal("connection reader did not stop")
+	}
+	handler.checkMalformed(t,
+		"acp: response to request "+id+" without result or error",
+		"acp: response to request "+id+" with both result and error",
+		"acp: response to request "+id+" with invalid error object",
+		"acp: response to request "+id+" with invalid error object",
+		"acp: response to unknown request "+id,
+		"acp: response to unknown request "+ids[0],
+		"acp: response to unknown request 9999",
+		"acp: response to unknown request "+ids[2],
+	)
+}
+
+func localPipe(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	t.Cleanup(func() { _ = w.Close() })
+	return r, w
+}
+
+type writeStarted struct {
+	io.Writer
+	started chan struct{}
+	once    sync.Once
+}
+
+func (w *writeStarted) Write(data []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	return w.Writer.Write(data)
+}
+
+type heldWriteResult struct {
+	io.Writer
+	release <-chan struct{}
+}
+
+func (w heldWriteResult) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	<-w.release
+	return n, err
+}
+
+func TestCallKeepsResponseWhenEOFWinsWriteCompletion(t *testing.T) {
+	t.Parallel()
+
+	reader, agentOut := net.Pipe()
+	writer, agentIn := net.Pipe()
+	defer reader.Close()
+	defer agentOut.Close()
+	defer writer.Close()
+	defer agentIn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := agentIn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentOut.SetWriteDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	defer close(release)
+	conn := NewConn(reader, heldWriteResult{writer, release}, &recordingHandler{})
+	defer conn.Close()
+
+	var result PromptResponse
+	returned := make(chan error, 1)
+	go func() { returned <- conn.Call(t.Context(), MethodSessionPrompt, nil, &result) }()
+	request, err := bufio.NewReader(agentIn).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg message
+	if err := json.Unmarshal(request, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"result":{"stopReason":"end_turn"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	agentOut.Close()
+	select {
+	case err := <-returned:
+		if err != nil || result.StopReason != "end_turn" {
+			t.Fatalf("Call result = %+v, error = %v", result, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Call did not return after EOF")
+	}
+}
+
+func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
+	for _, method := range []string{"Call", "CallSent", "Notify"} {
+		for _, closeBy := range []string{"explicit", "EOF"} {
+			t.Run(method+"/"+closeBy, func(t *testing.T) {
+				agentOut, connIn := io.Pipe()
+				t.Cleanup(func() { _ = agentOut.Close() })
+				t.Cleanup(func() { _ = connIn.Close() })
+				connOut, agentIn := io.Pipe()
+				t.Cleanup(func() { _ = connOut.Close() })
+				t.Cleanup(func() { _ = agentIn.Close() })
+
+				started := make(chan struct{})
+				conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, &recordingHandler{})
+				t.Cleanup(conn.Close)
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				callbacks := 0
+				result := make(chan error, 1)
+				go func() {
+					switch method {
+					case "Call":
+						result <- conn.Call(ctx, "session/set_mode", nil, nil)
+					case "CallSent":
+						result <- conn.CallSent(ctx, "session/set_mode", nil, nil, func() { callbacks++ })
+					case "Notify":
+						result <- conn.Notify(ctx, "session/cancel", nil)
+					}
+				}()
+
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("writer did not accept the message")
+				}
+				if closeBy == "explicit" {
+					conn.Close()
+				} else {
+					connIn.Close()
+					select {
+					case <-conn.Done():
+					case <-time.After(5 * time.Second):
+						t.Fatal("reader did not report EOF")
+					}
+				}
+
+				// The agent has not read from connOut, so the write is
+				// still blocked when the caller returns.
+				select {
+				case err := <-result:
+					if !errors.Is(err, ErrClosed) {
+						t.Fatalf("%s() = %v, want ErrClosed", method, err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s() stayed blocked after connection closure", method)
+				}
+				if method == "CallSent" && callbacks != 1 {
+					t.Fatalf("CallSent callback ran %d times, want 1", callbacks)
+				}
+			})
+		}
+	}
 }

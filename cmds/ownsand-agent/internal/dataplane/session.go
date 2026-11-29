@@ -20,6 +20,11 @@ import (
 // DataChannelLabel is the label of the one data channel of a session.
 const DataChannelLabel = "ownsand-data"
 
+// idleSessionEndStreamID supplies the nonzero ID required by the frame
+// format. SessionEnd applies to the whole peer session even without a
+// matching request stream.
+const idleSessionEndStreamID uint64 = 1
+
 // Send buffering of a data channel: a sender waits while more than
 // maxBuffered bytes are queued and continues below lowWatermark.
 const (
@@ -52,6 +57,12 @@ func (p *pendingSession) checkChannel(ch agent.Channel) {
 	}
 }
 
+type sessionDataChannel interface {
+	Send([]byte) error
+	BufferedAmount() uint64
+	Close() error
+}
+
 type session struct {
 	d         *DataPlane
 	id        string
@@ -62,7 +73,7 @@ type session struct {
 	cancel    context.CancelFunc
 
 	mu       sync.Mutex
-	dc       *webrtc.DataChannel
+	dc       sessionDataChannel
 	streams  map[uint64]context.CancelFunc
 	activity time.Time
 	ended    bool
@@ -74,8 +85,8 @@ type session struct {
 	remainingAtAnswer time.Duration
 
 	// stop closes when the session starts to end. It interrupts operation
-	// sends that wait for the buffer to drain, so the bounded session-end
-	// flush can take sendMu.
+	// sends between fragments and while waiting for the buffer to drain,
+	// so the bounded session-end flush can take sendMu.
 	stop chan struct{}
 
 	sendMu sync.Mutex
@@ -511,6 +522,13 @@ func (s *session) write(ctx context.Context, f *ownsandv1.DataFrame, stop <-chan
 				return err
 			}
 		}
+		// The buffer may have drained at the same time teardown started.
+		select {
+		case <-stop:
+			s.torn = s.torn || i > 0
+			return errSessionEnding
+		default:
+		}
 		if err := dc.Send(m); err != nil {
 			s.torn = s.torn || i > 0
 			return err
@@ -567,7 +585,7 @@ func (s *session) endIdle() bool {
 }
 
 // end closes the session. With a reason, it first sends a session-end
-// frame on every open stream.
+// frame on every open stream, or one idle notice for a stream-free session.
 func (s *session) end(reason ownsandv1.SessionEndReason) {
 	if teardown, ok := s.beginEnd(reason); ok {
 		s.finishEnd(teardown)
@@ -589,7 +607,7 @@ func (s *session) beginEnd(reason ownsandv1.SessionEndReason) (sessionEnd, bool)
 type sessionEnd struct {
 	reason            ownsandv1.SessionEndReason
 	open              []uint64
-	dc                *webrtc.DataChannel
+	dc                sessionDataChannel
 	remainingAtAnswer time.Duration
 }
 
@@ -609,11 +627,15 @@ func (s *session) beginEndLocked(reason ownsandv1.SessionEndReason) sessionEnd {
 // finishEnd tears the ended session down. It runs without s.mu.
 func (s *session) finishEnd(t sessionEnd) {
 	reason, open, dc, remainingAtAnswer := t.reason, t.open, t.dc, t.remainingAtAnswer
+	noticeStreams := open
+	if reason == ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE && len(open) == 0 {
+		noticeStreams = []uint64{idleSessionEndStreamID}
+	}
 	if reason != ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED && dc != nil {
 		// Closing stop above made every waiting operation send return, so
 		// write gets sendMu without waiting for a stalled channel.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		for _, id := range open {
+		for _, id := range noticeStreams {
 			if err := s.write(ctx, datapath.MustNewFrame(id, s.sandboxID, &ownsandv1.SessionEnd{Reason: reason}), nil); err != nil {
 				s.d.logger.Warn("session-end frame not sent", "session_id", s.id, "stream_id", id, "error", err)
 				break

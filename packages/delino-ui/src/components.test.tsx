@@ -145,11 +145,12 @@ describe("Button", () => {
     expect(button.hasAttribute("data-full-width")).toBe(true);
   });
 
-  test("stays pending until the click handler's Promise settles", async () => {
+  test("announces explicit pending text and accepts another press after settlement", async () => {
     let finish: () => void = () => {};
     let presses = 0;
     render(
       <Button
+        pendingAnnouncement="Saving preferences"
         onClick={() => {
           presses += 1;
           return new Promise<void>((resolve) => {
@@ -167,11 +168,50 @@ describe("Button", () => {
     expect(presses).toBe(1);
     expect(button.hasAttribute("data-pending")).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Saving preferences")).toBeNull();
+    await waitFor(
+      () => {
+        const status = screen.getByRole("status");
+        expect(status.getAttribute("aria-live")).toBe("polite");
+        expect(status.textContent).toBe("Saving preferences");
+      },
+      { timeout: 3000 },
+    );
 
     await act(async () => {
       finish();
     });
     expect(button.hasAttribute("data-pending")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+
+    fireEvent.click(button);
+    expect(presses).toBe(2);
+    await act(async () => {
+      finish();
+    });
+  });
+
+  test("does not announce a synchronous click", async () => {
+    rs.useFakeTimers();
+    try {
+      const onClick = rs.fn();
+      render(
+        <Button pendingAnnouncement="Opening preferences" onClick={onClick}>
+          Open
+        </Button>,
+      );
+
+      const button = screen.getByRole("button", { name: "Open" });
+      fireEvent.click(button);
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(button.hasAttribute("aria-busy")).toBe(false);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.queryByText("Opening preferences")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   // The check is textual because happy-dom does not compute the cascade or
@@ -501,9 +541,8 @@ describe("Textarea", () => {
 });
 
 describe("autoFocus inside Dialog", () => {
-  // The UI SDK dialog picks its initial focus target with a `[autofocus],
-  // [data-autofocus]` query, but React does not render an `autofocus`
-  // attribute for the `autoFocus` prop. The wrappers add `data-autofocus`.
+  // React does not render an `autofocus` attribute for the `autoFocus` prop.
+  // The wrappers add `data-autofocus` so Dialog can pick the opening target.
   function DialogWith({ children }: { children?: React.ReactNode }) {
     return (
       <Dialog>
@@ -580,6 +619,61 @@ describe("autoFocus inside Dialog", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  test("skips an inert autofocus field and selects the first eligible marker", async () => {
+    render(
+      <DialogWith>
+        <div inert>
+          <TextField label="Unavailable" autoFocus />
+        </div>
+        <TextField label="First available" autoFocus />
+        <Textarea label="Second available" autoFocus />
+      </DialogWith>,
+    );
+    await openDialog();
+
+    expect(
+      screen.getByLabelText("Unavailable").hasAttribute("data-autofocus"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("First available"),
+    );
+  });
+
+  test("uses the first tabbable element when every autofocus marker is ineligible", async () => {
+    render(
+      <DialogWith>
+        <div inert>
+          <TextField label="Unavailable" autoFocus />
+        </div>
+        <input aria-label="Disabled" data-autofocus disabled />
+      </DialogWith>,
+    );
+    await openDialog();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Close" }),
+    );
+  });
+
+  test("focuses the dialog panel when no descendant is tabbable", async () => {
+    render(
+      <Dialog>
+        <DialogTrigger>Open</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Rename</DialogTitle>
+          <div inert>
+            <TextField label="Unavailable" autoFocus />
+          </div>
+        </DialogContent>
+      </Dialog>,
+    );
+    await openDialog();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("dialog", { name: "Rename" }),
+    );
+  });
+
   test("focuses the first tabbable element without an autoFocus input", async () => {
     render(
       <DialogWith>
@@ -626,9 +720,8 @@ describe("autoFocus inside Dialog", () => {
     );
   });
 
-  // A caller `data-autofocus` is spread onto the non-tabbable root element. The
-  // UI SDK dialog takes the first `[data-autofocus]` match in document order and
-  // does not try later matches, so a root match must never exist.
+  // The marker belongs on the control. Other SDK panels check only the first
+  // match, so a marker on the non-tabbable root can obscure the control.
   test("keeps the NumberInput control as the only data-autofocus target with autoFocus and a caller data-autofocus", async () => {
     render(
       <DialogWith>
@@ -2315,7 +2408,7 @@ describe("ToastRegion", () => {
 
   // happy-dom cannot evaluate `env()` or logical insets, so this checks the
   // stylesheet source: the package rules sit in a higher cascade layer than the
-  // UI SDK defaults and must keep the safe-area terms and logical edges.
+  // UI SDK defaults and must keep the safe-area terms and logical margins.
   describe("region offsets", () => {
     test("keeps the bottom and top offsets clear of the safe area", () => {
       expect(block(".dui-toast-region")).toContain(
@@ -2326,41 +2419,25 @@ describe("ToastRegion", () => {
       );
     });
 
-    test("follows the writing direction for start and end alignment", () => {
-      const start = block('.dui-toast-region[data-align="start"]');
-      const end = block('.dui-toast-region[data-align="end"]');
-      expect(start).toContain(
-        "inset-inline-start: calc(16px + env(safe-area-inset-left, 0px))",
+    test("uses the safe-area inset for each physical edge", () => {
+      const aligned = block(
+        '.dui-toast-region:is([data-align="start"], [data-align="end"])',
       );
-      expect(end).toContain(
-        "inset-inline-end: calc(16px + env(safe-area-inset-right, 0px))",
+      expect(aligned).toContain(
+        "left: calc(16px + env(safe-area-inset-left, 0px))",
       );
-      // The physical reset must come first so the logical edge wins in RTL.
-      expect(start.indexOf("left: auto")).toBeGreaterThanOrEqual(0);
-      expect(start.indexOf("left: auto")).toBeLessThan(
-        start.indexOf("inset-inline-start"),
+      expect(aligned).toContain(
+        "right: calc(16px + env(safe-area-inset-right, 0px))",
       );
-      expect(end.indexOf("left: auto")).toBeGreaterThanOrEqual(0);
-      expect(end.indexOf("left: auto")).toBeLessThan(
-        end.indexOf("inset-inline-end"),
-      );
-      expect(start).not.toMatch(/\bleft:\s*16px/);
-      expect(end).not.toMatch(/\bright:\s*16px/);
+      expect(aligned).toContain("translate: none");
     });
 
-    test("clears the safe-area inset of the anchored edge in right-to-left text", () => {
-      expect(block('.dui-toast-region[data-align="start"]:dir(rtl)')).toContain(
-        "inset-inline-start: calc(16px + env(safe-area-inset-right, 0px))",
-      );
-      expect(block('.dui-toast-region[data-align="end"]:dir(rtl)')).toContain(
-        "inset-inline-end: calc(16px + env(safe-area-inset-left, 0px))",
-      );
-      // The left-to-right rules keep their own-side insets.
+    test("follows the computed direction for start and end alignment", () => {
       expect(block('.dui-toast-region[data-align="start"]')).toContain(
-        "env(safe-area-inset-left, 0px)",
+        "margin-inline-end: auto",
       );
       expect(block('.dui-toast-region[data-align="end"]')).toContain(
-        "env(safe-area-inset-right, 0px)",
+        "margin-inline-start: auto",
       );
     });
 
@@ -2538,6 +2615,142 @@ describe("Avatar", () => {
       if (alt) {
         expect(screen.getByRole("img", { name: alt })).toBe(image);
       }
+    },
+  );
+
+  test.each([
+    ["load", "loaded", "image-load"],
+    ["error", "error", "image-error"],
+  ] as const)(
+    "shows the named fallback during replacement before %s",
+    async (event, finalStatus, finalReason) => {
+      using complete = rs.spyOn(HTMLImageElement.prototype, "complete", "get");
+      complete.mockReturnValue(false);
+      const ref = React.createRef<HTMLSpanElement>();
+      const onStatusChange =
+        rs.fn<
+          NonNullable<
+            React.ComponentProps<typeof Avatar>["onLoadingStatusChange"]
+          >
+        >();
+      const avatar = (src: string) => (
+        <Avatar
+          alt="Ada Lovelace"
+          fallback="AL"
+          src={src}
+          ref={ref}
+          render={<span tabIndex={0} />}
+          onLoadingStatusChange={onStatusChange}
+        />
+      );
+      const original = "https://example.test/original.png";
+      const replacement = "https://example.test/replacement.png";
+      const { container, rerender } = render(avatar(original));
+      const host = ref.current!;
+      const image = container.querySelector("img")!;
+      await act(async () => {
+        fireEvent.load(image);
+        host.focus();
+      });
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(image);
+      onStatusChange.mockClear();
+
+      await act(async () => {
+        rerender(avatar(replacement));
+      });
+
+      const fallback = screen.getByRole("img", { name: "Ada Lovelace" });
+      expect(fallback.textContent).toBe("AL");
+      expect(image.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.queryAllByRole("img")).toEqual([fallback]);
+      expect(container.firstElementChild).toBe(host);
+      expect(ref.current).toBe(host);
+      expect(document.activeElement).toBe(host);
+
+      await act(async () => {
+        rerender(avatar(replacement));
+      });
+
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual([["loading", "src-change"]]);
+
+      await act(async () => {
+        fireEvent[event](image);
+      });
+
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual([
+        ["loading", "src-change"],
+        [finalStatus, finalReason],
+      ]);
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(
+        event === "load" ? image : fallback,
+      );
+      expect(image.hasAttribute("aria-hidden")).toBe(event === "error");
+    },
+  );
+
+  test.each(["cached", "canceled"] as const)(
+    "retains the loaded state when a replacement is %s",
+    async (scenario) => {
+      using complete = rs.spyOn(HTMLImageElement.prototype, "complete", "get");
+      using naturalWidth = rs.spyOn(
+        HTMLImageElement.prototype,
+        "naturalWidth",
+        "get",
+      );
+      complete.mockReturnValue(false);
+      naturalWidth.mockReturnValue(32);
+      let cancelLoading = false;
+      const onStatusChange = rs.fn<
+        NonNullable<
+          React.ComponentProps<typeof Avatar>["onLoadingStatusChange"]
+        >
+      >((status, details) => {
+        if (cancelLoading && status === "loading") {
+          details.cancel();
+        }
+      });
+      const avatar = (src: string) => (
+        <Avatar
+          alt="Ada Lovelace"
+          fallback="AL"
+          src={src}
+          onLoadingStatusChange={onStatusChange}
+        />
+      );
+      const { container, rerender } = render(
+        avatar("https://example.test/original.png"),
+      );
+      const image = container.querySelector("img")!;
+      await act(async () => {
+        fireEvent.load(image);
+      });
+      onStatusChange.mockClear();
+      complete.mockReturnValue(scenario === "cached");
+      cancelLoading = scenario === "canceled";
+
+      await act(async () => {
+        rerender(avatar("https://example.test/replacement.png"));
+      });
+
+      expect(screen.getByRole("img", { name: "Ada Lovelace" })).toBe(image);
+      expect(screen.queryByText("AL")).toBeNull();
+      expect(image.getAttribute("data-loading-status")).toBe("loaded");
+      expect(
+        onStatusChange.mock.calls.map(([status, details]) => [
+          status,
+          details.reason,
+        ]),
+      ).toEqual(scenario === "canceled" ? [["loading", "src-change"]] : []);
     },
   );
 

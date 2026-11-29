@@ -1,5 +1,6 @@
 {
   "common.language": "Sprache",
+  "common.notifications": "Benachrichtigungen",
   "common.cancel": "Abbrechen",
   "common.done": "Fertig",
   "common.copy": "Kopieren",
@@ -185,6 +186,7 @@
   "organizations.createDialog.submit": "Erstellen",
   "organizations.createDialog.nameInvalid": "Gib einen Organisationsnamen mit 1 bis {max} Zeichen ein.",
   "organizations.createDialog.nameLabel": "Organisationsname",
+  "organizations.createDialog.unconfirmed": "Die Organisation wurde möglicherweise erstellt. Schließen Sie diesen Dialog und prüfen Sie die Organisationsliste, bevor Sie es erneut versuchen.",
   "setup.title": "SandRun einrichten",
   "setup.stepDone": "Erledigt",
   "setup.stepNumber": "{number}.",
@@ -300,7 +302,7 @@
   "common.column.request": "Anfrage",
   "common.column.priority": "Priorität",
   "requests.title": "Anfragen",
-  "requests.description": "Jede Anfrage entspricht genau einem GitHub Actions-Job, einer Agenten-Sitzung oder einer Dev-Sitzung. Wartende Anfragen stehen zuerst, in der Reihenfolge der Warteschlange.",
+  "requests.description": "Jede Anfrage entspricht genau einem GitHub Actions-Job, einer Agenten-Sitzung oder einer Dev-Sitzung. Aktive Anfragen werden zuerst nach Priorität (höchste zuerst) und dann nach dem Eintritt in die Warteschlange (älteste zuerst) sortiert. Wenn beendete Anfragen angezeigt werden, folgen sie danach, mit den zuletzt beendeten zuerst.",
   "requests.filter.allKinds": "Alle Typen",
   "requests.filter.showEnded": "Beendete Anfragen anzeigen",
   "requests.loading": "Anfragen werden geladen",

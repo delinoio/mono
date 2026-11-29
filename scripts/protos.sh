@@ -154,7 +154,8 @@ check_bindings() {
   fi
   local file drift=0
   while IFS= read -r file; do
-    if ! cmp -s "$protos_dir/$file" "$out/$file"; then
+    # Git can write CRLF line endings when it checks out a text file.
+    if ! diff -q --strip-trailing-cr -- "$protos_dir/$file" "$out/$file" >/dev/null; then
       echo "protos: committed binding differs from the generated output: protos/${file#./}" >&2
       drift=1
     fi

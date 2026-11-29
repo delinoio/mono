@@ -179,6 +179,43 @@ describe("routing", () => {
 });
 
 describe("organizations", () => {
+  test("retranslates the invitation link error and keeps the draft", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    const invalidLink = "invalid invitation";
+    await screen.getByRole("textbox", "Invitation link").fill(invalidLink);
+    await screen.getByRole("button", "Continue").tap();
+    const englishError = screen.getByText("Paste the whole invitation link.");
+    await expect(englishError).toBeVisible();
+    await app.screenshot("invitation-link-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "초대 링크");
+    const koreanError = screen
+      .getByRole("region", "초대로 조직 가입")
+      .getByText("초대 링크 전체를 붙여넣으세요.");
+    await expect(koreanError).toBeVisible();
+    await expect(screen.getByRole("region", "알림")).toHaveCount(0);
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(0);
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(invalidLink);
+    await app.screenshot("invitation-link-error-ko");
+
+    await input.fill(
+      `https://ownsand.delino.io/invitations/accept#secret=${INVITATION_SECRET}`,
+    );
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "계속").tap();
+    await expect(browser).toHaveURL("/invitations/accept");
+    await expect(screen.getByRole("button", "초대 수락")).toBeVisible();
+  });
+
   test("creates an organization from a dialog that focuses its only input", async ({
     app,
     screen,
@@ -252,6 +289,111 @@ describe("organizations", () => {
       screen.getByRole("button", "Create organization"),
     ).toBeFocused();
   });
+});
+
+describe("binary detail replies", () => {
+  function allowDetailReply(key: string) {
+    sessionStorage.removeItem(key);
+    return true;
+  }
+
+  for (const { method, segment, id, heading, action } of [
+    {
+      method: "GetSandbox",
+      segment: "sandboxes",
+      id: "0193a000-0000-7000-8000-0000000000a1",
+      heading: "Sandbox",
+      action: "Pause",
+    },
+    {
+      method: "GetDevice",
+      segment: "devices",
+      id: BUILD_BOX,
+      heading: "build-box-1",
+      action: "Remove device",
+    },
+  ]) {
+    test(`offers retry for empty ${method} replies and keeps loaded detail`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const key = "ownsand-e2e-empty-detail";
+      const detail = screen.getByRole("heading", heading, { level: 1 });
+      const detailAction = screen.getByRole("button", action);
+      const navigation = screen.getByRole("navigation", "Organization");
+      const retry = screen.getByRole("button", "Try again");
+      const refreshError = screen.getByText(/The last refresh failed/);
+
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate(
+        ({ key, method }) => {
+          sessionStorage.setItem(key, method);
+          return true;
+        },
+        { key, method },
+      );
+      await app.open(`/orgs/${ACME}/${segment}/${id}`);
+
+      await expect(
+        screen.getByText("Something went wrong. Try again."),
+      ).toBeVisible();
+      await expect(detail).toBeHidden();
+      await expect(navigation).toBeVisible();
+      await app.screenshot(`${method}-empty-initial`);
+
+      await browser.evaluate(allowDetailReply, key);
+      await retry.tap();
+      await expect(detail).toBeVisible();
+      await expect(retry).toBeHidden();
+
+      await browser.evaluate(
+        async ({ key, method }) => {
+          sessionStorage.setItem(key, method);
+          const now = Date.now;
+          // Make the loaded detail stale for the visibility refresh.
+          Date.now = () => now() + 11_000;
+          try {
+            window.dispatchEvent(new Event("visibilitychange"));
+            await Promise.resolve();
+          } finally {
+            Date.now = now;
+          }
+          return true;
+        },
+        { key, method },
+      );
+
+      await expect(refreshError).toBeVisible();
+      await expect(detail).toBeVisible();
+      await expect(detailAction).toBeVisible();
+      await expect(navigation).toBeVisible();
+      await app.screenshot(`${method}-empty-refresh`);
+
+      await browser.evaluate(allowDetailReply, key);
+      await retry.tap();
+      await expect(refreshError).toBeHidden();
+      await expect(detail).toBeVisible();
+      await expect(retry).toBeHidden();
+      await app.screenshot(`${method}-recovered`);
+
+      await app.open(
+        `/orgs/${ACME}/${segment}/0193a000-0000-7000-8000-0000000000ff`,
+      );
+      await expect(
+        screen.getByText(
+          "It was not found, or you no longer have access to it.",
+        ),
+      ).toBeVisible();
+      await expect(detail).toBeHidden();
+      await expect(retry).toBeHidden();
+      await expect(navigation).toBeVisible();
+    });
+  }
 });
 
 describe("organization list errors", () => {
@@ -377,6 +519,77 @@ describe("sandboxes", () => {
     await expect(screen.getByText("Deleted")).toBeHidden();
     await expect(screen.getByText("Paused")).toBeVisible();
     await expect(screen.getByRole("button", "Show more")).toBeHidden();
+  });
+
+  test("refreshes device allocation after creating and deleting a sandbox", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/devices`);
+
+    const checkAllocation = async (
+      vcpu: number,
+      memory: number,
+      disk: number,
+      phase: string,
+    ) => {
+      const table = screen.getByRole("region", "Device list");
+      for (const value of [
+        `${vcpu} of 24 (16 × 1.5)`,
+        `${memory} GiB of 64 GiB`,
+        `${disk} of 500 GiB`,
+      ]) {
+        await expect(
+          table.getByRole("cell", value, { exact: true }),
+        ).toBeVisible();
+      }
+      await expect(
+        table.getByRole("cell", "20 of 0 GiB", { exact: true }),
+      ).toBeVisible();
+      await app.screenshot(`device-allocation-list-${phase}`);
+
+      await table.getByRole("link", "build-box-1").tap();
+      await expect(
+        screen.getByText(`${vcpu} vCPU · ${memory} GiB · ${disk} GiB disk`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await app.screenshot(`device-allocation-detail-${phase}`);
+    };
+    await checkAllocation(10, 20, 80, "before-create");
+
+    await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+    await screen.getByRole("button", "Create sandbox").tap();
+    const dialog = screen.getByRole("dialog", "Create a sandbox");
+    await dialog.getByLabel("vCPUs").fill("3");
+    await dialog.getByLabel("Memory (MiB)").fill("2048");
+    await dialog.getByLabel("Disk (GiB)").fill("17");
+    await dialog.getByRole("combobox", "Device").tap();
+    await screen.getByRole("option", /build-box-1/).tap();
+    await dialog.getByRole("button", "Create").tap();
+    await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+    const sandboxPath = await browser.evaluate(() => location.pathname);
+
+    await screen.getByRole("link", "Devices", { exact: true }).tap();
+    await checkAllocation(13, 22, 97, "after-create");
+    await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+    await browser.locator(`a[href="${sandboxPath}"]`).tap();
+    await screen.getByRole("button", "Delete", { exact: true }).tap();
+    await screen
+      .getByRole("alertdialog", "Delete this sandbox?")
+      .getByRole("button", "Delete sandbox")
+      .tap();
+    await expect(
+      screen.getByText("Deleted by a caller", { exact: true }),
+    ).toBeVisible();
+
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+    await screen.getByRole("link", "Devices", { exact: true }).tap();
+    await expect(browser).toHaveURL(`/orgs/${ACME}/devices`);
+    await checkAllocation(10, 20, 80, "after-delete");
   });
 
   test("shows a field error when the sandbox disk exceeds 8589934591 GiB", async ({
@@ -596,6 +809,44 @@ describe("API keys", () => {
 });
 
 describe("devices", () => {
+  test("retranslates the device limit error and keeps the draft", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
+
+    const invalidMemory = "-1";
+    await screen.getByRole("textbox", "Memory limit (MiB)").fill(invalidMemory);
+    await screen.getByRole("button", "Save limits").tap();
+    const englishError = screen
+      .getByRole("region", "Limits")
+      .getByText(
+        "Memory limit must be a whole number from 0 to 9223372036854775807.",
+      );
+    await expect(englishError).toBeVisible();
+    await app.screenshot("device-memory-limit-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "메모리 한도(MiB)");
+    const koreanError = screen
+      .getByRole("region", "한도")
+      .getByText(
+        "메모리 한도는 0부터 9223372036854775807까지의 정수여야 합니다.",
+      );
+    await expect(koreanError).toBeVisible();
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(invalidMemory);
+    await app.screenshot("device-memory-limit-error-ko");
+
+    await input.fill("4096");
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "한도 저장").tap();
+    await expect(screen.getByText("기기 한도를 저장했습니다.")).toBeVisible();
+  });
+
   test("shows the effective vCPU limit with overcommit", async ({
     app,
     screen,
@@ -1009,6 +1260,7 @@ describe("billing", () => {
 
   test("shows the billing account and this month's usage to the owner", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -1016,10 +1268,19 @@ describe("billing", () => {
     await app.open(`/orgs/${ACME}/settings`);
 
     const section = screen.getByRole("region", "Billing");
+    const month = await browser.evaluate(() =>
+      new Date().toLocaleDateString("en", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
+    );
     await expect(section).toContainText("Acme Robotics billing");
+    await expect(section).toContainText(`Cost in ${month} (UTC)`);
     await expect(section).toContainText("$42.52");
     await expect(section).toContainText("Class A RPCs");
     await expect(section).toContainText("$0.00558");
+    await app.screenshot("owner-current-month-usage");
     await expect(
       screen.getByRole("region", "This organization is blocked"),
     ).toBeHidden();
@@ -1209,6 +1470,43 @@ describe("billing", () => {
 });
 
 describe("agent version policy", () => {
+  test("retranslates the pinned version error and keeps the draft", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/settings`);
+
+    await screen.getByRole("radio", "Pin a version").tap();
+    const draft = " ";
+    await screen.getByRole("textbox", "Pinned version").fill(draft);
+    await screen.getByRole("button", "Save policy").tap();
+    const englishError = screen.getByText(
+      "Enter the agent version to pin, for example 1.4.2.",
+    );
+    await expect(englishError).toBeVisible();
+    await app.screenshot("pinned-version-error-en");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "한국어").tap();
+    const input = screen.getByRole("textbox", "고정 버전");
+    const koreanError = screen
+      .getByRole("region", "에이전트 버전 정책")
+      .getByText("고정할 에이전트 버전을 입력하세요(예: 1.4.2).");
+    await expect(koreanError).toBeVisible();
+    await expect(englishError).toBeHidden();
+    await expect(input).toHaveValue(draft);
+    await app.screenshot("pinned-version-error-ko");
+
+    await input.fill("1.4.2");
+    await expect(koreanError).toBeHidden();
+    await screen.getByRole("button", "정책 저장").tap();
+    await expect(
+      screen.getByText("에이전트 버전 정책을 저장했습니다."),
+    ).toBeVisible();
+  });
+
   test("rejects invalid policy RPCs and lets Settings save each supported mode", async ({
     app,
     browser,
@@ -2434,4 +2732,62 @@ describe("design", () => {
       );
     },
   );
+});
+
+describe("entry URL cleanup", () => {
+  for (const slashes of [1, 2, 3]) {
+    test(`preserves ${slashes} leading slashes`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(() => {
+        performance.mark("entry-history", {
+          detail: { url: location.href, length: history.length },
+        });
+      });
+      const expectAddress = async (url: string, initialUrl: string) => {
+        const address = await browser.evaluate(() => ({
+          url: location.href,
+          length: history.length,
+          entry: (
+            performance.getEntriesByName("entry-history")[0] as PerformanceMark
+          ).detail as { url: string; length: number },
+        }));
+        expect(address.url).toBe(url);
+        expect(address.entry).toEqual({
+          url: initialUrl,
+          length: address.length,
+        });
+      };
+
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
+
+      const invitation = `${app.baseUrl}${"/".repeat(slashes)}invitations/accept?source=fixture`;
+      const initialUrl = `${invitation}#secret=osi_fixture_invalid`;
+      await app.open(initialUrl);
+      const accept = screen.getByRole("button", "Accept invitation");
+      await expect(accept).toBeVisible();
+      await expectAddress(invitation, initialUrl);
+      await accept.tap();
+      const error = screen.getByText(
+        "It was not found, or you no longer have access to it.",
+      );
+      await expect(error).toBeVisible();
+      await app.screenshot("ownsand-before-replacement");
+      await browser.evaluate(() => {
+        location.replace("#secret=osi_mock_contoso_invitation");
+        return null;
+      });
+      await expect(error).toBeHidden();
+      await expectAddress(invitation, initialUrl);
+      await app.screenshot("ownsand-after-replacement");
+      await accept.tap();
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Contoso Research");
+    });
+  }
 });

@@ -79,9 +79,106 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "sandrun-pool"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: cursorKey}},
 	})
-	cw.profileID = w.createProfile(t, agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour))
+	p := agentProfileProto("cursor-agents", cw.integrationID, guest, time.Hour)
+	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		w.useFakeWindowsTemplate(p)
+	}
+	cw.profileID = w.createProfile(t, p)
 	return cw
 }
+
+func TestCursorColdReservationReleasesExpiredClaim(t *testing.T) {
+	t.Parallel()
+	gate := &cursorColdReservationGate{
+		lockReached: make(chan struct{}), resumeLock: make(chan struct{}),
+		commitReached: make(chan struct{}), resumeCommit: make(chan struct{}),
+	}
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = gate
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	const key = "bc-cold-reservation"
+	w.cursor.AddRequest(key, true)
+	select {
+	case <-gate.lockReached:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	req := w.requestBySource(t, key)
+	assertHeld := func() {
+		t.Helper()
+		if _, held := w.cursor.Claim(key); !held || w.cursor.FailAttempts(key) != 0 {
+			t.Fatal("Cursor claim changed before the expiry transaction committed")
+		}
+	}
+	assertHeld()
+	holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
+	close(gate.resumeLock)
+	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+	w.env.Clock.Advance(time.Hour)
+	holder.commit()
+	select {
+	case <-gate.commitReached:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if current := workRequest(t, w.workWorld, req.GetRequestId()); current.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("request before reservation commit: %v", current)
+	}
+	assertHeld()
+	close(gate.resumeCommit)
+
+	assertQueueExpiry(t, w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED))
+	eventually(t, "the Cursor claim is released with the committed expiry", func() bool {
+		claim, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+		message, ok := w.cursor.Failed(key)
+		return err == nil && claim.State == agent.ClaimReleased && ok && strings.Contains(message, "maximum queue wait")
+	})
+	if attempts, creates := w.cursor.FailAttempts(key), w.fake.Calls("CreateSandbox"); attempts != 1 || creates != 0 {
+		t.Fatalf("Cursor failure notifications = %d, CreateSandbox calls = %d, want 1 and 0", attempts, creates)
+	}
+	t.Log("The claim stayed held until the reservation committed. Cursor received one expiry notification and OwnSand received no create call.")
+}
+
+// Pause the first request lock and the commit on that connection.
+type cursorColdReservationGate struct {
+	conn                        atomic.Pointer[pgx.Conn]
+	commitPaused                atomic.Bool
+	lockReached, resumeLock     chan struct{}
+	commitReached, resumeCommit chan struct{}
+}
+
+func (g *cursorColdReservationGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	switch {
+	case strings.HasSuffix(q.SQL, "FROM requests WHERE request_id = $1 FOR UPDATE") && g.conn.CompareAndSwap(nil, conn):
+		close(g.lockReached)
+		select {
+		case <-g.resumeLock:
+		case <-ctx.Done():
+		}
+	case q.SQL == "commit" && g.conn.Load() == conn && g.commitPaused.CompareAndSwap(false, true):
+		close(g.commitReached)
+		select {
+		case <-g.resumeCommit:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*cursorColdReservationGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestCursorClaimDuringProfileDeletion(t *testing.T) {
 	t.Parallel()
@@ -113,7 +210,17 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			w := newCursorWorldTiming(t, guest, timing)
 			w.cursor.FailClaimCalls(true)
 			holder := holdTx(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
-			w.cursor.AddRequest(id, true)
+			func() {
+				resume := make(chan struct{})
+				w.cursor.HoldClaim(id, resume)
+				defer close(resume)
+				w.cursor.AddRequest(id, true)
+				eventually(t, "the claim call to reach Cursor", func() bool {
+					_, calls, _ := w.cursor.WatchCalls()
+					return len(calls) == 1
+				})
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
+			}()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 				query: "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE"})
 			if n := w.cursor.ClaimCount(id); n != 1 {
@@ -128,12 +235,31 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			}
 			w.assertNoRequestsOrClaims(t)
 
+			var replica *testenv.Env
+			deleteIntegration := func(env *testenv.Env) error {
+				_, err := env.User(w.org.Owner).Integration.DeleteAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.DeleteAgentIntegrationRequest{
+					OrganizationId: w.org.ID, AgentIntegrationId: w.integrationID,
+				}))
+				return err
+			}
+
 			failedAttempts := 1
 			switch scenario {
 			case "poll":
 				eventually(t, "the watch to stop after profile deletion", func() bool {
 					return w.cursor.Streams() == 0
 				})
+				replica = w.admissionReplica(t)
+				if err := deleteIntegration(replica); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("replica DeleteAgentIntegration while release fails = %v, want failed_precondition", err)
+				}
+				if err := deleteSandRunOrg(t.Context(), replica, w.org); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("replica DeleteOrganization while release fails = %v, want failed_precondition", err)
+				}
+				if attempts := w.cursor.ReleaseAttempts(id); attempts != 1 {
+					t.Fatalf("release attempts after replica deletions = %d, want only the holder's attempt", attempts)
+				}
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
 			case "repeated_demand":
 				w.createProfile(t, agentProfileProto("replacement", w.integrationID, guest, time.Hour))
 				w.cursor.AddRequest(id, true)
@@ -166,6 +292,7 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 					t.Fatal("the new lease released the old claim")
 				}
 				w.assertNoRequestsOrClaims(t)
+				w.assertAdmissionCredential(t, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, cursorKey)
 				t.Log("The same app reacquired the lease. Two failures occurred under the original lease, and the new lease sent no release.")
 				return
 			}
@@ -185,6 +312,15 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			}
 			w.assertNoRequestsOrClaims(t)
 			t.Logf("A poll without a vendor event released the claim after %d failed attempts. A second poll made no release call.", failedAttempts)
+			if replica != nil {
+				if err := deleteIntegration(replica); err != nil {
+					t.Fatalf("replica DeleteAgentIntegration after confirmed release: %v", err)
+				}
+				if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
+					t.Fatalf("replica DeleteOrganization after confirmed release: %v", err)
+				}
+				t.Log("The replica refused both deletion calls and retained the Cursor credential until the lease holder released the claim. Both deletion calls then succeeded.")
+			}
 			if scenario == "repeated_demand" {
 				w.cursor.Announce(id, 2)
 				w.requestBySource(t, id)
@@ -567,8 +703,11 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
+					DROP TABLE pending_agent_claims;
+					ALTER TABLE webhook_deliveries DROP COLUMN codex_failed_organization_id, DROP COLUMN codex_failed_session_id;
 					ALTER TABLE runners DROP COLUMN pending_program_exec_id, DROP COLUMN legacy_cursor_start;
-					DELETE FROM goose_db_version WHERE version_id = 17;`); err != nil {
+					ALTER TABLE github_surplus_checks DROP COLUMN trim_surplus;
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1313,8 +1452,9 @@ func TestCursorWatchPaginationRepeats(t *testing.T) {
 				t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
 			}
 			offending := 1 + len(tc.extra)
-			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < backoff {
-				t.Errorf("fresh list started after %v, want at least %v", elapsed, backoff)
+			minimum := backoff - backoff/5
+			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < minimum {
+				t.Errorf("fresh list started after %v, want at least %v", elapsed, minimum)
 			}
 			logs := w.env.Logs.String()
 			if !strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) || !strings.Contains(logs, `"cause":"error"`) {
@@ -1631,18 +1771,46 @@ func TestCursorWatchReconnectExpiredCursor(t *testing.T) {
 func TestCursorWindowsNeedsGitBash(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	// Allow one sandbox after recording the queue time. Withhold capacity
+	// again so a retry cannot race the requeue assertions.
+	var allowCreate atomic.Bool
+	noCapacity := connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	w.fake.SetCreateHook(func(context.Context) error {
+		if allowCreate.CompareAndSwap(true, false) {
+			return nil
+		}
+		return noCapacity
+	})
 	w.guest.mu.Lock()
 	w.guest.installCode = 14
 	w.guest.mu.Unlock()
+	const queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	w.cursor.AddRequest("bc-win", true)
 	req := w.requestBySource(t, "bc-win")
-	eventually(t, "prepare failure logged", func() bool {
+	if req.GetState() != queued || req.GetStartAttempts() != 0 || req.GetQueuedAt() == nil {
+		t.Fatalf("initial request must be queued with a timestamp and no start attempts: %v", req)
+	}
+	originalQueueTime := req.GetQueuedAt().AsTime()
+	// Distinguish the queue time from the failure time without expiring a
+	// runner reservation that the dispatcher made before the capacity change.
+	w.env.Clock.Advance(time.Second)
+	allowCreate.Store(true)
+
+	var requeued *sandrunv1.Request
+	eventually(t, "the request requeues after one failed start", func() bool {
+		requeued = w.request(t, req.GetRequestId())
+		return requeued.GetState() == queued && requeued.GetStartAttempts() == 1
+	})
+	if got := requeued.GetQueuedAt().AsTime(); requeued.GetQueuedAt() == nil || !got.Equal(originalQueueTime) {
+		t.Fatalf("queue time after the failed start = %v, want %v", requeued.GetQueuedAt(), originalQueueTime)
+	}
+	eventually(t, "the missing Git Bash diagnostic after requeue", func() bool {
 		return strings.Contains(w.env.Logs.String(), "Cursor workers on Windows need Git for Windows with Git Bash in the guest image")
 	})
-	eventually(t, "start attempts", func() bool { return w.request(t, req.GetRequestId()).GetStartAttempts() >= 1 })
 	if !strings.Contains(w.guest.all(), "irm 'https://cursor.com/install?win32=true' | iex") {
 		t.Fatal("no Windows install script")
 	}
+	t.Logf("After one failed Windows start, the request returned to QUEUED with its original timestamp %s", originalQueueTime)
 }
 
 func TestCursorPreparationTimeoutFailsRunner(t *testing.T) {

@@ -16,7 +16,7 @@ All OLTP application workloads: web apps, APIs, high-concurrency read/write oper
 
 - Schema changes (DDL)
 - Analytics, reporting, batch processing
-- Session-specific features (temp tables, session variables)
+- Session-specific features (such as `LISTEN`, temporary tables that persist across transactions, and session variables)
 - ETL, data streaming, `pg_dump`
 - Long-running admin transactions
 
@@ -38,11 +38,16 @@ To connect to a dedicated PgBouncer, append `|pgbouncer-name` to the username (e
 
 ## Transaction Pooling Limitations
 
-PlanetScale PgBouncer uses **transaction pooling mode**. These features are unavailable:
+PlanetScale PgBouncer uses **transaction pooling mode**. It supports these operations:
+
+- `NOTIFY` to send a notification. Use a direct connection for the listener.
+- Temporary tables declared with `ON COMMIT DROP`. Create and use the table in the same transaction.
+
+These features require session state and are unavailable in transaction pooling:
 
 - SQL-level `PREPARE` across transactions. PgBouncer supports protocol-level named prepared statements across transactions only when `max_prepared_statements` is nonzero (PlanetScale defaults to `200`).
-- Temporary tables
-- `LISTEN`/`NOTIFY`
+- Temporary tables that persist across transactions (`ON COMMIT PRESERVE ROWS` or `ON COMMIT DELETE ROWS`)
+- `LISTEN` for receiving notifications
 - Session-level advisory locks
 - `SET` commands persisting beyond a transaction
 

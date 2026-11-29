@@ -42,6 +42,9 @@ export const BaseSource = Object.freeze({
   Checkout: "checkout",
 });
 
+// GitHub supplies this push base when the branch has no prior commit.
+const FIRST_PUSH_BASE = "0".repeat(40);
+
 // The base branch revision for a manual dispatch without a `base` input.
 const MANUAL_DEFAULT_BASE = "origin/main";
 
@@ -132,7 +135,7 @@ export function resolveComparison(env, cwd = process.cwd()) {
     }
     case ComparisonEvent.Push: {
       const before = env.PUSH_BASE ?? "";
-      if (/^0+$/u.test(before)) {
+      if (before === FIRST_PUSH_BASE) {
         return {
           base: emptyTreeCommit(root),
           head,

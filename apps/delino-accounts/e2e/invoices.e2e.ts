@@ -31,9 +31,21 @@ async function installInvoiceFixture(
   browser: Browser,
   appOrigin: string,
   {
+    invoiceFailure,
     popupBlocked = false,
     unauthenticatedFirst = false,
     transactionIds = ["txn_fixture"],
+    createTime = timestampFromDate(INVOICE_DATE),
+  }: {
+    invoiceFailure?: {
+      status: number;
+      code: string;
+      message?: string;
+    };
+    popupBlocked?: boolean;
+    unauthenticatedFirst?: boolean;
+    transactionIds?: string[];
+    createTime?: ReturnType<typeof timestampFromDate>;
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -75,7 +87,7 @@ async function installInvoiceFixture(
             paddleTransactionId,
             amountUsdMicros: 25_000_000n,
             kind: LedgerEntryKind.MANUAL_TOP_UP,
-            createTime: timestampFromDate(INVOICE_DATE),
+            createTime,
           })),
         }),
       ),
@@ -132,6 +144,18 @@ async function installInvoiceFixture(
       }
       markStarted();
       await responseGate;
+      if (invoiceFailure) {
+        await route.fulfill({
+          status: invoiceFailure.status,
+          contentType: "application/json",
+          headers,
+          body: JSON.stringify({
+            code: invoiceFailure.code,
+            message: invoiceFailure.message,
+          }),
+        });
+        return;
+      }
     }
     const body =
       method === "GetBillingAccount"
@@ -231,8 +255,14 @@ describe("invoice navigation", () => {
     screen,
   }) => {
     const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+    const midnight = new Date(INVOICE_DATE);
+    midnight.setHours(0, 0, 0, 0);
+    const beforeMidnight = timestampFromDate(
+      new Date(midnight.getTime() - 1000),
+    );
     const invoice = await installInvoiceFixture(browser, app.baseUrl, {
       transactionIds,
+      createTime: { ...beforeMidnight, nanos: 999_600_000 },
     });
     invoice.release();
     await app.open(ACCOUNT_PATH);
@@ -368,6 +398,77 @@ describe("invoice navigation", () => {
     } finally {
       invoice.release();
     }
+  });
+
+  test("shows a delayed invoice failure in the selected language", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+      invoiceFailure: { status: 503, code: "unavailable" },
+    });
+    try {
+      await app.open(ACCOUNT_PATH);
+      await screen.getByRole("tab", "Invoices").click();
+      const [billingTab] = browser.tabs();
+      await browser.waitForPopup(() =>
+        screen
+          .getByRole("button", invoiceButtonName(), { exact: true })
+          .click(),
+      );
+      await invoice.started;
+      await billingTab!.activate();
+
+      await screen.getByRole("combobox", "Language").click();
+      await screen.getByRole("option", "한국어").click();
+      await expect(screen.getByRole("tab", "청구서")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      await invoice.respond();
+
+      await expect(browser.locator('[data-slot="toast-title"]')).toHaveText(
+        "지금은 Delino Accounts를 이용할 수 없습니다. 잠시 후 다시 시도하세요.",
+      );
+      await expect.poll(() => browser.tabs().length).toBe(1);
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const title = document.querySelector('[data-slot="toast-title"]');
+            return (
+              (title?.getBoundingClientRect().bottom ?? Infinity) <= innerHeight
+            );
+          }),
+        )
+        .toBe(true);
+      await app.screenshot("invoice-failure-in-korean");
+    } finally {
+      invoice.release();
+    }
+  });
+
+  test("shows the API detail for an immediate invoice failure", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const message = "Not allowed to open the invoice.";
+    const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+      invoiceFailure: { status: 403, code: "permission_denied", message },
+    });
+    invoice.release();
+    await app.open(ACCOUNT_PATH);
+    await screen.getByRole("tab", "Invoices").click();
+    await screen.getByRole("combobox", "Language").click();
+    await screen.getByRole("option", "한국어").click();
+    await screen.getByRole("button", /^청구서 열기:/).click();
+
+    await expect(browser.locator('[data-slot="toast-title"]')).toHaveText(
+      message,
+    );
+    await expect.poll(() => browser.tabs().length).toBe(1);
   });
 
   test("discards the link when the user closes the invoice pop-up with Invoices open", async ({

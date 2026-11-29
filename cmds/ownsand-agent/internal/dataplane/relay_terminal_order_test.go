@@ -48,7 +48,7 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					if notice == "acceptance" {
 						d := &acceptNoticeDispatcher{probe: probe, accepted: make(chan struct{})}
 						f.r.d.opts.Dispatcher = d
-						req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/true"}}
+						req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}}
 						f.r.onFrame(f.c, datapath.MustNewFrame(st.id, g.sandboxID, req))
 						returned = d.accepted
 					} else {

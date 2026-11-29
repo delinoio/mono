@@ -54,7 +54,7 @@ type Fake struct {
 	// (for example to stall a call until its context ends); its error is
 	// the call's error.
 	createHook func(context.Context, *ownsandv1.CreateSandboxRequest) error
-	deleteHook func(ctx context.Context) error
+	deleteHook func(ctx context.Context, sandboxID string) error
 }
 
 // Org is one fake OwnSand organization.
@@ -68,6 +68,8 @@ type Org struct {
 	// MaxSandboxes bounds the sandboxes that are not ended; CreateSandbox
 	// fails with unavailable beyond it. Zero means no limit.
 	MaxSandboxes int
+	// CreateAdmissionError, when set, rejects creates before key lookup.
+	CreateAdmissionError error
 	// CreateError, when set, is the error of the next CreateSandbox calls.
 	CreateError error
 	// CreateResponseError, when set, models a lost response: CreateSandbox
@@ -231,6 +233,13 @@ func (f *Fake) EndSandbox(orgID, sandboxID string, reason ownsandv1.SandboxEndRe
 	})
 }
 
+// SetSandboxState sets a sandbox's current state without assigning an end reason.
+func (f *Fake) SetSandboxState(orgID, sandboxID string, state ownsandv1.SandboxState) {
+	f.Update(orgID, func(o *Org) {
+		o.sandboxes[sandboxID].sb.State = state
+	})
+}
+
 // File returns a guest file of a sandbox.
 func (f *Fake) File(orgID, sandboxID, path string) ([]byte, bool) {
 	f.mu.Lock()
@@ -343,6 +352,9 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
+	if o.CreateAdmissionError != nil {
+		return nil, o.CreateAdmissionError
+	}
 	if req.GetIdempotencyKey() == "" || req.GetPlacement().GetDeviceId() != "" {
 		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("SandRun sends an idempotency key and no device ID"))
 	}
@@ -365,13 +377,21 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if o.MaxSandboxes > 0 && o.active() >= o.MaxSandboxes {
 		return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("no device has free capacity"))
 	}
+	guest := ownsandv1.GuestOs(req.GetSource().GetBaseImage())
+	if templateID := req.GetSource().GetTemplateId(); templateID != "" {
+		var exists bool
+		guest, exists = o.Templates[templateID]
+		if !exists {
+			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("template not found"))
+		}
+	}
 	id, _ := uuidv7.NewString()
 	state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	if o.StartRunning {
 		state = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
 	}
 	sb := &ownsandv1.Sandbox{
-		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state,
+		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state, GuestOs: guest,
 		Source: req.GetSource(), Resources: req.GetResources(), Labels: req.GetLabels(), IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(),
 	}
 	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]fakeRead{}}
@@ -381,6 +401,52 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, o.CreateResponseError
 	}
 	return proto.Clone(sb).(*ownsandv1.Sandbox), nil
+}
+
+func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	o, err := c.begin("GetSandboxByCreateRequest")
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+	id, ok := o.keys[req.GetIdempotencyKey()]
+	orgID := req.GetOrganizationId()
+	if !ok || (orgID != "" && orgID != o.ID) {
+		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox create key not found"))
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(o.requests[req.GetIdempotencyKey()], encoded) {
+		return nil, connect.NewWireError(connect.CodeAlreadyExists, errors.New("the idempotency_key was used with other parameters"))
+	}
+	return proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox), nil
+}
+
+func (c *client) ListSandboxPage(_ context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error) {
+	o, err := c.begin("ListSandboxes")
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+
+	ids := make([]string, 0, len(o.sandboxes))
+	for id, sandbox := range o.sandboxes {
+		if id > pageToken && !ownsand.IsTerminal(sandbox.sb.GetState()) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	page := &ownsandv1.ListSandboxesResponse{}
+	if len(ids) >= 200 {
+		ids = ids[:200]
+		page.NextPageToken = ids[len(ids)-1]
+	}
+	for _, id := range ids {
+		page.Sandboxes = append(page.Sandboxes, proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox))
+	}
+	return page, nil
 }
 
 func (c *client) sandbox(rpc, id string) (*Org, *fakeSandbox, error) {
@@ -411,6 +477,16 @@ func (c *client) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.S
 // SetDeleteHook sets the hook that runs before each DeleteSandbox call. The
 // hook runs without the fake lock. Passing nil removes it.
 func (f *Fake) SetDeleteHook(fn func(ctx context.Context) error) {
+	if fn == nil {
+		f.SetDeleteRequestHook(nil)
+		return
+	}
+	f.SetDeleteRequestHook(func(ctx context.Context, _ string) error { return fn(ctx) })
+}
+
+// SetDeleteRequestHook sets the delete hook and gives it the sandbox ID.
+// The hook runs without the fake lock. Passing nil removes it.
+func (f *Fake) SetDeleteRequestHook(fn func(ctx context.Context, sandboxID string) error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleteHook = fn
@@ -421,7 +497,7 @@ func (c *client) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv
 	hook := c.f.deleteHook
 	c.f.mu.Unlock()
 	if hook != nil {
-		if err := hook(ctx); err != nil {
+		if err := hook(ctx, sandboxID); err != nil {
 			return nil, err
 		}
 	}
@@ -555,10 +631,13 @@ type fileWrite struct {
 }
 
 func (w *fileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
-	return w.send(offset, data, nil)
+	return w.send(ctx, offset, data, nil)
 }
 
 func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	w.c.f.mu.Lock()
 	onWrite := w.c.f.orgs[w.c.org].OnFileWriteFinish
 	w.c.f.mu.Unlock()
@@ -567,15 +646,21 @@ func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeB
 			return nil, err
 		}
 	}
-	return w.send(offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
+	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
 }
 
-func (w *fileWrite) send(offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
+func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := w.c.running("WriteFile", w.sandboxID); err != nil {
 		return nil, err
 	}
 	w.c.f.mu.Lock()
 	defer w.c.f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	org := w.c.f.orgs[w.c.org]
 	if err := org.FileError; err != nil {
 		return nil, err

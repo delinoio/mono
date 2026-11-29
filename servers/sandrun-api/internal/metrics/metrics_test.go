@@ -15,7 +15,11 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/metrics"
 )
 
+// Not parallel: OpenTelemetry resource detection reads the process environment.
 func TestWorkGaugeLease(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+
 	tel, err := telemetry.New(t.Context(), telemetry.Options{
 		ServiceName: "sandrun-test", Stdout: io.Discard, LookupEnv: func(string) (string, bool) { return "", false },
 	})

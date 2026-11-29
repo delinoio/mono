@@ -38,23 +38,9 @@ const maxHeaderID = 200
 // errSignature is a missing or invalid signature.
 var errSignature = errors.New("invalid webhook signature")
 
-var errRunnerBindingChanged = errors.New("request runner binding changed during Codex failure delivery")
+var errSessionFailed = errors.New("Codex session failure was already confirmed")
 
-// SecretKey returns the HMAC key of a webhook secret, as the Standard
-// Webhooks specification and the OpenAI SDKs define it: the base64
-// (standard alphabet) decoding of the part after `whsec_`, or, for a
-// secret without the prefix, the secret's bytes.
-func SecretKey(secret string) ([]byte, error) {
-	rest, ok := strings.CutPrefix(secret, "whsec_")
-	if !ok {
-		return []byte(secret), nil
-	}
-	key, err := base64.StdEncoding.Strict().DecodeString(rest)
-	if err != nil || len(key) == 0 {
-		return nil, errors.New("the webhook secret is not whsec_ followed by base64")
-	}
-	return key, nil
-}
+var errRunnerBindingChanged = errors.New("request runner binding changed during Codex failure delivery")
 
 // Sign returns the v1 signature of a delivery: base64 of HMAC-SHA256 over
 // `<webhook-id>.<webhook-timestamp>.<body>`.
@@ -206,7 +192,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)
 		return
 	}
-	key, err := SecretKey(secret)
+	key, err := webhook.StandardWebhookKey(secret)
 	if err != nil {
 		o.detail = "webhook secret format"
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)
@@ -262,7 +248,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		o.result = webhook.ResultProcessed
 		switch {
 		case ev.Type == "agent.session.failed":
-			return v.sessionFailed(ctx, tx, in, ev.Data.ID, sess, o)
+			return v.sessionFailed(ctx, tx, in, deliveryID, sess, o)
 		case o.sessionID != "":
 			return v.connectionRequired(ctx, tx, in, sess, o)
 		}
@@ -298,7 +284,7 @@ func (v *Vendor) connectionRequired(ctx context.Context, tx pgx.Tx, in integrati
 		o.ignore("session deleted")
 		return nil
 	}
-	if !sess.NeedsConnection() {
+	if sess.Status == "failed" || !sess.NeedsConnection() {
 		o.ignore("no environment connection required")
 		return nil
 	}
@@ -321,8 +307,32 @@ func (v *Vendor) connectionRequired(ctx context.Context, tx pgx.Tx, in integrati
 	}
 	r, created, err := v.hub.CreateDirectTx(ctx, tx, v, in, agent.DirectDemand{
 		VendorRequestID: o.sessionID, SourceKey: o.sessionID + ":" + sess.Environment.ID, Repeat: true,
-		Scope: sess.Environment.ID, Endpoint: sess.Environment.RemoteURL, WorkspaceDirectory: ws,
+		RequiredLinkID: l.LinkID,
+		Scope:          sess.Environment.ID, Endpoint: sess.Environment.RemoteURL, WorkspaceDirectory: ws,
+		CheckAdmission: func(ctx context.Context, tx pgx.Tx) error {
+			// The session read came before the transaction. Check whether a
+			// failure committed while this delivery still had an active snapshot.
+			var failed bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT FROM webhook_deliveries WHERE sender = $1
+				AND codex_failed_organization_id = $2 AND codex_failed_session_id = $3)`,
+				int16(webhook.SenderOpenAI), in.OrganizationID, o.sessionID).Scan(&failed); err != nil {
+				return err
+			}
+			if failed {
+				return errSessionFailed
+			}
+			return nil
+		},
 	})
+	if errors.Is(err, errSessionFailed) {
+		o.ignore("session failure already confirmed")
+		return nil
+	}
+	if errors.Is(err, agent.ErrNoActiveLink) {
+		o.ignore("no active OwnSand link")
+		return nil
+	}
 	if errors.Is(err, agent.ErrNoProfile) {
 		o.ignore("no runner profile")
 		return nil
@@ -359,17 +369,27 @@ func validRemote(u string) bool {
 // sessionFailed releases the compute of a session that is still failed:
 // a QUEUED request ends with CANCELED and CANCELED_BY_SOURCE, a started one
 // with FAILED and CANCELED_BY_SOURCE, and its runner is deleted.
-func (v *Vendor) sessionFailed(ctx context.Context, tx pgx.Tx, in integration.Integration, sessionID string, sess *Session, o *outcome) error {
+func (v *Vendor) sessionFailed(ctx context.Context, tx pgx.Tx, in integration.Integration, deliveryID string, sess *Session, o *outcome) error {
 	if sess == nil || sess.Status != "failed" {
 		o.ignore("session not failed")
 		return nil
 	}
-	c, req, err := v.hub.LatestClaim(ctx, tx, in, sessionID)
+	if err := agent.LockDirectDemand(ctx, tx, in, sess.ID); err != nil {
+		return err
+	}
+	// Preserve the confirmed failure even if no connection has created a
+	// request yet. The delivery retention job also removes this marker.
+	if _, err := tx.Exec(ctx, `UPDATE webhook_deliveries
+		SET codex_failed_organization_id = $3, codex_failed_session_id = $4
+		WHERE sender = $1 AND delivery_id = $2`, int16(webhook.SenderOpenAI), deliveryID, in.OrganizationID, sess.ID); err != nil {
+		return err
+	}
+	c, req, err := v.hub.LatestClaim(ctx, tx, in, sess.ID)
 	if err != nil {
 		return err
 	}
 	if c == nil || work.RequestTerminal(req.State) {
-		o.ignore("no open request")
+		o.detail = "confirmed failure with no open request"
 		return nil
 	}
 	engine := v.hub.Engine()
@@ -385,14 +405,14 @@ func (v *Vendor) sessionFailed(ctx context.Context, tx pgx.Tx, in integration.In
 	// if the binding changed instead of taking a new runner lock here.
 	req, err = engine.LockRequest(ctx, tx, req.ID)
 	if isNotFound(err) {
-		o.ignore("no open request")
+		o.detail = "confirmed failure with no open request"
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if work.RequestTerminal(req.State) {
-		o.ignore("no open request")
+		o.detail = "confirmed failure with no open request"
 		return nil
 	}
 	if req.RunnerID != runnerID {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
+import { GuestOs } from "@delino/sandrun-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
 describe("mock runner profile update masks", () => {
   test("rejects absent and empty masks and accepts a name-only mask", async ({
@@ -27,4 +29,105 @@ describe("mock runner profile update masks", () => {
       }),
     );
   });
+});
+
+describe("runner profile source edits", () => {
+  const baseImage = "OwnSand base image of the guest OS";
+  const template = "OwnSand template";
+  const savedTemplateId = "0193a000-0000-7000-8000-0000000000c9";
+  const newTemplateId = "0193a000-0000-7000-8000-0000000000ca";
+
+  for (const scenario of [
+    {
+      title: "reverts to the original base image",
+      edit: "revert",
+      paths: [],
+    },
+    {
+      title: "renames after reverting to the original base image",
+      edit: "rename",
+      paths: ["name"],
+      source: { case: "baseImage", value: GuestOs.LINUX },
+    },
+    {
+      title: "switches to a template",
+      edit: "switch",
+      paths: ["source"],
+      source: { case: "ownsandTemplateId", value: newTemplateId },
+    },
+    {
+      title: "adds whitespace around the saved template ID",
+      edit: "pad",
+      paths: [],
+    },
+    {
+      title: "changes the saved template ID",
+      edit: "replace",
+      paths: ["source"],
+      source: { case: "ownsandTemplateId", value: newTemplateId },
+    },
+    {
+      title: "changes the guest OS of a base image",
+      edit: "guest-os",
+      paths: ["guest_os", "source"],
+      source: { case: "baseImage", value: GuestOs.WINDOWS },
+    },
+  ] as const) {
+    test(scenario.title, async ({ app, browser, screen }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("sandrun.profile-update", "enabled");
+        return null;
+      });
+      await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
+
+      const startsWithTemplate =
+        scenario.edit === "pad" || scenario.edit === "replace";
+      const name = startsWithTemplate ? "windows-dev" : "linux-build";
+      await screen
+        .getByRole("listitem")
+        .filter({ hasText: name + " ·" })
+        .getByRole("button", "Edit")
+        .tap();
+      const dialog = screen.getByRole("dialog", "Edit " + name);
+      const source = dialog.getByRole("combobox", "Source");
+
+      if (scenario.edit === "guest-os") {
+        await dialog.getByRole("combobox", "Guest OS").tap();
+        await screen.getByRole("option", "Windows", { exact: true }).tap();
+      } else {
+        if (!startsWithTemplate) {
+          await source.tap();
+          await screen.getByRole("option", template, { exact: true }).tap();
+        }
+        await dialog.getByLabel("Template ID").tap();
+        await browser.keyboard.press("ControlOrMeta+A");
+        await browser.keyboard.type(
+          scenario.edit === "pad" ? " " + savedTemplateId + " " : newTemplateId,
+        );
+        if (scenario.edit === "revert" || scenario.edit === "rename") {
+          await source.tap();
+          await screen.getByRole("option", baseImage, { exact: true }).tap();
+        }
+        if (scenario.edit === "rename") {
+          await dialog.getByLabel("Name").tap();
+          await browser.keyboard.press("ControlOrMeta+A");
+          await browser.keyboard.type("linux-build-new");
+        }
+      }
+
+      await dialog.getByRole("button", "Save changes").tap();
+      await expect(dialog).toBeHidden();
+      const updates = await browser.evaluate(
+        () => window.sandrunProfileUpdates ?? null,
+      );
+      expect(updates).toEqual(
+        "source" in scenario
+          ? [{ paths: scenario.paths, source: scenario.source }]
+          : [],
+      );
+      await app.screenshot("profile-source-" + scenario.edit);
+    });
+  }
 });

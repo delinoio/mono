@@ -89,6 +89,9 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	if err != nil {
 		return err
 	}
+	// Cache lookups for this pass and credential revision. A later pass
+	// can recover from a provider error or a changed template.
+	templates := make(map[string]templateCheck)
 	byID := map[string]*profile.Profile{}
 	for _, p := range profiles {
 		byID[p.ID] = p
@@ -103,6 +106,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	}
 	uncovered := e.uncovered(queued, runners)
 	reclaimed := false
+requests:
 	for _, req := range uncovered {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -115,7 +119,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			continue
 		}
 		if a.BindsAtDispatch() {
-			if warm := oldestWarm(runners, p.ID); warm != nil {
+			for warm := oldestWarm(runners, p.ID); warm != nil; warm = oldestWarm(runners, p.ID) {
 				outcome, err := e.assignWarm(ctx, req, warm)
 				if err != nil {
 					e.svc.Logger.WarnContext(ctx, "dispatch_assign_failed", slog.String("request_id", req.ID), slog.Any("error", err))
@@ -126,12 +130,16 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 				case warmBound:
 					warm.RequestID = req.ID
 				case warmUnavailable:
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					runners = slices.DeleteFunc(runners, func(r *Runner) bool { return r == warm })
+					continue
 				}
-				continue
+				continue requests
 			}
 		}
-		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision)
+		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision, templates)
 		if res == createLinkChanged || res == createProfileChanged {
 			// The next pass reloads the link, profiles and queue.
 			return nil
@@ -159,7 +167,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			continue
 		}
 		if !a.BindsAtDispatch() {
-			if e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners) == createStalled {
+			if e.fillPoolWarm(ctx, client, a, p, activeLink.CredentialRevision, queued, runners, templates) == createStalled {
 				return nil
 			}
 			continue
@@ -171,7 +179,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			}
 		}
 		for ; idle < int(p.WarmCount); idle++ {
-			res := e.createRunner(ctx, client, p, nil, "", activeLink.CredentialRevision)
+			res := e.createRunner(ctx, client, p, nil, "", activeLink.CredentialRevision, templates)
 			if res == createStalled {
 				return nil
 			}
@@ -190,7 +198,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 // requests are its warm runners. A runner with a failed sandbox ID write
 // still counts toward the warm total. Other failures end fill for this
 // profile and return their result to the dispatcher.
-func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, a Adapter, p *profile.Profile, linkRevision string, queued []*Request, runners []*Runner) createResult {
+func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, a Adapter, p *profile.Profile, linkRevision string, queued []*Request, runners []*Runner, templates map[string]templateCheck) createResult {
 	wp, ok := a.(WarmPooler)
 	if !ok {
 		return createSkipped
@@ -213,7 +221,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 			}
 		}
 		for ; idle < int(p.WarmCount); idle++ {
-			res := e.createRunner(ctx, client, p, nil, pool, linkRevision)
+			res := e.createRunner(ctx, client, p, nil, pool, linkRevision, templates)
 			if res != createOK && res != createStoreFailed {
 				return res
 			}
@@ -486,11 +494,47 @@ func sandboxRequest(p *profile.Profile, r *Runner) *ownsandv1.CreateSandboxReque
 	return req
 }
 
+type templateCheck struct {
+	guest ownsandv1.GuestOs
+	err   error
+}
+
+func (e *Engine) templateAllowsCreate(ctx context.Context, client ownsandclient.Client, p *profile.Profile, templates map[string]templateCheck) bool {
+	if p.TemplateID == "" {
+		return true
+	}
+	check, ok := templates[p.TemplateID]
+	if !ok {
+		lookupCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+		check.guest, check.err = client.TemplateGuestOS(lookupCtx, p.TemplateID)
+		cancel()
+		templates[p.TemplateID] = check
+		if check.err != nil && !isCode(check.err, connect.CodeNotFound) && ctx.Err() == nil {
+			e.svc.Logger.WarnContext(ctx, "dispatch_template_lookup_failed",
+				slog.String("runner_profile_id", p.ID), slog.Any("error", check.err))
+		}
+	}
+	// Let CreateSandbox handle a missing template through its existing
+	// rejection path. Other lookup errors defer dispatch to a later pass.
+	if check.err != nil {
+		return isCode(check.err, connect.CodeNotFound)
+	}
+	if check.guest != profile.OwnSandGuestOS(p.GuestOS) {
+		e.svc.Logger.WarnContext(ctx, "dispatch_template_guest_os_mismatch", slog.String("runner_profile_id", p.ID),
+			slog.String("expected_guest_os", p.GuestOS.String()), slog.String("actual_guest_os", check.guest.String()))
+		return false
+	}
+	return true
+}
+
 // createRunner stores a new runner with its idempotency key, binds the
 // request for binding kinds, and calls CreateSandbox. linkRevision is the
 // credential revision of client. req is nil for a warm runner. pool is the
 // runner pool of a kind without BindsAtDispatch.
-func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string) createResult {
+func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, p *profile.Profile, req *Request, pool, linkRevision string, templates map[string]templateCheck) createResult {
+	if !e.templateAllowsCreate(ctx, client, p, templates) {
+		return createSkipped
+	}
 	a := e.adapters[p.Kind]
 	r := &Runner{
 		ID: api.NewID(), OrganizationID: p.OrganizationID, ProfileID: p.ID, Kind: p.Kind, GuestOS: p.GuestOS,
@@ -504,8 +548,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		r.sponsorRequestID = req.ID
 	}
 	// The dispatcher owns the first CreateSandbox call and applies its
-	// result before the driver can retry. A duplicate rejection can bind
-	// a queued request to the runner that already failed its start.
+	// result before the driver can retry.
 	stored := false
 	e.initialCreates.Store(r.ID, struct{}{})
 	defer func() {
@@ -522,6 +565,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
 	}
+	var expired *Request
 	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, p.OrganizationID); err != nil {
 			return err
@@ -567,6 +611,10 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 				return errSkip
 			}
 			if bind {
+				expired, err = e.expireQueuedTx(ctx, tx, cur)
+				if err != nil || expired != nil {
+					return err
+				}
 				// The request stays QUEUED until OwnSand creates the sandbox.
 				// The bound runner keeps the next pass from dispatching it again.
 				r.RequestID = req.ID
@@ -601,7 +649,15 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
 	}
+	if expired != nil {
+		e.releaseClaim(ctx, expired)
+		return createSkipped
+	}
 	stored = true
+	if !e.canReplayCreate(r) {
+		// The driver reconciles the reservation if the initial call was delayed.
+		return createFailed
+	}
 	sb, err := e.createSandbox(ctx, client, sreq)
 	res := e.applyCreate(ctx, r, sb, err)
 	if res == createFailed && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || isCode(err, connect.CodeDeadlineExceeded)) {
@@ -657,11 +713,14 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 				return nil
 			}
 			start, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Keep the sandbox ID so cleanup can delete it directly.
+				_, err = e.retireOrphanTx(ctx, tx, cur)
+			}
 			return err
 		})
 		if uerr != nil {
-			// The driver repeats CreateSandbox with the same key and gets
-			// the same sandbox.
+			// The driver will recover the sandbox from OwnSand.
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_store_failed", slog.String("runner_id", r.ID), slog.Any("error", uerr))
 			return createStoreFailed
 		}
@@ -681,23 +740,13 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 		e.dropRunner(ctx, r, true)
 		return createFailed
 	case rejected(err, connect.CodeInvalidArgument), rejected(err, connect.CodeNotFound), rejected(err, connect.CodePermissionDenied):
-		// OwnSand rejected the request (for example, an unknown template):
-		// a start failure that counts as an attempt.
-		berr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			var err error
-			start, err = e.bindStartTx(ctx, tx, r, r.RequestID)
-			return err
-		})
-		if berr != nil {
-			e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", berr))
-		} else if start.expired != nil {
-			e.releaseClaim(ctx, start.expired)
-		}
+		// The failure and any bound start attempt commit together. On
+		// rollback the driver retries with the stored request and key.
 		e.startFailed(ctx, r, createSandboxRejected)
 		return createFailed
 	default:
-		// The response may be lost: the runner stays CREATING with its key,
-		// and its driver repeats the call.
+		// The response may be lost: the runner stays CREATING while its
+		// driver resolves the original create.
 		e.ensureDriver(r.ID)
 		return createFailed
 	}

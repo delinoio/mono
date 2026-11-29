@@ -4,6 +4,7 @@ package ownsandfake_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -178,6 +179,76 @@ func TestActiveWritePathBinding(t *testing.T) {
 				t.Fatalf("finish with new ID = %v, %v, want a finished 3-byte write", res, err)
 			}
 			checkFile(other, "new")
+		})
+	}
+}
+
+func TestCanceledFileWrite(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []string{"chunk", "finish", "finish_hook"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			const org, key, path = "org", "key", "/work/fixture.txt"
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandboxID := sb.GetSandboxId()
+			fake.SetFile(org, sandboxID, path, []byte("existing"))
+			write, err := client.OpenFileWrite(sandboxID, ownsand.FileWriteParams{WriteID: api.NewID(), Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := write.WriteChunk(ctx, 0, []byte("a")); err != nil {
+				t.Fatal(err)
+			}
+
+			writeCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			hookCalled := false
+			fake.Update(org, func(o *ownsandfake.Org) {
+				o.OnFileWriteFinish = func(context.Context, ownsand.FileWriteParams) error {
+					hookCalled = true
+					cancel()
+					return nil
+				}
+			})
+			if scenario != "finish_hook" {
+				cancel()
+			}
+			var res *ownsandv1.WriteFileResponse
+			if scenario == "chunk" {
+				res, err = write.WriteChunk(writeCtx, 1, []byte("x"))
+			} else {
+				res, err = write.Finish(writeCtx, 1, []byte("x"), 2, 0o600)
+			}
+			if res != nil || !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled write = %v, %v, want nil, context.Canceled", res, err)
+			}
+			if hookCalled != (scenario == "finish_hook") {
+				t.Fatalf("finish hook called = %t", hookCalled)
+			}
+			if data, ok := fake.File(org, sandboxID, path); !ok || string(data) != "existing" {
+				t.Fatalf("file after canceled write = %q (exists %t), want existing", data, ok)
+			}
+
+			fake.Update(org, func(o *ownsandfake.Org) { o.OnFileWriteFinish = nil })
+			// A different byte at the canceled offset can succeed only if the fixture did not stage "x".
+			res, err = write.Finish(ctx, 1, []byte("b"), 2, 0o600)
+			if err != nil || !res.GetFinished() || res.GetSizeBytes() != 2 {
+				t.Fatalf("finish after cancellation = %v, %v, want a finished 2-byte write", res, err)
+			}
+			if data, ok := fake.File(org, sandboxID, path); !ok || string(data) != "ab" {
+				t.Fatalf("file after successful finish = %q (exists %t), want ab", data, ok)
+			}
 		})
 	}
 }

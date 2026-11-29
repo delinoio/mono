@@ -50,7 +50,7 @@ describe("billing usage month picker", () => {
 
     expect(
       await browser.evaluate(() => {
-        window.usageWallTime = Date.parse("2027-01-10T08:00:00Z");
+        window.usageWallTime = Date.parse("2027-01-01T00:00:00Z");
         return document.visibilityState;
       }),
     ).toBe("visible");
@@ -65,6 +65,7 @@ describe("billing usage month picker", () => {
       [2026, 12],
       [2027, 1],
     ]);
+    await app.screenshot("billing-usage-january-utc");
   });
 });
 

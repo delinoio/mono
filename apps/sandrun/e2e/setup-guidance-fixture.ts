@@ -58,6 +58,39 @@ export function linkedSetupTransport(
 
 export const SETUP_GUIDANCE_FIXTURE = "sandrun-e2e-setup-guidance";
 
+export function setupWithLinkRefresh(mock: Transport) {
+  let linkError: Code | undefined;
+  const { getOwnSandLink } = OwnSandLinkService.method;
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (
+        method.parent === OwnSandLinkService &&
+        method.name === getOwnSandLink.name &&
+        linkError !== undefined
+      ) {
+        throw new ConnectError("OwnSand link lookup failed", linkError);
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  return {
+    transport,
+    setLinkError(error?: Code) {
+      linkError = error;
+    },
+  };
+}
+
+declare global {
+  interface Window {
+    sandrunSetupLinkRefreshFixture?: Omit<
+      ReturnType<typeof setupWithLinkRefresh>,
+      "transport"
+    >;
+  }
+}
+
 export function setupWithGitHubInstallations(
   mock: Transport,
   {

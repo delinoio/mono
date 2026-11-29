@@ -34,7 +34,7 @@ type agentPolicyLookupTracer struct {
 
 func (tr *agentPolicyLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
 	fault := tr.fault.Load()
-	if fault == nil || !strings.HasPrefix(query.SQL, "SELECT organization_id::text, agent_version, host_os, arch FROM devices") ||
+	if fault == nil || !strings.HasPrefix(query.SQL, "SELECT organization_id::text, agent_version, host_os, arch, update_state,") ||
 		query.Args[0] != fault.deviceID {
 		return ctx
 	}

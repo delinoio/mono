@@ -490,12 +490,10 @@ func (s *Store) DeleteSnapshot(id string) error {
 // ".import-<id>-<digits>.tar". Keep it in step with the prefixes in snapxfer.
 var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.tar$`)
 
-// LoadSnapshots decodes every snapshot record with decode. A snapshot
-// directory without a record is removed: it is a partial import or
-// snapshot. A regular file that matches a snapshot transfer archive name is
-// removed too: a killed process leaves it, because snapxfer removes it only
-// with a deferred call. Other files stay.
-func (s *Store) LoadSnapshots(decode func(data []byte) error) error {
+// LoadSnapshots decodes every snapshot record with decode. It passes
+// directories with no published record to handleIncomplete for cleanup.
+// It removes abandoned snapshot transfer archives and leaves other files.
+func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete func(path string)) error {
 	entries, err := os.ReadDir(s.Path(SnapshotsDir))
 	if err != nil {
 		return err
@@ -509,11 +507,10 @@ func (s *Store) LoadSnapshots(decode func(data []byte) error) error {
 			}
 			continue
 		}
-		data, err := os.ReadFile(s.Path(SnapshotsDir, e.Name(), snapshotRecord))
+		dir := s.Path(SnapshotsDir, e.Name())
+		data, err := os.ReadFile(filepath.Join(dir, snapshotRecord))
 		if errors.Is(err, fs.ErrNotExist) {
-			if err := removeAll(s.Path(SnapshotsDir, e.Name())); err != nil {
-				return fmt.Errorf("store: remove incomplete snapshot %s: %w", e.Name(), err)
-			}
+			handleIncomplete(dir)
 			continue
 		}
 		if err != nil {

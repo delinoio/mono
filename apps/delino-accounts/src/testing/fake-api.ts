@@ -7,7 +7,11 @@
  * server so that tests can also check server-side errors.
  */
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import {
+  type Timestamp,
+  timestampFromDate,
+  timestampFromMs,
+} from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import {
   type BillingAccountInvitation,
@@ -53,6 +57,19 @@ const MAX_INT64 = 9_223_372_036_854_775_807n;
 
 const T0 = new Date("2026-11-01T00:00:00Z");
 const ts = (date: Date = T0) => timestampFromDate(date);
+const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isPendingInvitation(
+  { state, expireTime }: Init<BillingAccountInvitation>,
+  now: Timestamp,
+): boolean {
+  return (
+    state === InvitationState.PENDING &&
+    expireTime !== undefined &&
+    (expireTime.seconds > now.seconds ||
+      (expireTime.seconds === now.seconds && expireTime.nanos > now.nanos))
+  );
+}
 
 export interface FakeAccount {
   id: string;
@@ -148,7 +165,7 @@ function seedAccount(): FakeAccount {
         state: InvitationState.PENDING,
         inviterUserId: OWNER,
         createTime: ts(),
-        expireTime: ts(new Date("2026-11-08T00:00:00Z")),
+        expireTime: timestampFromMs(T0.getTime() + INVITATION_LIFETIME_MS),
       },
     ],
     balance: 12_345_678n,
@@ -269,9 +286,12 @@ const PAYMENT_ROLES = new Set([
 export function createFakeApi({
   subscriptionResponse,
   usageMonth,
+  invitationNowMs = () => T0.getTime(),
 }: {
   subscriptionResponse?: MessageInitShape<typeof GetSubscriptionResponseSchema>;
   usageMonth?: UtcMonth;
+  /** Returns the invitation clock in Unix milliseconds. Defaults to the seed time. */
+  invitationNowMs?: () => number;
 } = {}): FakeApi {
   const fixedUsageMonth =
     usageMonth === undefined ? undefined : { ...usageMonth };
@@ -295,16 +315,19 @@ export function createFakeApi({
     email: string,
     role: BillingAccountRole,
     inviterUserId = api.userId,
-  ): Init<BillingAccountInvitation> => ({
-    invitationId: newId(),
-    billingAccountId,
-    email,
-    role,
-    state: InvitationState.PENDING,
-    inviterUserId,
-    createTime: ts(),
-    expireTime: ts(new Date("2026-11-08T00:00:00Z")),
-  });
+  ): Init<BillingAccountInvitation> => {
+    const nowMs = invitationNowMs();
+    return {
+      invitationId: newId(),
+      billingAccountId,
+      email,
+      role,
+      state: InvitationState.PENDING,
+      inviterUserId,
+      createTime: timestampFromMs(nowMs),
+      expireTime: timestampFromMs(nowMs + INVITATION_LIFETIME_MS),
+    };
+  };
   api.addInvitationToken = (token, accountId, role) => {
     const account = api.accounts.get(accountId)!;
     const invitation = createInvitationRow(
@@ -479,8 +502,9 @@ export function createFakeApi({
       listInvitations(req) {
         record("ListInvitations", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const pending = account.invitations.filter(
-          (invitation) => invitation.state === InvitationState.PENDING,
+        const now = timestampFromMs(invitationNowMs());
+        const pending = account.invitations.filter((invitation) =>
+          isPendingInvitation(invitation, now),
         );
         pending.sort((left, right) => {
           const leftTime = left.createTime;
@@ -510,7 +534,9 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (invitation.state !== InvitationState.PENDING) {
+        if (
+          !isPendingInvitation(invitation, timestampFromMs(invitationNowMs()))
+        ) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
@@ -540,7 +566,9 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (invitation.state !== InvitationState.PENDING) {
+        if (
+          !isPendingInvitation(invitation, timestampFromMs(invitationNowMs()))
+        ) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
@@ -687,8 +715,9 @@ export function createFakeApi({
         account.subscription.cancelAtPeriodEnd = true;
         return { subscription: subscription(account) };
       },
-      resumeSubscription(req) {
+      async resumeSubscription(req) {
         record("ResumeSubscription", req);
+        await awaitDeferredCall(api, "ResumeSubscription");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         account.subscription.cancelAtPeriodEnd = false;
         return { subscription: subscription(account) };
@@ -740,10 +769,21 @@ export function createFakeApi({
       async listInvoices(req) {
         record("ListInvoices", req);
         await api.gates.get("ListInvoices");
-        const { page, nextPageToken } = paginate(
-          load(req.billingAccountId, PAYMENT_ROLES).account.invoices,
-          req,
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // A stable sort keeps fixture order for equal timestamps. Invoices
+        // do not carry the credit grant ID that the server uses to break ties.
+        const invoices = account.invoices.toSorted(
+          ({ createTime: left }, { createTime: right }) => {
+            if (left === right) return 0;
+            if (left === undefined) return 1;
+            if (right === undefined) return -1;
+            if (left.seconds !== right.seconds) {
+              return left.seconds > right.seconds ? -1 : 1;
+            }
+            return right.nanos - left.nanos;
+          },
         );
+        const { page, nextPageToken } = paginate(invoices, req);
         return { invoices: page, nextPageToken };
       },
       async getInvoiceUrl(req) {
@@ -850,7 +890,7 @@ export function addInvitations(account: FakeAccount, count: number) {
       state: InvitationState.PENDING,
       inviterUserId: OWNER,
       createTime: ts(),
-      expireTime: ts(new Date("2026-11-08T00:00:00Z")),
+      expireTime: timestampFromMs(T0.getTime() + INVITATION_LIFETIME_MS),
     });
   }
 }

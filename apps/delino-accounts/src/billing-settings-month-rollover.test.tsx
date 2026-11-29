@@ -67,6 +67,60 @@ async function openSettings(msBeforeRollover: number, api = createFakeApi()) {
   return api;
 }
 
+for (const crossesRollover of [true, false]) {
+  test(
+    crossesRollover
+      ? "refreshes a fresh previous-month response when Settings reopens"
+      : "reuses a fresh same-month response when Settings reopens",
+    async () => {
+      const api = await openSettings(crossesRollover ? 5_000 : 15_000);
+      expect(capUsage()).toBe("$25.00");
+      expect(requestAccounts(api)).toEqual([ACCOUNT_ID]);
+      fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+      await advance();
+      expect(screen.queryByText("Monthly cap usage")).toBeNull();
+
+      setCapUsage(api, 0n);
+      await advance(6_000);
+      fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+      await advance();
+      await advance();
+
+      expect(capUsage()).toBe(crossesRollover ? "$0.00" : "$25.00");
+      expect(requestAccounts(api)).toEqual(
+        crossesRollover ? [ACCOUNT_ID, ACCOUNT_ID] : [ACCOUNT_ID],
+      );
+    },
+  );
+}
+
+test("refreshes a response from a read that finished after UTC rollover", async () => {
+  const api = createFakeApi();
+  const oldRead = deferNextCall(api, READ);
+  await openSettings(5_000, api);
+  expect(requestAccounts(api)).toEqual([ACCOUNT_ID]);
+  const visibility = rs.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("hidden");
+  await act(async () => window.dispatchEvent(new Event("visibilitychange")));
+
+  await advance(ROLLOVER - Date.now());
+  await act(async () => oldRead.release());
+  await advance();
+  expect(capUsage()).toBe("$25.00");
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  await advance();
+  expect(screen.queryByText("Monthly cap usage")).toBeNull();
+
+  setCapUsage(api, 0n);
+  visibility.mockReturnValue("visible");
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  await advance();
+  await advance();
+
+  expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
+  expect(capUsage()).toBe("$0.00");
+});
+
 test("refreshes the selected account on a foreground UTC rollover", async () => {
   const api = await openSettings(30_000);
   expect(capUsage()).toBe("$25.00");

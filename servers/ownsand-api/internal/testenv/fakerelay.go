@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // RelayStream is one relay stream that the fake agent serves.
@@ -49,21 +50,27 @@ type FakeRelay struct {
 }
 
 // ConnectRelay opens the relay connection with a fresh device session
-// credential.
-func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
+// credential. Options apply to the relay client.
+func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
 	a.T.Helper()
-	return a.ConnectRelayWithWindow(8<<20, onRequest)
+	return a.connectRelay(8<<20, onRequest, opts...)
 }
 
 // ConnectRelayWithWindow sets the initial credit that the fake agent grants
 // per stream. With zero credit, the test controls when to send window updates.
 func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
 	a.T.Helper()
+	return a.connectRelay(window, onRequest)
+}
+
+func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	a.T.Helper()
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &FakeRelay{agent: a, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
 		streams: map[uint64]*RelayStream{}, received: map[uint64]bool{}}
-	r.stream = a.Env.Clients(cred).RelayAgent.Connect(ctx)
+	opts = append(opts, connect.WithInterceptors(bearer{token: cred}))
+	r.stream = ownsandv1connect.NewRelayAgentServiceClient(a.Env.Server.Client(), a.Env.Server.URL, opts...).Connect(ctx)
 	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}))
 	go r.read(r.stream.Receive)
 	a.T.Cleanup(r.Close)
@@ -101,8 +108,8 @@ func (r *FakeRelay) Close() {
 // Closed is closed when the connection ends.
 func (r *FakeRelay) Closed() <-chan struct{} { return r.closed }
 
-// PauseReads stops the fake agent from reading its connection after the frame
-// it is reading now, like an agent that stopped draining its network path.
+// PauseReads stops the fake agent from starting new reads or recording the
+// result of a read already in progress.
 // The control plane's writer then blocks once the HTTP/2 flow control window
 // of the stream is full. Sending is not affected. ResumeReads undoes it.
 func (r *FakeRelay) PauseReads() {
@@ -178,6 +185,7 @@ func (r *FakeRelay) read(receive func() (*ownsandv1.ConnectResponse, error)) {
 			r.mu.Unlock()
 			return
 		}
+		r.waitResumed()
 		f := resp.GetFrame()
 		s, opened, first, ch := r.observe(f)
 		close(ch)

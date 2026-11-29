@@ -29,6 +29,8 @@ message OwnSandLink {
   bool credential_set = 4;
   google.protobuf.Timestamp credential_set_at = 5;
   google.protobuf.Timestamp create_time = 6;
+  // Stable across key rotation. A new link has a new UUID v7.
+  string ownsand_link_id = 7;
 }
 
 message SetOwnSandLinkRequest {
@@ -53,6 +55,8 @@ message GetOwnSandLinkResponse {
 
 message RemoveOwnSandLinkRequest {
   string organization_id = 1;
+  // If present, remove only the link with this UUID v7.
+  optional string expected_ownsand_link_id = 2;
 }
 
 message RemoveOwnSandLinkResponse {}

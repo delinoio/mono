@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
+import {
+  type Duration,
+  type Timestamp,
+  timestampDate,
+} from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { billingReasonOf } from "./api.ts";
 import {
@@ -344,8 +348,7 @@ export function formatTime(
   lang: string = SOURCE_LANG,
 ): string {
   if (ts === undefined) return "—";
-  const ms = Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6);
-  return new Date(ms).toLocaleString(lang, {
+  return timestampDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
