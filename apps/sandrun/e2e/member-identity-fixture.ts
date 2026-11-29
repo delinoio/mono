@@ -7,6 +7,7 @@ import {
 } from "@connectrpc/connect";
 import type { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
+import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
 export const MEMBER_IDENTITY_FIXTURE = "sandrun-e2e-member-identity";
@@ -29,6 +30,8 @@ export function memberIdentityFixture(
   holdContinuation: boolean,
 ) {
   const client = createClient(MemberService, base);
+  const organizations = createClient(OrganizationService, base);
+  const transfers: { organizationId: string; userId: string }[] = [];
   const updates: { organizationId: string; userId: string; role: Role }[] = [];
   const removals: { organizationId: string; userId: string }[] = [];
   const reads: string[] = [];
@@ -78,16 +81,31 @@ export function memberIdentityFixture(
         return client.removeMember(request);
       },
     });
+    router.service(OrganizationService, {
+      transferOwnership(request) {
+        const { organizationId, userId } = request;
+        transfers.push({ organizationId, userId });
+        return organizations.transferOwnership(request);
+      },
+    });
   });
   const methods = new Set([
     MemberService.method.listMembers.name,
     MemberService.method.updateMemberRole.name,
     MemberService.method.removeMember.name,
+    OrganizationService.method.transferOwnership.name,
   ]);
   const transport: Transport = {
     ...base,
     unary: (method, ...args) =>
       (methods.has(method.name) ? fixture : base).unary(method, ...args),
   };
-  return { transport, releaseContinuation, updates, removals, reads };
+  return {
+    transport,
+    releaseContinuation,
+    updates,
+    removals,
+    transfers,
+    reads,
+  };
 }

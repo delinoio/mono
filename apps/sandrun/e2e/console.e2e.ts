@@ -1495,12 +1495,16 @@ describe("organization member pagination", () => {
 
     const picker = screen.getByRole("combobox", "New owner");
     await picker.tap();
-    await expect(screen.getByRole("option", "Mina Kim")).toBeHidden();
-    await screen.getByRole("option", "Nora Lee").tap();
+    await expect(
+      screen.getByRole("option", "Mina Kim (mock-user-owner)"),
+    ).toBeHidden();
+    await screen
+      .getByRole("option", "Nora Lee (mock-user-nora)", { exact: true })
+      .tap();
     const transfer = screen.getByRole("button", "Transfer");
     const confirmation = screen.getByRole(
       "alertdialog",
-      "Make Nora Lee the owner?",
+      "Make Nora Lee (mock-user-nora) the owner?",
     );
     await transfer.tap();
     await expect(confirmation).toBeVisible();
@@ -5953,10 +5957,12 @@ describe("invitations", () => {
 
     await screen.getByRole("link", "Settings").tap();
     await screen.getByRole("combobox", "New owner").tap();
-    await screen.getByRole("option", "Ada Park").tap();
+    await screen
+      .getByRole("option", "Ada Park (mock-user-ada)", { exact: true })
+      .tap();
     await screen.getByRole("button", "Transfer", { exact: true }).tap();
     await screen
-      .getByRole("alertdialog", "Make Ada Park the owner?")
+      .getByRole("alertdialog", "Make Ada Park (mock-user-ada) the owner?")
       .getByRole("button", "Transfer ownership")
       .tap();
     await expect(
