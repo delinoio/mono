@@ -13,6 +13,7 @@
  * stays flat across `console.test.tsx`.
  */
 import { afterEach } from "@rstest/core";
+import { configure } from "@testing-library/react";
 import { promisify } from "node:util";
 
 /*
@@ -150,4 +151,12 @@ afterEach(() => {
     channel.port2.close();
   }
   openChannels.clear();
+});
+
+configure({
+  // The UI SDK writes delayed announcements into a hidden live region after
+  // Testing Library cleanup. Ignore it in this suite's text queries. Remove
+  // this setting when the UI SDK clears or cancels announcements at teardown.
+  defaultIgnore:
+    "script, style, [data-ui-sdk-announcer], [data-ui-sdk-announcer] *",
 });

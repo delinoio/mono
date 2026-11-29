@@ -297,14 +297,6 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   return { transport, calls, mock };
 }
 
-/**
- * Text query options that skip the UI SDK announcer. A field shows its error
- * and the announcer repeats it 100ms later in a hidden live region that keeps
- * the text after the field clears it. Queries for a field error use these
- * options, so the result does not depend on how long the test takes.
- */
-const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
-
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
@@ -673,11 +665,11 @@ describe("organizations", () => {
 
     await click(toggle);
     await click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText(error, visibleText)).toBeTruthy();
+    expect(screen.getByText(error)).toBeTruthy();
     expect(input.type).toBe("password");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await type(input, "editing the invitation");
-    expect(screen.queryByText(error, visibleText)).toBeNull();
+    expect(screen.queryByText(error)).toBeNull();
   });
 
   test.each([
@@ -8695,15 +8687,12 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret.", visibleText),
+      screen.getByText("Paste the invitation link or the secret."),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText(
-        "Paste the invitation link or the secret.",
-        visibleText,
-      ),
+      screen.queryByText("Paste the invitation link or the secret."),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -9092,11 +9081,11 @@ describe("settings", () => {
     await act(async () => fireEvent.blur(input));
     expect(input.value).toBe(invalid);
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(screen.getByText(limitError)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, String(stored));
-    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    expect(screen.queryByText(limitError)).toBeNull();
     expect(save.disabled).toBe(true);
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
@@ -9108,11 +9097,11 @@ describe("settings", () => {
     await refetch(1);
     expect(input.value).toBe("0");
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(screen.getByText(limitError)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, "2147483647");
-    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    expect(screen.queryByText(limitError)).toBeNull();
     await click(save);
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toMatchObject({
