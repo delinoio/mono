@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, createClient } from "@connectrpc/connect";
 import {
   BridgeErrorKind,
@@ -392,6 +393,109 @@ test("lists mock sessions newest first across continuation pages", async () => {
       );
     }
   } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("shortens paused-session deadlines in reads and watches after a retention update", async () => {
+  const controller = new AbortController();
+  rs.useFakeTimers();
+  try {
+    const now = Date.UTC(2026, 0, 1, 12, 0, 0, 123);
+    rs.setSystemTime(now);
+    const day = 86_400_000;
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const sessions = createClient(SessionService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const request = { organizationId, sessionId: MOCK_IDS.pausedSession };
+    const retentionUpdate = {
+      organizationId,
+      updateMask: { paths: ["paused_session_retention"] },
+    };
+    const days = (count: number) => ({
+      pausedSessionRetention: {
+        retention: {
+          case: "duration" as const,
+          value: durationFromMs(count * day),
+        },
+      },
+    });
+    const deadlineInDetail = async () =>
+      (await sessions.getSession(request)).session?.scheduledDeletionTime;
+    const deadlineInList = async () =>
+      (await sessions.listSessions({ organizationId })).sessions.find(
+        (session) => session.sessionId === request.sessionId,
+      )?.scheduledDeletionTime;
+
+    const originalDeadline = await deadlineInDetail();
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      organizationId: MOCK_IDS.globex,
+      settings: days(1),
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(originalDeadline);
+    await expect(
+      organizations.updateOrganizationSettings({
+        ...retentionUpdate,
+        settings: days(1.5),
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    await expect(deadlineInDetail()).resolves.toEqual(originalDeadline);
+
+    const { events } = await sessions.listSessionEvents(request);
+    const detailWatch = sessions
+      .watchSession(
+        { ...request, afterSequence: events.at(-1)?.sequence },
+        { signal: controller.signal },
+      )
+      [Symbol.asyncIterator]();
+    const listWatch = sessions
+      .watchSessions({ organizationId }, { signal: controller.signal })
+      [Symbol.asyncIterator]();
+    expect((await detailWatch.next()).value?.event.case).toBe("caughtUp");
+    expect((await listWatch.next()).value?.event.case).toBe("keepalive");
+
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: days(1),
+    });
+    const deadline = timestampFromMs(now - 2 * 3_600_000 + day);
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+    const update = {
+      value: {
+        event: {
+          case: "session",
+          value: {
+            sessionId: request.sessionId,
+            state: SessionState.PAUSED,
+            scheduledDeletionTime: deadline,
+          },
+        },
+      },
+    };
+    await expect(detailWatch.next()).resolves.toMatchObject(update);
+    await expect(listWatch.next()).resolves.toMatchObject(update);
+
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: days(60),
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+    await organizations.updateOrganizationSettings({
+      ...retentionUpdate,
+      settings: {
+        pausedSessionRetention: {
+          retention: { case: "unlimited", value: true },
+        },
+      },
+    });
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
+    await expect(deadlineInList()).resolves.toEqual(deadline);
+  } finally {
+    controller.abort();
     rs.useRealTimers();
   }
 });
