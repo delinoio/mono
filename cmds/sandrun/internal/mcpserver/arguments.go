@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -90,7 +91,12 @@ func validDurationNumber(raw json.RawMessage, maxSeconds int64) bool {
 	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
 		return true
 	}
+	_, ok := parseWholeNumber(raw, maxSeconds)
+	return ok
+}
 
+// parseWholeNumber decodes a valid JSON number without rounding.
+func parseWholeNumber(raw json.RawMessage, maxValue int64) (int64, bool) {
 	mantissa, negative := strings.CutPrefix(string(raw), "-")
 	var exponent string
 	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
@@ -99,10 +105,10 @@ func validDurationNumber(raw json.RawMessage, maxSeconds int64) bool {
 	whole, fraction, _ := strings.Cut(mantissa, ".")
 	digits := strings.TrimLeft(whole+fraction, "0")
 	if digits == "" {
-		return true
+		return 0, true
 	}
 	if negative {
-		return false
+		return 0, false
 	}
 
 	power := 0
@@ -110,17 +116,49 @@ func validDurationNumber(raw json.RawMessage, maxSeconds int64) bool {
 		var err error
 		power, err = strconv.Atoi(exponent)
 		if err != nil {
-			return false
+			return 0, false
 		}
 	}
 	significant := strings.TrimRight(digits, "0")
 	places := len(fraction) - (len(digits) - len(significant))
 	// Bound the shift before expanding it. Negative shifts leave a fractional
 	// part, and a result with more digits than the limit is out of range.
-	maxDigits := len(strconv.FormatInt(maxSeconds, 10))
+	maxDigits := len(strconv.FormatInt(maxValue, 10))
 	if power < places || power > places+maxDigits-len(significant) {
-		return false
+		return 0, false
 	}
-	seconds, err := strconv.ParseInt(significant+strings.Repeat("0", power-places), 10, 64)
-	return err == nil && seconds <= maxSeconds
+	value, err := strconv.ParseInt(significant+strings.Repeat("0", power-places), 10, 64)
+	return value, err == nil && value <= maxValue
+}
+
+// execOutputOffsetArgument keeps the generated integer schema. The SDK v1.8
+// adapter rounds numbers through float64 before typed decoding, so discard
+// that copy. Read the original JSON until the SDK preserves input integers.
+type execOutputOffsetArgument int64
+
+func (*execOutputOffsetArgument) UnmarshalJSON([]byte) error {
+	return nil
+}
+
+func execOutputOffsets(raw json.RawMessage) (stdout, stderr int64, err error) {
+	// The typed adapter has already checked the presence and type of both
+	// offsets. Decode their original JSON number tokens for the Attach call.
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return 0, 0, invalid("cannot read exec_output offsets: %v", err)
+	}
+	for _, offset := range []struct {
+		field string
+		value *int64
+	}{
+		{"stdout_offset", &stdout},
+		{"stderr_offset", &stderr},
+	} {
+		value, ok := parseWholeNumber(args[offset.field], math.MaxInt64)
+		if !ok {
+			return 0, 0, invalid("%s must be a whole number between 0 and %d", offset.field, int64(math.MaxInt64))
+		}
+		*offset.value = value
+	}
+	return stdout, stderr, nil
 }
