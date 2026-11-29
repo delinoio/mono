@@ -7,6 +7,7 @@ import {
 import {
   AgentVendor,
   CredentialScope,
+  PermissionMode,
   SessionState,
   VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
@@ -16,6 +17,77 @@ import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb"
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
 import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+
+test.each([2, 0])(
+  "watchSession keeps live updates after caughtUp with %i stored events to replay",
+  async (replayCount) => {
+    const client = createClient(SessionService, createMockTransport());
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { events } = await client.listSessionEvents(target);
+    const tail = events.at(-1)!.sequence;
+    const afterSequence = tail - BigInt(replayCount);
+    const replay = events.filter(({ sequence }) => sequence > afterSequence);
+    const abort = new AbortController();
+    const responses = client.watchSession(
+      { ...target, afterSequence },
+      { signal: abort.signal },
+    );
+    const stream = responses[Symbol.asyncIterator]();
+    const readEvent = async () => (await stream.next()).value?.event;
+
+    try {
+      if (replayCount === 0) {
+        expect((await readEvent())?.case).toBe("caughtUp");
+      } else {
+        expect(await readEvent()).toEqual({
+          case: "transcriptEvent",
+          value: replay[0],
+        });
+      }
+
+      // Keep the stream paused while both RPCs enqueue a transcript event and a
+      // session update.
+      const modes = [PermissionMode.AUTO_APPROVE, PermissionMode.ASK];
+      const updates = [];
+      for (const value of modes) {
+        updates.push(
+          await client.setSessionMode({
+            ...target,
+            mode: { case: "permissionMode", value },
+          }),
+        );
+      }
+
+      if (replayCount > 0) {
+        expect(await readEvent()).toEqual({
+          case: "transcriptEvent",
+          value: replay[1],
+        });
+        expect((await readEvent())?.case).toBe("caughtUp");
+      }
+
+      for (const [index, { session }] of updates.entries()) {
+        expect(await readEvent()).toMatchObject({
+          case: "transcriptEvent",
+          value: {
+            sequence: tail + BigInt(index + 1),
+            event: {
+              case: "modeChanged",
+              value: { permissionMode: modes[index] },
+            },
+          },
+        });
+        expect(await readEvent()).toEqual({ case: "session", value: session });
+      }
+    } finally {
+      abort.abort();
+      await stream.return?.();
+    }
+  },
+);
 
 async function expectSingleRowPages<T>(
   expected: T[],

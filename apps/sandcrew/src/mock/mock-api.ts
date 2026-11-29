@@ -1902,13 +1902,16 @@ export function createMockTransport(
         transcriptListeners.set(req.sessionId, listeners);
         listeners.add(queue.push);
         try {
-          for (const e of record.events) {
+          // Capture replay before the first yield. The queue receives later
+          // updates while the client reads the stored events.
+          const replay = record.events.filter(
+            ({ sequence }) => sequence > req.afterSequence,
+          );
+          for (const event of replay) {
             if (ctx.signal.aborted) return;
-            if (e.sequence > req.afterSequence) {
-              yield create(WatchSessionResponseSchema, {
-                event: { case: "transcriptEvent", value: e },
-              });
-            }
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "transcriptEvent", value: event },
+            });
           }
           if (ctx.signal.aborted) return;
           yield create(WatchSessionResponseSchema, {

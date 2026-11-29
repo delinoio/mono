@@ -1100,6 +1100,9 @@ describe("chat view", () => {
       { app, screen },
       `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
     );
+    const transcript = screen.getByRole("region", "Transcript");
+    const history = transcript.getByText(/I cloned the repository/);
+    await expect(history).toBeVisible();
     await screen.getByRole("button", "Mode and model").tap();
     const dialog = screen.getByRole("dialog", "Mode and model");
     await dialog.getByRole("combobox", "Permissions").tap();
@@ -1107,9 +1110,10 @@ describe("chat view", () => {
     await browser.keyboard.press("Escape");
 
     await expect(dialog).toBeHidden();
-    await expect(screen.getByRole("region", "Transcript")).toContainText(
-      "Mode: Default · Auto-approve",
-    );
+    await expect(
+      transcript.getByText("Mode: Default · Auto-approve", { exact: true }),
+    ).toHaveCount(1);
+    await expect(history).toBeVisible();
   });
 
   test("resumes a paused session whose resume waited too long", async ({
