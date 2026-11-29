@@ -168,6 +168,39 @@ func TestParseKeys(t *testing.T) {
 	}
 }
 
+func TestParseKeysBase64Padding(t *testing.T) {
+	t.Parallel()
+
+	// These bytes produce different characters in the standard and URL-safe alphabets.
+	material := bytes.Repeat([]byte{0xff}, KeySize)
+	for _, tc := range []struct {
+		name string
+		enc  *base64.Encoding
+	}{
+		{"standard", base64.StdEncoding},
+		{"URL-safe", base64.URLEncoding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded := tc.enc.EncodeToString(material)
+			raw := strings.TrimSuffix(encoded, "=")
+			if _, err := ParseKeys("k:" + encoded); err != nil {
+				t.Fatalf("valid padded key: %v", err)
+			}
+			if _, err := ParseKeys("k:" + raw); err != nil {
+				t.Fatalf("valid unpadded key: %v", err)
+			}
+			for _, padding := range []string{"==", "===="} {
+				_, err := ParseKeys("k:" + raw + padding)
+				if err == nil {
+					t.Errorf("accepted %d padding characters", len(padding))
+				} else if strings.Contains(err.Error(), raw) {
+					t.Error("error contains the key material")
+				}
+			}
+		})
+	}
+}
+
 func TestEnvelope(t *testing.T) {
 	k, _ := GenerateKey("k1")
 	ring, _ := NewKeyring(k)

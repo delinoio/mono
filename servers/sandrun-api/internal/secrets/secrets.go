@@ -192,9 +192,12 @@ func ParseKeys(value string) (*Keyring, error) {
 }
 
 func decodeKey(s string) ([]byte, error) {
-	trimmed := strings.TrimRight(s, "=")
-	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
-		if b, err := enc.DecodeString(trimmed); err == nil {
+	encodings := [2]*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding}
+	if strings.HasSuffix(s, "=") {
+		encodings = [2]*base64.Encoding{base64.StdEncoding, base64.URLEncoding}
+	}
+	for _, enc := range encodings {
+		if b, err := enc.DecodeString(s); err == nil {
 			if len(b) != KeySize {
 				return nil, errors.New("wrong key size")
 			}
