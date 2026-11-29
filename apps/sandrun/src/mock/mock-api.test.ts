@@ -2112,6 +2112,109 @@ test("unlinking GitHub ends the installation's warm runner and keeps its history
   );
 });
 
+test("GitHub unlink ends only the installation's active requests in the queue", async () => {
+  const org = { organizationId: MOCK_IDS.acme };
+  const startingJob = "starting-github-job";
+  const unrelatedJob = "unrelated-github-job";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        ...org,
+        requests: [
+          {
+            requestId: startingJob,
+            kind: WorkloadKind.GITHUB_JOB,
+            state: RequestState.STARTING,
+            githubJob: { githubInstallationId: 41_000_001n },
+          },
+          {
+            requestId: unrelatedJob,
+            kind: WorkloadKind.GITHUB_JOB,
+            state: RequestState.RUNNING,
+            githubJob: { githubInstallationId: 51_000_099n },
+          },
+        ],
+      },
+    ],
+  });
+  const github = createClient(GitHubService, transport);
+  const work = createClient(WorkService, transport);
+  const getRequest = async (requestId: string) =>
+    (await work.getRequest({ ...org, requestId })).request;
+  const readSnapshot = async (stream: AsyncIterator<WatchQueueResponse>) => {
+    const requests = new Map<string, Request>();
+    for (;;) {
+      const { done, value } = await stream.next();
+      if (done) throw new Error("Expected a complete queue snapshot");
+      if (value.event.case === "snapshotComplete") return requests;
+      if (value.event.case === "request")
+        requests.set(value.event.value.requestId, value.event.value);
+    }
+  };
+  const transitions = [
+    [startingJob, RequestState.STARTING, RequestState.ENDED],
+    [MOCK_IDS.runningJob, RequestState.RUNNING, RequestState.ENDED],
+    [MOCK_IDS.queuedJob, RequestState.QUEUED, RequestState.CANCELED],
+  ] as const;
+  const endedBefore = await getRequest(MOCK_IDS.endedJob);
+  const live = work
+    .watchQueue(org, { timeoutMs: 5_000 })
+    [Symbol.asyncIterator]();
+  try {
+    const initial = await readSnapshot(live);
+    for (const [requestId, state] of transitions)
+      expect(initial.get(requestId)?.state).toBe(state);
+
+    await github.unlinkGitHubInstallation({
+      ...org,
+      installationId: MOCK_IDS.installation,
+    });
+
+    const ended = new Map<string, Request>();
+    for (const [requestId, , state] of transitions) {
+      const request = await getRequest(requestId);
+      if (!request) throw new Error(`Expected request ${requestId}`);
+      expect(request).toMatchObject({
+        state,
+        endReason: RequestEndReason.INTEGRATION_REMOVED,
+        endedAt: expect.any(Object),
+      });
+      ended.set(requestId, request);
+    }
+    expect(await getRequest(MOCK_IDS.endedJob)).toEqual(endedBefore);
+    expect(await getRequest(unrelatedJob)).toEqual(initial.get(unrelatedJob));
+
+    const updates: Request[] = [];
+    for (;;) {
+      const { done, value } = await live.next();
+      if (done) throw new Error("Expected queue updates after GitHub unlink");
+      if (
+        value.event.case === "runner" &&
+        value.event.value.runnerId === MOCK_IDS.warmRunner
+      )
+        break;
+      if (value.event.case === "request") updates.push(value.event.value);
+    }
+    expect(updates).toHaveLength(ended.size);
+    for (const update of updates) {
+      expect(update).toEqual(ended.get(update.requestId));
+      ended.delete(update.requestId);
+    }
+
+    const fresh = work
+      .watchQueue(org, { timeoutMs: 5_000 })
+      [Symbol.asyncIterator]();
+    try {
+      for (const [requestId] of transitions) initial.delete(requestId);
+      expect(await readSnapshot(fresh)).toEqual(initial);
+    } finally {
+      await fresh.return?.();
+    }
+  } finally {
+    await live.return?.();
+  }
+});
+
 test("unlinking a second GitHub installation leaves the original warm runner active", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
