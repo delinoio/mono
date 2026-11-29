@@ -71,6 +71,7 @@ type Fake struct {
 	released        map[string]int
 	claimsN         map[string]int
 	streams         map[int]chan string
+	closing         bool
 	nextID          int
 	pages           []Page
 	listCalls       []ListCall
@@ -87,11 +88,17 @@ func New(t testing.TB, key, pool string) *Fake {
 	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, failed: map[string]string{},
 		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]chan string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(func() {
-		f.DropStreams()
-		f.Server.Close()
-	})
+	t.Cleanup(f.close)
 	return f
+}
+
+func (f *Fake) close() {
+	f.mu.Lock()
+	f.closing = true
+	f.dropStreamsLocked()
+	f.mu.Unlock()
+
+	f.Server.Close()
 }
 
 func (f *Fake) authorized(r *http.Request) bool {
@@ -250,8 +257,13 @@ func (f *Fake) stream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusGone, map[string]string{"code": "cursor_expired"})
 		return
 	}
-	ch := make(chan string, 64)
 	f.mu.Lock()
+	if f.closing {
+		f.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
+		return
+	}
+	ch := make(chan string, 64)
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = ch
@@ -350,6 +362,10 @@ func (f *Fake) Announce(id string, createdAtMs int64) {
 func (f *Fake) DropStreams() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.dropStreamsLocked()
+}
+
+func (f *Fake) dropStreamsLocked() {
 	for id, ch := range f.streams {
 		close(ch)
 		delete(f.streams, id)
