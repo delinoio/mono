@@ -1064,6 +1064,69 @@ test("dev session states override includeEnded and respect owner and profile fil
   expect(otherProfile.devSessions).toEqual([]);
 });
 
+test("dev sessions use the current name of their runner profile", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            devSessionId: "different-profile-session",
+            runnerProfileId: MOCK_IDS.linuxProfile,
+            runnerProfileName: "linux-build",
+            state: RequestState.ENDED,
+          },
+          {
+            devSessionId: "missing-profile-session",
+            runnerProfileId: "missing-profile",
+            runnerProfileName: "former-profile",
+            state: RequestState.ENDED,
+          },
+        ],
+      },
+    ],
+  });
+  const profiles = createClient(RunnerProfileService, transport);
+  const sessions = createClient(DevSessionService, transport);
+
+  await profiles.updateRunnerProfile({
+    organizationId,
+    runnerProfileId: MOCK_IDS.devProfile,
+    profile: { name: "windows-dev-renamed" },
+    updateMask: { paths: ["name"] },
+  });
+
+  const { devSessions } = await sessions.listDevSessions({
+    organizationId,
+    includeEnded: true,
+  });
+  expect(
+    Object.fromEntries(
+      devSessions.map((session) => [
+        session.devSessionId,
+        session.runnerProfileName,
+      ]),
+    ),
+  ).toEqual({
+    [MOCK_IDS.queuedDev]: "windows-dev-renamed",
+    [MOCK_IDS.devSessionOther]: "windows-dev-renamed",
+    "different-profile-session": "linux-build",
+    "missing-profile-session": "former-profile",
+  });
+  const { devSession } = await sessions.getDevSession({
+    organizationId,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  expect(devSession?.runnerProfileName).toBe("windows-dev-renamed");
+
+  const deleted = await sessions.deleteDevSession({
+    organizationId,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  expect(deleted.devSession?.runnerProfileName).toBe("windows-dev-renamed");
+});
+
 test("listing personal API keys reports expiry at the current time", async () => {
   const issuedAt = Date.UTC(2026, 0, 1);
   const expiresAt = timestampFromMs(issuedAt + 2_250);
