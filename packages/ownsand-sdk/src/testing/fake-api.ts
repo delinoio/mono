@@ -8,6 +8,7 @@ import {
   toBinary,
 } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { codeToHttpStatus } from "@connectrpc/connect/protocol-connect";
 import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
@@ -90,18 +91,6 @@ for (const service of SERVICES) {
 
 /** Thrown by a unary handler to make fetch reject (a lost response). */
 export class LostResponse extends Error {}
-
-const HTTP_STATUS: Partial<Record<Code, number>> = {
-  [Code.InvalidArgument]: 400,
-  [Code.Unauthenticated]: 401,
-  [Code.PermissionDenied]: 403,
-  [Code.NotFound]: 404,
-  [Code.AlreadyExists]: 409,
-  [Code.FailedPrecondition]: 412,
-  [Code.ResourceExhausted]: 429,
-  [Code.Unavailable]: 503,
-  [Code.DeadlineExceeded]: 504,
-};
 
 const CODE_NAMES: Record<number, string> = {
   [Code.Canceled]: "canceled",
@@ -399,7 +388,7 @@ export class FakeApi {
 
   #unaryError(error: ConnectError): Response {
     return new Response(JSON.stringify(errorJson(error)), {
-      status: HTTP_STATUS[error.code] ?? 500,
+      status: codeToHttpStatus(error.code),
       headers: { "content-type": "application/json" },
     });
   }

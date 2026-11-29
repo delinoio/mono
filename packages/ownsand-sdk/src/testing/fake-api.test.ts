@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "@rstest/core";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
   GetSandboxRequestSchema,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { Disconnect, Eof, Hang, Sleep, Trickle } from "./fake-api.ts";
+import {
+  Disconnect,
+  Eof,
+  FakeApi,
+  Hang,
+  ownsandError,
+  Sleep,
+  Trickle,
+} from "./fake-api.ts";
 import { ev, execMsg, setup } from "./harness.ts";
 import { VirtualClock } from "./virtual-clock.ts";
 
@@ -17,8 +27,8 @@ const REQUEST_BODY = new Uint8Array([0, 0, 0, 0, 0]);
 const GET_SANDBOX_URL = `https://ownsand.api.test/${SandboxService.typeName}/GetSandbox`;
 
 /** Calls GetSandbox with an empty request, a valid empty message. */
-function getSandbox(h: ReturnType<typeof setup>, signal?: AbortSignal) {
-  return h.api.fetch(GET_SANDBOX_URL, {
+function getSandbox({ api }: { api: FakeApi }, signal?: AbortSignal) {
+  return api.fetch(GET_SANDBOX_URL, {
     method: "POST",
     headers: { "content-type": "application/proto" },
     body: new Uint8Array(0),
@@ -67,6 +77,83 @@ async function open(h: ReturnType<typeof setup>) {
   };
   return { controller, reader, readFrame, readEndStream };
 }
+
+describe("FakeApi unary errors", () => {
+  const cases: [Code, number, string][] = [
+    [Code.Canceled, 499, "canceled"],
+    [Code.Unknown, 500, "unknown"],
+    [Code.InvalidArgument, 400, "invalid_argument"],
+    [Code.DeadlineExceeded, 504, "deadline_exceeded"],
+    [Code.NotFound, 404, "not_found"],
+    [Code.AlreadyExists, 409, "already_exists"],
+    [Code.PermissionDenied, 403, "permission_denied"],
+    [Code.ResourceExhausted, 429, "resource_exhausted"],
+    [Code.FailedPrecondition, 400, "failed_precondition"],
+    [Code.Aborted, 409, "aborted"],
+    [Code.OutOfRange, 400, "out_of_range"],
+    [Code.Unimplemented, 501, "unimplemented"],
+    [Code.Internal, 500, "internal"],
+    [Code.Unavailable, 503, "unavailable"],
+    [Code.DataLoss, 500, "data_loss"],
+    [Code.Unauthenticated, 401, "unauthenticated"],
+  ];
+
+  test.each(cases)(
+    "maps Connect error code %s to HTTP %s with wire name %s",
+    async (code, status, wireName) => {
+      const api = new FakeApi(new VirtualClock());
+      api.unary(SandboxService, "GetSandbox", () => {
+        throw new ConnectError("fixture error", code);
+      });
+
+      const response = await getSandbox({ api });
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        code: wireName,
+        message: "fixture error",
+      });
+    },
+  );
+
+  test("returns HTTP 501 for a unary route without a fixture handler", async () => {
+    const api = new FakeApi(new VirtualClock());
+
+    const response = await getSandbox({ api });
+
+    expect(response.status).toBe(501);
+    expect(await response.json()).toMatchObject({ code: "unimplemented" });
+  });
+
+  test("preserves the encoded OwnSand error detail", async () => {
+    const api = new FakeApi(new VirtualClock());
+    api.unary(SandboxService, "GetSandbox", () => {
+      throw ownsandError(Code.Aborted, "retry", { retryAfterMs: 1250 });
+    });
+
+    const response = await getSandbox({ api });
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      code: "aborted",
+      message: "retry",
+      details: [
+        { type: ErrorDetailSchema.typeName, value: expect.any(String) },
+      ],
+    });
+    expect(
+      fromBinary(
+        ErrorDetailSchema,
+        Buffer.from(body.details[0].value, "base64"),
+      ),
+    ).toMatchObject({
+      code: Code.Aborted,
+      message: "retry",
+      retryAfter: { seconds: 1n, nanos: 250_000_000 },
+    });
+  });
+});
 
 describe("VirtualClock", () => {
   test("preserves both overlapping advances without timers", async () => {
