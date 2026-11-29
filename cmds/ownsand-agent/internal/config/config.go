@@ -221,8 +221,12 @@ func FromEnv(lookup Lookup) (Config, error) {
 		v, _ := lookup(name)
 		return strings.TrimSpace(v)
 	}
+	stateDir, _ := lookup(EnvStateDir)
+	if strings.TrimSpace(stateDir) == "" {
+		stateDir = DefaultStateDir()
+	}
 	cfg := Config{
-		StateDir:           get(EnvStateDir),
+		StateDir:           stateDir,
 		APIURLOverride:     get(EnvAPIURL),
 		GuestBinary:        get(EnvGuestBinary),
 		ReleaseManifestURL: get(EnvReleaseManifestURL),
@@ -230,9 +234,6 @@ func FromEnv(lookup Lookup) (Config, error) {
 		FirecrackerBinary:  get(EnvFirecrackerBinary),
 		LinuxKernel:        get(EnvLinuxKernel),
 		LinuxRootfs:        get(EnvLinuxRootfs),
-	}
-	if cfg.StateDir == "" {
-		cfg.StateDir = DefaultStateDir()
 	}
 	if cfg.ReleaseManifestURL == "" {
 		cfg.ReleaseManifestURL = DefaultReleaseManifestURL
