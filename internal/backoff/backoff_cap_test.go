@@ -3,6 +3,7 @@
 package backoff
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -46,5 +47,39 @@ func TestBackoffStandardRelayTiming(t *testing.T) {
 	b.Reset()
 	if d := b.Next(); d < 160*time.Millisecond || d > 200*time.Millisecond {
 		t.Fatalf("delay after reset %v outside 160ms-200ms", d)
+	}
+}
+
+func TestBackoffDurationOverflow(t *testing.T) {
+	t.Parallel()
+
+	const maxDelay = time.Duration(math.MaxInt64)
+	for _, tc := range []struct {
+		name  string
+		steps []time.Duration
+	}{
+		{name: "above half", steps: []time.Duration{1 << 62, maxDelay}},
+		{name: "at half", steps: []time.Duration{maxDelay / 2, maxDelay - 1, maxDelay}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := Backoff{Min: tc.steps[0], Max: maxDelay}
+			checkStep := func(step time.Duration) {
+				t.Helper()
+				if delay := b.Next(); delay < step-step/5 || delay > step {
+					t.Fatalf("Next() = %v, want delay in [%v, %v]", delay, step-step/5, step)
+				}
+				if atMax := b.AtMax(); atMax != (step == maxDelay) {
+					t.Fatalf("AtMax() = %t at step %v", atMax, step)
+				}
+			}
+			for _, step := range tc.steps {
+				checkStep(step)
+			}
+			for range 3 {
+				checkStep(maxDelay)
+			}
+			b.Reset()
+			checkStep(b.Min)
+		})
 	}
 }
