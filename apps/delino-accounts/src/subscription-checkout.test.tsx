@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import {
   ACCOUNT_ID,
+  ADMIN,
   addBillingAccounts,
   createFakeApi,
   numbered,
 } from "./testing/fake-api.ts";
+import type { Checkout } from "./paddle.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
 
@@ -127,5 +131,53 @@ describe("subscription checkout", () => {
     await goTo(secondId);
     await settle(60);
     expect(checkout.signals[0]?.aborted).toBe(true);
+  });
+
+  test("ignores a stale opening error after a fresh checkout starts", async () => {
+    const { api } = startableApi();
+    api.userId = ADMIN;
+    const member = api.accounts
+      .get(ACCOUNT_ID)!
+      .members.find((member) => member.userId === ADMIN)!;
+    let failOpening!: (error: ConnectError) => void;
+    const firstOpening = new Promise<void>((_resolve, reject) => {
+      failOpening = reject;
+    });
+    const signals: (AbortSignal | undefined)[] = [];
+    const checkout: Checkout = {
+      async open(_transaction, _onClosed, signal) {
+        signals.push(signal);
+        if (signals.length === 1) await firstOpening;
+      },
+    };
+    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    await startSubscription();
+    expect(signals).toHaveLength(1);
+
+    async function refreshRole(role: BillingAccountRole, label: string) {
+      member.role = role;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await screen.findByText(`Your role: ${label}`);
+    }
+
+    await refreshRole(BillingAccountRole.VIEWER, "Viewer");
+    expect(signals[0]?.aborted).toBe(true);
+    await refreshRole(BillingAccountRole.ADMIN, "Admin");
+    expect(signals).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Continue checkout" }),
+      );
+    });
+    await settle();
+    expect(signals).toHaveLength(2);
+    expect(signals[1]?.aborted).toBe(false);
+
+    await act(async () => {
+      failOpening(new ConnectError("down", Code.Unavailable));
+    });
+    expect(screen.queryByText(/Delino Accounts is not available/)).toBeNull();
   });
 });
