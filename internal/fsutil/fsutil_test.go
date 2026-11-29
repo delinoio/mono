@@ -645,7 +645,9 @@ func TestWriteTarContextStopsInsideALargeFile(t *testing.T) {
 
 func TestWriteTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 	src := t.TempDir()
-	os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o600)
+	if err := os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write fixture file: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var buf bytes.Buffer
@@ -705,11 +707,30 @@ func TestReadTarContextStopsInsideALargeFile(t *testing.T) {
 }
 
 func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
+	const fixtureName = "f"
+	const fixtureContent = "x"
 	src := t.TempDir()
-	os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o600)
+	if err := os.WriteFile(filepath.Join(src, fixtureName), []byte(fixtureContent), 0o600); err != nil {
+		t.Fatalf("write fixture file: %v", err)
+	}
 	var archive bytes.Buffer
 	if err := WriteTar(&archive, src); err != nil {
 		t.Fatal(err)
+	}
+	reader := tar.NewReader(bytes.NewReader(archive.Bytes()))
+	header, err := reader.Next()
+	if err != nil {
+		t.Fatalf("read fixture tar header: %v", err)
+	}
+	if header.Name != fixtureName {
+		t.Fatalf("fixture tar entry name = %q, want %q", header.Name, fixtureName)
+	}
+	content, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read fixture tar entry: %v", err)
+	}
+	if string(content) != fixtureContent {
+		t.Fatalf("fixture tar entry content = %q, want %q", content, fixtureContent)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -717,7 +738,11 @@ func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 	if err := ReadTarContext(ctx, &archive, dir); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ReadTarContext error = %v, want context.Canceled", err)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read extraction destination: %v", err)
+	}
+	if len(entries) != 0 {
 		t.Fatalf("extracted %d entries for a cancelled context", len(entries))
 	}
 }
