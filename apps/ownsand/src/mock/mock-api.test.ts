@@ -47,6 +47,85 @@ import {
 } from "./mock-api.ts";
 import { walkFixturePages } from "./walk-fixture-pages.ts";
 
+describe("mock read UUID case variants", () => {
+  const organizationId = MOCK_IDS.acme;
+  const sandboxId = MOCK_IDS.runningSandbox;
+  const upperOrganizationId = organizationId.toUpperCase();
+  const upperSandboxId = sandboxId.toUpperCase();
+  const missingId = "0193A000-0000-7000-8000-0000000000FF";
+  const missingOrganization = {
+    code: Code.NotFound,
+    rawMessage: "organization not found",
+  };
+
+  test("returns the same organization and caller role for both spellings", async () => {
+    const client = createClient(OrganizationService, createMockTransport());
+    const lower = await client.getOrganization({ organizationId });
+    expect(lower.organization).toMatchObject({
+      organizationId,
+      callerRole: Role.OWNER,
+    });
+    await expect(
+      client.getOrganization({ organizationId: upperOrganizationId }),
+    ).resolves.toEqual(lower);
+  });
+
+  test("returns the same sandbox when either or both IDs use uppercase", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const lower = await client.getSandbox({ organizationId, sandboxId });
+    expect(lower.sandbox).toMatchObject({ organizationId, sandboxId });
+
+    for (const request of [
+      { organizationId: upperOrganizationId, sandboxId },
+      { organizationId, sandboxId: upperSandboxId },
+      { organizationId: upperOrganizationId, sandboxId: upperSandboxId },
+    ]) {
+      await expect(client.getSandbox(request)).resolves.toEqual(lower);
+    }
+  });
+
+  test("retains not found responses for missing UUIDs", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+
+    await expect(
+      organizations.getOrganization({ organizationId: missingId }),
+    ).rejects.toMatchObject(missingOrganization);
+    await expect(
+      sandboxes.getSandbox({
+        organizationId: missingId,
+        sandboxId: upperSandboxId,
+      }),
+    ).rejects.toMatchObject(missingOrganization);
+    await expect(
+      sandboxes.getSandbox({
+        organizationId: upperOrganizationId,
+        sandboxId: missingId,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.NotFound,
+      rawMessage: "sandbox not found",
+    });
+  });
+
+  test("requires organization membership for both reads", async () => {
+    const transport = createMockTransport({ userId: "user-outside-acme" });
+    const organizations = createClient(OrganizationService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+
+    await expect(
+      organizations.getOrganization({ organizationId: upperOrganizationId }),
+    ).rejects.toMatchObject(missingOrganization);
+    await expect(
+      sandboxes.getSandbox({
+        organizationId: upperOrganizationId,
+        sandboxId: upperSandboxId,
+      }),
+    ).rejects.toMatchObject(missingOrganization);
+  });
+});
+
 describe("mock template deletion", () => {
   const organizationId = MOCK_IDS.acme;
   const unknownTemplateId = "0193a000-0000-7000-8000-0000000000ff";
