@@ -467,6 +467,68 @@ describe("watchQueue", () => {
     },
   );
 
+  test("ends after a successful consumer return", async () => {
+    const clock = new RecordingClock();
+    const { caller, counts } = recordingCaller(
+      firstRequest,
+      () => bufferedRequest,
+    );
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    expect((await events.next()).value).toMatchObject({
+      kind: WatchQueueEventKind.Request,
+    });
+    expect(await events.return()).toEqual({ done: true, value: undefined });
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  test("rejects with the upstream close error on consumer return", async () => {
+    const clock = new RecordingClock();
+    const error = new ConnectError("close failed", Code.Unavailable);
+    const { caller, counts } = recordingCaller(
+      firstRequest,
+      () => bufferedRequest,
+      () => {
+        throw error;
+      },
+    );
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    expect((await events.next()).value).toMatchObject({
+      kind: WatchQueueEventKind.Request,
+    });
+    await expect(events.return()).rejects.toBe(error);
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  test("rejects with the upstream close error on early loop exit", async () => {
+    const clock = new RecordingClock();
+    const error = new ConnectError("close failed", Code.Unavailable);
+    const { caller, counts } = recordingCaller(
+      firstSnapshot,
+      () => bufferedRequest,
+      () => {
+        throw error;
+      },
+    );
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    const consumeFirstEvent = async () => {
+      for await (const event of events) {
+        expect(event.kind).toBe(WatchQueueEventKind.SnapshotComplete);
+        break;
+      }
+    };
+    await expect(consumeFirstEvent()).rejects.toBe(error);
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
+    expect(clock.sleeps).toEqual([]);
+  });
+
   test.each(
     [
       { response: firstRequest, kind: WatchQueueEventKind.Request },
