@@ -81,6 +81,7 @@ test("fails before it releases the blocked command", async (t) => {
   if (commandExits) {
     assert.equal(child.exitCode, 3);
     assert.equal(child.stdout.readableEnded, false);
+    assert.equal(await child.kill(), false);
   }
   assert.fail("deliberate failure before release");
 });
@@ -178,6 +179,7 @@ test(
 
     await once(child.stdout, "data", { signal: t.signal });
     signalGroup("SIGKILL");
+    assert.equal(await child.kill(), false);
 
     await assert.rejects(done, /Fixture process owner disconnected/);
     await assert.rejects(reap(), /Fixture process owner disconnected/);
