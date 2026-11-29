@@ -409,6 +409,7 @@ describe("brand colors", () => {
     return {
       ...state,
       label: [label.r, label.g, label.b, label.a].join(","),
+      buttonStopAlphas: stops.map((stop) => stop.a),
       buttonLabelLowest:
         buttonLabelLowest ??
         (await readHeroBackdrop(
@@ -425,6 +426,15 @@ describe("brand colors", () => {
           label,
         )),
     };
+  };
+
+  const expectOpaqueHeroButtonStops = (alphas: number[], phase: string) => {
+    for (const [index, alpha] of alphas.entries()) {
+      expect(
+        alpha,
+        `Hero button gradient stop ${index + 1} opacity (${phase})`,
+      ).toBe(1);
+    }
   };
 
   const readHeroBackdrop = async (
@@ -834,6 +844,7 @@ describe("brand colors", () => {
       const hero = await readHeroButtonContrast({ app, browser });
 
       expect(hero.label).toBe("255,255,255,1");
+      expectOpaqueHeroButtonStops(hero.buttonStopAlphas, "rest");
       expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
     });
 
@@ -873,9 +884,16 @@ describe("brand colors", () => {
       const left = await readHero();
       expect(left.buttonHovered).toBe(false);
 
-      for (const state of [rest, entering, hovered, leaving, left]) {
+      for (const [phase, state] of Object.entries({
+        rest,
+        entering,
+        hovered,
+        leaving,
+        left,
+      })) {
         expect(state.label).toBe("255,255,255,1");
         expect(state.buttonOpacity).toBe(1);
+        expectOpaqueHeroButtonStops(state.buttonStopAlphas, phase);
         expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonTransition).toBe("box-shadow");
       }
