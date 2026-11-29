@@ -138,11 +138,6 @@ func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExit
 	return out.String(), exited
 }
 
-func execSucceeded(exited *ownsandv1.ExecExited) bool {
-	code, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode)
-	return ok && code != nil && code.ExitCode == 0
-}
-
 // hostLANAddress returns an IPv4 address of a host interface that is not
 // loopback or link-local, which the OUTBOUND policy must block.
 func hostLANAddress() string {
@@ -241,8 +236,8 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 		t.Helper()
 		out, ex := e.exec(sandboxID, "/bin/cat", "/sys/block/sda/size")
 		sectors, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if ex == nil || ex.GetExitCode() != 0 || err != nil || sectors != (2<<30)/512 {
-			t.Fatalf("sandbox %s disk sectors = %q, want %d", sandboxID, out, (2<<30)/512)
+		if !execSucceeded(ex) || err != nil || sectors != (2<<30)/512 {
+			t.Fatalf("sandbox %s disk sectors = %q, exit %v, want %d with a zero exit code", sandboxID, out, ex, (2<<30)/512)
 		}
 	}
 
