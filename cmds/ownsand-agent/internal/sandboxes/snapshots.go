@@ -495,8 +495,8 @@ func (m *Manager) snapshotReleaser(snap *snapshot) func() {
 	}
 }
 
-// SetSnapshotRemovalHookForTest installs a hook that runs before the removal
-// of a stored snapshot copy deletes anything. The hook may block to hold the
+// SetSnapshotRemovalHookForTest installs a hook that runs before stored or
+// canceled snapshot files are removed. The hook may block to hold the
 // removal at that point; a non-nil error fails the removal as a failed
 // deletion of the directory would, and leaves the copy untouched. Pass nil to
 // remove the hook.
@@ -532,22 +532,24 @@ func (m *Manager) SetSnapshotImportWaiterHookForTest(hook func(id string)) {
 
 // removeSnapshot deletes the stored record and content of a snapshot.
 func (m *Manager) removeSnapshot(id string) error {
-	m.hookMu.Lock()
-	hook := m.removalHook
-	m.hookMu.Unlock()
-	var err error
-	if hook != nil {
-		err = hook(id)
-	}
-	if err == nil {
-		err = m.st.DeleteSnapshot(id)
-	}
-	if err != nil {
+	if err := m.removeSnapshotFiles(id); err != nil {
 		m.logger.Error("snapshot delete failed", "snapshot_id", id, "error", err)
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot could not be deleted")
 	}
 	m.logger.Info("snapshot deleted", "snapshot_id", id)
 	return nil
+}
+
+func (m *Manager) removeSnapshotFiles(id string) error {
+	m.hookMu.Lock()
+	hook := m.removalHook
+	m.hookMu.Unlock()
+	if hook != nil {
+		if err := hook(id); err != nil {
+			return err
+		}
+	}
+	return m.st.DeleteSnapshot(id)
 }
 
 // removeSnapshotEntry removes the stored record and content of snap and then
