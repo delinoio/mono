@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -80,7 +81,7 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 		fmt.Fprintf(stderr, "sandcrew-bridge: bridge.log: %v\n", err)
 	} else {
 		defer file.Close()
-		logWriter = io.MultiWriter(stderr, file)
+		logWriter = logWriters{stderr: stderr, file: file}
 	}
 	logger, shutdownLogs := logging.New(logWriter, slog.LevelInfo)
 	defer shutdownLogs()
@@ -106,6 +107,23 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 	})
 	logger.Info("bridge exiting", "exit_code", int(code))
 	return code
+}
+
+// logWriters attempts both writes so a failure in one sink cannot skip the other.
+type logWriters struct {
+	stderr io.Writer
+	file   io.Writer
+}
+
+func (w logWriters) Write(p []byte) (int, error) {
+	stderrN, stderrErr := w.stderr.Write(p)
+	fileN, fileErr := w.file.Write(p)
+	n := min(stderrN, fileN)
+	err := errors.Join(stderrErr, fileErr)
+	if n < len(p) && err == nil {
+		err = io.ErrShortWrite
+	}
+	return n, err
 }
 
 func guestOS(goos string) sandcrewv1.GuestOs {
