@@ -161,6 +161,63 @@ func TestWriteDevSessionFileFinalization(t *testing.T) {
 	}
 }
 
+func TestWriteDevSessionFileIgnoresModeOnWindows(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("tests the Windows read-only file attribute")
+	}
+
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("write test").GetOrganizationId()
+	workspace := t.TempDir()
+	profile := s.AddDevSessionProfile(org, "write", sandrunv1.GuestOs_GUEST_OS_WINDOWS, workspace)
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	session, err := client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const name = "out.bin"
+	write := func(mode uint32) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
+		return client.WriteDevSessionFile(t.Context(), listTestRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: org, DevSessionId: session.Msg.GetDevSession().GetDevSessionId(),
+			WriteId: "write", Path: name, Data: []byte("x"), Mode: mode, Final: true,
+		}))
+	}
+	res, err := write(0o444)
+	if err != nil || !res.Msg.GetFinished() || res.Msg.GetSizeBytes() != 1 {
+		t.Fatalf("final write returned %v, %v, want a finished write of 1 byte", res, err)
+	}
+
+	destination := filepath.Join(workspace, name)
+	requireFixtureFile(t, destination, "x", 0)
+	info, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Errorf("published file has mode %v, want the owner-write bit", info.Mode())
+	}
+	file, err := os.OpenFile(destination, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	replay, err := write(0o444)
+	if err != nil || !proto.Equal(replay.Msg, res.Msg) {
+		t.Fatalf("final retry returned %v, %v, want %v", replay, err, res.Msg)
+	}
+	if _, err := write(0o644); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("final retry with a different mode returned %v, want failed_precondition", err)
+	}
+}
+
 func writeFixtureFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
