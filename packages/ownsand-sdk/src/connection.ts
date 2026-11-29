@@ -9,6 +9,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
+import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import {
   AttachExecResponseSchema,
   ExecResponseSchema,
@@ -350,9 +351,14 @@ function callbackFailureMessage(error: unknown): string {
  * Settles with the promise or rejects with the abort reason of the signal,
  * whichever comes first. The single abort listener is removed on settlement,
  * and a later rejection of the losing promise is swallowed so that it does
- * not surface as an unhandled rejection.
+ * not surface as an unhandled rejection. A late value can be discarded
+ * asynchronously without delaying the abort.
  */
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+function raceAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  discard?: (value: T) => Promise<void>,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
       signal.removeEventListener("abort", onAbort);
@@ -361,6 +367,11 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     signal.addEventListener("abort", onAbort);
     promise.then(
       (value) => {
+        if (signal.aborted) {
+          onAbort();
+          void discard?.(value).catch(() => {});
+          return;
+        }
         signal.removeEventListener("abort", onAbort);
         resolve(value);
       },
@@ -654,13 +665,27 @@ export function guardedFetch(
         : input instanceof URL
           ? input.href
           : input.url;
-    if (new URL(url).origin !== options.origin) {
+    const { origin, pathname } = new URL(url);
+    if (origin !== options.origin) {
       throw new TypeError("request to an origin other than the API origin");
     }
     const headers = new Headers(init?.headers);
     const activityId = headers.get(ACTIVITY_HEADER);
     headers.delete(ACTIVITY_HEADER);
-    const response = await options.fetch(url, { ...init, headers });
+    // Bound relay waits here so their existing deadline and retry handlers
+    // can run even when a custom fetch ignores the signal.
+    const relayCall =
+      pathname.startsWith(`/${RelayService.typeName}/`) ||
+      pathname ===
+        `/${DataPathService.typeName}/${DataPathService.method.authorizeRelay.name}`;
+    const signal = relayCall ? init?.signal : undefined;
+    signal?.throwIfAborted();
+    const pending = options.fetch(url, { ...init, headers });
+    const response = await (signal
+      ? raceAbort(pending, signal, async (lateResponse) => {
+          await lateResponse.body?.cancel();
+        })
+      : pending);
     if (activityId === null || response.body === null) {
       return response;
     }

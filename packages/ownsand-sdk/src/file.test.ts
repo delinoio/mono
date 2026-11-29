@@ -784,6 +784,32 @@ describe("file write", () => {
     },
   );
 
+  test("retries the same chunk when the write deadline expires before headers", async () => {
+    const writes: RequestInit[] = [];
+    const h = setup({
+      fetch: (input, init): Promise<Response> => {
+        if (String(input).endsWith("/WriteFile")) {
+          writes.push(init!);
+          if (writes.length === 1) return new Promise<Response>(() => {});
+        }
+        return h.api.fetch(input, init);
+      },
+    });
+    h.api.unary(RelayService, "WriteFile", acknowledge);
+
+    const outcome = h.client.sandbox(SANDBOX).writeFile("/f", "x");
+    await h.clock.advance(Timing.writeAttemptDeadlineMs - 1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.signal?.aborted).toBe(false);
+
+    await expect(h.clock.run(outcome)).resolves.toMatchObject({
+      sizeBytes: 1n,
+    });
+    expect(writes).toHaveLength(2);
+    expect(writes[0]?.signal?.reason).toBeInstanceOf(AttemptDeadlineError);
+    expect(writes[1]?.body).toEqual(writes[0]?.body);
+  });
+
   test("cancels an attempt without a response at the SDK-side deadline and retries it", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", async (req, call) => {
