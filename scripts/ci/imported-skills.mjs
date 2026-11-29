@@ -41,6 +41,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isWorkspaceCli } from "./workspace-node.mjs";
 
 export const SkillsDirectory = ".agents/skills";
 export const LockFile = "skills-lock.json";
@@ -493,9 +494,6 @@ export function main(
   return 0;
 }
 
-if (
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (isWorkspaceCli(import.meta)) {
   process.exitCode = main(process.argv.slice(2));
 }
