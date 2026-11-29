@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import type { DescService } from "@bufbuild/protobuf";
+import { isMessage, type DescService } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
@@ -17,6 +17,8 @@ import {
   SnapshotExportState,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
+import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
+import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 
 /**
  * The ListOrganizations request of the console. The control plane returns 50
@@ -28,6 +30,26 @@ export const LIST_ORGANIZATIONS_REQUEST = {
   pageSize: 200,
   pageToken: "",
 } as const;
+
+// Reject incomplete details before React Query can cache them as successes.
+const requireDetail: Interceptor = (next) => async (request) => {
+  const response = await next(request);
+  if (response.stream) return response;
+
+  const message = response.message;
+  if (
+    (isMessage(message, GetSandboxResponseSchema) &&
+      message.sandbox === undefined) ||
+    (isMessage(message, GetDeviceResponseSchema) &&
+      message.device === undefined)
+  ) {
+    throw new ConnectError(
+      `${response.method.name} omitted its detail`,
+      Code.Internal,
+    );
+  }
+  return response;
+};
 
 /**
  * The Connect transport of the console: binary Connect protocol to the
@@ -54,7 +76,7 @@ export function createApiTransport(
   return createConnectTransport({
     baseUrl: origin,
     useBinaryFormat: true,
-    interceptors: [auth],
+    interceptors: [auth, requireDetail],
   });
 }
 
