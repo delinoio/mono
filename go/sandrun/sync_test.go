@@ -3559,6 +3559,16 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 		}
 	})
 
+	mustWrite(filepath.Join(ws, "empty"), "", 0o644)
+	empty := filepath.Join(local, "empty")
+	res, err = c.Download(ctx, DownloadParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "empty", LocalPath: empty})
+	if err != nil || res.Directory || res.Files != 1 || res.Bytes != 0 {
+		t.Fatalf("empty file download = %+v, %v", res, err)
+	}
+	if info, err := os.Stat(empty); err != nil || info.Size() != 0 {
+		t.Fatalf("empty file info = %v, %v", info, err)
+	}
+
 	_, err = c.Download(ctx, DownloadParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "missing", LocalPath: filepath.Join(local, "x")})
 	if connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("missing guest path = %v", err)
@@ -3589,6 +3599,58 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 	}
 	if srv.Calls("/delino.sandrun.v1.DevSessionService/ReadDevSessionFile") != reads {
 		t.Fatal("a download over the limit read the file")
+	}
+}
+
+func TestDownloadProbeSizeFailure(t *testing.T) {
+	needPOSIX(t)
+	bin := t.TempDir()
+	const diagnostic = "fixture wc failure"
+	const wc = `#!/bin/sh
+if [ -d "$SANDRUN_DOWNLOAD_PATH" ] && [ ! -s "$SANDRUN_DOWNLOAD_ARCHIVE" ]; then
+  exit 99
+fi
+printf '%s\n' 'fixture wc failure' >&2
+exit 7
+`
+	if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(wc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, posixGuestOS())
+	ws := ds.GetWorkspacePath()
+	if err := os.Mkdir(filepath.Join(ws, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "file"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"file", "dir"} {
+		t.Run(name, func(t *testing.T) {
+			probe, err := c.runGuest(t.Context(), ds, opProbe, map[string]string{
+				guestEnvPath: filepath.Join(ws, name), guestEnvDLArchive: filepath.Join(t.TempDir(), "probe.tar"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if probe.exitCode == 0 || len(probe.stdout) != 0 || strings.TrimSpace(string(probe.stderr)) != diagnostic {
+				t.Fatalf("probe exit = %d, stdout = %q, stderr = %q", probe.exitCode, probe.stdout, probe.stderr)
+			}
+
+			dest := filepath.Join(t.TempDir(), "result")
+			res, err := c.Download(t.Context(), DownloadParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: name, LocalPath: dest})
+			if res != nil || connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), diagnostic) {
+				t.Fatalf("failed download = %+v, %v", res, err)
+			}
+			if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed download destination stat = %v", err)
+			}
+			if matches, err := filepath.Glob(ws + ".sandrun-download-*"); err != nil || len(matches) != 0 {
+				t.Fatalf("remaining guest archives = %v, %v", matches, err)
+			}
+		})
 	}
 }
 
