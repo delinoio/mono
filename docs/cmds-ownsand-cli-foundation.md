@@ -97,7 +97,7 @@ The device agent has its own commands; the [agent contract](cmds-ownsand-agent-f
 ## Security
 
 - The CLI never prints stored tokens or API keys, except a new secret once at issue time.
-- The CLI sends its API key and its Logto tokens only to the configured API origin, which also serves the relay, and the Logto tenant.
+- The CLI sends its API key and its Logto tokens only to the configured API origin, to the relay origin that `AuthorizeRelay` returns for a relay operation (the relay host `https://ownsand-relay.api.delino.io` in production, under the origin rules of the [Go SDK](packages-ownsand-sdk-foundation.md#data-path)), and to the Logto tenant.
 
 ## Logging
 

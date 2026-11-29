@@ -299,9 +299,14 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 		logger.Error("read agent state failed", "error", err)
 		return exitError, false
 	}
-	apiURL := agentState.APIURL
+	apiURL, migrated := config.RunAPIURL(agentState.APIURL)
 	if cfg.APIURLOverride != "" {
-		apiURL = cfg.APIURLOverride
+		apiURL, migrated = cfg.APIURLOverride, false
+	}
+	if migrated {
+		// The saved origin is the legacy API host, which may be behind an
+		// HTTP proxy; connect to the relay host instead (config.RunAPIURL).
+		logger.Info("control plane origin replaced", "saved_origin", agentState.APIURL, "origin", apiURL)
 	}
 	cp, err := cpclient.New(apiURL, nil)
 	if err != nil {

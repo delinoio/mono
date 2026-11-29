@@ -69,17 +69,24 @@ function splitWrittenOrigin(raw: string): [authority: string, tail: string] {
   return [afterScheme.slice(0, authorityEnd), afterScheme.slice(authorityEnd)];
 }
 
+/** Why a written value is not an acceptable http or https origin. */
+enum OriginDefect {
+  InvalidUrl = "invalid_url",
+  Credentials = "credentials",
+  Scheme = "scheme",
+  PathQueryFragment = "path_query_fragment",
+}
+
 /**
- * Validates an API origin and returns it in canonical form. It must be an
- * http or https origin without credentials, path, query or fragment.
+ * Parses an http or https origin without credentials, path, query or
+ * fragment. It returns the parsed URL or the first defect of the value.
  */
-export function resolveApiOrigin(value: string | undefined): string {
-  const raw = value === undefined || value === "" ? DEFAULT_API_ORIGIN : value;
+function parseHttpOrigin(raw: string): URL | OriginDefect {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new OwnSandConfigError("origin is not a valid URL");
+    return OriginDefect.InvalidUrl;
   }
   const isHttp = url.protocol === "https:" || url.protocol === "http:";
   const [authority, tail] = splitWrittenOrigin(raw);
@@ -88,10 +95,10 @@ export function resolveApiOrigin(value: string | undefined): string {
     url.password !== "" ||
     (isHttp && authority.includes("@"))
   ) {
-    throw new OwnSandConfigError("origin must not contain credentials");
+    return OriginDefect.Credentials;
   }
   if (!isHttp) {
-    throw new OwnSandConfigError("origin must use http or https");
+    return OriginDefect.Scheme;
   }
   if (
     url.pathname !== "/" ||
@@ -101,9 +108,74 @@ export function resolveApiOrigin(value: string | undefined): string {
     raw.includes("#") ||
     (tail !== "" && tail !== "/")
   ) {
-    throw new OwnSandConfigError(
-      "origin must not have a path, query or fragment",
-    );
+    return OriginDefect.PathQueryFragment;
+  }
+  return url;
+}
+
+/**
+ * Validates an API origin and returns it in canonical form. It must be an
+ * http or https origin without credentials, path, query or fragment.
+ */
+export function resolveApiOrigin(value: string | undefined): string {
+  const raw = value === undefined || value === "" ? DEFAULT_API_ORIGIN : value;
+  const url = parseHttpOrigin(raw);
+  switch (url) {
+    case OriginDefect.InvalidUrl:
+      throw new OwnSandConfigError("origin is not a valid URL");
+    case OriginDefect.Credentials:
+      throw new OwnSandConfigError("origin must not contain credentials");
+    case OriginDefect.Scheme:
+      throw new OwnSandConfigError("origin must use http or https");
+    case OriginDefect.PathQueryFragment:
+      throw new OwnSandConfigError(
+        "origin must not have a path, query or fragment",
+      );
+  }
+  return url.origin;
+}
+
+/**
+ * Returns the canonical relay origin of an `AuthorizeRelayResponse`: the
+ * configured API origin `apiOrigin` (already canonical) when `value` is
+ * empty, or the canonical form of `value` (lowercase host, no default port).
+ * It returns `undefined` for a value that is not acceptable: the credential
+ * goes to the relay origin, so the value must be an origin with a host and
+ * the scheme of the API origin (an https client never sends its credential
+ * over plain HTTP), an optional port from 1 to 65535, at most a single "/" as
+ * the path, and no user information, query or fragment.
+ *
+ * The value comes from the server, not from the caller, so the written form
+ * is also stricter than the URL parser: it must be `<scheme>://<authority>`
+ * without whitespace, control characters or backslashes, which the parser
+ * would otherwise drop or repair.
+ */
+export function resolveRelayOrigin(
+  value: string,
+  apiOrigin: string,
+): string | undefined {
+  if (value === "") {
+    return apiOrigin;
+  }
+  if (
+    /[\u0000- \u007f\\]/.test(value) ||
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]/.test(value)
+  ) {
+    return undefined;
+  }
+  const url = parseHttpOrigin(value);
+  if (!(url instanceof URL)) {
+    return undefined;
+  }
+  // The parser reads an empty port ("host:") as the default port.
+  const [authority] = splitWrittenOrigin(value);
+  if (
+    authority.endsWith(":") ||
+    url.protocol !== new URL(apiOrigin).protocol ||
+    url.hostname === "" ||
+    url.port === "0"
+  ) {
+    return undefined;
   }
   return url.origin;
 }

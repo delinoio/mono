@@ -23,7 +23,11 @@ import {
   Timing,
   throwIfAborted,
 } from "../relay/context.ts";
-import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
+import {
+  type AcquiredGrant,
+  GrantKeeper,
+  RelayCallKind,
+} from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
 import { type ConsumerHold, watchedRelayStream } from "../relay/stream.ts";
 import { uuidV7TimestampMs } from "../uuidv7.ts";
@@ -211,9 +215,9 @@ export async function* runExec(
     const deliverResult = (value: ExecResult) => ({ value, peer: !onRelay });
     let events: AsyncIterable<ExecEvent | undefined>;
     if (onRelay) {
-      let grantId: string;
+      let grant: AcquiredGrant;
       try {
-        grantId = await grants.acquire(
+        grant = await grants.acquire(
           RelayCallKind.ServerStream,
           signal,
           window.active ? window : undefined,
@@ -222,17 +226,18 @@ export async function* runExec(
         throwIfAborted(signal);
         throw error;
       }
+      const relay = ctx.relayFor(grant.origin);
       grants.streamStarted();
       const sendExec = mode === Mode.Exec;
       events = mapEvents(
         watchedRelayStream<{ event?: ExecEvent | undefined }>(
           ctx,
-          grantId,
+          grant.id,
           signal,
           (options) =>
             sendExec
-              ? ctx.relay.exec(request!, options)
-              : ctx.relay.attachExec(attachRequest(), options),
+              ? relay.exec(request!, options)
+              : relay.attachExec(attachRequest(), options),
           {
             window,
             isAccepted: (response) =>

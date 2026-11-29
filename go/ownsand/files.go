@@ -341,7 +341,7 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 	actx, disarm, stop := c.stallContext(ctx, budget)
 	defer stop()
 	defer op.grant.streamEnded()
-	stream, err := c.relay.ReadFile(actx, relayRequest(op.grant, op.request()))
+	stream, err := c.relayFor(op.grant).ReadFile(actx, relayRequest(op.grant, op.request()))
 	if err != nil {
 		at.err = streamErr(actx, err, op.rec)
 		return at
@@ -815,7 +815,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	defer op.grant.streamEnded()
 	actx, cancel := context.WithTimeoutCause(ctx, t.writeAttemptDeadline, errAttemptDeadline)
 	defer cancel()
-	res, err := c.relay.WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
+	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
 	if err != nil {
 		if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
 			return nil, false, errAttemptDeadline

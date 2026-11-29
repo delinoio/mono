@@ -69,19 +69,20 @@ export async function* runReadFile(
     };
     let events: AsyncIterable<FileReadEvent | undefined>;
     if (onRelay) {
-      const grantId = await grants.acquire(
+      const grant = await grants.acquire(
         RelayCallKind.ServerStream,
         signal,
         window.active ? window : undefined,
       );
+      const relay = ctx.relayFor(grant.origin);
       grants.streamStarted();
       const request = base();
       events = (async function* () {
         for await (const response of watchedRelayStream(
           ctx,
-          grantId,
+          grant.id,
           signal,
-          (options) => ctx.relay.readFile(request, options),
+          (options) => relay.readFile(request, options),
           {
             window,
             isAccepted: (response) =>

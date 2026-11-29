@@ -171,6 +171,12 @@ var errAuthorizeDeadline = errors.New("ownsand: AuthorizeRelay got no response w
 
 var errMissingRelayGrantID = errors.New("ownsand: AuthorizeRelay response is missing a relay grant ID")
 
+// errInvalidRelayOrigin reports an AuthorizeRelay response whose
+// relay_origin is not an origin of the API origin's scheme. Like
+// errMissingRelayGrantID, it ends the operation: the SDK never sends its
+// credential to that origin.
+var errInvalidRelayOrigin = errors.New("ownsand: AuthorizeRelay response has an invalid relay origin")
+
 // errCreateDeadline is the cancellation cause of a CreateSandbox retry that
 // was still in flight when the retry window ended. CreateSandbox then returns
 // the last failure of the window; the cause only tells the SDK deadline apart

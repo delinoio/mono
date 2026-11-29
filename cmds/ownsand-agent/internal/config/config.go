@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,8 +53,42 @@ var EnvNames = []string{
 	EnvLinuxRootfs,
 }
 
-// DefaultAPIURL is the production control plane origin.
-const DefaultAPIURL = "https://ownsand.api.delino.io"
+// DefaultAPIURL is the production control plane origin of the agent: the
+// relay host of ownsand-api. It serves the agent channel, the relay
+// connection and STUN without an HTTP proxy, because they need HTTP/2 from
+// end to end or the VPS address (see the host names rule in
+// docs/servers-ownsand-api-foundation.md).
+const DefaultAPIURL = "https://ownsand-relay.api.delino.io"
+
+// LegacyAPIURL is the production API host that agents recorded at
+// enrollment before the relay host existed. It may go through an HTTP proxy
+// that cannot carry the agent channel, so RunAPIURL replaces it.
+const LegacyAPIURL = "https://ownsand.api.delino.io"
+
+// RunAPIURL returns the control plane origin that `run` uses for the origin
+// saved at enrollment: DefaultAPIURL when saved is the legacy production
+// API host LegacyAPIURL (in any letter case, with the default port or a
+// trailing "/"), and saved otherwise. The second result reports the
+// replacement. The agent does not rewrite the saved origin, so an earlier
+// agent version that reads it again keeps working while the API host has
+// no HTTP proxy.
+//
+// Workaround scope: only the saved enrollment origin; OWNSAND_AGENT_API_URL
+// still wins. Remove it once no enrolled device records the legacy origin.
+func RunAPIURL(saved string) (string, bool) {
+	u, err := url.Parse(saved)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		strings.ContainsAny(saved, "?#") || (u.Path != "" && u.Path != "/") {
+		return saved, false
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return saved, false
+	}
+	if !strings.EqualFold(u.Hostname(), "ownsand.api.delino.io") {
+		return saved, false
+	}
+	return DefaultAPIURL, true
+}
 
 // DefaultReleaseManifestURL is the signed release manifest that the release
 // workflow publishes (deploy.updateManifest.publicUrl in

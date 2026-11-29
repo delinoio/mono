@@ -384,7 +384,7 @@ async function sendChunk(
       );
       continue;
     }
-    const grantId = await grants.acquire(
+    const grant = await grants.acquire(
       RelayCallKind.WriteChunk,
       signal,
       window.active ? window : undefined,
@@ -392,14 +392,15 @@ async function sendChunk(
     // A kept grant is returned without consulting the budget, and a back-off
     // sleep can wake late: no WriteFile starts after the window ran out.
     throwIfWindowUsedUp();
+    const relay = ctx.relayFor(grant.origin);
     grants.streamStarted();
     try {
       const response = await relayCallWithDeadline(
         ctx,
-        grantId,
+        grant.id,
         signal,
         Timing.writeAttemptDeadlineMs,
-        (options) => ctx.relay.writeFile(request, options),
+        (options) => relay.writeFile(request, options),
       );
       return { response };
     } catch (error) {

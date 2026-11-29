@@ -13,7 +13,14 @@ export interface OperationContext {
   readonly clock: Clock;
   readonly ids: UuidV7Generator;
   readonly dataPath: Client<typeof DataPathService>;
-  readonly relay: Client<typeof RelayService>;
+  /** The configured API origin, in canonical form. */
+  readonly apiOrigin: string;
+  /**
+   * Returns the `RelayService` client of a canonical relay origin. Relay
+   * RPCs go to the relay origin of their grant; the client reuses one
+   * `RelayService` client for each distinct origin.
+   */
+  readonly relayFor: (origin: string) => Client<typeof RelayService>;
   readonly sandboxes: Client<typeof SandboxService>;
   readonly activity: ActivityRegistry;
   readonly logger: Logger | undefined;
