@@ -368,18 +368,21 @@ func hyperVDeviceRemoval(t *testing.T, s *stack) {
 	}
 }
 
-// remainingStatePaths returns every path below root, without root itself. A
-// lookup or read error of root or of any entry is returned, so that an
-// unreadable or missing directory is never mistaken for an empty one.
+// remainingStatePaths lists the paths below a directory. It excludes the root
+// and returns an error if the root is invalid or the walk fails.
 func remainingStatePaths(root string) ([]string, error) {
 	var left []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if path != root {
-			left = append(left, path)
+		if path == root {
+			if !d.IsDir() {
+				return fmt.Errorf("state path %q is not a directory", root)
+			}
+			return nil
 		}
+		left = append(left, path)
 		return nil
 	})
 	if err != nil {
