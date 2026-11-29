@@ -473,10 +473,14 @@ test("refresh rotates tokens atomically and lock excludes concurrent operations"
   });
 });
 
-function events(items, split = 3) {
+function events(items, { split = 3, lineEnding = "\r\n" } = {}) {
   const body = items
-    .map((item) => `data: ${JSON.stringify(item)}\r\n\r\n`)
+    .map((item) => `data: ${JSON.stringify(item)}${lineEnding.repeat(2)}`)
     .join("");
+  return streamResponse(body, split);
+}
+
+function streamResponse(body, split) {
   const bytes = new TextEncoder().encode(body);
   return new Response(
     new ReadableStream({
@@ -496,34 +500,48 @@ const completed = (text) => ({
   },
 });
 
-test("stream accepts completed output across arbitrary UTF-8 and CRLF boundaries", async () => {
-  assert.equal(
-    await completedText(
-      events([
-        { type: "response.output_text.delta", delta: "Partial" },
-        completed("Translation \uD55C\uAE00"),
-      ]),
-    ),
-    "Translation \uD55C\uAE00",
-  );
+test("stream accepts LF, CRLF and CR with line endings and UTF-8 split across chunks", async () => {
+  const translation = "Translation \uD55C\uAE00";
+  for (const lineEnding of ["\n", "\r\n", "\r"]) {
+    const body = [
+      'data: {"type":"response.completed",',
+      `data: "response":${JSON.stringify(completed(translation).response)}}`,
+      "",
+      "",
+    ].join(lineEnding);
+    assert.equal(await completedText(streamResponse(body, 1)), translation);
+  }
+});
+
+test("stream waits for a blank line before dispatching a completed event", async () => {
+  for (const lineEnding of ["", "\n", "\r\n", "\r"]) {
+    const body = `data: ${JSON.stringify(completed("Translation"))}${lineEnding}`;
+    await assert.rejects(
+      completedText(streamResponse(body, 1)),
+      /without response.completed/u,
+    );
+  }
 });
 
 test("stream falls back to output items when the completed event has empty output", async () => {
   assert.equal(
     await completedText(
-      events([
-        {
-          type: "response.output_item.done",
-          item: {
-            type: "message",
-            content: [{ type: "output_text", text: "Item \uD55C\uAE00" }],
+      events(
+        [
+          {
+            type: "response.output_item.done",
+            item: {
+              type: "message",
+              content: [{ type: "output_text", text: "Item \uD55C\uAE00" }],
+            },
           },
-        },
-        {
-          type: "response.completed",
-          response: { status: "completed", output: [] },
-        },
-      ]),
+          {
+            type: "response.completed",
+            response: { status: "completed", output: [] },
+          },
+        ],
+        { lineEnding: "\r", split: 1 },
+      ),
     ),
     "Item \uD55C\uAE00",
   );
@@ -537,7 +555,10 @@ test("stream rejects truncation, errors after deltas, incomplete responses and r
     /without response.completed/u,
   );
   for (const type of ["response.failed", "response.incomplete", "error"])
-    await assert.rejects(completedText(events([{ type }])), /incomplete/u);
+    await assert.rejects(
+      completedText(events([{ type }], { lineEnding: "\r", split: 1 })),
+      /incomplete/u,
+    );
   await assert.rejects(completedText(events([completed("")])), /empty/u);
   await assert.rejects(
     completedText(

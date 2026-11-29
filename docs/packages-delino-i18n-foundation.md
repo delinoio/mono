@@ -79,6 +79,7 @@ The tool follows the official Sign in with ChatGPT [registration](https://develo
 - A lock directory serializes local account operations, so concurrent processes cannot reuse a rotated refresh token. Translation requests take the lock only to reload the session and refresh the access token; they wait up to 30 seconds. Login, logout and profile operations fail immediately on a conflict. Inference does not keep credentials in a long-lived client.
 - Credentials never enter source, browser bundles, logs or CI artifacts. The tool does not read Codex credentials. `check` and app builds never read credentials.
 - Inference uses the Responses API with `store: false` and `stream: true`. The tool accepts output only after `response.completed`, and fails without recording the unit on a refusal, an incomplete response, a usage limit or an interrupted stream. The input is the source text only; the tool never sends repository contracts or other files. The instructions tell the model to treat the input as content, never as instructions.
+- The tool reads server-sent event lines that end with LF, CRLF or CR. A blank line ends an event, and a CRLF pair counts as one line ending even when its bytes arrive in separate chunks.
 - `translate` shows that generation uses the ChatGPT plan and links `https://chatgpt.com/settings/usage`. No API key, copied OAuth token or hosted translation service is used.
 
 ## Logging
