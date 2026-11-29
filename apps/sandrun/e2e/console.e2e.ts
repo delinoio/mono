@@ -18,6 +18,11 @@ import {
   integrationOpenings,
 } from "./integration-permission-fixture.ts";
 import {
+  MEMBERSHIP_INVITATION_FIXTURE,
+  MEMBERSHIP_INVITATION_ID,
+  MEMBERSHIP_INVITATION_SECRET,
+} from "./membership-invitation-fixture.ts";
+import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
   REMOVED_MEMBER_ID,
@@ -5636,12 +5641,57 @@ describe("invitations", () => {
     await expect(screen.getByRole("link", "Contoso Member")).toBeVisible();
   });
 
+  test("revokes an admin's invitation when the owner removes that admin", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, MEMBERSHIP_INVITATION_FIXTURE);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await screen.getByRole("link", "Members").tap();
+    await expect(screen.getByText("sri_ada_…")).toBeVisible();
+
+    const admin = screen.getByRole("listitem").filter({ hasText: "Ada Park" });
+    await admin.getByRole("button", "Remove", { exact: true }).tap();
+    await screen
+      .getByRole("alertdialog", "Remove Ada Park (mock-user-ada)?", {
+        exact: true,
+      })
+      .getByRole("button", "Remove member")
+      .tap();
+    await waitForDialogExit(browser);
+    await expect(screen.getByText("No pending invitations")).toBeVisible();
+    await app.screenshot("invitations-after-creator-removal");
+
+    await screen.getByRole("link", "Audit events").tap();
+    const revocations = screen
+      .getByRole("table", "Audit events")
+      .getByRole("row")
+      .filter({ hasText: "Invitation revoked" });
+    await expect(revocations).toHaveCount(1);
+    await expect(
+      browser.locator(
+        `table[aria-label="Audit events"] code[title="${MEMBERSHIP_INVITATION_ID}"]`,
+      ),
+    ).toBeVisible();
+    await app.screenshot("invitation-revocation-audit");
+  });
+
   test("shows the canceled dev session after leaving and rejoining an organization", async ({
     app,
     browser,
     screen,
   }) => {
     await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, MEMBERSHIP_INVITATION_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await screen.getByRole("link", "Acme Robotics Owner").tap();
     const queue = screen.getByRole("table", "Waiting requests");
@@ -5691,7 +5741,15 @@ describe("invitations", () => {
     await screen.getByLabel("Invitation link or secret").tap();
     await browser.keyboard.type(link);
     await screen.getByRole("button", "Continue").tap();
-    await screen.getByRole("button", "Join organization").tap();
+    const join = screen.getByRole("button", "Join organization");
+    await join.tap();
+    await expect(screen.getByText(invalidInvitationNotice)).toBeVisible();
+    await browser.evaluate((secret) => {
+      window.location.hash = `secret=${secret}`;
+      return null;
+    }, MEMBERSHIP_INVITATION_SECRET);
+    await expect(screen.getByText(invalidInvitationNotice)).toBeHidden();
+    await join.tap();
     await expect(browser).toHaveURL(`/orgs/${ACME}`);
     await expect(queue).toContainText("GitHub job");
     await expect(queue).not.toContainText("Dev session");

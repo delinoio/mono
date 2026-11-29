@@ -21,6 +21,7 @@ import {
 import {
   AgentVendor,
   ApiKeyState,
+  InvitationState,
   RequestEndReason,
   RequestState,
   ResourcesSchema,
@@ -50,6 +51,23 @@ import {
   MOCK_INVITATION_SECRET,
   MOCK_USER,
 } from "./mock-api.ts";
+
+const rejoinInvitation = {
+  organizationId: MOCK_IDS.acme,
+  invitationId: "rejoin",
+  secret: "sri_mock_ada_rejoin",
+  createdByUserId: "mock-user-ada",
+  role: Role.ADMIN,
+  state: InvitationState.PENDING,
+};
+
+function connectToAcmeWithRejoinInvitation() {
+  return createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+  });
+}
 
 const settingsMask = { paths: ["max_dev_sessions_per_user"] };
 const unknownSettingsPath = "unknown_setting";
@@ -347,7 +365,7 @@ test("defaults mock roster page sizes to 50 and rejects invalid pagination", asy
 });
 
 test("ends the departing member's queued dev session and publishes one update", async () => {
-  const transport = createMockTransport();
+  const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
   const members = createClient(MemberService, transport);
   const organizations = createClient(OrganizationService, transport);
@@ -358,10 +376,6 @@ test("ends the departing member's queued dev session and publishes one update", 
   const getRequest = (requestId: string) =>
     work.getRequest({ organizationId, requestId });
 
-  const { invitationSecret } = await members.createInvitation({
-    organizationId,
-    role: Role.ADMIN,
-  });
   await organizations.transferOwnership({
     organizationId,
     userId: "mock-user-ada",
@@ -393,7 +407,9 @@ test("ends the departing member's queued dev session and publishes one update", 
     await expect(getRequest(MOCK_IDS.queuedDev)).rejects.toMatchObject({
       code: Code.NotFound,
     });
-    const { member } = await members.acceptInvitation({ invitationSecret });
+    const { member } = await members.acceptInvitation({
+      invitationSecret: rejoinInvitation.secret,
+    });
     expect(member).toMatchObject({ userId: MOCK_USER, role: Role.ADMIN });
 
     const terminal = {
@@ -1173,7 +1189,7 @@ test("repeating an API key revocation preserves its timestamp and audit event", 
 });
 
 test("leaving an organization audits each newly revoked personal key once", async () => {
-  const transport = createMockTransport();
+  const transport = connectToAcmeWithRejoinInvitation();
   const { acme: organizationId } = MOCK_IDS;
   const org = { organizationId };
   const keys = createClient(ApiKeyService, transport);
@@ -1195,17 +1211,13 @@ test("leaving an organization audits each newly revoked personal key once", asyn
     apiKeyId: previousKey.apiKeyId,
   });
   const auditBefore = await audit.listAuditEvents(org);
-  const { invitationSecret } = await members.createInvitation({
-    ...org,
-    role: Role.ADMIN,
-  });
 
   await organizations.transferOwnership({ ...org, userId: "mock-user-ada" });
   await members.removeMember({ ...org, userId: MOCK_USER });
   await expect(audit.listAuditEvents(org)).rejects.toMatchObject({
     code: Code.NotFound,
   });
-  await members.acceptInvitation({ invitationSecret });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
 
   const { events } = await audit.listAuditEvents(org);
   const revocations = events.filter(
