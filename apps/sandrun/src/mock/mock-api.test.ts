@@ -50,6 +50,122 @@ import {
   MOCK_USER,
 } from "./mock-api.ts";
 
+const settingsMask = { paths: ["max_dev_sessions_per_user"] };
+const unknownSettingsPath = "unknown_setting";
+
+test.each([
+  ["omitted mask", undefined, 3],
+  ["empty mask", { paths: [] }, 3],
+  ["unknown path", { paths: [unknownSettingsPath] }, 3],
+  [
+    "unknown path last",
+    { paths: [...settingsMask.paths, unknownSettingsPath] },
+    3,
+  ],
+  [
+    "unknown path first",
+    { paths: [unknownSettingsPath, ...settingsMask.paths] },
+    3,
+  ],
+  ["zero limit", settingsMask, 0],
+  ["negative limit", settingsMask, -1],
+] as const)(
+  "rejects a settings update with %s without changing settings or audit",
+  async (_scenario, updateMask, maxDevSessionsPerUser) => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const audit = createClient(AuditService, transport);
+    const request = { organizationId: MOCK_IDS.acme };
+    const auditBefore = await audit.listAuditEvents(request);
+
+    await expect(
+      organizations.updateOrganizationSettings({
+        ...request,
+        updateMask: updateMask && { paths: [...updateMask.paths] },
+        settings: { maxDevSessionsPerUser },
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+    const { organization } = await organizations.getOrganization(request);
+    expect(organization?.settings?.maxDevSessionsPerUser).toBe(2);
+    expect(await audit.listAuditEvents(request)).toEqual(auditBefore);
+  },
+);
+
+test("audits only changes to the optional organization settings limit", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const audit = createClient(AuditService, transport);
+  const request = { organizationId: MOCK_IDS.acme };
+  const update = { ...request, updateMask: settingsMask };
+  const readSettingsEvents = async () =>
+    (await audit.listAuditEvents(request)).events.filter(
+      (event) => event.action === AuditAction.ORGANIZATION_SETTINGS_CHANGED,
+    );
+  let events = await readSettingsEvents();
+
+  for (const { settings, expected, auditDelta } of [
+    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 1 },
+    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 0 },
+    { settings: undefined, expected: undefined, auditDelta: 1 },
+    { settings: {}, expected: undefined, auditDelta: 0 },
+  ]) {
+    const { organization } = await organizations.updateOrganizationSettings({
+      ...update,
+      settings,
+    });
+    const { organization: stored } =
+      await organizations.getOrganization(request);
+    expect(organization?.callerRole).toBe(Role.OWNER);
+    expect(organization?.settings?.maxDevSessionsPerUser).toBe(expected);
+    expect(stored?.settings?.maxDevSessionsPerUser).toBe(expected);
+    const nextEvents = await readSettingsEvents();
+    expect(nextEvents).toHaveLength(events.length + auditDelta);
+    expect(nextEvents.slice(auditDelta)).toEqual(events);
+    if (auditDelta === 1) {
+      expect(nextEvents[0]).toMatchObject({
+        targetKind: AuditTargetKind.ORGANIZATION,
+        targetId: request.organizationId,
+      });
+    }
+    events = nextEvents;
+  }
+});
+
+test("requires an admin or owner to update organization settings", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const audit = createClient(AuditService, transport);
+  const memberOrg = { organizationId: MOCK_IDS.northwind };
+  const memberOrgBefore = await organizations.getOrganization(memberOrg);
+  const auditBefore = await audit.listAuditEvents(memberOrg);
+
+  await expect(
+    organizations.updateOrganizationSettings(memberOrg),
+  ).rejects.toMatchObject({
+    code: Code.PermissionDenied,
+  });
+  await expect(
+    organizations.updateOrganizationSettings({
+      ...memberOrg,
+      updateMask: settingsMask,
+      settings: { maxDevSessionsPerUser: 3 },
+    }),
+  ).rejects.toMatchObject({ code: Code.PermissionDenied });
+  expect(await organizations.getOrganization(memberOrg)).toEqual(
+    memberOrgBefore,
+  );
+  expect(await audit.listAuditEvents(memberOrg)).toEqual(auditBefore);
+
+  const { organization } = await organizations.updateOrganizationSettings({
+    organizationId: MOCK_IDS.globex,
+    updateMask: settingsMask,
+    settings: { maxDevSessionsPerUser: 3 },
+  });
+  expect(organization?.callerRole).toBe(Role.ADMIN);
+  expect(organization?.settings?.maxDevSessionsPerUser).toBe(3);
+});
+
 test("resumes mock audit pagination after the prior event when a new event arrives", async () => {
   const transport = createMockTransport();
   const audit = createClient(AuditService, transport);

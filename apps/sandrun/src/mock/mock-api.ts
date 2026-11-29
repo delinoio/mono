@@ -81,6 +81,7 @@ import {
   type Organization,
   OrganizationSchema,
   OrganizationService,
+  OrganizationSettingsSchema,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
   type OwnSandLink,
@@ -1178,24 +1179,39 @@ export function createMockTransport(
       updateOrganizationSettings(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        if (hasPath(req.updateMask, "max_dev_sessions_per_user")) {
-          const value = req.settings?.maxDevSessionsPerUser;
-          if (value !== undefined && value < 1)
+        const paths = req.updateMask?.paths;
+        if (!paths?.length) {
+          throw new ConnectError(
+            "invalid update_mask: must name at least one path",
+            Code.InvalidArgument,
+          );
+        }
+        for (const path of paths) {
+          if (path !== "max_dev_sessions_per_user") {
             throw new ConnectError(
-              "max_dev_sessions_per_user must be greater than zero",
+              `invalid update_mask: unknown path ${JSON.stringify(path)}`,
               Code.InvalidArgument,
             );
-          org.organization.settings = {
-            $typeName: "delino.sandrun.v1.OrganizationSettings",
-            maxDevSessionsPerUser: value,
-          };
+          }
         }
-        audit(
-          org,
-          AuditAction.ORGANIZATION_SETTINGS_CHANGED,
-          AuditTargetKind.ORGANIZATION,
-          req.organizationId,
-        );
+        const value = req.settings?.maxDevSessionsPerUser;
+        if (value !== undefined && value <= 0) {
+          throw new ConnectError(
+            "invalid settings.max_dev_sessions_per_user: must be greater than zero, or unset for no limit",
+            Code.InvalidArgument,
+          );
+        }
+        if (value !== org.organization.settings?.maxDevSessionsPerUser) {
+          org.organization.settings = create(OrganizationSettingsSchema, {
+            maxDevSessionsPerUser: value,
+          });
+          audit(
+            org,
+            AuditAction.ORGANIZATION_SETTINGS_CHANGED,
+            AuditTargetKind.ORGANIZATION,
+            req.organizationId,
+          );
+        }
         return { organization: withRole(org, role) };
       },
     });
