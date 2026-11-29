@@ -1225,7 +1225,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET name = 'secret-name', agent_version = '2.3.4', update_state = 2, update_target_version = '2.4.0',
-			pending_idle_since = now(), capabilities = '\x0a00', last_seen_time = now(), state_epoch = $2 WHERE device_id = $1`, d.ID, d.Epoch); err != nil {
+			update_offer_id = $2::text::uuid, pending_idle_since = now(), capabilities = '\x0a00', last_seen_time = now(), state_epoch = $2 WHERE device_id = $1`, d.ID, d.Epoch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1263,7 +1263,7 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	// A late capability report, update fields and built images on the
 	// tombstone cannot restore inventory.
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET capabilities = '\x0a00', update_state = 2, update_target_version = '9.9.9', name = 'late',
-		limit_vcpu_count = 16, last_seen_time = now() WHERE device_id = $1`, viaRPC.ID); err != nil {
+		limit_vcpu_count = 16, last_seen_time = now(), update_offer_id = $2 WHERE device_id = $1`, viaRPC.ID, viaRPC.Epoch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
@@ -1278,9 +1278,13 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 		var key []byte
 		var orgID string
 		var removeTime, expire *time.Time
-		if err := env.DB.Pool.QueryRow(ctx, "SELECT state, public_key, organization_id::text, remove_time, tombstone_expire_time FROM devices WHERE device_id = $1", id).
-			Scan(&state, &key, &orgID, &removeTime, &expire); err != nil {
+		var hasUpdateOffer bool
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT state, public_key, organization_id::text, remove_time, tombstone_expire_time, update_offer_id IS NOT NULL FROM devices WHERE device_id = $1", id).
+			Scan(&state, &key, &orgID, &removeTime, &expire, &hasUpdateOffer); err != nil {
 			t.Fatal(err)
+		}
+		if hasUpdateOffer {
+			t.Fatalf("tombstone %s holds an update offer", id)
 		}
 		if ownsandv1.DeviceState(state) != ownsandv1.DeviceState_DEVICE_STATE_REMOVED || len(key) != 32 || orgID != org.ID || removeTime == nil || expire == nil {
 			t.Fatalf("tombstone %s identity: state %d, key %d bytes, org %s, remove %v, expire %v", id, state, len(key), orgID, removeTime, expire)

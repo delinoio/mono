@@ -1446,7 +1446,105 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 		dev, agent := setupAgent(t, env, org, nil)
 		settle(t, org, dev, agent)
 		wantUpdates(t, agent)
+		for _, cmd := range agent.Commands() {
+			if cmd.GetWithdrawAgentUpdate() != nil {
+				t.Fatal("fresh agent received a withdrawal")
+			}
+		}
 	})
+}
+
+func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
+	t.Parallel()
+	const (
+		follow = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT
+		pin    = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN
+	)
+	for _, tc := range []struct {
+		name, platformDefault string
+		reconnect             bool
+		legacyOffer           bool
+	}{
+		{name: "equal default on the same channel", platformDefault: "1.0.0"},
+		{name: "equal default on reconnect before the first heartbeat", platformDefault: "1.0.0", reconnect: true},
+		{name: "older default", platformDefault: "0.9.0"},
+		{name: "no default"},
+		{name: "offer from an older control plane appears in a later heartbeat", platformDefault: "1.0.0", reconnect: true, legacyOffer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			org := env.NewOrg("alice")
+			if tc.platformDefault != "" {
+				if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ($1, 1, 1, true, false)", tc.platformDefault); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy := func(mode ownsandv1.AgentVersionPolicyMode, version string) {
+				t.Helper()
+				if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+					OrganizationId: org.ID, Mode: mode, PinnedVersion: version,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy(pin, "0.8.0")
+			dev, agent := setupAgent(t, env, org, nil)
+			agent.WaitFor("pinned downgrade", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetUpdateAgent().GetTargetVersion() == "0.8.0"
+			})
+			if tc.reconnect {
+				agent.Close()
+			}
+			if tc.legacyOffer {
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1", dev.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPolicy(follow, "")
+			if tc.reconnect {
+				agent = env.NewFakeAgent(dev)
+				agent.Connect()
+			}
+			if tc.legacyOffer {
+				agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
+					Sequence: 1, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "0.8.0",
+				}}})
+			}
+			agent.WaitFor("withdrawal", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetWithdrawAgentUpdate() != nil
+			})
+			testenv.Eventually(t, "successful withdrawal clears the recorded offer", func() bool {
+				var cleared bool
+				if err := env.DB.Pool.QueryRow(ctx, "SELECT update_offer_id IS NULL FROM devices WHERE device_id = $1", dev.ID).Scan(&cleared); err != nil {
+					t.Fatal(err)
+				}
+				return cleared
+			})
+
+			agent.SendStateReport()
+			agent.Heartbeat(2)
+			agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetHeartbeatAck().GetSequence() == 2
+			})
+			var updates, withdrawals int
+			for _, cmd := range agent.Commands() {
+				if cmd.GetUpdateAgent() != nil {
+					updates++
+				}
+				if cmd.GetWithdrawAgentUpdate() != nil {
+					withdrawals++
+				}
+			}
+			wantUpdates := 1
+			if tc.reconnect {
+				wantUpdates = 0
+			}
+			if updates != wantUpdates || withdrawals != 1 {
+				t.Fatalf("got %d updates and %d withdrawals, want %d and 1", updates, withdrawals, wantUpdates)
+			}
+		})
+	}
 }
 
 func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
