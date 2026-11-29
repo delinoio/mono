@@ -811,6 +811,9 @@ func TestClaudeOrganizationDeletion(t *testing.T) {
 
 func TestClaudeOrganizationDeletionWaitsForDrainingWatcher(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	script := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 trap '
@@ -975,6 +978,9 @@ while :; do sleep 0.02; done
 // connection near the stop deadline cannot extend shutdown.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	if testing.Short() {
 		t.Skip("builds the sandrun-api binary")
 	}
