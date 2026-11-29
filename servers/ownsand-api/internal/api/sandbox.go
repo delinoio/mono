@@ -283,7 +283,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: existing.proto()}), nil
 	}
 	sandboxID := newID()
-	now := h.now()
+	keyCutoff := h.now()
 	var src *resolvedSource
 	var sreq scheduler.Request
 	var created, replayed *sandboxRow
@@ -296,11 +296,9 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		if err := lockSandboxCreateKey(ctx, tx, orgID, m.GetIdempotencyKey()); err != nil {
 			return err
 		}
-		// Use the same now as the key upsert below: the lookup and the upsert's
-		// expiry condition must agree on whether an existing key has expired,
-		// or a key that expires between two samples makes the upsert match no
-		// row after the lookup found nothing to replay.
-		existing, err := h.lookupIdempotent(ctx, tx, orgID, m.GetIdempotencyKey(), hash, now)
+		// Use the same cutoff for the locked lookup and the upsert so both
+		// agree on whether an existing key has expired.
+		existing, err := h.lookupIdempotent(ctx, tx, orgID, m.GetIdempotencyKey(), hash, keyCutoff)
 		if err != nil || existing != nil {
 			// Another request committed the key first: return its sandbox
 			// without a reservation, audit event or command.
@@ -382,20 +380,21 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 			}
 		}
 		idle, maxTTL := m.GetIdleTtl().AsDuration(), m.GetMaxTtl().AsDuration()
+		createdAt := h.now()
 		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
 			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
 			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, max_deadline, machine_lineage, created_by_kind, created_by_id, create_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
 			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
 			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), labels,
-			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), now.Add(idle), now.Add(maxTTL), machine, int16(p.Kind), p.ID, now); err != nil {
+			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), createdAt.Add(idle), createdAt.Add(maxTTL), machine, int16(p.Kind), p.ID, createdAt); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO sandbox_create_keys (organization_id, idempotency_key, request_sha256, sandbox_id, expire_time)
 			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, idempotency_key) DO UPDATE
 			SET request_sha256 = EXCLUDED.request_sha256, sandbox_id = EXCLUDED.sandbox_id, expire_time = EXCLUDED.expire_time
 			WHERE sandbox_create_keys.expire_time <= $6`,
-			orgID, m.GetIdempotencyKey(), hash, sandboxID, now.Add(idempotencyLifetime), now)
+			orgID, m.GetIdempotencyKey(), hash, sandboxID, createdAt.Add(idempotencyLifetime), keyCutoff)
 		if err != nil {
 			return err
 		}
@@ -441,8 +440,8 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		GuestOs:              sreq.GuestOS,
 		IdleTtl:              m.GetIdleTtl(),
 		MaxTtl:               m.GetMaxTtl(),
-		CreateTime:           ts(now),
-		MaxDeadline:          ts(now.Add(m.GetMaxTtl().AsDuration())),
+		CreateTime:           ts(created.CreateTime),
+		MaxDeadline:          ts(created.MaxDeadline),
 		Limits:               limits,
 		MemoryRestoreAllowed: decision.MemoryRestore,
 	}

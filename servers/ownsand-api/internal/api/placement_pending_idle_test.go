@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -17,12 +18,14 @@ import (
 func TestCreatePlacementPendingIdle(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name      string
-		advance   time.Duration
-		explicit  bool
-		fallback  bool
-		wantDrain bool
+		name           string
+		advance        time.Duration
+		skipIdleUpdate bool
+		explicit       bool
+		fallback       bool
+		wantDrain      bool
 	}{
+		{name: "placement wait exceeds both TTLs", advance: 250*time.Millisecond + time.Nanosecond, skipIdleUpdate: true},
 		{name: "explicit before cutoff", explicit: true},
 		{name: "explicit at cutoff", advance: time.Millisecond, explicit: true},
 		{name: "explicit after cutoff", advance: 2 * time.Millisecond, explicit: true, wantDrain: true},
@@ -49,13 +52,16 @@ func TestCreatePlacementPendingIdle(t *testing.T) {
 			}
 
 			requestTime := env.Clock.Now()
-			const pendingIdle = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE
-			if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET update_state = $2, pending_idle_since = $3
-				WHERE device_id = $1`, device.ID, int16(pendingIdle), requestTime.Add(-24*time.Hour+time.Millisecond)); err != nil {
-				t.Fatal(err)
+			if !tc.skipIdleUpdate {
+				const pendingIdle = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE
+				if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET update_state = $2, pending_idle_since = $3
+					WHERE device_id = $1`, device.ID, int16(pendingIdle), requestTime.Add(-24*time.Hour+time.Millisecond)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			lock := holdPlacementDevice(t, env, device.ID)
 			req := createReq(org.ID)
+			req.IdleTtl, req.MaxTtl = durationpb.New(50*time.Millisecond), durationpb.New(100*time.Millisecond)
 			if tc.explicit {
 				req.Placement = &ownsandv1.Placement{DeviceId: &device.ID}
 			}
@@ -110,21 +116,28 @@ func TestCreatePlacementPendingIdle(t *testing.T) {
 			if got.err != nil || got.sandbox.GetDeviceId() != chosen.ID {
 				t.Fatalf("create: got device %s, err %v, want device %s", got.sandbox.GetDeviceId(), got.err, chosen.ID)
 			}
-			chosenAgent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
+			command := chosenAgent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
 				return e.GetCommand().GetCreateSandbox().GetSandboxId() == got.sandbox.GetSandboxId()
-			})
-			if !got.sandbox.GetCreateTime().AsTime().Equal(requestTime) ||
-				!got.sandbox.GetIdleDeadline().AsTime().Equal(requestTime.Add(req.GetIdleTtl().AsDuration())) ||
-				!got.sandbox.GetMaxDeadline().AsTime().Equal(requestTime.Add(req.GetMaxTtl().AsDuration())) {
-				t.Fatalf("create time and deadlines do not use request time %s: got %s, %s, %s", requestTime,
+			}).GetCommand().GetCreateSandbox()
+			// PostgreSQL timestamps have microsecond precision.
+			wantCreation := requestTime.Add(tc.advance).Truncate(time.Microsecond)
+			if !got.sandbox.GetCreateTime().AsTime().Equal(wantCreation) ||
+				!got.sandbox.GetIdleDeadline().AsTime().Equal(wantCreation.Add(req.GetIdleTtl().AsDuration())) ||
+				!got.sandbox.GetMaxDeadline().AsTime().Equal(wantCreation.Add(req.GetMaxTtl().AsDuration())) {
+				t.Fatalf("create time and deadlines do not use reservation time %s: got %s, %s, %s", wantCreation,
 					got.sandbox.GetCreateTime().AsTime(), got.sandbox.GetIdleDeadline().AsTime(), got.sandbox.GetMaxDeadline().AsTime())
+			}
+			if !command.GetCreateTime().AsTime().Equal(got.sandbox.GetCreateTime().AsTime()) ||
+				!command.GetMaxDeadline().AsTime().Equal(got.sandbox.GetMaxDeadline().AsTime()) {
+				t.Fatalf("command create time and max deadline do not match reservation: got %s, %s",
+					command.GetCreateTime().AsTime(), command.GetMaxDeadline().AsTime())
 			}
 			var expiry time.Time
 			if err := env.DB.Pool.QueryRow(ctx, "SELECT expire_time FROM sandbox_create_keys WHERE organization_id = $1 AND idempotency_key = $2",
 				org.ID, req.GetIdempotencyKey()).Scan(&expiry); err != nil {
 				t.Fatal(err)
 			}
-			if want := requestTime.Add(24 * time.Hour); !expiry.Equal(want) {
+			if want := wantCreation.Add(24 * time.Hour); !expiry.Equal(want) {
 				t.Fatalf("key expiry: got %s, want %s", expiry, want)
 			}
 		})
