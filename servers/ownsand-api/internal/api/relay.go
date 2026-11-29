@@ -520,6 +520,10 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 	sendClose := true
 	defer func() {
 		c.stream.Close(sendClose)
+		// Replacement can occur after Next, during a send or credit return.
+		if c.stream.Replaced() {
+			err = c.responseError(ctx, err)
+		}
 		p.logCall(ctx, c, err)
 	}()
 	// Keepalives also cover the request upload and the wait for credit. The
@@ -554,10 +558,8 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			// The relay sends the stream close itself.
 			sendClose = false
 		}
-		// Next can return a queued frame or a timer wake after the caller's
-		// context ends. Handle that error before processing the receive.
-		if cerr := ctx.Err(); cerr != nil {
-			return cerr
+		if err := c.responseError(ctx, nil); err != nil {
+			return err
 		}
 		if nerr != nil {
 			if queueLimit {
@@ -587,7 +589,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		}
 		if f == nil {
 			if now.Sub(lastEmit) >= p.Timing.Keepalive {
-				if err := relayResponseError(ctx, ev.keepalive()); err != nil {
+				if err := c.responseError(ctx, ev.keepalive()); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -612,7 +614,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				var cancelCredit context.CancelFunc
 				creditCtx, cancelCredit = context.WithDeadline(ctx, rotateAt)
 				defer cancelCredit()
-				if err := relayResponseError(ctx, ev.accepted()); err != nil {
+				if err := c.responseError(ctx, ev.accepted()); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -623,7 +625,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if !ok {
 			return connect.NewError(connect.CodeInternal, errors.New("unexpected frame from the agent"))
 		}
-		if err := relayResponseError(ctx, ev.send(resp)); err != nil {
+		if err := c.responseError(ctx, ev.send(resp)); err != nil {
 			return err
 		}
 		c.frames++
@@ -641,14 +643,17 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 	}
 }
 
-// Connect can return nil from Send after a failed flush. Check the request
-// context even then, so a canceled stream unwinds without consuming credit
-// or reporting successful completion.
-func relayResponseError(ctx context.Context, sendErr error) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// responseError checks for caller cancellation or relay replacement before
+// accepting a received frame or the outcome of a send. Connect can return nil
+// from Send after a failed flush.
+func (c *relayCall) responseError(ctx context.Context, err error) error {
+	if callerErr := ctx.Err(); callerErr != nil {
+		return callerErr
 	}
-	return sendErr
+	if c.stream.Replaced() {
+		return connect.NewError(connect.CodeUnavailable, relay.ErrReplaced)
+	}
+	return err
 }
 
 func isTerminalExecEvent(e *ownsandv1.ExecEvent) bool {
@@ -752,6 +757,8 @@ func (h RelayHandler) ReadFile(ctx context.Context, req *connect.Request[ownsand
 	})
 }
 
+const ()
+
 const relayQueueLimitMessage = "the relay stream queue limit was reached"
 
 func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsandv1.WriteFileRequest]) (resp *connect.Response[ownsandv1.WriteFileResponse], err error) {
@@ -764,15 +771,18 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	if err != nil {
 		return nil, err
 	}
-	sendClose := true
-	defer func() {
-		c.stream.Close(sendClose)
-		h.logCall(ctx, c, err)
-	}()
 	// The whole call, including the upload and the agent's result, must
 	// finish within the request deadline of the call.
 	cctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	sendClose := true
+	defer func() {
+		c.stream.Close(sendClose)
+		if c.stream.Replaced() {
+			resp, err = nil, c.writeResponseError(ctx, cctx)
+		}
+		h.logCall(ctx, c, err)
+	}()
 	// Relay egress toward the agent: the WriteFile request frame leaves the
 	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
@@ -787,7 +797,7 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 			if queueLimit {
 				sendClose = false
 			}
-			if err := writeCallContextError(ctx, cctx); err != nil {
+			if err := c.writeResponseError(ctx, cctx); err != nil {
 				return nil, err
 			}
 			if queueLimit {
@@ -805,9 +815,8 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 		if hook := h.afterWriteResponseDequeued.Load(); hook != nil && (ended || result != nil) {
 			(*hook)(ctx, cctx)
 		}
-		// Next can return a queued frame after the call context ends.
-		// Check the budget before accepting any agent response.
-		if err := writeCallContextError(ctx, cctx); err != nil {
+		// Recheck the call deadline and connection after dequeuing the result.
+		if err := c.writeResponseError(ctx, cctx); err != nil {
 			return nil, err
 		}
 		if ended {
@@ -822,19 +831,22 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 		// Returning credit can wait for room in the agent connection's
 		// outbound queue. Bound that wait by the call deadline too.
 		c.stream.Consumed(cctx, f)
-		if err := writeCallContextError(ctx, cctx); err != nil {
+		if err := c.writeResponseError(ctx, cctx); err != nil {
 			return nil, err
 		}
 		return connect.NewResponse(result), nil
 	}
 }
 
-func writeCallContextError(caller, call context.Context) error {
+func (c *relayCall) writeResponseError(caller, call context.Context) error {
 	if err := caller.Err(); err != nil {
 		return err
 	}
 	if call.Err() != nil {
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the write did not finish within the call deadline"))
+	}
+	if c.stream.Replaced() {
+		return connect.NewError(connect.CodeUnavailable, relay.ErrReplaced)
 	}
 	return nil
 }
