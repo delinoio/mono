@@ -102,6 +102,9 @@ func (p *guestLogProcessor) Shutdown(context.Context) error {
 
 func TestRunListenFailureLogOmitsSocketPath(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	// Use SDK defaults so inherited limits cannot drop or truncate the component.
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT", "128")
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT", "-1")
 	processor := &guestLogProcessor{}
 	t.Chdir(t.TempDir())
 	// The parent directory does not exist, so the bind fails.
