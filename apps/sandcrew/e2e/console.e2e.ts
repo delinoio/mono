@@ -35,6 +35,25 @@ async function signInAndOpen({ app, screen }: Fixtures, path: string) {
   if (path !== "/") await app.open(path);
 }
 
+async function openWithSingleRowPages(
+  {
+    app,
+    browser,
+    screen,
+  }: Pick<TestFixtures & WebFixtures, "app" | "browser" | "screen">,
+  path: string,
+) {
+  await signInAndOpen({ app, screen }, "/");
+  await browser.evaluate(() => {
+    window.sessionStorage.setItem(
+      "sandcrew.mock-single-row-list-pages",
+      "true",
+    );
+    return null;
+  });
+  await app.open(path);
+}
+
 function measureListTitle(text: string) {
   const title = Array.from(document.querySelectorAll(".list-title")).find(
     (element) => element.textContent === text,
@@ -101,12 +120,14 @@ async function expectWrappedChatTitle({
 describe("organization picker", () => {
   test("lists the SandRun organizations and links to the SandRun console", async ({
     app,
+    browser,
     screen,
   }) => {
-    await signInAndOpen({ app, screen }, "/");
+    await openWithSingleRowPages({ app, browser, screen }, "/");
 
     await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
     await expect(screen.getByRole("link", /Northwind Labs/)).toBeVisible();
+    await app.screenshot("paginated-organizations");
     const sandRunLink = screen.getByRole("link", "SandRun console", {
       exact: true,
     });
@@ -1298,7 +1319,10 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+    await openWithSingleRowPages(
+      { app, browser, screen },
+      `/orgs/${ACME}/settings`,
+    );
     await screen.getByRole("button", "Set the Claude Code credential").tap();
     await expect(screen.getByLabel("API key")).toBeFocused();
     await browser.keyboard.type("sk-ant-e2e-secret");
@@ -1306,6 +1330,7 @@ describe("settings", () => {
 
     const list = screen.getByRole("list", "Your vendor credentials");
     await expect(list).toContainText("API key · set");
+    await app.screenshot("paginated-vendor-credentials");
     expect(
       await browser.evaluate(() => ({
         page: document.body.innerText.includes("sk-ant-e2e-secret"),
@@ -1412,7 +1437,10 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+    await openWithSingleRowPages(
+      { app, browser, screen },
+      `/orgs/${ACME}/settings`,
+    );
     await screen.getByRole("button", "Add secret").tap();
     const name = screen.getByLabel("Name");
     const save = screen.getByRole("button", "Save secret");
@@ -1435,6 +1463,7 @@ describe("settings", () => {
     await expect(screen.getByRole("list", "Session secrets")).toContainText(
       "NPM_TOKEN",
     );
+    await app.screenshot("paginated-session-secrets");
   });
 
   test("wraps a maximum-length secret name beside usable actions", async ({
@@ -1537,7 +1566,10 @@ describe("settings", () => {
     browser,
     screen,
   }) => {
-    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+    await openWithSingleRowPages(
+      { app, browser, screen },
+      `/orgs/${ACME}/settings`,
+    );
     // Stub the permission prompt and the push service. The service worker
     // registration is real.
     await browser.evaluate(() => {
@@ -1549,7 +1581,9 @@ describe("settings", () => {
       const state = window as unknown as {
         e2ePermission: NotificationPermission;
         e2ePermissionRequests: number;
+        e2ePushEndpoint: string;
       };
+      state.e2ePushEndpoint = "https://push.example.com/send/e2e";
       state.e2ePermission = "default";
       state.e2ePermissionRequests = 0;
       Object.defineProperty(Notification, "permission", {
@@ -1563,7 +1597,7 @@ describe("settings", () => {
       };
       PushManager.prototype.subscribe = async () =>
         ({
-          endpoint: "https://push.example.com/send/e2e",
+          endpoint: state.e2ePushEndpoint,
           getKey: (name: string) =>
             new Uint8Array(name === "auth" ? 16 : 65).buffer,
         }) as unknown as PushSubscription;
@@ -1617,8 +1651,23 @@ describe("settings", () => {
     await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
     await app.screenshot("mock-push-endpoint-after-two-opt-ins");
 
-    await subscriptions.getByRole("button").tap();
-    await screen.getByRole("alertdialog").getByRole("button", "Turn off").tap();
+    await browser.evaluate(() => {
+      (window as unknown as { e2ePushEndpoint: string }).e2ePushEndpoint =
+        "https://push-alt.example.com/send/e2e";
+      return null;
+    });
+    await turnOn.tap();
+    await expect(subscriptions).toContainText("https://push-alt.example.com");
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(2);
+    await app.screenshot("paginated-push-subscriptions");
+
+    const confirmation = screen.getByRole("alertdialog");
+    for (const count of [1, 0]) {
+      await subscriptions.getByRole("button").first().tap();
+      await confirmation.getByRole("button", "Turn off").tap();
+      await expect(confirmation).toBeHidden();
+      await expect(subscriptions.getByRole("listitem")).toHaveCount(count);
+    }
     await expect(
       screen.getByText("No browser gets notifications"),
     ).toBeVisible();
@@ -1681,8 +1730,12 @@ describe("settings", () => {
     await expect(retention).toHaveValue("30");
   });
 
-  test("saves the organization settings", async ({ app, screen }) => {
-    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
+  test("saves the organization settings", async ({ app, browser, screen }) => {
+    await openWithSingleRowPages(
+      { app, browser, screen },
+      `/orgs/${ACME}/settings/organization`,
+    );
+    await expect(screen.getByText("macOS 4 vCPU")).toBeVisible();
     await expect(
       screen.getByText(/does not support this guest OS yet/),
     ).toBeVisible();

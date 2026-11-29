@@ -143,6 +143,8 @@ export interface MockTransportOptions {
   dropSendMessageResponse?: () => boolean;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
+  /** Limits list responses to one row so browser tests exercise continuation. */
+  singleRowListPages?: boolean;
   /**
    * Keeps a turn running after the agent's reply until CancelTurn ends it.
    * Without it, a turn ends on its own after `agentStepMs`, so a test that
@@ -1221,20 +1223,37 @@ export function createMockTransport(
     return { push, drain };
   }
 
+  function listPage<T>(
+    rows: readonly T[],
+    req: { pageSize: number; pageToken: string },
+  ) {
+    const pageSize = Math.min(
+      req.pageSize || 50,
+      options.singleRowListPages ? 1 : 200,
+    );
+    const start = req.pageToken === "" ? 0 : Number(req.pageToken);
+    const end = start + pageSize;
+    return {
+      rows: rows.slice(start, end),
+      nextPageToken: end < rows.length ? String(end) : "",
+    };
+  }
+
   // ---- RPC handlers -------------------------------------------------------
 
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
-      async listOrganizations() {
+      async listOrganizations(req) {
         await respond();
         const errorCode = options.failOrganizations?.();
         if (errorCode !== undefined) {
           throw new ConnectError("organizations failed", errorCode);
         }
-        return {
-          organizations: [...orgs.values()].map((o) => o.organization),
-          nextPageToken: "",
-        };
+        const { rows: organizations, nextPageToken } = listPage(
+          [...orgs.values()].map((o) => o.organization),
+          req,
+        );
+        return { organizations, nextPageToken };
       },
       async getOrganizationSettings(req) {
         await respond();
@@ -1334,10 +1353,11 @@ export function createMockTransport(
       },
       async listRunnerProfiles(req) {
         await respond();
-        return {
-          profiles: profilesOf(orgFor(req.organizationId)),
-          nextPageToken: "",
-        };
+        const { rows: profiles, nextPageToken } = listPage(
+          profilesOf(orgFor(req.organizationId)),
+          req,
+        );
+        return { profiles, nextPageToken };
       },
     });
 
@@ -1372,15 +1392,16 @@ export function createMockTransport(
       async listVendorCredentials(req) {
         await respond();
         orgFor(req.organizationId);
-        return {
-          credentials: credentials.filter(
+        const { rows: visibleCredentials, nextPageToken } = listPage(
+          credentials.filter(
             (c) =>
               credentialOrg.get(c.vendorCredentialId) === req.organizationId &&
               (c.scope === CredentialScope.ORGANIZATION ||
                 c.ownerUserId === MOCK_USER),
           ),
-          nextPageToken: "",
-        };
+          req,
+        );
+        return { credentials: visibleCredentials, nextPageToken };
       },
       async deleteVendorCredential(req) {
         await respond();
@@ -1441,10 +1462,11 @@ export function createMockTransport(
       async listSessionSecrets(req) {
         await respond();
         orgFor(req.organizationId);
-        return {
-          secrets: availableSecrets(req.organizationId),
-          nextPageToken: "",
-        };
+        const { rows: secrets, nextPageToken } = listPage(
+          availableSecrets(req.organizationId),
+          req,
+        );
+        return { secrets, nextPageToken };
       },
       async deleteSessionSecret(req) {
         await respond();
@@ -1543,14 +1565,8 @@ export function createMockTransport(
             (s) => req.states.length === 0 || req.states.includes(s.state),
           )
           .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
-        const pageSize = Math.min(req.pageSize || 50, 200);
-        const start = req.pageToken === "" ? 0 : Number(req.pageToken);
-        const page = list.slice(start, start + pageSize);
-        return {
-          sessions: page.map(visibleSession),
-          nextPageToken:
-            start + pageSize < list.length ? String(start + pageSize) : "",
-        };
+        const { rows, nextPageToken } = listPage(list, req);
+        return { sessions: rows.map(visibleSession), nextPageToken };
       },
       async deleteSession(req) {
         await respond();
@@ -1827,12 +1843,13 @@ export function createMockTransport(
         pushSubscriptions.set(req.endpoint, subscription);
         return { subscription };
       },
-      async listPushSubscriptions() {
+      async listPushSubscriptions(req) {
         await respond();
-        return {
-          subscriptions: [...pushSubscriptions.values()],
-          nextPageToken: "",
-        };
+        const { rows: subscriptions, nextPageToken } = listPage(
+          [...pushSubscriptions.values()],
+          req,
+        );
+        return { subscriptions, nextPageToken };
       },
       async deletePushSubscription(req) {
         await respond();
