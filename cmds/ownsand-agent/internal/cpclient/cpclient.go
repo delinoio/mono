@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,6 +115,11 @@ func NewHTTPClient(apiURL string, tlsConfig *tls.Config) (*http.Client, error) {
 	}
 	if u.Hostname() == "" {
 		return nil, errors.New("cpclient: control plane origin requires a hostname")
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return nil, errors.New("cpclient: invalid control plane origin URL")
+		}
 	}
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{

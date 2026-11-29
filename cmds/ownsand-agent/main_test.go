@@ -191,6 +191,7 @@ func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
 		name, flagURL, envURL, reason string
 	}{
 		{"hostless flag", "https://:443", cp.URL, "requires a hostname"},
+		{"out-of-range port in flag", "https://localhost:65536/control", cp.URL, "invalid control plane origin URL"},
 		{"query in flag", cp.URL + "?source=setup", cp.URL, "must not include a query"},
 		{"fragment in environment", "", cp.URL + "#setup", "must not include a fragment"},
 	} {
@@ -402,6 +403,8 @@ func TestRunWithInvalidConfigurationControlPlaneURL(t *testing.T) {
 		name, saved, override, reason string
 	}{
 		{"saved URL", cp.URL + "#setup", "", "must not include a fragment"},
+		{"out-of-range saved port", "https://localhost:65536/control", "", "invalid control plane origin URL"},
+		{"overflowing port in environment override", cp.URL, "http://[::1]:18446744073709551616/control", "invalid control plane origin URL"},
 		{"environment override", cp.URL, cp.URL + "?source=setup", "must not include a query"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -427,8 +430,12 @@ func TestRunWithInvalidConfigurationControlPlaneURL(t *testing.T) {
 				t.Fatal(err)
 			}
 			output := string(data)
+			invalidURL := tc.saved
+			if tc.override != "" {
+				invalidURL = tc.override
+			}
 			if code != exitError || !strings.Contains(output, "control plane client failed") ||
-				!strings.Contains(output, tc.reason) || strings.Contains(output, cp.URL) ||
+				!strings.Contains(output, tc.reason) || strings.Contains(output, invalidURL) || strings.Contains(output, cp.URL) ||
 				strings.Contains(output, testcp.Token) || strings.Contains(output, "sandbox runtime unavailable") ||
 				strings.Contains(output, config.EnvAPIURL) != (tc.override != "") {
 				t.Fatalf("invalid run: exit %d, stderr %q; want redacted %q error", code, output, tc.reason)
