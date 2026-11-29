@@ -249,14 +249,24 @@ func TestDirectoryAtTheOutputPathFailsTheBuild(t *testing.T) {
 	if err := os.Mkdir(b.out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, err := b.runSized(strconv.Itoa(8))
-	requireFailure(t, out, err)
-	entries, readErr := os.ReadDir(b.out)
-	if readErr != nil {
-		t.Fatal(readErr)
+	const sentinel = "keep this file\n"
+	sentinelPath := filepath.Join(b.out, "sentinel")
+	if err := os.WriteFile(sentinelPath, []byte(sentinel), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("the build wrote %d entries into the directory", len(entries))
+
+	out, err := b.run(stubApplets)
+	requireFailure(t, out, err)
+	if want := "output path is a directory: " + b.out; !strings.Contains("\n"+out, "\n"+want+"\n") {
+		t.Fatalf("want diagnostic %q, got:\n%s", want, out)
+	}
+	entries, err := os.ReadDir(b.out)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
+		t.Fatalf("want only the sentinel in %s, got %v (read error: %v)", b.out, entries, err)
+	}
+	data, err := os.ReadFile(sentinelPath)
+	if err != nil || string(data) != sentinel {
+		t.Fatalf("sentinel = %q, want %q (read error: %v)", data, sentinel, err)
 	}
 }
 
