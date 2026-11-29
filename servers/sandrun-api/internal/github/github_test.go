@@ -2311,10 +2311,32 @@ func TestOrganizationDeletion(t *testing.T) {
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	eventually(t, "a waiting runner", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
 	r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)[0]
+	runnerName := "sandrun-" + r.GetRunnerId()
+	sandboxID := r.GetOwnsandSandboxId()
+	if _, registered := w.gh.RunnerByName(runnerName); !registered {
+		t.Fatalf("runner %s has no GitHub registration before organization deletion", runnerName)
+	}
+
+	var sawSandboxDelete, registrationPresentAtDelete atomic.Bool
+	w.os.SetDeleteRequestHook(func(_ context.Context, id string) error {
+		if id == sandboxID {
+			if _, registered := w.gh.RunnerByName(runnerName); registered {
+				registrationPresentAtDelete.Store(true)
+			}
+			sawSandboxDelete.Store(true)
+		}
+		return nil
+	})
 	if _, err := w.env.User(w.org.Owner).Organization.DeleteOrganization(context.Background(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: w.org.ID})); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId()); ok {
+	if !sawSandboxDelete.Load() {
+		t.Fatalf("no OwnSand delete call for sandbox %s", sandboxID)
+	}
+	if registrationPresentAtDelete.Load() {
+		t.Fatalf("GitHub runner %s was still registered when OwnSand received the delete call for sandbox %s", runnerName, sandboxID)
+	}
+	if _, ok := w.gh.RunnerByName(runnerName); ok {
 		t.Fatal("registration not removed")
 	}
 	var n int

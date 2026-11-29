@@ -54,7 +54,7 @@ type Fake struct {
 	// (for example to stall a call until its context ends); its error is
 	// the call's error.
 	createHook func(context.Context, *ownsandv1.CreateSandboxRequest) error
-	deleteHook func(ctx context.Context) error
+	deleteHook func(ctx context.Context, sandboxID string) error
 }
 
 // Org is one fake OwnSand organization.
@@ -411,6 +411,16 @@ func (c *client) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.S
 // SetDeleteHook sets the hook that runs before each DeleteSandbox call. The
 // hook runs without the fake lock. Passing nil removes it.
 func (f *Fake) SetDeleteHook(fn func(ctx context.Context) error) {
+	if fn == nil {
+		f.SetDeleteRequestHook(nil)
+		return
+	}
+	f.SetDeleteRequestHook(func(ctx context.Context, _ string) error { return fn(ctx) })
+}
+
+// SetDeleteRequestHook sets the delete hook and gives it the sandbox ID.
+// The hook runs without the fake lock. Passing nil removes it.
+func (f *Fake) SetDeleteRequestHook(fn func(ctx context.Context, sandboxID string) error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleteHook = fn
@@ -421,7 +431,7 @@ func (c *client) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv
 	hook := c.f.deleteHook
 	c.f.mu.Unlock()
 	if hook != nil {
-		if err := hook(ctx); err != nil {
+		if err := hook(ctx, sandboxID); err != nil {
 			return nil, err
 		}
 	}
