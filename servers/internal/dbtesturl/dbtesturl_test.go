@@ -3,10 +3,13 @@
 package dbtesturl
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestChild(t *testing.T) {
@@ -82,9 +85,60 @@ func TestChild(t *testing.T) {
 	}
 }
 
+func TestChildHostList(t *testing.T) {
+	const name = "fixture_test_0011223344556677"
+	const settings = "sslmode=require&target_session_attrs=read-write&connect_timeout=5&pool_max_conns=4&application_name=fixture%20test"
+	for _, tc := range []struct {
+		label       string
+		authority   string
+		database    string
+		standbyPort uint16
+	}{
+		{"mixed ports with a path database", "primary.invalid:5440,standby.invalid", "", 5432},
+		{"mixed ports with query database aliases", "primary.invalid:5440,standby.invalid", "&dbname=shadow&database=other", 5432},
+		{"explicit ports", "primary.invalid:5440,standby.invalid:5441", "", 5441},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			authority := "postgresql://fixture:secret%2Fvalue@" + tc.authority
+			query := settings + tc.database
+			got, err := Child(authority+"/postgres?"+query, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := authority + "/" + name + "?" + query + "&dbname=" + name
+			if got != want {
+				t.Fatalf("Child() = %q, want %q", got, want)
+			}
+
+			pool, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := pool.ConnConfig
+			if cfg.Database != name || cfg.Host != "primary.invalid" || cfg.Port != 5440 {
+				t.Fatalf("pgx selects %s:%d/%s, want primary.invalid:5440/%s", cfg.Host, cfg.Port, cfg.Database, name)
+			}
+			if len(cfg.Fallbacks) != 1 || cfg.Fallbacks[0].Host != "standby.invalid" || cfg.Fallbacks[0].Port != tc.standbyPort {
+				t.Fatalf("pgx does not select standby.invalid:%d as its only fallback", tc.standbyPort)
+			}
+			if cfg.TLSConfig == nil || cfg.Fallbacks[0].TLSConfig == nil {
+				t.Error("pgx does not require TLS for both hosts")
+			}
+			if cfg.ValidateConnect == nil || reflect.ValueOf(cfg.ValidateConnect).Pointer() != reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadWrite).Pointer() {
+				t.Error("pgx does not require a read-write session")
+			}
+			if cfg.ConnectTimeout != 5*time.Second || pool.MaxConns != 4 || cfg.RuntimeParams["application_name"] != "fixture test" {
+				t.Errorf("pgx selects connect_timeout=%s, pool_max_conns=%d, application_name=%q", cfg.ConnectTimeout, pool.MaxConns, cfg.RuntimeParams["application_name"])
+			}
+		})
+	}
+}
+
 func TestChildErrorOmitsCredentials(t *testing.T) {
 	for _, admin := range []string{
 		"postgresql://fixture:secret-pw@[::1",
+		"postgresql://fixture:secret-pw@primary.invalid:bad,standby.invalid/postgres",
+		"postgresql://fixture:secret-pw@primary.invalid:5440,standby.invalid/%ZZ",
 		"postgresql://fixture:secret-pw@local host:5432/%zz",
 		"postgresql://fixture:secret-pw@%2Fvar%ZZrun/postgres",
 		"postgresql://fixture:secret-pw@%2Fvar%2Frun/postgres?application_name=%ZZ",
