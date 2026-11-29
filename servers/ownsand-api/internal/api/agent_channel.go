@@ -536,7 +536,13 @@ func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsa
 		conn.Close(errDeviceRemoved)
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if conn.Reconciled() && conn.Value(initialUpdateEvaluatedKey{}) == nil {
+		return s.evaluateUpdate(ctx, conn, updateEvaluationHeartbeat)
+	}
+	return nil
 }
 
 func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.CapabilityReport) error {
@@ -551,7 +557,7 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 		return err
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
-	return s.evaluateUpdate(ctx, conn)
+	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
 func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport) error {
@@ -626,7 +632,7 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	for _, id := range res.snapshotDeletes {
 		s.sendDeleteSnapshot(ctx, conn, conn.OrganizationID, id)
 	}
-	return s.evaluateUpdate(ctx, conn)
+	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
 func (s *Service) handleSandboxUpdate(ctx context.Context, conn *hub.Conn, e *ownsandv1.SandboxStateEntry) error {
@@ -850,6 +856,16 @@ func (s *Service) applyResultEntry(ctx context.Context, conn *hub.Conn, e *ownsa
 	return nil
 }
 
+// initialUpdateEvaluatedKey records a completed evaluation after reconciliation.
+type initialUpdateEvaluatedKey struct{}
+
+type updateEvaluationTrigger uint8
+
+const (
+	updateEvaluationRequired updateEvaluationTrigger = iota
+	updateEvaluationHeartbeat
+)
+
 // releaseKey is the per-channel value of the last update decision queued.
 type releaseKey struct{}
 
@@ -960,20 +976,36 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 // with UNIMPLEMENTED. The server only logs that result (agent_command_result)
 // and does not retry or negotiate; such an agent keeps its queued update.
 //
-// The channel handler (capability and state reports) and the control event
+// The channel handler (reports and startup retries) and the control event
 // processor (policy changes) both call it for the same channel, so the whole
 // decision, from reading the policy to queueing the command, runs under the
 // per-channel update lock. A decision that read an older policy then cannot
 // send its command after the command of a newer decision.
-func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
+func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn, trigger updateEvaluationTrigger) error {
 	unlock, err := conn.LockUpdates(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if conn.Context().Err() != nil {
+	if s.Hub.Get(conn.DeviceID) != conn {
 		return nil
 	}
+	reconciled := conn.Reconciled()
+	// A policy event may have completed the evaluation while the heartbeat
+	// handler was waiting for the lock.
+	if trigger == updateEvaluationHeartbeat && conn.Value(initialUpdateEvaluatedKey{}) != nil {
+		return nil
+	}
+	if err := s.applyUpdateDecision(ctx, conn); err != nil {
+		return err
+	}
+	if reconciled {
+		conn.SetValue(initialUpdateEvaluatedKey{}, true)
+	}
+	return nil
+}
+
+func (s *Service) applyUpdateDecision(ctx context.Context, conn *hub.Conn) error {
 	d, err := s.updateTarget(ctx, conn.DeviceID)
 	if errors.Is(err, errDeviceRemoved) {
 		return nil

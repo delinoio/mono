@@ -856,6 +856,83 @@ func TestConfigurationPushAndAgentUpdates(t *testing.T) {
 	}
 }
 
+func TestAgentRetriesInitialUpdatePolicyOnHeartbeat(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+	if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+		OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD,
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fail policy reads without interrupting authentication, reconciliation,
+	// or heartbeats. Renaming the column back restores the committed HOLD
+	// without writing a new policy event.
+	renamePolicyColumn := func(from, to string) {
+		t.Helper()
+		if _, err := env.DB.Pool.Exec(ctx, "ALTER TABLE agent_version_policies RENAME COLUMN "+from+" TO "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policyReadFailures := func(envelope string) int {
+		count := 0
+		for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+			if strings.Contains(line, "agent_envelope_failed") && strings.Contains(line, envelope) && strings.Contains(line, "SQLSTATE 42703") {
+				count++
+			}
+		}
+		return count
+	}
+	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
+	dev, agent := setupAgent(t, env, org, nil)
+	channel := env.App.Service.Hub.Live(dev.ID)
+	testenv.Eventually(t, "both startup policy reads failed", func() bool {
+		return policyReadFailures("_CapabilityReport") == 1 && policyReadFailures("_StateReport") == 1
+	})
+	t.Log("capability and initial state report policy reads failed after HOLD committed")
+
+	heartbeat := func(seq uint64) {
+		t.Helper()
+		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
+			Heartbeat: &ownsandv1.Heartbeat{
+				Sequence: seq, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "1.1.0",
+			},
+		}})
+		agent.WaitFor("heartbeat acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetHeartbeatAck().GetSequence() == seq
+		})
+	}
+	heartbeat(1)
+	testenv.Eventually(t, "retry also failed while the column was unavailable", func() bool {
+		return policyReadFailures("_Heartbeat") == 1
+	})
+	renamePolicyColumn("unavailable_updated_by_id", "updated_by_id")
+	heartbeat(2)
+	agent.WaitFor("withdrawal on the original stream", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCommand().GetWithdrawAgentUpdate() != nil
+	})
+
+	renamePolicyColumn("updated_by_id", "unavailable_updated_by_id")
+	heartbeat(3)
+	// The next acknowledgement follows all work for heartbeat 3.
+	heartbeat(4)
+	if failures := policyReadFailures("_Heartbeat"); failures != 1 {
+		t.Fatalf("failed heartbeat policy reads = %d, want 1 before recovery", failures)
+	}
+	withdrawals := 0
+	for _, command := range agent.Commands() {
+		if command.GetWithdrawAgentUpdate() != nil {
+			withdrawals++
+		}
+	}
+	if withdrawals != 1 || env.App.Service.Hub.Live(dev.ID) != channel {
+		t.Fatalf("withdrawals = %d, original channel still live = %t", withdrawals, env.App.Service.Hub.Live(dev.ID) == channel)
+	}
+	t.Log("heartbeat 2 delivered one HOLD withdrawal on the original reconciled HTTP/2 stream; later heartbeats stopped retrying")
+}
+
 // TestHoldWithdrawsQueuedAgentUpdate checks the withdrawal of a queued update
 // under HOLD: a live change to HOLD sends one withdrawal and no target, a
 // change back to FOLLOW_DEFAULT sends the target again, a revoked running
