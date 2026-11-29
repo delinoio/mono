@@ -165,6 +165,70 @@ test.each([
   },
 );
 
+test("caps oversized mock roster pages and continues after every full page", async () => {
+  const members = createClient(
+    MemberService,
+    createMockTransport({ failFirstAcmeMemberContinuation: false }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const oversized = { organizationId, pageSize: 201 };
+  const first = await members.listMembers(oversized);
+  expect(first).toEqual(
+    await members.listMembers({ ...oversized, pageSize: 200 }),
+  );
+  expect(first.members).toHaveLength(200);
+  expect(first.nextPageToken).not.toBe("");
+
+  const last = await members.listMembers({
+    ...oversized,
+    pageToken: first.nextPageToken,
+  });
+  expect(last.members).toHaveLength(1);
+  expect(first.members.map(({ userId }) => userId)).not.toContain(
+    last.members[0].userId,
+  );
+  expect(last.nextPageToken).toBe("");
+
+  const one = await members.listMembers({ ...oversized, pageSize: 1 });
+  const full = await members.listMembers({
+    ...oversized,
+    pageToken: one.nextPageToken,
+  });
+  expect(full.members).toEqual([...first.members.slice(1), ...last.members]);
+  expect(full.nextPageToken).not.toBe("");
+  const terminal = await members.listMembers({
+    ...oversized,
+    pageToken: full.nextPageToken,
+  });
+  expect(terminal.members).toEqual([]);
+  expect(terminal.nextPageToken).toBe("");
+});
+
+test("defaults mock roster page sizes to 50 and rejects invalid pagination", async () => {
+  const members = createClient(
+    MemberService,
+    createMockTransport({ failFirstAcmeMemberContinuation: false }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const first = await members.listMembers({ organizationId });
+  expect(first.members).toHaveLength(50);
+  expect(first.nextPageToken).not.toBe("");
+  expect(await members.listMembers({ organizationId, pageSize: 0 })).toEqual(
+    first,
+  );
+
+  await expect(
+    members.listMembers({ organizationId, pageSize: -1 }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    members.listMembers({
+      organizationId,
+      pageSize: 201,
+      pageToken: "invalid",
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = createMockTransport();
   const organizationId = MOCK_IDS.acme;
