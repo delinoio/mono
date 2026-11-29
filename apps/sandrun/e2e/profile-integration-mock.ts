@@ -33,6 +33,10 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  MEMBER_REMOVAL_FIXTURE,
+  memberRemovalFixture,
+} from "./member-removal-fixture.ts";
+import {
   ownSandRemovalFixture,
   OWNSAND_REMOVAL_FIXTURE,
 } from "./ownsand-removal-fixture.ts";
@@ -71,6 +75,10 @@ declare global {
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunMemberRemovalFixture?: Omit<
+      ReturnType<typeof memberRemovalFixture>,
+      "transport"
+    >;
     sandrunOwnSandRemovalFixture?: Omit<
       ReturnType<typeof ownSandRemovalFixture>,
       "transport"
@@ -99,6 +107,17 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);
+  if (memberRemovalMode === "success" || memberRemovalMode === "rejected") {
+    const { transport, ...fixture } = memberRemovalFixture(
+      createSettingsMock,
+      memberRemovalMode === "rejected",
+      options,
+    );
+    window.sandrunMemberRemovalFixture = fixture;
+    return transport;
+  }
+
   const removalMode = sessionStorage.getItem(OWNSAND_REMOVAL_FIXTURE);
   if (removalMode === "success" || removalMode === "rejected") {
     const { transport, ...fixture } = ownSandRemovalFixture(
