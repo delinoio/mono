@@ -5,6 +5,7 @@ import {
   type MessageInitShape,
   toBinary,
 } from "@bufbuild/protobuf";
+import { base64Decode, base64Encode } from "@bufbuild/protobuf/wire";
 import {
   type Duration,
   type Timestamp,
@@ -962,10 +963,10 @@ function pageOf<T>(
 }
 
 function encodePageToken(id: string, prefix: string): string {
-  return btoa(prefix + id.toLowerCase())
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  return base64Encode(
+    new TextEncoder().encode(prefix + id.toLowerCase()),
+    "url",
+  );
 }
 
 function decodePageToken(token: string, prefix: string): string {
@@ -973,7 +974,10 @@ function decodePageToken(token: string, prefix: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalid;
   let raw: string;
   try {
-    raw = atob(token.replace(/-/g, "+").replace(/_/g, "/"));
+    // Keep any leading BOM in the text so it fails the prefix check.
+    raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+      base64Decode(token),
+    );
   } catch {
     throw invalid;
   }

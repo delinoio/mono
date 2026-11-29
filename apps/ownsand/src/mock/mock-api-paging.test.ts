@@ -195,6 +195,18 @@ describe("mock sandbox list paging", () => {
     expect(none.nextPageToken).toBe("");
   });
 
+  test("accepts a token with an uppercase UUID", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const page = await client.listSandboxes({
+      organizationId,
+      pageToken: tokenOf(MOCK_IDS.runningSandbox.toUpperCase()),
+    });
+    expect(page.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.pausedSandbox,
+      MOCK_IDS.unreachableSandbox,
+    ]);
+  });
+
   test("rejects a negative page size and a malformed token", async () => {
     const client = createClient(SandboxService, createMockTransport());
     expect(
@@ -204,6 +216,10 @@ describe("mock sandbox list paging", () => {
       "unknown",
       MOCK_IDS.runningSandbox,
       "!!!",
+      "a",
+      "djE6",
+      // 77u_ is the base64url encoding of the three UTF-8 BOM bytes.
+      `77u_${tokenOf(MOCK_IDS.runningSandbox)}`,
       tokenOf("not-a-uuid"),
       btoa(`v2:${MOCK_IDS.runningSandbox}`),
     ]) {

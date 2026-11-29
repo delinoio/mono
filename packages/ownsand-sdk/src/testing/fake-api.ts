@@ -7,6 +7,7 @@ import {
   type Message,
   toBinary,
 } from "@bufbuild/protobuf";
+import { base64Encode } from "@bufbuild/protobuf/wire";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { codeToHttpStatus } from "@connectrpc/connect/protocol-connect";
 import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
@@ -114,9 +115,7 @@ const CODE_NAMES: Record<number, string> = {
 function errorJson(error: ConnectError): Record<string, unknown> {
   const details = error.findDetails(ErrorDetailSchema).map((detail) => ({
     type: ErrorDetailSchema.typeName,
-    value: Buffer.from(toBinary(ErrorDetailSchema, detail))
-      .toString("base64")
-      .replace(/=+$/, ""),
+    value: base64Encode(toBinary(ErrorDetailSchema, detail), "std_raw"),
   }));
   return {
     code: CODE_NAMES[error.code] ?? "unknown",
