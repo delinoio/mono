@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "./index.css";
+import { Code } from "@connectrpc/connect";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
@@ -40,6 +41,14 @@ async function start() {
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
           responseDelayMs: mockResponseDelayMs(),
+          failOrganizations: () => {
+            switch (mockSetting("sandcrew.mock-organizations-error")) {
+              case "unavailable":
+                return Code.Unavailable;
+              case "unauthenticated":
+                return Code.Unauthenticated;
+            }
+          },
           failAgentOptions: () =>
             mockSetting("sandcrew.mock-agent-options-fail") === "true",
         })

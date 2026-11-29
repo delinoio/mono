@@ -129,8 +129,8 @@ export interface MockTransportOptions {
   agentStepMs?: number;
   /** Fails the first ListSessions call with `unavailable`. */
   failFirstSessionList?: boolean;
-  /** Fails every ListOrganizations call with this code. */
-  failOrganizations?: Code;
+  /** Fails ListOrganizations when the fixture supplies an error code. */
+  failOrganizations?: () => Code | undefined;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
   /** Delays every unary response, for loading states. */
@@ -1145,11 +1145,9 @@ export function createMockTransport(
     router.service(OrganizationService, {
       async listOrganizations() {
         await respond();
-        if (options.failOrganizations !== undefined) {
-          throw new ConnectError(
-            "organizations failed",
-            options.failOrganizations,
-          );
+        const errorCode = options.failOrganizations?.();
+        if (errorCode !== undefined) {
+          throw new ConnectError("organizations failed", errorCode);
         }
         return {
           organizations: [...orgs.values()].map((o) => o.organization),

@@ -213,7 +213,7 @@ describe("organization picker", () => {
   });
 
   test("shows an error with a retry", async () => {
-    renderConsole("/", { mock: { failOrganizations: Code.Unavailable } });
+    renderConsole("/", { mock: { failOrganizations: () => Code.Unavailable } });
     expect(
       await screen.findByText(
         "SandCrew is not available right now. Try again in a moment.",
