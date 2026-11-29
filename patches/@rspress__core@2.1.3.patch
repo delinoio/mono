@@ -1,0 +1,136 @@
+diff --git a/dist/theme/components/Nav/NavMenu.css b/dist/theme/components/Nav/NavMenu.css
+index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37ab98a4c60 100644
+--- a/dist/theme/components/Nav/NavMenu.css
++++ b/dist/theme/components/Nav/NavMenu.css
+@@ -60,6 +60,22 @@
+   display: flex;
+ }
+ 
++.rp-nav-menu__languages-trigger {
++  background: transparent;
++  border: 0;
++  color: inherit;
++}
++
++.rp-nav-menu__languages-trigger:focus-visible,
++.rp-nav-menu__languages-trigger + div a:focus-visible {
++  outline: 2px solid var(--rp-c-brand);
++  outline-offset: 2px;
++}
++
++.rp-nav-menu__languages-trigger[aria-expanded="true"] .rp-nav-menu__item__icon {
++  transform: rotate(180deg);
++}
++
+ .rp-nav-menu__item__leading-icon {
+   object-fit: contain;
+   flex: 0 0 16px;
+diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
+index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cffc196ca8 100644
+--- a/dist/theme/components/Nav/NavMenu.js
++++ b/dist/theme/components/Nav/NavMenu.js
+@@ -1,8 +1,8 @@
+ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+-import { matchNavbar, useLocation } from "@rspress/core/runtime";
+-import { IconArrowDown, Link, SvgWrapper, Tag, useHoverGroup } from "@rspress/core/theme";
++import { matchNavbar, useI18n, useLocation } from "@rspress/core/runtime";
++import { HoverGroup, IconArrowDown, Link, SvgWrapper, Tag, useHoverGroup } from "@rspress/core/theme";
+ import clsx from "clsx";
+-import { useMemo } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
+ import { NavListContext } from "../NavList/context.js";
+ import { useLangsMenu, useVersionsMenu } from "./hooks.js";
+ import "./NavMenu.css";
+@@ -100,15 +100,86 @@ function NavMenuDivider() {
+         className: "rp-nav-menu__divider"
+     });
+ }
++// Rspress 2.1.3 uses a hover-only trigger for desktop languages.
++// Remove this patch when the default desktop trigger supports keyboard use.
+ function NavLangs() {
+     const { items, activeValue } = useLangsMenu();
+-    return items.length > 1 ? /*#__PURE__*/ jsx(NavMenuItemWithChildren, {
+-        menuItem: {
+-            text: activeValue,
+-            items
++    const t = useI18n();
++    const container = useRef(null);
++    const trigger = useRef(null);
++    const [openBy, setOpenBy] = useState(null);
++    const isOpen = openBy !== null;
++
++    useEffect(() => {
++        if (!isOpen) return;
++
++        function dismissOnOutsidePress(event) {
++            if (!container.current?.contains(event.target)) setOpenBy(null);
++        }
++
++        function dismissOnEscape(event) {
++            if (event.key !== 'Escape' || event.defaultPrevented) return;
++            if (container.current?.contains(document.activeElement)) {
++                event.preventDefault();
++                trigger.current?.focus();
++            }
++            setOpenBy(null);
++        }
++
++        document.addEventListener('pointerdown', dismissOnOutsidePress);
++        document.addEventListener('keydown', dismissOnEscape);
++        return () => {
++            document.removeEventListener('pointerdown', dismissOnOutsidePress);
++            document.removeEventListener('keydown', dismissOnEscape);
++        };
++    }, [isOpen]);
++
++    if (items.length <= 1) return null;
++    return jsxs("div", {
++        className: "rp-nav-menu__item",
++        ref: container,
++        onPointerEnter: (event) => {
++            if (event.pointerType === 'mouse') setOpenBy(current => current ?? 'hover');
+         },
+-        activeMatcher: (item)=>item.text === activeValue
+-    }) : null;
++        onPointerLeave: (event) => {
++            if (openBy === 'hover' && !event.currentTarget.contains(document.activeElement)) {
++                setOpenBy(null);
++            }
++        },
++        onBlur: (event) => {
++            if (!event.currentTarget.contains(event.relatedTarget)) setOpenBy(null);
++        },
++        children: [
++            jsxs("button", {
++                ref: trigger,
++                type: "button",
++                className: "rp-nav-menu__item__container rp-nav-menu__languages-trigger",
++                "aria-label": [activeValue, t('languagesText')].filter(Boolean).join(' · '),
++                "aria-expanded": isOpen,
++                onClick: () => setOpenBy(current => current === 'activation' ? null : 'activation'),
++                children: [
++                    activeValue,
++                    jsx(SvgDown, {
++                        className: "rp-nav-menu__item__icon",
++                        "aria-hidden": true
++                    })
++                ]
++            }),
++            isOpen ? jsx("div", {
++                onClick: (event) => {
++                    if (event.target.closest('a')) {
++                        trigger.current?.focus();
++                        setOpenBy(null);
++                    }
++                },
++                children: jsx(HoverGroup, {
++                    items,
++                    isOpen: true,
++                    activeMatcher: item => !item.link
++                })
++            }) : null
++        ]
++    });
+ }
+ function NavVersions() {
+     const { activeValue, items } = useVersionsMenu();
