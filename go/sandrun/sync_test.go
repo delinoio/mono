@@ -2040,6 +2040,16 @@ func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
 	}, nil)
 }
 
+func TestSyncRetryFileToDirectoryNormalization(t *testing.T) {
+	needPOSIX(t)
+	testSyncRetryFileToDirectory(t, sandrunv1.GuestOs_GUEST_OS_MACOS, "caf\u00e9", "cafe\u0301", func(t *testing.T, link, target string) {
+		t.Helper()
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
+}
+
 func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string), configureWorkspace func(*testing.T, string)) {
 	t.Helper()
 	for _, scenario := range []string{"first apply", "manifest write failure", "directory link", "ordinary deletion failure"} {
@@ -2052,6 +2062,13 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 			child := incoming + "/nested/new.txt"
 			dir := newRepo(t, map[string]string{former: "old"}, nil, "")
+			checkSpelling := guestOS == sandrunv1.GuestOs_GUEST_OS_MACOS && former != incoming
+			if checkSpelling {
+				git(t, dir, "config", "core.precomposeUnicode", "false")
+				if got := git(t, dir, "ls-files", "-z"); got != former+"\x00" {
+					t.Fatalf("initial Git path = %q, want %q", got, former)
+				}
+			}
 			p := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
 			ctx := context.Background()
 			sync := func() (*SyncResult, error) { return c.Sync(ctx, p) }
@@ -2092,6 +2109,11 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				t.Fatal(err)
 			}
 			git(t, dir, "add", "--", child)
+			if checkSpelling {
+				if got := git(t, dir, "ls-files", "-z"); got != child+"\x00" {
+					t.Fatalf("replacement Git path = %q, want %q", got, child)
+				}
+			}
 
 			var guestOnly, linkTarget string
 			strictFailure := scenario == "ordinary deletion failure"

@@ -337,7 +337,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
-	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, windows || osys == sandrunv1.GuestOs_GUEST_OS_MACOS)
+	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, osys)
 	prunes, aliasPrunes := pruneDirs(deleted, changed, osys)
 	for _, list := range []struct {
 		suffix string
@@ -701,17 +701,25 @@ func windowsLinkList(links []localFile) []byte {
 	return b.Bytes()
 }
 
+func syncPathKey(osys sandrunv1.GuestOs) func(string) string {
+	switch osys {
+	case sandrunv1.GuestOs_GUEST_OS_MACOS:
+		return foldNormalizedCase
+	case sandrunv1.GuestOs_GUEST_OS_WINDOWS:
+		return foldCase
+	default:
+		return func(p string) string { return p }
+	}
+}
+
 // splitSyncDeletions separates former files that incoming paths need as
 // directories. Alias records carry both spellings so the guest can check
 // whether it is safe to keep a directory created before a failed manifest write.
-func splitSyncDeletions(deleted []string, changed []localFile, matchAliases bool) (strict, replacedFiles, aliases []string) {
+func splitSyncDeletions(deleted []string, changed []localFile, osys sandrunv1.GuestOs) (strict, replacedFiles, aliases []string) {
 	if len(deleted) == 0 || len(changed) == 0 {
 		return deleted, nil, nil
 	}
-	key := func(p string) string { return p }
-	if matchAliases {
-		key = foldCase
-	}
+	key := syncPathKey(osys)
 	parents := map[string]string{}
 	for _, f := range changed {
 		for dir := path.Dir(f.rel); dir != "."; dir = path.Dir(dir) {
@@ -744,15 +752,7 @@ func pruneDirs(deleted []string, changed []localFile, osys sandrunv1.GuestOs) (e
 	if len(deleted) == 0 || len(changed) == 0 {
 		return nil, nil
 	}
-	key := func(p string) string {
-		return p
-	}
-	switch osys {
-	case sandrunv1.GuestOs_GUEST_OS_MACOS:
-		key = foldNormalizedCase
-	case sandrunv1.GuestOs_GUEST_OS_WINDOWS:
-		key = foldCase
-	}
+	key := syncPathKey(osys)
 	incoming := make(map[string]*localFile, len(changed))
 	for i := range changed {
 		f := &changed[i]
