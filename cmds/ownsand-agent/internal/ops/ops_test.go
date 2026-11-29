@@ -1280,6 +1280,93 @@ func TestGrantChecks(t *testing.T) {
 	}
 }
 
+type frameSink func(context.Context, *ownsandv1.DataFrame) error
+
+func (s frameSink) Send(ctx context.Context, frame *ownsandv1.DataFrame) error {
+	return s(ctx, frame)
+}
+
+func TestWriteIdleDeadlineAtResponse(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		finish  *ownsandv1.WriteFileFinish
+		wantErr bool
+	}{
+		{name: "final", finish: &ownsandv1.WriteFileFinish{SizeBytes: 1}},
+		{name: "non-final"},
+		{name: "guest error", finish: &ownsandv1.WriteFileFinish{SizeBytes: 1}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			start := time.Now().Add(-time.Minute)
+			var elapsed atomic.Int64
+			admission := start.Add(time.Second)
+			completion := start.Add(9 * time.Second)
+			admissionDeadline := admission.Add(time.Hour)
+			e := newEnvWith(t, envOptions{
+				managerNow: func() time.Time { return start.Add(time.Duration(elapsed.Load())) },
+				wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+					return &faultySandboxes{Manager: m, wrap: func(real guestclient.Dialer) guestclient.Dialer {
+						return func(ctx context.Context) (net.Conn, error) {
+							if entries := m.Entries(); len(entries) != 1 || !entries[0].GetIdleDeadline().AsTime().Equal(admissionDeadline) {
+								t.Errorf("idle deadline at guest dial = %v, want %v", entries, admissionDeadline)
+							}
+							elapsed.Store(int64(completion.Sub(start)))
+							return real(ctx)
+						}
+					}}
+				},
+			})
+			target := filepath.Join(t.TempDir(), "file")
+			if tc.wantErr {
+				target = filepath.Join(target, "missing-parent")
+			}
+			req := &ownsandv1.WriteFileRequest{
+				OrganizationId: orgID,
+				SandboxId:      e.sandbox,
+				WriteId:        newID(t),
+				Path:           target,
+				BindingSalt:    salt(),
+				Data:           []byte("x"),
+				Finish:         tc.finish,
+			}
+			wantFinished := tc.finish != nil && !tc.wantErr
+			wantDeadline := admissionDeadline
+			if wantFinished {
+				wantDeadline = completion.Add(time.Hour)
+			}
+			elapsed.Store(int64(admission.Sub(start)))
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			called := false
+			out := e.d.Handle(ctx, ops.Request{
+				Frame:     datapath.MustNewFrame(7, e.sandbox, req),
+				SandboxID: e.sandbox,
+			}, frameSink(func(_ context.Context, frame *ownsandv1.DataFrame) error {
+				called = true
+				if got := e.m.StateEntry(e.sandbox).GetIdleDeadline().AsTime(); !got.Equal(wantDeadline) {
+					t.Errorf("idle deadline when forwarding response = %v, want %v", got, wantDeadline)
+				}
+				if tc.wantErr {
+					if frame.GetError() == nil {
+						t.Errorf("response = %v, want a guest error", frame)
+					}
+				} else if result := frame.GetFileWriteResult(); result == nil || result.GetFinished() != wantFinished {
+					t.Errorf("response = %v, want a write result with finished=%t", frame, wantFinished)
+				}
+				return nil
+			}))
+			if !called || out.Finished != wantFinished || (out.Error != nil) != tc.wantErr {
+				t.Fatalf("response forwarded=%t, outcome=%+v", called, out)
+			}
+		})
+	}
+}
+
 func TestReadAndWrite(t *testing.T) {
 	e := newEnv(t)
 	dir := t.TempDir()
