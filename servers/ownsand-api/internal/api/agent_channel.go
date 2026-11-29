@@ -117,6 +117,10 @@ func abortStalledWrite(ctx context.Context) error {
 // sendCommand sends cmd on conn and remembers its command ID. A repeat
 // delete on that channel returns the outstanding delete's command ID.
 func (s *Service) sendCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand) (string, error) {
+	return s.sendAgentCommand(ctx, conn, info, cmd, conn.Send)
+}
+
+func (s *Service) sendAgentCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand, send func(context.Context, *ownsandv1.AgentEnvelope) error) (string, error) {
 	if cmd.CommandId == "" {
 		cmd.CommandId = newID()
 	}
@@ -125,7 +129,7 @@ func (s *Service) sendCommand(ctx context.Context, conn *hub.Conn, info commandI
 	if existingID := s.commands.add(cmd.CommandId, info, conn, s.commandRetentionNow()); existingID != "" {
 		return existingID, nil
 	}
-	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}); err != nil {
+	if err := send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: cmd}}); err != nil {
 		s.commands.remove(cmd.CommandId)
 		return "", err
 	}

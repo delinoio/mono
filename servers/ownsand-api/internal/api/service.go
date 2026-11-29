@@ -153,7 +153,7 @@ type Service struct {
 	// afterInitialReportCommit is a test hook before the first report acknowledgement.
 	afterInitialReportCommit atomic.Pointer[func(*hub.Conn)]
 
-	// importContext is a test hook that importThenCreate calls to build the
+	// importContext is a test hook that startSnapshotImport calls to build the
 	// context that bounds the whole import flow instead of the
 	// Timing.ImportWait deadline. It lets a test decide when the deadline
 	// expires without waiting on the wall clock. It is nil in production.
@@ -165,7 +165,7 @@ type Service struct {
 
 	watch    sandboxWatch
 	commands commandStore // pending commands by command ID
-	// imports holds the snapshot imports that importThenCreate waits for;
+	// imports holds the snapshot imports that finishSnapshotImport waits for;
 	// only a channel with an entry gets download URLs for that snapshot.
 	imports activeImports
 	// orderSlots bounds the sandbox ordering locks (withSandboxOrder).

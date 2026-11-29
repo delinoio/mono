@@ -125,6 +125,18 @@ func (c *Conn) SetReconciled() { c.reconciled.Store(true) }
 // caller (the channel handler or the shared control event worker) is never
 // blocked by a stalled agent beyond that wait.
 func (c *Conn) Send(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
+	return c.send(ctx, func() error {
+		if err := c.sendError(ctx); err != nil {
+			return err
+		}
+		c.out <- env
+		return nil
+	})
+}
+
+// send reserves queue capacity before running publish. A successful publish
+// transfers the slot to the writer, which releases it when it reads the envelope.
+func (c *Conn) send(ctx context.Context, publish func() error) error {
 	if err := c.sendError(ctx); err != nil {
 		return err
 	}
@@ -149,13 +161,10 @@ func (c *Conn) Send(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
 		}
 	}
 
-	// Reserving a slot does not publish the envelope. The context check
-	// commits admission, after which the reserved slot guarantees room.
-	if err := c.sendError(ctx); err != nil {
+	if err := publish(); err != nil {
 		<-c.occupied
 		return err
 	}
-	c.out <- env
 	return nil
 }
 
@@ -433,6 +442,29 @@ func (h *Hub) CloseIfCurrent(c *Conn, cause error) bool {
 	}
 	c.Close(cause)
 	return true
+}
+
+// SendWithAdmission waits for a queue slot before calling admit. The callback
+// calls publish once, under its own state guard, and returns publish's result.
+// Publish queues without waiting and checks that c is still the current channel.
+func (h *Hub) SendWithAdmission(ctx context.Context, c *Conn, env *ownsandv1.AgentEnvelope, admit func(publish func() error) error) error {
+	return c.send(ctx, func() error {
+		if err := c.sendError(ctx); err != nil {
+			return err
+		}
+		return admit(func() error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.conns[c.DeviceID] != c {
+				return ErrChannelClosed
+			}
+			if err := c.sendError(ctx); err != nil {
+				return err
+			}
+			c.out <- env
+			return nil
+		})
+	})
 }
 
 // TrySend queues env immediately on the current channel of the given

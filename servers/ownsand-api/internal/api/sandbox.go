@@ -450,26 +450,66 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	} else {
 		cmd.Source = &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: src.snapshot.pb.GetSnapshotId()}
 	}
-	conn := h.Hub.Live(decision.DeviceID)
-	if conn == nil {
-		// The channel closed after placement. The sandbox stays CREATING
-		// until the device's next state report, which reports it as lost.
-		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: created.proto()}), nil
-	}
 	info := commandInfo{kind: cmdCreateSandbox, orgID: orgID, sandboxID: sandboxID}
-	if decision.NeedsImport {
-		go h.importThenCreate(conn, info, src, cmd)
-	} else if _, err := h.sendCommand(ctx, conn, info, &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}}); err != nil {
-		h.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("sandbox_id", sandboxID), slog.Any("error", err))
-		// The command did not enter the queue. When the channel is still
-		// live, no reconnect will report the sandbox as lost, so the create
-		// fails now and the RPC returns the failed record, the same record
-		// that a replay of the idempotency key returns.
-		if failed := h.failCreateSendNotQueued(ctx, conn, info, err); failed != nil {
+	conn := reservationConn
+	var sendErr error
+	switch {
+	case conn == nil:
+		sendErr = hub.ErrChannelClosed
+	case decision.NeedsImport:
+		sendErr = h.startSnapshotImport(conn, info, src, cmd)
+	default:
+		sendErr = h.sendReservedCreateCommand(ctx, conn, info,
+			&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}})
+	}
+	switch {
+	case sendErr == nil:
+	case errors.Is(sendErr, errCreateReservationStale), errors.Is(sendErr, hub.ErrChannelClosed), conn != nil && conn.Context().Err() != nil:
+		// If reconciliation or deletion already advanced this reservation,
+		// return its current state with the original idempotency key intact.
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.createFailTimeout())
+		defer cancel()
+		created, err = loadSandbox(dbCtx, h.DB.Pool, orgID, sandboxID, false)
+		if err != nil {
+			return nil, h.internal(ctx, "reload sandbox after skipped create dispatch", err)
+		}
+	default:
+		h.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("sandbox_id", sandboxID), slog.Any("error", sendErr))
+		if failed := h.failCreateSendNotQueued(ctx, conn, info, sendErr); failed != nil {
 			created = failed
 		}
 	}
 	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: created.proto()}), nil
+}
+
+var errCreateReservationStale = errors.New("sandbox create reservation is no longer eligible")
+
+// sendReservedCreateCommand binds the import and create commands to the same
+// reservation and channel. The sandbox lock orders publication against
+// terminal updates. The hub checks the generation at publication.
+func (s *Service) sendReservedCreateCommand(ctx context.Context, conn *hub.Conn, info commandInfo, cmd *ownsandv1.AgentCommand) error {
+	_, err := s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
+		return s.Hub.SendWithAdmission(ctx, conn, env, func(publish func() error) error {
+			dbCtx, cancel := context.WithTimeout(ctx, s.createFailTimeout())
+			defer cancel()
+			tx, err := s.DB.Pool.Begin(dbCtx)
+			if err != nil {
+				return err
+			}
+			// This transaction only locks and reads. Releasing the lock
+			// cannot change whether the envelope was already published.
+			defer func() { _ = tx.Rollback(dbCtx) }()
+			row, err := loadSandbox(dbCtx, tx, info.orgID, info.sandboxID, true)
+			if err != nil {
+				return err
+			}
+			if row.DeviceID != conn.DeviceID || row.AgentState != ownsandv1.SandboxState_SANDBOX_STATE_CREATING || row.DeletePending {
+				return errCreateReservationStale
+			}
+			return publish()
+		})
+	})
+	return err
 }
 
 // recoverUnsentReservation ends the reservation after an uncertain COMMIT.
@@ -556,11 +596,10 @@ func (s *Service) importFlowContext(parent context.Context) (context.Context, co
 	return context.WithTimeout(parent, s.Timing.ImportWait)
 }
 
-// importThenCreate imports an exported snapshot on the selected device and
-// then sends the create command. A failed import fails the create.
-func (s *Service) importThenCreate(conn *hub.Conn, info commandInfo, src *resolvedSource, cmd *ownsandv1.CreateSandboxCommand) {
+// startSnapshotImport queues the import before the RPC responds. The result
+// and the subsequent create command are handled asynchronously.
+func (s *Service) startSnapshotImport(conn *hub.Conn, info commandInfo, src *resolvedSource, cmd *ownsandv1.CreateSandboxCommand) error {
 	ctx, cancel := s.importFlowContext(conn.Context())
-	defer cancel()
 	sn := src.snapshot.pb
 	importCmd := &ownsandv1.AgentCommand{CommandId: newID(), Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{
 		Snapshot: &ownsandv1.SnapshotStateEntry{
@@ -571,17 +610,28 @@ func (s *Service) importThenCreate(conn *hub.Conn, info commandInfo, src *resolv
 		Parts: src.parts,
 	}}}
 	wait := s.Hub.Commands.Register(importCmd.CommandId)
-	defer s.Hub.Commands.Cancel(importCmd.CommandId)
 	// The assignment is recorded before the command is sent, so the agent's
 	// first download URL request finds it. It is cleared when the import
 	// ends: on a result, a send failure, the wait timeout or a closed channel
 	// (every return below) and as soon as the result arrives.
 	releaseImport := s.imports.register(conn, sn.GetSnapshotId(), importCmd.CommandId)
-	defer releaseImport()
-	if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdImportSnapshot, orgID: info.orgID, snapshotID: sn.GetSnapshotId()}, importCmd); err != nil {
-		s.failImportSendDeadline(ctx, conn, info, err)
-		return
+	cleanup := func() {
+		releaseImport()
+		s.Hub.Commands.Cancel(importCmd.CommandId)
+		cancel()
 	}
+	if err := s.sendReservedCreateCommand(ctx, conn, commandInfo{kind: cmdImportSnapshot, orgID: info.orgID, sandboxID: info.sandboxID, snapshotID: sn.GetSnapshotId()}, importCmd); err != nil {
+		cleanup()
+		return err
+	}
+	go func() {
+		defer cleanup()
+		s.finishSnapshotImport(ctx, conn, info, wait, releaseImport, cmd)
+	}()
+	return nil
+}
+
+func (s *Service) finishSnapshotImport(ctx context.Context, conn *hub.Conn, info commandInfo, wait <-chan *ownsandv1.AgentCommandResult, releaseImport func(), cmd *ownsandv1.CreateSandboxCommand) {
 	select {
 	case res := <-wait:
 		releaseImport()
@@ -609,21 +659,17 @@ func (s *Service) importThenCreate(conn *hub.Conn, info commandInfo, src *resolv
 		}
 		return
 	}
-	if _, err := s.sendCommand(ctx, conn, info, &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}}); err != nil {
+	err := s.sendReservedCreateCommand(ctx, conn, info,
+		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: cmd}})
+	if err != nil && !errors.Is(err, errCreateReservationStale) && !errors.Is(err, hub.ErrChannelClosed) {
 		s.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("sandbox_id", info.sandboxID), slog.Any("error", err))
-		s.failImportSendDeadline(ctx, conn, info, err)
-	}
-}
-
-// failImportSendDeadline fails the create when a send of the import flow
-// returned because the import deadline expired while the channel stayed
-// connected (a full outbound queue held the send until then). Other send
-// errors keep reconnect reconciliation as the owner of the sandbox: a closed
-// channel, including one closed by a queue that stayed full, is reconciled
-// when the device reconnects.
-func (s *Service) failImportSendDeadline(ctx context.Context, conn *hub.Conn, info commandInfo, err error) {
-	if errors.Is(err, context.DeadlineExceeded) && conn.Context().Err() == nil {
-		s.failImportTimeout(ctx, conn, info)
+		if errors.Is(err, context.DeadlineExceeded) {
+			if conn.Context().Err() == nil {
+				s.failImportTimeout(ctx, conn, info)
+			}
+		} else {
+			s.failCreateSendNotQueued(ctx, conn, info, err)
+		}
 	}
 }
 
