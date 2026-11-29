@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -169,6 +170,8 @@ type authAction struct {
 	abortAfterGrant bool
 	missingGrantID  bool
 	stall           bool // keep the connection open and never respond
+	// relayOrigin is the relay_origin of the response.
+	relayOrigin string
 }
 
 type fakeGrant struct {
@@ -182,6 +185,11 @@ type fakeGrant struct {
 type fakeCP struct {
 	t   testing.TB
 	srv *httptest.Server
+	// handler serves every fake service; startRelayHost serves it on a
+	// second listener, as the relay host of the control plane.
+	handler http.Handler
+	// relayHosts records the Host of each RelayService request.
+	relayHosts []string
 
 	beforeGetSandbox func(context.Context) error
 	onExecRequest    func(*ownsandv1.ExecRequest)
@@ -292,6 +300,9 @@ func newFakeCP(t testing.TB) *fakeCP {
 		cp.mu.Lock()
 		target := cp.redirectTo
 		cp.auths = append(cp.auths, r.Header.Get("Authorization"))
+		if strings.HasPrefix(r.URL.Path, "/"+ownsandv1connect.RelayServiceName+"/") {
+			cp.relayHosts = append(cp.relayHosts, r.Host)
+		}
 		cp.mu.Unlock()
 		if target != "" {
 			http.Redirect(w, r, target+r.URL.Path, http.StatusTemporaryRedirect)
@@ -299,11 +310,8 @@ func newFakeCP(t testing.TB) *fakeCP {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	srv := httptest.NewUnstartedServer(handler)
-	srv.Config.Protocols = new(http.Protocols)
-	srv.Config.Protocols.SetHTTP1(true)
-	srv.Config.Protocols.SetUnencryptedHTTP2(true)
-	srv.Start()
+	cp.handler = handler
+	srv := newFakeServer(handler)
 	cp.srv = srv
 	t.Cleanup(func() {
 		srv.CloseClientConnections()
@@ -316,6 +324,34 @@ func newFakeCP(t testing.TB) *fakeCP {
 		}
 	})
 	return cp
+}
+
+func newFakeServer(handler http.Handler) *httptest.Server {
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	return srv
+}
+
+// startRelayHost serves the fake control plane on a second origin and
+// returns its URL.
+func (cp *fakeCP) startRelayHost(t testing.TB) string {
+	t.Helper()
+	srv := newFakeServer(cp.handler)
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+	return srv.URL
+}
+
+// relayRequestHosts returns the Host of each RelayService request.
+func (cp *fakeCP) relayRequestHosts() []string {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return append([]string(nil), cp.relayHosts...)
 }
 
 func (cp *fakeCP) client(t testing.TB, tr Transport) *Client {
@@ -760,7 +796,7 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 	if act.missingGrantID {
 		id = ""
 	}
-	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(time.Now().Add(exp + offset)), ExpiresIn: durationpb.New(exp)}), nil
+	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: id, ExpireTime: timestamppb.New(time.Now().Add(exp + offset)), ExpiresIn: durationpb.New(exp), RelayOrigin: act.relayOrigin}), nil
 }
 
 // fakeRelay serves RelayService against the fake agent.

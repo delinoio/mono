@@ -24,6 +24,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -144,6 +145,14 @@ type Client struct {
 	dataPath      ownsandv1connect.DataPathServiceClient
 	relay         ownsandv1connect.RelayServiceClient
 	billing       ownsandv1connect.BillingServiceClient
+
+	// interceptors are the options of every Connect client, which relay
+	// clients of other origins reuse.
+	interceptors connect.ClientOption
+	// relayClients holds one RelayService client for each relay origin that
+	// AuthorizeRelay returned, keyed by its canonical form.
+	relayMu      sync.Mutex
+	relayClients map[string]ownsandv1connect.RelayServiceClient
 }
 
 // ErrNoCredential reports a client without an API key or token source.
@@ -233,6 +242,7 @@ func New(opts Options) (*Client, error) {
 	c.snapshots = ownsandv1connect.NewSnapshotServiceClient(c.httpClient, base, interceptors)
 	c.dataPath = ownsandv1connect.NewDataPathServiceClient(c.httpClient, base, interceptors)
 	c.relay = ownsandv1connect.NewRelayServiceClient(c.httpClient, base, interceptors)
+	c.interceptors = interceptors
 	c.billing = ownsandv1connect.NewBillingServiceClient(c.httpClient, base, interceptors)
 	return c, nil
 }

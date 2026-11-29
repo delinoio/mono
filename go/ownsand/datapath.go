@@ -5,6 +5,9 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // errHandleClosed is returned by a peer-to-peer operation on a handle that
@@ -443,10 +447,13 @@ type relayGrant struct {
 	opID   string
 	digest []byte
 
-	grantID   string
-	expiresAt time.Time // on the monotonic clock, from expires_in at receipt
-	idleSince time.Time // receipt, or the end of the last stream
-	stale     bool      // discarded after a failure
+	grantID string
+	// relayOrigin is the canonical relay origin of the grant; empty sends
+	// the relay requests to the API origin.
+	relayOrigin string
+	expiresAt   time.Time // on the monotonic clock, from expires_in at receipt
+	idleSince   time.Time // receipt, or the end of the last stream
+	stale       bool      // discarded after a failure
 }
 
 func newRelayGrant(s *Sandbox, kind ownsandv1.RelayOperationKind, opID string, digest []byte) *relayGrant {
@@ -544,12 +551,17 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 			if grantID == "" {
 				return errMissingRelayGrantID
 			}
+			relayOrigin, ok := canonicalRelayOrigin(c.origin, res.Msg.GetRelayOrigin())
+			if !ok {
+				return errInvalidRelayOrigin
+			}
 			now := time.Now()
 			g.grantID = grantID
+			g.relayOrigin = relayOrigin
 			g.expiresAt = now.Add(res.Msg.GetExpiresIn().AsDuration())
 			g.idleSince = now
 			g.stale = false
-			c.logger.DebugContext(ctx, "ownsand relay grant", "sandbox_id", g.s.id, "operation_id", g.opID, "grant_id", g.grantID, "renewal", req.ReplacesGrantId != nil)
+			c.logger.DebugContext(ctx, "ownsand relay grant", "sandbox_id", g.s.id, "operation_id", g.opID, "grant_id", g.grantID, "relay_origin", g.relayOrigin, "renewal", req.ReplacesGrantId != nil)
 			return nil
 		}
 		kind, delay := classify(ctx, err)
@@ -561,6 +573,78 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 			return berr
 		}
 	}
+}
+
+// canonicalRelayOrigin returns the canonical form of the relay_origin of an
+// AuthorizeRelay response, or "" when the value is empty or names the API
+// origin itself, which keeps the relay requests on the API client. A
+// nonempty value must be an origin with a host and the scheme of api (so
+// that an https client never sends its credential over plain HTTP), an
+// optional port from 1 to 65535 and at most a single "/" path, without user
+// information, query or fragment.
+func canonicalRelayOrigin(api *url.URL, v string) (string, bool) {
+	if v == "" {
+		return "", true
+	}
+	u, err := url.Parse(v)
+	// url.Parse drops an empty fragment and records a bare "?" only as
+	// ForceQuery, so check the raw string.
+	if err != nil || u.Scheme != api.Scheme || u.User != nil || u.Opaque != "" ||
+		strings.ContainsAny(v, "?#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+		return "", false
+	}
+	origin, ok := canonicalOrigin(u)
+	if !ok {
+		return "", false
+	}
+	if apiOrigin, _ := canonicalOrigin(api); origin == apiOrigin {
+		return "", true
+	}
+	return origin, true
+}
+
+// canonicalOrigin returns scheme://host[:port] of u with a lowercase host
+// and without the default port of the scheme.
+func canonicalOrigin(u *url.URL) (string, bool) {
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", false
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	switch port := u.Port(); {
+	case port != "":
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", false
+		}
+		if (u.Scheme != "https" || n != 443) && (u.Scheme != "http" || n != 80) {
+			host += ":" + strconv.FormatUint(n, 10)
+		}
+	case strings.HasSuffix(u.Host, ":"):
+		// An empty port ("host:") is not an origin.
+		return "", false
+	}
+	return u.Scheme + "://" + host, true
+}
+
+// relayFor returns the RelayService client of the grant's relay origin.
+func (c *Client) relayFor(g *relayGrant) ownsandv1connect.RelayServiceClient {
+	if g.relayOrigin == "" {
+		return c.relay
+	}
+	c.relayMu.Lock()
+	defer c.relayMu.Unlock()
+	if rc, ok := c.relayClients[g.relayOrigin]; ok {
+		return rc
+	}
+	if c.relayClients == nil {
+		c.relayClients = map[string]ownsandv1connect.RelayServiceClient{}
+	}
+	rc := ownsandv1connect.NewRelayServiceClient(c.httpClient, g.relayOrigin, c.interceptors)
+	c.relayClients[g.relayOrigin] = rc
+	return rc
 }
 
 // relayRequest wraps msg with the grant header.

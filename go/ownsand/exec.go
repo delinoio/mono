@@ -540,14 +540,14 @@ func (op *execOp) relayAttempt(ctx context.Context) attempt {
 	var stream serverStream
 	var next func() *ownsandv1.ExecEvent
 	if isExec {
-		s, err := c.relay.Exec(actx, relayRequest(op.grant, payload.(*ownsandv1.ExecRequest)))
+		s, err := c.relayFor(op.grant).Exec(actx, relayRequest(op.grant, payload.(*ownsandv1.ExecRequest)))
 		if err != nil {
 			at.err = streamErr(actx, err, op.rec)
 			return at
 		}
 		stream, next = s, func() *ownsandv1.ExecEvent { return s.Msg().GetEvent() }
 	} else {
-		s, err := c.relay.AttachExec(actx, relayRequest(op.grant, payload.(*ownsandv1.AttachExecRequest)))
+		s, err := c.relayFor(op.grant).AttachExec(actx, relayRequest(op.grant, payload.(*ownsandv1.AttachExecRequest)))
 		if err != nil {
 			at.err = streamErr(actx, err, op.rec)
 			return at
