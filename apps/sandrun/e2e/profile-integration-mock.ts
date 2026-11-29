@@ -21,6 +21,10 @@ import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
+  COMPLETE_LIST_FIXTURE,
+  completeListFixture,
+} from "./complete-list-fixture.ts";
+import {
   DEV_SESSION_DELETION_FIXTURE,
   devSessionDeletionFixtures,
 } from "./dev-session-deletion-fixture.ts";
@@ -89,6 +93,7 @@ import {
 
 declare global {
   interface Window {
+    sandrunCompleteList?: ReturnType<typeof completeListFixture>["state"];
     sandrunProfileDeletionFixture?: ReturnType<
       typeof profileDeletionFixture
     >["fixture"];
@@ -133,6 +138,36 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const completeListMode = sessionStorage.getItem(COMPLETE_LIST_FIXTURE);
+  if (
+    completeListMode === "repeat-organization" ||
+    completeListMode === "paged"
+  ) {
+    const invitation = membershipInvitation();
+    const { transport, state } = completeListFixture(
+      createSettingsMock({
+        ...options,
+        fillAcmeRoster: false,
+        invitationFixtures: [
+          {
+            ...invitation,
+            secret: "fixture-first",
+            secretPrefix: "first-page",
+          },
+          {
+            ...invitation,
+            invitationId: "0193b000-0000-7000-8000-000000000093",
+            secret: "fixture-second",
+            secretPrefix: "second-page",
+          },
+        ],
+      }),
+      completeListMode === "repeat-organization",
+    );
+    window.sandrunCompleteList = state;
+    return transport;
+  }
+
   const memberIdentityMode = sessionStorage.getItem(MEMBER_IDENTITY_FIXTURE);
   if (memberIdentityMode !== null) {
     const { transport, ...fixture } = memberIdentityFixture(

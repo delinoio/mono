@@ -17,13 +17,13 @@ import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
-  type Invitation,
   type Member,
   ListInvitationsResponseSchema,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useId, useMemo, useState } from "react";
+import { collect, paginate } from "sandrun-sdk";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
@@ -253,18 +253,15 @@ function Invitations({
   const list = useReactQuery({
     ...query,
     queryFn: async ({ signal }) => {
-      const invitations: Invitation[] = [];
-      let pageToken = "";
-      do {
-        const page = await callUnaryMethod(
-          transport,
-          method,
-          { ...input, pageToken },
+      const invitations = await collect(
+        paginate(
+          (request, options) =>
+            callUnaryMethod(transport, method, request, options),
+          input,
+          (page) => page.invitations,
           { signal },
-        );
-        invitations.push(...page.invitations);
-        pageToken = page.nextPageToken;
-      } while (pageToken !== "");
+        ),
+      );
       return create(ListInvitationsResponseSchema, { invitations });
     },
   });
