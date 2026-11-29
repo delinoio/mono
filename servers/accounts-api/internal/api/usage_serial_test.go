@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
@@ -22,6 +23,28 @@ const (
 )
 
 const usageFixtureTimeout = 15 * time.Second
+
+// useRepeatableReadDefault sets the default for all new sessions in this test's
+// database. Reset the pool so sessions opened during setup also use it.
+func useRepeatableReadDefault(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancel()
+	pool := env.DB.Pool
+	database := pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()
+	if _, err := pool.Exec(ctx, "ALTER DATABASE "+database+" SET default_transaction_isolation TO 'repeatable read'"); err != nil {
+		t.Fatalf("set database isolation default: %v", err)
+	}
+	pool.Reset()
+
+	var isolation string
+	if err := pool.QueryRow(ctx, "SHOW default_transaction_isolation").Scan(&isolation); err != nil {
+		t.Fatalf("read session isolation default: %v", err)
+	}
+	if isolation != "repeatable read" {
+		t.Fatalf("session isolation default = %q, want repeatable read", isolation)
+	}
+}
 
 // pauseInsert makes every insert into table wait for the shared advisory
 // lock key in a BEFORE INSERT trigger, so a test pauses the transaction of
@@ -177,6 +200,7 @@ func usageLedgerEntries(t *testing.T, env *testenv.Env, accountID string) int {
 func TestReportUsageWaitsForConcurrentFirstLink(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
+	useRepeatableReadDefault(t, env)
 	// The holder, the paused link, and the waiting report each need a pooled connection.
 	const requiredMaxConns = 3
 	if maxConns := env.DB.Pool.Config().MaxConns; maxConns < requiredMaxConns {
@@ -362,6 +386,7 @@ func TestFirstLinkStartsInsideWindowOfEarlyUnattributedReport(t *testing.T) {
 func TestReportUsageIgnoresFirstLinkThatRollsBack(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
+	useRepeatableReadDefault(t, env)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
 	org := newOrg(t)
