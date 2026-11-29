@@ -9,7 +9,7 @@ import type {
   ExecDevSessionRequestSchema,
   ExecDevSessionResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { abortedBy, backoffMs } from "./backoff.ts";
+import { backoffMs } from "./backoff.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError, SandRunError } from "./errors.ts";
 import { UuidV7Generator } from "./uuidv7.ts";
@@ -144,7 +144,7 @@ export async function* execDevSession(
   options: ExecHelperOptions = {},
 ): AsyncGenerator<ExecEvent, void, undefined> {
   const signal = input.signal;
-  if (abortedBy(signal)) {
+  if (signal?.aborted) {
     return;
   }
   const clock = options.clock ?? systemClock;
@@ -175,7 +175,7 @@ export async function* execDevSession(
         const first = event.value;
         if (first.stdoutOffset > stdoutOffset) {
           yield lost(OutputStream.Stdout, stdoutOffset, first.stdoutOffset);
-          if (abortedBy(signal)) {
+          if (signal?.aborted) {
             return;
           }
           stdoutOffset = first.stdoutOffset;
@@ -200,7 +200,7 @@ export async function* execDevSession(
         }
         if (offset > expected) {
           yield lost(stream, expected, offset);
-          if (abortedBy(signal)) {
+          if (signal?.aborted) {
             return;
           }
         }
@@ -247,7 +247,7 @@ export async function* execDevSession(
     yield outcome;
   }
 
-  for (let attempt = 0; !abortedBy(signal); attempt++) {
+  for (let attempt = 0; signal?.aborted !== true; attempt++) {
     const initialRequest =
       attempt === 0
         ? {
@@ -282,7 +282,7 @@ export async function* execDevSession(
               { signal },
             );
       for await (const message of stream) {
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
         const event = message.event?.event;
@@ -307,7 +307,7 @@ export async function* execDevSession(
           started !== wasStarted ||
           stdoutOffset !== previousStdoutOffset ||
           stderrOffset !== previousStderrOffset;
-        if (terminalDelivered || abortedBy(signal)) {
+        if (terminalDelivered || signal?.aborted) {
           return;
         }
       }
@@ -316,7 +316,7 @@ export async function* execDevSession(
         throw consumerError;
       }
       // After the terminal event, the only upstream operation left is close.
-      if (terminalDelivered || abortedBy(signal)) {
+      if (terminalDelivered || signal?.aborted) {
         return;
       }
       if (
@@ -336,7 +336,7 @@ export async function* execDevSession(
       }
       cause = error;
     }
-    if (abortedBy(signal)) {
+    if (signal?.aborted) {
       return;
     }
     if (cause === undefined) {
@@ -346,12 +346,12 @@ export async function* execDevSession(
       try {
         await clock.sleep(backoffMs(failures - 1), signal);
       } catch (error) {
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
         throw error;
       }
-      if (abortedBy(signal)) {
+      if (signal?.aborted) {
         return;
       }
     }

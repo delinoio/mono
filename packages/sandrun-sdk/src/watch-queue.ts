@@ -7,7 +7,7 @@ import type {
   WatchQueueRequestSchema,
   WatchQueueResponse,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { abortedBy, backoffMs } from "./backoff.ts";
+import { backoffMs } from "./backoff.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { isRetryableStreamError } from "./errors.ts";
 
@@ -91,7 +91,7 @@ export async function* watchQueue(
   const signal = options.signal;
   const consumerThrow = Symbol("consumer throw");
   let failures = 0;
-  while (!abortedBy(signal)) {
+  while (signal?.aborted !== true) {
     let cause: unknown;
     let consumerError: unknown;
     let yieldingToConsumer = false;
@@ -102,7 +102,7 @@ export async function* watchQueue(
         { signal },
       );
       for await (const message of stream) {
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
         const event = message.event;
@@ -139,7 +139,7 @@ export async function* watchQueue(
           yieldingToConsumer = false;
         }
         // The caller can abort while the generator is paused at a yield.
-        if (abortedBy(signal)) {
+        if (signal?.aborted) {
           return;
         }
       }
@@ -150,7 +150,7 @@ export async function* watchQueue(
       if (yieldingToConsumer) {
         throw error;
       }
-      if (abortedBy(signal)) {
+      if (signal?.aborted) {
         return;
       }
       if (!isRetryableStreamError(error)) {
@@ -158,7 +158,7 @@ export async function* watchQueue(
       }
       cause = error;
     }
-    if (abortedBy(signal)) {
+    if (signal?.aborted) {
       return;
     }
     if (!snapshotComplete) {
@@ -168,12 +168,12 @@ export async function* watchQueue(
     try {
       await clock.sleep(delayMs, signal);
     } catch (error) {
-      if (abortedBy(signal)) {
+      if (signal?.aborted) {
         return;
       }
       throw error;
     }
-    if (abortedBy(signal)) {
+    if (signal?.aborted) {
       return;
     }
     yield {

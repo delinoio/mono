@@ -6,7 +6,7 @@ import {
   OwnSandError,
   RelayStreamCompletedError,
 } from "../errors.ts";
-import { type OperationContext, throwIfAborted, Timing } from "./context.ts";
+import { type OperationContext, Timing } from "./context.ts";
 import type { RecoveryWindow } from "./recovery.ts";
 
 /**
@@ -281,7 +281,7 @@ export async function* watchedRelayStream<T>(
         !stopDeadline.signal.aborted &&
         acceptanceBound.isAccepted(result.value)
       ) {
-        throwIfAborted(callerSignal);
+        callerSignal?.throwIfAborted();
         const reason = call.signal.reason;
         if (reason instanceof AcceptanceDeadlineError) {
           throw reason;
@@ -355,7 +355,7 @@ export async function relayCallWithDeadline<T>(
       }
       throw error;
     }
-    throwIfAborted(callerSignal);
+    callerSignal?.throwIfAborted();
     // A response can reach this handler before an overdue timer callback.
     if (
       controller.signal.reason === deadlineError ||
