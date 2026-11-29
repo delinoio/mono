@@ -61,15 +61,21 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 }
 
 // helperExecReq returns an exec request that runs the test binary as a helper
-// in the given mode. The POSIX-only execReq lives in exec_test.go.
+// in the given mode. The request supplies its own lifetime and stop file
+// defaults because exec also inherits the test runner's environment.
 func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *ownsandv1.ExecRequest {
 	t.Helper()
 	return &ownsandv1.ExecRequest{
 		SandboxId: testSandbox,
 		ExecId:    newID(t),
 		Command:   helperCommand(),
-		Env:       map[string]string{helperModeEnv: mode, helperPidFileEnv: pidFile},
-		Timeout:   durationpb.New(timeout),
+		Env: map[string]string{
+			helperModeEnv:     mode,
+			helperPidFileEnv:  pidFile,
+			helperLifetimeEnv: helperLifetime.String(),
+			helperStopFileEnv: "",
+		},
+		Timeout: durationpb.New(timeout),
 	}
 }
 
@@ -112,7 +118,12 @@ func TestProcessExited(t *testing.T) {
 	start := func(t *testing.T, mode string) *exec.Cmd {
 		t.Helper()
 		cmd := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		cmd.Env = append(os.Environ(), helperModeEnv+"="+mode, helperPidFileEnv+"=")
+		cmd.Env = append(os.Environ(),
+			helperModeEnv+"="+mode,
+			helperPidFileEnv+"=",
+			helperLifetimeEnv+"="+helperLifetime.String(),
+			helperStopFileEnv+"=",
+		)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
