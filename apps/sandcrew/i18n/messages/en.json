@@ -70,6 +70,8 @@
   "enum.inputRejection.noActiveTurn": "no active turn",
   "enum.inputRejection.unsupported": "unsupported",
   "common.language": "Language",
+  "common.decrease": "Decrease",
+  "common.increase": "Increase",
   "common.cancel": "Cancel",
   "common.tryAgain": "Try again",
   "common.showMore": "Show more",

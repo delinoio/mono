@@ -70,6 +70,8 @@
   "enum.inputRejection.noActiveTurn": "진행 중인 턴 없음",
   "enum.inputRejection.unsupported": "지원되지 않음",
   "common.language": "언어",
+  "common.decrease": "줄이기",
+  "common.increase": "늘리기",
   "common.cancel": "취소",
   "common.tryAgain": "다시 시도",
   "common.showMore": "더 보기",

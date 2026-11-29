@@ -274,6 +274,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         <h2 id="pause-heading">{t("orgSettings.pause")}</h2>
         <NumberInput
           label={t("orgSettings.pauseDelay")}
+          decrementLabel={t("common.decrease")}
+          incrementLabel={t("common.increase")}
           description={t("orgSettings.pauseDelayHelp")}
           value={draft.pauseDelayMinutes}
           onValueChange={(v: number | null) => {
@@ -316,6 +318,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         {draft.retention === RetentionKind.Days ? (
           <NumberInput
             label={t("orgSettings.retentionDays")}
+            decrementLabel={t("common.decrease")}
+            incrementLabel={t("common.increase")}
             value={draft.retentionDays}
             onValueChange={(v: number | null) => {
               setDraft((d) => ({ ...d, retentionDays: v }));

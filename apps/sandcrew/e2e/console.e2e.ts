@@ -457,6 +457,46 @@ describe("settings", () => {
     ).toBeVisible();
   });
 
+  test("translates both organization settings steppers and retains edits", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").tap();
+
+    const decrease = screen.getByRole("button", "Diminuer");
+    const increase = screen.getByRole("button", "Augmenter");
+    await expect(decrease).toHaveCount(2);
+    await expect(increase).toHaveCount(2);
+    await increase.nth(0).tap();
+    await decrease.nth(1).tap();
+    await expect(
+      screen.getByLabel("Délai de mise en pause en minutes"),
+    ).toHaveValue("11");
+    await expect(
+      screen.getByLabel("Durée de conservation en jours"),
+    ).toHaveValue("29");
+    await app.screenshot("organization-settings-french-steppers");
+
+    await screen.getByRole("combobox", "Langue").tap();
+    await screen.getByRole("option", "English").tap();
+
+    const pauseDelay = screen.getByLabel("Pause delay in minutes");
+    const retention = screen.getByLabel("Retention in days");
+    await expect(pauseDelay).toHaveValue("11");
+    await expect(retention).toHaveValue("29");
+    const englishDecrease = screen.getByRole("button", "Decrease");
+    const englishIncrease = screen.getByRole("button", "Increase");
+    await expect(englishDecrease).toHaveCount(2);
+    await expect(englishIncrease).toHaveCount(2);
+    await englishDecrease.nth(0).tap();
+    await englishIncrease.nth(1).tap();
+    await expect(pauseDelay).toHaveValue("10");
+    await expect(retention).toHaveValue("30");
+  });
+
   test("saves the organization settings", async ({ app, screen }) => {
     await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
     await expect(

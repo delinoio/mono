@@ -70,6 +70,8 @@
   "enum.inputRejection.noActiveTurn": "aucun tour en cours",
   "enum.inputRejection.unsupported": "non pris en charge",
   "common.language": "Langue",
+  "common.decrease": "Diminuer",
+  "common.increase": "Augmenter",
   "common.cancel": "Annuler",
   "common.tryAgain": "Réessayer",
   "common.showMore": "Afficher plus",
