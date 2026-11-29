@@ -128,7 +128,15 @@ const LONG_UPLOAD_TEST_PATH =
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
 
+enum SessionRefreshFixture {
+  Chat = "chat",
+  List = "list",
+  QuietList = "quiet-list",
+}
+
 export interface MockTransportOptions {
+  /** Holds a catch-up response while the browser fixture publishes a change. */
+  sessionRefreshFixture?: () => string | null;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Fails the first ListSessions call with `unavailable`. */
@@ -229,6 +237,17 @@ export function createMockTransport(
 ): Transport {
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
+  let usedSessionRefreshFixture = false;
+  const waitForSnapshotRelease = () =>
+    new Promise<void>((resolve) => {
+      window.addEventListener(
+        "sandcrew:release-session-snapshot",
+        () => resolve(),
+        {
+          once: true,
+        },
+      );
+    });
   const now = () => Date.now();
   const orgs = new Map<string, OrgState>();
   const credentials: VendorCredential[] = [];
@@ -424,6 +443,20 @@ export function createMockTransport(
     if (!isLiveSession(record)) return;
     record.session = { ...record.session, ...changes, state };
     publishSession(record);
+  };
+
+  const removeSession = (record: SessionRecord) => {
+    const { organizationId, sessionId } = record.session;
+    sessions.delete(sessionId);
+    record.acceptedInputs.clear();
+    for (const listener of sessionListeners) {
+      listener({
+        organizationId,
+        response: create(WatchSessionsResponseSchema, {
+          event: { case: "sessionDeleted", value: { sessionId } },
+        }),
+      });
+    }
   };
 
   const append = (record: SessionRecord, event: EventInit) => {
@@ -1579,7 +1612,23 @@ export function createMockTransport(
         ) {
           throw new ConnectError("session not found", Code.NotFound);
         }
-        return { session: visibleSession(record.session) };
+        const session = visibleSession(record.session);
+        if (
+          !usedSessionRefreshFixture &&
+          options.sessionRefreshFixture?.() === SessionRefreshFixture.Chat &&
+          req.sessionId === MOCK_IDS.activeSession &&
+          transcriptListeners.has(req.sessionId)
+        ) {
+          usedSessionRefreshFixture = true;
+          const release = waitForSnapshotRelease();
+          setState(record, SessionState.ENDED, {
+            endReason: SessionEndReason.AGENT_EXITED,
+            endedAt: timestampFromMs(now()),
+          });
+          await release;
+          return { session: { ...session, state: SessionState.RUNNING } };
+        }
+        return { session };
       },
       async listSessions(req) {
         await respond();
@@ -1606,24 +1655,40 @@ export function createMockTransport(
           )
           .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
         const { rows, nextPageToken } = listPage(list, req);
-        return { sessions: rows.map(visibleSession), nextPageToken };
+        let snapshot = rows.map(visibleSession);
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          (fixture === SessionRefreshFixture.List ||
+            fixture === SessionRefreshFixture.QuietList) &&
+          req.organizationId === MOCK_IDS.acme &&
+          sessionListeners.size > 0
+        ) {
+          usedSessionRefreshFixture = true;
+          if (fixture === SessionRefreshFixture.List) {
+            const release = waitForSnapshotRelease();
+            removeSession(
+              ownSession(req.organizationId, MOCK_IDS.activeSession),
+            );
+            await release;
+          }
+          // This change is visible only in the snapshot.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated while offline",
+          };
+          snapshot = snapshot.map((session) =>
+            session.sessionId === paused.session.sessionId
+              ? visibleSession(paused.session)
+              : session,
+          );
+        }
+        return { sessions: snapshot, nextPageToken };
       },
       async deleteSession(req) {
         await respond();
-        const record = ownSession(req.organizationId, req.sessionId);
-        sessions.delete(req.sessionId);
-        record.acceptedInputs.clear();
-        for (const listener of sessionListeners) {
-          listener({
-            organizationId: req.organizationId,
-            response: create(WatchSessionsResponseSchema, {
-              event: {
-                case: "sessionDeleted",
-                value: { sessionId: req.sessionId },
-              },
-            }),
-          });
-        }
+        removeSession(ownSession(req.organizationId, req.sessionId));
         return {};
       },
       async sendMessage(req) {

@@ -31,6 +31,8 @@ import {
   SessionService,
   TranscriptEventSchema,
   type GetSessionResponse,
+  type ListSessionsRequest,
+  type ListSessionsResponse,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
@@ -321,12 +323,20 @@ describe("session list", () => {
     expect(window.localStorage.getItem("sandcrew.session-filter")).toBe("all");
   });
 
-  test("reloads the list after its change stream reconnects", async () => {
+  test("shows changes missed before the list stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions" && watches > 1) {
+          const { sessions } = response.message as ListSessionsResponse;
+          const first = sessions[0]!;
+          sessions[0] = { ...first, label: "Updated before reconnect" };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSessions" || ++watches > 1) return response;
@@ -342,14 +352,81 @@ describe("session list", () => {
         };
       },
     };
-    const lists = () => calls.filter((c) => c.method === "ListSessions").length;
     renderConsole(`/orgs/${ACME}/sessions`, { transport });
     await screen.findByRole("list", { name: "Sessions" });
-    const before = lists();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(lists()).toBeGreaterThan(before), {
-      timeout: 3000,
+    expect(
+      await screen.findByText(
+        "Updated before reconnect",
+        {},
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+  });
+
+  test("keeps a streamed deletion from the first page while loading another page", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    let releaseContinuation = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseContinuation = resolve;
     });
+    let continuationStarted = false;
+    let firstSessionId = "";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (!input.pageToken) {
+            firstSessionId = (response.message as ListSessionsResponse)
+              .sessions[0]!.sessionId;
+          } else {
+            continuationStarted = true;
+            await held;
+          }
+        }
+        return response;
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const fetchStatus = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
+        .fetchStatus;
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      const title = within(list).getByRole("link").textContent!;
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(continuationStarted).toBe(true));
+      await act(async () => {
+        await client.deleteSession({
+          organizationId: ACME,
+          sessionId: firstSessionId,
+        });
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: title })).toBeNull(),
+      );
+      expect(fetchStatus()).toBe("fetching");
+
+      await act(async () => releaseContinuation());
+      await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(fetchStatus()).toBe("idle"));
+      expect(screen.queryByRole("link", { name: title })).toBeNull();
+    } finally {
+      releaseContinuation();
+    }
   });
 
   test("reloads the list when its first change stream starts", async () => {
@@ -679,12 +756,23 @@ describe("new-session form", () => {
 describe("chat view", () => {
   const chatPath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
 
-  test("reloads the session after its stream reconnects", async () => {
+  test("shows a session change missed before the chat stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const { transport: recorded, calls } = recording(base);
     let watches = 0;
     const transport: Transport = {
-      ...recorded,
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession" && watches > 1) {
+          const metadata = response.message as GetSessionResponse;
+          metadata.session = {
+            ...metadata.session!,
+            state: SessionState.ENDED,
+            endReason: SessionEndReason.AGENT_EXITED,
+          };
+        }
+        return response;
+      },
       async stream(method, ...rest) {
         const response = await base.stream(method, ...rest);
         if (method.name !== "WatchSession" || ++watches > 1) return response;
@@ -702,15 +790,26 @@ describe("chat view", () => {
         };
       },
     };
-    const gets = () => calls.filter((c) => c.method === "GetSession").length;
     renderConsole(chatPath, { transport });
-    await screen.findByRole("region", { name: "Transcript" });
-    await waitFor(() => expect(watches).toBe(1));
-    const before = gets();
-    await waitFor(() => expect(watches).toBe(2), { timeout: 3000 });
-    await waitFor(() => expect(gets()).toBeGreaterThan(before), {
-      timeout: 3000,
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
     });
+    const messages = () =>
+      within(transcript)
+        .getAllByRole("article", { name: "Your message" })
+        .map((element) => element.textContent);
+    const before = messages();
+    expect(
+      await screen.findByRole(
+        "region",
+        { name: "Session ended" },
+        {
+          timeout: 3000,
+        },
+      ),
+    ).toBeTruthy();
+    expect(messages()).toEqual(before);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
   test("reloads the session after the first stream catches up", async () => {
