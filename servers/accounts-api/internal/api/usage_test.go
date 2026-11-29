@@ -461,6 +461,7 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 	subscribe(t, env, a)
 	subscribe(t, env, b)
 	org := newOrg(t)
+	start := startOfNextWindow(env)
 	t0 := env.Clock.Now()
 	before := window(t0).Add(-2 * billing.WindowLength)
 	link(t, env, a.AccountID, org, a.Owner.ID, "")
@@ -476,13 +477,18 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	unlinkWindowStart := start.Add(time.Hour)
+	if !unlinkedAt.After(unlinkWindowStart) || !unlinkedAt.Before(unlinkWindowStart.Add(billing.WindowLength)) {
+		t.Fatalf("unlink_time = %s, want strictly inside the window starting at %s", unlinkedAt, unlinkWindowStart)
+	}
+
 	cases := []struct {
 		start   time.Time
 		account string
 	}{
 		{before, ""}, // before the first link
 		{window(t0.Add(30 * time.Minute)), a.AccountID}, // while linked to A
-		{window(unlinkedAt), a.AccountID},               // the window of the unlink still overlapped A
+		{unlinkWindowStart, a.AccountID},                // the window of the unlink still overlapped A
 		{window(unlinkedAt.Add(30 * time.Minute)), ""},  // between the links
 		{window(relinkedAt), b.AccountID},               // the window of the relink overlapped B
 		{window(relinkedAt.Add(30 * time.Minute)), b.AccountID},
@@ -538,6 +544,43 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 	}
 	if gotQty != wantQty {
 		t.Fatalf("storage quantity %d, want %d", gotQty, wantQty)
+	}
+}
+
+func TestReportUsageAttributionAtUnlinkBoundary(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	a := newFixture(t, env)
+	subscribe(t, env, a)
+	org := newOrg(t)
+	start := startOfNextWindow(env)
+	link(t, env, a.AccountID, org, a.Owner.ID, "")
+
+	boundary := start.Add(billing.WindowLength)
+	// Now advances the fixture clock by 1 ms. Set the next read to boundary.
+	now := env.Clock.Now()
+	env.Clock.Advance(boundary.Sub(now.Add(time.Millisecond)))
+	unlink(t, env, org)
+	if got := unlinkTime(t, env, org); !got.Equal(boundary) {
+		t.Fatalf("unlink_time = %s, want %s", got, boundary)
+	}
+
+	env.Clock.Advance(billing.WindowLength)
+	results := reportUsage(t, env.Service(),
+		report(org, meterStorage, start, 7, 100_000),
+		report(org, meterStorage, boundary, 7, 100_000),
+	).GetResults()
+	if len(results) != 2 {
+		t.Fatalf("got %d results, want 2", len(results))
+	}
+	if res := results[0]; res.GetUnattributed() || res.GetBillingAccountId() != a.AccountID || res.GetLedgerEntryId() == "" {
+		t.Errorf("window ending at unlink: got %v, want charge to %q with a ledger entry", res, a.AccountID)
+	}
+	if res := results[1]; !res.GetUnattributed() || res.GetBillingAccountId() != "" || res.GetLedgerEntryId() != "" {
+		t.Errorf("window starting at unlink: got %v, want unattributed with empty billing account and ledger entry IDs", res)
+	}
+	if got := usageLedgerEntries(t, env, a.AccountID); got != 1 {
+		t.Errorf("got %d usage ledger entries, want 1", got)
 	}
 }
 
