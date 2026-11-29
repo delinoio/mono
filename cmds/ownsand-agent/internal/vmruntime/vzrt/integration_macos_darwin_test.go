@@ -189,8 +189,9 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker"); out != "state\n" {
-		t.Fatalf("after resume %q", out)
+	out, ex = e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker")
+	if err := checkMacOSMarker("after resume", out, ex); err != nil {
+		t.Fatal(err)
 	}
 	snapID, _ := uuidv7.NewString()
 	start := time.Now()
@@ -216,8 +217,9 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if cold.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
 		t.Fatalf("restore path while the source runs %v", cold.GetRestorePath())
 	}
-	if out, _ := e.exec(cold.GetSandboxId(), "/bin/cat", "/var/root/marker"); out != "state\n" {
-		t.Fatalf("cold-booted sandbox %q", out)
+	out, ex = e.exec(cold.GetSandboxId(), "/bin/cat", "/var/root/marker")
+	if err := checkMacOSMarker("after cold boot", out, ex); err != nil {
+		t.Fatal(err)
 	}
 	// Two macOS guests run now; the manager rejects a third.
 	if entry, err := e.createMacOS("", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false); err == nil {

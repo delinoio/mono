@@ -16,6 +16,13 @@ func execSucceeded(exited *ownsandv1.ExecExited) bool {
 	return ok && code != nil && code.ExitCode == 0
 }
 
+func checkMacOSMarker(step, out string, exited *ownsandv1.ExecExited) error {
+	if out != "state\n" || !execSucceeded(exited) {
+		return fmt.Errorf("read macOS marker %s: output %q, terminal event %q", step, out, exited)
+	}
+	return nil
+}
+
 func checkMacOSNoneInterfaces(out string, exited *ownsandv1.ExecExited, guestMAC string) error {
 	if !execSucceeded(exited) {
 		return fmt.Errorf("NONE sandbox ifconfig -a failed: terminal event %q, output %q", exited, out)
@@ -84,6 +91,53 @@ func TestMacOSNoneInterfaceProbe(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) || !strings.Contains(err.Error(), strconv.Quote(tt.out)) {
 				t.Fatalf("interface probe error = %v, want %q and output %q", err, tt.wantErr, tt.out)
+			}
+		})
+	}
+}
+
+func TestMacOSMarkerProbe(t *testing.T) {
+	t.Parallel()
+
+	success := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
+	tests := []struct {
+		name       string
+		out        string
+		exited     *ownsandv1.ExecExited
+		wantStatus string
+	}{
+		{name: "success", out: "state\n", exited: success},
+		{name: "wrong marker", out: "wrong\n", exited: success, wantStatus: `"exit_code:0"`},
+		{name: "nonzero exit", out: "state\n", exited: &ownsandv1.ExecExited{
+			Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 7},
+		}, wantStatus: `"exit_code:7"`},
+		{name: "signal", out: "state\n", exited: &ownsandv1.ExecExited{
+			Status: &ownsandv1.ExecExited_Signal{Signal: 15},
+		}, wantStatus: `"signal:15"`},
+		{name: "unset status", out: "state\n", exited: &ownsandv1.ExecExited{}, wantStatus: `""`},
+		{name: "missing terminal event", out: "state\n", wantStatus: `"<nil>"`},
+	}
+	for _, step := range []string{"after resume", "after cold boot"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+
+					err := checkMacOSMarker(step, tt.out, tt.exited)
+					if tt.wantStatus == "" {
+						if err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+
+					want := fmt.Sprintf("read macOS marker %s: output %q, terminal event %s", step, tt.out, tt.wantStatus)
+					if err == nil || err.Error() != want {
+						t.Fatalf("marker probe error = %v, want %q", err, want)
+					}
+				})
 			}
 		})
 	}
