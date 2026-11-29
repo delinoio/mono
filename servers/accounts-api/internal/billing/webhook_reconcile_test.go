@@ -262,10 +262,10 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			data := purchase(txnID, acct, tc.kind, tc.cents)
 			body := paddletest.Event(eventID, paddle.EventTransactionCompleted, eventTime, data)
 			sig := paddle.SignatureHeaderValue(whSecret, eventTime, body)
-			release := f.holdAccountLock(acct)
+			holderPID, release := f.holdAccountLock(acct)
 			status := make(chan int, 1)
 			go func() { status <- f.deliver(body, sig) }()
-			f.waitForAccountLockWait()
+			f.waitForAccountLockWait(holderPID)
 			f.clock.Set(accountingTime)
 			release()
 			if code := <-status; code != http.StatusOK {
@@ -508,12 +508,12 @@ func TestReconcilePendingAdjustmentsStopsOnCancellation(t *testing.T) {
 	f := newFixture(t)
 	first := f.seedPendingPurchase("txn_01", "refund", false)
 	f.seedPendingPurchase("txn_02", "chargeback", false)
-	release := f.holdAccountLock(first)
+	holderPID, release := f.holdAccountLock(first)
 	runCtx, cancel := context.WithCancel(ctx())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- f.s.ReconcilePendingAdjustments(runCtx) }()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 
 	cancel()
 	select {

@@ -32,10 +32,10 @@ func TestReconcilePendingAdjustmentExpiresGrantDueWhileWaitingForLocks(t *testin
 		t.Fatal(err)
 	}
 
-	release := f.holdAccountLock(acct)
+	holderPID, release := f.holdAccountLock(acct)
 	result := make(chan error, 1)
 	go func() { result <- f.s.ReconcilePendingAdjustments(ctx()) }()
-	f.waitForAccountLockWait()
+	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(expire.Add(time.Minute))
 	release()
 	if err := <-result; err != nil {
