@@ -515,40 +515,6 @@ func (e *Engine) MarkBusyTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, req
 // change up.
 func (e *Engine) RunnerChanged(runnerID string) { e.kickRunner(runnerID) }
 
-// PoolSurplus returns the surplus runners of a runner pool (see
-// Adapter.BindsAtDispatch), newest first: the runners of the profile and
-// pool in CREATING, PREPARING or WAITING_FOR_WORK without a request beyond
-// the pool's QUEUED requests plus reserve (the profile's warm count).
-func (e *Engine) PoolSurplus(ctx context.Context, orgID, profileID, poolKey string, reserve int) ([]*Runner, error) {
-	var queued int
-	if err := e.svc.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM requests WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $4`,
-		orgID, profileID, poolKey, int16(reqQueued)).Scan(&queued); err != nil {
-		return nil, err
-	}
-	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT "+runnerColumns+` FROM runners WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3
-		AND request_id IS NULL AND state = ANY($4) ORDER BY create_time DESC, runner_id DESC`,
-		orgID, profileID, poolKey, []int16{int16(runCreating), int16(runPrep), int16(runWaiting)})
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var idle []*Runner
-	for rows.Next() {
-		r, err := scanRunner(rows)
-		if err != nil {
-			return nil, err
-		}
-		idle = append(idle, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if n := len(idle) - queued - max(reserve, 0); n > 0 {
-		return idle[:n], nil
-	}
-	return nil, nil
-}
-
 // DeleteIdleRunnerTx deletes a runner with reason in the caller's
 // transaction only while it is still in CREATING, PREPARING or
 // WAITING_FOR_WORK without a request (a surplus or clean-up of a runner

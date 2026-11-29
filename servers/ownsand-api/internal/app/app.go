@@ -295,8 +295,8 @@ func (a *App) Run(ctx context.Context) {
 // the counts of RPCs that ended during the HTTP drain after Run returned.
 func (a *App) FlushUsage(ctx context.Context) error { return a.Metering.Flush(ctx) }
 
-// DrainUsage waits until the requests that can record usage have recorded it
-// and ended, or ctx ends; see api.Service.DrainUsage. Call it after the HTTP
+// DrainUsage waits for usage producers to finish or ctx to end.
+// See api.Service.DrainUsage. Call it after the HTTP
 // server stopped and before FlushUsageFinal.
 func (a *App) DrainUsage(ctx context.Context) error { return a.Service.DrainUsage(ctx) }
 
