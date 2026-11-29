@@ -348,8 +348,10 @@ func TestSendContextDoneWhileWaitingForSendTurnWritesNothing(t *testing.T) {
 			if err := s.WriteFileBytes(ctx, "/after", want, WriteOptions{}); err != nil {
 				t.Fatalf("write on the same session: %v", err)
 			}
-			if _, ok := cp.agent.file("/never"); ok {
-				t.Fatal("the agent received the canceled request")
+			// The follow-up reply confirms that the agent decoded earlier writes
+			// on this ordered channel, including any unfinished write.
+			if paths := cp.peerWritePaths(); len(paths) != 1 || paths[0] != "/after" {
+				t.Fatalf("agent received peer writes with paths %q, want only /after", paths)
 			}
 			if got, _ := cp.agent.file("/after"); !bytes.Equal(got, want) {
 				t.Fatalf("file %q", got)
