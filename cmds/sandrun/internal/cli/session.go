@@ -64,12 +64,13 @@ func resolveProfile(ctx context.Context, c *sandrun.Client, org, name string) (*
 func (a *app) sessionCreate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	label := fs.String("label", "", "label for display (at most 100 characters)")
-	wait := fs.String("wait", "", "wait this long until the session is running or ends, for example 10m")
+	var wait stringFlag
+	fs.Var(&wait, "wait", "positive duration to wait for the session to run or end, for example 10m")
 	rest, err := a.positional(fs, args, "profile-name")
 	if err != nil {
 		return err
 	}
-	d, err := parseDuration("wait", *wait)
+	d, err := parseSessionWaitBound("wait", wait)
 	if err != nil {
 		return err
 	}
@@ -90,6 +91,20 @@ func (a *app) sessionCreate(ctx context.Context, name string, args []string) err
 		return a.printMessage(s)
 	}
 	return a.waitAndPrint(ctx, c, org, s.GetDevSessionId(), d, s)
+}
+
+func parseSessionWaitBound(name string, bound stringFlag) (time.Duration, error) {
+	if !bound.set {
+		return 0, nil
+	}
+	d, err := parseDuration(name, bound.v)
+	if err != nil {
+		return 0, err
+	}
+	if d == 0 {
+		return 0, usageErr("--%s: duration must be positive", name)
+	}
+	return d, nil
 }
 
 // waitAndPrint reports the outcome of a dev session wait. For create, it
@@ -130,12 +145,13 @@ func (a *app) waitAndPrint(ctx context.Context, c *sandrun.Client, org, id strin
 
 func (a *app) sessionWait(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	timeout := fs.String("timeout", "", "stop waiting after this long (default: no limit)")
+	var timeout stringFlag
+	fs.Var(&timeout, "timeout", "positive duration after which to stop waiting (default: no limit)")
 	rest, err := a.positional(fs, args, "session-id")
 	if err != nil {
 		return err
 	}
-	d, err := parseDuration("timeout", *timeout)
+	d, err := parseSessionWaitBound("timeout", timeout)
 	if err != nil {
 		return err
 	}
