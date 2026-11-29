@@ -1687,44 +1687,78 @@ func waitInstalls(t *testing.T, e *updateEnv, want int32) {
 	}
 }
 
+func (e *updateEnv) requireDeferredInstall(t *testing.T, h *harness, during string) {
+	t.Helper()
+	checked := make(chan error, 1)
+	go func() {
+		ok, err := h.agent.updater.TryInstall()
+		if ok || err != nil {
+			checked <- fmt.Errorf("TryInstall returned %v, %v", ok, err)
+			return
+		}
+		checked <- nil
+	}()
+	// An installer called too early blocks until cleanup releases it.
+	select {
+	case <-e.entered:
+		t.Fatalf("installer calls during %s = %d", during, e.installs.Load())
+	case err := <-checked:
+		if err != nil {
+			t.Fatalf("install during %s: %v", during, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out checking installation during %s", during)
+	}
+	settle()
+	if n := e.installs.Load(); n != 0 {
+		t.Fatalf("installer calls during %s = %d", during, n)
+	}
+}
+
 // TestUpdateWaitsForRunningImport checks that a pending verified update does
 // not call the installer while an import holds its reservation and installs
 // once after the import ended.
 func TestUpdateWaitsForRunningImport(t *testing.T) {
 	id, _ := uuidv7.NewString()
-	env := newUpdateEnv(t, false)
+	env := newUpdateEnv(t, true)
 	gate, f := newGatedImportFixture(t, id, env.tweak)
+	// Keep the agent channel open until the test reads the import result.
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	f.stageUpdate(t)
 	cmdID := f.h.sendCommand(f.stage(t, id, false))
 	waitClosed(t, gate.started, "the import download")
-	if ok, err := f.h.agent.updater.TryInstall(); ok || err != nil {
-		t.Fatalf("install during an import: %v %v", ok, err)
-	}
-	settle()
-	if n := env.installs.Load(); n != 0 {
-		t.Fatalf("installer calls during an import = %d", n)
-	}
+	env.requireDeferredInstall(t, f.h, "an import")
 	gate.Release()
 	if res := f.h.result(cmdID); res.GetError() != nil {
 		t.Fatalf("import = %v", res)
 	}
-	// The release wakes the installation loop.
+	waitClosed(t, env.entered, "the installation after the import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestFailedImportReleasesTransferReservation checks that an import that
 // fails its hash check does not keep the update from installing.
 func TestFailedImportReleasesTransferReservation(t *testing.T) {
 	id, _ := uuidv7.NewString()
-	env := newUpdateEnv(t, false)
-	f := newImportFixtureWith(t, nil, env.tweak)
+	env := newUpdateEnv(t, true)
+	gate, f := newGatedImportFixture(t, id, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	f.stageUpdate(t)
-	// The command runs the transfer before it fails, and the update waits for
-	// it only until it released the reservation.
-	if res := f.h.command(f.stage(t, id, true)); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
+	cmdID := f.h.sendCommand(f.stage(t, id, true))
+	waitClosed(t, gate.started, "the import download")
+	env.requireDeferredInstall(t, f.h, "an import")
+	gate.Release()
+	if res := f.h.result(cmdID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
 		t.Fatalf("bad import = %v", res)
 	}
+	waitClosed(t, env.entered, "the installation after the import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestTransfersRefusedWhileUpdateInstalls checks that export and uncached
@@ -1910,8 +1944,10 @@ func TestMarkedImportRefusedWhileUpdateInstalls(t *testing.T) {
 func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
 	id, _ := uuidv7.NewString()
 	script := newRemovalScript()
-	env := newUpdateEnv(t, false)
+	env := newUpdateEnv(t, true)
 	f := newImportFixtureWith(t, nil, env.tweak)
+	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
+	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	script.set(false, true)
 	// A failed assertion must not leave the removal blocked: the agent
@@ -1926,20 +1962,16 @@ func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
 	f.stageUpdate(t)
 	cmdID := f.h.sendCommand(staged)
 	waitClosed(t, script.entered, "the removal of the marked copy")
-	if ok, err := f.h.agent.updater.TryInstall(); ok || err != nil {
-		t.Fatalf("install during the removal: %v %v", ok, err)
-	}
-	settle()
-	if n := env.installs.Load(); n != 0 {
-		t.Fatalf("installer calls during the removal = %d", n)
-	}
+	env.requireDeferredInstall(t, f.h, "the removal")
 	close(script.release)
 	res := f.h.result(cmdID)
 	if res.GetError() != nil || res.GetImportSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("import = %v", res)
 	}
-	// The release of the reservation wakes the installation loop.
+	waitClosed(t, env.entered, "the installation after the import")
+	releaseInstaller()
 	waitInstalls(t, env, 1)
+	f.h.requireRunResult(ErrRestart)
 }
 
 // TestImportStopsWhenStaleCopyRemovalFails checks that a failed removal of
