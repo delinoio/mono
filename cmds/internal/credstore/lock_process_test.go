@@ -4,12 +4,15 @@ package credstore
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -19,6 +22,10 @@ const (
 	// envHelperSkipLock makes the helper announce the lock without taking
 	// it. The test uses it to prove that the contention check can fail.
 	envHelperSkipLock = "CREDSTORE_TEST_HELPER_SKIP_LOCK"
+
+	envHelperDeleteDir     = "CREDSTORE_TEST_HELPER_DELETE_DIR"
+	envHelperExpectTimeout = "CREDSTORE_TEST_HELPER_EXPECT_TIMEOUT"
+	envRunLockTimeout      = "CREDSTORE_TEST_RUN_LOCK_TIMEOUT"
 
 	helperLockedLine = "locked"
 	helperReleaseMsg = "release\n"
@@ -166,6 +173,74 @@ func TestLockExcludesOtherProcesses(t *testing.T) {
 	if _, err := os.Stat(s.Path()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("credential file still present after Delete: stat error is %T", err)
 	}
+}
+
+func TestHelperDeleteCredentials(t *testing.T) {
+	dir := os.Getenv(envHelperDeleteDir)
+	if dir == "" {
+		t.Skip("helper process only")
+	}
+	err := (Store{Dir: dir}).Delete()
+	if os.Getenv(envHelperExpectTimeout) == "true" {
+		if !errors.Is(err, ErrLockTimeout) {
+			t.Fatalf("Delete returned %v, want ErrLockTimeout", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLockTimeoutAcrossProcesses exercises the full production wait with
+// native subprocesses. Enable it explicitly to keep the regular suite fast.
+func TestLockTimeoutAcrossProcesses(t *testing.T) {
+	if os.Getenv(envRunLockTimeout) != "1" {
+		t.Skip("set " + envRunLockTimeout + "=1 to run the full lock timeout")
+	}
+	s := Store{Dir: t.TempDir()}
+	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := startLockHelper(t, s.Dir, false)
+	runDelete := func(expectTimeout bool) time.Duration {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), lockTimeout+helperExitDeadline)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperDeleteCredentials$")
+		cmd.Env = append(cmd.Environ(), envHelperDeleteDir+"="+s.Dir, envHelperExpectTimeout+"="+strconv.FormatBool(expectTimeout))
+		start := time.Now()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("delete helper failed: %v\n%s", err, out)
+		}
+		return time.Since(start)
+	}
+	elapsed := runDelete(true)
+	if elapsed < lockTimeout {
+		t.Fatalf("contender timed out after %v, want at least %v", elapsed, lockTimeout)
+	}
+	after, err := os.ReadFile(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("credentials changed while the holder had the lock")
+	}
+	if err := release(); err != nil {
+		t.Fatalf("helper failed: %v", err)
+	}
+	runDelete(false)
+	if _, err := os.Stat(s.Path()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("credential file still present after later Delete: stat error is %T", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, LockFileName)); err != nil {
+		t.Fatalf("could not stat the persistent lock file: %v", err)
+	}
+	t.Logf("contender timed out after %v with credentials intact; later contender deleted them", elapsed)
 }
 
 // TestLockContentionCheckDetectsMissingLock is the counterfactual of

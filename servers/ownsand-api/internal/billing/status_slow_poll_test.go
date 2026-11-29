@@ -163,7 +163,6 @@ func TestRunCancelsAndJoinsSlowPoll(t *testing.T) {
 	t.Parallel()
 	f := newStatusFixture(t, time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC))
 	gate := f.fake.Hold(accountstest.MethodListBillingStatusChanges)
-	defer gate.Release()
 	exit := make(chan struct{})
 	letPollExit := sync.OnceFunc(func() { close(exit) })
 	client := cancelingPollClient{UsageServiceClient: f.fake.Client(), canceled: make(chan error, 1), exit: exit}
@@ -173,7 +172,17 @@ func TestRunCancelsAndJoinsSlowPoll(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { statuses.Run(ctx); close(done) }()
-	defer func() { cancel(); letPollExit(); <-done }()
+	defer func() {
+		cancel()
+		// Open both gates before joining, even if the RPC ignores cancellation.
+		gate.Release()
+		letPollExit()
+		select {
+		case <-done:
+		case <-time.After(statusWorkerTimeout):
+			t.Error("cleanup timed out waiting for Run to exit")
+		}
+	}()
 
 	eventually(t, "the held poll before shutdown", func() bool { return len(gate.Entered) == 1 })
 	statuses.KickPoll()

@@ -44,7 +44,24 @@ func requireRemoved(t *testing.T, path string) {
 }
 
 func TestWindowsGuestSyncRetryFileToDirectory(t *testing.T) {
-	testSyncRetryFileToDirectory(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS, "top/-a with [space]", "top/-a with [space]", createWindowsJunction)
+	const osys = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	inherited := filepath.Join(t.TempDir(), "inherited-list")
+	writeWindowsFixtureFile(t, inherited)
+	t.Setenv(guestEnvAliasReplace, inherited)
+	t.Run("exact", func(t *testing.T) {
+		testSyncRetryFileToDirectory(t, osys, "top/-a with [space]", "top/-a with [space]", createWindowsJunction, nil)
+	})
+	t.Run("case-insensitive", func(t *testing.T) {
+		testSyncRetryFileToDirectory(t, osys, "Assets", "assets", createWindowsJunction, func(t *testing.T, ws string) {
+			probeWindowsCaseLookup(t, ws, false)
+		})
+	})
+	t.Run("case-sensitive", func(t *testing.T) {
+		testSyncRetryFileToDirectory(t, osys, "Assets", "assets", createWindowsJunction, enableWindowsCaseSensitiveLookup)
+	})
+	if got, err := os.ReadFile(inherited); err != nil || string(got) != "fixture" {
+		t.Fatalf("sync touched the inherited alias replacement list: %q, %v", got, err)
+	}
 }
 
 func createWindowsJunction(t *testing.T, link, target string) {
@@ -70,22 +87,31 @@ func TestWindowsGuestSyncDirectoryAliasReplacement(t *testing.T) {
 		testSyncDirectoryAliasReplacement(t, osys, "Assets", "Assets", nil)
 	})
 	t.Run("case-sensitive", func(t *testing.T) {
-		testSyncDirectoryAliasReplacement(t, osys, "Assets", "assets", func(t *testing.T, ws string) {
-			if out, err := exec.Command("fsutil.exe", "file", "setCaseSensitiveInfo", ws, "enable").CombinedOutput(); err != nil {
-				t.Skipf("enable case-sensitive NTFS lookup: %v: %s", err, out)
-			}
-			probe := filepath.Join(ws, "Probe")
-			if err := os.Mkdir(probe, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(filepath.Join(ws, "probe")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("workspace does not distinguish case: %v", err)
-			}
-			if err := os.Remove(probe); err != nil {
-				t.Fatal(err)
-			}
-		})
+		testSyncDirectoryAliasReplacement(t, osys, "Assets", "assets", enableWindowsCaseSensitiveLookup)
 	})
+}
+
+func enableWindowsCaseSensitiveLookup(t *testing.T, workspace string) {
+	t.Helper()
+	if out, err := exec.Command("fsutil.exe", "file", "setCaseSensitiveInfo", workspace, "enable").CombinedOutput(); err != nil {
+		t.Skipf("enable case-sensitive NTFS lookup: %v: %s", err, out)
+	}
+	probeWindowsCaseLookup(t, workspace, true)
+}
+
+func probeWindowsCaseLookup(t *testing.T, workspace string, wantDistinct bool) {
+	t.Helper()
+	probe := filepath.Join(workspace, "Probe")
+	if err := os.Mkdir(probe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(workspace, "probe"))
+	if wantDistinct && !errors.Is(err, os.ErrNotExist) || !wantDistinct && err != nil {
+		t.Fatalf("lookup with a different spelling returned %v, want distinct paths = %t", err, wantDistinct)
+	}
+	if err := os.Remove(probe); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWindowsGuestSyncListPaths(t *testing.T) {
@@ -141,23 +167,38 @@ func TestWindowsGuestApplyReplacementAndPruneListPaths(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := t.TempDir()
-			var replacements, prunes []string
+			var replacements, aliases, prunes, aliasPrunes []string
 			for _, prefix := range []string{tc.first, "\ufefflater"} {
 				config, prune := prefix+"-config", prefix+"-prune"
+				alias := prefix + "-alias"
+				aliases = append(aliases, alias, strings.ToUpper(alias))
+				aliasPrune := prefix + "-alias-prune"
+				aliasPrunes = append(aliasPrunes, aliasPrune, strings.ToUpper(aliasPrune), aliasPrune)
 				replacements = append(replacements, config)
 				prunes = append(prunes, prune)
 				writeWindowsFixtureFile(t, filepath.Join(ws, config))
-				if err := os.Mkdir(filepath.Join(ws, prune), 0o755); err != nil {
-					t.Fatal(err)
+				writeWindowsFixtureFile(t, filepath.Join(ws, alias))
+				for _, name := range []string{prune, aliasPrune} {
+					if err := os.Mkdir(filepath.Join(ws, name), 0o755); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			lists := map[string][]byte{
 				guestEnvReplaceFiles: pathList(replacements, true),
+				guestEnvAliasReplace: pathList(aliases, true),
 				guestEnvPrunes:       pathList(prunes, true),
+				guestEnvAliasPrunes:  pathList(aliasPrunes, true),
 			}
 			applyWindowsSyncLists(t, ws, lists)
 			for _, path := range prunes {
 				requireRemoved(t, filepath.Join(ws, path))
+			}
+			for i := 0; i < len(aliasPrunes); i += 3 {
+				requireRemoved(t, filepath.Join(ws, aliasPrunes[i]))
+			}
+			for i := 0; i < len(aliases); i += 2 {
+				replacements = append(replacements, aliases[i])
 			}
 			for _, path := range replacements {
 				// Materialize the directory that an intervening extraction
@@ -172,6 +213,31 @@ func TestWindowsGuestApplyReplacementAndPruneListPaths(t *testing.T) {
 				if got, err := os.ReadFile(filepath.Join(ws, path, "guest.txt")); err != nil || string(got) != "fixture" {
 					t.Errorf("file under %q after retry = %q, %v", path, got, err)
 				}
+			}
+		})
+	}
+}
+
+func TestWindowsGuestApplyInvalidAliasReplacementRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		paths []string
+	}{
+		{"odd path count", []string{"Assets", "assets", "Other"}},
+		{"empty incoming path", []string{"Assets", "assets", "Other", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := t.TempDir()
+			former := filepath.Join(ws, "Assets")
+			writeWindowsFixtureFile(t, former)
+			out, err := runWindowsSyncLists(t, ws, map[string][]byte{
+				guestEnvAliasReplace: pathList(tc.paths, true),
+			})
+			if err == nil || !bytes.Contains(out, []byte("Incomplete sync alias replacement record")) {
+				t.Fatalf("invalid replacement records: %v: %s", err, out)
+			}
+			if got, err := os.ReadFile(former); err != nil || string(got) != "fixture" {
+				t.Fatalf("invalid list touched the former file: %q, %v", got, err)
 			}
 		})
 	}
@@ -224,6 +290,15 @@ func writeWindowsFixtureFile(t *testing.T, path string) {
 // extracting an archive, so the result depends on the list encoding.
 func applyWindowsSyncLists(t *testing.T, workspace string, lists map[string][]byte) []byte {
 	t.Helper()
+	out, err := runWindowsSyncLists(t, workspace, lists)
+	if err != nil {
+		t.Fatalf("Windows apply failed: %v: %s", err, out)
+	}
+	return out
+}
+
+func runWindowsSyncLists(t *testing.T, workspace string, lists map[string][]byte) ([]byte, error) {
+	t.Helper()
 	args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opApply)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +307,7 @@ func applyWindowsSyncLists(t *testing.T, workspace string, lists map[string][]by
 	cmd.Env = append(os.Environ(), guestEnvWorkspace+"="+workspace,
 		guestEnvStaleManifest+"=", guestEnvArchive+"=")
 	inputs := t.TempDir()
-	for _, key := range []string{guestEnvDeletes, guestEnvReplaceFiles, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks} {
+	for _, key := range []string{guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks} {
 		path := ""
 		if data, ok := lists[key]; ok {
 			path = filepath.Join(inputs, key)
@@ -242,11 +317,7 @@ func applyWindowsSyncLists(t *testing.T, workspace string, lists map[string][]by
 		}
 		cmd.Env = append(cmd.Env, key+"="+path)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Windows apply failed: %v: %s", err, out)
-	}
-	return out
+	return cmd.CombinedOutput()
 }
 
 func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
@@ -288,7 +359,7 @@ func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
 }
 
 func TestWindowsGuestCleanup(t *testing.T) {
-	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
@@ -311,7 +382,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 		}
 	}
 
-	for _, blocked := range []string{guestEnvArchive, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
+	for _, blocked := range []string{guestEnvArchive, guestEnvAliasReplace, guestEnvAliasPrunes, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive} {
 		t.Run(blocked, func(t *testing.T) {
 			root := t.TempDir()
 			op := opCleanup
@@ -320,7 +391,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 				op = opRemoveArchive
 				env[guestEnvDLArchive] = filepath.Join(root, "download [archive].tar")
 			} else {
-				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates} {
+				for _, key := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvPendingUpdates} {
 					env[key] = filepath.Join(root, key)
 				}
 				env[guestEnvLock] = filepath.Join(root, "lock")

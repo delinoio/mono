@@ -200,6 +200,31 @@ func waitBuildVMConsole(t *testing.T, b *BuildVM) {
 	}
 }
 
+func waitForBuildVMConsoleMarker(t *testing.T, b *BuildVM, path, marker string) {
+	t.Helper()
+	deadline := time.NewTimer(consoleFixtureBound)
+	defer deadline.Stop()
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		got, err := os.ReadFile(path)
+		if err == nil && string(got) == marker {
+			requireOpenSignal(t, b.console, "build console completion before shutdown")
+			return
+		}
+		select {
+		case <-b.console:
+			t.Fatalf("BuildVM.copyConsole returned before shutdown while waiting for %q in console.log", marker)
+		case <-deadline.C:
+			if err != nil {
+				t.Fatalf("waiting for %q in console.log timed out after %s, last read error: %v", marker, consoleFixtureBound, err)
+			}
+			t.Fatalf("waiting for %q in console.log timed out after %s, last contents: %q", marker, consoleFixtureBound, got)
+		case <-poll.C:
+		}
+	}
+}
+
 func TestBuildVMConsoleCapsLogAcrossRedials(t *testing.T) {
 	first := bytes.Repeat([]byte("a"), 768<<10)
 	second := bytes.Repeat([]byte("b"), 768<<10)
@@ -287,6 +312,7 @@ func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 // Closing stop, or the exit of the compute system, closes a live console
 // connection that blocks, ends copyConsole and then closes b.console.
 func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
+	const marker = "boot;"
 	for _, tc := range []struct {
 		name string
 		stop func(f *buildVMConsoleFixture)
@@ -301,15 +327,13 @@ func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
 			// The guest side stays open and writes once, so the copy
 			// blocks in Read on a live connection.
 			conn := acceptBuildVMConsole(t, f.listener, 1)
-			if err := writeWithin(conn, 1, []byte("boot;"), consoleFixtureBound); err != nil {
+			if err := writeWithin(conn, 1, []byte(marker), consoleFixtureBound); err != nil {
 				t.Fatal(err)
 			}
+			// The buffered pipe can accept the write before the copy reads it.
+			waitForBuildVMConsoleMarker(t, f.build, path, marker)
 			waitConsoleClosers(t, 1)
-			select {
-			case <-f.build.console:
-				t.Fatal("copyConsole returned before the build VM stopped")
-			case <-time.After(50 * time.Millisecond):
-			}
+			requireOpenSignal(t, f.build.console, "build console completion before shutdown")
 
 			tc.stop(f)
 			waitBuildVMConsole(t, f.build)
@@ -318,8 +342,8 @@ func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != "boot;" {
-				t.Fatalf("console.log = %q, want boot;", got)
+			if string(got) != marker {
+				t.Fatalf("console.log = %q, want %q", got, marker)
 			}
 		})
 	}
