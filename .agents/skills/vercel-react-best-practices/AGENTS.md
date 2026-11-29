@@ -67,7 +67,7 @@ Comprehensive performance optimization guide for React and Next.js applications,
    - 5.14 [Use useDeferredValue for Expensive Derived Renders](#514-use-usedeferredvalue-for-expensive-derived-renders)
    - 5.15 [Use useRef for Transient Values](#515-use-useref-for-transient-values)
 6. [Rendering Performance](#6-rendering-performance) — **MEDIUM**
-   - 6.1 [Animate SVG Wrapper Instead of SVG Element](#61-animate-svg-wrapper-instead-of-svg-element)
+   - 6.1 [Profile SVG Spinner Animation](#61-profile-svg-spinner-animation)
    - 6.2 [CSS content-visibility for Long Lists](#62-css-content-visibility-for-long-lists)
    - 6.3 [Hoist Static JSX Elements](#63-hoist-static-jsx-elements)
    - 6.4 [Optimize SVG Precision](#64-optimize-svg-precision)
@@ -2594,13 +2594,13 @@ function Tracker() {
 
 Optimizing the rendering process reduces the work the browser needs to do.
 
-### 6.1 Animate SVG Wrapper Instead of SVG Element
+### 6.1 Profile SVG Spinner Animation
 
-**Impact: LOW (enables hardware acceleration)**
+**Impact: LOW (helps identify avoidable paints)**
 
-Many browsers don't have hardware acceleration for CSS3 animations on SVG elements. Wrap SVG in a `<div>` and animate the wrapper instead.
+Browsers can run eligible CSS transform animations on the compositor, including animations on an outer `<svg>`. Hardware acceleration depends on the browser, the animated property, and the element and its rendering context.
 
-**Incorrect: animating SVG directly - no hardware acceleration**
+**CSS rotation on the outer SVG**
 
 ```tsx
 function LoadingSpinner() {
@@ -2625,7 +2625,7 @@ function LoadingSpinner() {
 }
 ```
 
-**Correct: animating wrapper div - hardware accelerated**
+**CSS rotation on an HTML wrapper**
 
 ```tsx
 function LoadingSpinner() {
@@ -2651,7 +2651,9 @@ function LoadingSpinner() {
 }
 ```
 
-This applies to all CSS transforms and transitions (`transform`, `opacity`, `translate`, `scale`, `rotate`). The wrapper div allows browsers to use GPU acceleration for smoother animations.
+If a spinner stutters or the browser profile shows repeated paints during a transform-only spin, try animating an HTML wrapper. Compare both versions in the affected browser under the same conditions. Check for repeated paints and compare frame times before choosing the wrapper.
+
+[Chrome for Developers: Hardware-accelerated SVG animations](https://developer.chrome.com/blog/hardware-accelerated-animations#hardware_accelerated_svg_animations)
 
 ### 6.2 CSS content-visibility for Long Lists
 
