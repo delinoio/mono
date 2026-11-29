@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, toBinary } from "@bufbuild/protobuf";
+import type { SandboxSourceInput } from "./client.ts";
 import { OwnSandValidationError } from "./errors.ts";
 import { isUuidV7 } from "./uuidv7.ts";
 import { ExecRequestSchema } from "@delino/ownsand-protos/v1/data_frame_pb";
+import type { SandboxSource } from "@delino/ownsand-protos/v1/sandbox_pb";
 
 /**
  * Request rules that the SDK checks before it sends a request. They equal
@@ -24,6 +26,31 @@ function validateUtf8(field: string, value: string): void {
   if (!value.isWellFormed()) {
     throw new OwnSandValidationError(field, "must be valid UTF-8");
   }
+}
+
+/** Checks the source selectors and returns the selected protobuf oneof case. */
+export function validateSandboxSource(
+  source: SandboxSourceInput | null | undefined,
+): SandboxSource["source"] {
+  const { baseImage, snapshotId, templateId } = source ?? {};
+  const selectors: SandboxSource["source"][] = [];
+  if (baseImage !== undefined) {
+    selectors.push({ case: "baseImage", value: baseImage });
+  }
+  if (snapshotId !== undefined) {
+    selectors.push({ case: "snapshotId", value: snapshotId });
+  }
+  if (templateId !== undefined) {
+    selectors.push({ case: "templateId", value: templateId });
+  }
+  const [selected, extra] = selectors;
+  if (selected === undefined || extra !== undefined) {
+    throw new OwnSandValidationError(
+      "source",
+      "must define exactly one of baseImage, snapshotId or templateId",
+    );
+  }
+  return selected;
 }
 
 /** Checks `idle_ttl` and `max_ttl` in milliseconds. Both are required. */

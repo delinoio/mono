@@ -450,6 +450,10 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 	case *ownsandv1.AgentCommand_CreateSandbox:
 		e := a.SetSandbox(c.CreateSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
 		e.RestorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE
+		if c.CreateSandbox.GetSnapshotId() != "" {
+			// The fake boots the snapshot disk cold even when memory restore is allowed.
+			e.RestorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
+		}
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.SetSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)

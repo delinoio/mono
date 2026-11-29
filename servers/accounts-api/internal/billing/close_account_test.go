@@ -177,19 +177,30 @@ func TestCloseAccountPendingCheckoutPaidMeanwhile(t *testing.T) {
 // already canceled, counts as closed.
 func TestCloseAccountPendingCheckoutAlreadyClosedAtPaddle(t *testing.T) {
 	t.Parallel()
-	t.Run("not found", func(t *testing.T) {
-		f := newFixture(t)
-		acct := f.account()
-		f.checkout(acct)
-		f.paddle.Fail("PATCH /transactions/", &paddletest.Failure{Status: http.StatusNotFound, Code: "not_found"})
-		if err := f.closeAccount(acct); err != nil {
-			t.Fatal(err)
-		}
-		stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-		if stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
-			t.Fatalf("stored subscription = %s with checkout %q", stored.Status, stored.CheckoutTransactionID)
-		}
-	})
+	for _, tc := range []struct {
+		name         string
+		cancelStatus int
+		cancelCode   string
+	}{
+		{"missing at cancellation", http.StatusNotFound, paddle.CodeNotFound},
+		{"missing at lookup", http.StatusConflict, "transaction_immutable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			txnID := f.checkout(acct)
+			path := "/transactions/" + txnID
+			f.paddle.Fail("PATCH "+path, &paddletest.Failure{Status: tc.cancelStatus, Code: tc.cancelCode})
+			f.paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
+			if err := f.closeAccount(acct); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+			if err != nil || stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
+				t.Fatalf("stored subscription = %+v, %v, want canceled with no checkout reference", stored, err)
+			}
+		})
+	}
 	t.Run("already canceled", func(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()

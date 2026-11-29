@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "deploy": {
-    "target": "droplet",
+    "target": "vps",
     "service": "ownsand-api",
     "hostname": "ownsand.api.delino.io",
     "port": 8080,

@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tests of `infisical-env.sh` against a stubbed `curl`. The stub reads the
+// request URL from the curl configuration file, records the process arguments
+// and the configuration, and answers with the status and body of the matching
+// fixture response.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const helper = join(root, "scripts/ci/infisical-env.sh");
+const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
+const skip = !hasJq && "jq is not installed";
+
+const requestToken = "request-token-marker";
+const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvIn0.signature-marker";
+const accessToken = "access-token-marker";
+
+const secret = (secretKey, secretValue, extra = {}) => ({
+  secretKey,
+  secretValue,
+  ...extra,
+});
+
+function run(
+  t,
+  {
+    secrets = [
+      secret("LOG_LEVEL", "info"),
+      secret(
+        "DATABASE_URL",
+        "postgres://u:value-marker@db/app?sslmode=require",
+      ),
+    ],
+    secretsBody,
+    oidcStatus = 200,
+    loginStatus = 200,
+    loginBody,
+    secretsStatus = 200,
+    env = {},
+    args = ["/servers/accounts-api"],
+  } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "infisical-env-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  const responses = join(dir, "responses");
+  const runnerTemp = join(dir, "runner-temp");
+  mkdirSync(bin);
+  mkdirSync(responses);
+  mkdirSync(runnerTemp);
+  const respond = (name, status, body) => {
+    writeFileSync(join(responses, `${name}.status`), String(status));
+    writeFileSync(
+      join(responses, `${name}.body`),
+      typeof body === "string" ? body : JSON.stringify(body),
+    );
+  };
+  respond("oidc", oidcStatus, { value: jwt });
+  respond(
+    "login",
+    loginStatus,
+    loginBody ??
+      (loginStatus === 200
+        ? { accessToken, expiresIn: 7200, tokenType: "Bearer" }
+        : { statusCode: loginStatus, message: "No matching subject" }),
+  );
+  respond(
+    "secrets",
+    secretsStatus,
+    secretsBody ??
+      (secretsStatus === 200
+        ? { secrets }
+        : { statusCode: secretsStatus, message: "Folder not found" }),
+  );
+  const curl = join(bin, "curl");
+  writeFileSync(
+    curl,
+    `#!/usr/bin/env bash
+set -euo pipefail
+n=$(ls "$STUB_DIR" | grep -c '^request-' || true)
+printf '%s\\n' "$*" > "$STUB_DIR/request-$n.args"
+config="" output=""
+while (( $# > 0 )); do
+  case "$1" in
+    --config) config="$2"; shift ;;
+    --output) output="$2"; shift ;;
+  esac
+  shift
+done
+cp "$config" "$STUB_DIR/request-$n.conf"
+url="$(sed -n 's/^url = "\\(.*\\)"$/\\1/p' "$config")"
+case "$url" in
+  https://token.actions.example/*) name=oidc ;;
+  */api/v1/auth/oidc-auth/login) name=login
+    body="$(sed -n 's/^data-binary = "@\\(.*\\)"$/\\1/p' "$config")"
+    cp "$body" "$STUB_DIR/login-request.json" ;;
+  */api/v4/secrets\\?*) name=secrets ;;
+  *) echo "unexpected URL $url" >&2; exit 2 ;;
+esac
+cp "$STUB_DIR/responses/$name.body" "$output"
+printf '%s' "$(cat "$STUB_DIR/responses/$name.status")"
+`,
+  );
+  chmodSync(curl, 0o755);
+  const result = spawnSync("bash", [helper, ...args], {
+    encoding: "utf8",
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      STUB_DIR: dir,
+      RUNNER_TEMP: runnerTemp,
+      INFISICAL_API_URL: "https://infisical.example/",
+      INFISICAL_IDENTITY_ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      INFISICAL_PROJECT_ID: "0190a1b2-c3d4-7e5f-8a9b-000000000001",
+      ACTIONS_ID_TOKEN_REQUEST_URL:
+        "https://token.actions.example/token?api-version=2.0",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: requestToken,
+      ...env,
+    },
+  });
+  const requests = readdirSync(dir)
+    .filter((file) => /^request-\d+\.args$/.test(file))
+    .sort()
+    .map((file) => ({
+      args: readFileSync(join(dir, file), "utf8"),
+      config: readFileSync(join(dir, file.replace(".args", ".conf")), "utf8"),
+    }));
+  let loginRequest;
+  try {
+    loginRequest = JSON.parse(
+      readFileSync(join(dir, "login-request.json"), "utf8"),
+    );
+  } catch {
+    loginRequest = undefined;
+  }
+  return {
+    ...result,
+    requests,
+    loginRequest,
+    runnerTempEntries: readdirSync(runnerTemp),
+  };
+}
+
+test(
+  "prints the secrets of the folder as a sorted Docker env file",
+  { skip },
+  (t) => {
+    const result = run(t);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "DATABASE_URL=postgres://u:value-marker@db/app?sslmode=require\nLOG_LEVEL=info\n",
+    );
+    assert.match(
+      result.stderr,
+      /Read 2 variables from Infisical prod:\/servers\/accounts-api/,
+    );
+    assert.deepEqual(result.loginRequest, {
+      identityId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      jwt,
+    });
+    assert.equal(result.requests.length, 3);
+    const [oidc, login, secrets] = result.requests;
+    assert.match(
+      oidc.config,
+      /^url = "https:\/\/token\.actions\.example\/token\?api-version=2\.0"$/m,
+    );
+    assert.match(
+      oidc.config,
+      /^header = "Authorization: bearer request-token-marker"$/m,
+    );
+    assert.match(
+      login.config,
+      /^url = "https:\/\/infisical\.example\/api\/v1\/auth\/oidc-auth\/login"$/m,
+    );
+    assert.match(
+      secrets.config,
+      /^header = "Authorization: Bearer access-token-marker"$/m,
+    );
+    const url = new URL(secrets.config.match(/^url = "(.*)"$/m)[1]);
+    assert.equal(
+      url.origin + url.pathname,
+      "https://infisical.example/api/v4/secrets",
+    );
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      projectId: "0190a1b2-c3d4-7e5f-8a9b-000000000001",
+      environment: "prod",
+      secretPath: "/servers/accounts-api",
+      recursive: "false",
+      includeImports: "false",
+      expandSecretReferences: "true",
+      viewSecretValue: "true",
+    });
+    assert.match(url.search, /secretPath=%2Fservers%2Faccounts-api/);
+    // Tokens stay out of the process arguments, and every request is HTTPS
+    // only and ignores a curl startup file.
+    for (const request of result.requests) {
+      assert.match(request.args, /^--disable /);
+      assert.match(request.args, /--proto =https/);
+      for (const marker of [requestToken, jwt, accessToken]) {
+        assert.ok(!request.args.includes(marker), request.args);
+      }
+    }
+    // The private scratch directory is removed.
+    assert.deepEqual(result.runnerTempEntries, []);
+  },
+);
+
+test(
+  "reads another environment when INFISICAL_ENVIRONMENT is set",
+  { skip },
+  (t) => {
+    const result = run(t, { env: { INFISICAL_ENVIRONMENT: "staging" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.requests[2].config, /environment=staging/);
+  },
+);
+
+test(
+  "fails without printing a value when a secret cannot be an env file line",
+  { skip },
+  (t) => {
+    for (const [name, secrets, message] of [
+      [
+        "no secrets",
+        [],
+        /prod:\/servers\/accounts-api: the folder has no secrets\./,
+      ],
+      [
+        "invalid name",
+        [secret("LOG-LEVEL", "value-marker")],
+        /"LOG-LEVEL" is not a valid variable name/,
+      ],
+      [
+        "ADDR",
+        [secret("ADDR", ":9000")],
+        /ADDR is set by the deployment and must not be a secret/,
+      ],
+      [
+        "line feed",
+        [secret("PRIVATE_KEY", "value-marker\nsecond line")],
+        /the value of PRIVATE_KEY contains a line break or NUL/,
+      ],
+      [
+        "carriage return",
+        [secret("TOKEN", "value-marker\r")],
+        /the value of TOKEN contains a line break or NUL/,
+      ],
+      [
+        "NUL",
+        [secret("TOKEN", "value\u0000marker")],
+        /the value of TOKEN contains a line break or NUL/,
+      ],
+      [
+        "hidden value",
+        [secret("TOKEN", "<hidden-by-infisical>", { secretValueHidden: true })],
+        /the value of TOKEN is hidden from the identity/,
+      ],
+      [
+        "duplicate",
+        [secret("TOKEN", "value-marker"), secret("TOKEN", "value-marker")],
+        /TOKEN is listed more than once/,
+      ],
+      ["missing value", [{ secretKey: "TOKEN" }], /TOKEN has no value/],
+    ]) {
+      const result = run(t, { secrets });
+      assert.equal(result.status, 1, name);
+      assert.equal(result.stdout, "", name);
+      assert.match(result.stderr, message, name);
+      assert.ok(!result.stderr.includes("value-marker"), name);
+      assert.deepEqual(result.runnerTempEntries, [], name);
+    }
+  },
+);
+
+test(
+  "fails on an error or a malformed response of a service",
+  { skip },
+  (t) => {
+    for (const [name, options, message] of [
+      [
+        "no OIDC token",
+        { oidcStatus: 403 },
+        /GitHub did not issue an OIDC token \(HTTP status 403\)/,
+      ],
+      [
+        "login rejected",
+        { loginStatus: 401 },
+        /rejected the OIDC login .* \(HTTP status 401\): No matching subject/,
+      ],
+      [
+        "no access token",
+        { loginBody: { expiresIn: 1 } },
+        /returned no access token/,
+      ],
+      [
+        "folder missing",
+        { secretsStatus: 404 },
+        /did not list the secrets of prod:\/servers\/accounts-api \(HTTP status 404\): Folder not found/,
+      ],
+      ["not JSON", { secretsBody: "<html>" }, /response .* that is not JSON/],
+      [
+        "no list",
+        { secretsBody: { secrets: {} } },
+        /the response has no list of secrets/,
+      ],
+    ]) {
+      const result = run(t, options);
+      assert.equal(result.status, 1, name);
+      assert.equal(result.stdout, "", name);
+      assert.match(result.stderr, message, name);
+      for (const marker of [requestToken, jwt, accessToken]) {
+        assert.ok(!result.stderr.includes(marker), name);
+      }
+    }
+  },
+);
+
+test("checks its configuration before the first request", { skip }, (t) => {
+  for (const [name, env, args, message] of [
+    ["relative path", {}, ["servers/api"], /is not an absolute folder path/],
+    [
+      "path with a quote",
+      {},
+      ['/servers/a"b'],
+      /is not an absolute folder path/,
+    ],
+    [
+      "HTTP URL",
+      { INFISICAL_API_URL: "http://infisical.example" },
+      undefined,
+      /INFISICAL_API_URL is not an HTTPS URL/,
+    ],
+    [
+      "no identity",
+      { INFISICAL_IDENTITY_ID: "" },
+      undefined,
+      /INFISICAL_IDENTITY_ID is not set/,
+    ],
+    [
+      "no project",
+      { INFISICAL_PROJECT_ID: "" },
+      undefined,
+      /INFISICAL_PROJECT_ID is not set/,
+    ],
+    [
+      "environment",
+      { INFISICAL_ENVIRONMENT: "Prod" },
+      undefined,
+      /is not an environment slug/,
+    ],
+    [
+      "no id-token permission",
+      { ACTIONS_ID_TOKEN_REQUEST_URL: "" },
+      undefined,
+      /Give the job the id-token: write permission/,
+    ],
+    [
+      "unsafe request token",
+      { ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'a"b' },
+      undefined,
+      /Give the job the id-token: write permission/,
+    ],
+  ]) {
+    const result = run(t, { env, args });
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, message, name);
+    assert.deepEqual(result.requests, [], name);
+  }
+  const usage = run(t, { args: [] });
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /usage:/);
+});

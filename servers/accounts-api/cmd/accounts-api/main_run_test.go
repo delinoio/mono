@@ -75,6 +75,28 @@ func setRunEnv(t *testing.T, metricsAddr string) {
 	}
 }
 
+func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) {
+	originalLogger := slog.Default()
+	originalLogWriter, originalLogFlags := log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(originalLogger)
+		log.SetOutput(originalLogWriter)
+		log.SetFlags(originalLogFlags)
+	})
+
+	held := newTestListener(t)
+	setRunEnv(t, held.Addr().String())
+	t.Setenv(otelResourceAttributes, "deployment.environment=qa%ZZ")
+	err := run(func(func() error) <-chan error {
+		t.Fatal("billing worker dispatched with invalid telemetry configuration")
+		return nil
+	})
+	const wantError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
+	if err == nil || err.Error() != wantError {
+		t.Errorf("run error = %v, want %q", err, wantError)
+	}
+}
+
 // TestRunFailsOnMetricsBindErrorBeforeStartingWorker verifies that a metrics
 // listener that cannot be bound fails run before the billing worker starts, so
 // no Paddle call can begin after run has returned.

@@ -41,7 +41,11 @@ import {
   MenuTrigger,
 } from "./menu.tsx";
 import { Meter } from "./meter.tsx";
-import { NumberInput, type NumberInputDraft } from "./number-input.tsx";
+import {
+  NumberInput,
+  type NumberInputDraft,
+  type NumberInputIntegerBoundsDraft,
+} from "./number-input.tsx";
 import { Pagination } from "./pagination.tsx";
 import { PasswordInput } from "./password-input.tsx";
 import {
@@ -1569,6 +1573,36 @@ describe("NumberInput", () => {
     await act(async () => fireEvent.input(input, { target: { value: "" } }));
     expect(draftRef.current?.isInvalid()).toBe(false);
   });
+
+  test.each([
+    { text: "0", outside: 0, displayed: "0" },
+    { text: "169", outside: 169, displayed: "169" },
+    { text: "168.5", outside: null, displayed: "168" },
+  ])(
+    "reads $text as $outside and displays $displayed after Enter and blur",
+    async ({ text, outside, displayed }) => {
+      const boundsDraft = createRef<NumberInputIntegerBoundsDraft>();
+      render(
+        <NumberInput
+          label="Hours"
+          defaultValue={24}
+          min={1}
+          max={168}
+          integerBoundsDraftRef={boundsDraft}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Hours",
+      });
+      await act(async () =>
+        fireEvent.input(input, { target: { value: text } }),
+      );
+      expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      await act(async () => fireEvent.blur(input));
+      expect(input.value).toBe(displayed);
+    },
+  );
 
   test.each(["help", "a b"])(
     "puts a caller aria-describedby %j before the description id on the input",

@@ -16,6 +16,36 @@ import { Timing, throwIfAborted } from "../relay/context.ts";
 import type { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController } from "../relay/stream.ts";
 
+/**
+ * Settles with `promise`, or rejects with the signal's reason as soon as the
+ * signal aborts, even if `promise` never settles. The late outcome of
+ * `promise` is ignored (and never reported as an unhandled rejection).
+ */
+export function abortable<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal === undefined) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
 /** Reports whether the error is a Connect `not_found`. */
 export function isNotFound(error: unknown): error is ConnectError {
   return error instanceof ConnectError && error.code === Code.NotFound;
@@ -116,8 +146,10 @@ export class RecoveryDeadlineError extends Error {
 /**
  * Reads the sandbox state once, bounded by the relay recovery window. While
  * the window is active, a lookup that is still pending when the window's
- * remaining time has passed is aborted and throws `RecoveryDeadlineError`.
- * Replies at or after expiry are rejected even if the timer has not run.
+ * remaining time has passed is aborted and throws `RecoveryDeadlineError`,
+ * even if the transport ignores abort.
+ * Replies or errors at or after expiry produce the deadline error even if
+ * the timer has not run.
  * The lookup does not run when the window has no time left. A caller abort
  * cancels the lookup and rejects with the caller's own reason. An inactive
  * window does not bound the lookup.
@@ -148,11 +180,14 @@ export async function sandboxStateWithin(
   );
   let current;
   try {
-    current = await readSandboxState(ctx, controller.signal);
+    current = await abortable(
+      readSandboxState(ctx, controller.signal),
+      controller.signal,
+    );
   } catch (error) {
     // The caller's abort wins over the deadline.
     throwIfAborted(signal);
-    if (controller.signal.reason === deadline) {
+    if (controller.signal.reason === deadline || window.remainingMs() <= 0) {
       throw deadline;
     }
     throw error;
