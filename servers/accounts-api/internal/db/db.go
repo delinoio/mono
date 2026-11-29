@@ -13,6 +13,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -38,23 +39,50 @@ const migrationLockID int64 = 0x6163636f756e7473 // "accounts"
 // DB is the Postgres pool of accounts-api.
 type DB struct {
 	Pool *pgxpool.Pool
+	// direct is the connection configuration of a separate session-preserving
+	// endpoint for migrations. When it is nil, migrations use Pool.
+	direct *pgx.ConnConfig
 }
 
 // Open creates the connection pool without waiting for PostgreSQL to be ready.
-// With both pool minimums at their default of zero, the pool connects on first
-// use. A positive pool_min_conns or pool_min_idle_conns in the URL can start
-// background connection attempts during pool creation. The error never
-// contains the URL, which can hold a password.
+// Migrations use the same pool, so url must preserve the PostgreSQL server
+// session of each client connection. See OpenWithDirect.
 func Open(ctx context.Context, url string) (*DB, error) {
+	return OpenWithDirect(ctx, url, "")
+}
+
+// OpenWithDirect creates the connection pool from url without waiting for
+// PostgreSQL to be ready. With both pool minimums at their default of zero,
+// the pool connects on first use. A positive pool_min_conns or
+// pool_min_idle_conns in the URL can start background connection attempts
+// during pool creation.
+//
+// Migrations hold a session advisory lock across statements, which a
+// transaction pooler such as PgBouncer does not preserve. When directURL is
+// not empty, migrations connect to directURL, and url can point to a
+// transaction pooler. An empty directURL uses url for migrations too.
+//
+// The errors never contain a URL, which can hold a password.
+func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("parse database url: invalid connection string")
+	}
+	var direct *pgx.ConnConfig
+	if directURL != "" {
+		// pgxpool accepts the pool_* options in the URL that pgx.ParseConfig
+		// would send to PostgreSQL as runtime parameters.
+		directCfg, err := pgxpool.ParseConfig(directURL)
+		if err != nil {
+			return nil, errors.New("parse direct database url: invalid connection string")
+		}
+		direct = directCfg.ConnConfig
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	return &DB{Pool: pool}, nil
+	return &DB{Pool: pool, direct: direct}, nil
 }
 
 // Close closes the pool.
@@ -86,7 +114,8 @@ func Migrations() fs.FS {
 
 // Migrate applies every embedded migration that the database has not applied
 // yet. A Postgres session advisory lock lets only one instance migrate at a
-// time; the others wait and then find nothing to apply.
+// time; the others wait and then find nothing to apply. The migrations use
+// the direct URL of OpenWithDirect when it is set.
 func (d *DB) Migrate(ctx context.Context, logger *slog.Logger) error {
 	return d.MigrateTo(ctx, logger, 0)
 }
@@ -99,7 +128,12 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	if err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
-	sqlDB := stdlib.OpenDBFromPool(d.Pool)
+	var sqlDB *sql.DB
+	if d.direct != nil {
+		sqlDB = stdlib.OpenDB(*d.direct.Copy())
+	} else {
+		sqlDB = stdlib.OpenDBFromPool(d.Pool)
+	}
 	defer func() { _ = sqlDB.Close() }()
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
 		goose.WithSessionLocker(locker),

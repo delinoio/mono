@@ -107,19 +107,17 @@ func countRPCCode(env *testenv.Env, procedure string, code connect.Code) int {
 	return n
 }
 
-// waitRPCCode waits for a new rpc log record of procedure with code, beyond
-// the before records that existed when the call started, since the server
-// logs a rejected call after it answered.
-func waitRPCCode(t *testing.T, env *testenv.Env, procedure string, code connect.Code, before int) {
+// waitRPCCode requires a new rpc log record of procedure with code before
+// deadline. The server logs a rejected call after attempting to reply.
+func waitRPCCode(t *testing.T, env *testenv.Env, procedure string, code connect.Code, before int, deadline time.Time) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if countRPCCode(env, procedure, code) > before {
+		if countRPCCode(env, procedure, code) > before && time.Now().Before(deadline) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("no new rpc log record of %s with code %s; codes: %v", procedure, code, rpcCodes(env, procedure))
+	t.Fatalf("no new rpc log record of %s with code %s before the observation deadline; codes: %v", procedure, code, rpcCodes(env, procedure))
 }
 
 // TestRelayAdmissionDeviceConnectionWait checks the wait for the agent relay
@@ -127,8 +125,9 @@ func waitRPCCode(t *testing.T, env *testenv.Env, procedure string, code connect.
 // call with deadline_exceeded, a cancellation ends it with canceled, and the
 // expiry of the connection wait itself, or a device without any relay
 // connection, keeps unavailable.
-func TestRelayAdmissionDeviceConnectionWait(t *testing.T) {
-	t.Parallel()
+func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the cancellation case inspects process-wide goroutine
+	// stacks to observe the one active ReadFile RPC.
 	const connWait = 700 * time.Millisecond
 	env := testenv.New(t, func(o *app.Options) {
 		o.RelayTiming = &api.RelayTiming{Rotation: 3 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: time.Second,
@@ -148,27 +147,34 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) {
 		if took >= connWait {
 			t.Fatalf("the call ended after %v, want about the 150 ms server deadline, before the %v connection wait", took, connWait)
 		}
-		waitRPCCode(t, env, readFileProcedure, connect.CodeDeadlineExceeded, before)
+		waitRPCCode(t, env, readFileProcedure, connect.CodeDeadlineExceeded, before, time.Now().Add(10*time.Second))
 	})
 	t.Run("cancel", func(t *testing.T) {
 		before := countRPCCode(env, readFileProcedure, connect.CodeCanceled)
 		grant := authorizeReadFile(t, org, sandboxID)
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() {
-			time.Sleep(150 * time.Millisecond)
-			cancel()
-		}()
-		start := time.Now()
-		err := callReadFile(ctx, t, env, org, grant, 0)
-		if took := time.Since(start); took >= connWait {
-			t.Fatalf("the call ended after %v, want about the 150 ms cancellation", took)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		done := make(chan error, 1)
+		// Start the observation deadline before the RPC can start its
+		// connection timer. A server that waits out that timer fails here.
+		deadline := time.Now().Add(connWait)
+		go func() { done <- callReadFile(ctx, t, env, org, grant, 0) }()
+		if !waitRelayAdmission(relayAdmissionConnection, deadline) {
+			t.Fatal("ReadFile did not enter the relay connection wait")
 		}
-		// The client sees its own cancellation; the server records the code
-		// that it assigned.
-		if testenv.Code(err) != connect.CodeCanceled {
-			t.Fatalf("cancellation during the connection wait: %v, want canceled", err)
+		cancel()
+
+		select {
+		case err := <-done:
+			if testenv.Code(err) != connect.CodeCanceled {
+				t.Fatalf("cancellation during the connection wait: %v, want canceled", err)
+			}
+		case <-time.After(time.Until(deadline)):
+			t.Fatal("the client did not return before the connection wait expired")
 		}
-		waitRPCCode(t, env, readFileProcedure, connect.CodeCanceled, before)
+		waitRPCCode(t, env, readFileProcedure, connect.CodeCanceled, before, deadline)
+		t.Log("the client returned and the server recorded canceled before the connection wait expired")
 	})
 	t.Run("connection wait expires", func(t *testing.T) {
 		start := time.Now()
@@ -193,26 +199,26 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) {
 type relayAdmissionWait string
 
 const (
-	relayAdmissionQueue relayAdmissionWait = "outbound queue"
-	relayAdmissionGate  relayAdmissionWait = "open gate"
+	relayAdmissionConnection relayAdmissionWait = "device connection"
+	relayAdmissionQueue      relayAdmissionWait = "outbound queue"
+	relayAdmissionGate       relayAdmissionWait = "open gate"
 )
 
-// waitRelayAdmissionOpen observes the server goroutine of the one active
+// waitRelayAdmission observes the server goroutine of the one active
 // ReadFile RPC. A direct Open by the fixture's holder has no DataPlane.open
 // frame. The top frame identifies which select blocks the RPC.
-func waitRelayAdmissionOpen(want relayAdmissionWait, within time.Duration) bool {
-	const connFrame = "github.com/delinoio/mono/servers/ownsand-api/internal/relay.(*Conn)."
-	deadline := time.Now().Add(within)
+func waitRelayAdmission(want relayAdmissionWait, deadline time.Time) bool {
+	const relayPkg = "github.com/delinoio/mono/servers/ownsand-api/internal/relay."
+	const openFrame = relayPkg + "(*Conn).Open("
 	for time.Now().Before(deadline) {
 		for _, trace := range strings.Split(goroutineStacks(), "\n\n") {
 			header, frames, _ := strings.Cut(trace, "\n")
-			if !strings.Contains(header, "[select") ||
-				!strings.Contains(frames, "(*DataPlane).open(") ||
-				!strings.Contains(frames, connFrame+"Open(") {
+			if !strings.Contains(header, "[select") || !strings.Contains(frames, "(*DataPlane).open(") {
 				continue
 			}
-			if want == relayAdmissionGate && strings.HasPrefix(frames, connFrame+"Open(") ||
-				want == relayAdmissionQueue && strings.HasPrefix(frames, connFrame+"enqueueFrame(") {
+			if want == relayAdmissionConnection && strings.HasPrefix(frames, relayPkg+"(*Registry).Wait(") ||
+				want == relayAdmissionGate && strings.HasPrefix(frames, openFrame) ||
+				want == relayAdmissionQueue && strings.HasPrefix(frames, relayPkg+"(*Conn).enqueueFrame(") && strings.Contains(frames, openFrame) {
 				return true
 			}
 		}
@@ -292,7 +298,7 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 	}
 	requireWait := func(t *testing.T, want relayAdmissionWait) {
 		t.Helper()
-		if !waitRelayAdmissionOpen(want, waitWithin) {
+		if !waitRelayAdmission(want, time.Now().Add(waitWithin)) {
 			t.Fatalf("ReadFile did not reach the %s wait within %v", want, waitWithin)
 		}
 		if want == relayAdmissionGate {
@@ -318,7 +324,7 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 			if took := time.Since(start); took > serverDeadline+waitWithin {
 				t.Fatalf("the call ended after %v, want about the %v server deadline", took, serverDeadline)
 			}
-			waitRPCCode(t, env, readFileProcedure, connect.CodeDeadlineExceeded, before)
+			waitRPCCode(t, env, readFileProcedure, connect.CodeDeadlineExceeded, before, time.Now().Add(10*time.Second))
 			checkStreams(t)
 		})
 		t.Run("cancel", func(t *testing.T) {
@@ -329,14 +335,14 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 				// With no holder, a queue wait must fail the gate observation
 				// even though the RPC will return the same cancellation code.
 				const controlWithin = 100 * time.Millisecond
-				if waitRelayAdmissionOpen(relayAdmissionGate, controlWithin) {
+				if waitRelayAdmission(relayAdmissionGate, time.Now().Add(controlWithin)) {
 					t.Fatal("the queue wait satisfied the open gate observation without a holder")
 				}
 				t.Logf("the open gate observation rejected the queue wait after %v", controlWithin)
 			}
 			cancel()
 			requireCode(t, done, connect.CodeCanceled)
-			waitRPCCode(t, env, readFileProcedure, connect.CodeCanceled, before)
+			waitRPCCode(t, env, readFileProcedure, connect.CodeCanceled, before, time.Now().Add(10*time.Second))
 			checkStreams(t)
 		})
 	}

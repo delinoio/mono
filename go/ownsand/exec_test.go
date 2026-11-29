@@ -1345,7 +1345,7 @@ func testTruncation(t *testing.T, tr Transport) {
 		t.Fatal("result not marked incomplete")
 	}
 	want := []ExecEventKind{ExecEventStarted, ExecEventStdout, ExecEventOutputTruncated, ExecEventStdout}
-	if fmt.Sprint(r.kinds[:4]) != fmt.Sprint(want) {
+	if len(r.kinds) < len(want) || !slices.Equal(r.kinds[:len(want)], want) {
 		t.Fatalf("events %v, want prefix %v", r.kinds, want)
 	}
 	if ev := r.events[2]; ev.MissingStdout != (ByteRange{From: 4, To: 6}) {
@@ -2046,23 +2046,23 @@ func TestExecInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 		case method == "Exec":
 			return relayAction{abortAfter: 1}
 		case n == 1:
-			// 300 ms before acceptance use half of the budget; the accepted
+			// The delay before acceptance uses half of the budget; the accepted
 			// stream then stays open for longer than the whole window and
 			// is lost without data.
-			return relayAction{delay: 300 * time.Millisecond, acceptedKeepalives: 800 * time.Millisecond, abortAfterKeepalives: true}
+			return relayAction{delay: time.Second, acceptedKeepalives: 2200 * time.Millisecond, abortAfterKeepalives: true}
 		}
 		return relayAction{holdOpen: true}
 	}
-	c := recoveryDeadlineClient(t, cp, 600*time.Millisecond)
+	c := recoveryDeadlineClient(t, cp, 2*time.Second)
 	s := cp.handle(t, c)
 	_, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
 	if !errors.Is(err, errRecoveryDeadline) {
 		t.Fatalf("want errRecoveryDeadline, got %v", err)
 	}
 	held := cp.heldDurations()
-	// A fresh window would hold the second continuation for about 600 ms;
+	// A fresh window would hold the second continuation for about 2 seconds;
 	// the saved budget is what the first continuation left over.
-	if len(held) != 1 || held[0] > 480*time.Millisecond {
+	if len(held) != 1 || held[0] > 1600*time.Millisecond {
 		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,6 +136,122 @@ func newRelayEnvWrapped(t *testing.T, timing Timing, limits RelayLimits, wrap fu
 	dp.ChannelOpened(ch)
 	e.world, e.dp, e.cp, e.conns, e.ch = w, dp, cp, conns, ch
 	return e
+}
+
+func TestRelayRedirectPolicy(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		target   func(controlURL, otherURL string) string
+		requests int32
+		wantErr  string
+	}{
+		{
+			name:     "same origin",
+			target:   func(_, _ string) string { return "/relay-response" },
+			requests: 2,
+		},
+		{
+			name:     "different scheme",
+			target:   func(controlURL, _ string) string { return strings.Replace(controlURL, "http:", "https:", 1) },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "different hostname",
+			target:   func(controlURL, _ string) string { return strings.Replace(controlURL, "127.0.0.1", "localhost", 1) },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "different port",
+			target:   func(_, otherURL string) string { return otherURL },
+			requests: 1,
+			wantErr:  "redirect leaves the control plane origin",
+		},
+		{
+			name:     "redirect limit",
+			target:   func(_, _ string) string { return "/relay-loop" },
+			requests: 10,
+			wantErr:  "stopped after 10 redirects",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var protocols http.Protocols
+			protocols.SetUnencryptedHTTP2(true)
+
+			var otherRequests atomic.Int32
+			other := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				otherRequests.Add(1)
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			other.Config.Protocols = &protocols
+			other.Start()
+			t.Cleanup(other.Close)
+
+			const credential = "osd_fixture"
+			var controlRequests atomic.Int32
+			control := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				controlRequests.Add(1)
+				if r.Header.Get("Authorization") != "Bearer "+credential {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if r.URL.Path == "/relay-response" {
+					w.Header().Set("Content-Type", "application/connect+proto")
+					// A Connect envelope containing an empty ConnectResponse.
+					_, _ = w.Write([]byte{0, 0, 0, 0, 0})
+					return
+				}
+				http.Redirect(w, r, tc.target("http://"+r.Host, other.URL), http.StatusSeeOther)
+			}))
+			control.Config.Protocols = &protocols
+			control.Start()
+			t.Cleanup(control.Close)
+
+			client, err := cpclient.NewHTTPClient(control.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := client.Transport
+			dp := New(Options{HTTP: client, APIURL: control.URL})
+			t.Cleanup(dp.Close)
+			if client.Transport != transport {
+				t.Fatal("relay changed the configured client's transport")
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			conn := &rconn{clock: func() time.Duration { return time.Second }}
+			stream := dp.relay.client.Connect(withConn(ctx, conn))
+			defer func() { _ = stream.CloseResponse() }()
+			cpclient.SetBearer(stream.RequestHeader(), credential)
+			if err := stream.CloseRequest(); err != nil {
+				t.Fatal(err)
+			}
+			_, err = stream.Receive()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("receive after same-origin redirect: %v", err)
+				}
+				if !conn.receivedSince(time.Second) {
+					t.Fatal("response bytes did not update the relay receive clock")
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("receive error = %v, want %q", err, tc.wantErr)
+			}
+			if got := controlRequests.Load(); got != tc.requests {
+				t.Fatalf("control plane received %d requests, want %d", got, tc.requests)
+			}
+			if got := otherRequests.Load(); got != 0 {
+				t.Fatalf("other origin received %d requests, want 0", got)
+			}
+			t.Logf("control plane requests = %d, other origin requests = 0, relay received bytes = %t",
+				controlRequests.Load(), conn.receivedSince(time.Second))
+		})
+	}
 }
 
 func (e *relayEnv) conn() *relayConn {
@@ -912,12 +1029,26 @@ func TestRelayWatchdogSkipsKeepaliveOnFullQueue(t *testing.T) {
 	}
 	// The receive timeout wins over a full queue.
 	for i := 0; i < cap(c.out); i++ {
-		c.enqueue(payload)
+		if !c.tryEnqueue(payload) {
+			t.Fatal("could not refill the outbound queue")
+		}
 	}
 	c.lastSend.Store(0)
 	c.lastRecv.Store(int64(mono - 2*time.Minute))
-	if !r.watchdogTick(c) {
-		t.Fatal("watchdog did not report the receive timeout with a full queue")
+	go func() { done <- r.watchdogTick(c) }()
+	select {
+	case timedOut := <-done:
+		if !timedOut {
+			t.Fatal("watchdog did not report the receive timeout with a full queue")
+		}
+	case <-time.After(5 * time.Second):
+		// Cancel a context-aware enqueue and free a slot for a direct send.
+		c.cancel()
+		select {
+		case <-c.out:
+		default:
+		}
+		t.Fatal("watchdog waited on the full outbound queue after the receive timeout")
 	}
 }
 
@@ -1356,22 +1487,12 @@ func (e *relayEnv) noConn(d time.Duration) {
 	}
 }
 
-// A relay endpoint that fails every connection at once gets attempts with
-// back-off, not an unthrottled reconnect loop.
 func TestRelayErrorKeepsBackoff(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
-	var attempts atomic.Int32
-	e.cp.SetRelayHandler(func(context.Context, string, *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
-		attempts.Add(1)
-		return connect.NewError(connect.CodeUnavailable, errors.New("relay unavailable"))
-	})
+	get := scriptedRelay(e, -1)
 	e.execGrant(e.execReq("/bin/true"))
-	time.Sleep(1500 * time.Millisecond)
-	// Back-off of 200, 400, 800 milliseconds allows about four attempts.
-	if n := attempts.Load(); n < 1 || n > 6 {
-		t.Fatalf("%d relay connection attempts in 1.5 seconds", n)
-	}
+	assertRelayRetryBackoff(t, get)
 }
 
 // logBuffer is a log sink that a test reads while the relay writes to it.
@@ -1604,28 +1725,76 @@ func TestRelayRevokeKeepsUnrelatedGrantRunning(t *testing.T) {
 	rc.nextOn(2) // accepted
 
 	e.dp.Revoke(e.ch, &ownsandv1.SessionRevocation{RevocationId: "r", Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g1.GetGrantId()}})
-	for {
-		f := rc.nextOn(1)
-		if f.GetSessionEnd() != nil {
-			if f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED {
-				t.Fatalf("revocation %v", f)
+	checkRelayRevocationFrames(t, rc.ctx, rc.frames)
+}
+
+func checkRelayRevocationFrames(t *testing.T, connCtx context.Context, frames <-chan *ownsandv1.DataFrame) {
+	t.Helper()
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+
+	var revoked, exited bool
+	var out strings.Builder
+	for !revoked || !exited {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatalf("relay frames ended before both results: revoked=%t, exited=%t", revoked, exited)
 			}
-			break
+			switch f.GetStreamId() {
+			case 1:
+				if end := f.GetSessionEnd(); end != nil {
+					if end.GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED {
+						t.Fatalf("revocation %v", f)
+					}
+					revoked = true
+				}
+			case 2:
+				ev := f.GetExecEvent()
+				out.Write(ev.GetStdout().GetData())
+				exited = exited || ev.GetExited() != nil
+			}
+		case <-connCtx.Done():
+			t.Fatal("the revocation closed the relay connection")
+		case <-timer.C:
+			t.Fatalf("timed out waiting for relay results: revoked=%t, exited=%t", revoked, exited)
 		}
 	}
-	var out string
-	for {
-		ev := rc.nextOn(2).GetExecEvent()
-		out += string(ev.GetStdout().GetData())
-		if ev.GetExited() != nil {
-			break
-		}
+	if out.String() != "alive\n" {
+		t.Fatalf("unrelated exec output %q", out.String())
 	}
-	if out != "alive\n" {
-		t.Fatalf("unrelated exec output %q", out)
-	}
-	if rc.ctx.Err() != nil {
+	if connCtx.Err() != nil {
 		t.Fatal("the revocation closed the relay connection")
+	}
+}
+
+func TestRelayRevocationFrameOrders(t *testing.T) {
+	t.Parallel()
+	revoked := datapath.MustNewFrame(1, "sandbox", &ownsandv1.SessionEnd{
+		Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED,
+	})
+	stdout := relayStdout(2, "alive\n")
+	exited := datapath.MustNewFrame(2, "sandbox", &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+			Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+		}},
+	})
+
+	for _, tc := range []struct {
+		name  string
+		order []*ownsandv1.DataFrame
+	}{
+		{"revocation_first", []*ownsandv1.DataFrame{revoked, stdout, exited}},
+		{"unrelated_exec_first", []*ownsandv1.DataFrame{stdout, exited, revoked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := make(chan *ownsandv1.DataFrame, len(tc.order))
+			for _, f := range tc.order {
+				frames <- f
+			}
+			close(frames)
+			checkRelayRevocationFrames(t, t.Context(), frames)
+		})
 	}
 }
 
@@ -2265,12 +2434,19 @@ func TestRelayChannelLossCancelsConnectionWithBlockedWriter(t *testing.T) {
 	})
 	req := e.execReq("/bin/sh", "-c", "head -c 3000000 /dev/zero; sleep 30")
 	g := e.execGrant(req)
-	rc := <-e.conns
+	var rc *relayConn
+	select {
+	case rc = <-e.conns:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no initial relay connection")
+	}
 	waitFor(t, "stalled relay handler", stalled.Load)
-	sendMu.Lock()
-	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamOpen{GrantId: g.GetGrantId(), InitialWindowBytes: 64 << 20}))
-	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
-	sendMu.Unlock()
+	func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamOpen{GrantId: g.GetGrantId(), InitialWindowBytes: 64 << 20}))
+		rc.send(datapath.MustNewFrame(1, e.sandbox, req))
+	}()
 	e.dp.relay.mu.Lock()
 	old := e.dp.relay.conn
 	e.dp.relay.mu.Unlock()
@@ -2485,7 +2661,7 @@ waitForClose:
 	caller.waitClosed()
 }
 
-// relayAttempt is one relay connection of a scripted control plane.
+// relayAttempt records the start and end of a relay or credential attempt.
 type relayAttempt struct {
 	started, ended time.Time
 }
@@ -2521,15 +2697,29 @@ func scriptedRelay(e *relayEnv, lives ...time.Duration) func() []relayAttempt {
 	}
 }
 
-// waitAttempts waits until the control plane saw n finished attempts.
+// waitAttempts waits until the fixture recorded n finished attempts.
 func waitAttempts(t *testing.T, get func() []relayAttempt, n int) []relayAttempt {
 	t.Helper()
 	var got []relayAttempt
-	waitFor(t, fmt.Sprintf("%d relay connection attempts", n), func() bool {
+	waitFor(t, fmt.Sprintf("%d relay attempts", n), func() bool {
 		got = get()
 		return len(got) > n || (len(got) == n && !got[n-1].ended.IsZero())
 	})
 	return got
+}
+
+func assertRelayRetryBackoff(t *testing.T, get func() []relayAttempt) {
+	t.Helper()
+	// Back-off steps of 200, 400, 800 and 1000 ms have up to 20% downward
+	// jitter. These minimum gaps allow at most four attempts in
+	// the first 1.5 seconds after the initial attempt.
+	minimumGaps := []time.Duration{160 * time.Millisecond, 320 * time.Millisecond, 640 * time.Millisecond, 800 * time.Millisecond}
+	attempts := waitAttempts(t, get, len(minimumGaps)+1)
+	for i, minimum := range minimumGaps {
+		if gap := attempts[i+1].started.Sub(attempts[i].ended); gap < minimum {
+			t.Errorf("retry %d started %v after failure, want at least %v", i+1, gap, minimum)
+		}
+	}
 }
 
 // TestRelayLongLivedConnectionRestartsBackoff checks that a connection that
@@ -2592,16 +2782,21 @@ func TestRelayShortConnectionsKeepBackoffGrowing(t *testing.T) {
 func TestRelayCredentialFailureKeepsBackoffAtShortReset(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 20 * time.Millisecond}, RelayLimits{})
-	var attempts atomic.Int32
+	var mu sync.Mutex
+	var attempts []relayAttempt
 	hook := func(context.Context) error {
-		attempts.Add(1)
-		return errors.New("credential unavailable")
+		started := time.Now()
+		err := errors.New("credential unavailable")
+		mu.Lock()
+		attempts = append(attempts, relayAttempt{started: started, ended: time.Now()})
+		mu.Unlock()
+		return err
 	}
 	e.beforeAuth.Store(&hook)
 	e.execGrant(e.execReq("/bin/true"))
-	time.Sleep(1500 * time.Millisecond)
-	// Back-off of 200, 400, 800 milliseconds allows about four attempts.
-	if n := attempts.Load(); n < 1 || n > 6 {
-		t.Fatalf("%d credential attempts in 1.5 seconds", n)
-	}
+	assertRelayRetryBackoff(t, func() []relayAttempt {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]relayAttempt(nil), attempts...)
+	})
 }

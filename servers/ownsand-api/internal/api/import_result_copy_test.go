@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -112,8 +113,11 @@ func TestImportResultAfterSnapshotDeletionSendsDelete(t *testing.T) {
 	cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 
 	deleteSnapshotRPC(t, org, snapID)
-	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
-		t.Fatalf("the importer got %d delete commands before its result", n)
+	// The deletion commits its fanout before the events reach the agents.
+	if n := countRows(t, env, `SELECT count(*) FROM control_events
+		WHERE organization_id = $1 AND snapshot_id = $2 AND device_id = $3 AND kind = $4`,
+		org.ID, snapID, devB.ID, int16(events.KindSnapshotDeleted)); n != 0 {
+		t.Fatalf("snapshot-deleted events for the untracked importer = %d, want 0", n)
 	}
 	if !agentB.HasSnapshot(snapID) {
 		t.Fatal("the importer lost its local copy before its result")

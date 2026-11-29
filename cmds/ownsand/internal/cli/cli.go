@@ -369,6 +369,13 @@ func (a *app) run(ctx context.Context, args []string) error {
 	group := rest[0]
 	switch group {
 	case "help":
+		flags := a.newFlags("help")
+		// Accept the help aliases without stopping validation of the other flags.
+		flags.Bool("h", false, "show help")
+		flags.Bool("help", false, "show help")
+		if _, err := a.parse(flags, rest[1:]); err != nil {
+			return err
+		}
 		return a.usage(a.env.Stdout)
 	case "login":
 		return a.login(ctx, rest[1:])

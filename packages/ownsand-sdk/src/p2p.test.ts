@@ -365,6 +365,98 @@ describe("peer-to-peer data path", () => {
     }
   };
 
+  describe.each([
+    {
+      phase: "ICE gathering",
+      delay: (ms: number) => ({ gatherMs: ms }),
+      timeoutMessage: "ICE gathering did not complete",
+      start: 0,
+    },
+    {
+      phase: "channel opening",
+      delay: (ms: number) => ({ openDelayMs: ms }),
+      timeoutMessage: "data channel did not open in time",
+      start: 100,
+    },
+  ])(
+    "$phase with delayed timeout dispatch",
+    ({ delay, timeoutMessage, start }) => {
+      function setupDelayedTimeout(ms: number, transport?: DataPathTransport) {
+        const testSetup = p2pSetup(exitingAgent, { ...delay(ms), transport });
+        const { clock } = testSetup.h;
+        const sleep = clock.sleep.bind(clock);
+        // Withhold only SDK setup timeouts. Fake WebRTC completion still runs
+        // at its scheduled time, even at or after the SDK deadline.
+        rs.spyOn(clock, "sleep").mockImplementation((ms, signal) =>
+          sleep(ms === 10_000 && signal !== undefined ? Infinity : ms, signal),
+        );
+        return testSetup;
+      }
+
+      test("accepts completion just before the deadline", async () => {
+        const { h, rtc } = setupDelayedTimeout(
+          9_999,
+          DataPathTransport.PEER_TO_PEER,
+        );
+        const result = await h.clock.run(
+          h.client.sandbox(SANDBOX).run({ command: ["x"] }),
+        );
+        expect(result.result.kind).toBe(ExecResultKind.Exited);
+        expect(rtc.frames).toHaveLength(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
+
+      test.each([10_000, 10_001])(
+        "reports a peer timeout at %i ms",
+        async (ms) => {
+          const { h, rtc } = setupDelayedTimeout(
+            ms,
+            DataPathTransport.PEER_TO_PEER,
+          );
+          const pending = h.client.sandbox(SANDBOX).run({ command: ["x"] });
+          await expect(h.clock.run(pending)).rejects.toMatchObject({
+            code: Code.Unavailable,
+            cause: expect.objectContaining({ message: timeoutMessage }),
+          });
+          expect(h.clock.now()).toBe(start + ms);
+          expect(rtc.closedConnections).toBe(1);
+          expect(rtc.frames).toHaveLength(0);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+        },
+      );
+
+      test("falls back to the relay on late completion", async () => {
+        const { h, rtc } = setupDelayedTimeout(10_001);
+        h.api.stream(RelayService, "Exec", function* () {
+          yield execMsg(ev.accepted());
+          yield execMsg(ev.exited(0));
+        });
+        const sandbox = h.client.sandbox(SANDBOX);
+        const result = await h.clock.run(sandbox.run({ command: ["x"] }));
+        expect(result.result.kind).toBe(ExecResultKind.Exited);
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+        expect(rtc.closedConnections).toBe(1);
+        expect(rtc.frames).toHaveLength(0);
+      });
+
+      test("preserves caller cancellation when completion is due at the deadline", async () => {
+        const { h, rtc } = setupDelayedTimeout(10_000);
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        void h.clock.sleep(start + 10_000).then(() => controller.abort(reason));
+        const pending = h.client
+          .sandbox(SANDBOX)
+          .run({ command: ["x"], signal: controller.signal });
+        await expect(h.clock.run(pending)).rejects.toBe(reason);
+        await h.clock.advance(0);
+        expect(rtc.closedConnections).toBe(1);
+        expect(rtc.frames).toHaveLength(0);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
+    },
+  );
+
   test("starts the 10 second open limit after the answer, so a slow OpenSession keeps peer-to-peer", async () => {
     const { h, rtc } = p2pSetup(exitingAgent, { openSessionMs: 11_000 });
     const sandbox = h.client.sandbox(SANDBOX);

@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	pionstun "github.com/pion/stun/v3"
 	"google.golang.org/protobuf/proto"
 
@@ -42,17 +45,54 @@ func usageOf(t *testing.T, env *testenv.Env, orgID string) map[ownsandv1.Billing
 	if err != nil {
 		t.Fatal(err)
 	}
+	out, err := readUsageRows(rows)
+	if err != nil {
+		t.Fatalf("read usage for %s: %v", orgID, err)
+	}
+	return out
+}
+
+func readUsageRows(rows pgx.Rows) (map[ownsandv1.BillingMeter]int64, error) {
 	defer rows.Close()
 	out := map[ownsandv1.BillingMeter]int64{}
 	for rows.Next() {
 		var meter int16
 		var q int64
 		if err := rows.Scan(&meter, &q); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		out[ownsandv1.BillingMeter(meter)] = q
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func TestUsageOfResults(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	orgID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := usageOf(t, env, orgID); len(got) != 0 {
+		t.Fatalf("empty usage query returned %v", got)
+	}
+
+	// PostgreSQL sends the first row before the second row raises an error.
+	rows, err := env.DB.Pool.Query(t.Context(), "SELECT 1::smallint, 10::bigint / (2 - n) FROM generate_series(1, 2) AS s(n)")
+	if err != nil {
+		t.Fatalf("start interrupted usage query: %v", err)
+	}
+	got, err := readUsageRows(rows)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "22012" {
+		t.Fatalf("interrupted usage query returned %v, %v, want division by zero", got, err)
+	}
+	if got != nil {
+		t.Fatalf("interrupted usage query returned partial usage %v", got)
+	}
 }
 
 func expectUsage(t *testing.T, env *testenv.Env, orgID string, want map[ownsandv1.BillingMeter]int64) {

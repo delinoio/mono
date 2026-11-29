@@ -284,7 +284,7 @@ export function fakeWebRtc(
 
     async createOffer(): Promise<SessionDescriptionLike> {
       await held("createOffer");
-      if (options.openBeforeAnswer && this.channel) {
+      if (options.openBeforeAnswer && !options.neverOpen && this.channel) {
         const channel = this.channel;
         queueMicrotask(() => {
           if (channel.readyState !== "connecting") return;

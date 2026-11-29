@@ -76,6 +76,22 @@ describe("fakeWebRtc open timing", () => {
     expect(opens()).toBe(0);
   });
 
+  test("keeps the channel from opening before or after the answer when both flags are set", async () => {
+    const { clock, connection, channel, opens } = connect({
+      neverOpen: true,
+      openBeforeAnswer: true,
+    });
+
+    await connection.createOffer();
+    expect(channel.readyState).toBe("connecting");
+    expect(opens()).toBe(0);
+
+    await connection.setRemoteDescription({ type: "answer" });
+    await clock.advance(50);
+    expect(channel.readyState).toBe("connecting");
+    expect(opens()).toBe(0);
+  });
+
   test("keeps a channel that opened before the answer open exactly once", async () => {
     const { clock, rtc, connection, channel, opens } = connect({
       hold: ["createOffer"],

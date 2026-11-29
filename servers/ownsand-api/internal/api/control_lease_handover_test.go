@@ -11,21 +11,24 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
 func TestControlLeaseHandoverCancelsBlockedLookup(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	env := testenv.New(t)
+	ticks := make(chan time.Time)
+	env, renewal := newHandoverEnv(t, ticks)
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	env.WaitForLease()
+	renewal.close()
 	env.App.Lease.Release()
+	waitForBlockedHandoverRenewal(t, env, renewal, ticks)
 
 	former := env.StartPeer()
 	stopFormer := runHandoverLease(t, former)
+	checkHandoverLeaseHolder(t, former)
 	agent := former.NewFakeAgent(dev)
 	agent.Connect()
 
@@ -73,6 +76,7 @@ func TestControlLeaseHandoverCancelsBlockedLookup(t *testing.T) {
 	}
 	successor := env.StartPeer()
 	runHandoverLease(t, successor)
+	checkHandoverLeaseHolder(t, successor)
 	newAgent := successor.NewFakeAgent(dev)
 	newAgent.Connect()
 	t.Log("successor accepted and reconciled the agent on TLS HTTP/2 while PostgreSQL still held the lookup lock")

@@ -181,8 +181,10 @@ export async function waitForSnapshotReady(
       if (creation !== undefined) {
         checkDeadline();
         const { snapshotId } = await creation.request(stop.signal);
-        checkDeadline();
+        stop.signal.throwIfAborted();
+        // Keep the ID for cleanup if the deadline passed before the timer ran.
         creation.recordId(snapshotId);
+        checkDeadline();
         creating = false;
       }
       for (;;) {

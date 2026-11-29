@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "@rstest/core";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  GetSandboxRequestSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { Disconnect, Eof, Hang, Sleep, Trickle } from "./fake-api.ts";
 import { ev, execMsg, setup } from "./harness.ts";
+import { VirtualClock } from "./virtual-clock.ts";
 
 const EXEC_URL = `https://ownsand.api.test/${RelayService.typeName}/Exec`;
 // One enveloped, empty request message.
@@ -36,19 +41,71 @@ type Read = { at: number; flags: number | undefined };
 /** Starts the Exec stream and returns a reader plus its abort controller. */
 async function open(h: ReturnType<typeof setup>) {
   const controller = new AbortController();
-  const response = await h.api.fetch(EXEC_URL, {
-    method: "POST",
-    headers: { "content-type": "application/connect+proto" },
-    body: REQUEST_BODY,
-    signal: controller.signal,
-  });
+  const response = await openExec(h, controller.signal);
   const reader = response.body!.getReader();
   const readFrame = async (): Promise<Read> => {
     const { value, done } = await reader.read();
     return { at: h.clock.now(), flags: done ? undefined : value![0] };
   };
-  return { controller, reader, readFrame };
+  const readEndStream = async () => {
+    const { value } = await reader.read();
+    if (!value) {
+      throw new Error("Expected an end-of-stream envelope");
+    }
+    const payload = value.subarray(5);
+    expect(value[0]).toBe(2);
+    const header = new DataView(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength,
+    );
+    expect(header.getUint32(1)).toBe(payload.byteLength);
+    return {
+      at: h.clock.now(),
+      payload: JSON.parse(new TextDecoder().decode(payload)) as unknown,
+    };
+  };
+  return { controller, reader, readFrame, readEndStream };
 }
+
+describe("VirtualClock", () => {
+  test("preserves both overlapping advances without timers", async () => {
+    const clock = new VirtualClock();
+
+    const first = clock.advance(100).then(() => clock.now());
+    const second = clock.advance(10).then(() => clock.now());
+
+    expect(await Promise.all([first, second])).toEqual([100, 110]);
+    expect(clock.now()).toBe(110);
+  });
+
+  test("fires timers in order during overlapping advances", async () => {
+    const clock = new VirtualClock();
+    const events: [string, number][] = [];
+    const laterTimer = clock
+      .sleep(50)
+      .then(() => events.push(["timer", clock.now()]));
+    const earlierTimer = clock
+      .sleep(5)
+      .then(() => events.push(["timer", clock.now()]));
+
+    const first = clock
+      .advance(10)
+      .then(() => events.push(["advance", clock.now()]));
+    const second = clock
+      .advance(100)
+      .then(() => events.push(["advance", clock.now()]));
+    await Promise.all([laterTimer, earlierTimer, first, second]);
+
+    expect(events).toEqual([
+      ["timer", 5],
+      ["advance", 10],
+      ["timer", 50],
+      ["advance", 110],
+    ]);
+    expect(clock.now()).toBe(110);
+  });
+});
 
 describe("FakeApi stream scripts", () => {
   test("delivers the next message after consecutive Sleep steps", async () => {
@@ -60,15 +117,19 @@ describe("FakeApi stream scripts", () => {
       yield new Sleep(100);
       yield execMsg(ev.exited(0));
     });
-    const { readFrame } = await open(h);
+    const { readFrame, readEndStream } = await open(h);
 
     const reads: Read[] = [];
-    // accepted, started, exited, then the end-of-stream message.
-    for (let i = 0; i < 4; i++) {
+    // accepted, started, then exited.
+    for (let i = 0; i < 3; i++) {
       reads.push(await h.clock.run(readFrame()));
     }
-    expect(reads.map((r) => r.flags)).toEqual([0, 0, 0, 2]);
-    expect(reads.map((r) => r.at)).toEqual([0, 0, 200, 200]);
+    expect(reads.map((r) => r.flags)).toEqual([0, 0, 0]);
+    expect(reads.map((r) => r.at)).toEqual([0, 0, 200]);
+    expect(await h.clock.run(readEndStream())).toEqual({
+      at: 200,
+      payload: {},
+    });
     expect(await h.clock.run(readFrame())).toMatchObject({
       flags: undefined,
     });
@@ -206,9 +267,12 @@ describe("FakeApi stream scripts", () => {
       yield new Sleep(10);
       throw new Error("boom");
     });
-    const { readFrame } = await open(h);
+    const { readEndStream } = await open(h);
 
-    expect(await h.clock.run(readFrame())).toEqual({ at: 20, flags: 2 });
+    expect(await h.clock.run(readEndStream())).toEqual({
+      at: 20,
+      payload: { error: { code: "unknown", message: "boom" } },
+    });
   });
 
   test("stops the sleep loop when the call is aborted during a Sleep", async () => {
@@ -307,42 +371,61 @@ describe("FakeApi stream scripts", () => {
     },
   );
 
-  test("closes the pending read on reader cancel while the script waits", async () => {
-    const h = setup();
-    const entered = Promise.withResolvers<void>();
-    const gate = Promise.withResolvers<void>();
-    let cleanups = 0;
-    h.api.stream(RelayService, "Exec", async function* () {
-      try {
-        entered.resolve();
-        await gate.promise;
-        yield execMsg(ev.accepted());
-      } finally {
-        cleanups++;
-      }
-    });
-    const { controller, reader } = await open(h);
-    const pending = reader.read();
-    await h.clock.run(entered.promise);
-
-    const canceled = reader.cancel();
-    try {
-      await expect(h.clock.run(pending, 0)).resolves.toEqual({
-        done: true,
-        value: undefined,
+  test.each(["yields", "throws", "throws during cleanup"] as const)(
+    "settles reader cancel before a pending script %s",
+    async (outcome) => {
+      const h = setup();
+      const entered = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      let cleanups = 0;
+      let advancedScript = false;
+      h.api.stream(RelayService, "Exec", async function* () {
+        try {
+          entered.resolve();
+          await gate.promise;
+          if (outcome === "throws") throw new Error("late script failure");
+          yield execMsg(ev.accepted());
+          advancedScript = true;
+        } finally {
+          cleanups++;
+          if (outcome === "throws during cleanup") {
+            throw new Error("script cleanup failed");
+          }
+        }
       });
-      expect(cleanups).toBe(0);
-      expect(controller.signal.aborted).toBe(false);
-    } finally {
-      gate.resolve();
-      await h.clock.run(canceled, 0);
-    }
-    expect(cleanups).toBe(1);
-    await expect(reader.read()).resolves.toEqual({
-      done: true,
-      value: undefined,
-    });
-  });
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const { controller, reader } = await open(h);
+        const pending = reader.read();
+        await h.clock.run(entered.promise);
+
+        await expect(h.clock.run(reader.cancel(), 0)).resolves.toBeUndefined();
+        await expect(h.clock.run(pending, 0)).resolves.toEqual({
+          done: true,
+          value: undefined,
+        });
+        expect(cleanups).toBe(0);
+        expect(controller.signal.aborted).toBe(false);
+
+        gate.resolve();
+        await h.clock.settle();
+
+        expect(advancedScript).toBe(false);
+        expect(cleanups).toBe(1);
+        await expect(reader.read()).resolves.toEqual({
+          done: true,
+          value: undefined,
+        });
+        expect(unhandled).toEqual([]);
+      } finally {
+        gate.resolve();
+        await h.clock.settle();
+        process.off("unhandledRejection", onUnhandled);
+      }
+    },
+  );
 
   test("writes the Connect end envelope when a pending script completes", async () => {
     const h = setup();
@@ -488,6 +571,84 @@ describe("FakeApi stream scripts", () => {
     await h.clock.advance(20);
     controller.abort(new Error("caller canceled"));
     await expect(pending).rejects.toThrow("caller canceled");
+  });
+});
+
+describe("FakeApi Request input", () => {
+  function encodeRequest(sandboxId: string) {
+    return new Uint8Array(
+      toBinary(
+        GetSandboxRequestSchema,
+        create(GetSandboxRequestSchema, { sandboxId }),
+      ),
+    );
+  }
+
+  function request(signal?: AbortSignal) {
+    return new Request(GET_SANDBOX_URL, {
+      method: "POST",
+      body: encodeRequest("original"),
+      headers: { "x-original": "request" },
+      signal,
+    });
+  }
+
+  test("inherits the encoded body, headers, and caller cancellation", async () => {
+    const h = setup();
+    const controller = new AbortController();
+    const dispatched = Promise.withResolvers<void>();
+    h.api.unary(SandboxService, "GetSandbox", (message, call) => {
+      expect(message.sandboxId).toBe("original");
+      expect(call.headers.get("x-original")).toBe("request");
+      expect(call.signal.aborted).toBe(false);
+      dispatched.resolve();
+      return new Promise(() => {});
+    });
+
+    const pending = h.api.fetch(request(controller.signal));
+    await Promise.race([
+      dispatched.promise,
+      pending.then(() => {
+        throw new Error("Expected the handler to wait for cancellation");
+      }),
+    ]);
+    const reason = new Error("caller canceled");
+    controller.abort(reason);
+
+    await expect(pending).rejects.toBe(reason);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+  });
+
+  test("applies init overrides before checking for cancellation or dispatching", async () => {
+    const h = setup();
+    const reason = new Error("caller canceled");
+    const aborted = AbortSignal.abort(reason);
+    const indexes: number[] = [];
+    h.api.unary(SandboxService, "GetSandbox", (message, call) => {
+      indexes.push(call.index);
+      expect(message.sandboxId).toBe("replacement");
+      expect(call.headers.get("x-override")).toBe("init");
+      expect(call.headers.has("x-original")).toBe(false);
+      expect(call.signal.aborted).toBe(false);
+      return { sandbox: {} };
+    });
+
+    await expect(h.api.fetch(request(aborted))).rejects.toBe(reason);
+    await expect(h.api.fetch(request(), { signal: aborted })).rejects.toBe(
+      reason,
+    );
+    expect(indexes).toEqual([]);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(0);
+
+    const response = await h.api.fetch(request(aborted), {
+      body: encodeRequest("replacement"),
+      headers: { "x-override": "init" },
+      signal: new AbortController().signal,
+    });
+
+    expect(response.status).toBe(200);
+    expect(indexes).toEqual([0]);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
   });
 });
 

@@ -2032,12 +2032,12 @@ describe("mock member pagination", () => {
   });
 });
 
-describe("mock membership join times", () => {
+describe("mock organization and membership timestamps", () => {
   afterEach(() => {
     rs.useRealTimers();
   });
 
-  test("records request times for new members and keeps seeded members backdated", async () => {
+  test("records mutation times and keeps historical seed timestamps", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     const start = Date.UTC(2026, 10, 20);
     rs.setSystemTime(start);
@@ -2045,14 +2045,21 @@ describe("mock membership join times", () => {
     const organizations = createClient(OrganizationService, transport);
     const members = createClient(MemberService, transport);
 
+    const createdAt = start + 12_345;
+    rs.setSystemTime(createdAt);
     const { organization } = await organizations.createOrganization({
       name: "Fabrikam",
     });
-    const created = await members.listMembers({
-      organizationId: organization!.organizationId,
-    });
+    const createTime = timestampFromMs(createdAt);
+    expect(organization?.createTime).toEqual(createTime);
+
+    rs.setSystemTime(createdAt + 1000);
+    const organizationId = organization!.organizationId;
+    const readback = await organizations.getOrganization({ organizationId });
+    expect(readback.organization).toEqual(organization);
+    const created = await members.listMembers({ organizationId });
     expect(created.members).toMatchObject([
-      { userId: MOCK_USER, role: Role.OWNER, joinTime: timestampFromMs(start) },
+      { userId: MOCK_USER, role: Role.OWNER, joinTime: createTime },
     ]);
 
     const acceptedAt = start + 60 * 60 * 1000;
@@ -2084,6 +2091,17 @@ describe("mock membership join times", () => {
     ];
     for (const row of seeded) {
       expect(row.joinTime).toEqual(timestampFromMs(Date.UTC(2026, 9, 21)));
+    }
+    for (const organizationId of [
+      MOCK_IDS.acme,
+      MOCK_IDS.northwind,
+      MOCK_IDS.contoso,
+    ]) {
+      const { organization: seededOrganization } =
+        await organizations.getOrganization({ organizationId });
+      expect(seededOrganization?.createTime).toEqual(
+        timestampFromMs(Date.UTC(2026, 8, 21)),
+      );
     }
   });
 });

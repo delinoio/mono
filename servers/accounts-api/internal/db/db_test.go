@@ -53,6 +53,50 @@ func TestOpenSucceedsWithUnreachableDatabase(t *testing.T) {
 	d.Close()
 }
 
+func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
+	_, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none",
+		"postgres://user:hunter2@127.0.0.1:5432/x?sslmode=bogus")
+	if err == nil {
+		t.Fatal("OpenWithDirect accepted a malformed direct URL")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error %q contains the password", err)
+	}
+}
+
+func TestMigrateUsesDirectURL(t *testing.T) {
+	direct := dbtest.NewEmptyURL(t)
+	// Skip pgx service lookup so the fixture does not require a local service file.
+	t.Setenv("PGSERVICE", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	// The pool URL refuses connections, so the migrations can only succeed
+	// through the direct URL.
+	d, err := db.OpenWithDirect(ctx, "postgres://user@127.0.0.1:1/none?connect_timeout=1", direct)
+	if err != nil {
+		t.Fatalf("OpenWithDirect() error = %v", err)
+	}
+	defer d.Close()
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("Migrate() error = %v", err)
+	}
+
+	check, err := db.Open(ctx, direct)
+	if err != nil {
+		t.Fatalf("open direct database: %v", err)
+	}
+	defer check.Close()
+	want := embeddedMigrationVersions(t)
+	var applied int
+	if err := check.Pool.QueryRow(ctx, "SELECT count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0 AND is_applied").Scan(&applied); err != nil {
+		t.Fatalf("read applied migrations: %v", err)
+	}
+	if applied != len(want) {
+		t.Fatalf("applied migrations = %d, want %d", applied, len(want))
+	}
+}
+
 // The accounts-api storage contract specifies this advisory lock key.
 const accountsMigrationLockID int64 = 0x6163636f756e7473
 

@@ -688,6 +688,7 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 	s := c.S
 	for {
 		done := true
+		var completedJobID string
 		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 			var id, prefix string
 			var firstDone bool
@@ -714,9 +715,11 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 				return err
 			}
 			if firstDone && !s.now().Before(finalAfter) {
-				s.Logger.Info("r2_cleanup_completed", slog.String("job_id", id))
-				_, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1", id)
-				return err
+				if _, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1", id); err != nil {
+					return err
+				}
+				completedJobID = id
+				return nil
 			}
 			next := finalAfter
 			if next.Before(s.now()) {
@@ -730,6 +733,9 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 				s.Logger.Warn("r2_cleanup_job_failed", slog.Any("error", err))
 			}
 			return
+		}
+		if completedJobID != "" {
+			s.Logger.Info("r2_cleanup_completed", slog.String("job_id", completedJobID))
 		}
 		if done {
 			return

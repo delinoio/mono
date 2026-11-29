@@ -147,8 +147,9 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		return nil, h.Internal(ctx, "check OwnSand teardown admission", err)
 	}
 	// Cleanup needs a stable Postgres session and also uses the ordinary
-	// pool. Give the advisory lock its own connection.
-	conn, err := pgx.ConnectConfig(ctx, h.DB.Pool.Config().ConnConfig)
+	// pool. Give the advisory lock its own connection to the session
+	// endpoint, because a transaction pooler does not keep the session.
+	conn, err := h.DB.ConnectSession(ctx)
 	if err != nil {
 		return nil, h.Internal(ctx, "open organization deletion session", err)
 	}

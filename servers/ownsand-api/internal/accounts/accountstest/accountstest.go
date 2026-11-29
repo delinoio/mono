@@ -270,7 +270,12 @@ func (f *Server) refreshLocked(org string) {
 	a := f.accounts[l.account]
 	f.seq++
 	st := &accountsv1.OrganizationBillingStatus{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org, BillingAccountId: a.id,
-		Status: a.status, Reason: a.reason, Sequence: f.seq}
+		Status: a.status, Reason: a.reason, Sequence: f.seq, LastAllowedSequence: l.status.GetLastAllowedSequence()}
+	previous := l.status.GetStatus()
+	if a.status == accountsv1.BillingStatus_BILLING_STATUS_ALLOWED &&
+		(previous == accountsv1.BillingStatus_BILLING_STATUS_BLOCKED || previous == accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED) {
+		st.LastAllowedSequence = st.Sequence
+	}
 	if a.status != accountsv1.BillingStatus_BILLING_STATUS_ALLOWED {
 		start := a.blockedSince
 		if l.since.After(start) {

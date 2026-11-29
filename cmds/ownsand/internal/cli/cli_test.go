@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/cmds/internal/logto"
@@ -205,12 +209,63 @@ func TestFileWriteMode(t *testing.T) {
 	}
 }
 
+func TestFileWriteConfirmation(t *testing.T) {
+	const path = "/tmp/upload"
+	const contents = "uploaded bytes"
+	for _, tc := range []struct {
+		name       string
+		format     string
+		failStderr bool
+		wantCode   int
+	}{
+		{name: "failed text confirmation", format: "text", failStderr: true, wantCode: ExitError},
+		{name: "text confirmation", format: "text", wantCode: ExitOK},
+		{name: "JSON result", format: "json", failStderr: true, wantCode: ExitOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			r.stdin = contents
+			var stdout, stderr bytes.Buffer
+			var errWriter io.Writer = &stderr
+			if tc.failStderr {
+				errWriter = &failingWriter{err: errDiskFull}
+			}
+
+			code := r.runWriters(&stdout, errWriter, "file", "write", r.f.sb, path, "--format", tc.format)
+			if code != tc.wantCode {
+				t.Errorf("exit %d, want %d", code, tc.wantCode)
+			}
+			r.f.mu.Lock()
+			writes, stored := r.f.writes, string(r.f.files[path])
+			r.f.mu.Unlock()
+			if writes != 1 || stored != contents {
+				t.Errorf("relay received %d writes and stored %q, want one write with %q", writes, stored, contents)
+			}
+
+			var wantStdout, wantStderr string
+			switch tc.name {
+			case "text confirmation":
+				wantStderr = fmt.Sprintf("Wrote %d bytes.\n", len(contents))
+			case "JSON result":
+				wantStdout = fmt.Sprintf("{\"sandbox_id\":%q,\"size_bytes\":%d}\n", r.f.sb, len(contents))
+			}
+			if stdout.String() != wantStdout || stderr.String() != wantStderr {
+				t.Errorf("stdout %q, stderr %q, want stdout %q, stderr %q", stdout.String(), stderr.String(), wantStdout, wantStderr)
+			}
+		})
+	}
+}
+
 // TestRootHelpPrintsUsage checks that every form of the root help prints the
 // full command usage on standard output and exits with 0, also when the
 // help flag comes before the command (the root flag set reads it there).
 func TestRootHelpPrintsUsage(t *testing.T) {
 	r := newRunner(t)
-	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"}} {
+	for _, args := range [][]string{
+		{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"},
+		{"--format", "json", "help"}, {"help", "--format=json", "--org", "example", "--no-color"},
+		{"help", "--help", "--format=text"}, {"help", "--", "--bogus"}, {"--", "help", "--bogus"},
+	} {
 		res := r.run(args...)
 		if res.code != ExitOK {
 			t.Errorf("%v: exit %d, want %d (stderr %q)", args, res.code, ExitOK, res.stderr)
@@ -231,6 +286,25 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 	// A subcommand help still lists the subcommand flags.
 	if res := r.run("sandbox", "create", "--help"); res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand sandbox create [flags]") {
 		t.Errorf("sandbox create --help = (%d, %q)", res.code, res.stdout)
+	}
+}
+
+func TestHelpRejectsInvalidFlags(t *testing.T) {
+	r := newRunner(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"help", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"--format", "yaml", "help"}, `unknown format "yaml"`},
+		{[]string{"help", "--help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"help", "--format=yaml", "-h"}, `unknown format "yaml"`},
+	} {
+		res := r.run(tc.args...)
+		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
+			t.Errorf("%v: %+v, want exit %d, empty stdout, and diagnostic containing %q", tc.args, res, ExitUsage, tc.want)
+		}
 	}
 }
 
@@ -1682,15 +1756,29 @@ func TestListOutputWithOptionTerminator(t *testing.T) {
 
 func TestVerboseLogsNeverContainSecretsOrContent(t *testing.T) {
 	r := newRunner(t)
-	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo", "topsecret-arg")
-	if res.code != 0 || !strings.Contains(res.stderr, "ownsand rpc") {
+	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo-verbose", "topsecret-arg")
+	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	logs := strings.ReplaceAll(res.stderr, "err\xff\n", "")
-	for _, s := range []string{"osk_testkey", "topsecret-arg"} {
-		if strings.Contains(logs, s) {
-			t.Fatalf("verbose logs contain %q: %s", s, logs)
+	var payloadCount int
+	var sawRPCLog bool
+	for line := range strings.SplitAfterSeq(res.stderr, "\n") {
+		if line == verboseStderrPayload {
+			payloadCount++
+			continue
 		}
+		sawRPCLog = sawRPCLog || strings.Contains(line, "ownsand rpc")
+		for _, marker := range []string{"osk_testkey", "topsecret-arg", verboseStderrMarker} {
+			if strings.Contains(line, marker) {
+				t.Errorf("verbose log contains %q: %q", marker, line)
+			}
+		}
+	}
+	if payloadCount != 1 {
+		t.Errorf("guest stderr payload occurred %d times, want 1: %q", payloadCount, res.stderr)
+	}
+	if !sawRPCLog {
+		t.Errorf("missing verbose RPC diagnostic: %q", res.stderr)
 	}
 }
 
@@ -1719,16 +1807,47 @@ func TestExecExitStatusTable(t *testing.T) {
 
 func TestExecArgumentForms(t *testing.T) {
 	r := newRunner(t)
-	for _, args := range [][]string{
-		{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"},
-		{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
-		{"sandbox", "exec", r.f.sb, "--env", "A=B", "echo", "-n", "x"},
-		{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
-		{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"},
+	for i, tc := range []struct {
+		args       []string
+		timeout    *durationpb.Duration
+		env        map[string]string
+		workingDir string
+	}{
+		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
+		{
+			args:    []string{"sandbox", "exec", "--timeout", "1m", r.f.sb, "echo", "-n", "x"},
+			timeout: durationpb.New(time.Minute),
+		},
+		{
+			args: []string{"sandbox", "exec", r.f.sb, "--env", "A=B", "echo", "-n", "x"},
+			env:  map[string]string{"A": "B"},
+		},
+		{
+			args:       []string{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
+			workingDir: "/",
+		},
+		{args: []string{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
 	} {
-		res := r.run(args...)
+		res := r.run(tc.args...)
 		if res.code != 0 || res.stdout != "-n x\n" {
-			t.Errorf("%v: %+v", args, res)
+			t.Errorf("%v: %+v", tc.args, res)
+		}
+		r.f.mu.Lock()
+		count := len(r.f.execRequests)
+		if count != i+1 {
+			r.f.mu.Unlock()
+			t.Fatalf("%v: got %d cumulative relay exec requests, want %d", tc.args, count, i+1)
+		}
+		req := r.f.execRequests[i]
+		r.f.mu.Unlock()
+		if got := req.GetTimeout(); !proto.Equal(got, tc.timeout) {
+			t.Errorf("%v: relay timeout = %v, want %v", tc.args, got, tc.timeout)
+		}
+		if got := req.GetEnv(); !maps.Equal(got, tc.env) {
+			t.Errorf("%v: relay environment = %v, want %v", tc.args, got, tc.env)
+		}
+		if got := req.GetWorkingDirectory(); got != tc.workingDir {
+			t.Errorf("%v: relay working directory = %q, want %q", tc.args, got, tc.workingDir)
 		}
 	}
 }

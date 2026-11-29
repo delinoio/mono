@@ -703,11 +703,30 @@ func TestAuthorizeRelayRules(t *testing.T) {
 		t.Fatalf("agent limit: %v", err)
 	}
 	agent.SetOnGrant(nil)
-	// Field rules.
+	// Use a fresh authorization ID so only the digest makes the attach invalid.
+	attachAuthID, _ := uuidv7.NewString()
 	attach := &ownsandv1.AuthorizeRelayRequest{OrganizationId: org.ID, SandboxId: sandboxID, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_ATTACH_EXEC,
-		OperationId: req.GetExecId(), RequestDigest: []byte("x"), AuthorizationId: authID2}
-	if _, err := c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(attach)); testenv.Code(err) != connect.CodeInvalidArgument {
-		t.Fatalf("attach with a digest: %v", err)
+		OperationId: req.GetExecId(), RequestDigest: relaybinding.ExecDigest(req), AuthorizationId: attachAuthID}
+	_, err = c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(attach))
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+		connectErr.Message() != "invalid request_digest: must be absent for ATTACH_EXEC" {
+		t.Fatalf("expected the attach digest validation error, got %v", err)
+	}
+	attach.RequestDigest = nil
+	attached, err := c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(attach))
+	if err != nil {
+		t.Fatalf("attach without a digest using the same authorization_id: %v", err)
+	}
+	attachGrantID := attached.Msg.GetGrantId()
+	if attachGrantID == "" {
+		t.Fatal("attach without a digest returned no grant ID")
+	}
+	attachGrant := agent.WaitFor("attach grant", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetRelayGrant().GetGrantId() == attachGrantID
+	}).GetRelayGrant()
+	if attachGrant.GetOperationKind() != attach.GetOperationKind() || attachGrant.GetOperationId() != attach.GetOperationId() || len(attachGrant.GetRequestDigest()) != 0 {
+		t.Fatalf("unexpected attach grant: %v", attachGrant)
 	}
 	// EXEC and ATTACH_EXEC grants need the canonical lowercase operation_id
 	// and nothing is reserved for a rejected request, so the same

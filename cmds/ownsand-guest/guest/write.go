@@ -106,6 +106,8 @@ type writeManager struct {
 	logger    *slog.Logger
 	// dir holds the durable write records; see writestate.go.
 	dir string
+	// unreadableRecords holds canonical names that a new write must not replace.
+	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
 	removeFile func(string) error
 }
@@ -115,13 +117,14 @@ type writeManager struct {
 // keeps no records.
 func newWriteManager(dir string, now func() time.Time, logger *slog.Logger) (*writeManager, error) {
 	m := &writeManager{
-		entries:    map[string]*writeEntry{},
-		expired:    map[string]time.Time{},
-		now:        now,
-		retention:  OperationRetention,
-		logger:     logger,
-		dir:        dir,
-		removeFile: os.Remove,
+		entries:           map[string]*writeEntry{},
+		expired:           map[string]time.Time{},
+		now:               now,
+		retention:         OperationRetention,
+		logger:            logger,
+		dir:               dir,
+		unreadableRecords: make(map[string]struct{}),
+		removeFile:        os.Remove,
 	}
 	if err := m.loadRecords(); err != nil {
 		return nil, err
@@ -174,6 +177,11 @@ func (m *writeManager) entry(req *ownsandv1.WriteFileRequest) (*writeEntry, erro
 	}
 	if e, ok := m.entries[id]; ok {
 		return e, nil
+	}
+	if len(m.unreadableRecords) > 0 {
+		if _, unreadable := m.unreadableRecords[writeRecordName(id)]; unreadable {
+			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "write recovery record is unreadable")
+		}
 	}
 	if req.GetPath() == "" {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "unknown write; the first call must carry the path")

@@ -24,6 +24,7 @@ const (
 	EnvAddr                     = "ADDR"
 	EnvLogLevel                 = "LOG_LEVEL"
 	EnvDatabaseURL              = "DATABASE_URL"
+	EnvDirectDatabaseURL        = "DIRECT_DATABASE_URL"
 	EnvLogtoIssuer              = "LOGTO_ISSUER"
 	EnvLogtoJWKSURL             = "LOGTO_JWKS_URL"
 	EnvLogtoJWKSFile            = "LOGTO_JWKS_FILE"
@@ -189,9 +190,14 @@ type Accounts struct {
 // Config is the validated server configuration. It holds secrets; never log
 // it as a whole.
 type Config struct {
-	Addr        string
-	LogLevel    LogLevel
+	Addr     string
+	LogLevel LogLevel
+	// DatabaseURL is the Postgres URL of the request pool. It can point to a
+	// transaction pooler such as PgBouncer when DirectDatabaseURL is set.
 	DatabaseURL string
+	// DirectDatabaseURL is the session-preserving Postgres URL for session
+	// advisory locks and migrations. Empty means DatabaseURL.
+	DirectDatabaseURL string
 	// RunMigrations applies the embedded migrations at startup.
 	RunMigrations bool
 
@@ -276,6 +282,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s is required", EnvDatabaseURL)
 	}
+	cfg.DirectDatabaseURL = get(EnvDirectDatabaseURL)
 	if v := get(EnvRunMigrations); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -359,13 +366,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.STUNURLs = nil
 		for _, u := range splitList(v) {
 			if !validSTUNURL(u) {
-				return Config{}, fmt.Errorf("%s must list stun: URLs with a host", EnvSTUNURLs)
+				return Config{}, fmt.Errorf("%s must list stun: URLs with a host and no path", EnvSTUNURLs)
 			}
 			cfg.STUNURLs = append(cfg.STUNURLs, u)
 		}
 		// An explicit list must contain at least one URL after trimming and splitting.
 		if len(cfg.STUNURLs) == 0 {
-			return Config{}, fmt.Errorf("%s must list stun: URLs with a host", EnvSTUNURLs)
+			return Config{}, fmt.Errorf("%s must list stun: URLs with a host and no path", EnvSTUNURLs)
 		}
 	}
 	if v := get(EnvRelayOrigin); v != "" {
@@ -555,7 +562,8 @@ func validateR2Endpoint(value string) error {
 // WebRTC accepts and that names a host. A hostless or otherwise malformed URL
 // would be published to agents and make their peer connection setup fail.
 func validSTUNURL(u string) bool {
-	if !strings.HasPrefix(u, "stun:") {
+	// Pion can treat a slash in an opaque STUN URL as part of the host.
+	if !strings.HasPrefix(u, "stun:") || strings.ContainsRune(u, '/') {
 		return false
 	}
 	uri, err := pionstun.ParseURI(u)

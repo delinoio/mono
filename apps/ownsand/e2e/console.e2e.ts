@@ -132,9 +132,24 @@ describe("organizations", () => {
   }) => {
     await browser.addInitScript((ms) => {
       Date.now = () => ms;
+      sessionStorage.setItem("ownsand-e2e-organization-timestamps", "true");
     }, MEMBERSHIP_TEST_TIME);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await expect(
+      screen.getByRole("link", "Members", { exact: true }),
+    ).toBeVisible();
+    expect(
+      await browser.evaluate(
+        (id) =>
+          sessionStorage.getItem(
+            `ownsand-e2e-organization-timestamps-GetOrganization-${id}`,
+          ),
+        ACME,
+      ),
+    ).toBe(String(Date.UTC(2026, 8, 21, 12)));
+    await screen.getByRole("link", "OwnSand", { exact: true }).tap();
     await screen.getByRole("button", "Create organization").tap();
 
     await expect(screen.getByLabel("Organization name")).toBeFocused();
@@ -151,6 +166,19 @@ describe("organizations", () => {
         exact: true,
       }),
     ).toBeVisible();
+    const timestamps = await browser.evaluate(() => {
+      const organizationId = location.pathname.split("/")[2];
+      return ["CreateOrganization", "GetOrganization"].map((method) =>
+        sessionStorage.getItem(
+          `ownsand-e2e-organization-timestamps-${method}-${organizationId}`,
+        ),
+      );
+    });
+    expect(timestamps).toEqual([
+      String(MEMBERSHIP_TEST_TIME),
+      String(MEMBERSHIP_TEST_TIME),
+    ]);
+    await app.screenshot("created-organization-owner-join-time");
   });
 
   test("returns focus to Create organization after Escape closes the dialog", async ({
@@ -865,6 +893,26 @@ describe("billing", () => {
     await expect(
       banner.getByRole("link", "Manage billing at accounts.delino.io"),
     ).toHaveAttribute("href", "https://accounts.delino.io");
+  });
+
+  test("hides Billing on Settings for a member", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(
+      screen.getByRole("link", "Northwind Labs Member"),
+    ).toBeVisible();
+
+    const settingsPath = `/orgs/${NORTHWIND}/settings`;
+    await app.open(settingsPath);
+
+    await expect(browser).toHaveURL(settingsPath);
+    await expect(
+      screen.getByRole("heading", "Settings", { level: 1 }),
+    ).toBeVisible();
     await expect(screen.getByRole("region", "Billing")).toBeHidden();
   });
 

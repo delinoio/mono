@@ -722,11 +722,11 @@ export class ExecHandle implements AsyncIterable<ExecStreamEvent> {
       throw this.#failure.error;
     }
 
-    // The producer can already have yielded into an eager read or finished
-    // its await. Apply the close check before this reader receives that value.
+    // Check cancellation before delivering a buffered first read, including
+    // a terminal relay result, or a peer delivery.
     const peer = next.value?.peer === true;
     try {
-      if (peer || (fromPrime && !next.done)) {
+      if (peer || fromPrime) {
         throwIfAborted(this.#callerSignal);
       }
       if (peer) throwIfAborted(this.#selector.peerCloseSignal);

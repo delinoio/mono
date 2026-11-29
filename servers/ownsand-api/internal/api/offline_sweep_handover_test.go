@@ -148,7 +148,11 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"takeover", "reacquisition"} {
 		t.Run(scenario, func(t *testing.T) {
-			env := testenv.New(t)
+			var ticks chan time.Time
+			if scenario == "takeover" {
+				ticks = make(chan time.Time)
+			}
+			env, renewal := newHandoverEnv(t, ticks)
 			env.WaitForLease()
 			peer := env.StartPeer()
 			org := env.NewOrg("alice")
@@ -171,6 +175,9 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 			// as stale. A pass from a later period cannot mask its result.
 			env.Clock.StepWall(-time.Hour)
 
+			if scenario == "takeover" {
+				renewal.close()
+			}
 			released := make(chan struct{})
 			go func() {
 				env.App.Lease.Release()
@@ -184,7 +191,9 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 
 			holder := peer
 			if scenario == "takeover" {
+				waitForBlockedHandoverRenewal(t, env, renewal, ticks)
 				runHandoverLease(t, peer)
+				checkHandoverLeaseHolder(t, peer)
 			} else {
 				holder = env
 				// The original instance keeps running. Its next normal

@@ -203,10 +203,28 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+func startTunnelFixture(t *testing.T, tun *tunnel) {
+	t.Helper()
+	tun.start()
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tun.fail(errors.New("test cleanup"))
+			tun.workers.Wait()
+		}()
+		select {
+		case <-done:
+		case <-time.After(testTimeout):
+			t.Error("timed out waiting for tunnel workers to stop")
+		}
+	})
+}
+
 func TestTunnelTapReadErrorIsFatalAndClosesEverything(t *testing.T) {
 	tap, l := newFakeTap(), newFakeListener()
 	tun := newTunnel(tap, l, testLogger())
-	tun.start()
+	startTunnelFixture(t, tun)
 	agent := connect(t, l)
 	waitConnected(t, tun)
 	tap.in <- []byte("ping")
@@ -259,7 +277,6 @@ func TestTunnelShutdownClosesPendingAcceptBeforeNotify(t *testing.T) {
 		release:  make(chan struct{}),
 	}
 	release := sync.OnceFunc(func() { close(l.release) })
-	t.Cleanup(release)
 
 	agent, guest := net.Pipe()
 	t.Cleanup(func() { agent.Close(); guest.Close() })
@@ -267,7 +284,9 @@ func TestTunnelShutdownClosesPendingAcceptBeforeNotify(t *testing.T) {
 	listener.conns <- pending
 
 	tun := newTunnel(tap, l, testLogger())
-	tun.start()
+	startTunnelFixture(t, tun)
+	// Cleanups run in reverse order. Unblock Accept before joining the workers.
+	t.Cleanup(release)
 	select {
 	case <-l.accepted:
 	case <-time.After(testTimeout):

@@ -212,16 +212,26 @@ func TestExecRecoveryLookupTimelyPause(t *testing.T) {
 // after the lookup context ends.
 type recoveryLookupReply struct {
 	ownsandv1connect.SandboxServiceClient
+	t                 *testing.T
 	state             ownsandv1.SandboxState
 	calls             int
-	afterCancellation func()
+	afterCancellation func(context.Context)
 }
 
 func (r *recoveryLookupReply) GetSandbox(ctx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+	r.t.Helper()
 	r.calls++
-	<-ctx.Done()
+	// Bound the wait independently of the lookup context under test.
+	waitCtx, cancel := context.WithTimeout(r.t.Context(), 2*time.Second)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+	case <-waitCtx.Done():
+		r.t.Errorf("GetSandbox fixture stopped waiting for lookup cancellation: %v", waitCtx.Err())
+		return nil, waitCtx.Err()
+	}
 	if r.afterCancellation != nil {
-		r.afterCancellation()
+		r.afterCancellation(ctx)
 	}
 	sb := &ownsandv1.Sandbox{State: r.state}
 	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
@@ -238,13 +248,18 @@ func TestExecRecoveryLookupIgnoresLateState(t *testing.T) {
 			cp := newFakeCP(t)
 			scriptRecoveryLookup(cp, false, false)
 			c := recoveryDeadlineClient(t, cp, 500*time.Millisecond)
-			lookup := &recoveryLookupReply{state: state}
+			lookup := &recoveryLookupReply{t: t, state: state}
 			c.sandboxes = lookup
 			s := cp.handle(t, c)
 			initialInfo := s.Info()
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			lookup.afterCancellation = cancel
+			lookup.afterCancellation = func(lookupCtx context.Context) {
+				if cause := context.Cause(lookupCtx); cause != errRecoveryDeadline {
+					t.Errorf("GetSandbox cancellation cause = %v, want %v", cause, errRecoveryDeadline)
+				}
+				cancel()
+			}
 			result, err := s.Exec(ctx, ExecParams{Command: []string{"run"}})
 			if result != nil || !errors.Is(err, errRecoveryDeadline) || lookup.calls != 1 || cp.relayCount("Exec") != 2 {
 				t.Fatalf("Exec = (%+v, %v), GetSandbox calls = %d, Exec calls = %d", result, err, lookup.calls, cp.relayCount("Exec"))
@@ -260,7 +275,7 @@ func TestExecRecoveryLookupExpiredOrInactive(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	c := recoveryDeadlineClient(t, cp, 5*time.Millisecond)
-	lookup := &recoveryLookupReply{state: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
+	lookup := &recoveryLookupReply{t: t, state: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
 	c.sandboxes = lookup
 	op := execOp{s: cp.handle(t, c), rec: newRecovery(0)}
 	last := errors.New(recoveryLookupFailure)

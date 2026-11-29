@@ -24,17 +24,29 @@ const sandboxOrderLockSQL = "SELECT pg_advisory_lock(hashtextextended('ownsand.s
 const sandboxOrderUnlockSQL = "SELECT pg_advisory_unlock(hashtextextended('ownsand.sandbox-order:' || $1::text, 0))"
 
 // sandboxOrderSlots bounds the sandbox ordering locks that this instance
-// holds or waits for at the same time. Each one keeps a pooled database
+// holds or waits for at the same time. Each one keeps a session pool
 // connection for as long as the work under it runs, which can include the
-// command wait. The bound is half of the pool, so the work under a lock
-// (and the agent results that it waits for) always finds a free connection.
+// command wait. When the session pool is also the request pool, the bound is
+// half of the pool, so the work under a lock (and the agent results that it
+// waits for) always finds a free connection. A separate session pool serves
+// only the locks, so the bound is its size.
 type sandboxOrderSlots struct {
 	once sync.Once
 	sem  chan struct{}
 }
 
-func (b *sandboxOrderSlots) acquire(ctx context.Context, poolMax int32) error {
-	b.once.Do(func() { b.sem = make(chan struct{}, max(1, int(poolMax)/2)) })
+// sandboxOrderSlotLimit returns the bound of sandboxOrderSlots for a session
+// pool of sessionMax connections. separate reports whether the session pool
+// is separate from the request pool.
+func sandboxOrderSlotLimit(sessionMax int32, separate bool) int {
+	if separate {
+		return max(1, int(sessionMax))
+	}
+	return max(1, int(sessionMax)/2)
+}
+
+func (b *sandboxOrderSlots) acquire(ctx context.Context, limit int) error {
+	b.once.Do(func() { b.sem = make(chan struct{}, limit) })
 	select {
 	case b.sem <- struct{}{}:
 		return nil
@@ -66,15 +78,18 @@ func (e *orderLockError) Unwrap() error { return e.err }
 // caller adoption if the result is unresolved when the lock is released.
 // A resume that starts after a caller pause took ownership finds no mark.
 //
+// The lock connection comes from the session pool, because a transaction
+// pooler such as PgBouncer can move the unlock to another server session.
 // The callback can use the connection that holds the lock for a short
 // transaction. When the lock cannot be released, the connection is closed
 // so Postgres releases the lock with the session.
 func (s *Service) withSandboxOrder(ctx context.Context, sandboxID string, fn func(*pgx.Conn) error) error {
-	if err := s.orderSlots.acquire(ctx, s.DB.Pool.Config().MaxConns); err != nil {
+	session := s.DB.SessionPool()
+	if err := s.orderSlots.acquire(ctx, sandboxOrderSlotLimit(session.Config().MaxConns, s.DB.SeparateSession())); err != nil {
 		return &orderLockError{err}
 	}
 	defer s.orderSlots.release()
-	conn, err := s.DB.Pool.Acquire(ctx)
+	conn, err := session.Acquire(ctx)
 	if err != nil {
 		return &orderLockError{err}
 	}

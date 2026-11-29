@@ -3,11 +3,21 @@
 // order of the theme and Rspress styles does not change.
 import "./index.css";
 import { forwardRef, type ComponentProps } from "react";
-import { useLang } from "@rspress/core/runtime";
-import { Link as BaseLink } from "@rspress/core/theme-original";
+import { useLang, usePage } from "@rspress/core/runtime";
+import {
+  Link as BaseLink,
+  LlmsHint as BaseLlmsHint,
+} from "@rspress/core/theme-original";
 import { localizeCrossSiteHref } from "./cross-site-link";
 
 export * from "@rspress/core/theme-original";
+
+// Rspress emits the synthetic 404 page only as HTML. Remove this override
+// when the default hint stops advertising Markdown for that page.
+export function LlmsHint() {
+  const { page } = usePage();
+  return page?.pageType === "404" ? null : <BaseLlmsHint />;
+}
 
 // Links to Delino Site keep the language of the current page. The default
 // theme renders navigation items, home hero actions and Markdown links

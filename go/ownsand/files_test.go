@@ -145,9 +145,20 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 		t.Errorf("changed path: got %d events, want none", len(events))
 	}
 
-	agent.setFile("/a", []byte("12345"))
+	agent.setFile("/a", []byte("123456"))
 	checkRead("first", "/a", 2, "cde")
 	checkRead("second", "/b", 2, "xyz")
+
+	checkRead("first", "/a", 4, "e")
+	events, err = read("first", "/a", 5)
+	if err != nil || len(events) != 1 || events[0].GetEnd().GetSizeBytes() != 5 {
+		t.Errorf("read at snapshot end: got events %v and error %v, want one end event with size 5", events, err)
+	}
+
+	events, err = read("first", "/a", 6)
+	if connect.CodeOf(err) != connect.CodeOutOfRange || len(events) != 0 {
+		t.Errorf("read beyond snapshot end: got events %v and error %v, want out_of_range with no events", events, err)
+	}
 }
 
 func TestReadFileResumesWithSameReadID(t *testing.T) {
@@ -356,18 +367,18 @@ func TestReadFileInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 		case 1:
 			return relayAction{abortAfter: 2}
 		case 2:
-			return relayAction{delay: 300 * time.Millisecond, acceptedKeepalives: 800 * time.Millisecond, abortAfterKeepalives: true}
+			return relayAction{delay: time.Second, acceptedKeepalives: 2200 * time.Millisecond, abortAfterKeepalives: true}
 		}
 		return relayAction{holdOpen: true}
 	}
-	c := recoveryDeadlineClient(t, cp, 600*time.Millisecond)
+	c := recoveryDeadlineClient(t, cp, 2*time.Second)
 	s := cp.handle(t, c)
 	_, err := s.ReadFileBytes(context.Background(), "/f")
 	if !errors.Is(err, errRecoveryDeadline) {
 		t.Fatalf("want errRecoveryDeadline, got %v", err)
 	}
 	held := cp.heldDurations()
-	if len(held) != 1 || held[0] > 480*time.Millisecond {
+	if len(held) != 1 || held[0] > 1600*time.Millisecond {
 		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
 	}
 }

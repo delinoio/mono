@@ -4,6 +4,7 @@ package testenv
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -37,13 +38,14 @@ type FakeRelay struct {
 	// OnRequest serves the first request frame of a stream.
 	OnRequest func(s *RelayStream, f *ownsandv1.DataFrame)
 
-	mu       sync.Mutex
-	paused   chan struct{}
-	frames   []*ownsandv1.DataFrame
-	changed  chan struct{}
-	closed   chan struct{}
-	streams  map[uint64]*RelayStream
-	received map[uint64]bool
+	mu         sync.Mutex
+	paused     chan struct{}
+	frames     []*ownsandv1.DataFrame
+	changed    chan struct{}
+	closed     chan struct{}
+	receiveErr error
+	streams    map[uint64]*RelayStream
+	received   map[uint64]bool
 }
 
 // ConnectRelay opens the relay connection with a fresh device session
@@ -63,7 +65,7 @@ func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *Relay
 		streams: map[uint64]*RelayStream{}, received: map[uint64]bool{}}
 	r.stream = a.Env.Clients(cred).RelayAgent.Connect(ctx)
 	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}))
-	go r.read()
+	go r.read(r.stream.Receive)
 	a.T.Cleanup(r.Close)
 	return r
 }
@@ -165,12 +167,15 @@ func (r *FakeRelay) observe(f *ownsandv1.DataFrame) (s *RelayStream, opened, fir
 	return s, opened, first, ch
 }
 
-func (r *FakeRelay) read() {
+func (r *FakeRelay) read(receive func() (*ownsandv1.ConnectResponse, error)) {
 	defer close(r.closed)
 	for {
 		r.waitResumed()
-		resp, err := r.stream.Receive()
+		resp, err := receive()
 		if err != nil {
+			r.mu.Lock()
+			r.receiveErr = err
+			r.mu.Unlock()
 			return
 		}
 		f := resp.GetFrame()
@@ -197,28 +202,43 @@ func (r *FakeRelay) Frames() []*ownsandv1.DataFrame {
 	return append([]*ownsandv1.DataFrame(nil), r.frames...)
 }
 
-// WaitFrame waits up to 10 seconds for a matching frame.
+// WaitFrame waits up to 10 seconds for a matching frame. If the relay closes,
+// it checks the remaining frame history before reporting the receive error.
 func (r *FakeRelay) WaitFrame(what string, match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 	t := r.agent.T
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	frame, err := r.waitFrame(ctx, what, match)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frame
+}
+
+func (r *FakeRelay) waitFrame(ctx context.Context, what string, match func(*ownsandv1.DataFrame) bool) (*ownsandv1.DataFrame, error) {
 	seen := 0
 	for {
 		r.mu.Lock()
 		frames := r.frames[seen:]
 		ch := r.changed
+		receiveErr := r.receiveErr
 		r.mu.Unlock()
 		for _, f := range frames {
 			seen++
 			if match(f) {
-				return f
+				return f, nil
 			}
+		}
+		if receiveErr != nil {
+			return nil, fmt.Errorf("relay closed while waiting for frame %s: %w", what, receiveErr)
 		}
 		select {
 		case <-ch:
-		case <-deadline:
-			t.Fatalf("timed out waiting for relay frame %s", what)
-			return nil
+		case <-r.closed:
+			// Read the final frame history and receive error together.
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timed out waiting for relay frame %s", what)
 		}
 	}
 }

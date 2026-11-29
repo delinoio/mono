@@ -243,6 +243,7 @@ func buildBinaries(t *testing.T) string {
 
 func TestMain(m *testing.M) {
 	runRestartStandIn()
+	runLogtoStandIn()
 	code := m.Run()
 	if buildDir != "" {
 		_ = os.RemoveAll(buildDir)
@@ -408,7 +409,8 @@ type proc struct {
 	cmd  *exec.Cmd
 	// done closes after the process exited and its log writers are closed
 	// and drained.
-	done chan struct{}
+	done    chan struct{}
+	waitErr error // Read only after done closes.
 }
 
 // killProcess kills a child process that startProcess started and waits for
@@ -447,7 +449,7 @@ func launchProcess(logs *logSink, name string, env []string, bin string, args ..
 	}
 	p := &proc{name: name, cmd: cmd, done: make(chan struct{})}
 	go func() {
-		_ = cmd.Wait()
+		p.waitErr = cmd.Wait()
 		release()
 		close(p.done)
 	}()
@@ -547,30 +549,14 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	t.Cleanup(func() { logs.dump(t) })
 	work := t.TempDir()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: testKeyID, Algorithm: string(jose.ES256), Use: "sig"}}}
-	jwksJSON, err := json.Marshal(jwks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksFile := filepath.Join(work, "jwks.json")
-	if err := os.WriteFile(jwksFile, jwksJSON, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	s := &stack{t: t, bins: bins, key: key, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
-	apiEnv := []string{
+	s := &stack{t: t, bins: bins, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
+	apiEnv := append(s.fixtureLogtoEnv(work),
 		// The e2e clients connect to the server directly, so the TCP peer is
 		// the client address for rate limits.
 		"ALLOW_DIRECT_CLIENT_ADDRESS=true",
 		"LOG_LEVEL=debug",
-		"DATABASE_URL=" + dbtest.NewURL(t),
-		"LOGTO_ISSUER=" + testIssuer,
-		"LOGTO_JWKS_FILE=" + jwksFile,
-	}
+		"DATABASE_URL="+dbtest.NewURL(t),
+	)
 	if o.objects {
 		s.objects = newFakeS3(t)
 		apiEnv = append(apiEnv,
@@ -681,6 +667,8 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 		"OWNSAND_AGENT_LOG_LEVEL=debug",
 		"NO_COLOR=1",
 	}, runtimeEnv...)
+	// Pin the run and restart origin even when the shell sets an override.
+	agentEnv = append(agentEnv, "OWNSAND_AGENT_API_URL="+s.apiURL)
 	enroll := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand-agent"), "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
 	enroll.Env = append(os.Environ(), agentEnv...)
 	enroll.Stdin = strings.NewReader(tok.GetEnrollmentToken() + "\n")
@@ -693,7 +681,7 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 	for _, a := range s.agents {
 		known[a.deviceID] = true
 	}
-	deviceID := s.waitDeviceOnline(user, known)
+	deviceID := s.waitDeviceOnline(ctx, user, known, agent)
 	limits := &ownsandv1.DeviceLimitsInput{
 		VcpuCount:             proto.Int32(8),
 		MemoryMib:             proto.Int64(16384),
@@ -931,6 +919,32 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 	}
 }
 
+// fixtureLogtoEnv creates a signing key and configures the API child to
+// validate tokens issued by userToken.
+func (s *stack) fixtureLogtoEnv(work string) []string {
+	t := s.t
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: testKeyID, Algorithm: string(jose.ES256), Use: "sig"}}}
+	jwksJSON, err := json.Marshal(jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwksFile := filepath.Join(work, "jwks.json")
+	if err := os.WriteFile(jwksFile, jwksJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.key = key
+	return []string{
+		"LOGTO_ISSUER=" + testIssuer,
+		"LOGTO_JWKS_FILE=" + jwksFile,
+		"LOGTO_AUDIENCE=" + testAudience,
+	}
+}
+
 // userToken signs an RFC 9068 access token for the test issuer.
 func (s *stack) userToken() string {
 	s.t.Helper()
@@ -1062,9 +1076,9 @@ func (s *stack) waitForAgentChannelEvent(ctx context.Context, deviceID string, w
 // only uses the device after the connection is marked as reconciled, which
 // the control plane logs as agent_state_report afterwards. A sandbox created
 // right after this returns must not race with that.
-func (s *stack) waitDeviceOnline(c *ownsand.Client, skip map[string]bool) string {
+func (s *stack) waitDeviceOnline(ctx context.Context, c *ownsand.Client, skip map[string]bool, agent *proc) string {
 	s.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), deviceWaitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, deviceWaitTimeout)
 	defer cancel()
 	apiName := s.api.name
 	id, err := awaitDeviceReconciled(ctx, 200*time.Millisecond, skip,
@@ -1082,7 +1096,7 @@ func (s *stack) waitDeviceOnline(c *ownsand.Client, skip map[string]bool) string
 			return online, nil
 		},
 		func(id string) bool { return s.logs.hasStateReport(apiName, id) },
-		apiName)
+		apiName, agent)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -1092,19 +1106,46 @@ func (s *stack) waitDeviceOnline(c *ownsand.Client, skip map[string]bool) string
 // awaitDeviceReconciled polls until a device that is not in skip is listed as
 // online and reconciled(id) reports true, and returns its ID. When ctx ends
 // first, the error names the condition that was missing. process names the
-// control plane process for that message.
+// control plane process for that message. When agent is non-nil, its exit
+// cancels any active list request and ends the wait.
 func awaitDeviceReconciled(ctx context.Context, interval time.Duration, skip map[string]bool,
-	listOnline func(context.Context) ([]string, error), reconciled func(id string) bool, process string) (string, error) {
+	listOnline func(context.Context) ([]string, error), reconciled func(id string) bool, process string, agent *proc) (string, error) {
+	var exited <-chan struct{}
+	if agent != nil {
+		exited = agent.done
+		waitCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ctx = waitCtx
+		go func() {
+			select {
+			case <-exited:
+				cancel()
+			case <-waitCtx.Done():
+			}
+		}()
+	}
+	waitErr := func() error {
+		select {
+		case <-exited:
+			err := errProcessExited
+			if agent.waitErr != nil {
+				err = fmt.Errorf("%w: %w", err, agent.waitErr)
+			}
+			return fmt.Errorf("waiting for device reconciliation from process %s: %w", agent.name, err)
+		default:
+			return pollPhaseContextErr(ctx)
+		}
+	}
 	// Keep the last eligible online observation even if it disappears from a later list.
 	pending := ""
 	var contextErr error
 poll:
 	for {
-		if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+		if contextErr = waitErr(); contextErr != nil {
 			break
 		}
 		online, err := listOnline(ctx)
-		if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+		if contextErr = waitErr(); contextErr != nil {
 			break
 		}
 		if err != nil {
@@ -1116,7 +1157,7 @@ poll:
 			}
 			pending = id
 			ready := reconciled(id)
-			if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+			if contextErr = waitErr(); contextErr != nil {
 				break poll
 			}
 			if ready {
@@ -1127,6 +1168,9 @@ poll:
 		case <-ctx.Done():
 		case <-time.After(interval):
 		}
+	}
+	if errors.Is(contextErr, errProcessExited) {
+		return "", contextErr
 	}
 	if pending == "" {
 		return "", fmt.Errorf("the device did not come online: no new device is ONLINE: %w", contextErr)

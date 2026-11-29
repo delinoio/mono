@@ -15,6 +15,7 @@ interface Timer {
 export class VirtualClock implements Clock {
   #now = 0;
   #seq = 0;
+  #advanceQueue = Promise.resolve();
   readonly #timers: Timer[] = [];
   readonly #wallBase: number;
 
@@ -61,8 +62,14 @@ export class VirtualClock implements Clock {
     }
   }
 
-  /** Advances time by `ms`, firing every timer on the way. */
-  async advance(ms: number): Promise<void> {
+  /** Advances time by `ms` in call order, firing every timer on the way. */
+  advance(ms: number): Promise<void> {
+    const advance = this.#advanceQueue.then(() => this.#advance(ms));
+    this.#advanceQueue = advance.catch(() => {});
+    return advance;
+  }
+
+  async #advance(ms: number): Promise<void> {
     const target = this.#now + ms;
     for (;;) {
       await this.settle();

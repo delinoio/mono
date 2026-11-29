@@ -406,8 +406,8 @@ func TestStalledSetupFallsBackToRelayWithinTheSetupWindow(t *testing.T) {
 			if d := r.at.Sub(start); d > 5*time.Second {
 				t.Fatalf("exec took %v with a 300ms setup window", d)
 			}
-			if len(cp.authRequests()) == 0 {
-				t.Fatal("the relay was not used")
+			if n := len(cp.authRequests()); n != 1 {
+				t.Fatalf("%d AuthorizeRelay calls, want 1", n)
 			}
 			switch stage {
 			case stageGetIceServers, stageOpenSession:

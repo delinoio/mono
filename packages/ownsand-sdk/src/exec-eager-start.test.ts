@@ -3,6 +3,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import {
   ExecEventType,
+  ExecFailureReason,
   ExecResultKind,
   type ExecStreamEvent,
 } from "./operations/exec.ts";
@@ -56,6 +57,18 @@ function admittingAgent(h: Harness) {
     yield attachMsg(ev.exited(0));
   });
   return seen;
+}
+
+const programNotFound = {
+  reason: ExecFailureReason.PROGRAM_NOT_FOUND,
+  message: "program not found",
+};
+
+function missingProgramRelay(h: Harness) {
+  h.api.stream(RelayService, "Exec", async function* () {
+    yield execMsg(ev.accepted());
+    yield execMsg({ case: "failed", value: programNotFound });
+  });
 }
 
 describe("an exec starts when exec() returns", () => {
@@ -148,6 +161,45 @@ describe("an exec starts when exec() returns", () => {
       reason,
     );
     expect(h.api.callsOf("Exec")).toHaveLength(1);
+  });
+
+  test.each(["wait", "iteration"])(
+    "a caller abort overrides a buffered relay failure on first %s",
+    async (read) => {
+      const h = setup();
+      missingProgramRelay(h);
+      const caller = new AbortController();
+      const handle = h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["missing-program"], signal: caller.signal });
+      await h.clock.settle();
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+
+      const reason = new Error("caller gave up");
+      caller.abort(reason);
+      const first =
+        read === "wait" ? handle.wait() : handle[Symbol.asyncIterator]().next();
+      await expect(h.clock.run<unknown>(first)).rejects.toBe(reason);
+      await expect(handle.wait()).rejects.toBe(reason);
+    },
+  );
+
+  test("a relay failure observed before abort keeps its reason and message", async () => {
+    const h = setup();
+    missingProgramRelay(h);
+    const caller = new AbortController();
+    const handle = h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["missing-program"], signal: caller.signal });
+    await h.clock.settle();
+    const result = await h.clock.run(handle.wait());
+    expect(result).toMatchObject({
+      kind: ExecResultKind.Failed,
+      ...programNotFound,
+    });
+
+    caller.abort(new Error("caller gave up"));
+    expect(await handle.wait()).toBe(result);
   });
 
   test("an unread handle ends its stream at the idle limit and a later wait() attaches", async () => {

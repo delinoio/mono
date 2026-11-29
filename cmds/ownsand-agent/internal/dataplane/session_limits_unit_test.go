@@ -12,6 +12,9 @@ import (
 
 func TestSessionLimitsDefaults(t *testing.T) {
 	t.Parallel()
+	dp := New(Options{})
+	t.Cleanup(dp.Close)
+
 	got := SessionLimits{}.withDefaults()
 	if got != (SessionLimits{MaxStreamsPerSession: 64, MaxSessions: 256}) {
 		t.Fatalf("defaults %+v", got)
@@ -20,7 +23,7 @@ func TestSessionLimitsDefaults(t *testing.T) {
 	if set != (SessionLimits{MaxStreamsPerSession: 3, MaxSessions: 5}) {
 		t.Fatalf("explicit limits changed: %+v", set)
 	}
-	if got := New(Options{}).limits; got != DefaultSessionLimits() {
+	if got := dp.limits; got != DefaultSessionLimits() {
 		t.Fatalf("data plane limits %+v", got)
 	}
 }

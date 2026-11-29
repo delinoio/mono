@@ -23,6 +23,11 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 		write := datapath.MustNewFrame(0, "", &ownsandv1.WriteFileRequest{Data: []byte("chunk")})
 		go func() { done <- s.SendWriteRequest(t.Context(), write, nil, func() { completed++ }) }()
 		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("send returned %v before receiving credit or a terminal frame", err)
+		default:
+		}
 
 		terminal := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.SessionEnd{})
 		if err := c.dispatch(terminal); err != nil {

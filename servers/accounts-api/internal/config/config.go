@@ -26,6 +26,7 @@ const (
 	EnvAddr                    = "ADDR"
 	EnvLogLevel                = "LOG_LEVEL"
 	EnvDatabaseURL             = "DATABASE_URL"
+	EnvDirectDatabaseURL       = "DIRECT_DATABASE_URL"
 	EnvRunMigrations           = "RUN_MIGRATIONS"
 	EnvLogtoIssuer             = "LOGTO_ISSUER"
 	EnvLogtoAudience           = "LOGTO_AUDIENCE"
@@ -109,14 +110,19 @@ func parseLogLevel(value string) (LogLevel, error) {
 }
 
 // Config is the validated server configuration. The fields that hold
-// secrets (DatabaseURL, LogtoM2MClientSecret, ResendAPIKey, PaddleAPIKey and
-// PaddleWebhookSecret) must never be logged.
+// secrets (DatabaseURL, DirectDatabaseURL, LogtoM2MClientSecret, ResendAPIKey,
+// PaddleAPIKey and PaddleWebhookSecret) must never be logged.
 type Config struct {
 	Addr     string
 	LogLevel LogLevel
 
-	// DatabaseURL is the Postgres connection URL. Secret.
+	// DatabaseURL is the Postgres connection URL of the request pool. It can
+	// point to a transaction pooler such as PgBouncer when DirectDatabaseURL
+	// is set. Secret.
 	DatabaseURL string
+	// DirectDatabaseURL is the session-preserving Postgres connection URL that
+	// startup migrations use. Empty means DatabaseURL. Secret.
+	DirectDatabaseURL string
 	// RunMigrations applies the embedded goose migrations at startup.
 	RunMigrations bool
 
@@ -221,6 +227,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.DatabaseURL, err = required(EnvDatabaseURL); err != nil {
 		return Config{}, err
 	}
+	cfg.DirectDatabaseURL = lookupNonEmpty(lookup, EnvDirectDatabaseURL)
 	if value := lookupNonEmpty(lookup, EnvRunMigrations); value != "" {
 		run, err := strconv.ParseBool(value)
 		if err != nil {

@@ -11,8 +11,10 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
   type ListSandboxesRequest,
   type Placement,
+  type Sandbox,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
 const client = createClient(SandboxService, createMockTransport());
@@ -47,6 +49,48 @@ async function createSandbox(
   } finally {
     Date.now = realNow;
   }
+}
+
+async function restoreFromDeletedTemplate() {
+  const transport = createMockTransport();
+  const sandboxes = createClient(SandboxService, transport);
+  const snapshots = createClient(SnapshotService, transport);
+  const request = {
+    ...createRequest,
+    idempotencyKey: "0193a000-0000-7000-8000-0000000000f1",
+    source: {
+      source: { case: "templateId" as const, value: MOCK_IDS.template },
+    },
+    resources: { vcpuCount: 2, memoryMib: 4096n, diskGib: 20n },
+    idleTtl: { seconds: 600n },
+    maxTtl: { seconds: 3600n },
+  };
+  const ids = ({ sandbox }: { sandbox?: Sandbox }) => {
+    if (!sandbox) throw new Error("The RPC returned no sandbox");
+    return {
+      sandboxId: sandbox.sandboxId,
+      sourceSnapshotId: sandbox.sourceSnapshotId,
+    };
+  };
+
+  const created = ids(await sandboxes.createSandbox(request));
+  const readRequest = { organizationId, sandboxId: created.sandboxId };
+  const read = ids(await sandboxes.getSandbox(readRequest));
+
+  await snapshots.deleteTemplate({
+    organizationId,
+    templateId: MOCK_IDS.template,
+  });
+  const { templates } = await snapshots.listTemplates({ organizationId });
+  return {
+    created,
+    read,
+    templateExists: templates.some(
+      ({ templateId }) => templateId === MOCK_IDS.template,
+    ),
+    readAfterDelete: ids(await sandboxes.getSandbox(readRequest)),
+    replay: ids(await sandboxes.createSandbox(request)),
+  };
 }
 
 const timestampNs = ({ seconds, nanos }: Timestamp) =>
@@ -211,6 +255,7 @@ function sandboxPlacementFixture(windows?: "offline" | "both") {
 declare global {
   interface Window {
     sandboxPlacementFixture: typeof sandboxPlacementFixture;
+    restoreFromDeletedTemplate: typeof restoreFromDeletedTemplate;
     createSandboxForIdempotencyTest: typeof createSandbox;
     createSandboxWithTtls: typeof createSandboxWithTtls;
     createSandboxWithPlacement: typeof createSandboxWithPlacement;
@@ -220,6 +265,7 @@ declare global {
 }
 
 window.sandboxPlacementFixture = sandboxPlacementFixture;
+window.restoreFromDeletedTemplate = restoreFromDeletedTemplate;
 window.createSandboxForIdempotencyTest = createSandbox;
 window.createSandboxWithTtls = createSandboxWithTtls;
 window.createSandboxWithPlacement = createSandboxWithPlacement;

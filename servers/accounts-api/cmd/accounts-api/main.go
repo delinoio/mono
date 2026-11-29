@@ -94,7 +94,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 	ctx, stop := shutdownContext()
 	defer stop()
 
-	database, err := db.Open(ctx, cfg.DatabaseURL)
+	database, err := db.OpenWithDirect(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 	if err != nil {
 		return err
 	}

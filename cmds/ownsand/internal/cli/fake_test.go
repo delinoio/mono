@@ -66,6 +66,8 @@ type fakeServer struct {
 	fileWrites map[string]*fakeRelayWrite
 	// execIDs are the exec IDs of the relay Exec requests, in order.
 	execIDs []string
+	// execRequests are the relay Exec requests, in order.
+	execRequests []*ownsandv1.ExecRequest
 	// billing and usage are the BillingService state; usage is served only
 	// while billing.linked is true. Only an owner sees billingAccountID in status.
 	billing          *ownsandv1.OrganizationBilling
@@ -288,6 +290,8 @@ func stderr(off int64, s string) *ownsandv1.ExecEvent {
 const (
 	execFailureDiagnostic = "program missing\nline two\t日本語"
 	execDeniedDiagnostic  = "request denied\r\nline two"
+	verboseStderrMarker   = "guest-stderr-content"
+	verboseStderrPayload  = verboseStderrMarker + "\xff\n"
 )
 
 // Exec runs scripted commands: command[0] selects the result.
@@ -297,6 +301,7 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 	}
 	h.f.mu.Lock()
 	h.f.execIDs = append(h.f.execIDs, r.Msg.GetExecId())
+	h.f.execRequests = append(h.f.execRequests, r.Msg)
 	h.f.mu.Unlock()
 	cmd := r.Msg.GetCommand()
 	switch cmd[0] {
@@ -314,6 +319,9 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 		events = append(events, stdout(0, strings.Join(cmd[1:], " ")+"\n"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stderr{Stderr: &ownsandv1.ExecOutput{Offset: 0, Data: []byte("err\xff\n")}}},
 			exited(0, false))
+	case "echo-verbose":
+		events = append(events, stdout(0, strings.Join(cmd[1:], " ")+"\n"),
+			stderr(0, verboseStderrPayload), exited(0, false))
 	case "exit3":
 		events = append(events, exited(3, false))
 	case "exit300":

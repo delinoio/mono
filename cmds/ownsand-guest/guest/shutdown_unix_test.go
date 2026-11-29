@@ -19,9 +19,10 @@ import (
 
 // gatedExec returns a request for a command that prints "ready", waits for
 // the release file and prints "done", and a function that releases it.
-func gatedExec(t *testing.T) (req *ownsandv1.ExecRequest, release func()) {
+func gatedExec(t *testing.T, rig *shutdownRig) (req *ownsandv1.ExecRequest, release func()) {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "release")
+	// The rig joins execs before its state directory is removed.
+	file := filepath.Join(rig.srv.cfg.StateDir, "release")
 	r := execReq(t, "/bin/sh", "-c", `printf ready; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; printf done`)
 	r.Env = map[string]string{"RELEASE": file}
 	release = func() { _ = os.WriteFile(file, nil, 0o600) }
@@ -33,7 +34,7 @@ func gatedExec(t *testing.T) (req *ownsandv1.ExecRequest, release func()) {
 func TestRunWaitsForOpenStreamAfterContextEnds(t *testing.T) {
 	t.Parallel()
 	rig := startShutdownRig(t)
-	req, release := gatedExec(t)
+	req, release := gatedExec(t, rig)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	s := &stream{t: t, s: rig.client.Serve(ctx)}
@@ -70,7 +71,7 @@ func TestRunClosesConnectionsAfterGrace(t *testing.T) { //nolint:paralleltest //
 	// that other tests read.
 	setShutdownGrace(t, 600*time.Millisecond)
 	rig := startShutdownRig(t)
-	req, _ := gatedExec(t) // Never released: the stream outlasts the grace.
+	req, _ := gatedExec(t, rig) // Release at cleanup so the stream outlasts the grace.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	s := &stream{t: t, s: rig.client.Serve(ctx)}
