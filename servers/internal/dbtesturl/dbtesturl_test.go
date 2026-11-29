@@ -85,6 +85,67 @@ func TestChild(t *testing.T) {
 	}
 }
 
+func TestChildQuerySeparators(t *testing.T) {
+	const name = "fixture_test_0011223344556677"
+	for _, transport := range []struct {
+		label     string
+		authority string
+		host      string
+	}{
+		{"TCP", "postgresql://fixture@127.0.0.1:5432", "127.0.0.1"},
+		{"encoded socket", "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql", "/var/run/postgresql"},
+	} {
+		t.Run(transport.label, func(t *testing.T) {
+			for _, tc := range []struct {
+				label     string
+				suffix    string
+				wantQuery string
+				wantApp   string
+			}{
+				{
+					label:     "trailing separator",
+					suffix:    "?dbname=first&database=second&sslmode=disable&application_name=a%26b&",
+					wantQuery: "dbname=first&database=second&sslmode=disable&application_name=a%26b&",
+					wantApp:   "a&b",
+				},
+				{
+					label:     "trailing encoded ampersand",
+					suffix:    "?application_name=a%26",
+					wantQuery: "application_name=a%26&",
+					wantApp:   "a&",
+				},
+				{label: "no query"},
+				{label: "bare question mark", suffix: "?"},
+			} {
+				t.Run(tc.label, func(t *testing.T) {
+					admin := transport.authority + "/postgres" + tc.suffix
+					if _, err := pgconn.ParseConfig(admin); err != nil {
+						t.Fatalf("pgx rejected the admin URL: %v", err)
+					}
+					child, err := Child(admin, name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := transport.authority + "/" + name + "?" + tc.wantQuery + "dbname=" + name
+					if child != want {
+						t.Fatalf("Child() = %q, want %q", child, want)
+					}
+					cfg, err := pgconn.ParseConfig(child)
+					if err != nil {
+						t.Fatalf("pgx rejected the child URL: %v", err)
+					}
+					if cfg.Host != transport.host || cfg.Database != name {
+						t.Errorf("pgx selects host %q and database %q, want host %q and database %q", cfg.Host, cfg.Database, transport.host, name)
+					}
+					if app := cfg.RuntimeParams["application_name"]; tc.wantApp != "" && app != tc.wantApp {
+						t.Errorf("pgx selects application_name %q, want %q", app, tc.wantApp)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestChildHostList(t *testing.T) {
 	const name = "fixture_test_0011223344556677"
 	const settings = "sslmode=require&target_session_attrs=read-write&connect_timeout=5&pool_max_conns=4&application_name=fixture%20test"
