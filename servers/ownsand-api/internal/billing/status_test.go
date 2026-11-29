@@ -669,43 +669,6 @@ func (p *blockingPolls) ListBillingStatusChanges(ctx context.Context, req *conne
 	return p.UsageServiceClient.ListBillingStatusChanges(ctx, req)
 }
 
-// cadenceClock is the fake clock of the poll cadence.
-type cadenceClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *cadenceClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *cadenceClock) Set(now time.Time) {
-	c.mu.Lock()
-	c.now = now
-	c.mu.Unlock()
-}
-
-// cadenceTicker is a maintenance ticker that fires only when the test sends
-// a tick on c. Run calls C when it starts to wait for the next step, so C
-// also tells the test on waiting that the previous step is done.
-type cadenceTicker struct {
-	c       chan time.Time
-	waiting chan struct{}
-	closed  <-chan struct{}
-}
-
-func (k *cadenceTicker) C() <-chan time.Time {
-	select {
-	case k.waiting <- struct{}{}:
-	case <-k.closed:
-	}
-	return k.c
-}
-
-func (k *cadenceTicker) Stop() {}
-
 // receive returns the next value of ch, or fails the test after
 // statusWorkerTimeout.
 func receive[T any](t *testing.T, ch <-chan T, what string) T {
@@ -737,134 +700,94 @@ func startStatusRun(t *testing.T, statuses *billing.Statuses, gate *accountstest
 	})
 }
 
-// TestRunPollCadence checks that consecutive polls start one Poll interval
-// apart: the interval runs from the start of the previous poll and not from
-// its end, and the step that polls is not delayed by one more Tick when the
-// previous poll read the clock a few milliseconds after its step. The test
-// controls the clock of the cadence, the maintenance ticks and the duration
-// of each poll, so the result does not depend on the scheduler: it counts
-// the ticks between the steps that start polls. Polls measured from their
-// end start 6 ticks apart in the slow case, and an interval that waits for
-// the full Poll starts them 5 ticks apart; the expected interval is 4 ticks.
+// TestRunPollCadence controls the clock, the timer and the duration of
+// each poll. Both fast and slow polls leave the next poll due one Poll
+// interval after their start, including when the deadline falls between ticks.
 func TestRunPollCadence(t *testing.T) {
 	t.Parallel()
 	const (
 		poll = 200 * time.Millisecond
 		tick = 50 * time.Millisecond
-		// startLatency is the time between the step that starts a poll and
-		// the poll worker reading the clock for the start of the poll.
-		startLatency = 3 * time.Millisecond
-		polls        = 6
-		ticksPerPoll = int(poll / tick)
 	)
 	for _, tc := range []struct {
-		name string
-		// busyTicks is the number of ticks during which a poll stays in
-		// progress after it calls ListBillingStatusChanges.
-		busyTicks int
+		name     string
+		pollTime time.Duration
 	}{
-		{"fast poll", 0},
-		// A slow poll spans multiple maintenance ticks.
-		{"slow poll", 2},
+		{"fast poll", 3 * time.Millisecond},
+		{"slow poll", 113 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
+			base := time.Date(2026, 11, 6, 9, 0, 0, 3*int(time.Millisecond), time.UTC)
 			f := newStatusFixture(t, base)
 			closed := make(chan struct{})
-			client := &blockingPolls{UsageServiceClient: f.fake.Client(), called: make(chan struct{}), release: make(chan struct{}), closed: closed}
-			ticker := &cadenceTicker{c: make(chan time.Time), waiting: make(chan struct{}), closed: closed}
-			clock := &cadenceClock{now: base}
-			var mu sync.Mutex
-			var started []func()
-			takeStarted := func() []func() {
-				mu.Lock()
-				defer mu.Unlock()
-				s := started
-				started = nil
-				return s
-			}
-
-			timing := billing.StatusTiming{Poll: poll, Tick: tick, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}
-			statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: client, Timing: &timing})
-			billing.SetRunSeamsForTest(statuses, clock.Now, func(d time.Duration) billing.TestStatusTicker {
-				if d != tick {
-					t.Errorf("maintenance ticker interval = %v, want %v", d, tick)
-				}
-				return ticker
-			}, func(poll func()) {
-				mu.Lock()
-				started = append(started, poll)
-				mu.Unlock()
+			client := &blockingPolls{UsageServiceClient: f.fake.Client(), called: make(chan struct{}), release: make(chan struct{}, 1), closed: closed}
+			timer := &fakeReportTimer{fire: make(chan time.Time, 1), resets: make(chan time.Duration, 1)}
+			cadence := &clock{}
+			cadence.Set(base)
+			timing := billing.DefaultStatusTiming()
+			timing.Poll, timing.Tick = poll, tick
+			statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Client: client, Timing: &timing})
+			billing.SetRunSeamsForTest(statuses, cadence.Now, func(time.Duration) billing.TestStatusPollTimer {
+				return timer
 			})
 			startStatusRun(t, statuses, nil)
-			// Cleanups run in reverse order: this one unblocks the fakes
-			// before the worker stops.
 			t.Cleanup(func() { close(closed) })
 
-			// step is the number of ticks sent. The first step of Run runs
-			// before any tick.
-			step := 0
-			advance := func() {
-				t.Helper()
-				step++
-				now := base.Add(time.Duration(step) * tick)
-				clock.Set(now)
-				timer := time.NewTimer(statusWorkerTimeout)
-				defer timer.Stop()
-				select {
-				case ticker.c <- now:
-				case <-timer.C:
-					t.Fatalf("timed out sending tick %d", step)
+			for i := range 6 {
+				receive(t, client.called, "the ListBillingStatusChanges call")
+				start := cadence.Now()
+				if want := base.Add(time.Duration(i) * poll); !start.Equal(want) {
+					t.Fatalf("poll %d started at %v, want %v", i, start, want)
 				}
-				receive(t, ticker.waiting, fmt.Sprintf("the step of tick %d", step))
-			}
-			receive(t, ticker.waiting, "the first step")
-
-			var starts []int // The ticks of the steps that started a poll.
-			for len(starts) < polls {
-				if step > 2*polls*ticksPerPoll {
-					t.Fatalf("%d polls started at ticks %v in %d ticks", len(starts), starts, step)
-				}
-				s := takeStarted()
-				if len(s) == 0 {
-					advance()
-					continue
-				}
-				if len(s) > 1 {
-					t.Fatalf("the step of tick %d started %d polls, want at most 1", step, len(s))
-				}
-				starts = append(starts, step)
-				// The worker reads the clock a little after its step.
-				clock.Set(clock.Now().Add(startLatency))
-				finished := make(chan struct{})
-				go func() {
-					defer close(finished)
-					s[0]()
-				}()
-				receive(t, client.called, "the ListBillingStatusChanges call of the poll")
-				for range tc.busyTicks {
-					advance()
-					if s := takeStarted(); len(s) != 0 {
-						t.Fatalf("the step of tick %d started a poll while the previous one was in progress", step)
-					}
-				}
+				cadence.Advance(tc.pollTime)
 				client.release <- struct{}{}
-				receive(t, finished, "the end of the poll")
-			}
-			for i := 1; i < len(starts); i++ {
-				if got := starts[i] - starts[i-1]; got != ticksPerPoll {
-					t.Fatalf("poll %d started %d ticks (%v) after the previous one, want %d ticks (%v); polls started at ticks %v",
-						i, got, time.Duration(got)*tick, ticksPerPoll, poll, starts)
+				deadline := start.Add(poll)
+				for cadence.Now().Before(deadline) {
+					want := min(tick, deadline.Sub(cadence.Now()))
+					if got := receive(t, timer.resets, "the poll timer reset"); got != want {
+						t.Fatalf("poll %d timer delay = %v, want %v", i, got, want)
+					}
+					cadence.Advance(want)
+					timer.Fire(t)
 				}
 			}
 		})
 	}
 }
 
-// TestRunPollTriggers checks the cases that the poll cadence keeps: the first
-// step polls, a failed poll is retried at the next interval and not at every
-// tick, KickPoll makes the next step poll, and an instance without the lease
-// never polls.
+func TestRunSlowMaintenanceDoesNotDelayPoll(t *testing.T) {
+	t.Parallel()
+	f := newStatusFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))
+	f.addOrg(t, org1)
+	f.clock.Advance(billing.SuspendAfter)
+	timing := billing.DefaultStatusTiming()
+	timing.Tick = 20 * time.Millisecond
+	timing.Poll = 3 * timing.Tick
+	statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: f.fake.Client(), Timing: &timing})
+
+	// Advance commits the suspension and runs this hook before returning.
+	entered, release := make(chan struct{}), make(chan struct{})
+	statuses.OnChange(func() {
+		close(entered)
+		<-release
+	})
+	gate := f.fake.Hold(accountstest.MethodListBillingStatusChanges)
+	startStatusRun(t, statuses, gate)
+	t.Cleanup(func() { close(release) })
+
+	receive(t, entered, "the blocked maintenance step")
+	receive(t, gate.Entered, "the first poll while maintenance is blocked")
+	// Make the maintenance step span several ticks before the first poll
+	// can finish. The second poll must start while the hook is still blocked.
+	<-time.After(3 * timing.Tick)
+	gate.Release()
+	eventually(t, "the second poll while maintenance is blocked", func() bool {
+		return f.fake.Calls(accountstest.MethodListBillingStatusChanges) >= 2
+	})
+}
+
+// TestRunPollTriggers checks the first poll in a lease period, an early
+// poll from KickPoll and the absence of polls without the lease.
 func TestRunPollTriggers(t *testing.T) {
 	t.Parallel()
 	f := newStatusFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))

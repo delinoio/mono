@@ -110,7 +110,7 @@ type Metering struct {
 	rec      *Recorder
 	// newTimer creates the idle timer of the reporter. It is always the real
 	// timer outside tests, which replace it to control when the timer fires.
-	newTimer func(time.Duration) reportTimer
+	newTimer func(time.Duration) workerTimer
 
 	flushMu  sync.Mutex
 	reportMu sync.Mutex
@@ -138,24 +138,22 @@ func New(opts Options) *Metering {
 	return &Metering{
 		db: opts.DB, logger: opts.Logger, now: opts.Now, held: opts.Held, client: opts.Client, statuses: opts.Statuses,
 		timing: timing, metrics: newMetrics(opts.Metrics), rec: NewRecorder(opts.Logger), kick: make(chan struct{}, 1),
-		newTimer: newRealReportTimer,
+		newTimer: newWorkerTimer,
 	}
 }
 
-// reportTimer is the part of time.Timer that the reporter uses. It exists so
-// that a test can decide when the idle timer fires; production code always
-// uses the real timer.
-type reportTimer interface {
+// workerTimer lets tests control when a billing worker timer fires.
+type workerTimer interface {
 	C() <-chan time.Time
 	Stop() bool
 	Reset(d time.Duration) bool
 }
 
-type realReportTimer struct{ *time.Timer }
+type realWorkerTimer struct{ *time.Timer }
 
-func newRealReportTimer(d time.Duration) reportTimer { return realReportTimer{time.NewTimer(d)} }
+func newWorkerTimer(d time.Duration) workerTimer { return realWorkerTimer{time.NewTimer(d)} }
 
-func (t realReportTimer) C() <-chan time.Time { return t.Timer.C }
+func (t realWorkerTimer) C() <-chan time.Time { return t.Timer.C }
 
 // Add records quantity units of meter for the organization at the given
 // time. It only updates memory; Flush writes the counts to Postgres.
