@@ -4,6 +4,7 @@ package billing
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
 func TestNotificationResendRetry(t *testing.T) {
@@ -57,6 +60,83 @@ func TestNotificationResendRetry(t *testing.T) {
 				t.Fatal("retry logged private provider text or a terminal skip")
 			}
 		})
+	}
+}
+
+func TestAutoTopUpShutoffEmailAfterReenable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	account := f.account()
+	f.activate(account)
+	f.enableAutoTopUp(account, 10*usd, 25*usd, 100*usd)
+	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	for range 2 {
+		if !f.deduct(account, usd).AutoTopUpQueued {
+			t.Fatal("automatic top-up was not queued")
+		}
+		if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var id, key string
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id, dedup_key
+		FROM billing_notifications WHERE billing_account_id = $1 AND kind = $2`,
+		account, NotifyAutoTopUpDisabled).Scan(&id, &key); err != nil {
+		t.Fatal(err)
+	}
+
+	admin, owner := f.resendRecipients(account)
+	provider := &notificationProvider{responses: map[string][]providerResponse{
+		key + "/" + admin: {{http.StatusServiceUnavailable, `{"name":"internal_server_error"}`}},
+	}}
+	f.useNotificationProvider(provider)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(id); st.Sent || st.Abandoned || st.Attempts != 1 || !slices.Equal(st.Recipients, []string{owner}) {
+		t.Fatalf("first pass state = %+v", st)
+	}
+
+	f.enableAutoTopUp(account, 10*usd, 25*usd, 100*usd)
+	f.clock.Advance(time.Minute)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(id); !st.Sent || st.Abandoned || st.Attempts != 2 || !slices.Equal(st.Recipients, []string{admin, owner}) {
+		t.Fatalf("retry state = %+v", st)
+	}
+
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	var shutoffKeys []string
+	for _, sentKey := range provider.keys {
+		if strings.HasPrefix(sentKey, key+"/") {
+			shutoffKeys = append(shutoffKeys, sentKey)
+		}
+	}
+	if !slices.Equal(shutoffKeys, []string{key + "/" + admin, key + "/" + owner, key + "/" + admin}) {
+		t.Fatalf("shutoff request keys = %v", shutoffKeys)
+	}
+	for _, recipient := range []string{owner, admin} {
+		var msg struct {
+			Subject string   `json:"subject"`
+			Text    string   `json:"text"`
+			HTML    string   `json:"html"`
+			To      []string `json:"to"`
+		}
+		if err := json.Unmarshal(provider.accepted[key+"/"+recipient].payload, &msg); err != nil {
+			t.Fatalf("decode %s email: %v", recipient, err)
+		}
+		if msg.Subject != "Delino turned off automatic top-up" || !slices.Equal(msg.To, []string{recipient + "@example.com"}) {
+			t.Fatalf("unexpected subject or address for %s: %q, %v", recipient, msg.Subject, msg.To)
+		}
+		for _, body := range []string{msg.Text, msg.HTML} {
+			if !strings.Contains(body, "Delino turned off automatic top-up after 2 consecutive failures.") ||
+				!strings.Contains(body, "If automatic top-up is still off, turn it on again.") {
+				t.Fatalf("email for %s lacks historical or conditional copy: %s", recipient, body)
+			}
+		}
 	}
 }
 

@@ -611,8 +611,8 @@ func noticeLines(n notification) []string {
 		}
 	case NotifyAutoTopUpDisabled:
 		return []string{
-			"Automatic top-up failed 2 times in a row and is now turned off.",
-			"Check the payment method of the subscription and turn automatic top-up on again.",
+			"Delino turned off automatic top-up after 2 consecutive failures.",
+			"Check the payment method of the subscription. If automatic top-up is still off, turn it on again.",
 		}
 	case NotifyLowBalance:
 		return []string{
