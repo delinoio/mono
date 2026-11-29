@@ -74,6 +74,7 @@ import {
   linkedSetupTransport,
   SETUP_GUIDANCE_FIXTURE,
   setupWithGitHubInstallations,
+  setupWithLinkRefresh,
 } from "./setup-guidance-fixture.ts";
 
 import {
@@ -372,6 +373,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   }
 
   switch (setup) {
+    case "link-refresh": {
+      const { transport, ...fixture } = setupWithLinkRefresh(
+        createSettingsMock(options),
+      );
+      window.sandrunSetupLinkRefreshFixture = fixture;
+      return transport;
+    }
     case "inactive-github":
       return setupWithGitHubInstallations(createSettingsMock(options), {
         continuation: GitHubInstallationState.DELETED,

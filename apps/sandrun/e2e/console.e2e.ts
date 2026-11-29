@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
+import { Code } from "@connectrpc/connect";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import {
   DELETION_RUNNER_ID,
@@ -1579,6 +1580,76 @@ describe("setup with an invalid OwnSand link", () => {
     ).toHaveAttribute("href", integrationsPath);
     await app.screenshot("invalid-ownsand-overview");
   });
+
+  for (const error of [Code.NotFound, Code.PermissionDenied]) {
+    test(`hides stale OwnSand setup guidance after ${Code[error]}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "link-refresh");
+        return null;
+      }, SETUP_GUIDANCE_FIXTURE);
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(organizationPath);
+
+      const checklist = screen.getByRole("region", "Set up SandRun");
+      const banner = screen.getByRole("alert", "OwnSand link");
+      const pool = screen.getByRole("region", "Device pool");
+      const replaceKey = "Replace OwnSand API key";
+      await expect(checklist.getByRole("link", replaceKey)).toBeVisible();
+      await expect(banner).toBeVisible();
+
+      await browser.evaluate((code) => {
+        window.sandrunSetupLinkRefreshFixture!.setLinkError(code);
+        // Age the cached lookup and trigger React Query's tab-focus refresh.
+        const now = Date.now;
+        Date.now = () => now() + 10_001;
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: "hidden",
+        });
+        window.dispatchEvent(new Event("visibilitychange"));
+        Reflect.deleteProperty(document, "visibilityState");
+        window.dispatchEvent(new Event("visibilitychange"));
+        return null;
+      }, error);
+
+      const poolError = pool.getByRole("alert");
+      await expect(poolError).toContainText("Could not load the OwnSand link.");
+      await expect(checklist).toBeHidden();
+      await expect(banner).toBeHidden();
+      await app.screenshot(`ownsand-${Code[error]}-overview`);
+
+      await screen.getByRole("link", "Runners").tap();
+      await expect(
+        screen.getByText("Runners start for waiting requests", {
+          exact: false,
+        }),
+      ).toBeVisible();
+      await expect(screen.getByRole("link", replaceKey)).toBeHidden();
+      await expect(banner).toBeHidden();
+      await app.screenshot(`ownsand-${Code[error]}-runners`);
+
+      await screen.getByRole("link", "Overview").tap();
+      await expect(poolError).toBeVisible();
+      await browser.evaluate(() => {
+        window.sandrunSetupLinkRefreshFixture!.setLinkError();
+        return null;
+      });
+      await pool.getByRole("button", "Try again").tap();
+
+      await expect(poolError).toBeHidden();
+      await expect(checklist.getByRole("link", replaceKey)).toBeVisible();
+      await expect(banner).toBeVisible();
+      await app.screenshot(`ownsand-${Code[error]}-recovered`);
+
+      await screen.getByRole("link", "Runners").tap();
+      await expect(screen.getByRole("link", replaceKey)).toBeVisible();
+    });
+  }
 
   test("opens the organization's Integrations from empty Runners", async ({
     app,
