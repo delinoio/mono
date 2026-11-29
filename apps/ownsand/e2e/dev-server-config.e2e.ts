@@ -8,11 +8,15 @@ import { expect } from "e2e";
 import { rsbuildBin } from "./rsbuild-bin.ts";
 
 describe("development server configuration", () => {
-  for (const [name, value] of [
-    ["PUBLIC_API_ORIGIN", "https://@api.invalid.test"],
-    ["PUBLIC_LOGTO_ENDPOINT", "https://log\nto.invalid.test"],
+  const authorityError = "must use an authority without @, tabs or line breaks";
+  const portError = "must specify a port after the colon";
+  for (const [name, value, message] of [
+    ["PUBLIC_API_ORIGIN", "https://@api.invalid.test", authorityError],
+    ["PUBLIC_LOGTO_ENDPOINT", "https://log\nto.invalid.test", authorityError],
+    ["PUBLIC_API_ORIGIN", " https://api.invalid.test:/ ", portError],
+    ["PUBLIC_LOGTO_ENDPOINT", "https://[::1]:", portError],
   ] as const) {
-    test(`rejects a malformed authority in ${name} before listening`, () => {
+    test(`rejects ${JSON.stringify(value)} in ${name} before listening`, () => {
       const result = spawnSync(
         process.execPath,
         [rsbuildBin, "dev", "--no-env", "--host", "127.0.0.1", "--port", "0"],
@@ -33,9 +37,8 @@ describe("development server configuration", () => {
 
       const output = result.stdout + result.stderr;
       expect(result.status, output).toBe(1);
-      expect(output).toContain(
-        `${name} must use an authority without @, tabs or line breaks`,
-      );
+      expect(output).toContain(`${name} ${message}`);
+      expect(output).not.toContain(value.trim());
       expect(output).not.toContain("invalid.test");
       expect(output).not.toContain("Local:");
     });

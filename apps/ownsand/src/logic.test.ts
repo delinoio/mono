@@ -253,6 +253,8 @@ describe("console configuration", () => {
     ["https://api.example.test", "https://api.example.test"],
     ["https://api.example.test/", "https://api.example.test"],
     ["http://127.0.0.1:18300/", "http://127.0.0.1:18300"],
+    ["http://[::1]", "http://[::1]"],
+    [" \thttp://[::1]:18300/ \n", "http://[::1]:18300"],
     ["HTTPS://api.example.test", "https://api.example.test"],
     ["  https://api.example.test/  ", "https://api.example.test"],
   ])("accepts the origin %s", (value, origin) => {
