@@ -666,6 +666,74 @@ describe("mock idempotent createSandbox", () => {
   const timestampNs = ({ seconds, nanos }: Timestamp) =>
     seconds * 1_000_000_000n + BigInt(nanos);
 
+  test("charges each reservation once in device list and detail", async () => {
+    const transport = createMockTransport();
+    const devices = createClient(DeviceService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+    const deviceId = MOCK_IDS.buildBox;
+    const readAllocation = async () => {
+      const { devices: list } = await devices.listDevices({ organizationId });
+      for (const device of list) {
+        const detail = await devices.getDevice({
+          organizationId,
+          deviceId: device.deviceId,
+        });
+        expect(detail.device?.allocation).toEqual(device.allocation);
+      }
+      return list.map((device) => device.allocation);
+    };
+    const before = await readAllocation();
+    expect(before[0]).toMatchObject({
+      vcpuTotalCount: 10n,
+      memoryMib: 20480n,
+      diskGib: 80n,
+    });
+
+    const params = {
+      ...request(uuidV7()),
+      placement: { deviceId },
+      resources: {
+        vcpuCount: 2147483647,
+        memoryMib: 9007199254740993n,
+        diskGib: 17n,
+      },
+    };
+    const first = await sandboxes.createSandbox(params);
+    const afterCreate = await readAllocation();
+    expect(afterCreate[0]).toMatchObject({
+      vcpuCount: 2147483647,
+      vcpuTotalCount: 2147483657n,
+      memoryMib: 9007199254761473n,
+      diskGib: 97n,
+    });
+    expect(afterCreate[1]).toEqual(before[1]);
+
+    await expect(sandboxes.createSandbox(params)).resolves.toEqual(first);
+    expect(await readAllocation()).toEqual(afterCreate);
+
+    const target = { organizationId, sandboxId: first.sandbox!.sandboxId };
+    const deleted = await sandboxes.deleteSandbox(target);
+    expect(await readAllocation()).toEqual(before);
+
+    await expect(sandboxes.deleteSandbox(target)).resolves.toEqual(deleted);
+    expect((await sandboxes.createSandbox(params)).sandbox).toEqual(
+      deleted.sandbox,
+    );
+    expect(await readAllocation()).toEqual(before);
+
+    await sandboxes.deleteSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.pausedSandbox,
+    });
+    const afterSeedDelete = await readAllocation();
+    expect(afterSeedDelete[0]).toMatchObject({
+      vcpuTotalCount: 8n,
+      memoryMib: 16384n,
+      diskGib: 60n,
+    });
+    expect(afterSeedDelete[1]).toEqual(before[1]);
+  });
+
   test("keeps the full subsecond deadlines on replay", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(1_750_000_000_999);

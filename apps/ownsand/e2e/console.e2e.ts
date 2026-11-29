@@ -519,6 +519,77 @@ describe("sandboxes", () => {
     await expect(screen.getByRole("button", "Show more")).toBeHidden();
   });
 
+  test("refreshes device allocation after creating and deleting a sandbox", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/devices`);
+
+    const checkAllocation = async (
+      vcpu: number,
+      memory: number,
+      disk: number,
+      phase: string,
+    ) => {
+      const table = screen.getByRole("region", "Device list");
+      for (const value of [
+        `${vcpu} of 24 (16 × 1.5)`,
+        `${memory} GiB of 64 GiB`,
+        `${disk} of 500 GiB`,
+      ]) {
+        await expect(
+          table.getByRole("cell", value, { exact: true }),
+        ).toBeVisible();
+      }
+      await expect(
+        table.getByRole("cell", "20 of 0 GiB", { exact: true }),
+      ).toBeVisible();
+      await app.screenshot(`device-allocation-list-${phase}`);
+
+      await table.getByRole("link", "build-box-1").tap();
+      await expect(
+        screen.getByText(`${vcpu} vCPU · ${memory} GiB · ${disk} GiB disk`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await app.screenshot(`device-allocation-detail-${phase}`);
+    };
+    await checkAllocation(10, 20, 80, "before-create");
+
+    await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+    await screen.getByRole("button", "Create sandbox").tap();
+    const dialog = screen.getByRole("dialog", "Create a sandbox");
+    await dialog.getByLabel("vCPUs").fill("3");
+    await dialog.getByLabel("Memory (MiB)").fill("2048");
+    await dialog.getByLabel("Disk (GiB)").fill("17");
+    await dialog.getByRole("combobox", "Device").tap();
+    await screen.getByRole("option", /build-box-1/).tap();
+    await dialog.getByRole("button", "Create").tap();
+    await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+    const sandboxPath = await browser.evaluate(() => location.pathname);
+
+    await screen.getByRole("link", "Devices", { exact: true }).tap();
+    await checkAllocation(13, 22, 97, "after-create");
+    await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+    await browser.locator(`a[href="${sandboxPath}"]`).tap();
+    await screen.getByRole("button", "Delete", { exact: true }).tap();
+    await screen
+      .getByRole("alertdialog", "Delete this sandbox?")
+      .getByRole("button", "Delete sandbox")
+      .tap();
+    await expect(
+      screen.getByText("Deleted by a caller", { exact: true }),
+    ).toBeVisible();
+
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+    await screen.getByRole("link", "Devices", { exact: true }).tap();
+    await expect(browser).toHaveURL(`/orgs/${ACME}/devices`);
+    await checkAllocation(10, 20, 80, "after-delete");
+  });
+
   test("shows a field error when the sandbox disk exceeds 8589934591 GiB", async ({
     app,
     screen,
