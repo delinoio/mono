@@ -36,20 +36,14 @@ export interface PermissionActions {
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
 }
 
-/** Raw agent JSON, shown as text and never interpreted. */
+/** Raw agent JSON, shown as supplied to preserve numeric tokens. */
 function RawJson({ label, json }: { label: string; json: string }) {
   if (json === "") return null;
-  let text = json;
-  try {
-    text = JSON.stringify(JSON.parse(json), null, 2);
-  } catch {
-    // Not JSON: show the text as it is.
-  }
   return (
     <div className="raw-json">
       <p className="raw-json-label">{label}</p>
       <pre className="code-block">
-        <code>{text}</code>
+        <code>{json}</code>
       </pre>
     </div>
   );

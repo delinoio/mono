@@ -674,7 +674,11 @@ describe("chat view", () => {
     });
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(within(transcript).getByText(/"used": 1200/)).toBeTruthy();
+    expect(
+      within(transcript).getByText(
+        '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
+      ),
+    ).toBeTruthy();
   });
 
   test("answers a permission request with one button per option", async () => {

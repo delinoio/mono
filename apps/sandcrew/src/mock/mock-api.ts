@@ -583,10 +583,18 @@ export function createMockTransport(
         },
       },
       {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: "tool-2",
+          rawOutput: '{"result":<em>File saved</em>}',
+        },
+      },
+      {
         case: "unknownUpdate",
         value: {
           sessionUpdate: "usage_update",
-          rawJson: '{"sessionUpdate":"usage_update","used":1200}',
+          rawJson:
+            '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
         },
       },
       {
