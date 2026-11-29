@@ -43,7 +43,7 @@ const defaultPathExt = ".com;.exe;.bat;.cmd"
 // absolute path.
 func lookPathIn(name string, env []string) (string, error) {
 	pathValue, _ := envValue(env, pathEnvKey, envKeyFold)
-	pathExt, ok := envValue(env, "PATHEXT", envKeyFold)
+	pathExt, ok := envValue(env, pathExtEnvKey, envKeyFold)
 	if !ok || pathExt == "" {
 		pathExt = defaultPathExt
 	}
