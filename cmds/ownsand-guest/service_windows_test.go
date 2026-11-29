@@ -142,3 +142,45 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 		t.Fatalf("the new active log is not empty: %v, %v", st, err)
 	}
 }
+
+// TestFlushFixedVolumesOnWindows needs an elevated Windows guest with a
+// separate fixed volume mounted only at the directory named in the environment.
+func TestFlushFixedVolumesOnWindows(t *testing.T) {
+	mount := os.Getenv("OWNSAND_TEST_WINDOWS_MOUNT_ONLY_VOLUME")
+	if mount == "" {
+		t.Skip("set OWNSAND_TEST_WINDOWS_MOUNT_ONLY_VOLUME to an NTFS volume mount directory")
+	}
+	volumePath := func(mount string) string {
+		t.Helper()
+		root, err := windows.UTF16PtrFromString(strings.TrimSuffix(mount, `\`) + `\`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var path [windows.MAX_PATH]uint16
+		if err := windows.GetVolumeNameForVolumeMountPoint(root, &path[0], uint32(len(path))); err != nil {
+			t.Fatalf("get volume GUID path for %s: %v", mount, err)
+		}
+		return strings.ToLower(strings.TrimSuffix(windows.UTF16ToString(path[:]), `\`))
+	}
+
+	lettered, mountOnly := volumePath(os.Getenv("SystemDrive")), volumePath(mount)
+	if lettered == mountOnly {
+		t.Fatal("the system drive and mount directory must refer to separate volumes")
+	}
+	calls := map[string]int{lettered: 0, mountOnly: 0}
+	if err := flushFixedVolumes(listVolumes, func(path string) error {
+		key := strings.ToLower(path)
+		if _, ok := calls[key]; !ok {
+			return nil
+		}
+		calls[key]++
+		return flushVolume(path)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for path, count := range calls {
+		if count != 1 {
+			t.Errorf("flushed %s %d times, want 1", path, count)
+		}
+	}
+}

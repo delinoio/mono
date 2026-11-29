@@ -4,9 +4,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -97,34 +97,43 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 // volume. It needs administrator rights; the guest helper service runs as
 // LocalSystem, and so do its execs.
 func runFlushVolumes() int {
-	mask, err := windows.GetLogicalDrives()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ownsand-guest: list volumes:", err)
-		return 1
-	}
-	failed := 0
-	for i := range 26 {
-		if mask&(1<<i) == 0 {
-			continue
-		}
-		root := string(rune('A'+i)) + `:\`
-		rootp, err := windows.UTF16PtrFromString(root)
-		if err != nil || windows.GetDriveType(rootp) != windows.DRIVE_FIXED {
-			continue
-		}
-		if err := flushVolume(strings.TrimSuffix(root, `\`)); err != nil {
-			fmt.Fprintf(os.Stderr, "ownsand-guest: flush %s: %v\n", root, err)
-			failed++
-		}
-	}
-	if failed > 0 {
+	if err := flushFixedVolumes(listVolumes, flushVolume); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return 0
 }
 
-func flushVolume(drive string) error {
-	p, err := windows.UTF16PtrFromString(`\\.\` + drive)
+func listVolumes() (volumes []guestVolume, err error) {
+	var name [windows.MAX_PATH]uint16
+	search, err := windows.FindFirstVolume(&name[0], uint32(len(name)))
+	if err != nil {
+		return nil, fmt.Errorf("find first volume: %w", err)
+	}
+	defer func() {
+		if closeErr := windows.FindVolumeClose(search); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close volume search: %w", closeErr))
+		}
+	}()
+
+	for {
+		// GetDriveType expects the trailing backslash on the volume GUID path.
+		volumes = append(volumes, guestVolume{
+			guidPath: windows.UTF16ToString(name[:]),
+			fixed:    windows.GetDriveType(&name[0]) == windows.DRIVE_FIXED,
+		})
+		err := windows.FindNextVolume(search, &name[0], uint32(len(name)))
+		if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+			return volumes, nil
+		}
+		if err != nil {
+			return volumes, fmt.Errorf("find next volume: %w", err)
+		}
+	}
+}
+
+func flushVolume(devicePath string) error {
+	p, err := windows.UTF16PtrFromString(devicePath)
 	if err != nil {
 		return err
 	}
