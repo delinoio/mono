@@ -49,15 +49,19 @@ function FilteredList({ initialItems }: { initialItems: Item[] }) {
 function UserProfile() {
   // JSON.parse runs only on initial render
   const [settings, setSettings] = useState(() => {
-    const stored = localStorage.getItem('settings')
-    return stored ? JSON.parse(stored) : {}
+    try {
+      const stored = localStorage.getItem('settings')
+      return stored ? JSON.parse(stored) : {}
+    } catch {
+      return {}
+    }
   })
   
   return <SettingsForm settings={settings} onChange={setSettings} />
 }
 ```
 
-The lazy initializer runs during the component's initial render. When the component is server-rendered, that render happens on the server, where `localStorage` does not exist, so the initializer throws. Even where `localStorage` exists, reading it during the first render can make the first client render differ from the server HTML.
+The lazy initializer runs during the component's initial render. If `localStorage` is unavailable on the server, the initializer uses empty settings. If the first client render reads saved settings, its output can differ from the server HTML.
 
 **Correct (server-rendered: deterministic first render, saved settings loaded after hydration):**
 

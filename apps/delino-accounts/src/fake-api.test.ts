@@ -3,7 +3,10 @@ import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
-import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
+import {
+  BillingUsageService,
+  Meter,
+} from "@delino/accounts-protos/v1/usage_pb";
 import {
   ACCOUNT_ID,
   addInvoices,
@@ -216,6 +219,63 @@ describe("fake billing history pagination", () => {
 
     const fresh = await usage.listUsageSummary(request);
     expect(fresh).toEqual(first);
+  });
+
+  test.each([
+    { year: 1999, month: 1, message: "year must be 2000 to 9999" },
+    { year: 10000, month: 1, message: "year must be 2000 to 9999" },
+    { year: 2026, month: 0, message: "month must be 1 to 12" },
+    { year: 2026, month: 13, message: "month must be 1 to 12" },
+    { year: 1999, month: 0, message: "year must be 2000 to 9999" },
+  ])(
+    "ListUsageSummary rejects year $year and month $month",
+    async ({ year, month, message }) => {
+      const { transport } = createFakeApi({ usageMonth: DECEMBER });
+      const usage = createClient(BillingUsageService, transport);
+      const error = await rejection(
+        usage.listUsageSummary({ billingAccountId: ACCOUNT_ID, year, month }),
+      );
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe(message);
+    },
+  );
+
+  test.each([
+    { year: 2000, month: 1 },
+    { year: 9999, month: 12 },
+  ])(
+    "ListUsageSummary accepts year $year and month $month with no usage",
+    async (month) => {
+      const { transport } = createFakeApi({ usageMonth: DECEMBER });
+      const usage = createClient(BillingUsageService, transport);
+      const summary = await usage.listUsageSummary({
+        billingAccountId: ACCOUNT_ID,
+        ...month,
+      });
+      expect(summary.rows).toEqual([]);
+      expect(summary.totalAmountUsdMicros).toBe(0n);
+      expect(summary.nextPageToken).toBe("");
+    },
+  );
+
+  test("ListUsageSummary returns both seeded rows and the full-month total", async () => {
+    const { transport } = createFakeApi({ usageMonth: DECEMBER });
+    const usage = createClient(BillingUsageService, transport);
+    const summary = await usage.listUsageSummary({
+      billingAccountId: ACCOUNT_ID,
+      ...DECEMBER,
+    });
+    expect(
+      summary.rows.map(({ meter, amountUsdMicros }) => ({
+        meter,
+        amountUsdMicros,
+      })),
+    ).toEqual([
+      { meter: Meter.OWNSAND_RELAY_EGRESS, amountUsdMicros: 4_567n },
+      { meter: Meter.OWNSAND_CLASS_A_RPC, amountUsdMicros: 1_250_000n },
+    ]);
+    expect(summary.totalAmountUsdMicros).toBe(1_254_567n);
+    expect(summary.nextPageToken).toBe("");
   });
 
   test("ListUsageSummary uses the current UTC month on each request by default", async () => {

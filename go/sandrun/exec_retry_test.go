@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -130,6 +134,76 @@ func requireExecRetryError(t *testing.T, err error, id string, stdout, stderr in
 			err, id, stdout, stderr, started)
 	}
 	return se
+}
+
+func TestExecCancelAndReplay(t *testing.T) {
+	const execID = "exec"
+	const output = "hello\nworld\n"
+	for _, tc := range []struct {
+		name   string
+		first  string
+		replay string
+	}{
+		{name: "split stdout", first: "hello\n", replay: "world\n"},
+		{name: "coalesced stdout", first: output},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantOffset := int64(len(tc.first))
+			attachEvents := []*sandrunv1.DevSessionExecEvent{retryStarted}
+			if tc.replay != "" {
+				attachEvents = append(attachEvents, execRetryStdout(wantOffset, tc.replay))
+			}
+			streams := [][]*sandrunv1.DevSessionExecEvent{
+				{retryStarted, execRetryStdout(0, tc.first)},
+				append(attachEvents, retryExited),
+			}
+			c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+				if index >= len(streams) {
+					return connect.NewError(connect.CodeInternal, errors.New("unexpected extra exec request"))
+				}
+				for _, ev := range streams[index] {
+					if err := send(ev); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var accepted collected
+			res, err := c.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"true"}, OnEvent: func(ev ExecEvent) error {
+				_ = accepted.on(ev)
+				if ev.Kind == ExecEventStdout {
+					cancel()
+				}
+				return nil
+			}})
+			se := requireExecRetryError(t, err, execID, wantOffset, 0, true)
+			if res != nil || !errors.Is(se, context.Canceled) {
+				t.Fatalf("result = %+v, error = %v, want nil result and wrapped context.Canceled", res, err)
+			}
+			if accepted.started != 1 || accepted.stdout.String() != tc.first {
+				t.Fatalf("exec starts = %d, stdout = %q, want 1 start and %q", accepted.started, accepted.stdout.String(), tc.first)
+			}
+
+			var replayed collected
+			res, err = c.AttachExec(t.Context(), AttachParams{
+				ExecID: se.ExecID, StdoutOffset: se.StdoutOffset, StderrOffset: se.StderrOffset, OnEvent: replayed.on,
+			})
+			if err != nil || res == nil || res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 0 ||
+				res.StdoutOffset != int64(len(output)) || res.StderrOffset != 0 || res.Incomplete {
+				t.Fatalf("attach result = %+v, error = %v, want exit code 0 and complete output at offsets (%d, 0)", res, err, len(output))
+			}
+			if replayed.started != 0 || replayed.stdout.String() != tc.replay || accepted.stdout.String()+replayed.stdout.String() != output {
+				t.Fatalf("attach starts = %d, stdout = %q, want 0 starts and %q after %q", replayed.started, replayed.stdout.String(), tc.replay, accepted.stdout.String())
+			}
+			wantCalls := []execRetryCall{{initial: true, id: execID}, {id: execID, stdout: wantOffset, stderr: 0}}
+			if calls := f.calls(); !slices.Equal(calls, wantCalls) {
+				t.Fatalf("calls = %+v, want %+v", calls, wantCalls)
+			}
+		})
+	}
 }
 
 func TestExecRetryBudgetWithoutProgress(t *testing.T) {
@@ -254,6 +328,148 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 			t.Logf("stalled attach stopped in %s with error %v", time.Since(start), se.Err)
 		})
 	}
+}
+
+func TestExecRetryBudgetAtDispatch(t *testing.T) {
+	const (
+		budget      = time.Second
+		execID      = "exec"
+		stdout      = 11
+		stderr      = 3
+		wireMessage = "the first attach was unavailable"
+	)
+	rejected := errors.New("sink rejected output")
+	for _, tc := range []struct {
+		name         string
+		event        *sandrunv1.DevSessionExecEvent
+		admit        bool
+		cancelCaller bool
+		callbackErr  error
+	}{
+		{name: "late exit", event: retryExited},
+		{name: "late start", event: retryStarted},
+		{name: "late output", event: execRetryStdout(stdout, "abc")},
+		{name: "caller canceled after recovery expired", event: retryExited, cancelCaller: true},
+		{name: "admitted output accepted after deadline", event: execRetryStdout(stdout, "abc"), admit: true},
+		{name: "admitted output rejected after deadline", event: execRetryStdout(stdout, "abc"), admit: true, callbackErr: rejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var attachCtx context.Context
+				frames := []proto.Message{
+					&sandrunv1.AttachDevSessionExecResponse{Event: retryKeepalive},
+					&sandrunv1.AttachDevSessionExecResponse{Event: tc.event},
+				}
+				beforePayload := func() {
+					<-attachCtx.Done()
+					if tc.cancelCaller {
+						cancel()
+					}
+				}
+				if tc.admit {
+					frames = append(frames, &sandrunv1.AttachDevSessionExecResponse{Event: retryExited})
+					beforePayload = nil
+				}
+				body := &countedExecRetryBody{connectTestBody: newConnectTestBody(t, beforePayload, frames...)}
+				_, handler := sandrunv1connect.NewDevSessionServiceHandler(&execRetryFixture{
+					step: func(context.Context, int, func(*sandrunv1.DevSessionExecEvent) error) error {
+						return connect.NewError(connect.CodeUnavailable, errors.New(wireMessage))
+					},
+				})
+				requests := 0
+				client, err := New(Options{
+					BaseURL: "http://127.0.0.1:18400",
+					APIKey:  sandruntest.DefaultAPIKey,
+					HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+						defer req.Body.Close()
+						requests++
+						if req.URL.Path != sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure {
+							t.Errorf("RPC path = %q, want AttachDevSessionExec", req.URL.Path)
+						}
+						switch requests {
+						case 1:
+							recorder := httptest.NewRecorder()
+							handler.ServeHTTP(recorder, req)
+							return recorder.Result(), nil
+						case 2:
+							attachCtx = req.Context()
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+								Body:       body,
+							}, nil
+						default:
+							t.Error("unexpected extra attach")
+							return nil, errors.New("unexpected extra attach")
+						}
+					})},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.timing.retryBudget = budget
+				var events []ExecEvent
+				result, err := client.AttachExec(ctx, AttachParams{
+					ExecID: execID, StdoutOffset: stdout, StderrOffset: stderr,
+					OnEvent: func(ev ExecEvent) error {
+						events = append(events, ev)
+						if tc.admit {
+							time.Sleep(budget)
+						}
+						return tc.callbackErr
+					},
+				})
+				if requests != 2 || body.closes != 1 {
+					t.Errorf("RPCs = %d, body closes = %d, want 2 RPCs and 1 close", requests, body.closes)
+				}
+				if !tc.admit {
+					if len(events) != 0 || body.payload.Len() != 0 {
+						t.Errorf("callbacks = %d, unread payload = %d, want no callbacks and a complete read", len(events), body.payload.Len())
+					}
+				} else if len(events) != 1 || events[0].Kind != ExecEventStdout || events[0].Offset != stdout || string(events[0].Data) != "abc" {
+					t.Errorf("events = %+v, want stdout at offset %d", events, stdout)
+				}
+				if tc.admit && tc.callbackErr == nil {
+					if err != nil || result == nil || result.Kind != ExecResultExited || result.StdoutOffset != stdout+3 || result.StderrOffset != stderr {
+						t.Fatalf("result = %+v, error = %v, want exit with acknowledged output", result, err)
+					}
+					return
+				}
+				if result != nil {
+					t.Fatalf("result = %+v, want nil", result)
+				}
+				se := requireExecRetryError(t, err, execID, stdout, stderr, false)
+				switch {
+				case tc.cancelCaller:
+					if se.Err != context.Canceled {
+						t.Fatalf("error = %v, want caller cancellation", se.Err)
+					}
+				case tc.callbackErr != nil:
+					if se.Err != tc.callbackErr {
+						t.Fatalf("error = %v, want %v", se.Err, tc.callbackErr)
+					}
+				default:
+					var wireErr *connect.Error
+					if ctx.Err() != nil || !errors.As(se.Err, &wireErr) || !connect.IsWireError(wireErr) ||
+						wireErr.Code() != connect.CodeUnavailable || wireErr.Message() != wireMessage {
+						t.Fatalf("caller = %v, error = %v, want active caller and original Unavailable status", ctx.Err(), se.Err)
+					}
+				}
+			})
+		})
+	}
+}
+
+type countedExecRetryBody struct {
+	*connectTestBody
+	closes int
+}
+
+func (body *countedExecRetryBody) Close() error {
+	body.closes++
+	return body.connectTestBody.Close()
 }
 
 func TestExecRetryBudgetBoundsBackoff(t *testing.T) {

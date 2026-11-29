@@ -212,17 +212,16 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 		t.FailNow()
 	}
 
-	// A fresh session can take the same lock while both pooled sessions are
-	// still checked out. All dedicated sessions must leave PostgreSQL.
+	// All dedicated sessions must leave PostgreSQL. After a client deadline,
+	// closing the stalled observer connection returns before its backend
+	// leaves: the backend stays queued for the row lock, takes the lock when
+	// the holder rolls back and holds it until it finishes the statement.
+	// Probe the lock only after every dedicated session has disconnected.
 	checker, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
 	if err != nil {
 		t.Fatal("connect fixture cleanup checker")
 	}
 	defer closeFixtureLockConn(t, checker)
-	var id int
-	if err := checker.QueryRow(ctx, lockRow+" NOWAIT").Scan(&id); err != nil || id != 1 {
-		t.Fatalf("lock probe row after cleanup: id = %d, error = %v", id, err)
-	}
 	testenv.Eventually(t, "dedicated holder and observers to disconnect", func() bool {
 		var count int
 		if err := checker.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
@@ -232,4 +231,10 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 		}
 		return count == 0
 	})
+	// A fresh session can take the same lock while both pooled sessions are
+	// still checked out.
+	var id int
+	if err := checker.QueryRow(ctx, lockRow+" NOWAIT").Scan(&id); err != nil || id != 1 {
+		t.Fatalf("lock probe row after cleanup: id = %d, error = %v", id, err)
+	}
 }

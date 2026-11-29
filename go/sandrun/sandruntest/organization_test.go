@@ -3,6 +3,7 @@
 package sandruntest_test
 
 import (
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -13,6 +14,96 @@ import (
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
+
+func TestListOrganizationsContinuation(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		count     int
+		size      int32
+		deleted   []int
+		wantPages [][]int
+	}{
+		{"stable list", 4, 2, nil, [][]int{{2, 3}}},
+		{"earlier row deleted", 4, 2, []int{0}, [][]int{{2, 3}}},
+		{"cursor row deleted", 3, 1, []int{0}, [][]int{{1}, {2}}},
+		{"entire first page deleted", 3, 2, []int{0, 1}, [][]int{{2}}},
+		{"all later rows deleted", 4, 2, []int{2, 3}, [][]int{{}}},
+		{"all rows deleted", 3, 2, []int{0, 1, 2}, [][]int{{}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := sandruntest.New()
+			t.Cleanup(server.Close)
+			names := []string{"A", "B", "C", "D"}
+			var ids []string
+			for _, name := range names[:tt.count] {
+				ids = append(ids, server.AddOrganization(name).GetOrganizationId())
+			}
+			client, err := sandrun.New(sandrun.Options{BaseURL: server.URL, APIKey: server.AccessToken})
+			if err != nil {
+				t.Fatal(err)
+			}
+			orgs := client.Organizations()
+			expectPage := func(token string, wantIDs []string, wantNext bool) string {
+				t.Helper()
+				res, err := orgs.ListOrganizations(t.Context(), connect.NewRequest(&sandrunv1.ListOrganizationsRequest{
+					PageSize: tt.size, PageToken: token,
+				}))
+				if err != nil {
+					t.Fatalf("list organizations: %v", err)
+				}
+				var gotIDs []string
+				for _, org := range res.Msg.GetOrganizations() {
+					gotIDs = append(gotIDs, org.GetOrganizationId())
+				}
+				if !slices.Equal(gotIDs, wantIDs) {
+					t.Errorf("organization IDs = %v, want %v", gotIDs, wantIDs)
+				}
+				next := res.Msg.GetNextPageToken()
+				if (next != "") != wantNext {
+					t.Fatalf("next page token = %q, want nonempty = %t", next, wantNext)
+				}
+				return next
+			}
+
+			token := expectPage("", ids[:tt.size], true)
+			for _, index := range tt.deleted {
+				if _, err := orgs.DeleteOrganization(t.Context(), connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{
+					OrganizationId: ids[index],
+				})); err != nil {
+					t.Fatalf("delete organization %s: %v", ids[index], err)
+				}
+			}
+			for i, indexes := range tt.wantPages {
+				var wantIDs []string
+				for _, index := range indexes {
+					wantIDs = append(wantIDs, ids[index])
+				}
+				token = expectPage(token, wantIDs, i+1 < len(tt.wantPages))
+			}
+		})
+	}
+}
+
+func TestListOrganizationsRejectsLegacyOffset(t *testing.T) {
+	t.Parallel()
+
+	server := sandruntest.New()
+	t.Cleanup(server.Close)
+	server.AddOrganization("A")
+	server.AddOrganization("B")
+	client, err := sandrun.New(sandrun.Options{BaseURL: server.URL, APIKey: server.AccessToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Organizations().ListOrganizations(t.Context(), connect.NewRequest(&sandrunv1.ListOrganizationsRequest{
+		PageSize: 1, PageToken: "1",
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("legacy offset error = %v, want InvalidArgument", err)
+	}
+}
 
 func TestUpdateOrganizationSettings(t *testing.T) {
 	limitMask := &fieldmaskpb.FieldMask{Paths: []string{"max_dev_sessions_per_user"}}

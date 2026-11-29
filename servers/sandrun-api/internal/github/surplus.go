@@ -4,6 +4,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
 const (
@@ -66,14 +70,49 @@ func (l *Layer) CheckSurplusOnce(ctx context.Context) {
 	}
 }
 
+const (
+	surplusCheckKey       = " WHERE installation_id = $1 AND runner_profile_id = $2"
+	surplusClaimExistsSQL = "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = $1)"
+)
+
+// lockSurplusPool serializes request insertion with the capacity check.
+// Both callers already hold the organization, installation and profile locks.
+func lockSurplusPool(ctx context.Context, tx pgx.Tx, installationID, profileID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(
+		hashtextextended('sandrun.github-surplus-pool:' || $1::text || ':' || $2::text, 0))`, installationID, profileID)
+	return err
+}
+
 func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	checkCtx, cancel := context.WithTimeout(ctx, surplusCheckTimeout)
-	complete := l.removeSurplus(checkCtx, check) && checkCtx.Err() == nil
-	cancel()
+	defer cancel()
+
+	// A session lock prevents overlapping checks from issuing GitHub calls
+	// for the same claim, including across a lease handover. Separate it
+	// from the transaction lock used by request insertion. Use a dedicated
+	// session so closing it releases the lock and provider I/O takes no pool
+	// slot or row lock.
+	conn, err := pgx.ConnectConfig(checkCtx, l.svc.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
+		return
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var locked bool
+	err = conn.QueryRow(checkCtx, `SELECT pg_try_advisory_lock(
+		hashtextextended('sandrun.github-surplus-worker:' || $1::text || ':' || $2::text, 0))`, check.installationID, check.profileID).Scan(&locked)
+	if err != nil {
+		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
+		return
+	}
+	if !locked {
+		return
+	}
+	complete := l.removeSurplus(checkCtx, conn, check) && checkCtx.Err() == nil
 
 	// A completion can replace the generation while provider I/O runs.
 	// Neither acknowledgment nor delay may change that newer check.
-	const key = " WHERE installation_id = $1 AND runner_profile_id = $2 AND generation = $3"
+	const key = surplusCheckKey + " AND generation = $3"
 	args := []any{check.installationID, check.profileID, check.generation}
 	query := "DELETE FROM github_surplus_checks" + key
 	if !complete {
@@ -82,61 +121,302 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 		query = "UPDATE github_surplus_checks SET check_after = now() + $4::bigint * interval '1 microsecond'" + key
 		args = append(args, l.timing.SurplusInterval.Microseconds())
 	}
-	if _, err := l.svc.DB.Pool.Exec(ctx, query, args...); err != nil && ctx.Err() == nil {
-		l.svc.Logger.WarnContext(ctx, "github_surplus_update_failed", slog.String("organization_id", check.organizationID),
-			slog.String("runner_profile_id", check.profileID), slog.Any("error", err))
+	if _, err := conn.Exec(ctx, query, args...); err != nil {
+		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
 	}
 }
 
-// removeSurplus returns true when the pool has no more safe surplus to
-// process, or its profile or active installation no longer exists.
-func (l *Layer) removeSurplus(ctx context.Context, check surplusCheck) bool {
-	orgID, profileID := check.organizationID, check.profileID
-	inst, err := l.installation(ctx, l.svc.DB.Pool, orgID, check.installationID, lockNone)
+func (l *Layer) logSurplusError(ctx context.Context, check surplusCheck, event, runnerID string, err error) {
+	if ctx.Err() == nil {
+		l.svc.Logger.WarnContext(ctx, event, slog.String("organization_id", check.organizationID),
+			slog.String("runner_profile_id", check.profileID), slog.String("runner_id", runnerID), slog.Any("error", err))
+	}
+}
+
+type surplusRemoval struct {
+	installation   *Installation
+	runnerID       string
+	registrationID int64
+	recover        bool
+}
+
+// removeSurplus returns true once the check can be acknowledged.
+func (l *Layer) removeSurplus(ctx context.Context, conn *pgx.Conn, check surplusCheck) bool {
+	inst, err := l.installation(ctx, conn, check.organizationID, check.installationID, lockNone)
 	if connect.CodeOf(err) == connect.CodeNotFound || (err == nil && !inst.Active()) {
 		return true
 	}
 	if err != nil {
-		l.svc.Logger.WarnContext(ctx, "github_surplus_failed", slog.String("organization_id", orgID), slog.Any("error", err))
+		l.logSurplusError(ctx, check, "github_surplus_failed", "", err)
 		return false
 	}
-
-	pool := inst.PoolKey()
-	// Retire unusable labels before counting the capacity that can still
-	// take queued jobs. Queued events can also retire renamed runners.
-	renameCleanupComplete := l.retireRenamed(ctx, orgID, profileID, pool)
-	p, err := l.profiles.Get(ctx, l.svc.DB.Pool, orgID, profileID)
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		return true
-	}
-	if err != nil {
-		l.svc.Logger.WarnContext(ctx, "github_surplus_profile_read_failed",
-			slog.String("organization_id", orgID), slog.String("runner_profile_id", profileID), slog.Any("error", err))
-		return false
-	}
-	if !renameCleanupComplete {
-		// Counting a runner whose old-label removal failed can trim the current reserve.
-		return false
-	}
-	surplus, err := l.engine.PoolSurplus(ctx, orgID, profileID, pool, int(p.WarmCount))
-	if err != nil {
-		l.svc.Logger.WarnContext(ctx, "github_surplus_failed", slog.String("organization_id", orgID), slog.Any("error", err))
-		return false
-	}
-	complete := true
-	for _, r := range surplus {
-		if ctx.Err() != nil {
+	// Keep old-label retirement independent. Resolve an existing claim even
+	// if a rename prevents us from claiming more surplus on this pass.
+	allowNew := l.retireRenamed(ctx, check.organizationID, check.profileID, inst.PoolKey())
+	refused := []string{}
+	for ctx.Err() == nil {
+		removal, err := l.claimSurplus(ctx, conn, check, allowNew, refused)
+		if err != nil {
+			l.logSurplusError(ctx, check, "github_surplus_failed", "", err)
 			return false
 		}
-		deleted, err := l.removeIdleRunner(ctx, inst, orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS)
-		if err != nil {
-			l.svc.Logger.WarnContext(ctx, "github_surplus_delete_failed", slog.String("organization_id", orgID), slog.String("runner_id", r.ID), slog.Any("error", err))
-			complete = false
+		if removal == nil {
+			return allowNew
+		}
+		if removal.registrationID == 0 {
+			// No registration was recorded under the row lock. The
+			// transaction already moved the runner to DELETING.
+			l.surplusRunnerChanged(check, removal.runnerID)
 			continue
 		}
-		if deleted {
-			l.svc.Logger.InfoContext(ctx, "github_surplus_runner_removed", slog.String("organization_id", orgID), slog.String("runner_id", r.ID))
+		busy, err := l.removeSurplusRegistration(ctx, conn, check, removal)
+		if err != nil {
+			l.logSurplusError(ctx, check, "github_surplus_delete_failed", removal.runnerID, err)
+			return false
+		}
+		if busy {
+			refused = append(refused, removal.runnerID)
 		}
 	}
-	return complete
+	return false
+}
+
+func (l *Layer) lockSurplusProfile(ctx context.Context, tx pgx.Tx, check surplusCheck, inst *Installation) (*profile.Profile, error) {
+	if err := profile.LockShare(ctx, tx, check.organizationID, check.profileID); err != nil {
+		if connect.CodeOf(err) != connect.CodeNotFound {
+			l.logSurplusError(ctx, check, "github_surplus_profile_read_failed", "", err)
+		}
+		return nil, err
+	}
+	if err := lockSurplusPool(ctx, tx, inst.ID, check.profileID); err != nil {
+		return nil, err
+	}
+	p, err := l.profiles.Get(ctx, tx, check.organizationID, check.profileID)
+	if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+		l.logSurplusError(ctx, check, "github_surplus_profile_read_failed", "", err)
+	}
+	return p, err
+}
+
+var surplusIdleStates = []int16{
+	int16(sandrunv1.RunnerState_RUNNER_STATE_CREATING),
+	int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING),
+	int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK),
+}
+
+// surplusCapacity locks the eligible idle runners in ID order and measures
+// capacity against all queued demand. The caller holds the pool lock until
+// it commits any claim, so matching insertion cannot change that decision.
+func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *profile.Profile, refused []string) (candidate string, spare int, err error) {
+	err = tx.QueryRow(ctx, `WITH idle AS MATERIALIZED (
+		SELECT r.runner_id, r.create_time FROM runners r LEFT JOIN github_runners g USING (runner_id)
+		WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3
+		  AND r.request_id IS NULL AND r.state = ANY($4)
+		  AND (g.runner_id IS NULL OR lower(g.github_label) = lower($5))
+		  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
+		ORDER BY r.runner_id FOR UPDATE OF r
+	)
+	SELECT COALESCE((SELECT runner_id::text FROM idle WHERE runner_id::text <> ALL($6)
+		ORDER BY create_time DESC, runner_id DESC LIMIT 1), ''),
+		(SELECT count(*) FROM idle) - (SELECT count(*) FROM requests
+			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $7)`,
+		inst.OrganizationID, p.ID, inst.PoolKey(), surplusIdleStates, p.GitHubLabel(), refused,
+		int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&candidate, &spare)
+	return candidate, spare, err
+}
+
+func (l *Layer) claimSurplus(ctx context.Context, conn *pgx.Conn, check surplusCheck, allowNew bool, refused []string) (*surplusRemoval, error) {
+	var removal *surplusRemoval
+	err := db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+		inst, err := l.lockIdleRunnerInstallation(ctx, tx, check.organizationID, &Installation{ID: check.installationID})
+		if err != nil || inst == nil || !inst.Active() {
+			return err
+		}
+		next := surplusRemoval{installation: inst}
+		err = tx.QueryRow(ctx, `SELECT COALESCE(claimed_runner_id::text, ''), COALESCE(claimed_registration_id, 0)
+			FROM github_surplus_checks`+surplusCheckKey+" AND generation = $3",
+			check.installationID, check.profileID, check.generation).Scan(&next.runnerID, &next.registrationID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if next.runnerID != "" {
+			next.recover = true
+			removal = &next
+			return nil
+		}
+		if !allowNew {
+			return nil
+		}
+		p, err := l.lockSurplusProfile(ctx, tx, check, inst)
+		if err != nil {
+			return err
+		}
+		id, spare, err := surplusCapacity(ctx, tx, inst, p, refused)
+		if err != nil || id == "" || spare <= int(p.WarmCount) {
+			return err
+		}
+		next.runnerID = id
+		reg, err := l.registration(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if reg == nil || reg.removed || reg.githubRunnerID == 0 {
+			r, err := l.engine.DeleteIdleRunnerTx(ctx, tx, check.organizationID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS)
+			if r != nil {
+				removal = &next
+			}
+			return err
+		}
+		if !l.Configured() || reg.githubInstallationID != inst.GitHubID {
+			return nil
+		}
+		next.registrationID = reg.githubRunnerID
+		tag, err := tx.Exec(ctx, "UPDATE github_surplus_checks SET claimed_runner_id = $4, claimed_registration_id = $5"+
+			surplusCheckKey+" AND generation = $3", check.installationID, check.profileID, check.generation, id, next.registrationID)
+		if tag.RowsAffected() == 1 {
+			removal = &next
+		}
+		return err
+	})
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return nil, nil
+	}
+	return removal, err
+}
+
+// removeSurplusRegistration makes provider calls after the claim commits. A
+// recovered claim first checks the exact registration. If it still exists,
+// the worker must commit a fresh capacity check before trying to remove it.
+func (l *Layer) removeSurplusRegistration(ctx context.Context, conn *pgx.Conn, check surplusCheck, removal *surplusRemoval) (bool, error) {
+	if !l.Configured() {
+		return false, errors.New("the GitHub App is not configured")
+	}
+	inst := removal.installation
+	if removal.recover {
+		found, err := l.gh.RunnerExists(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, l.finishSurplusRemoval(ctx, conn, check, removal, true)
+		}
+		retry, err := l.retrySurplusRemoval(ctx, conn, check, removal)
+		if err != nil || !retry {
+			return false, err
+		}
+	}
+	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+	if errors.Is(err, githubapi.ErrRunnerRefused) {
+		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", check.organizationID),
+			slog.String("runner_id", removal.runnerID), slog.Int64("github_runner_id", removal.registrationID))
+		return true, l.finishSurplusRemoval(ctx, conn, check, removal, false)
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, l.finishSurplusRemoval(ctx, conn, check, removal, true)
+}
+
+func (l *Layer) retrySurplusRemoval(ctx context.Context, conn *pgx.Conn, check surplusCheck, removal *surplusRemoval) (bool, error) {
+	retry := false
+	err := db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+		inst, err := l.lockIdleRunnerInstallation(ctx, tx, check.organizationID, removal.installation)
+		if err != nil || inst == nil || !inst.Active() {
+			return err
+		}
+		p, err := l.lockSurplusProfile(ctx, tx, check, inst)
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			return err
+		}
+		if p != nil {
+			_, spare, err := surplusCapacity(ctx, tx, inst, p, []string{})
+			if err != nil {
+				return err
+			}
+			if spare >= int(p.WarmCount) {
+				idle, same, err := l.lockClaimedRunner(ctx, tx, check, removal)
+				if err != nil {
+					return err
+				}
+				if idle && same {
+					removal.installation = inst
+					retry = true
+					return nil
+				}
+			}
+		}
+		return clearSurplusClaim(ctx, tx, check, removal)
+	})
+	return retry, err
+}
+
+// lockClaimedRunner uses the lock that registration publication and job
+// assignment take. Only the claimed registration may authorize deletion.
+func (l *Layer) lockClaimedRunner(ctx context.Context, tx pgx.Tx, check surplusCheck, removal *surplusRemoval) (idle, same bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT request_id IS NULL AND state = ANY($5) FROM runners
+		WHERE runner_id = $1 AND organization_id = $2 AND runner_profile_id = $3 AND pool_key = $4 FOR UPDATE`,
+		removal.runnerID, check.organizationID, check.profileID, removal.installation.PoolKey(), surplusIdleStates).Scan(&idle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	reg, err := l.registration(ctx, tx, removal.runnerID)
+	same = reg != nil && reg.githubInstallationID == removal.installation.GitHubID && reg.githubRunnerID == removal.registrationID
+	return idle, same, err
+}
+
+func clearSurplusClaim(ctx context.Context, tx pgx.Tx, check surplusCheck, removal *surplusRemoval) error {
+	// A newer completion may replace the check generation but keeps the
+	// same claim. Clear the claim by its identity without acknowledging it.
+	_, err := tx.Exec(ctx, "UPDATE github_surplus_checks SET claimed_runner_id = NULL, claimed_registration_id = NULL"+
+		surplusCheckKey+" AND claimed_runner_id = $3 AND claimed_registration_id = $4",
+		check.installationID, check.profileID, removal.runnerID, removal.registrationID)
+	return err
+}
+
+func (l *Layer) finishSurplusRemoval(ctx context.Context, conn *pgx.Conn, check surplusCheck, removal *surplusRemoval, removed bool) error {
+	deleting := false
+	err := db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+		inst, err := l.lockIdleRunnerInstallation(ctx, tx, check.organizationID, removal.installation)
+		if err != nil || inst == nil || !inst.Active() {
+			return err
+		}
+		if removed {
+			idle, same, err := l.lockClaimedRunner(ctx, tx, check, removal)
+			if err != nil {
+				return err
+			}
+			if same {
+				if _, err := tx.Exec(ctx, "UPDATE github_runners SET registration_removed = true WHERE runner_id = $1 AND github_runner_id = $2",
+					removal.runnerID, removal.registrationID); err != nil {
+					return err
+				}
+				if idle {
+					r, err := l.engine.DeleteIdleRunnerTx(ctx, tx, check.organizationID, removal.runnerID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS)
+					if err != nil {
+						return err
+					}
+					deleting = r != nil
+				}
+			}
+		}
+		return clearSurplusClaim(ctx, tx, check, removal)
+	})
+	if err == nil && deleting {
+		l.surplusRunnerChanged(check, removal.runnerID)
+	}
+	return err
+}
+
+func (l *Layer) surplusRunnerChanged(check surplusCheck, runnerID string) {
+	// The lease-scoped reconciler finishes sandbox deletion even if this
+	// instance stops after committing DELETING.
+	l.engine.RunnerChanged(runnerID)
+	l.svc.WorkChanged(check.organizationID)
+	l.svc.Logger.Info("github_surplus_runner_removed", slog.String("organization_id", check.organizationID), slog.String("runner_id", runnerID))
 }
