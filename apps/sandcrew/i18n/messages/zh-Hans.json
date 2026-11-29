@@ -70,6 +70,8 @@
   "enum.inputRejection.noActiveTurn": "没有正在进行的轮次",
   "enum.inputRejection.unsupported": "不受支持",
   "common.language": "语言",
+  "common.decrease": "减少",
+  "common.increase": "增加",
   "common.cancel": "取消",
   "common.tryAgain": "重试",
   "common.showMore": "显示更多",
