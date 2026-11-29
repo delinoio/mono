@@ -41,6 +41,8 @@ async function start() {
     CONSOLE_CONFIG.authMode === AuthMode.Mock
       ? (await import("./mock/mock-api.ts")).createMockTransport({
           responseDelayMs: mockResponseDelayMs(),
+          dropSendMessageResponse: () =>
+            mockSetting("sandcrew.mock-drop-send-response") === "true",
           failOrganizations: () => {
             switch (mockSetting("sandcrew.mock-organizations-error")) {
               case "unavailable":
