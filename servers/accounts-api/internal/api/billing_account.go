@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -13,6 +14,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 )
 
@@ -288,8 +290,8 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	now := h.timestamp()
 	audit := &auditLog{}
+	var closure billing.AccountClosure
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
 		account, err := loadAccess(ctx, tx, accountID, userID, lockAccount)
 		if err != nil {
@@ -314,9 +316,11 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 		// so nothing changes. The deletion is a soft delete: the row, the
 		// ledger, the grants, the organization link history and the audit
 		// events stay for the retention period.
-		if err := h.billing.CloseAccount(ctx, tx, accountID); err != nil {
+		closure, err = h.billing.CloseAccount(ctx, tx, accountID)
+		if err != nil {
 			return err
 		}
+		now := h.timestamp()
 		if _, err := tx.Exec(ctx, `UPDATE billing_accounts SET delete_time = $2, update_time = $2 WHERE billing_account_id = $1`,
 			accountID, now); err != nil {
 			return err
@@ -335,6 +339,10 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 	if err != nil {
 		return nil, h.internal(ctx, "delete_billing_account", err)
 	}
+	h.logger.InfoContext(ctx, "billing_account_closed",
+		slog.String("billing_account_id", accountID),
+		slog.String("paddle_subscription_id", closure.PaddleSubscriptionID),
+		slog.Int64("forfeited_usd_micros", closure.ForfeitedUSDMicros))
 	h.flushAudit(ctx, audit)
 	return connect.NewResponse(&accountsv1.DeleteBillingAccountResponse{}), nil
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -1450,13 +1451,14 @@ func TestLinkFlow(t *testing.T) {
 		code  string
 	}
 	var attempts []linkAttempt
-	link := func(label string, org testenv.Org, state, code string, id int64, want connect.Code) {
+	link := func(label string, org testenv.Org, state, code string, id int64, want connect.Code) error {
 		t.Helper()
 		attempts = append(attempts, linkAttempt{label: label, code: code})
 		_, err := w.env.User(org.Admin).GitHub.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
 			OrganizationId: org.ID, GithubInstallationId: id, Code: code, State: state,
 		}))
 		wantCode(t, label, err, want)
+		return err
 	}
 	w.gh.AddInstallation(501, "acme", "Organization", "octo")
 	w.gh.AddInstallation(502, "octo", "User", "octo")
@@ -1488,7 +1490,8 @@ func TestLinkFlow(t *testing.T) {
 	w.gh.AddCode(firstLinkCode, "octo")
 	link("first link", w.org, w.installState(t, w.org.Admin), firstLinkCode, 501, noError)
 	w.gh.AddCode(duplicateCode, "octo")
-	link("linked twice", w.org, w.installState(t, w.org.Admin), duplicateCode, 501, connect.CodeAlreadyExists)
+	wantLinkErrorMessage(t, link("linked twice", w.org, w.installState(t, w.org.Admin), duplicateCode, 501, connect.CodeAlreadyExists),
+		"the installation is already linked to this organization")
 
 	// Another SandRun organization cannot link the same installation.
 	other := w.env.NewOrg("bob")
@@ -1498,7 +1501,8 @@ func TestLinkFlow(t *testing.T) {
 	}
 	_, s, _ := strings.Cut(st.Msg.GetUrl(), "?state=")
 	w.gh.AddCode(crossOrgCode, "octo")
-	link("another organization", other, s, crossOrgCode, 501, connect.CodeAlreadyExists)
+	wantLinkErrorMessage(t, link("another organization", other, s, crossOrgCode, 501, connect.CodeAlreadyExists),
+		"the installation is linked to another SandRun organization")
 
 	list, err := admin.ListGitHubInstallations(ctx, connect.NewRequest(&sandrunv1.ListGitHubInstallationsRequest{OrganizationId: w.org.ID}))
 	if err != nil || len(list.Msg.GetInstallations()) != 1 {
@@ -1562,6 +1566,222 @@ func TestLinkFlow(t *testing.T) {
 				t.Errorf("%s: synthetic OAuth code found in %s log", attempt.label, log.name)
 			}
 		}
+	}
+}
+
+func TestLinkGitHubInstallationContention(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		crossOrg bool
+		remove   bool
+		message  string
+	}{
+		{name: "same organization", message: "the installation is already linked to this organization"},
+		{name: "different organizations", crossOrg: true, message: "the installation is linked to another SandRun organization"},
+		{name: "winning link removed", remove: true, message: "the installation was linked by a concurrent request; start the installation again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			pool := w.env.DB.Pool
+			// Stop both requests at INSERT after their lookups found no existing row.
+			if _, err := pool.Exec(ctx, `CREATE FUNCTION wait_before_link_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					PERFORM pg_advisory_xact_lock_shared(1);
+					RETURN NEW;
+				END $$;
+				CREATE TRIGGER wait_before_link_insert BEFORE INSERT ON github_installations
+					FOR EACH ROW EXECUTE FUNCTION wait_before_link_insert()`); err != nil {
+				t.Fatal(err)
+			}
+			// Use one dedicated session to hold and observe the barriers without
+			// borrowing connections from the server pool.
+			barrier, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = barrier.Close(context.Background()) }()
+			if _, err := barrier.Exec(ctx, "SELECT pg_advisory_lock(1)"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.remove {
+				// Pause the losing statement after PostgreSQL detects the conflict,
+				// so a separate transaction can delete the winner before the next read.
+				if _, err := pool.Exec(ctx, `CREATE FUNCTION wait_after_link_conflict() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN
+						IF NOT EXISTS (SELECT 1 FROM inserted) THEN
+							PERFORM pg_advisory_xact_lock_shared(2);
+						END IF;
+						RETURN NULL;
+					END $$;
+					CREATE TRIGGER wait_after_link_conflict AFTER INSERT ON github_installations
+						REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION wait_after_link_conflict()`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := barrier.Exec(ctx, "SELECT pg_advisory_lock(2)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			const githubID = 501
+			w.gh.AddInstallation(githubID, "acme", "Organization", "octo")
+			secondOrg := w.org
+			if tc.crossOrg {
+				secondOrg = w.env.NewOrg("bob")
+			}
+			type result struct {
+				orgID string
+				resp  *connect.Response[sandrunv1.LinkGitHubInstallationResponse]
+				err   error
+			}
+			results := make(chan result, 2)
+			for i, org := range []testenv.Org{w.org, secondOrg} {
+				code := fmt.Sprintf("concurrent-link-%d", i)
+				client, req := newGitHubLinkAttempt(t, ctx, w, org, githubID, code)
+				go func() {
+					resp, err := client.LinkGitHubInstallation(ctx, req)
+					results <- result{org.ID, resp, err}
+				}()
+			}
+			waitForLinkInsert(t, ctx, barrier, 2)
+			if _, err := barrier.Exec(ctx, "SELECT pg_advisory_unlock(1)"); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.remove {
+				waitForLinkInsert(t, ctx, barrier, 1)
+				tag, err := barrier.Exec(ctx, "DELETE FROM github_installations WHERE github_installation_id = $1", githubID)
+				if err != nil || tag.RowsAffected() != 1 {
+					t.Fatalf("delete winning link: rows %d, error %v", tag.RowsAffected(), err)
+				}
+				if _, err := barrier.Exec(ctx, "SELECT pg_advisory_unlock(2)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var winner *sandrunv1.GitHubInstallation
+			var conflicts int
+			for range 2 {
+				select {
+				case got := <-results:
+					if got.err != nil {
+						wantCode(t, "contending link", got.err, connect.CodeAlreadyExists)
+						wantLinkErrorMessage(t, got.err, tc.message)
+						conflicts++
+						continue
+					}
+					winner = got.resp.Msg.GetInstallation()
+					if winner.GetOrganizationId() != got.orgID || winner.GetGithubInstallationId() != githubID {
+						t.Fatalf("link response has incorrect ownership: %v", winner)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			if winner == nil || conflicts != 1 {
+				t.Fatalf("expected one successful link and one conflict, got winner %v and %d conflicts", winner, conflicts)
+			}
+
+			wantRows := 1
+			if tc.remove {
+				wantRows = 0
+			}
+			var rows, matching int
+			if err := pool.QueryRow(ctx, `SELECT count(*),
+				count(*) FILTER (WHERE installation_id = $1 AND organization_id = $2)
+				FROM github_installations WHERE github_installation_id = $3`,
+				winner.GetInstallationId(), winner.GetOrganizationId(), githubID).Scan(&rows, &matching); err != nil {
+				t.Fatal(err)
+			}
+			if rows != wantRows || matching != wantRows {
+				t.Fatalf("installation rows: got %d (%d match winner), want %d matching winner", rows, matching, wantRows)
+			}
+			assertLinkAudit(t, ctx, w, winner)
+		})
+	}
+}
+
+func TestLinkGitHubInstallationUnrelatedUniqueViolation(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	ctx := t.Context()
+	first := w.link(t, 501, "acme")
+	if _, err := w.env.DB.Pool.Exec(ctx, "ALTER TABLE github_installations ADD UNIQUE (github_account_login)"); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.AddInstallation(502, "acme", "Organization", "octo")
+	client, req := newGitHubLinkAttempt(t, ctx, w, w.org, 502, "unrelated-conflict")
+	_, err := client.LinkGitHubInstallation(ctx, req)
+	wantCode(t, "unrelated unique violation", err, connect.CodeInternal)
+	wantLinkErrorMessage(t, err, "internal error")
+	var rows int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM github_installations").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("installation rows: got %d, want 1 (%v)", rows, err)
+	}
+	assertLinkAudit(t, ctx, w, first)
+}
+
+func newGitHubLinkAttempt(t *testing.T, ctx context.Context, w *ghWorld, org testenv.Org, id int64, code string) (githubClients, *connect.Request[sandrunv1.LinkGitHubInstallationRequest]) {
+	t.Helper()
+	client := w.env.User(org.Admin).GitHub
+	resp, err := client.CreateGitHubInstallUrl(ctx, connect.NewRequest(&sandrunv1.CreateGitHubInstallUrlRequest{OrganizationId: org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, state, ok := strings.Cut(resp.Msg.GetUrl(), "?state=")
+	if !ok || state == "" {
+		t.Fatal("install URL missing state")
+	}
+	w.gh.AddCode(code, "octo")
+	return client, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+		OrganizationId: org.ID, GithubInstallationId: id, Code: code, State: state,
+	})
+}
+
+func waitForLinkInsert(t *testing.T, ctx context.Context, barrier *pgx.Conn, want int) {
+	t.Helper()
+	pid := barrier.PgConn().PID()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting int
+		if err := barrier.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+				AND starts_with(query, 'INSERT INTO github_installations ') AND $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&waiting); err != nil {
+			t.Fatalf("observe link insert barrier: %v", err)
+		}
+		if waiting == want {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("wait for link insert barrier: got %d blocked requests, want %d (%v)", waiting, want, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func assertLinkAudit(t *testing.T, ctx context.Context, w *ghWorld, winner *sandrunv1.GitHubInstallation) {
+	t.Helper()
+	var count, matching int
+	if err := w.env.DB.Pool.QueryRow(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE organization_id = $2 AND target_id = $3)
+		FROM audit_events WHERE action = $1`,
+		int16(sandrunv1.AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_LINKED), winner.GetOrganizationId(), winner.GetInstallationId()).Scan(&count, &matching); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || matching != 1 {
+		t.Fatalf("successful link audit events: got %d (%d match winner), want 1 matching event", count, matching)
+	}
+}
+
+func wantLinkErrorMessage(t *testing.T, err error, want string) {
+	t.Helper()
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Message() != want {
+		t.Fatalf("got %v, want message %q", err, want)
 	}
 }
 

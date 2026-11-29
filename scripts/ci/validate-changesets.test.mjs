@@ -40,6 +40,7 @@ function run(
     statusExit = 0,
     pnpmExit = 0,
     temporaryParent = tmpdir(),
+    relativeCdpath,
   } = {},
 ) {
   const dir = mkdtempSync(join(temporaryParent, "validate-changesets-"));
@@ -105,11 +106,19 @@ exit 99
   );
   chmodSync(join(bin, "pnpm"), 0o755);
   writeFileSync(callsLog, "");
-  const result = spawnSync("bash", [join(scripts, "validate-changesets.sh")], {
+  const script =
+    relativeCdpath === undefined
+      ? join(scripts, "validate-changesets.sh")
+      : "scripts/ci/validate-changesets.sh";
+  if (relativeCdpath !== undefined) {
+    mkdirSync(join(dir, "competing/scripts/ci"), { recursive: true });
+  }
+  const result = spawnSync("bash", [script], {
     cwd: dir,
     encoding: "utf8",
     env: {
       ...baseEnv,
+      CDPATH: relativeCdpath,
       PATH: `${bin}${delimiter}${baseEnv.PATH}`,
       PNPM_CALLS_LOG: callsLog,
       TMPDIR: temporaryFiles,
@@ -255,6 +264,21 @@ test("versions stable and none binary releases", { skip }, (t) => {
     assert.deepEqual(JSON.parse(plan).binaries, binaries);
   }
 });
+
+test(
+  "versions a changeset when invoked by relative path with CDPATH",
+  { skip },
+  (t) => {
+    for (const relativeCdpath of [".", "competing:."]) {
+      const result = run(t, pending, {
+        releases: [release("0.0.1")],
+        relativeCdpath,
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(result.calls, statusCall + versionCall);
+    }
+  },
+);
 
 test(
   "propagates a status failure before running the planner",

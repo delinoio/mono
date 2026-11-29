@@ -313,6 +313,7 @@ function seed(
   userId: string,
   runnerProfileCount: number,
   agentIntegrationPageSize: number | undefined,
+  fillAcmeRoster: boolean,
 ) {
   const orgs = new Map<string, OrgState>();
   const devicePools = new Map<string, DeviceCapacity[]>();
@@ -328,7 +329,8 @@ function seed(
     member(MOCK_IDS.acme, OTHER_MEMBER, Role.MEMBER, ""),
   );
   // Fill the first page and give the console one more member to load.
-  for (let index = acme.members.length; index < 200; index++) {
+  const filledLength = fillAcmeRoster ? 200 : acme.members.length;
+  for (let index = acme.members.length; index < filledLength; index++) {
     acme.members.push(
       member(
         MOCK_IDS.acme,
@@ -765,6 +767,14 @@ function seed(
       source: { case: "baseImage", value: GuestOs.LINUX },
       priority: Priority.NORMAL,
     }),
+    profile(MOCK_IDS.northwind, {
+      runnerProfileId: uuidV7(),
+      name: "w".repeat(40),
+      workloadKind: WorkloadKind.GITHUB_JOB,
+      guestOs: GuestOs.LINUX,
+      source: { case: "baseImage", value: GuestOs.LINUX },
+      priority: Priority.HIGH,
+    }),
   );
   northwind.installations.push(
     create(GitHubInstallationSchema, {
@@ -783,7 +793,7 @@ function seed(
       agentIntegrationId: "0193b000-0000-7000-8000-0000000000c3",
       organizationId: MOCK_IDS.northwind,
       vendor: AgentVendor.CLAUDE_CODE,
-      name: "northwind-claude",
+      name: "W".repeat(64),
       settings: { case: "claudeCode", value: {} },
     }),
   );
@@ -819,19 +829,23 @@ function seed(
   return { orgs, devicePools };
 }
 
+function listPageSize(pageSize: number): number {
+  if (pageSize < 0 || pageSize > 200) {
+    throw new ConnectError(
+      "page_size must be at most 200",
+      Code.InvalidArgument,
+    );
+  }
+  return pageSize === 0 ? 50 : pageSize;
+}
+
 /** Serves one page of a list with numeric offsets as page tokens. */
 function page<T>(
   items: readonly T[],
   req: { pageSize: number; pageToken: string },
   continueAfterFullPage = false,
 ): { items: T[]; nextPageToken: string } {
-  if (req.pageSize < 0 || req.pageSize > 200) {
-    throw new ConnectError(
-      "page_size must be at most 200",
-      Code.InvalidArgument,
-    );
-  }
-  const size = req.pageSize === 0 ? 50 : req.pageSize;
+  const size = listPageSize(req.pageSize);
   const start = req.pageToken === "" ? 0 : Number(req.pageToken);
   if (!Number.isInteger(start) || start < 0) {
     throw new ConnectError("invalid page_token", Code.InvalidArgument);
@@ -881,6 +895,12 @@ export interface MockTransportOptions {
   runnerProfileCount?: number;
   /** Fail the first Acme roster continuation for retry tests. Default: true. */
   failFirstAcmeMemberContinuation?: boolean;
+  /**
+   * Fill the first Acme roster page with generated members, so that Nora Lee
+   * is on a second page. With `false`, the roster has only its four named
+   * members on one page. Default: true.
+   */
+  fillAcmeRoster?: boolean;
   /** Caps integration pages and seeds a profile that uses the second page. */
   agentIntegrationPageSize?: number;
   /** Adds work fixtures to seeded organizations without changing the defaults. */
@@ -911,6 +931,7 @@ export function createMockTransport(
     userId,
     options.runnerProfileCount ?? 3,
     options.agentIntegrationPageSize,
+    options.fillAcmeRoster ?? true,
   );
   for (const {
     organizationId,
@@ -2406,13 +2427,28 @@ export function createMockTransport(
     router.service(AuditService, {
       listAuditEvents(req) {
         const { org } = membership(req.organizationId);
+        const size = listPageSize(req.pageSize);
         const events = org.audit.toSorted(
           (a, b) =>
             compareTimestamps(b.createTime, a.createTime) ||
             b.auditEventId.localeCompare(a.auditEventId),
         );
-        const p = page(events, req);
-        return { events: p.items, nextPageToken: p.nextPageToken };
+        let start = 0;
+        if (req.pageToken !== "") {
+          const index = events.findIndex(
+            (event) => event.auditEventId === req.pageToken,
+          );
+          if (index === -1) {
+            throw new ConnectError("invalid page_token", Code.InvalidArgument);
+          }
+          start = index + 1;
+        }
+        const end = start + size;
+        return {
+          events: events.slice(start, end),
+          nextPageToken:
+            end < events.length ? events[end - 1].auditEventId : "",
+        };
       },
     });
   });

@@ -59,6 +59,7 @@ function pendingSubscriptionInterval(query: {
 
 /** The subscription price when the server does not send one. */
 const DEFAULT_PRICE_USD_MICROS = usd(10n);
+const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 
 /** The overview tab: balance, subscription and credit grants. */
 export function OverviewSection() {
@@ -352,7 +353,10 @@ function SubscriptionCard() {
         {sub !== undefined ? <SubscriptionBadge subscription={sub} /> : null}
       </div>
       <p className="muted">
-        {t("subscription.price", { price: formatUsd(price, lang) })}
+        {t("subscription.price", {
+          price: formatUsd(price, lang),
+          creditCap: formatUsd(SUBSCRIPTION_CREDIT_CAP_USD_MICROS, lang),
+        })}
       </p>
       {status === SubscriptionStatus.PENDING ? (
         <p role="status">{t("subscription.pending")}</p>

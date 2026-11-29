@@ -82,9 +82,8 @@ type DeviceServiceClient interface {
 	// missing value reads as zero, so an omitted `disk_gib` is stored as zero.
 	// Kept for v1 clients; new clients call ReplaceDeviceLimits.
 	UpdateDeviceLimits(context.Context, *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error)
-	// Replace all four device limits. Every value must be present: a missing
-	// value is rejected with `invalid_argument`, and an explicit zero for
-	// `vcpu_count`, `memory_mib` or `disk_gib` is stored as zero.
+	// Replace device limits, with an option to keep the current vCPU
+	// overcommit percentage. An explicit zero capacity is stored as zero.
 	ReplaceDeviceLimits(context.Context, *connect.Request[v1.ReplaceDeviceLimitsRequest]) (*connect.Response[v1.ReplaceDeviceLimitsResponse], error)
 	// Revoke the device credentials and request local clean-up.
 	RemoveDevice(context.Context, *connect.Request[v1.RemoveDeviceRequest]) (*connect.Response[v1.RemoveDeviceResponse], error)
@@ -248,9 +247,8 @@ type DeviceServiceHandler interface {
 	// missing value reads as zero, so an omitted `disk_gib` is stored as zero.
 	// Kept for v1 clients; new clients call ReplaceDeviceLimits.
 	UpdateDeviceLimits(context.Context, *connect.Request[v1.UpdateDeviceLimitsRequest]) (*connect.Response[v1.UpdateDeviceLimitsResponse], error)
-	// Replace all four device limits. Every value must be present: a missing
-	// value is rejected with `invalid_argument`, and an explicit zero for
-	// `vcpu_count`, `memory_mib` or `disk_gib` is stored as zero.
+	// Replace device limits, with an option to keep the current vCPU
+	// overcommit percentage. An explicit zero capacity is stored as zero.
 	ReplaceDeviceLimits(context.Context, *connect.Request[v1.ReplaceDeviceLimitsRequest]) (*connect.Response[v1.ReplaceDeviceLimitsResponse], error)
 	// Revoke the device credentials and request local clean-up.
 	RemoveDevice(context.Context, *connect.Request[v1.RemoveDeviceRequest]) (*connect.Response[v1.RemoveDeviceResponse], error)

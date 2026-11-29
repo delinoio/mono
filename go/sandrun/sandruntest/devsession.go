@@ -299,16 +299,27 @@ func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Req
 	s.mu.Unlock()
 
 	if execs != nil {
-		// Keep the canceled scope until all execs finish so concurrent deletes
-		// wait for the same shutdown. Other sessions can proceed during the wait.
+		s.waitSessionExecs(map[string]*sessionExecs{id: execs})
+	}
+	return connect.NewResponse(res), nil
+}
+
+// waitSessionExecs keeps canceled scopes until their execs finish so concurrent
+// deletes can wait for the same shutdown. Call it without holding s.mu.
+func (s *Server) waitSessionExecs(scopes map[string]*sessionExecs) {
+	if len(scopes) == 0 {
+		return
+	}
+	for _, execs := range scopes {
 		execs.wg.Wait()
-		s.mu.Lock()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, execs := range scopes {
 		if s.sessionExecs[id] == execs {
 			delete(s.sessionExecs, id)
 		}
-		s.mu.Unlock()
 	}
-	return connect.NewResponse(res), nil
 }
 
 func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {

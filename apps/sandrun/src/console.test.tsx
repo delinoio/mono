@@ -120,7 +120,12 @@ import {
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
-import { invalidateServices, MAX_PAGE_SIZE, PAGE_SIZE } from "./api.ts";
+import {
+  createQueryClient,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+} from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -144,6 +149,35 @@ rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
     actualCodexGuestOses.getVerifiedCodexGuestOses,
   ),
 }));
+
+/**
+ * The query clients that the current test created. React Query keeps an
+ * unused query or mutation for its `gcTime` (5 minutes by default) behind a
+ * pending timer. The timer keeps the entry, its cached responses and, through
+ * the query and mutation functions, the transport and its mock state
+ * reachable after the render unmounts. This file runs in less time than that,
+ * so without `clearQueryClients` the worker heap keeps every client of every
+ * test and runs out of memory.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+function clearQueryClients() {
+  for (const queryClient of queryClients) {
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+  queryClients.clear();
+}
 
 const config = {
   apiOrigin: "https://api.test",
@@ -172,12 +206,14 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: options.staleTime },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = trackQueryClient(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: options.staleTime },
+        mutations: { retry: false },
+      },
+    }),
+  );
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -251,6 +287,14 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   return { transport, calls, mock };
 }
 
+/**
+ * Text query options that skip the UI SDK announcer. A field shows its error
+ * and the announcer repeats it 100ms later in a hidden live region that keeps
+ * the text after the field clears it. Queries for a field error use these
+ * options, so the result does not depend on how long the test takes.
+ */
+const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
+
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
@@ -263,6 +307,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearQueryClients();
 });
 
 describe("entry URLs during session restoration", () => {
@@ -277,6 +322,8 @@ describe("entry URLs during session restoration", () => {
   function openEntry(url: string, transport: Transport, isLoading = true) {
     window.history.replaceState(null, "", url);
     const historyLength = window.history.length;
+    // The app's own client defaults, created here so that the test can clear it.
+    const queryClient = trackQueryClient(createQueryClient());
     const tree = (isLoading: boolean, isAuthenticated: boolean) => (
       <StrictMode>
         <AuthContextProvider
@@ -290,7 +337,11 @@ describe("entry URLs during session restoration", () => {
             getAccessToken: async () => "token",
           }}
         >
-          <Console config={config} transport={transport} />
+          <Console
+            config={config}
+            transport={transport}
+            queryClient={queryClient}
+          />
         </AuthContextProvider>
       </StrictMode>
     );
@@ -573,11 +624,6 @@ describe("organizations", () => {
     );
     const toggle = screen.getByRole("button", { name: "Show invitation" });
     const error = "Paste the whole invitation link or the secret.";
-    // The field shows the error and the UI SDK announcer repeats it 100ms
-    // later in a hidden live region that keeps the text after the field
-    // clears it. Check only the field, so the result does not depend on how
-    // long the test takes to type.
-    const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
 
     expect(input.type).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
@@ -657,13 +703,18 @@ describe("leave organization confirmation", () => {
   function renderMembers(organizationId: string, userId: Auth["userId"]) {
     const path = `/orgs/${organizationId}/members`;
     window.history.replaceState(null, "", path);
+    // These tests check the Leave action, not roster pagination. The full
+    // Acme roster renders 200 rows with a role select each for the owner,
+    // which took more than 5 seconds on loaded CI runners.
     const { transport, calls } = gatedTransport(
       "RemoveMember",
-      createMockTransport({ failFirstAcmeMemberContinuation: false }),
+      createMockTransport({ fillAcmeRoster: false }),
     );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
+    const queryClient = trackQueryClient(
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      }),
+    );
     const invalidate = rs.spyOn(queryClient, "invalidateQueries");
     const auth: Auth = {
       isAuthenticated: true,
@@ -2317,7 +2368,7 @@ describe("integrations", () => {
     await click(screen.getByRole("combobox", { name: "Organization" }));
     await click(await screen.findByRole("option", { name: /Northwind Labs/ }));
     expect(
-      await screen.findByText("northwind-claude · Claude Code"),
+      await screen.findByText(`${"W".repeat(64)} · Claude Code`),
     ).toBeTruthy();
     expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
     expect(requests).toEqual([
@@ -3477,6 +3528,71 @@ describe("GitHub setup callback", () => {
 });
 
 describe("runner profiles", () => {
+  test("clears all work list variants only for the organization and transport that deleted the profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const methods: readonly DescMethodUnary[] = [
+      WorkService.method.listRequests,
+      WorkService.method.listRunners,
+      DevSessionService.method.listDevSessions,
+    ];
+    const clearedKeys = methods.flatMap((schema) =>
+      [false, true].map((includeEnded) =>
+        createConnectQueryKey({
+          schema,
+          transport,
+          cardinality: "infinite",
+          input: {
+            organizationId: MOCK_IDS.acme,
+            includeEnded,
+            pageSize: PAGE_SIZE,
+            pageToken: "",
+          },
+        }),
+      ),
+    );
+    const retainedKeys = methods.flatMap((schema) => [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.northwind, pageSize: PAGE_SIZE },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.acme, pageSize: PAGE_SIZE },
+      }),
+    ]);
+    const page = { $typeName: "fixture.Page" };
+    const cached = { pages: [page, page], pageParams: ["", "next-page"] };
+    for (const key of [...clearedKeys, ...retainedKeys]) {
+      queryClient.setQueryData(key, cached);
+    }
+    const profile = (await screen.findByText(/^linux-build · /)).closest("li")!;
+    await click(within(profile).getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^linux-build · /)).toBeNull(),
+    );
+
+    for (const key of clearedKeys) {
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(cached);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  });
+
   const missingIntegration =
     "You cannot save this profile because its agent integration is missing.";
 
@@ -6763,8 +6879,11 @@ describe("failed query refreshes", () => {
   const refreshNotice = /The last refresh failed/;
   const seededKey = /claude-on-laptop/;
 
-  function queryFixture(methodName: string, fixtureNextPage?: string) {
-    const mock = createMockTransport();
+  function queryFixture(
+    methodName: string,
+    fixtureNextPage?: string,
+    mock = createMockTransport(),
+  ) {
     const pageTokens: string[] = [];
     let failure: Error | undefined;
     let failContinuationOnly = false;
@@ -7467,7 +7586,16 @@ describe("failed query refreshes", () => {
     });
 
     test(`retries the failed ${route} continuation with its original page token`, async () => {
-      const fixture = queryFixture(method, "50");
+      const mock = createMockTransport();
+      let nextPage = "50";
+      if (route === "audit") {
+        const { events } = await createClient(
+          AuditService,
+          mock,
+        ).listAuditEvents({ organizationId: MOCK_IDS.acme });
+        nextPage = events.at(-1)!.auditEventId;
+      }
+      const fixture = queryFixture(method, nextPage, mock);
       renderConsole(`/orgs/${MOCK_IDS.acme}/${route}`, fixture);
       const list = await screen.findByRole(role, { name });
 
@@ -7484,7 +7612,7 @@ describe("failed query refreshes", () => {
 
       fixture.fail(undefined);
       await click(screen.getByRole("button", { name: "Try again" }));
-      expect(fixture.pageTokens).toEqual(["", "50", "50"]);
+      expect(fixture.pageTokens).toEqual(["", nextPage, nextPage]);
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole(role, { name })).toBe(list);
     });
@@ -7759,7 +7887,11 @@ describe("invitations", () => {
     beforeList?: (signal: AbortSignal) => Promise<void> | undefined;
     revokeError?: ConnectError;
   } = {}) {
-    const mock = createMockTransport();
+    // The Members page shows invitations below the roster. These tests page
+    // invitations, not members, and the full Acme roster renders 200 rows
+    // with a role select each, which took more than 5 seconds on loaded CI
+    // runners.
+    const mock = createMockTransport({ fillAcmeRoster: false });
     const client = createClient(MemberService, mock);
     const listRequests: ListInvitationsRequest[] = [];
     const revokeRequests: RevokeInvitationRequest[] = [];
@@ -8166,12 +8298,15 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret."),
+      screen.getByText("Paste the invitation link or the secret.", visibleText),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText("Paste the invitation link or the secret."),
+      screen.queryByText(
+        "Paste the invitation link or the secret.",
+        visibleText,
+      ),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -8560,11 +8695,11 @@ describe("settings", () => {
     await act(async () => fireEvent.blur(input));
     expect(input.value).toBe(invalid);
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, String(stored));
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     expect(save.disabled).toBe(true);
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
@@ -8576,11 +8711,11 @@ describe("settings", () => {
     await refetch(1);
     expect(input.value).toBe("0");
     await act(async () => fireEvent.submit(input.form!));
-    expect(screen.getByText(limitError)).toBeTruthy();
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
     expect(calls).toHaveLength(0);
 
     await type(input, "2147483647");
-    expect(screen.queryByText(limitError)).toBeNull();
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
     await click(save);
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toMatchObject({

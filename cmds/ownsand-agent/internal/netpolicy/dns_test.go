@@ -1016,11 +1016,17 @@ func requireClosedWithin(t *testing.T, what string, done <-chan struct{}, d time
 }
 
 func TestDNSForwarderCloseEndsSilentUpstreamConn(t *testing.T) {
+	const query = "silent"
 	// The default 30-second deadline stays in place: Close must end the
 	// connection long before it.
+	upstreamReceived := make(chan struct{})
 	upstreamEOF := make(chan struct{})
 	up := startTCPUpstream(t, func(c net.Conn) {
-		readDNSFrame(c)
+		frame, err := readDNSFrame(c)
+		if err != nil || string(frame) != query {
+			return
+		}
+		close(upstreamReceived)
 		// Silent upstream: wait for the forwarder to close its side.
 		io.Copy(io.Discard, c)
 		close(upstreamEOF)
@@ -1028,9 +1034,8 @@ func TestDNSForwarderCloseEndsSilentUpstreamConn(t *testing.T) {
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
 	defer f.Close()
 
-	c := dnsTCPConn(t, f, "silent")
-	// Let the query reach the upstream, so the handler is in the copy phase.
-	time.Sleep(200 * time.Millisecond)
+	c := dnsTCPConn(t, f, query)
+	requireClosedWithin(t, "upstream query", upstreamReceived, 5*time.Second)
 	start := time.Now()
 	requireClosedWithin(t, "Close", closeInBackground(f), 3*time.Second)
 	t.Logf("Close returned after %v", time.Since(start))

@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
-	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -309,6 +308,13 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot directory could not be created")
 	}
+	// Finish cleanup before releasing the capture reservation.
+	published := false
+	defer func() {
+		if !published {
+			m.removeUnpublishedSnapshot(claim)
+		}
+	}()
 	m.logger.Info("snapshot creating", "snapshot_id", id, "sandbox_id", sandboxID)
 	info, err := m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
 	if err != nil {
@@ -317,12 +323,11 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		}
 		if m.snapshotDeletedDuringCreate(claim) {
 			m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
-			return nil, m.abortSnapshotCreate(id)
+			return nil, m.abortedSnapshotError(id)
 		}
 		if ctx.Err() != nil {
-			return nil, m.abortCanceledSnapshotCreate(id, dir, err)
+			return nil, m.canceledSnapshotError(id, err)
 		}
-		fsutil.RemoveAll(dir)
 		m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot could not be taken")
 	}
@@ -330,10 +335,10 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	// ignores the cancellation of its disk copy. The command result can no
 	// longer reach the control plane, so the capture is not published.
 	if m.snapshotDeletedDuringCreate(claim) {
-		return nil, m.abortSnapshotCreate(id)
+		return nil, m.abortedSnapshotError(id)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, m.abortCanceledSnapshotCreate(id, dir, err)
+		return nil, m.canceledSnapshotError(id, err)
 	}
 	snap := &snapshot{dir: filepath.Join(dir, contentDir), rec: SnapshotRecord{
 		SnapshotID:         cmd.GetSnapshotId(),
@@ -362,13 +367,13 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	m.mu.Lock()
 	if claim.deleted {
 		m.mu.Unlock()
-		return nil, m.abortSnapshotCreate(id)
+		return nil, m.abortedSnapshotError(id)
 	}
 	// The same critical section checks the cancellation, so that a capture
 	// whose context ended while the record was saved is never published.
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		return nil, m.abortCanceledSnapshotCreate(id, dir, err)
+		return nil, m.canceledSnapshotError(id, err)
 	}
 	if saveErr == nil {
 		saveErr = m.st.PublishSnapshot(id)
@@ -376,10 +381,10 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if saveErr != nil {
 		m.mu.Unlock()
 		m.logger.Error("snapshot record could not be saved", "snapshot_id", id, "error", saveErr)
-		fsutil.RemoveAll(dir)
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot record could not be saved")
 	}
 	m.snapshots[id] = snap
+	published = true
 	m.mu.Unlock()
 	m.logger.Info("snapshot ready", "snapshot_id", snap.rec.SnapshotID, "size_bytes", snap.rec.SizeBytes, "has_memory_state", snap.rec.HasMemoryState)
 	return snap.entry(), nil
@@ -424,29 +429,21 @@ func (m *Manager) snapshotDeletedDuringCreate(claim *SnapshotCreateClaim) bool {
 	return claim.deleted
 }
 
-// abortSnapshotCreate tracks an unpublished capture until its cleanup
-// succeeds. A failed removal stays unavailable and a later delete can retry
-// it. The caller still holds the capture reservation for this ID.
-func (m *Manager) abortSnapshotCreate(id string) error {
-	snap := &snapshot{rec: SnapshotRecord{
-		SnapshotID: id,
-		State:      ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING,
-	}, deleting: true}
+// removeUnpublishedSnapshot tracks a failed capture until cleanup succeeds.
+// The capture reservation is still held. A delete that already canceled the
+// claim expects DELETING, while other failed captures report FAILED.
+func (m *Manager) removeUnpublishedSnapshot(claim *SnapshotCreateClaim) {
 	m.mu.Lock()
-	m.snapshots[id] = snap
-	m.mu.Unlock()
-	// removeSnapshotEntry logs any failure. The create returns its own error.
-	_ = m.removeSnapshotEntry(snap)
-	return m.abortedSnapshotError(id)
-}
-
-// abortCanceledSnapshotCreate removes a capture whose channel ended before
-// publication. Any remaining staged record is incomplete at startup.
-func (m *Manager) abortCanceledSnapshotCreate(id, dir string, cause error) error {
-	if err := removeDirIfExists(dir); err != nil {
-		m.logger.Error("canceled snapshot content could not be removed", "snapshot_id", id, "error", err)
+	state := ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
+	if claim.deleted {
+		state = ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING
 	}
-	return m.canceledSnapshotError(id, cause)
+	snap := &snapshot{rec: SnapshotRecord{SnapshotID: claim.id, State: state}, deleting: true}
+	m.snapshots[claim.id] = snap
+	m.mu.Unlock()
+
+	// removeSnapshotEntry logs failures and leaves the entry for a later delete.
+	_ = m.removeSnapshotEntry(snap)
 }
 
 func (m *Manager) canceledSnapshotError(id string, cause error) error {

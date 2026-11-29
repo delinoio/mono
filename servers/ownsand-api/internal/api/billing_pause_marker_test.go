@@ -85,8 +85,14 @@ func newMarkerFixture(t *testing.T) *markerFixture {
 // newMarkerFixtureWith is newMarkerFixture with more control plane options.
 func newMarkerFixtureWith(t *testing.T, extra ...testenv.Option) *markerFixture {
 	t.Helper()
-	env, _ := billingEnvWith(t, extra...)
-	org := env.NewOrg("alice")
+	env, fake := billingEnvWith(t, extra...)
+	// Link through the fake delino-accounts, not with env.AllowBilling. The
+	// link presence scan of a control plane that holds the lease asks
+	// delino-accounts for every cached link and removes a link that it does
+	// not know. A link that exists only in the database is removed when a
+	// scan runs after the lease is acquired, for example after env.Restart,
+	// and setOrgPhase then cannot write ALLOWED without a link.
+	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	big := &ownsandv1.DeviceLimits{VcpuCount: 64, MemoryMib: 65536, DiskGib: 1000, VcpuOvercommitPercent: 100}
 	dev, agent := setupAgent(t, env, org, big)
 	return &markerFixture{env: env, org: org, dev: dev, agent: agent}
