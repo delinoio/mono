@@ -78,6 +78,10 @@ const (
 	retireMargin = 5 * time.Minute
 )
 
+// startupEndTimeout bounds a terminal update that can outlive the lease.
+// The runner driver and orchestrator stop concurrently.
+const startupEndTimeout = 2 * time.Second
+
 // runnerBaseDir is the runner's --base-dir under the guest home. The
 // default /workspace needs a writable root directory.
 const runnerBaseDir = "/claude-runner"
@@ -520,7 +524,9 @@ func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integr
 	svc := v.hub.Service()
 	req := g.Request
 	end := func(state sandrunv1.RequestState, reason sandrunv1.RequestEndReason, err error) (work.StartResult, error) {
-		if _, eerr := v.hub.Engine().EndRequest(context.WithoutCancel(ctx), req.OrganizationID, req.ID, work.RequestEnd{State: state, Reason: reason}); eerr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), startupEndTimeout)
+		defer cancel()
+		if _, eerr := v.hub.Engine().EndAgentRequestForClaimPoller(cleanupCtx, req.OrganizationID, req.ID, work.RequestEnd{State: state, Reason: reason}); eerr != nil {
 			v.log.WarnContext(ctx, "request_update_failed", slog.String("request_id", req.ID), slog.Any("error", eerr))
 		}
 		return work.StartResult{}, err
