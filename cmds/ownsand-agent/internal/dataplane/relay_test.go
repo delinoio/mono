@@ -2267,10 +2267,12 @@ func TestRelayChannelLossCancelsConnectionWithBlockedWriter(t *testing.T) {
 	g := e.execGrant(req)
 	rc := <-e.conns
 	waitFor(t, "stalled relay handler", stalled.Load)
-	sendMu.Lock()
-	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamOpen{GrantId: g.GetGrantId(), InitialWindowBytes: 64 << 20}))
-	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
-	sendMu.Unlock()
+	func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamOpen{GrantId: g.GetGrantId(), InitialWindowBytes: 64 << 20}))
+		rc.send(datapath.MustNewFrame(1, e.sandbox, req))
+	}()
 	e.dp.relay.mu.Lock()
 	old := e.dp.relay.conn
 	e.dp.relay.mu.Unlock()
