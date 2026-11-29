@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -34,7 +37,23 @@ export async function optionalJson(path, fallback = {}) {
 }
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
+  const contents = `${JSON.stringify(data, null, 2)}\n`;
+  const previous = await stat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = await open(temporary, "wx", previous ? 0o600 : 0o666);
+  try {
+    try {
+      await file.writeFile(contents);
+      if (previous) await file.chmod(previous.mode & 0o777);
+    } finally {
+      await file.close();
+    }
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 export async function files(directory) {
