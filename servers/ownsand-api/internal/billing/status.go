@@ -338,8 +338,8 @@ func ApplyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBil
 
 // applyRemoteTx applies a status to a matching cached link. An equal
 // sequence refreshes the sync time and can fill a missing remote block
-// start. The deferred result tells the poll
-// that a matching first link can still complete.
+// start. The deferred result tells the poll that a matching first link can
+// still complete.
 func applyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBillingStatus, source string, now time.Time) (Change, bool, error) {
 	orgID, ok := remoteOrganization(r)
 	if !ok {
@@ -352,8 +352,9 @@ func applyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBil
 	if source == SourcePoll && !st.Linked() {
 		// Beginning and completing a link both lock the billing row. Read
 		// the attempt without taking its lock, which completion can already
-		// hold while waiting for this row. A deadline can pass before the
-		// attempt is released, removed or taken over.
+		// hold while waiting for this row. An expired deadline still allows
+		// completion until the attempt is released, removed or taken over.
+		// Cleanup clears the attempt ID before it sends the unlink.
 		var deferred bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_pending_unlinks
 			WHERE organization_id = $1 AND billing_account_id::text = lower($2)

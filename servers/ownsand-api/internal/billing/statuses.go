@@ -265,7 +265,8 @@ func (s *Statuses) applyRemote(ctx context.Context, r *accountsv1.OrganizationBi
 }
 
 // Poll reads the statuses after the stored cursor and checkpoints the
-// results it handles. A status for a pending first link ends the pass.
+// results it handles. A status for a first link that can still finalize
+// ends the pass.
 // Only a complete pass refreshes the sync time of every linked organization.
 // The feed omits closed links, which the presence scan checks separately.
 func (s *Statuses) Poll(ctx context.Context) error {
@@ -455,19 +456,26 @@ func (s *Statuses) UnlinkPending(ctx context.Context, orgID string) error {
 // attempt record is not a precondition, because delino-accounts can hold a
 // link that left no local trace. It records a pending unlink without a
 // billing account first and lets UnlinkPendingTx send and delete it, so it
-// has the errors, the locking rules and the ordering of UnlinkPendingTx
-// (ErrLinkInProgress while a link attempt can still be running). tx must
-// hold the organization row lock. When it returns an error, the caller rolls
-// tx back, which removes the row that it recorded.
+// has the errors, the locking rules and the ordering of UnlinkPendingTx.
+// On ErrUnlinkFailed, the caller commits the retry state for an existing
+// row. A row created solely to confirm absence is discarded on failure.
+// tx must hold the organization row lock.
 func (s *Statuses) ConfirmUnlinkedTx(ctx context.Context, tx pgx.Tx, orgID string, now time.Time) error {
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO billing_pending_unlinks (organization_id, create_time, attempts, next_attempt_time)
-		VALUES ($1, $2, 0, $2) ON CONFLICT (organization_id) DO NOTHING`, orgID, now); err != nil {
+	tag, err := tx.Exec(ctx, `INSERT INTO billing_pending_unlinks (organization_id, create_time, attempts, next_attempt_time)
+		VALUES ($1, $2, 0, $2) ON CONFLICT (organization_id) DO NOTHING`, orgID, now)
+	if err != nil {
 		return err
 	}
-	return s.UnlinkPendingTx(ctx, tx, orgID, now)
+	err = s.UnlinkPendingTx(ctx, tx, orgID, now)
+	if errors.Is(err, ErrUnlinkFailed) && tag.RowsAffected() == 1 {
+		if _, deleteErr := tx.Exec(ctx, "DELETE FROM billing_pending_unlinks WHERE organization_id = $1", orgID); deleteErr != nil {
+			return deleteErr
+		}
+	}
+	return err
 }
 
 // ErrUnlinkFailed marks a failed UnlinkOrganization call whose retry is
@@ -477,9 +485,11 @@ var ErrUnlinkFailed = errors.New("billing: UnlinkOrganization failed")
 // UnlinkPendingTx sends the pending unlink of the organization in tx, which
 // must hold the organization row lock (FOR NO KEY UPDATE or stronger) when
 // the organization exists. It deletes the pending row after delino-accounts
-// accepted the unlink. When the call fails, it records the next attempt
-// time in tx (the time of the failure plus the back-off of the attempt) and
-// returns an error that wraps the Connect error and ErrUnlinkFailed. It
+// accepted the unlink. It clears any expired link attempt before sending.
+// When the call fails, it records the next attempt time in tx (the time of
+// the failure plus the back-off of the attempt) and returns an error that
+// wraps the Connect error and ErrUnlinkFailed. The caller commits that
+// transaction to retain the takeover and retry schedule. It
 // sends nothing, leaves the row intact and returns ErrLinkInProgress while
 // the row is a link attempt whose LinkOrganization call can still be running
 // (link_call_deadline) or a pending unlink that a takeover of such an
@@ -489,8 +499,11 @@ var ErrUnlinkFailed = errors.New("billing: UnlinkOrganization failed")
 func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string, now time.Time) error {
 	var account string
 	var attempts int
+	var linkAttempt bool
 	var running, guard *time.Time
-	err := tx.QueryRow(ctx, "SELECT COALESCE(billing_account_id::text, ''), attempts, link_call_deadline, unlink_not_before FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE", orgID).Scan(&account, &attempts, &running, &guard)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(billing_account_id::text, ''), attempts, link_attempt_id IS NOT NULL,
+		link_call_deadline, unlink_not_before FROM billing_pending_unlinks WHERE organization_id = $1 FOR UPDATE`, orgID).
+		Scan(&account, &attempts, &linkAttempt, &running, &guard)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -499,6 +512,14 @@ func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string,
 	}
 	if (running != nil && running.After(now)) || (guard != nil && guard.After(now)) {
 		return ErrLinkInProgress
+	}
+	if linkAttempt {
+		// Cleanup owns the row once the guards pass. Clear the attempt ID
+		// so neither a late completion nor a status poll treats it as live.
+		if _, err := tx.Exec(ctx, `UPDATE billing_pending_unlinks SET link_attempt_id = NULL, link_call_deadline = NULL
+			WHERE organization_id = $1`, orgID); err != nil {
+			return err
+		}
 	}
 	if cerr := s.callUnlink(ctx, orgID); cerr != nil {
 		if errors.Is(cerr, ErrReportingDisabled) {

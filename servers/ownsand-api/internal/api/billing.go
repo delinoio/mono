@@ -403,6 +403,10 @@ func (h BillingHandler) LinkBillingAccount(ctx context.Context, req *connect.Req
 		// delino-accounts first, or its retry would remove this link.
 		now := h.now()
 		if err := h.Billing.UnlinkPendingTx(ctx, tx, orgID, now); err != nil {
+			if errors.Is(err, billing.ErrUnlinkFailed) {
+				unlinkFailure = pendingUnlinkError(err)
+				return nil // Commit the cleanup takeover and retry schedule.
+			}
 			return pendingUnlinkError(err)
 		}
 		call := &accountsv1.LinkOrganizationRequest{
@@ -574,6 +578,7 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 	var st billing.Status
 	var change billing.Change
 	var intentID string
+	var unlinkFailure error
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := h.authorizeBillingOwnerLocked(ctx, tx, orgID); err != nil {
 			return err
@@ -599,6 +604,10 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 			// no link, so the call is always sent (it is idempotent) and the
 			// RPC fails when delino-accounts cannot confirm it.
 			if err := h.Billing.ConfirmUnlinkedTx(ctx, tx, orgID, h.now()); err != nil {
+				if errors.Is(err, billing.ErrUnlinkFailed) {
+					unlinkFailure = pendingUnlinkError(err)
+					return nil // Commit the cleanup takeover and retry schedule.
+				}
 				return pendingUnlinkError(err)
 			}
 			st = cur
@@ -625,8 +634,11 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 		st, _, change, err = billing.UnlinkTx(ctx, tx, orgID, billing.SourceUnlink, h.now())
 		return err
 	})
-	if err == nil && intentID != "" {
-		st, change, err = h.finishOwnerUnlink(ctx, orgID, intentID)
+	if err == nil {
+		err = unlinkFailure
+		if intentID != "" {
+			st, change, err = h.finishOwnerUnlink(ctx, orgID, intentID)
+		}
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "unlink billing account", err)
