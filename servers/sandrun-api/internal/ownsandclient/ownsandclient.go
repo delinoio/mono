@@ -37,6 +37,9 @@ type Client interface {
 	// idempotency_key, without retries: the caller stores the key first and
 	// retries with the same key.
 	CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error)
+	// GetSandboxByCreateRequest reads the sandbox bound to the original create
+	// request and its unexpired idempotency key.
+	GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error)
 	// ListSandboxPage returns one page of sandboxes that have not ended.
 	ListSandboxPage(ctx context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
@@ -152,6 +155,14 @@ func (s *sdkClient) templateGuestOS(ctx context.Context, templateID string, obse
 
 func (s *sdkClient) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
 	res, err := s.c.Sandboxes().Create(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return res.GetSandbox(), nil
+}
+
+func (s *sdkClient) GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	res, err := s.c.Sandboxes().GetByCreateRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -299,6 +310,13 @@ func (c *Instrumented) CreateSandbox(ctx context.Context, req *ownsandv1.CreateS
 	start := time.Now()
 	sb, err := c.Inner.CreateSandbox(ctx, req)
 	c.Observe(ctx, "CreateSandbox", start, err, slog.String("sandbox_id", sb.GetSandboxId()), slog.String("runner_id", req.GetLabels()[LabelRunnerID]))
+	return sb, err
+}
+
+func (c *Instrumented) GetSandboxByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {
+	start := time.Now()
+	sb, err := c.Inner.GetSandboxByCreateRequest(ctx, req)
+	c.Observe(ctx, "GetSandboxByCreateRequest", start, err, slog.String("sandbox_id", sb.GetSandboxId()), slog.String("runner_id", req.GetLabels()[LabelRunnerID]))
 	return sb, err
 }
 

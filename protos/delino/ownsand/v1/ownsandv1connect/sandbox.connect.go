@@ -53,6 +53,9 @@ const (
 	// SandboxServiceResumeSandboxProcedure is the fully-qualified name of the SandboxService's
 	// ResumeSandbox RPC.
 	SandboxServiceResumeSandboxProcedure = "/delino.ownsand.v1.SandboxService/ResumeSandbox"
+	// SandboxServiceGetSandboxByCreateRequestProcedure is the fully-qualified name of the
+	// SandboxService's GetSandboxByCreateRequest RPC.
+	SandboxServiceGetSandboxByCreateRequestProcedure = "/delino.ownsand.v1.SandboxService/GetSandboxByCreateRequest"
 )
 
 // SandboxServiceClient is a client for the delino.ownsand.v1.SandboxService service.
@@ -69,6 +72,8 @@ type SandboxServiceClient interface {
 	PauseSandbox(context.Context, *connect.Request[v1.PauseSandboxRequest]) (*connect.Response[v1.PauseSandboxResponse], error)
 	// Resume a paused sandbox. Waits up to 60 seconds for the agent result.
 	ResumeSandbox(context.Context, *connect.Request[v1.ResumeSandboxRequest]) (*connect.Response[v1.ResumeSandboxResponse], error)
+	// Read the sandbox committed for an unexpired key and matching create request.
+	GetSandboxByCreateRequest(context.Context, *connect.Request[v1.GetSandboxByCreateRequestRequest]) (*connect.Response[v1.GetSandboxByCreateRequestResponse], error)
 }
 
 // NewSandboxServiceClient constructs a client for the delino.ownsand.v1.SandboxService service. By
@@ -118,17 +123,24 @@ func NewSandboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(sandboxServiceMethods.ByName("ResumeSandbox")),
 			connect.WithClientOptions(opts...),
 		),
+		getSandboxByCreateRequest: connect.NewClient[v1.GetSandboxByCreateRequestRequest, v1.GetSandboxByCreateRequestResponse](
+			httpClient,
+			baseURL+SandboxServiceGetSandboxByCreateRequestProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("GetSandboxByCreateRequest")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // sandboxServiceClient implements SandboxServiceClient.
 type sandboxServiceClient struct {
-	createSandbox *connect.Client[v1.CreateSandboxRequest, v1.CreateSandboxResponse]
-	getSandbox    *connect.Client[v1.GetSandboxRequest, v1.GetSandboxResponse]
-	listSandboxes *connect.Client[v1.ListSandboxesRequest, v1.ListSandboxesResponse]
-	deleteSandbox *connect.Client[v1.DeleteSandboxRequest, v1.DeleteSandboxResponse]
-	pauseSandbox  *connect.Client[v1.PauseSandboxRequest, v1.PauseSandboxResponse]
-	resumeSandbox *connect.Client[v1.ResumeSandboxRequest, v1.ResumeSandboxResponse]
+	createSandbox             *connect.Client[v1.CreateSandboxRequest, v1.CreateSandboxResponse]
+	getSandbox                *connect.Client[v1.GetSandboxRequest, v1.GetSandboxResponse]
+	listSandboxes             *connect.Client[v1.ListSandboxesRequest, v1.ListSandboxesResponse]
+	deleteSandbox             *connect.Client[v1.DeleteSandboxRequest, v1.DeleteSandboxResponse]
+	pauseSandbox              *connect.Client[v1.PauseSandboxRequest, v1.PauseSandboxResponse]
+	resumeSandbox             *connect.Client[v1.ResumeSandboxRequest, v1.ResumeSandboxResponse]
+	getSandboxByCreateRequest *connect.Client[v1.GetSandboxByCreateRequestRequest, v1.GetSandboxByCreateRequestResponse]
 }
 
 // CreateSandbox calls delino.ownsand.v1.SandboxService.CreateSandbox.
@@ -161,6 +173,11 @@ func (c *sandboxServiceClient) ResumeSandbox(ctx context.Context, req *connect.R
 	return c.resumeSandbox.CallUnary(ctx, req)
 }
 
+// GetSandboxByCreateRequest calls delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest.
+func (c *sandboxServiceClient) GetSandboxByCreateRequest(ctx context.Context, req *connect.Request[v1.GetSandboxByCreateRequestRequest]) (*connect.Response[v1.GetSandboxByCreateRequestResponse], error) {
+	return c.getSandboxByCreateRequest.CallUnary(ctx, req)
+}
+
 // SandboxServiceHandler is an implementation of the delino.ownsand.v1.SandboxService service.
 type SandboxServiceHandler interface {
 	// Create a sandbox. Returns the sandbox in CREATING without waiting.
@@ -175,6 +192,8 @@ type SandboxServiceHandler interface {
 	PauseSandbox(context.Context, *connect.Request[v1.PauseSandboxRequest]) (*connect.Response[v1.PauseSandboxResponse], error)
 	// Resume a paused sandbox. Waits up to 60 seconds for the agent result.
 	ResumeSandbox(context.Context, *connect.Request[v1.ResumeSandboxRequest]) (*connect.Response[v1.ResumeSandboxResponse], error)
+	// Read the sandbox committed for an unexpired key and matching create request.
+	GetSandboxByCreateRequest(context.Context, *connect.Request[v1.GetSandboxByCreateRequestRequest]) (*connect.Response[v1.GetSandboxByCreateRequestResponse], error)
 }
 
 // NewSandboxServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -220,6 +239,12 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 		connect.WithSchema(sandboxServiceMethods.ByName("ResumeSandbox")),
 		connect.WithHandlerOptions(opts...),
 	)
+	sandboxServiceGetSandboxByCreateRequestHandler := connect.NewUnaryHandler(
+		SandboxServiceGetSandboxByCreateRequestProcedure,
+		svc.GetSandboxByCreateRequest,
+		connect.WithSchema(sandboxServiceMethods.ByName("GetSandboxByCreateRequest")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/delino.ownsand.v1.SandboxService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SandboxServiceCreateSandboxProcedure:
@@ -234,6 +259,8 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 			sandboxServicePauseSandboxHandler.ServeHTTP(w, r)
 		case SandboxServiceResumeSandboxProcedure:
 			sandboxServiceResumeSandboxHandler.ServeHTTP(w, r)
+		case SandboxServiceGetSandboxByCreateRequestProcedure:
+			sandboxServiceGetSandboxByCreateRequestHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -265,4 +292,8 @@ func (UnimplementedSandboxServiceHandler) PauseSandbox(context.Context, *connect
 
 func (UnimplementedSandboxServiceHandler) ResumeSandbox(context.Context, *connect.Request[v1.ResumeSandboxRequest]) (*connect.Response[v1.ResumeSandboxResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.SandboxService.ResumeSandbox is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) GetSandboxByCreateRequest(context.Context, *connect.Request[v1.GetSandboxByCreateRequestRequest]) (*connect.Response[v1.GetSandboxByCreateRequestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest is not implemented"))
 }

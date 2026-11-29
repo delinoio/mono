@@ -274,8 +274,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.internal(ctx, "hash create request", err)
 	}
-	// The idempotency key is checked right after authorization and before
-	// placement or the live-channel check.
+	// Check the idempotency key before placement or the live-channel check.
 	if existing, err := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), hash, h.now()); err != nil || existing != nil {
 		if err != nil {
 			return nil, h.internal(ctx, "create sandbox", err)
@@ -715,6 +714,29 @@ func (h SandboxHandler) GetSandbox(ctx context.Context, req *connect.Request[own
 		return nil, h.internal(ctx, "get sandbox", err)
 	}
 	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb.proto()}), nil
+}
+
+func (h SandboxHandler) GetSandboxByCreateRequest(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxByCreateRequestRequest]) (*connect.Response[ownsandv1.GetSandboxByCreateRequestResponse], error) {
+	m := req.Msg.GetCreateRequest()
+	if _, _, err := h.authorize(ctx, h.DB.Pool, m.GetOrganizationId(), authz.ActionUseSandboxes); err != nil {
+		return nil, err
+	}
+	if err := validate.CreateSandboxRequest(m); err != nil {
+		return nil, errInvalid(err)
+	}
+	canonicalizeCreateSandbox(m)
+	hash, err := requestHash(m)
+	if err != nil {
+		return nil, h.internal(ctx, "hash create request", err)
+	}
+	sb, err := h.lookupIdempotent(ctx, h.DB.Pool, m.GetOrganizationId(), m.GetIdempotencyKey(), hash, h.now())
+	if err != nil {
+		return nil, h.internal(ctx, "get sandbox by create request", err)
+	}
+	if sb == nil {
+		return nil, errNotFound("sandbox create key")
+	}
+	return connect.NewResponse(&ownsandv1.GetSandboxByCreateRequestResponse{Sandbox: sb.proto()}), nil
 }
 
 // shownStateSQL computes the shown state of a sandbox row in SQL, like
