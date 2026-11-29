@@ -738,6 +738,28 @@ func TestLoadRejectsHostlessURLs(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
+	for _, override := range []struct {
+		name, value string
+	}{
+		{},
+		{EnvLogtoJWKSURL, "https://keys.example.test/jwks"},
+		{EnvLogtoJWKSFile, "/local/jwks.json"},
+	} {
+		for _, suffix := range []string{"?key=value", "#fragment", "?", "#"} {
+			v := minimal()
+			v[EnvLogtoIssuer] += suffix
+			if override.name != "" {
+				v[override.name] = override.value
+			}
+			_, err := Load(env(v))
+			if err == nil || !strings.Contains(err.Error(), EnvLogtoIssuer) {
+				t.Errorf("issuer suffix %q with override %q: err = %v, want an error that names %s", suffix, override.name, err, EnvLogtoIssuer)
+			}
+		}
+	}
+}
+
 func TestLoadAcceptsLoopbackURLs(t *testing.T) {
 	for _, value := range []string{"http://127.0.0.1:13100", "http://[::1]:80"} {
 		t.Run(value, func(t *testing.T) {
