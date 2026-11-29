@@ -713,6 +713,10 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 				return nil
 			}
 			start, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			if isCode(err, connect.CodeNotFound) {
+				// Keep the sandbox ID so cleanup can delete it directly.
+				_, err = e.retireOrphanTx(ctx, tx, cur)
+			}
 			return err
 		})
 		if uerr != nil {
