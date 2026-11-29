@@ -81,6 +81,10 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		suffix string
 	}{
 		{name: "root help", args: []string{"help"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "root short help", args: []string{"-h"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "root long help", args: []string{"--help"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "help with global flag", args: []string{"help", "--output", "json"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "help long flag", args: []string{"help", "--help"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
 		{name: "subcommand help", args: []string{"org", "list", "--help"}, prefix: "Usage: sandrun org list [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 		{name: "version short help", args: []string{"version", "-h"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 		{name: "version long help", args: []string{"version", "--help"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
@@ -127,6 +131,12 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		args    []string
 		message string
 	}{
+		{name: "help unknown flag", args: []string{"help", "--bogus"}, message: "help: flag provided but not defined: -bogus"},
+		{name: "help missing flag value", args: []string{"help", "--output"}, message: "help: flag needs an argument: -output"},
+		{name: "help invalid format", args: []string{"help", "--output", "yaml"}, message: formatError},
+		{name: "help extra operand", args: []string{"help", "extra"}, message: "usage: sandrun help [flags]"},
+		{name: "help flag after terminator", args: []string{"help", "--", "--help"}, message: "usage: sandrun help [flags]"},
+		{name: "help flag after root terminator", args: []string{"--", "help", "--help"}, message: "usage: sandrun help [flags]"},
 		{name: "version invalid format before command", args: []string{"--output", "yaml", "version"}, message: formatError},
 		{name: "version invalid format after command", args: []string{"version", "--output", "yaml"}, message: formatError},
 		{name: "version extra operand", args: []string{"version", "extra"}, message: operandError},

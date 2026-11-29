@@ -293,10 +293,13 @@ func endedWithTerminator(fs *flag.FlagSet, consumed []string) bool {
 	return false
 }
 
-const rootFlagSetName = "sandrun"
+const (
+	rootFlagSetName = "sandrun"
+	helpFlagSetName = "help"
+)
 
 func (a *app) printFlags(fs *flag.FlagSet) error {
-	if fs.Name() == rootFlagSetName {
+	if fs.Name() == rootFlagSetName || fs.Name() == helpFlagSetName {
 		return a.usage(a.env.Stdout)
 	}
 	// PrintDefaults has no error return. Capture the first write error
@@ -342,7 +345,7 @@ func (a *app) run(ctx context.Context, args []string) error {
 	}
 	group := rest[0]
 	switch group {
-	case "help", "-h", "--help":
+	case "-h", "--help":
 		return a.usage(a.env.Stdout)
 	}
 	dispatch := func(cmd commandFunc, name string, operands []string) error {
@@ -388,11 +391,12 @@ var (
 
 func init() {
 	singleCommands = map[string]commandFunc{
-		"login":   (*app).login,
-		"logout":  (*app).logout,
-		"status":  (*app).status,
-		"mcp":     (*app).mcp,
-		"version": (*app).version,
+		helpFlagSetName: (*app).help,
+		"login":         (*app).login,
+		"logout":        (*app).logout,
+		"status":        (*app).status,
+		"mcp":           (*app).mcp,
+		"version":       (*app).version,
 	}
 	commandTable = map[string]map[string]commandFunc{
 		"org": {
