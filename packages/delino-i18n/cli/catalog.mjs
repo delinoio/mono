@@ -371,12 +371,17 @@ function routeFromDestination(destination) {
   );
 }
 
-export function localizeLinks(text, lang, sourceLang, sourceOnlyRoutes = []) {
+export function localizeLinks(
+  text,
+  lang,
+  sourceLang,
+  preservedRoutes = new Set(),
+) {
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
-  // Source-only destinations stay on their unprefixed English routes.
+  // Keep explicit locale routes and unprefixed source-only routes.
   const localizeDestination = (destination) =>
-    sourceOnlyRoutes.includes(routeFromDestination(destination))
+    preservedRoutes.has(routeFromDestination(destination))
       ? destination
       : prefix + destination;
   const localize = (_match, before, path) => before + localizeDestination(path);
@@ -528,24 +533,26 @@ export async function loadProject(root) {
       unit.path,
     );
   }
-  const sourceOnlyRoutes = units
-    .filter((unit) => unit.markdown && unit.sourceOnly)
-    .map((unit) => documentRoute(unit.path));
-  // Validate the complete route set when opting into mixed language coverage.
-  // This also rejects an explicit localized link to a source-only page.
   const routes = new Set();
+  const preservedRoutes = new Set();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
     for (const unit of units.filter(
       (unit) => unit.markdown && !unit.sourceOnly,
-    ))
-      routes.add(documentRoute(`${locale.lang}/${unit.path}`));
+    )) {
+      const route = documentRoute(`${locale.lang}/${unit.path}`);
+      routes.add(route);
+      preservedRoutes.add(route);
+    }
   }
+  // Validate the complete route set when opting into mixed language coverage.
+  // This also rejects an explicit localized link to a source-only page.
   if (registry.sourceOnly) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
@@ -558,7 +565,7 @@ export async function loadProject(root) {
     locales,
     units,
     state,
-    sourceOnlyRoutes,
+    preservedRoutes,
     routes,
     validateRoutes: Boolean(registry.sourceOnly),
   };
@@ -636,7 +643,7 @@ export async function inspect(project) {
                 unit.text,
                 locale.lang,
                 project.sourceLang,
-                project.sourceOnlyRoutes,
+                project.preservedRoutes,
               )
             : unit.text,
           value,
@@ -769,7 +776,7 @@ async function generateProject(project, translate, lang, concurrency) {
               result[unit.id],
               locale.lang,
               project.sourceLang,
-              project.sourceOnlyRoutes,
+              project.preservedRoutes,
             );
             const path = join(project.root, "docs", locale.lang, unit.path);
             await mkdir(dirname(path), { recursive: true });

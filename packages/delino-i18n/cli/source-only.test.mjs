@@ -189,7 +189,7 @@ test("link localization keeps English-only destinations, suffixes and literal co
   const input =
     '[Perfine](/services/perfine/index.html?q=1#intro) [Shared](/guide/)\n[x]: /services/perfine/\nlink: "/services/perfine/"\n`[Code](/guide/)`';
   assert.equal(
-    localizeLinks(input, "ko", "en", ["/services/perfine"]),
+    localizeLinks(input, "ko", "en", new Set(["/services/perfine"])),
     input.replace("](/guide/)", "](/ko/guide/)"),
   );
 });
@@ -292,4 +292,35 @@ test("generation retains source-only links but still tracks shared keys and page
     /\[English guide\]\(\/services\/perfine\/\?q=1#intro\) \[Home\]\(\/ko\/\)/u,
   );
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
+test("generation and offline inspection preserve explicit locale routes", async (t) => {
+  const { root, registry } = await fixture(t);
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  const source = [
+    "# Guide",
+    "",
+    "[Korean guide](</ko/guide.html?q=1#step>)",
+    "[Local guide](/guide/?q=2#step)",
+    "[English guide](/services/perfine/?q=3#step)",
+    "![Guide preview](/images/guide.png)",
+    "",
+  ].join("\n");
+  const path = join(root, "docs/en/guide.md");
+  await writeFile(path, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+
+  assert.equal(
+    await readFile(join(root, "docs/fr/guide.md"), "utf8"),
+    source.replace("](/guide/", "](/fr/guide/"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await writeFile(path, source.replace("/ko/guide.html", "/ko/missing.html"));
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route.*\/ko\/missing\.html/u,
+  );
 });
