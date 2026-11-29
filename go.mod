@@ -2,6 +2,8 @@ module github.com/delinoio/mono
 
 go 1.26.1
 
+toolchain go1.26.11
+
 require (
 	connectrpc.com/connect v1.21.1
 	github.com/Code-Hex/vz/v3 v3.8.0
