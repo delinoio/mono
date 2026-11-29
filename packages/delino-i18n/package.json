@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "jose": "6.2.12",
+    "jose": "6.2.18",
     "js-yaml": "4.3.2"
   },
   "peerDependencies": {
