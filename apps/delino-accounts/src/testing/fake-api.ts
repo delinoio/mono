@@ -49,6 +49,7 @@ export const OUTSIDER = "user-outsider";
 export const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 export const INVITATION_TOKEN = "bai_valid-token";
 const INVITATION_ID = "0193a1b2-0000-7000-8000-0000000000a1";
+const MAX_INT64 = 9_223_372_036_854_775_807n;
 
 const T0 = new Date("2026-11-01T00:00:00Z");
 const ts = (date: Date = T0) => timestampFromDate(date);
@@ -780,12 +781,13 @@ export function createFakeApi({
         const { year, month } = fixedUsageMonth ?? utcMonthOf(new Date());
         const rows =
           req.year === year && req.month === month ? account.usage : [];
-        // The server reports the total of the whole month on every page,
-        // so sum all rows before paging them.
-        const totalAmountUsdMicros = rows.reduce(
+        // The server sums the whole month and caps the total to fit int64.
+        const monthlyTotal = rows.reduce(
           (sum, row) => sum + row.amountUsdMicros,
           0n,
         );
+        const totalAmountUsdMicros =
+          monthlyTotal > MAX_INT64 ? MAX_INT64 : monthlyTotal;
         const { page, nextPageToken } = paginate(rows, req);
         return { rows: page, totalAmountUsdMicros, nextPageToken };
       },

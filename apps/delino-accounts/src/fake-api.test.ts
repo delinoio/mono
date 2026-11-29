@@ -278,6 +278,62 @@ describe("fake billing history pagination", () => {
     expect(summary.nextPageToken).toBe("");
   });
 
+  test.each([
+    ["above", 5_000_000_000_000_000_000n, 9_223_372_036_854_775_807n],
+    ["at", 4_223_372_036_854_775_807n, 9_223_372_036_854_775_807n],
+    ["below", 2n, 5_000_000_000_000_000_002n],
+  ] as const)(
+    "ListUsageSummary returns the full-month total on every page for a sum %s the int64 limit",
+    async (_boundary, secondAmount, expectedTotal) => {
+      const usageMonth = { year: 2026, month: 11 };
+      const api = createFakeApi({ usageMonth });
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const firstAmount = 5_000_000_000_000_000_000n;
+      account.usage = [];
+      addUsageRows(account, 2, firstAmount);
+      account.usage[1].amountUsdMicros = secondAmount;
+      const usage = createClient(BillingUsageService, api.transport);
+      const request = {
+        billingAccountId: ACCOUNT_ID,
+        ...usageMonth,
+        pageSize: 1,
+      };
+
+      const first = await usage.listUsageSummary(request);
+      expect(first.rows).toMatchObject([
+        { organizationId: "usage-org-0001", amountUsdMicros: firstAmount },
+      ]);
+      expect(first.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(first.nextPageToken).toBe("p1");
+
+      const last = await usage.listUsageSummary({
+        ...request,
+        pageToken: first.nextPageToken,
+      });
+      expect(last.rows).toMatchObject([
+        { organizationId: "usage-org-0002", amountUsdMicros: secondAmount },
+      ]);
+      expect(last.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(last.nextPageToken).toBe("");
+
+      const emptyContinuation = await usage.listUsageSummary({
+        ...request,
+        pageToken: "p2",
+      });
+      expect(emptyContinuation.rows).toEqual([]);
+      expect(emptyContinuation.totalAmountUsdMicros).toBe(expectedTotal);
+      expect(emptyContinuation.nextPageToken).toBe("");
+
+      const emptyMonth = await usage.listUsageSummary({
+        ...request,
+        month: 10,
+      });
+      expect(emptyMonth.rows).toEqual([]);
+      expect(emptyMonth.totalAmountUsdMicros).toBe(0n);
+      expect(emptyMonth.nextPageToken).toBe("");
+    },
+  );
+
   test("ListUsageSummary uses the current UTC month on each request by default", async () => {
     rs.useFakeTimers({ now: UTC_ROLLOVER - 1, toFake: ["Date"] });
     const { transport } = createFakeApi();
