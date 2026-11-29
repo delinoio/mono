@@ -1835,6 +1835,7 @@ export function createMockTransport(
           deviceId: device.deviceId,
           state: SandboxState.RUNNING,
           source: req.source,
+          sourceSnapshotId: source.snapshot?.snapshotId ?? "",
           resources: req.resources,
           hostOs: device.hostOs,
           arch: device.arch,

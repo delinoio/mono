@@ -5,6 +5,27 @@ import { expect } from "e2e";
 const SANDBOXES = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
 
 describe("sandbox restores", () => {
+  test("keeps the backing snapshot ID after deleting the template", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/sandbox-idempotency.html");
+    await expect(screen.getByText("Sandbox RPC fixture ready")).toBeVisible();
+    const result = await browser.evaluate(() =>
+      window.restoreFromDeletedTemplate(),
+    );
+
+    expect(result.created.sandboxId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(result.created.sourceSnapshotId).toBe(
+      "0193a000-0000-7000-8000-0000000000b1",
+    );
+    expect(result.read).toEqual(result.created);
+    expect(result.templateExists).toBe(false);
+    expect(result.readAfterDelete).toEqual(result.created);
+    expect(result.replay).toEqual(result.created);
+  });
+
   for (const [kind, source] of [
     ["snapshot", /^Snapshot 0193a000…00b1 · /],
     ["template", "Template: node-24-toolchain"],
