@@ -344,8 +344,10 @@ func TestStreamQueueBoundsFramesWithoutCredit(t *testing.T) {
 		t.Fatalf("frame beyond the limit = %v, want ErrControlFlood", err)
 	}
 	// Dequeuing a frame frees a slot.
-	if _, err := s.Next(context.Background(), nil); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if f, err := s.Next(ctx, nil); err != nil || f.GetRequestAccepted() == nil {
+		t.Fatalf("Next on stream %d = %v, %v, want a queued request-accepted frame", s.ID, f, err)
 	}
 	if err := c.dispatch(acceptedFrame(s)); err != nil {
 		t.Fatalf("frame after a dequeue: %v", err)
@@ -374,8 +376,10 @@ func TestStreamQueueBoundsBytesWithoutCredit(t *testing.T) {
 	if err := c.dispatch(small); !errors.Is(err, ErrControlFlood) {
 		t.Fatalf("second frame beyond the byte limit = %v, want ErrControlFlood", err)
 	}
-	if _, err := s.Next(context.Background(), nil); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if f, err := s.Next(ctx, nil); err != nil || f != small {
+		t.Fatalf("Next on stream %d = %v, %v, want the queued error frame", s.ID, f, err)
 	}
 	if err := c.dispatch(small); err != nil {
 		t.Fatalf("frame after a dequeue: %v", err)
@@ -963,8 +967,10 @@ func TestUnknownKindOnAStreamSendsOneErrorFrameAndClosesOnlyThatStream(t *testin
 	if err := c.dispatch(&ownsandv1.DataFrame{StreamId: a.ID, SandboxId: "sandbox", Kind: ownsandv1.DataFrameKind(99)}); err != nil {
 		t.Fatalf("dispatch of an unknown kind closed the connection: %v", err)
 	}
-	if _, err := a.Next(context.Background(), nil); !errors.Is(err, ErrUnknownKind) {
-		t.Fatalf("stream error = %v, want ErrUnknownKind", err)
+	rejectedCtx, cancelRejected := context.WithTimeout(t.Context(), time.Second)
+	defer cancelRejected()
+	if _, err := a.Next(rejectedCtx, nil); !errors.Is(err, ErrUnknownKind) {
+		t.Fatalf("Next on stream %d returned %v, want ErrUnknownKind", a.ID, err)
 	}
 	// The RPC ends and closes the stream; that adds no stream close frame
 	// behind the error frame.
