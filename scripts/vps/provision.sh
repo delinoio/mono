@@ -18,9 +18,10 @@
 #   - enables Docker and creates the `delino` network,
 #   - brings the Caddy reverse proxy to the running state with
 #     start-caddy.sh: it creates the container, starts a stopped one, or
-#     reloads a running one, and recreates it only when the pinned image
-#     changes. After a create or a start it waits until Caddy answers its
-#     admin API, so a Caddy that exited on a bad configuration fails the
+#     reloads a running one. A mismatch in the image or log driver requires
+#     recreation. The helper checks live routes before replacing a running
+#     container. After a create or start, or before a reload, it waits for
+#     the admin API, so a Caddy that exited on a bad configuration fails the
 #     script. Caddy terminates TLS for every server host name with
 #     automatic Let's Encrypt certificates.
 #
@@ -169,11 +170,12 @@ fi
 
 log "Start the Caddy reverse proxy"
 # start-caddy.sh creates a missing container or recreates one with another
-# image or log driver. When the pinned image and the local log driver match,
-# the helper starts a stopped container or reloads a running one.
-# After a create or a start the helper waits until Caddy answers its local
-# admin API and fails when Caddy exited or does not answer within 30 seconds;
-# `set -e` then ends this script before the `Done` message.
+# image or log driver. The helper compares service routes before it reloads
+# or replaces a running container. With matching settings it starts a
+# stopped container.
+# After a create or start, or before a reload, the helper waits for the
+# local admin API. If Caddy exited or does not answer within 30 seconds,
+# `set -e` ends this script before the `Done` message.
 # The helper is resolved from this script, so provisioning works from any
 # current directory.
 "$(dirname "${BASH_SOURCE[0]}")/start-caddy.sh" "$caddy_image" "$root" "$network"
