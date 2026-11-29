@@ -198,6 +198,91 @@ describe("billing confirmations after a role refresh", () => {
   });
 });
 
+describe("manual top-up after a role refresh", () => {
+  test("requires a new opening when payment access returns", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(FIXTURE);
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    const launch = screen.getByRole("button", "Top up", { exact: true });
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const amount = dialog.getByRole("textbox", "Amount (USD)");
+    await launch.click();
+    await amount.fill("40.00");
+
+    await browser.evaluate(
+      (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
+      toViewer,
+    );
+    await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(launch).toBeHidden();
+    await app.screenshot("top-up-access-revoked");
+
+    await browser.evaluate(
+      (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
+      toAdmin,
+    );
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(launch).toBeEnabled();
+    await app.screenshot("top-up-access-restored");
+
+    await launch.click();
+    await expect(amount).toHaveValue("25.00");
+    await app.screenshot("top-up-opened-again");
+    expect(
+      await browser.evaluate(() => window.billingConfirmations.topUpRequests()),
+    ).toEqual([]);
+  });
+
+  test("keeps the draft and retry key when an Owner becomes an Admin", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?owner`);
+    await expect(screen.getByText("Your role: Owner")).toBeVisible();
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const amount = dialog.getByRole("textbox", "Amount (USD)");
+    const submit = dialog.getByRole("button", "Top up", { exact: true });
+    await amount.fill("40.00");
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextTopUp();
+      return null;
+    });
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+
+    const beforeRefresh = await browser.evaluate(() =>
+      window.billingConfirmations.topUpRequests(),
+    );
+    expect(beforeRefresh).toHaveLength(1);
+    const first = beforeRefresh[0]!;
+    expect(first.amount).toBe("40000000");
+    expect(first.key).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+
+    await browser.evaluate(
+      (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
+      transferToAdmin,
+    );
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(amount).toHaveValue("40.00");
+    await app.screenshot("top-up-draft-retained");
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    expect(
+      await browser.evaluate(() => window.billingConfirmations.topUpRequests()),
+    ).toEqual([first, first]);
+  });
+});
+
 describe("cancellation confirmation after a subscription refresh", () => {
   for (const scenario of [
     {

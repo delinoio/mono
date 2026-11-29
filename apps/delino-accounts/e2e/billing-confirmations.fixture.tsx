@@ -103,6 +103,20 @@ const fixture = {
     );
     return queryClient.refetchQueries({ queryKey: subscriptionQueryKey });
   },
+  failNextTopUp() {
+    api.failNext.set(
+      "CreateTopUp",
+      new ConnectError("Paddle is unavailable", Code.Unavailable),
+    );
+  },
+  topUpRequests() {
+    return api.calls
+      .filter((call) => call.method === "CreateTopUp")
+      .map(({ request }) => ({
+        amount: String(request.amountUsdMicros),
+        key: String(request.idempotencyKey),
+      }));
+  },
   actionRequests(method: string) {
     return api.calls
       .filter((call) => call.method === method)
