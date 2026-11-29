@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -17,10 +19,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
+
+func TestDatabaseStartupCanceled(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("termination signal")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+	pingErr := fmt.Errorf("ping database: %w", context.Canceled)
+	lockErr := fmt.Errorf("failed to initialize: %w", cause)
+	startupErr := errors.New("database rejected the connection")
+	cleanupErr := errors.Join(sql.ErrTxDone, fmt.Errorf("unlock: %w", driver.ErrBadConn), sql.ErrConnDone)
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"canceled ping", ctx, pingErr, true},
+		{"canceled migration lock retry", ctx, lockErr, true},
+		{"canceled migration with cleanup errors", ctx, fmt.Errorf("migrate: %w", errors.Join(context.Canceled, cleanupErr)), true},
+		{"canceled migration with a closed pgx connection", ctx, errors.Join(context.Canceled, pgconn.ErrConnClosed), true},
+		{"cancellation without a stop", t.Context(), pingErr, false},
+		{"independent error overlapping a stop", ctx, startupErr, false},
+		{"cancellation joined with an independent error", ctx, errors.Join(pingErr, startupErr), false},
+		{"cleanup errors without cancellation", ctx, cleanupErr, false},
+		{"independent deadline overlapping a stop", ctx, context.DeadlineExceeded, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := databaseStartupCanceled(tc.ctx, tc.err); got != tc.want {
+				t.Errorf("databaseStartupCanceled(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
 
 func TestCanceledStartup(t *testing.T) {
 	for _, tc := range []struct {
