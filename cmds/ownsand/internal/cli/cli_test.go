@@ -1756,15 +1756,29 @@ func TestListOutputWithOptionTerminator(t *testing.T) {
 
 func TestVerboseLogsNeverContainSecretsOrContent(t *testing.T) {
 	r := newRunner(t)
-	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo", "topsecret-arg")
-	if res.code != 0 || !strings.Contains(res.stderr, "ownsand rpc") {
+	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo-verbose", "topsecret-arg")
+	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	logs := strings.ReplaceAll(res.stderr, "err\xff\n", "")
-	for _, s := range []string{"osk_testkey", "topsecret-arg"} {
-		if strings.Contains(logs, s) {
-			t.Fatalf("verbose logs contain %q: %s", s, logs)
+	var payloadCount int
+	var sawRPCLog bool
+	for line := range strings.SplitAfterSeq(res.stderr, "\n") {
+		if line == verboseStderrPayload {
+			payloadCount++
+			continue
 		}
+		sawRPCLog = sawRPCLog || strings.Contains(line, "ownsand rpc")
+		for _, marker := range []string{"osk_testkey", "topsecret-arg", verboseStderrMarker} {
+			if strings.Contains(line, marker) {
+				t.Errorf("verbose log contains %q: %q", marker, line)
+			}
+		}
+	}
+	if payloadCount != 1 {
+		t.Errorf("guest stderr payload occurred %d times, want 1: %q", payloadCount, res.stderr)
+	}
+	if !sawRPCLog {
+		t.Errorf("missing verbose RPC diagnostic: %q", res.stderr)
 	}
 }
 
