@@ -136,12 +136,13 @@ func requireNoComputeSystem(t *testing.T, sandboxID string) {
 func waitForNoComputeSystem(ctx context.Context, sandboxID string, list func(context.Context) ([]byte, error)) error {
 	matchID := strings.ToLower(sandboxID)
 	var lastOutput []byte
-	for ctx.Err() == nil {
+	ctxErr := pollPhaseContextErr(ctx)
+	for ctxErr == nil {
 		out, err := list(ctx)
 		if len(out) > 0 {
 			lastOutput = out
 		}
-		if ctx.Err() != nil {
+		if ctxErr = pollPhaseContextErr(ctx); ctxErr != nil {
 			break
 		}
 		if err != nil {
@@ -154,8 +155,9 @@ func waitForNoComputeSystem(ctx context.Context, sandboxID string, list func(con
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
+		ctxErr = pollPhaseContextErr(ctx)
 	}
-	return fmt.Errorf("wait for hcsdiag list to omit sandbox %s: %w\n%s", sandboxID, ctx.Err(), lastOutput)
+	return fmt.Errorf("wait for hcsdiag list to omit sandbox %s: %w\n%s", sandboxID, ctxErr, lastOutput)
 }
 
 func TestRequireNoComputeSystemCancelsCommand(t *testing.T) {
@@ -228,6 +230,25 @@ func TestRequireNoComputeSystemStopsPollingAtDeadline(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed != budget || polls != 2 {
 			t.Errorf("polls = %d, elapsed = %s, want 2 polls in %s", polls, elapsed, budget)
+		}
+	})
+}
+
+func TestRequireNoComputeSystemRejectsAbsentResultAtDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const budget = time.Millisecond
+		const sandboxID = "sandbox-id"
+		const output = "other compute system"
+		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(budget)}
+		err := waitForNoComputeSystem(ctx, sandboxID, func(context.Context) ([]byte, error) {
+			time.Sleep(budget)
+			return []byte(output), nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) ||
+			!strings.Contains(err.Error(), sandboxID) ||
+			!strings.Contains(err.Error(), output) {
+			t.Fatalf("waitForNoComputeSystem = %v, want deadline, sandbox ID, and probe output", err)
 		}
 	})
 }
