@@ -236,3 +236,47 @@ func TestStdoutOnlyEventsRepeatTheLastSequence(t *testing.T) {
 		t.Fatalf("stdout-only event %v %v", event, err)
 	}
 }
+
+func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	var stdout bytes.Buffer
+	log, err := Open(path, Options{Stdout: &stdout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentExited{AgentExited: &sandcrewv1.AgentExited{}}}
+	if err := log.Append(exit); err != nil {
+		t.Fatal(err)
+	}
+	terminalLine := stdout.String()
+	if err := log.Append(accepted("late")); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(exit); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != terminalLine || stdout.String() != terminalLine || log.LastSequence() != 1 {
+		t.Fatalf("terminal event did not seal the outputs: disk %q, stdout %q", data, stdout.String())
+	}
+	reopened, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.Append(accepted("reopened")); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.LastSequence() != 2 || !reopened.HasInput("reopened") || reopened.HasInput("late") {
+		t.Fatal("reopen did not resume publication from the terminal event")
+	}
+}

@@ -96,8 +96,10 @@ type Conn struct {
 	done    chan struct{}
 	err     error
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
+	requests sync.WaitGroup // only the reader starts requests
+	drained  chan struct{}
 }
 
 // NewConn starts reading r and returns the connection. Close it, or let r
@@ -110,6 +112,7 @@ func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 		out:     make(chan outgoing),
 		pending: make(map[string]chan response),
 		done:    make(chan struct{}),
+		drained: make(chan struct{}),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
@@ -118,8 +121,11 @@ func NewConn(r io.Reader, w io.Writer, handler Handler) *Conn {
 	return c
 }
 
-// Done is closed when the reader ends.
+// Done is closed when the reader ends and cancels the request contexts.
 func (c *Conn) Done() <-chan struct{} { return c.done }
+
+// Drained is closed after the reader and all accepted request handlers end.
+func (c *Conn) Drained() <-chan struct{} { return c.drained }
 
 // Err returns why the reader ended, or nil while the reader is active.
 func (c *Conn) Err() error {
@@ -279,6 +285,8 @@ func (c *Conn) read(r io.Reader) {
 	c.failPending(ErrClosed)
 	c.cancel()
 	close(c.done)
+	c.requests.Wait()
+	close(c.drained)
 }
 
 func (c *Conn) dispatch(line []byte) {
@@ -294,7 +302,7 @@ func (c *Conn) dispatch(line []byte) {
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
 	switch {
 	case m.Method != "" && hasID:
-		go c.serve(m)
+		c.requests.Go(func() { c.serve(m) })
 	case m.Method != "":
 		c.handler.HandleNotification(m.Method, m.Params)
 	case hasID:

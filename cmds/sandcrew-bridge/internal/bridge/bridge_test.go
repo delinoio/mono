@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1185,6 +1186,141 @@ func TestStopDuringStartupRPC(t *testing.T) {
 				t.Fatalf("agent_exited signal %q, want killed", signal)
 			}
 			h.checkLog()
+		})
+	}
+}
+
+// exitCallbackBarrier holds the unsupported-method callback until after EOF.
+type exitCallbackBarrier struct {
+	agent.Handler
+	protocolStarted chan struct{}
+	releaseProtocol <-chan struct{}
+	protocolDone    chan struct{}
+	permissionDone  chan acp.PermissionOutcome
+}
+
+func (h exitCallbackBarrier) ProtocolError(err error) {
+	close(h.protocolStarted)
+	<-h.releaseProtocol
+	h.Handler.ProtocolError(err)
+	close(h.protocolDone)
+}
+
+func (h exitCallbackBarrier) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
+	outcome, err := h.Handler.RequestPermission(ctx, request)
+	h.permissionDone <- outcome
+	return outcome, err
+}
+
+func TestBridgeSettlesACPCallbacksOnAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("adapter fixture needs sh")
+	}
+	const adapter = `
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line || exit 1
+if [ "$1" != clean ]; then
+  echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[]}}'
+  echo '{"jsonrpc":"2.0","id":"unsupported","method":"fixture/unsupported"}'
+fi
+exit 7
+`
+
+	for _, name := range []string{"buffered", "deadline", "clean"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, askMode)
+			started := make(chan struct{})
+			released := make(chan struct{})
+			protocolDone := make(chan struct{})
+			permissionDone := make(chan acp.PermissionOutcome, 1)
+			release := sync.OnceFunc(func() { close(released) })
+			defer release()
+			h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+				launch.Name = sh
+				launch.Args = []string{"-c", adapter, "adapter", name}
+				launch.Handler = exitCallbackBarrier{
+					Handler: launch.Handler, protocolStarted: started,
+					releaseProtocol: released, protocolDone: protocolDone, permissionDone: permissionDone,
+				}
+				return startProcessAgent(ctx, launch)
+			}
+			h.run()
+			idle := h.waitIdle()
+			startedAt := time.Now()
+			h.write(prompt("exit"))
+			if name != "clean" {
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the unsupported-method callback did not start")
+				}
+				select {
+				case outcome := <-permissionDone:
+					if outcome.Outcome != acp.OutcomeCancelled {
+						t.Fatalf("unanswered permission outcome = %q, want cancelled", outcome.Outcome)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("adapter EOF did not cancel the unanswered permission")
+				}
+			}
+			if name == "buffered" {
+				// The reader has canceled the ASK wait. The bridge must
+				// still wait for the accepted unsupported-method callback.
+				select {
+				case code := <-h.done:
+					h.done <- code
+					t.Fatal("the bridge exited while the protocol callback was still held")
+				case <-time.After(50 * time.Millisecond):
+				}
+				release()
+			}
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("bridge exit code %d", code)
+			}
+			if name == "deadline" {
+				release()
+				select {
+				case <-protocolDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the delayed protocol callback did not return")
+				}
+			}
+			events := h.events()
+			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCode() != 7 {
+				t.Fatalf("expected a final agent_exited with exit code 7: %v", kinds(events))
+			}
+			exits, requests, protocolErrors := 0, 0, 0
+			for _, event := range events[idle:] {
+				switch {
+				case event.GetAgentExited() != nil:
+					exits++
+				case event.GetPermissionRequest().GetToolCallId() == "fixture":
+					requests++
+				case event.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR &&
+					strings.Contains(event.GetBridgeError().GetMessage(), "fixture/unsupported"):
+					protocolErrors++
+				}
+			}
+			wantRequests, wantErrors := 0, 0
+			if name != "clean" {
+				wantRequests = 1
+			}
+			if name == "buffered" {
+				wantErrors = 1
+			}
+			if exits != 1 || requests != wantRequests || protocolErrors != wantErrors {
+				t.Fatalf("unexpected events: %v", kinds(events))
+			}
+			h.checkLog()
+			t.Logf("bridge completed in %s with matching stdout and disk event order: %v", time.Since(startedAt), kinds(events[idle:]))
 		})
 	}
 }

@@ -67,7 +67,7 @@ The bridge keeps its files in `<workspace>/.sandcrew/`, where `<workspace>` is t
 - An ACP `plan` update must include an `entries` array. If the field is missing, null or has another type, the bridge writes `ACP_PROTOCOL_ERROR` and keeps the previous plan. An empty array clears the plan and produces a `plan` event.
 - An ACP `config_option_update` must include a `configOptions` array. If the field is missing, null or has another type, the bridge writes `ACP_PROTOCOL_ERROR` and keeps the current options. An empty array clears the options and produces a `config_options` event.
 - `session_state` events report `AgentActivity` changes: `STARTING` at start, `WORKING` while a turn runs, `WAITING_FOR_PERMISSION` while an ASK-mode permission request is pending, and `IDLE` after `turn_ended` when no prompt is queued. A queued prompt starts directly after `turn_ended` without an `IDLE`.
-- When the agent process ends, the bridge first handles the ACP messages that the agent wrote before its exit, until its stdout ends (at most 2 seconds, because a child process can keep stdout open). Then it writes `agent_exited` with its exit code or signal and exits with code `0`.
+- When the agent process ends, the bridge reads its remaining ACP messages for up to 2 seconds because a child process can keep stdout open. When the reader ends or the read deadline passes, the bridge cancels unanswered permission waits. It gives accepted callbacks up to 4 seconds from process exit to finish. It then writes `agent_exited` with the exit code or signal, discards any later events on disk and stdout, and exits with code `0`.
 
 ### Permissions
 
