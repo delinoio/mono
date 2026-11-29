@@ -3,7 +3,7 @@
 // Package ownsandclient is the sandrun-api side of the OwnSand API: a small
 // Client interface over the OwnSand Go SDK (go/ownsand), so tests can use a
 // fake (package ownsandfake), and an instrumented wrapper that counts every
-// call in sandrun_ownsand_calls_total{rpc,code} and logs every call result.
+// call in sandrun_ownsand_calls_total{rpc,code} and logs each logical operation result.
 // SandRun uses OwnSand only through the public API with the OwnSand API key of
 // each organization; it never imports code from servers/ownsand-api. The
 // owning contract is docs/servers-sandrun-api-foundation.md (OwnSand link,
@@ -95,10 +95,17 @@ type sdkClient struct {
 }
 
 func (s *sdkClient) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error) {
+	return s.listDevices(ctx, nil)
+}
+
+func (s *sdkClient) listDevices(ctx context.Context, observe func(error)) ([]*ownsandv1.Device, error) {
 	var out []*ownsandv1.Device
 	token := ""
 	for {
 		res, err := s.c.Devices().List(ctx, &ownsandv1.ListDevicesRequest{OrganizationId: s.org, PageSize: 200, PageToken: token})
+		if observe != nil {
+			observe(err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -252,10 +259,18 @@ func (c *Instrumented) logAndInvalidate(ctx context.Context, rpc string, start t
 }
 
 func (c *Instrumented) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error) {
+	const rpc = "ListDevices"
 	start := time.Now()
-	d, err := c.Inner.ListDevices(ctx)
-	c.Observe(ctx, "ListDevices", start, err)
-	return d, err
+	if sdk, ok := c.Inner.(*sdkClient); ok {
+		devices, err := sdk.listDevices(ctx, func(err error) {
+			c.Metrics.OwnSandCall(rpc, Code(err))
+		})
+		c.logAndInvalidate(ctx, rpc, start, err, Code(err))
+		return devices, err
+	}
+	devices, err := c.Inner.ListDevices(ctx)
+	c.Observe(ctx, rpc, start, err)
+	return devices, err
 }
 
 func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error) {

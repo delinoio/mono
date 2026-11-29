@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,6 +61,120 @@ func TestInstrumentedCountsLogsAndReportsUnauthenticated(t *testing.T) {
 	}
 	if ownsandclient.Code(nil) != "ok" || ownsandclient.Code(context.Canceled) != "canceled" {
 		t.Fatal("code strings")
+	}
+}
+
+func TestInstrumentedListDevicesCountsPageResults(t *testing.T) {
+	t.Parallel()
+
+	const nextToken = "next-page"
+	tests := []struct {
+		name          string
+		paginate      bool
+		wantError     connect.Code
+		wantDevices   []string
+		invalidations int
+		counts        map[string]int64
+	}{
+		{
+			name: "one successful page", wantDevices: []string{"device-1"},
+			counts: map[string]int64{"ListDevices/ok": 1},
+		},
+		{
+			name: "two successful pages", paginate: true, wantDevices: []string{"device-1", "device-2"},
+			counts: map[string]int64{"ListDevices/ok": 2},
+		},
+		{
+			name: "second page unavailable", paginate: true, wantError: connect.CodeUnavailable,
+			counts: map[string]int64{"ListDevices/ok": 1, "ListDevices/unavailable": 1},
+		},
+		{
+			name: "second page rejects key", paginate: true, wantError: connect.CodeUnauthenticated,
+			invalidations: 1, counts: map[string]int64{"ListDevices/ok": 1, "ListDevices/unauthenticated": 1},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			procedure := ownsandv1connect.DeviceServiceListDevicesProcedure
+			mux := http.NewServeMux()
+			mux.Handle(procedure, connect.NewUnaryHandler(procedure,
+				func(_ context.Context, req *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
+					switch token := req.Msg.GetPageToken(); token {
+					case "":
+						if test.paginate {
+							return connect.NewResponse(&ownsandv1.ListDevicesResponse{
+								Devices: []*ownsandv1.Device{{DeviceId: "device-1"}}, NextPageToken: nextToken,
+							}), nil
+						}
+					case nextToken:
+						if !test.paginate {
+							t.Error("unexpected second page")
+						}
+					default:
+						t.Errorf("unexpected page token %q", token)
+						return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected page token"))
+					}
+					if test.wantError != 0 {
+						return nil, connect.NewError(test.wantError, errors.New("list failed"))
+					}
+					id := "device-1"
+					if req.Msg.GetPageToken() == nextToken {
+						id = "device-2"
+					}
+					return connect.NewResponse(&ownsandv1.ListDevicesResponse{
+						Devices: []*ownsandv1.Device{{DeviceId: id}},
+					}), nil
+				}))
+			server := httptest.NewUnstartedServer(mux)
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
+
+			key := "osk_" + strings.Repeat("a", 43)
+			inner, err := (ownsandclient.SDKFactory{BaseURL: server.URL}).New("ownsand-org", key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+			m, err := metrics.New(provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			invalidations := 0
+			client := &ownsandclient.Instrumented{
+				Inner: inner, Metrics: m, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+				OrganizationID: "sandrun-org", OnUnauthenticated: func() { invalidations++ },
+			}
+			devices, err := client.ListDevices(t.Context())
+			if (err == nil) != (test.wantError == 0) || (err != nil && connect.CodeOf(err) != test.wantError) {
+				t.Fatalf("ListDevices error = %v, want code %d", err, test.wantError)
+			}
+			var ids []string
+			for _, device := range devices {
+				ids = append(ids, device.GetDeviceId())
+			}
+			if !slices.Equal(ids, test.wantDevices) {
+				t.Fatalf("device IDs = %v, want %v", ids, test.wantDevices)
+			}
+			if got := ownsandCallCounts(t, reader); !maps.Equal(got, test.counts) {
+				t.Fatalf("metrics = %v, want %v", got, test.counts)
+			}
+			if invalidations != test.invalidations {
+				t.Fatalf("invalidations = %d, want %d", invalidations, test.invalidations)
+			}
+			log := logs.String()
+			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"msg":"ownsand_call"`) ||
+				!strings.Contains(log, `"rpc":"ListDevices","code":"`+ownsandclient.Code(err)+`"`) ||
+				strings.Contains(log, key) {
+				t.Fatalf("listing log: %s", log)
+			}
+		})
 	}
 }
 
