@@ -167,6 +167,83 @@ describe("organization picker", () => {
   });
 });
 
+describe("organization list recovery", () => {
+  test("keeps cached content available and shows one retry after a refresh failure", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions`;
+    await signInAndOpen({ app, screen }, path);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toBeVisible();
+
+    await browser.evaluate(async () => {
+      sessionStorage.setItem(
+        "sandcrew.mock-organizations-error",
+        "unavailable",
+      );
+      // Expire the query's ten-second freshness window before refocusing.
+      const now = Date.now;
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await new Promise(requestAnimationFrame);
+      } finally {
+        Date.now = now;
+      }
+      return null;
+    });
+
+    const notice = screen.getByText(/The last refresh failed/);
+    const retry = screen.getByRole("button", "Try again", { exact: true });
+    await expect(notice).toHaveCount(1);
+    await expect(screen.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(retry).toHaveCount(1);
+    await expect(screen.getByRole("combobox", "Organization")).toBeVisible();
+    await expect(list).toBeVisible();
+    await app.screenshot("organization-refresh-error");
+
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-organizations-error");
+      return null;
+    });
+    await retry.tap();
+
+    await expect(notice).toBeHidden();
+    await expect(browser).toHaveURL(new RegExp(`${path}$`));
+    await expect(list).toBeVisible();
+    await app.screenshot("organization-refresh-recovered");
+  });
+
+  test("shows one sign-in action when the initial organization request is unauthenticated", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem(
+        "sandcrew.mock-organizations-error",
+        "unauthenticated",
+      );
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/sessions`);
+
+    await expect(
+      screen.getByText("Your session ended. Sign in again.", { exact: true }),
+    ).toHaveCount(1);
+    await expect(screen.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(screen.getByRole("button", "Sign in with Delino")).toHaveCount(
+      1,
+    );
+    await expect(screen.getByRole("button", "Try again")).toHaveCount(0);
+    await expect(screen.getByRole("combobox", "Organization")).toBeHidden();
+    await app.screenshot("organization-initial-unauthenticated");
+  });
+});
+
 describe("localized account navigation", () => {
   for (const [lang, messages] of Object.entries({
     en,

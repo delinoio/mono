@@ -49,13 +49,11 @@ export function canManageOrganization(role: Role | undefined): boolean {
 }
 
 /** Every organization of the caller, from all pages. */
-export function useOrganizations(options: { enabled?: boolean } = {}) {
-  return useAllPages(
-    OrganizationService.method.listOrganizations,
-    {},
-    (r) => ({ items: r.organizations, nextPageToken: r.nextPageToken }),
-    options,
-  );
+export function useOrganizations() {
+  return useAllPages(OrganizationService.method.listOrganizations, {}, (r) => ({
+    items: r.organizations,
+    nextPageToken: r.nextPageToken,
+  }));
 }
 
 interface OrgContextValue {
@@ -131,11 +129,17 @@ export function visibleSections(role: Role | undefined) {
 }
 
 /** The top bar: product name, organization switcher and account links. */
-export function TopBar({ organizationId }: { organizationId?: string }) {
+export function TopBar({
+  organizationSwitcher,
+}: {
+  organizationSwitcher?: {
+    organizationId: string;
+    organizations: Organization[];
+  };
+}) {
   const auth = useAuth();
   const { t } = useI18n();
   const { route, navigate } = useRouter();
-  const orgs = useOrganizations({ enabled: organizationId !== undefined });
   const section: OrgRouteId =
     route.id === RouteId.SessionList ||
     route.id === RouteId.SessionNew ||
@@ -144,40 +148,32 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
       ? route.id
       : RouteId.SessionList;
   let switcher: ReactNode;
-  if (organizationId !== undefined) {
-    if (showsFullError(orgs)) {
-      switcher = (
-        <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
-      );
-    } else if (orgs.data !== undefined) {
-      switcher = (
-        <>
-          {orgs.error ? <RefreshFailedNotice query={orgs} /> : null}
-          <Select
-            label={t("shell.organization")}
-            value={organizationId}
-            onValueChange={(value) => {
-              if (value === null || value === organizationId) return;
-              const next = orgs.data.find((o) => o.organizationId === value);
-              // Members cannot open the organization settings of another
-              // organization, so they land on its sessions.
-              const target =
-                section === RouteId.SettingsOrg &&
-                !canManageOrganization(next?.callerRole)
-                  ? RouteId.SessionList
-                  : section;
-              navigate(orgPath(target, value));
-            }}
-          >
-            {orgs.data.map((org) => (
-              <SelectOption key={org.organizationId} value={org.organizationId}>
-                {org.name}
-              </SelectOption>
-            ))}
-          </Select>
-        </>
-      );
-    }
+  if (organizationSwitcher !== undefined) {
+    const { organizationId, organizations } = organizationSwitcher;
+    switcher = (
+      <Select
+        label={t("shell.organization")}
+        value={organizationId}
+        onValueChange={(value) => {
+          if (value === null || value === organizationId) return;
+          const next = organizations.find((o) => o.organizationId === value);
+          // Members cannot open the organization settings of another
+          // organization, so they land on its sessions.
+          const target =
+            section === RouteId.SettingsOrg &&
+            !canManageOrganization(next?.callerRole)
+              ? RouteId.SessionList
+              : section;
+          navigate(orgPath(target, value));
+        }}
+      >
+        {organizations.map((org) => (
+          <SelectOption key={org.organizationId} value={org.organizationId}>
+            {org.name}
+          </SelectOption>
+        ))}
+      </Select>
+    );
   }
 
   return (
@@ -269,8 +265,9 @@ export function OrgShell({
     [organization, organizationId, auth.userId, leaveOnNotFound],
   );
 
+  const fullError = showsFullError(orgs);
   let body: ReactNode;
-  if (showsFullError(orgs)) {
+  if (fullError) {
     body = (
       <main className="content content-narrow">
         <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
@@ -338,7 +335,13 @@ export function OrgShell({
   }
   return (
     <>
-      <TopBar organizationId={organizationId} />
+      <TopBar
+        organizationSwitcher={
+          fullError || organizations === undefined
+            ? undefined
+            : { organizationId, organizations }
+        }
+      />
       {body}
     </>
   );
