@@ -653,7 +653,12 @@ func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 		}
 		b.startTurnLocked(in.Prompt.GetText())
 	case *sandcrewv1.BridgeInput_PermissionAnswer:
-		b.answerPermission(id, in.PermissionAnswer)
+		answer := in.PermissionAnswer
+		if answer.GetPermissionRequestId() == "" || answer.GetOptionId() == "" {
+			b.reject(id, malformed)
+			return
+		}
+		b.answerPermission(id, answer)
 	case *sandcrewv1.BridgeInput_CancelTurn:
 		b.cancelTurn(id)
 	case *sandcrewv1.BridgeInput_SetMode:
