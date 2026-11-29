@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -133,6 +134,183 @@ func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
 		t.Fatalf("deletion by the new owner: %v", err)
 	}
 	t.Log("Competing deletion and transfer returned failed_precondition without an OwnSand link. After controlled failure, transfer and deletion by the new owner succeeded.")
+}
+
+func TestOrganizationDeletionSessionLimit(t *testing.T) {
+	const applicationName = "organization-deletion-test"
+	var dials atomic.Int32
+	held := holdOrganizationDeletionSessions(t, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		dial := cfg.ConnConfig.DialFunc
+		cfg.BeforeConnect = func(_ context.Context, conn *pgx.ConnConfig) error {
+			// ConnectSession bypasses BeforeConnect. Measure only its sessions.
+			conn.DialFunc = dial
+			delete(conn.RuntimeParams, "application_name")
+			return nil
+		}
+		cfg.ConnConfig.RuntimeParams["application_name"] = applicationName
+		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+			dials.Add(1)
+			return dial(ctx, network, address)
+		}
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	org := held.nextOrg
+	var sessions int
+	if err := held.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND application_name = $1`, applicationName).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 4 {
+		t.Fatalf("dedicated PostgreSQL sessions = %d, want 4", sessions)
+	}
+
+	// Use a different spelling to check that the warning uses the canonical ID.
+	err := held.deleteOrg(org.Owner, strings.ToUpper(org.ID))
+	wantCode(t, "fifth deletion", err, connect.CodeUnavailable)
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Message() != "too many organization deletions are in progress; retry later" {
+		t.Fatalf("unexpected error at capacity: %v", err)
+	}
+	if n := dials.Load(); n != 4 {
+		t.Fatalf("dedicated session dials = %d, want 4", n)
+	}
+	if n := held.preparations.Load(); n != 4 {
+		t.Fatalf("preparation calls = %d, want 4", n)
+	}
+	var attempt *string
+	if err := held.env.DB.Pool.QueryRow(ctx, "SELECT deletion_attempt_id FROM organizations WHERE organization_id = $1", org.ID).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt != nil {
+		t.Fatal("deletion intent was set for the rejected request")
+	}
+	if !strings.Contains(held.env.Logs.String(), `"level":"WARN","msg":"organization_deletion_busy","organization_id":"`+org.ID+`"`) {
+		t.Fatal("missing organization_deletion_busy warning with the canonical organization ID")
+	}
+	t.Log("PostgreSQL reported four dedicated sessions. The fifth call returned unavailable before dialing, writing an intent or preparing. The warning used the canonical organization ID.")
+
+	held.release <- struct{}{}
+	if err := <-held.finished; err != nil {
+		t.Fatalf("released deletion: %v", err)
+	}
+	if err := held.deleteOrg(org.Owner, org.ID); err != nil {
+		t.Fatalf("retry after releasing a session: %v", err)
+	}
+	close(held.release)
+	for range 3 {
+		if err := <-held.finished; err != nil {
+			t.Fatalf("remaining deletion: %v", err)
+		}
+	}
+	t.Log("After one admitted call finished, the fifth organization deletion succeeded while the other three calls were held.")
+}
+
+func TestOrganizationDeletionSessionLimitChecksOwnerFirst(t *testing.T) {
+	held := holdOrganizationDeletionSessions(t)
+	org := held.nextOrg
+	wantCode(t, "admin at capacity", held.deleteOrg(org.Admin, org.ID), connect.CodePermissionDenied)
+	wantCode(t, "nonmember at capacity", held.deleteOrg("nonmember", org.ID), connect.CodeNotFound)
+	close(held.release)
+	for range 4 {
+		if err := <-held.finished; err != nil {
+			t.Fatalf("admitted deletion: %v", err)
+		}
+	}
+	t.Log("At capacity the admin received permission_denied and the nonmember received not_found.")
+}
+
+type heldOrganizationDeletions struct {
+	env          *testenv.Env
+	nextOrg      testenv.Org
+	deleteOrg    func(user, orgID string) error
+	release      chan struct{}
+	finished     chan error
+	preparations atomic.Int32
+}
+
+func holdOrganizationDeletionSessions(t *testing.T, opts ...testenv.Option) *heldOrganizationDeletions {
+	t.Helper()
+	held := &heldOrganizationDeletions{
+		release:  make(chan struct{}, 1),
+		finished: make(chan error, 4),
+	}
+	entered := make(chan struct{}, 4)
+	held.env = testenv.New(t, append(opts, testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "hold cleanup",
+			Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				if held.preparations.Add(1) <= 4 {
+					entered <- struct{}{}
+					select {
+					case <-ctx.Done():
+						return api.OrganizationDeletionSteps{}, ctx.Err()
+					case <-held.release:
+					}
+				}
+				return api.OrganizationDeletionSteps{}, nil
+			},
+		})
+		return nil
+	}))...)
+	held.nextOrg = held.env.NewOrg("eve")
+	orgs := make([]testenv.Org, 0, 4)
+	for _, owner := range []string{"alice", "bob", "carol", "dave"} {
+		orgs = append(orgs, held.env.NewOrg(owner))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	held.deleteOrg = func(user, orgID string) error {
+		_, err := held.env.User(user).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: orgID}))
+		return err
+	}
+	for _, org := range orgs {
+		go func() { held.finished <- held.deleteOrg(org.Owner, org.ID) }()
+	}
+	for range 4 {
+		select {
+		case <-entered:
+		case err := <-held.finished:
+			t.Fatalf("deletion ended before it was released: %v", err)
+		case <-ctx.Done():
+			t.Fatal("four deletions did not reach preparation")
+		}
+	}
+	return held
+}
+
+func TestOrganizationDeletionReleasesSlotAfterFailure(t *testing.T) {
+	const message = "provider unavailable"
+	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "fail cleanup",
+			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				return api.OrganizationDeletionSteps{}, api.ErrUnavailable(message)
+			},
+		})
+		return nil
+	}))
+	org := env.NewOrg("alice")
+	client := env.User(org.Owner).Organization
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for range 5 {
+		_, err := client.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+		wantCode(t, "failed preparation", err, connect.CodeUnavailable)
+		var rpcErr *connect.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Message() != message {
+			t.Fatalf("expected the preparation error, got %v", err)
+		}
+	}
+	t.Log("All five consecutive attempts reached the failing preparation hook and returned its error.")
 }
 
 func TestOrganizationDeletionRecoversLostCommitResponse(t *testing.T) {

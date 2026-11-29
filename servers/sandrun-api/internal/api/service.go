@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -112,6 +113,11 @@ type Service struct {
 	OnWorkChange func(orgID string)
 
 	apiKeyUses apiKeyUseCache
+
+	organizationDeletionSlotsOnce sync.Once
+	organizationDeletionSlots     chan struct{}
+	// A nonzero capacity overrides the default in package-internal tests.
+	organizationDeletionCapacity int
 }
 
 // WorkChanged calls OnWorkChange when it is set.
