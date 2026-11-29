@@ -1699,23 +1699,39 @@ export function createMockTransport(
       updateAgentVersionPolicy(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        if (
-          req.mode === AgentVersionPolicyMode.PIN &&
-          (req.pinnedVersion.trim() === "" ||
-            /[ \t\r\n]/.test(req.pinnedVersion) ||
-            new TextEncoder().encode(req.pinnedVersion).byteLength >
-              MAX_PINNED_VERSION_BYTES)
-        ) {
-          throw new ConnectError(
-            "invalid pinned_version: a version is required for PIN",
-            Code.InvalidArgument,
-          );
+        switch (req.mode) {
+          case AgentVersionPolicyMode.FOLLOW_DEFAULT:
+          case AgentVersionPolicyMode.HOLD:
+            if (req.pinnedVersion !== "") {
+              throw new ConnectError(
+                "invalid pinned_version: must be empty unless the mode is PIN",
+                Code.InvalidArgument,
+              );
+            }
+            break;
+          case AgentVersionPolicyMode.PIN:
+            if (
+              req.pinnedVersion.trim() === "" ||
+              /[ \t\r\n]/.test(req.pinnedVersion) ||
+              new TextEncoder().encode(req.pinnedVersion).byteLength >
+                MAX_PINNED_VERSION_BYTES
+            ) {
+              throw new ConnectError(
+                "invalid pinned_version: a version is required for PIN",
+                Code.InvalidArgument,
+              );
+            }
+            break;
+          default:
+            throw new ConnectError(
+              "invalid mode: must be FOLLOW_DEFAULT, PIN or HOLD",
+              Code.InvalidArgument,
+            );
         }
         org.policy = create(AgentVersionPolicySchema, {
           organizationId: req.organizationId,
           mode: req.mode,
-          pinnedVersion:
-            req.mode === AgentVersionPolicyMode.PIN ? req.pinnedVersion : "",
+          pinnedVersion: req.pinnedVersion,
           updateTime: ts(),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
         });

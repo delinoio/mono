@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
+import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Locator, type Screen } from "e2e";
 
@@ -1118,6 +1119,74 @@ describe("billing", () => {
 });
 
 describe("agent version policy", () => {
+  test("rejects invalid policy RPCs and lets Settings save each supported mode", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-agent-policy", "true");
+      return null;
+    });
+    await app.open(`/orgs/${ACME}/settings`);
+
+    const version = screen.getByRole("textbox", "Pinned version");
+    const save = screen.getByRole("button", "Save policy");
+    const saved = screen
+      .getByRole("region", "Notifications")
+      .getByText("The agent version policy is saved.");
+    const readPolicy = () =>
+      browser.evaluate(() => window.agentPolicyFixture.get());
+
+    await screen.getByRole("radio", "Pin a version").tap();
+    await version.fill("1.4.2");
+    await save.tap();
+    await expect(saved).toBeVisible();
+
+    const pinnedPolicy = await readPolicy();
+    expect(pinnedPolicy).toContain('"pinnedVersion":"1.4.2"');
+    const invalidRequests: Parameters<
+      Window["agentPolicyFixture"]["update"]
+    >[0][] = [
+      {},
+      { mode: AgentVersionPolicyMode.UNSPECIFIED },
+      { mode: 999 as AgentVersionPolicyMode },
+      { mode: AgentVersionPolicyMode.FOLLOW_DEFAULT, pinnedVersion: "1.4.3" },
+      { mode: AgentVersionPolicyMode.HOLD, pinnedVersion: " " },
+    ];
+    for (const input of invalidRequests) {
+      const code = await browser.evaluate(
+        (request) => window.agentPolicyFixture.update(request),
+        input,
+      );
+      expect(code).toEqual(Code.InvalidArgument);
+      expect(await readPolicy()).toEqual(pinnedPolicy);
+    }
+    await app.screenshot("agent-policy-pin-after-rejected-requests");
+
+    const devices = screen.getByRole("link", "Devices", { exact: true });
+    const settings = screen.getByRole("link", "Settings", { exact: true });
+    for (const [label, mode] of [
+      ["Hold updates", "HOLD"],
+      ["Follow the default version", "FOLLOW_DEFAULT"],
+    ]) {
+      const option = screen.getByRole("radio", label);
+      await option.tap();
+      await save.tap();
+      await expect
+        .poll(readPolicy)
+        .toContain(`"mode":"AGENT_VERSION_POLICY_MODE_${mode}"`);
+      expect(await readPolicy()).not.toContain('"pinnedVersion"');
+      await devices.tap();
+      await settings.tap();
+      await expect(option).toHaveAttribute("aria-checked", "true");
+      await expect(version).toBeHidden();
+    }
+    await app.screenshot("agent-policy-follow-default-after-save");
+  });
+
   test("preserves the saved pin when a new pin exceeds 64 UTF-8 bytes", async ({
     app,
     screen,

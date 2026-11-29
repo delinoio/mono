@@ -33,7 +33,12 @@ import {
   SnapshotExportState,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
-import type { GetDeviceResponse } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  DeviceService,
+  GetAgentVersionPolicyResponseSchema,
+  type GetDeviceResponse,
+  type UpdateAgentVersionPolicyRequest,
+} from "@delino/ownsand-protos/v1/device_pb";
 import type {
   CreateOrganizationResponse,
   GetOrganizationResponse,
@@ -307,7 +312,43 @@ function deviceRemovalRoleTransport(): Transport {
   };
 }
 
+type AgentPolicyUpdate = Partial<
+  Pick<UpdateAgentVersionPolicyRequest, "mode" | "pinnedVersion">
+>;
+
+declare global {
+  interface Window {
+    agentPolicyFixture: {
+      get(): Promise<string>;
+      update(input: AgentPolicyUpdate): Promise<Code | null>;
+    };
+  }
+}
+
 export function createMockTransport(): Transport {
+  if (sessionStorage.getItem("ownsand-e2e-agent-policy") === "true") {
+    const transport = createBaseMock();
+    const client = createClient(DeviceService, transport);
+    const organizationId = MOCK_IDS.acme;
+    window.agentPolicyFixture = {
+      async get() {
+        return toJsonString(
+          GetAgentVersionPolicyResponseSchema,
+          await client.getAgentVersionPolicy({ organizationId }),
+        );
+      },
+      async update(input) {
+        try {
+          await client.updateAgentVersionPolicy({ organizationId, ...input });
+          return null;
+        } catch (error) {
+          if (error instanceof ConnectError) return error.code;
+          throw error;
+        }
+      },
+    };
+    return transport;
+  }
   if (sessionStorage.getItem("ownsand-e2e-link-status-fixture") === "true") {
     return billingLinkRefreshTransport();
   }
