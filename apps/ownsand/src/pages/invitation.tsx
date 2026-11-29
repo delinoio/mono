@@ -159,7 +159,9 @@ export function InvitationPage({ configured }: { configured: boolean }) {
             title={t("invitation.invited")}
             description={t("invitation.signInToAccept")}
           />
-          <Button onClick={signIn}>{t("invitation.signInButton")}</Button>
+          <Button pendingAnnouncement={t("common.loading")} onClick={signIn}>
+            {t("invitation.signInButton")}
+          </Button>
           <SignInFailureNotice />
         </main>
       </>
@@ -180,6 +182,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
         <div className="actions">
           <Button
             key={generation}
+            pendingAnnouncement={t("common.loading")}
             onClick={async () => {
               if (
                 !isCurrentVisit() ||

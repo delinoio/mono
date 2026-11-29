@@ -311,7 +311,11 @@ function NotificationsSection({
           {t("notifications.blocked")}
         </p>
       ) : (
-        <Button onClick={turnOn} disabled={pending}>
+        <Button
+          pendingAnnouncement={t("common.loading")}
+          onClick={turnOn}
+          disabled={pending}
+        >
           {t("notifications.turnOn")}
         </Button>
       )}

@@ -22,7 +22,8 @@ import "./compact-nav.css";
 // These paths use the pinned Rspress 2.1.3 exports. Remove the site override
 // when upstream puts the medium popup after its trigger in keyboard order.
 export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
-  const t = useI18n();
+  const t = useI18n<{ navMenuLabel: string }>();
+  const label = t("navMenuLabel");
   const screenId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const { isScreenOpen, toggleScreen, closeScreen } = useNavScreen();
@@ -50,7 +51,7 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
         <button
           ref={trigger}
           type="button"
-          aria-label={t("menuTitle")}
+          aria-label={label}
           aria-expanded={isScreenOpen}
           aria-controls={isScreenOpen ? screenId : undefined}
           className={`rp-nav-hamburger rp-nav-hamburger__sm${isScreenOpen ? " rp-nav-hamburger--active" : ""}`}
@@ -73,13 +74,12 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
           </div>
         )}
       </div>
-      <MediumNav />
+      <MediumNav label={label} />
     </>
   );
 }
 
-function MediumNav() {
-  const t = useI18n();
+function MediumNav({ label }: { label: string }) {
   const popupId = useId();
   const disclosure = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -130,7 +130,7 @@ function MediumNav() {
       <button
         ref={trigger}
         type="button"
-        aria-label={t("menuTitle")}
+        aria-label={label}
         aria-expanded={open}
         aria-controls={popupId}
         className="rp-nav-hamburger rp-nav-hamburger__md"

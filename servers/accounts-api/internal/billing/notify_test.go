@@ -257,6 +257,7 @@ func TestNotificationDeadlineKeepsDeliveryProgress(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	interrupted, key := f.queueNotice(acct)
+	_, second := f.resendRecipients(acct)
 
 	passCtx := &manualDeadlineContext{Context: ctx(), done: make(chan struct{})}
 	sends := 0
@@ -284,8 +285,9 @@ func TestNotificationDeadlineKeepsDeliveryProgress(t *testing.T) {
 		t.Fatalf("emails before the deadline: %d, want 1", len(first))
 	}
 	st := f.noticeState(interrupted)
-	if st.Sent || st.Abandoned || st.Attempts != 0 || len(st.Recipients) != 1 || st.ResumeAfterUserID != nil {
-		t.Fatalf("state after the deadline: %+v", st)
+	if st.Sent || st.Abandoned || st.Attempts != 0 || len(st.Recipients) != 1 ||
+		st.ResumeAfterUserID == nil || *st.ResumeAfterUserID != second {
+		t.Fatalf("state after the deadline: %+v, want resume ID %q", st, second)
 	}
 	if want := f.clock.Now().Add(notificationDeferDelay); !st.Next.Equal(want) {
 		t.Fatalf("next attempt %v, want %v", st.Next, want)
