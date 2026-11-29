@@ -1,10 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  SandboxEndReason,
+  SandboxState,
+} from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { lastKnownStateCases } from "./sandbox-last-known-state-fixture.ts";
 
-describe("sandbox last-known state badges", () => {
+describe("sandbox last-known state", () => {
+  test("deleting an unreachable sandbox clears its last known state", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/sandbox-offline.html");
+
+    const result = await browser.evaluate(() => window.deleteOfflineSandbox());
+
+    expect(result.before).toEqual({
+      state: SandboxState.UNREACHABLE,
+      lastKnownState: SandboxState.RUNNING,
+    });
+    const endTimeMs = result.reply?.endTimeMs;
+    expect(typeof endTimeMs).toBe("number");
+    const deleted = {
+      state: SandboxState.DELETED,
+      endReason: SandboxEndReason.DELETED_BY_CALLER,
+      endTimeMs,
+      hasLastKnownState: false,
+    };
+    expect(result.reply).toEqual(deleted);
+    expect(result.detail).toEqual(deleted);
+    expect(result.ended).toEqual(deleted);
+    expect(result.repeated).toEqual(deleted);
+  });
+
   for (const { name, label } of lastKnownStateCases) {
     test(`shows the sandbox with a ${name} last-known state`, async ({
       app,
