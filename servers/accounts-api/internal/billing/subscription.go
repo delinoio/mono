@@ -689,7 +689,7 @@ func (s *Service) closePendingCheckout(ctx context.Context, accountID, transacti
 // account. A transaction of another billing account is not_found.
 func (s *Service) InvoiceURL(ctx context.Context, q db.Querier, accountID, transactionID string) (string, error) {
 	var exists bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_invoices
 		WHERE billing_account_id = $1 AND paddle_transaction_id = $2)`, accountID, transactionID).Scan(&exists); err != nil {
 		return "", err
 	}

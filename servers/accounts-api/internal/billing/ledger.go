@@ -639,9 +639,9 @@ func ListLedger(ctx context.Context, q db.Querier, accountID, beforeID string, l
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[LedgerEntry])
 }
 
-// Invoice is a completed Paddle transaction that added credit.
+// Invoice is a completed Paddle purchase or a verified zero-credit subscription payment.
 type Invoice struct {
-	CreditGrantID       string
+	ID                  string
 	PaddleTransactionID string
 	Kind                LedgerKind
 	Amount              int64
@@ -659,16 +659,16 @@ func (i Invoice) Proto() *accountsv1.Invoice {
 }
 
 // ListInvoices returns up to limit completed purchases of the billing
-// account, newest first, after the position (afterTime, afterGrantID); a zero
+// account, newest first, after the position (afterTime, afterID); a zero
 // afterTime starts at the newest.
-func ListInvoices(ctx context.Context, q db.Querier, accountID string, afterTime time.Time, afterGrantID string, limit int) ([]Invoice, error) {
+func ListInvoices(ctx context.Context, q db.Querier, accountID string, afterTime time.Time, afterID string, limit int) ([]Invoice, error) {
 	if afterTime.IsZero() {
 		afterTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-		afterGrantID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		afterID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 	}
-	rows, err := q.Query(ctx, `SELECT credit_grant_id::text, paddle_transaction_id, source, original_usd_micros, create_time
-		FROM credit_grants WHERE billing_account_id = $1 AND (create_time, credit_grant_id) < ($2, $3::uuid)
-		ORDER BY create_time DESC, credit_grant_id DESC LIMIT $4`, accountID, afterTime, afterGrantID, limit)
+	rows, err := q.Query(ctx, `SELECT invoice_id::text, paddle_transaction_id, kind, amount_usd_micros, create_time
+		FROM billing_invoices WHERE billing_account_id = $1 AND (create_time, invoice_id) < ($2, $3::uuid)
+		ORDER BY create_time DESC, invoice_id DESC LIMIT $4`, accountID, afterTime, afterID, limit)
 	if err != nil {
 		return nil, err
 	}

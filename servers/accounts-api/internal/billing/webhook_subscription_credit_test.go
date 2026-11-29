@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
@@ -21,15 +22,18 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 		subtotal       int64
 		discount       int64
 		malformed      bool
+		missingTotals  bool
+		zeroInvoice    bool
 		paid, grant    int64
 		message, level string
 	}{
 		{name: "full payment", subtotal: 1000, grant: 10 * usd},
 		{name: "above cap", subtotal: 1500, grant: 10 * usd},
 		{name: "partial payment", subtotal: 1000, discount: 400, paid: 6 * usd, grant: 6 * usd, message: "billing_subscription_credit_reduced", level: "WARN"},
-		{name: "zero payment", subtotal: 1000, discount: 1000, message: "billing_subscription_credit_skipped", level: "ERROR"},
+		{name: "zero payment", subtotal: 1000, discount: 1000, zeroInvoice: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
 		{name: "negative payment", subtotal: 1000, discount: 1100, paid: -usd, message: "billing_subscription_credit_skipped", level: "ERROR"},
 		{name: "invalid payment", subtotal: 1000, malformed: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
+		{name: "missing totals", missingTotals: true, message: "billing_subscription_credit_skipped", level: "ERROR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -40,6 +44,9 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 				ID: txnID, SubscriptionID: "sub_checkout", Origin: paddle.OriginWeb, PriceID: priceID,
 				SubtotalCents: tc.subtotal, DiscountCents: tc.discount, TaxCents: 100,
 			})
+			if tc.missingTotals {
+				delete(payment, "details")
+			}
 			if tc.malformed {
 				payment["details"] = map[string]any{"totals": map[string]any{"subtotal": "invalid", "discount": "0"}}
 			}
@@ -53,6 +60,11 @@ func TestSubscriptionCreditLimitedToPaidAmount(t *testing.T) {
 				want = append(want, wantEntry{LedgerSubscriptionCredit, tc.grant, tc.grant})
 			}
 			f.wantLedger(acct, want...)
+			invoices, err := ListInvoices(ctx(), f.db.Pool, acct, time.Time{}, "", 10)
+			wantInvoice := tc.zeroInvoice || tc.grant > 0
+			if err != nil || (len(invoices) == 1) != wantInvoice || len(invoices) > 1 {
+				t.Fatalf("invoices = %v, err = %v, want one invoice = %t", invoices, err, wantInvoice)
+			}
 			sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
 			if err != nil || sub.Status != SubscriptionActive || sub.PaddleSubscriptionID != "sub_checkout" {
 				t.Fatalf("subscription = %+v, err = %v", sub, err)
@@ -165,6 +177,10 @@ func TestCustomDataPaymentWithFullDiscountAddsNoCredit(t *testing.T) {
 		t.Fatalf("payment result %q, want %q", result, webhookIgnored)
 	}
 	f.wantLedger(acct)
+	invoices, err := ListInvoices(ctx(), f.db.Pool, acct, time.Time{}, "", 10)
+	if err != nil || len(invoices) != 0 {
+		t.Fatalf("unbound payment invoices = %v, err = %v", invoices, err)
+	}
 	sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
 	if err != nil || sub.Status != SubscriptionNone || f.count(`SELECT count(*) FROM paddle_subscriptions`) != 0 {
 		t.Fatalf("subscription = %+v, err = %v", sub, err)
