@@ -331,8 +331,13 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 						if err := <-result; err != nil {
 							t.Fatalf("finalize after the former renewal timeout: %v", err)
 						}
-						if err := <-afterCommit; err != nil {
-							t.Fatal(err)
+						select {
+						case err := <-afterCommit:
+							if err != nil {
+								t.Fatal(err)
+							}
+						case <-ctx.Done():
+							t.Fatalf("waiting for the post-commit callback: %v", ctx.Err())
 						}
 						w.checkRemoved(t)
 						if rpc.audit == sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED {
