@@ -17,6 +17,7 @@ import (
 
 const (
 	refundMessage         = "billing_credit_refunded"
+	pendingMessage        = "billing_refund_pending"
 	reconciliationMessage = "billing_pending_adjustments_reconciled"
 )
 
@@ -24,12 +25,14 @@ type adjustmentLog struct {
 	Message       string `json:"msg"`
 	Level         string `json:"level"`
 	AccountID     string `json:"billing_account_id"`
+	EventID       string `json:"paddle_event_id"`
 	GrantID       string `json:"credit_grant_id"`
 	TransactionID string `json:"paddle_transaction_id"`
 	AdjustmentID  string `json:"paddle_adjustment_id"`
 	Action        string `json:"action"`
 	Amount        *int64 `json:"amount_usd_micros"`
 	FromPending   *bool  `json:"from_pending"`
+	Stored        *bool  `json:"stored"`
 	PendingRows   *int   `json:"pending_rows"`
 	Balance       *int64 `json:"balance_after_usd_micros"`
 }
@@ -72,7 +75,7 @@ func (logs *adjustmentLogs) want(want ...adjustmentLog) {
 		if err := dec.Decode(&record); err != nil {
 			t.Fatalf("decode billing log: %v", err)
 		}
-		if record.Message == refundMessage || record.Message == reconciliationMessage {
+		if record.Message == refundMessage || record.Message == reconciliationMessage || record.Message == pendingMessage {
 			got = append(got, adjustmentLogJSON(t, record))
 		}
 	}
@@ -175,15 +178,64 @@ func TestWebhookAdjustmentCommitFailure(t *testing.T) {
 	logs.want(logs.refund(acct, "txn_buy", "adj_refund", "refund", 4*usd, 6*usd, false))
 }
 
-func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
+func TestWebhookPendingAdjustmentLogsAfterCommit(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	logs := f.captureAdjustmentLogs()
+	adjustment := paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 400)
+	deliver := func(eventID, eventType string) int {
+		body := paddletest.Event(eventID, eventType, f.clock.Now(), adjustment)
+		return f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body))
+	}
+	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_pending_event_update() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RAISE EXCEPTION 'injected pending event update failure'; END $$;
+		CREATE TRIGGER fail_pending_event_update BEFORE UPDATE ON paddle_events
+		FOR EACH ROW EXECUTE FUNCTION fail_pending_event_update()`); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := deliver("evt_refund_created", paddle.EventAdjustmentCreated); code != http.StatusInternalServerError {
+		t.Fatalf("failed update status = %d, want 500", code)
+	}
+	logs.want()
+	if f.eventCount() != 0 || f.pendingCount() != 0 {
+		t.Fatalf("after rollback: events %d, pending %d", f.eventCount(), f.pendingCount())
+	}
+
+	if _, err := f.db.Pool.Exec(ctx(), `DROP TRIGGER fail_pending_event_update ON paddle_events`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if code := deliver("evt_refund_created", paddle.EventAdjustmentCreated); code != http.StatusOK {
+			t.Fatalf("retry or replay status = %d, want 200", code)
+		}
+	}
+	if code := deliver("evt_refund_updated", paddle.EventAdjustmentUpdated); code != http.StatusOK {
+		t.Fatalf("conflicting event status = %d, want 200", code)
+	}
+	if f.eventCount() != 2 || f.pendingCount() != 1 {
+		t.Fatalf("after retry, replay and conflict: events %d, pending %d", f.eventCount(), f.pendingCount())
+	}
+	insert := adjustmentLog{
+		Message: pendingMessage, Level: "WARN", EventID: "evt_refund_created",
+		TransactionID: "txn_buy", AdjustmentID: "adj_refund", Action: "refund",
+		Amount: new(int64(4 * usd)), Stored: new(true),
+	}
+	conflict := insert
+	conflict.EventID = "evt_refund_updated"
+	conflict.Stored = new(false)
+	logs.want(insert, conflict)
+}
+
+func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
 	acct := f.account()
 	if code := f.webhook(paddle.EventAdjustmentCreated,
 		paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 400)); code != http.StatusOK {
 		t.Fatalf("pending adjustment status = %d, want 200", code)
 	}
+	logs := f.captureAdjustmentLogs()
 	f.injectPendingAdjustmentFailures()
 	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO reconciliation_faults VALUES ('txn_buy')`); err != nil {
 		t.Fatal(err)

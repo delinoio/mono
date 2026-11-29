@@ -634,13 +634,17 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		if err != nil {
 			return out, err
 		}
-		s.logger.WarnContext(ctx, "billing_refund_pending",
+		attrs := []slog.Attr{
 			slog.String("paddle_event_id", ev.EventID),
 			slog.String("paddle_transaction_id", adj.TransactionID),
 			slog.String("paddle_adjustment_id", adj.ID),
 			slog.String("action", adj.Action),
 			slog.Int64("amount_usd_micros", amount),
-			slog.Bool("stored", tag.RowsAffected() > 0))
+			slog.Bool("stored", tag.RowsAffected() > 0),
+		}
+		observations.pending = append(observations.pending, func() {
+			s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_refund_pending", attrs...)
+		})
 		out.Result = webhookPending
 		return out, nil
 	}
