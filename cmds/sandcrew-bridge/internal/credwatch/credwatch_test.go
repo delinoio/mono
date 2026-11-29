@@ -27,16 +27,26 @@ func TestCheckReportsContentChangesOnly(t *testing.T) {
 		}
 	}
 	check(false, 0)
-	os.WriteFile(path, []byte("two"), 0o600)
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(true, 1)
 	later := time.Now().Add(time.Hour)
-	os.Chtimes(path, later, later)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatalf("set fixture timestamps: %v", err)
+	}
 	check(false, 1)
-	os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove fixture: %v", err)
+	}
 	check(false, 1)
-	os.WriteFile(path, []byte("two"), 0o600)
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(false, 1)
-	os.WriteFile(path, []byte("three"), 0o600)
+	if err := os.WriteFile(path, []byte("three"), 0o600); err != nil {
+		t.Fatalf("write updated fixture: %v", err)
+	}
 	check(true, 2)
 }
 
@@ -69,14 +79,20 @@ func TestCheckFindsARewriteWithTheSameTimeAndSize(t *testing.T) {
 func TestRunReportsTheFirstErrorOnce(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth.json")
-	os.WriteFile(path, []byte("one"), 0o600)
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatalf("write initial fixture: %v", err)
+	}
 	w, err := New(path, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A directory in place of the file fails every read.
-	os.Remove(path)
-	os.Mkdir(path, 0o700)
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove fixture: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("create directory in place of fixture: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	errorsSeen := 0
