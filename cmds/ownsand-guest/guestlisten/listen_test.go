@@ -23,7 +23,11 @@ func TestParse(t *testing.T) {
 		{"vsock://52", Spec{Scheme: SchemeVsock, Port: 52}, true},
 		{"vsock://:4294967294", Spec{Scheme: SchemeVsock, Port: 4294967294}, true},
 		{"unix:///run/g.sock", Spec{Scheme: SchemeUnix, Address: "/run/g.sock"}, true},
+		{"hvsock://00000400-facb-11e6-bd58-64006a7986d3", Spec{Scheme: SchemeHvsock, Address: "00000400-facb-11e6-bd58-64006a7986d3"}, true},
 		{"tcp://127.0.0.1:0", Spec{Scheme: SchemeTCP, Address: "127.0.0.1:0"}, true},
+		{"tcp://127.0.0.2:65535", Spec{Scheme: SchemeTCP, Address: "127.0.0.2:65535"}, true},
+		{"tcp://[::1]:0", Spec{Scheme: SchemeTCP, Address: "[::1]:0"}, true},
+		{"tcp://[::ffff:127.0.0.1]:0", Spec{Scheme: SchemeTCP, Address: "[::ffff:127.0.0.1]:0"}, true},
 		{"udp://x", Spec{}, false},
 		{"plain", Spec{}, false},
 	}
@@ -42,6 +46,32 @@ func TestParse(t *testing.T) {
 	}
 	if DefaultSpec != "vsock://:1024" {
 		t.Fatalf("default spec %q", DefaultSpec)
+	}
+}
+
+func TestParseRejectsInvalidTCPAddress(t *testing.T) {
+	t.Parallel()
+
+	for _, address := range []string{
+		":0",
+		"0.0.0.0:0",
+		"[::]:0",
+		"[::ffff:0.0.0.0]:0",
+		"192.0.2.1:0",
+		"[2001:db8::1]:0",
+		"[::ffff:192.0.2.1]:0",
+		"localhost:0",
+		"127.0.0.999:0",
+		"::1:0",
+		"127.0.0.1",
+		"127.0.0.1:",
+		"127.0.0.1:65536",
+	} {
+		spec := "tcp://" + address
+		const want = "guestlisten: TCP test listener requires a loopback IP address and a numeric port"
+		if got, err := Parse(spec); got != (Spec{}) || err == nil || err.Error() != want {
+			t.Errorf("Parse(%q) = %+v, %v, want empty spec and %q", spec, got, err, want)
+		}
 	}
 }
 
