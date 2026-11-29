@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -875,7 +876,8 @@ while :; do sleep 0.02; done
 // shell script in place of claude starts the sandrun-api binary through the
 // spawn-runner link in its hooks directory with only the documented hook
 // variables. The hooks store requests over the socket and exit 0 during
-// the normal run and after the orchestrator receives SIGTERM.
+// the normal run and after the orchestrator receives SIGTERM. A stalled
+// connection near the stop deadline cannot extend shutdown.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -898,6 +900,7 @@ func TestClaudeRealProcesses(t *testing.T) {
 
 func testClaudeRealProcesses(t *testing.T, bin, scratch string) {
 	t.Helper()
+	const stopTimeout = 3 * time.Second
 	script := filepath.Join(scratch, "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 scratch=${0%/*}
@@ -907,19 +910,25 @@ while [ $# -gt 0 ]; do
   shift
 done
 printf '%s' '`+claudeWorkOrder+`' > "$scratch/wo"
+printf '%s' "$SANDRUN_SPAWN_SOCKET" > "$scratch/socket"
 spawn() {
   env -i PATH=/usr/bin:/bin CLAUDE_RUNNER_ORDER_ID="$1" CLAUDE_RUNNER_SESSION_ID=session_real \
     CLAUDE_RUNNER_WORK_ORDER_FILE="$scratch/wo" "$hooks/spawn-runner" 2>"$scratch/$2.stderr"
   echo $? > "$scratch/$2.code"
 }
-trap 'spawn order-drain drain; exit 0' TERM
+trap '
+  : > "$scratch/term"
+  spawn order-drain drain
+  while [ ! -f "$scratch/release" ]; do sleep 0.02; done
+  exit 0
+' TERM
 spawn order-real normal
 while :; do sleep 0.05; done
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	orchStart := claude.ExecStart
-	w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, HookPath: bin, Start: orchStart, StopTimeout: 5 * time.Second}})
+	w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, HookPath: bin, Start: orchStart, StopTimeout: stopTimeout}})
 	id := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
@@ -945,17 +954,63 @@ while :; do sleep 0.05; done
 		t.Logf("%s hook exited 0 and stored %s", phase, order)
 	}
 	checkHook("normal", "order-real")
-	// Rotating the credential stops the orchestrator while the profile still
-	// serves requests, so a hook invoked during the drain can store its order.
-	w.env.Clock.Advance(time.Second)
-	if _, err := w.env.User(w.org.Admin).Integration.UpdateAgentIntegration(t.Context(), connect.NewRequest(&sandrunv1.UpdateAgentIntegrationRequest{
-		OrganizationId: w.org.ID, AgentIntegrationId: id,
-		Credentials: &sandrunv1.UpdateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: "sk-ant-new-key"}},
-		UpdateMask:  &fieldmaskpb.FieldMask{Paths: []string{"credentials"}},
-	})); err != nil {
+	began := time.Now()
+	stopped := make(chan struct{})
+	go func() {
+		w.env.StopBackground()
+		close(stopped)
+	}()
+	term := filepath.Join(scratch, "term")
+	var signaled time.Time
+	eventually(t, "the orchestrator received SIGTERM", func() bool {
+		info, err := os.Stat(term)
+		if err != nil {
+			return false
+		}
+		signaled = info.ModTime()
+		return true
+	})
+	checkHook("drain", "order-drain")
+
+	// Connect near the deadline, then let the orchestrator exit while the
+	// accepted connection is still waiting for the rest of its request.
+	time.Sleep(time.Until(signaled.Add(3 * stopTimeout / 4)))
+	socket, err := os.ReadFile(filepath.Join(scratch, "socket"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	checkHook("drain", "order-drain")
+	conn, err := net.DialTimeout("unix", string(socket), time.Second)
+	if err != nil {
+		t.Fatalf("connect a late hook during drain: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("{")); err != nil {
+		t.Fatalf("send an incomplete hook request: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Leave room for app teardown and test scheduling beyond the watcher budget.
+	deadline := began.Add(stopTimeout + 500*time.Millisecond)
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-stopped:
+	case <-timer.C:
+		t.Fatal("SandRun shutdown exceeded the stop budget with a stalled hook")
+	}
+	elapsed := time.Since(began)
+	if elapsed < 9*stopTimeout/10 {
+		t.Fatalf("SandRun stopped after %s before the stalled hook reached the deadline", elapsed)
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if n, err := conn.Read(b[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("stalled hook read = %d, %v, want EOF", n, err)
+	}
+	t.Logf("SandRun stopped after %s with the late hook connection closed (watcher budget %s)", elapsed.Round(time.Millisecond), stopTimeout)
 }
 
 func TestClaudeInheritedOutput(t *testing.T) {
@@ -1061,9 +1116,9 @@ while :; do sleep 0.05; done
 			if _, err := os.Stat(filepath.Dir(first[0])); !os.IsNotExist(err) {
 				t.Fatalf("the old run directory should be removed: %v", err)
 			}
-			if err := leader.Signal(syscall.Signal(0)); err == nil {
-				t.Fatal("the orchestrator leader remains alive")
-			}
+			eventually(t, "the orchestrator leader is reaped", func() bool {
+				return errors.Is(leader.Signal(syscall.Signal(0)), os.ErrProcessDone)
+			})
 			if err := helper.Signal(syscall.Signal(0)); err != nil {
 				t.Fatalf("the output helper should still be alive: %v", err)
 			}

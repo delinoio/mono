@@ -128,9 +128,9 @@ type Options struct {
 	// ExpectedSpawn is --expected-spawn-seconds; zero selects
 	// DefaultExpectedSpawn.
 	ExpectedSpawn time.Duration
-	// StopTimeout bounds the wait for the orchestrator after SIGTERM, then
-	// it is killed; zero selects ShutdownDrain + 15 s (the documented stop
-	// timeout).
+	// StopTimeout bounds the combined wait for the orchestrator and its
+	// hooks after SIGTERM. Zero selects ShutdownDrain + 15 s (the documented
+	// stop timeout).
 	StopTimeout time.Duration
 }
 
@@ -247,52 +247,65 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		_ = ln.Close()
 		return fmt.Errorf("restrict the hook socket: %w", err)
 	}
-	// Keep accepting during the orchestrator drain. When the drain ends,
-	// cancel any retry wait and close the listener to unblock AcceptUnix.
-	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	// Closing the listener stops new connections. Accepted hooks can still
+	// finish until the shared shutdown deadline.
+	drainCtx := context.WithoutCancel(ctx)
+	serveCtx, stopServing := context.WithCancel(drainCtx)
+	hooksCtx, cancelHooks := context.WithCancel(drainCtx)
+	defer cancelHooks()
+	var stopTimer *time.Timer
 	var serving sync.WaitGroup
 	serving.Add(1)
 	go func() {
 		defer serving.Done()
-		v.serve(serveCtx, w, ln)
+		v.serve(serveCtx, hooksCtx, w, ln)
 	}()
 	defer func() {
 		stopServing()
 		_ = ln.Close()
 		serving.Wait()
+		if stopTimer != nil {
+			stopTimer.Stop()
+		}
 	}()
 
 	out := &logWriter{log: w.Logger, ctx: ctx}
-	defer out.flush()
 	p, err := v.opts.Start(ProcessSpec{Path: v.opts.ClaudePath, Args: v.OrchestratorArgs(hooks), Env: orchestratorEnv(key, socket), Stdout: out, Stderr: out})
 	if err != nil {
+		out.flush()
 		return fmt.Errorf("start the orchestrator: %w", err)
 	}
 	w.Logger.InfoContext(ctx, "claude_orchestrator_started", slog.Int("expected_spawn_seconds", int(v.opts.ExpectedSpawn/time.Second)))
 	exited := make(chan error, 1)
-	go func() { exited <- p.Wait() }()
+	go func() {
+		err := p.Wait()
+		out.flush()
+		exited <- err
+	}()
+	processExited := false
 	select {
 	case err := <-exited:
-		if ctx.Err() != nil {
-			return ctx.Err()
+		processExited = true
+		if ctx.Err() == nil {
+			if err == nil {
+				err = errors.New("exit code 0")
+			}
+			return fmt.Errorf("the orchestrator exited: %w", err)
 		}
-		if err == nil {
-			err = errors.New("exit code 0")
-		}
-		return fmt.Errorf("the orchestrator exited: %w", err)
 	case <-ctx.Done():
 	}
-	// One SIGTERM to the orchestrator alone: it stops polling and lets the
-	// running hooks finish within --shutdown-drain-sec; the hook socket
-	// stays open until it exits.
-	_ = p.Signal(syscall.SIGTERM)
-	t := time.NewTimer(v.opts.StopTimeout)
-	defer t.Stop()
-	select {
-	case <-exited:
-	case <-t.C:
-		_ = p.Kill()
-		<-exited
+	// Start the shared deadline before sending SIGTERM. Keep it active
+	// through listener cleanup even if the process exits early.
+	stopTimer = time.AfterFunc(v.opts.StopTimeout, cancelHooks)
+	if !processExited {
+		_ = p.Signal(syscall.SIGTERM)
+		select {
+		case <-exited:
+		case <-hooksCtx.Done():
+			_ = p.Kill()
+			// Wait still reaps the process. Its output pipes may outlive
+			// the process, so the watcher cannot wait past the deadline.
+		}
 	}
 	w.Logger.InfoContext(context.WithoutCancel(ctx), "claude_orchestrator_stopped")
 	return ctx.Err()
@@ -310,8 +323,8 @@ type hookListener interface {
 
 // serve answers hook connections until the listener closes. A hook that
 // connects while the orchestrator drains is still served, with a context
-// that outlives the watch.
-func (v *Vendor) serve(ctx context.Context, w *agent.Watch, ln hookListener) {
+// that outlives the watch until the shutdown deadline.
+func (v *Vendor) serve(ctx, hooksCtx context.Context, w *agent.Watch, ln hookListener) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	backoff := hookAcceptBackoffMin
@@ -337,9 +350,14 @@ func (v *Vendor) serve(ctx context.Context, w *agent.Watch, ln hookListener) {
 		go func() {
 			defer wg.Done()
 			defer conn.Close()
-			hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookDeadline)
+			hctx, cancel := context.WithTimeout(hooksCtx, hookDeadline)
 			defer cancel()
-			_ = conn.SetDeadline(time.Now().Add(hookDeadline))
+			// Context cancellation stops database work. Close the socket
+			// as well so blocked reads and writes stop at the same deadline.
+			stopClose := context.AfterFunc(hooksCtx, func() { _ = conn.Close() })
+			defer stopClose()
+			deadline, _ := hctx.Deadline()
+			_ = conn.SetDeadline(deadline)
 			if err := checkPeer(conn); err != nil {
 				w.Logger.WarnContext(hctx, "claude_hook_rejected", slog.Any("error", err))
 				return
