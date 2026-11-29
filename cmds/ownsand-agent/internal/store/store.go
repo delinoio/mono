@@ -214,11 +214,14 @@ type Identity struct {
 
 // LoadIdentity reads the identity file.
 func (s *Store) LoadIdentity() (*Identity, error) {
-	var id Identity
+	var id *Identity
 	if err := s.readJSON(s.Path(IdentityFile), &id); err != nil {
 		return nil, err
 	}
-	return &id, nil
+	if id == nil {
+		return nil, fmt.Errorf("store: decode %s: expected an identity object, got null", IdentityFile)
+	}
+	return id, nil
 }
 
 // SaveIdentity writes the identity file with mode 0600.
