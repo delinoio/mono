@@ -127,8 +127,19 @@ func (r *fakeRuntime) snapshotCallCount() int {
 	return r.snapshotCalls
 }
 
-func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{kind: config.RuntimeKindProcess, vms: map[string]*fakeVM{}, paused: map[string]bool{}, files: map[string]bool{}}
+func newFakeRuntime(t *testing.T) *fakeRuntime {
+	rt := &fakeRuntime{kind: config.RuntimeKindProcess, vms: map[string]*fakeVM{}, paused: map[string]bool{}, files: map[string]bool{}}
+	// Keep VMs in the inventory across simulated restarts. At final cleanup,
+	// signal any VMs that Delete did not already stop, even if the test
+	// replaced this runtime.
+	t.Cleanup(func() {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		for _, vm := range rt.vms {
+			vm.stop()
+		}
+	})
+	return rt
 }
 
 func (r *fakeRuntime) Kind() config.RuntimeKind { return r.kind }
@@ -349,11 +360,8 @@ func newEnvWithLogger(t *testing.T, logger *slog.Logger) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, st: st, rt: newFakeRuntime(), clk: &clock{now: time.Now()}, out: &outbox{}, ex: &execs{running: map[string]bool{}, ended: map[string]ownsandv1.SandboxEndReason{}}, logger: logger}
+	e := &env{t: t, st: st, rt: newFakeRuntime(t), clk: &clock{now: time.Now()}, out: &outbox{}, ex: &execs{running: map[string]bool{}, ended: map[string]ownsandv1.SandboxEndReason{}}, logger: logger}
 	e.restart()
-	// Registered after t.TempDir, so it runs before the state directory is
-	// removed: Close waits for the background ends that still write records.
-	t.Cleanup(func() { e.m.Close() })
 	return e
 }
 
@@ -377,6 +385,9 @@ func (e *env) restart() {
 	m.SetOutbox(e.out)
 	m.SetExecTracker(e.ex)
 	e.m = m
+	// Cleanup runs before the runtime signals VM exits and before the store
+	// directory is removed. Close waits for background ends that write records.
+	e.t.Cleanup(m.Close)
 }
 
 var limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 100}
@@ -996,36 +1007,39 @@ func TestDeleteCancelsRunningCreate(t *testing.T) {
 }
 
 func TestCreateLimits(t *testing.T) {
-	e := newEnv(t)
-	for _, c := range []struct {
-		vcpu int32
-		code ownsandv1.ErrorCode
-	}{
-		{5, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
-	} {
-		_, err := e.m.Create(context.Background(), e.createCmd(c.vcpu, time.Hour, time.Hour))
+	// The bubble waits for all VM watchers to exit after fixture cleanup.
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		for _, c := range []struct {
+			vcpu int32
+			code ownsandv1.ErrorCode
+		}{
+			{5, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		} {
+			_, err := e.m.Create(context.Background(), e.createCmd(c.vcpu, time.Hour, time.Hour))
+			var ce *CommandError
+			if !errors.As(err, &ce) || ce.Code != c.code {
+				t.Fatalf("vcpu %d: %v", c.vcpu, err)
+			}
+		}
+		for range 4 {
+			if _, err := e.m.Create(context.Background(), e.createCmd(1, time.Hour, time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := e.m.Create(context.Background(), e.createCmd(1, time.Hour, time.Hour))
 		var ce *CommandError
-		if !errors.As(err, &ce) || ce.Code != c.code {
-			t.Fatalf("vcpu %d: %v", c.vcpu, err)
+		if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
+			t.Fatalf("fifth vCPU: %v", err)
 		}
-	}
-	for range 4 {
-		if _, err := e.m.Create(context.Background(), e.createCmd(1, time.Hour, time.Hour)); err != nil {
-			t.Fatal(err)
+		// Overcommit 200% doubles the vCPU limit, from the stricter limits.
+		e.m.SetLimits(&ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 200})
+		cmd := e.createCmd(1, time.Hour, time.Hour)
+		cmd.Limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 200}
+		if _, err := e.m.Create(context.Background(), cmd); err != nil {
+			t.Fatalf("overcommit: %v", err)
 		}
-	}
-	_, err := e.m.Create(context.Background(), e.createCmd(1, time.Hour, time.Hour))
-	var ce *CommandError
-	if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
-		t.Fatalf("fifth vCPU: %v", err)
-	}
-	// Overcommit 200% doubles the vCPU limit, from the stricter limits.
-	e.m.SetLimits(&ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 200})
-	cmd := e.createCmd(1, time.Hour, time.Hour)
-	cmd.Limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 200}
-	if _, err := e.m.Create(context.Background(), cmd); err != nil {
-		t.Fatalf("overcommit: %v", err)
-	}
+	})
 }
 
 func TestCreateMemoryLimits(t *testing.T) {
@@ -1068,18 +1082,12 @@ func TestCreateMemoryLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rt := newFakeRuntime()
+			rt := newFakeRuntime(t)
 			if !tc.process {
 				rt.kind = config.RuntimeKindHyperV
 			}
 			e := &env{t: t, st: st, rt: rt, clk: &clock{now: time.Now()}, out: &outbox{}, ex: &execs{running: map[string]bool{}, ended: map[string]ownsandv1.SandboxEndReason{}}}
 			e.restart()
-			t.Cleanup(func() {
-				e.m.Close()
-				for _, vm := range rt.vms {
-					vm.stop()
-				}
-			})
 
 			scheduled := proto.CloneOf(limits)
 			scheduled.MemoryMib = tc.scheduled
@@ -1482,7 +1490,7 @@ func TestRestartKeepsCallerReasonOfDeletingSandbox(t *testing.T) {
 			id := e.create(10*time.Minute, 24*time.Hour).GetSandboxId()
 			e.failCallerDelete(id, tc.pause)
 			// The agent restarts; the VM ended with the agent process.
-			e.rt = newFakeRuntime()
+			e.rt = newFakeRuntime(t)
 			e.clk.Advance(tc.wait)
 			e.restart()
 			if s, _ := e.m.State(id); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
@@ -1657,7 +1665,7 @@ func TestRestartReconcile(t *testing.T) {
 	expired := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
 	epoch := e.m.Epoch()
 	// The agent restarts: every VM ended with the agent process.
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.clk.Advance(10 * time.Minute)
 	e.restart()
 	if e.m.Epoch() != epoch {
@@ -1712,7 +1720,7 @@ func TestRestartFailsWhenRuntimeInventoryFails(t *testing.T) {
 	// The VM survives the restart, but the runtime can only return a
 	// partial inventory.
 	cause := errors.New("enumeration denied")
-	rt := newFakeRuntime()
+	rt := newFakeRuntime(t)
 	rt.vms[live] = &fakeVM{id: live, exited: make(chan struct{})}
 	rt.files[live] = true
 	rt.runningErr = cause
@@ -1770,7 +1778,7 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 	expired := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
 	// The agent restarts: the VMs ended with the agent process, and their
 	// files stay on the device.
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[lost] = true
 	e.rt.files[expired] = true
 	e.clk.Advance(10 * time.Minute)
@@ -1803,7 +1811,7 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 func TestRestartKeepsRecordLiveWhenFileRemovalFails(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[id] = true
 	e.rt.deleteFails = 1
 	e.restart()
@@ -1952,7 +1960,7 @@ func TestRestartPendingCleanupRejectsVMOperations(t *testing.T) {
 	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: paused}); err != nil {
 		t.Fatal(err)
 	}
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[running], e.rt.files[paused] = true, true
 	e.rt.deleteFails = 2
 	e.restart()
@@ -1992,7 +2000,7 @@ func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
 	e := newEnv(t)
 	entry := e.create(time.Hour, 2*time.Hour)
 	id, deadline := entry.GetSandboxId(), entry.GetIdleDeadline().AsTime()
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[id] = true
 	e.rt.deleteFails = 1
 	e.restart()
@@ -3490,7 +3498,7 @@ func TestPauseDoesNotUndoWhenOnlyTheRecordSaveFails(t *testing.T) {
 		t.Fatalf("paused=%v pause calls=%d resume calls=%d; want true 1 0", paused, pauseCalls, resumeCalls)
 	}
 
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.clk.Advance(11 * time.Minute)
 	e.restart()
 	record := persistedRecord(t, e.st, id)
@@ -4797,7 +4805,7 @@ func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
 	if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err == nil {
 		t.Fatal("delete succeeded despite the injected stop failure")
 	}
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[id] = true
 	e.rt.deleteFails = 1
 	e.restart()

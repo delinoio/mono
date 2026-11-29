@@ -24,7 +24,7 @@ func TestRestartRecoversFailedCreateWithoutCleanupMarker(t *testing.T) {
 	if got := persistedRecord(t, e.st, id); got != creating {
 		t.Fatalf("record changed after marker save failed: %v", got)
 	}
-	e.rt = newFakeRuntime()
+	e.rt = newFakeRuntime(t)
 	e.rt.files[id] = true
 	e.restart()
 	if e.rt.hasFiles(id) || endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
