@@ -504,17 +504,17 @@ func TestPreinstalledRuntimeWithAnotherAdapterVersion(t *testing.T) {
 }
 
 func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
-	cases := map[string]func(prefix string){
+	cases := map[string]func(t *testing.T, prefix string){
 		// The hoisted agent has another patch version.
-		"hoisted": func(prefix string) {
+		"hoisted": func(t *testing.T, prefix string) {
 			writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(agentName)), "0.3.332")
 		},
 		// A nested copy wins over the matching hoisted one.
-		"nested": func(prefix string) {
+		"nested": func(t *testing.T, prefix string) {
 			writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(adapterName), "node_modules", filepath.FromSlash(agentName)), "0.3.330")
 		},
 		// No agent package at all.
-		"missing": func(prefix string) {
+		"missing": func(t *testing.T, prefix string) {
 			if err := os.RemoveAll(filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(agentName))); err != nil {
 				t.Fatal(err)
 			}
@@ -523,7 +523,7 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			prefix := preinstalledNode(t, "0.113.0", "0.3.331")
-			change(prefix)
+			change(t, prefix)
 			srv := newServer(t, nil, 100)
 			runner := &fakeRunner{version: "v" + testVersion}
 			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
