@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -415,21 +416,11 @@ func splitNUL(b []byte) []string {
 	return out
 }
 
-// validRelPath reports whether p is a clean slash-separated relative path
-// without "." or ".." elements.
+// validRelPath applies the slash-component rules of fs.ValidPath and rejects
+// "." and NUL. It replaces invalid UTF-8 only for this check so Sync can report
+// PathRuleInvalidUTF8 with the original path.
 func validRelPath(p string) bool {
-	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\x00") {
-		return false
-	}
-	if path.Clean(p) != p {
-		return false
-	}
-	for _, el := range strings.Split(p, "/") {
-		if el == "." || el == ".." || el == "" {
-			return false
-		}
-	}
-	return true
+	return p != "." && !strings.ContainsRune(p, 0) && fs.ValidPath(strings.ToValidUTF8(p, "\uFFFD"))
 }
 
 // Path rules.

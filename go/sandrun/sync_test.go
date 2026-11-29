@@ -1195,6 +1195,27 @@ func TestSyncCaseCollisionsAndWindowsNames(t *testing.T) {
 	}
 }
 
+func TestValidRelPath(t *testing.T) {
+	t.Parallel()
+
+	for _, p := range []string{
+		"a", "a/b", "a/b.txt", ".hidden", "a/.b", `a\b`, "C:x", "...", "a/...",
+		"bad\xffname.txt", "dir/\xfe\xff", ".\xff",
+	} {
+		if !validRelPath(p) {
+			t.Errorf("validRelPath(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{
+		"", ".", "..", "./a", "a/.", "a/./b", "a/..", "a/../b", "../a", "/a", "a/", "a//b", "a\x00b", "\x00",
+		"dir/\xff/..", "/\xff", "dir/\xff\x00",
+	} {
+		if validRelPath(p) {
+			t.Errorf("validRelPath(%q) = true, want false", p)
+		}
+	}
+}
+
 func TestSyncInvalidUTF8(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
