@@ -247,7 +247,12 @@ func (v *LogtoValidator) load(ctx context.Context) (jose.JSONWebKeySet, error) {
 		v.cfg.Logger.Warn("logto_jwks_fetch_failed", slog.Any("error", err))
 		return set, err
 	}
-	if err := json.Unmarshal(body, &set); err != nil {
+	err = json.Unmarshal(body, &set)
+	// A missing or null keys member decodes to nil. An empty array is valid.
+	if err == nil && set.Keys == nil {
+		err = errors.New("jwks requires a keys array")
+	}
+	if err != nil {
 		v.cfg.Logger.Warn("logto_jwks_parse_failed", slog.Any("error", err))
 		return jose.JSONWebKeySet{}, err
 	}
