@@ -774,8 +774,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 				}
 				relist := receiveDevinWatchTime(t, lists, "relist after failure")
 				backoff := firstBackoff << i
-				if elapsed := relist.Sub(start); elapsed < failure.budget+backoff {
-					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, failure.budget+backoff)
+				minimum := failure.budget + backoff - backoff/5
+				if elapsed := relist.Sub(start); elapsed < minimum {
+					t.Fatalf("attempt %d relisted after %s, want at least %s", i+1, elapsed, minimum)
 				}
 				if failure.missed != "" {
 					w.requestBySource(t, failure.missed)
@@ -917,8 +918,8 @@ func TestDevinWatchRejectsMaintenancePages(t *testing.T) {
 	backoff := fastAgentTiming().BackoffMin
 	for i := 1; i < len(lists); i++ {
 		elapsed := lists[i].Sub(lists[i-1])
-		if elapsed < backoff {
-			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, backoff)
+		if minimum := backoff - backoff/5; elapsed < minimum {
+			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, minimum)
 		}
 		backoff *= 2
 	}
@@ -1140,8 +1141,8 @@ func TestDevinOutpostPagination(t *testing.T) {
 					}
 					if i == 3 {
 						delay := got.at.Sub(closingPage)
-						if delay < timing.BackoffMin {
-							t.Fatalf("outpost retry after %s, want at least %s", delay, timing.BackoffMin)
+						if minimum := timing.BackoffMin - timing.BackoffMin/5; delay < minimum {
+							t.Fatalf("outpost retry after %s, want at least %s", delay, minimum)
 						}
 						t.Logf("Outpost retry restarted after %s", delay)
 					}

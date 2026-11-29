@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/delinoio/mono/internal/backoff"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
@@ -248,10 +249,10 @@ func (h *Hub) watch(ctx, leaseContext context.Context, v Vendor, in integration.
 
 // Run reconnects an integration's watch sessions until ctx ends. A nil
 // result means a scheduled end and starts the next session immediately.
-// An error counts as a reconnect and applies exponential backoff.
+// An error counts as a reconnect and applies jittered exponential backoff.
 func (w *Watch) Run(ctx context.Context, session func() error) {
 	timing := w.h.timing
-	backoff := timing.BackoffMin
+	b := backoff.Backoff{Min: timing.BackoffMin, Max: timing.BackoffMax}
 	for ctx.Err() == nil {
 		began := time.Now()
 		err := session()
@@ -259,27 +260,23 @@ func (w *Watch) Run(ctx context.Context, session func() error) {
 			return
 		}
 		if time.Since(began) > timing.BackoffMax {
-			backoff = timing.BackoffMin
+			b.Reset()
 		}
 		if err == nil {
 			w.Logger.InfoContext(ctx, "vendor_watch_reconnect", slog.String("cause", "scheduled"))
-			backoff = timing.BackoffMin
+			b.Reset()
 			continue
 		}
+		delay := b.Next()
 		if rs, ok := w.v.(Restarter); ok {
-			rs.Restarted(ctx, w.Logger, backoff, err)
+			rs.Restarted(ctx, w.Logger, delay, err)
 		} else {
 			w.h.engine.Metrics().VendorWatchReconnect(VendorLabel(w.In.Vendor))
-			w.Logger.WarnContext(ctx, "vendor_watch_reconnect", slog.String("cause", "error"), slog.Duration("backoff", backoff), slog.Any("error", err))
+			w.Logger.WarnContext(ctx, "vendor_watch_reconnect", slog.String("cause", "error"), slog.Duration("backoff", delay), slog.Any("error", err))
 		}
-		t := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if backoff.Sleep(ctx, delay) != nil {
 			return
-		case <-t.C:
 		}
-		backoff = min(2*backoff, timing.BackoffMax)
 	}
 }
 
