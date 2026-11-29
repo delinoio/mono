@@ -40,16 +40,33 @@ function check(path) {
   if (!spdxHeader.test(source)) {
     failures.push(`${name}: missing the Apache-2.0 SPDX header`);
   }
-  if (!name.endsWith(".test.ts") && /\bconsole\s*\./.test(source)) {
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+  if (!name.endsWith(".test.ts") && callsConsole(file)) {
     failures.push(`${name}: the SDK must not log through console`);
   }
-  if (importsFromServers(name, source)) {
+  if (importsFromServers(name, file)) {
     failures.push(`${name}: the SDK must not import from servers/`);
   }
 }
 
-function importsFromServers(name, source) {
-  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+function callsConsole(file) {
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const callee = ts.skipOuterExpressions(node.expression);
+      if (ts.isAccessExpression(callee)) {
+        const receiver = ts.skipOuterExpressions(callee.expression);
+        if (ts.isIdentifier(receiver) && receiver.text === "console") {
+          return true;
+        }
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+
+  return visit(file);
+}
+
+function importsFromServers(name, file) {
   // Resolve paths as if the fixture tree were under the SDK source root.
   const sourceDir = dirname(resolve(sourceRoot, name));
 

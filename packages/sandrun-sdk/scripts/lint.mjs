@@ -38,12 +38,13 @@ function check(path) {
   if (!spdxHeader.test(source)) {
     failures.push(`${name}: missing the Apache-2.0 SPDX header`);
   }
-  if (!name.endsWith(".test.ts") && /\bconsole\s*\./.test(source)) {
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+  if (!name.endsWith(".test.ts") && callsConsole(file)) {
     failures.push(`${name}: the SDK must not log through console`);
   }
   const [firstComponent] = name.split(sep, 1);
   const runtime = !name.endsWith(".test.ts") && firstComponent !== "testing";
-  const specifiers = moduleSpecifiers(name, source);
+  const specifiers = moduleSpecifiers(file);
   if (
     runtime &&
     specifiers.some((specifier) => specifier.startsWith("node:"))
@@ -71,8 +72,24 @@ function check(path) {
   }
 }
 
-function moduleSpecifiers(name, source) {
-  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
+function callsConsole(file) {
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const callee = ts.skipOuterExpressions(node.expression);
+      if (ts.isAccessExpression(callee)) {
+        const receiver = ts.skipOuterExpressions(callee.expression);
+        if (ts.isIdentifier(receiver) && receiver.text === "console") {
+          return true;
+        }
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+
+  return visit(file);
+}
+
+function moduleSpecifiers(file) {
   const specifiers = [];
 
   function visit(node) {
