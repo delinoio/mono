@@ -4,7 +4,6 @@ package api_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,27 +22,15 @@ import (
 func TestConcurrentCreateIdempotencyForLastSlot(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: 100})
 	c := org.OwnerClient
 
-	// Hold the device row lock, as a concurrent placement would.
-	blocker, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			_ = blocker.Rollback(ctx)
-		}
-	}
-	defer release()
-	if _, err := blocker.Exec(ctx, "SELECT 1 FROM devices WHERE organization_id = $1 FOR UPDATE", org.ID); err != nil {
-		t.Fatal(err)
-	}
+	// Hold the device row lock on a dedicated session so both creates can
+	// check out a connection even when the application pool has only two.
+	blocker := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE organization_id = $1 FOR UPDATE", org.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 
 	req := createReq(org.ID)
 	type result struct {
@@ -51,11 +38,8 @@ func TestConcurrentCreateIdempotencyForLastSlot(t *testing.T) {
 		err error
 	}
 	results := make(chan result, 2)
-	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
+	for range cap(results) {
 		go func() {
-			defer wg.Done()
 			resp, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 			r := result{err: err}
 			if err == nil {
@@ -64,25 +48,29 @@ func TestConcurrentCreateIdempotencyForLastSlot(t *testing.T) {
 			results <- r
 		}()
 	}
-	// Both requests are inside the server and blocked on a lock: one on the
-	// device row lock, the other on the key's advisory lock (or, without the
-	// key lock, on the device row lock as well).
-	testenv.Eventually(t, "two create requests waiting on locks", func() bool {
-		var waiting int
-		err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting)
-		return err == nil && waiting >= 2
-	})
-	release()
-	wg.Wait()
-	close(results)
-	var ids []string
-	for r := range results {
-		if r.err != nil {
-			t.Fatalf("create: %v", r.err)
+	// Count both creates before releasing placement. If the advisory lock
+	// is absent, the observer must still recognize two placement waits.
+	const createWaiters = `SELECT count(*) FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+			AND (query LIKE 'SELECT pg_advisory_xact_lock(hashtextextended(%'
+				OR query LIKE 'SELECT 1 FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE%')`
+	waitForFixtureLockCount(t, env, 2, "in sandbox create transactions", createWaiters)
+	t.Log("observed both sandbox create lock waits")
+	finishFixtureLock(t, "roll back", blocker.Rollback)
+
+	var ids [2]string
+	for i := range ids {
+		select {
+		case r := <-results:
+			if r.err != nil {
+				t.Fatalf("create: %v", r.err)
+			}
+			ids[i] = r.id
+		case <-ctx.Done():
+			t.Fatalf("wait for create results: %v", ctx.Err())
 		}
-		ids = append(ids, r.id)
 	}
-	if len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+	if ids[0] == "" || ids[0] != ids[1] {
 		t.Fatalf("sandbox ids = %v, want the same one twice", ids)
 	}
 
