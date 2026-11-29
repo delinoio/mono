@@ -5758,11 +5758,16 @@ describe("audit", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/audit`);
 
     const table = await screen.findByRole("table", { name: "Audit events" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
     expect(auditActions(table)).toEqual([
       "Dev session created",
       "Dev session created",
       "OwnSand link set",
     ]);
+    expect(within(rows[0]!).getByTitle(MOCK_IDS.queuedDev)).toBeTruthy();
+    expect(within(rows[1]!).getByTitle(MOCK_IDS.devSessionOther)).toBeTruthy();
+    expect(within(rows[2]!).getByTitle(MOCK_IDS.acme)).toBeTruthy();
   });
 
   test("shows a request cancellation before the seeded audit events", async () => {
@@ -5794,19 +5799,23 @@ describe("audit", () => {
       pageToken: first.nextPageToken,
     });
 
-    expect(first.events.map((event) => event.action)).toEqual([
-      AuditAction.DEV_SESSION_CREATED,
+    expect(first.events).toMatchObject([
+      { action: AuditAction.DEV_SESSION_CREATED, targetId: MOCK_IDS.queuedDev },
     ]);
-    expect(second.events.map((event) => event.action)).toEqual([
-      AuditAction.DEV_SESSION_CREATED,
+    expect(second.events).toMatchObject([
+      {
+        action: AuditAction.DEV_SESSION_CREATED,
+        targetId: MOCK_IDS.devSessionOther,
+      },
     ]);
+    expect(second.nextPageToken).not.toBe("");
     const third = await client.listAuditEvents({
       organizationId,
       pageSize: 1,
       pageToken: second.nextPageToken,
     });
-    expect(third.events.map((event) => event.action)).toEqual([
-      AuditAction.OWNSAND_LINK_SET,
+    expect(third.events).toMatchObject([
+      { action: AuditAction.OWNSAND_LINK_SET, targetId: MOCK_IDS.acme },
     ]);
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,

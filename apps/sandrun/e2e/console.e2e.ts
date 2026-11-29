@@ -1655,6 +1655,26 @@ describe("runners", () => {
 });
 
 describe("audit", () => {
+  function auditRows(browser: WebFixtures["browser"]) {
+    return browser.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('table[aria-label="Audit events"] tbody tr'),
+        (row) => ({
+          action: row.querySelector("td:nth-child(2)")?.textContent ?? null,
+          targetId:
+            row.querySelector("td:nth-child(4) code")?.getAttribute("title") ??
+            null,
+        }),
+      ),
+    );
+  }
+
+  const seededRows = [
+    { action: "Dev session created", targetId: MOCK_IDS.queuedDev },
+    { action: "Dev session created", targetId: MOCK_IDS.devSessionOther },
+    { action: "OwnSand link set", targetId: MOCK_IDS.acme },
+  ];
+
   test("loads each older audit event once when a new event arrives", async ({
     app,
     browser,
@@ -1671,17 +1691,14 @@ describe("audit", () => {
 
     const audit = screen.getByRole("table", "Audit events");
     const showMore = screen.getByRole("button", "Show more");
-    await expect(
-      audit.getByRole("row").filter({ hasText: "Mina Kim" }),
-    ).toBeVisible();
+    await expect(audit.getByRole("row")).toHaveCount(2);
     await showMore.tap();
-    await expect(
-      audit.getByRole("cell", "mock-user-nora").first(),
-    ).toBeVisible();
+    await expect(audit.getByRole("row")).toHaveCount(3);
     await showMore.tap();
-    await expect(audit.getByRole("cell", "OwnSand link set")).toBeVisible();
     await expect(audit.getByRole("row")).toHaveCount(4);
     await expect(showMore).toBeHidden();
+    await app.screenshot("audit-paginated-order");
+    expect(await auditRows(browser)).toEqual(seededRows);
   });
 
   test("shows the newest event first", async ({ app, browser, screen }) => {
@@ -1690,19 +1707,8 @@ describe("audit", () => {
     await app.open(`/orgs/${ACME}/audit`);
 
     await expect(screen.getByRole("table", "Audit events")).toBeVisible();
-    const actions = await browser.evaluate(() =>
-      Array.from(
-        document.querySelectorAll(
-          'table[aria-label="Audit events"] tbody td:nth-child(2)',
-        ),
-        (cell) => cell.textContent,
-      ),
-    );
-    expect(actions).toEqual([
-      "Dev session created",
-      "Dev session created",
-      "OwnSand link set",
-    ]);
+    await app.screenshot("audit-single-page-order");
+    expect(await auditRows(browser)).toEqual(seededRows);
   });
 });
 
