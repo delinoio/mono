@@ -34,14 +34,6 @@ const WaitTimeout = 45_000;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
-
 // An address-in-use error confirms that a listener holds the port.
 function portInUse(port) {
   return new Promise((resolve, reject) => {
@@ -115,11 +107,10 @@ if (mode === "child") {
   descendant = spawn("sleep", ["300"], { stdio: "ignore" });
   descendant.unref();
 }
-net
-  .createServer()
-  .listen(Number(process.env.FAKE_SERVER_PORT), "127.0.0.1", () => {
-    log({ event: "fake_server", pid: process.pid, descendant: descendant && descendant.pid });
-  });
+const listener = net.createServer().listen(0, "127.0.0.1", () => {
+  const { address, port } = listener.address();
+  log({ event: "fake_server", pid: process.pid, descendant: descendant && descendant.pid, addr: address + ":" + port });
+});
 SERVER_JS
 `;
 
@@ -228,17 +219,16 @@ if (process.argv[1] === ${JSON.stringify(launcher)} &&
 
 // Starts the launcher as the leader of a process group of its own, as a task
 // runner does, so a test can signal the group.
-async function startLauncher(t, { env = {}, holdGraceFor } = {}) {
+function startLauncher(t, { env = {}, holdGraceFor } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
   mkdirSync(markerDir);
   mkdirSync(buildTmp);
-  const port = await freePort();
   const childEnv = {
     ...process.env,
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
-    FAKE_SERVER_PORT: String(port),
+    ADDR: "127.0.0.1:0",
     FIXTURE_NODE: process.execPath,
     MARKER_DIR: markerDir,
     PATH: `${fakeGo(t)}${delimiter}${process.env.PATH}`,
@@ -261,7 +251,6 @@ async function startLauncher(t, { env = {}, holdGraceFor } = {}) {
   });
   const run = {
     child,
-    port,
     markerDir,
     buildTmp,
     stdout: "",
@@ -279,7 +268,12 @@ async function startLauncher(t, { env = {}, holdGraceFor } = {}) {
       resolve(run.exit);
     }),
   );
-  run.closed = new Promise((resolve) => child.once("close", resolve));
+  run.closed = new Promise((resolve) =>
+    child.once("close", () => {
+      run.outputClosed = true;
+      resolve();
+    }),
+  );
   t.after(() => {
     stopAll(run);
     rmSync(tmp, { recursive: true, force: true });
@@ -380,12 +374,23 @@ test("events rejects a malformed matching record once it ends with a newline", (
 // Waits for the fake server and records its pid, its supervisor and the pid of
 // its descendant, while the launcher is alive.
 async function waitServer(run) {
+  let server;
   await waitFor(
     run,
-    () => events(run.stdout, "fake_server").length > 0,
+    () => {
+      [server] = events(run.stdout, "fake_server");
+      if (server) return true;
+      if (run.outputClosed) {
+        assert.fail(
+          `launcher exited before the server started (${run.exit.signal ?? run.exit.code})\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
+        );
+      }
+      return false;
+    },
     "the server",
   );
-  const [server] = events(run.stdout, "fake_server");
+  assert.match(server.addr, /^127\.0\.0\.1:[1-9]\d*$/);
+  run.port = Number(server.addr.split(":")[1]);
   run.pids.add(server.pid);
   if (server.descendant) run.pids.add(server.descendant);
   run.supervisor = parentOf(server.pid);
@@ -447,7 +452,7 @@ for (const [phase, label] of [
     `SIGKILL of the launcher's process group ends ${label} and its descendants`,
     { skip, timeout: Timeout },
     async (t) => {
-      const run = await startLauncher(t, {
+      const run = startLauncher(t, {
         env: { FAKE_PHASE: phase, FAKE_MODE: "child" },
       });
       let all;
@@ -474,7 +479,9 @@ for (const [phase, label] of [
       assert.equal(signal, "SIGKILL");
 
       await waitGone(run, all, "the phase and its descendants to end");
-      assert.equal(await portInUse(run.port), false, "a listener survived");
+      if (phase === "server") {
+        assert.equal(await portInUse(run.port), false, "a listener survived");
+      }
       if (phase === "build") {
         assert.equal(
           events(run.stdout, "fake_server").length,
@@ -494,7 +501,7 @@ for (const [phase, label] of [
     `a forced stop ends ${label} with SIGKILL after the grace period`,
     { skip, timeout: Timeout },
     async (t) => {
-      const run = await startLauncher(t, {
+      const run = startLauncher(t, {
         holdGraceFor: phase,
         env:
           phase === "server"
@@ -563,7 +570,9 @@ for (const [phase, label] of [
           signal: "SIGKILL",
         },
       ]);
-      assert.equal(await portInUse(run.port), false, "a listener survived");
+      if (phase === "server") {
+        assert.equal(await portInUse(run.port), false, "a listener survived");
+      }
     },
   );
 }
@@ -577,7 +586,7 @@ for (const [requests, code] of [
     `${requests.join(" then ")} reaches the build group once per request (status ${code})`,
     { skip, timeout: Timeout },
     async (t) => {
-      const run = await startLauncher(t, {
+      const run = startLauncher(t, {
         env: { FAKE_PHASE: "build", FAKE_BUILD_STOP: "wait" },
       });
       const build = await waitBuild(run);
@@ -606,7 +615,7 @@ test(
   "SIGTERM kills a resistant build group at the deadline",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t, {
+    const run = startLauncher(t, {
       env: { FAKE_PHASE: "build", FAKE_BUILD_STOP: "ignore-term" },
     });
     const build = await waitBuild(run);
@@ -636,7 +645,7 @@ test(
   "SIGHUP to the launcher ends the server as well",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t);
+    const run = startLauncher(t);
     const server = await waitServer(run);
 
     // Closing the terminal ends the launcher, which does not handle SIGHUP.
@@ -653,7 +662,7 @@ test(
   "the launcher's pipe does not reach the build",
   { skip: skip || !existsSync("/proc/self/fd"), timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t, { env: { FAKE_PHASE: "fd" } });
+    const run = startLauncher(t, { env: { FAKE_PHASE: "fd" } });
     await run.exited;
 
     // The supervisor's descriptor 3 is the pipe to the launcher. Its child
@@ -668,7 +677,7 @@ test(
   "a group SIGINT reaches the server once and the drain completes",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t);
+    const run = startLauncher(t);
     await waitServer(run);
 
     process.kill(-run.child.pid, "SIGINT");
@@ -695,7 +704,7 @@ test(
   "a second group SIGINT during the drain ends the server",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t, { env: { FAKE_MODE: "hold" } });
+    const run = startLauncher(t, { env: { FAKE_MODE: "hold" } });
     await waitServer(run);
 
     process.kill(-run.child.pid, "SIGINT");
@@ -732,7 +741,7 @@ test(
   "a direct SIGTERM to the launcher reaches the server once",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t);
+    const run = startLauncher(t);
     await waitServer(run);
 
     process.kill(run.child.pid, "SIGTERM");
@@ -758,7 +767,7 @@ test(
   "a group SIGQUIT reaches the server once and the launcher exits 131",
   { skip, timeout: Timeout },
   async (t) => {
-    const run = await startLauncher(t);
+    const run = startLauncher(t);
     const server = await waitServer(run);
 
     process.kill(-run.child.pid, "SIGQUIT");
