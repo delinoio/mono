@@ -2640,11 +2640,13 @@ describe("paged lists", () => {
         name: "Billing accounts",
       });
       await settle(100);
-      const titles = rowTitles(list);
-      expect(titles).toHaveLength(201);
-      expect(titles[0]).toBe("Acme Robotics");
-      expect(titles[1]).toBe(`Account ${numbered(1)}`);
-      expect(titles[200]).toBe(`Account ${numbered(200)}`);
+      expect(rowTitles(list)).toEqual([
+        "Acme Robotics",
+        ...Array.from(
+          { length: 200 },
+          (_, index) => `Account ${numbered(index + 1)}`,
+        ),
+      ]);
       expect(pageTokens(api, "ListBillingAccounts")).toEqual([
         "",
         nonemptyPageToken,
@@ -2735,10 +2737,15 @@ describe("paged lists", () => {
         await openTab("Members");
         const list = await screen.findByRole("list", { name: "Members" });
         await settle(100);
-        const titles = rowTitles(list);
-        expect(titles).toHaveLength(201);
-        expect(titles[0]).toContain("Olivia Owner");
-        expect(titles[200]).toContain(`Member ${numbered(198)}`);
+        expect(rowTitles(list)).toEqual([
+          "Olivia Owner (you)",
+          "Adam Admin",
+          "Vera Viewer",
+          ...Array.from(
+            { length: 198 },
+            (_, index) => `Member ${numbered(index + 1)}`,
+          ),
+        ]);
         expect(calls(api, "ListMembers")).toEqual([
           expect.objectContaining({
             billingAccountId: ACCOUNT_ID,
@@ -2843,17 +2850,27 @@ describe("paged lists", () => {
   describe("organizations", () => {
     test("reads every page in server order, including the last row", async () => {
       const api = createFakeApi();
-      addLinkedOrganizations(api.accounts.get(ACCOUNT_ID)!, 200);
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      addLinkedOrganizations(account, 200);
+      // The names of org-0002 and org-0003 differ from their link order.
+      account.linked[2]!.organizationName = "Org 0003";
+      account.linked[3]!.organizationName = "Org 0002";
       await renderAccount(undefined, { api });
       await openTab("Organizations");
       const list = await screen.findByRole("list", {
         name: "Linked organizations",
       });
       await settle(100);
-      const titles = rowTitles(list);
-      expect(titles).toHaveLength(201);
-      expect(titles[0]).toBe("Acme sandboxes");
-      expect(titles[200]).toBe(`Org ${numbered(200)}`);
+      expect(rowTitles(list)).toEqual([
+        "Acme sandboxes",
+        "Org 0001",
+        "Org 0003",
+        "Org 0002",
+        ...Array.from(
+          { length: 197 },
+          (_, index) => `Org ${numbered(index + 4)}`,
+        ),
+      ]);
       const last = listItems(list)[200]!;
       expect(last.textContent).toContain("OwnSand");
       expect(last.textContent).toContain("Active");
