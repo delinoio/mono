@@ -30,12 +30,17 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
+type runningProgram struct {
+	execID string
+	exited chan struct{}
+}
+
 // programs is the fake guest: the installation exec exits with 0, and a
 // start exec (run.sh or run.cmd) runs until the test ends it with exit.
 type programs struct {
 	mu       sync.Mutex
 	commands [][]string
-	running  map[string]chan struct{} // sandbox ID -> exit signal
+	running  map[string]*runningProgram // sandbox ID -> runner program
 	// gate, when set, holds each start exec (the registration is recorded
 	// and the runner is still PREPARING) until it is closed; entered gets
 	// the sandbox ID of a held start.
@@ -72,7 +77,7 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 		}
 		p.mu.Lock()
 		if p.running[sandboxID] == nil {
-			p.running[sandboxID] = make(chan struct{})
+			p.running[sandboxID] = &runningProgram{execID: e.ExecID, exited: make(chan struct{})}
 		}
 		p.mu.Unlock()
 		if e.OnEvent != nil {
@@ -89,29 +94,29 @@ func (p *programs) exec(ctx context.Context, sandboxID string, e ownsand.ExecPar
 
 func (p *programs) attach(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
 	p.mu.Lock()
-	ch := p.running[sandboxID]
+	program := p.running[sandboxID]
 	p.mu.Unlock()
-	if ch == nil {
+	if program == nil || program.execID != execID {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-ch:
+	case <-program.exited:
 	}
 	code := int64(0)
-	return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+	return &ownsand.ExecResult{ExecID: program.execID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 }
 
 // exit ends the runner program of a sandbox.
 func (p *programs) exit(sandboxID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if ch := p.running[sandboxID]; ch != nil {
+	if program := p.running[sandboxID]; program != nil {
 		select {
-		case <-ch:
+		case <-program.exited:
 		default:
-			close(ch)
+			close(program.exited)
 		}
 	}
 }
@@ -142,7 +147,7 @@ type worldOpts struct {
 
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
-	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]chan struct{}{}}, reader: sdkmetric.NewManualReader(),
+	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
 		ghLogs: &testenv.SafeBuffer{}}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
