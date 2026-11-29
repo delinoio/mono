@@ -541,7 +541,7 @@ func TestCloseDuringExecStart(t *testing.T) {
 				ExecId:           streamTestExecID,
 				Command:          []string{"unused"},
 				WorkingDirectory: "missing",
-			})
+			}, streamTestExecID)
 			started <- err
 		}()
 		select {
@@ -810,7 +810,7 @@ func TestDeleteOrganizationWaitsDuringDevSessionDeletion(t *testing.T) {
 		}
 		s.guest = newGuest(s)
 		defer s.guest.cancel()
-		_, execs, err := s.guest.admitExec(ds, &sandrunv1.ExecDevSessionRequest{ExecId: streamTestExecID})
+		_, execs, err := s.guest.admitExec(ds, &sandrunv1.ExecDevSessionRequest{ExecId: streamTestExecID}, streamTestExecID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1028,7 +1028,7 @@ func TestExecRejectedAfterClose(t *testing.T) {
 	ds := &sandrunv1.DevSession{WorkspacePath: workspace}
 	p, err := s.guest.start(ds, &sandrunv1.ExecDevSessionRequest{
 		ExecId: streamTestExecID, Command: []string{"sh", "-c", "touch started"},
-	})
+	}, streamTestExecID)
 	if p != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition || len(s.ExecRequests()) != 0 {
 		t.Fatalf("start after Close returned (%v, %v), with %d admitted execs", p, err, len(s.ExecRequests()))
 	}
@@ -1286,18 +1286,7 @@ func TestExecDevSessionValidation(t *testing.T) {
 			}
 			if tc.wantError != "" {
 				stream, err := client.ExecDevSession(ctx, listTestRequest(req))
-				if err == nil {
-					defer stream.Close()
-					if stream.Receive() {
-						t.Fatalf("rejected exec sent an event: %v", stream.Msg().GetEvent())
-					}
-					err = stream.Err()
-				}
-				var connectErr *connect.Error
-				if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
-					connectErr.Message() != tc.wantError {
-					t.Fatalf("exec error = %v, want invalid_argument with message %q", err, tc.wantError)
-				}
+				requireExecStreamError(t, stream, err, connect.CodeInvalidArgument, tc.wantError)
 				if hooks, history := hookCalls.Load(), len(s.ExecRequests()); hooks != 0 || history != 0 {
 					t.Fatalf("rejected exec left %d hook calls and %d history entries, want zero", hooks, history)
 				}
@@ -1334,6 +1323,42 @@ func TestExecDevSessionValidation(t *testing.T) {
 				t.Errorf("accepted exec left %d hook calls and history %v, want one call and the accepted request", hooks, history)
 			}
 		})
+	}
+}
+
+func TestDevSessionExecInvalidIDs(t *testing.T) {
+	s := New()
+	t.Cleanup(s.Close)
+	var hookCalls atomic.Int32
+	s.BeforeExec = func(*sandrunv1.ExecDevSessionRequest) { hookCalls.Add(1) }
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+	const invalidExecID = "invalid exec_id: must be a UUID v7"
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{name: "empty"},
+		{name: "malformed", id: "invalid-id"},
+		{name: "wrong version", id: "018f0000-0000-4000-8000-00000000000a"},
+		{name: "wrong variant", id: "018f0000-0000-7000-0000-00000000000a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(),
+				ExecId: tc.id, Command: []string{"unused"},
+			}))
+			requireExecStreamError(t, exec, err, connect.CodeInvalidArgument, invalidExecID)
+
+			attach, err := client.AttachDevSessionExec(ctx, listTestRequest(&sandrunv1.AttachDevSessionExecRequest{
+				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: tc.id,
+			}))
+			requireExecStreamError(t, attach, err, connect.CodeInvalidArgument, invalidExecID)
+		})
+	}
+	if hooks, history := hookCalls.Load(), len(s.ExecRequests()); hooks != 0 || history != 0 {
+		t.Fatalf("rejected execs left %d hook calls and %d history entries, want zero", hooks, history)
 	}
 }
 
@@ -1412,21 +1437,30 @@ func TestAttachDevSessionExecOffsets(t *testing.T) {
 	}
 	s := New()
 	t.Cleanup(s.Close)
+	var hookRequest atomic.Pointer[sandrunv1.ExecDevSessionRequest]
+	s.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) { hookRequest.Store(req) }
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
-	exec, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
-		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
+	request := &sandrunv1.ExecDevSessionRequest{
+		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(),
+		ExecId:  "018F0000-0000-7000-8000-00000000000a",
 		Command: []string{"sh", "-c", "printf abc; printf xyz >&2"},
-	}))
+	}
+	exec, err := client.ExecDevSession(ctx, listTestRequest(request))
 	events := receiveExecEvents(t, exec, err)
-	if len(events) == 0 || !hasExplicitZeroExitCode(events[len(events)-1]) {
+	requireStarted(t, events, 0)
+	if !hasExplicitZeroExitCode(events[len(events)-1]) {
 		t.Fatalf("expected the initial stream to end with exit code 0, got %v", events)
 	}
 
-	attach := func(stdout, stderr int64) (*connect.ServerStreamForClient[sandrunv1.AttachDevSessionExecResponse], error) {
+	if got := hookRequest.Load(); !proto.Equal(got, request) {
+		t.Fatalf("BeforeExec received %v, want %v", got, request)
+	}
+
+	attach := func(execID string, stdout, stderr int64) (*connect.ServerStreamForClient[sandrunv1.AttachDevSessionExecResponse], error) {
 		return client.AttachDevSessionExec(ctx, listTestRequest(&sandrunv1.AttachDevSessionExecRequest{
-			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
+			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: execID,
 			StdoutOffset: stdout, StderrOffset: stderr,
 		}))
 	}
@@ -1438,29 +1472,51 @@ func TestAttachDevSessionExecOffsets(t *testing.T) {
 		{name: "negative stderr", stderr: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stream, err := attach(tc.stdout, tc.stderr)
-			if err == nil {
-				defer stream.Close()
-				if stream.Receive() {
-					t.Fatalf("expected no events, got %v", stream.Msg().GetEvent())
-				}
-				err = stream.Err()
-			}
-			var connectErr *connect.Error
-			if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
-				connectErr.Message() != "invalid offsets: must not be negative" {
-				t.Fatalf("attach error = %v, want invalid_argument for negative offsets", err)
-			}
+			stream, err := attach(streamTestExecID, tc.stdout, tc.stderr)
+			requireExecStreamError(t, stream, err, connect.CodeInvalidArgument, "invalid offsets: must not be negative")
 		})
 	}
 
-	replay, err := attach(1, 2)
-	events = receiveExecEvents(t, replay, err)
-	requireStarted(t, events, 4)
-	stdout, stderr := events[1].GetStdout(), events[2].GetStderr()
-	if stdout.GetOffset() != 1 || string(stdout.GetData()) != "bc" ||
-		stderr.GetOffset() != 2 || string(stderr.GetData()) != "z" || !hasExplicitZeroExitCode(events[3]) {
-		t.Fatalf("expected stdout bc at offset 1, stderr z at offset 2, and exit code 0, got %v", events)
+	for _, tc := range []struct {
+		execID       string
+		stderrOffset int64
+		wantStderr   string
+	}{
+		{execID: streamTestExecID, stderrOffset: 1, wantStderr: "yz"},
+		{execID: strings.ToUpper(streamTestExecID), stderrOffset: 2, wantStderr: "z"},
+	} {
+		replay, err := attach(tc.execID, 1, tc.stderrOffset)
+		events = receiveExecEvents(t, replay, err)
+		requireStarted(t, events, 4)
+		stdout, stderr := events[1].GetStdout(), events[2].GetStderr()
+		if stdout.GetOffset() != 1 || string(stdout.GetData()) != "bc" ||
+			stderr.GetOffset() != tc.stderrOffset || string(stderr.GetData()) != tc.wantStderr || !hasExplicitZeroExitCode(events[3]) {
+			t.Fatalf("attach %s: expected stdout bc at offset 1, stderr %s at offset %d, and exit code 0, got %v",
+				tc.execID, tc.wantStderr, tc.stderrOffset, events)
+		}
+	}
+
+	duplicate := proto.CloneOf(request)
+	duplicate.ExecId = strings.ToUpper(streamTestExecID)
+	exec, err = client.ExecDevSession(ctx, listTestRequest(duplicate))
+	requireExecStreamError(t, exec, err, connect.CodeAlreadyExists, "the exec_id is in use")
+	if history := s.ExecRequests(); len(history) != 1 || !proto.Equal(history[0], request) {
+		t.Fatalf("exec history = %v, want only the original request %v", history, request)
+	}
+}
+
+func requireExecStreamError[T any](t *testing.T, stream *connect.ServerStreamForClient[T], err error, code connect.Code, message string) {
+	t.Helper()
+	if err == nil {
+		defer stream.Close()
+		if stream.Receive() {
+			t.Fatalf("rejected request sent an event: %v", stream.Msg())
+		}
+		err = stream.Err()
+	}
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != code || connectErr.Message() != message {
+		t.Fatalf("stream error = %v, want %v with message %q", err, code, message)
 	}
 }
 
