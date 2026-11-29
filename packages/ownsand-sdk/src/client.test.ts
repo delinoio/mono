@@ -25,7 +25,7 @@ import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ExecResultKind } from "./operations/exec.ts";
-import { type LogRecord } from "./logger.ts";
+import { LogEvent, type LogRecord } from "./logger.ts";
 import { execBinding, requestDigest } from "./digest.ts";
 import { isUuidV7 } from "./uuidv7.ts";
 import { Hang, LostResponse, ownsandError } from "./testing/fake-api.ts";
@@ -557,55 +557,95 @@ describe("credentials", () => {
   });
 
   describe("an access token callback", () => {
-    function transportOf(accessToken: () => string | Promise<string>) {
+    function clientWithToken(accessToken: () => string | Promise<string>) {
       const h = setup();
+      const records: LogRecord[] = [];
       h.api.unary(SandboxService, "GetSandbox", () => ({ sandbox: {} }));
-      const transport = createApiTransport({
+      const client = new OwnSandClient({
         origin: h.api.origin,
-        credential: { accessToken },
+        accessToken,
         organizationId: ORG,
         fetch: h.api.fetch,
-        logger: undefined,
-        activity: new ActivityRegistry(),
-        now: () => 0,
+        clock: h.clock,
+        env: {},
+        logger: (record) => records.push(record),
       });
-      const call = (signal?: AbortSignal) =>
-        transport.unary(
-          SandboxService.method.getSandbox,
-          signal,
-          undefined,
-          undefined,
+      const call = (signal?: AbortSignal, timeoutMs?: number) =>
+        client.sandboxes.getSandbox(
           { sandboxId: SANDBOX },
+          { signal, timeoutMs },
         );
-      return { h, call };
+      const expectLog = (code: string) =>
+        expect(records).toEqual([
+          expect.objectContaining({
+            event: LogEvent.Rpc,
+            rpc: "delino.ownsand.v1.SandboxService/GetSandbox",
+            code,
+          }),
+        ]);
+      return { h, call, expectLog };
     }
 
-    test("ends a pending call with the abort reason, starts no request and leaves no abort listener", async () => {
+    test.each([
+      ["the default abort reason", undefined, Code.Canceled],
+      ["a plain Error", new Error("caller gave up"), Code.Canceled],
+      [
+        "a ConnectError",
+        new ConnectError("caller gave up", Code.Aborted),
+        Code.Aborted,
+      ],
+    ])(
+      "ends a pending call with %s, logs once and starts no request",
+      async (_name, reason, code) => {
+        let resolveToken!: (token: string) => void;
+        const { h, call, expectLog } = clientWithToken(
+          () => new Promise<string>((resolve) => (resolveToken = resolve)),
+        );
+        const abort = new AbortController();
+        const before = getEventListeners(abort.signal, "abort").length;
+        const outcome = call(abort.signal).catch((e) => e);
+        await h.clock.settle();
+        abort.abort(reason);
+        const error = await outcome;
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error.code).toBe(code);
+        if (reason instanceof ConnectError) {
+          expect(error).toBe(reason);
+        } else if (reason === undefined) {
+          expect(error.rawMessage).toBe(abort.signal.reason.message);
+          expect(error.cause).toBeUndefined();
+        } else {
+          expect(error.cause).toBe(reason);
+        }
+        expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
+        resolveToken("late-token");
+        await h.clock.settle();
+        expect(h.api.fetchedUrls).toHaveLength(0);
+        expect(h.api.calls).toHaveLength(0);
+        expectLog(Code[code]);
+      },
+    );
+
+    test("logs DeadlineExceeded when the Connect deadline ends a token wait", async () => {
       let resolveToken!: (token: string) => void;
-      const { h, call } = transportOf(
-        () => new Promise<string>((r) => (resolveToken = r)),
+      const { h, call, expectLog } = clientWithToken(
+        () => new Promise<string>((resolve) => (resolveToken = resolve)),
       );
       const abort = new AbortController();
       const before = getEventListeners(abort.signal, "abort").length;
-      const reason = new Error("caller gave up");
-      const outcome = call(abort.signal).catch((e) => e);
-      await h.clock.settle();
-      abort.abort(reason);
-      // Connect wraps the abort reason of a unary call in a canceled error.
-      const error = await outcome;
-      expect(error).toBeInstanceOf(ConnectError);
-      expect(error.code).toBe(Code.Canceled);
-      expect(error.cause).toBe(reason);
+      await expect(call(abort.signal, 10)).rejects.toMatchObject({
+        code: Code.DeadlineExceeded,
+      });
+      expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
       resolveToken("late-token");
       await h.clock.settle();
       expect(h.api.fetchedUrls).toHaveLength(0);
-      expect(h.api.calls).toHaveLength(0);
-      expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
+      expectLog("DeadlineExceeded");
     });
 
     test("does not call the callback for a signal that is already aborted", async () => {
       let calls = 0;
-      const { h, call } = transportOf(() => {
+      const { h, call } = clientWithToken(() => {
         calls++;
         return "token";
       });
@@ -623,24 +663,38 @@ describe("credentials", () => {
     test("leaves no abort listener after a callback that resolves or rejects", async () => {
       const abort = new AbortController();
       const before = getEventListeners(abort.signal, "abort").length;
-      const ok = transportOf(async () => "token");
+      const ok = clientWithToken(async () => "token");
       await ok.call(abort.signal);
       expect(ok.h.api.calls).toHaveLength(1);
       expect(ok.h.api.calls[0]!.headers.get("authorization")).toBe(
         "Bearer token",
       );
-      const failing = transportOf(() => {
+      ok.expectLog("ok");
+      const failing = clientWithToken(async () => {
         throw new Error("token source failed");
       });
       const error = await failing.call(abort.signal).catch((e) => e);
       expect(error.message).toContain("token source failed");
-      expect(failing.h.api.calls).toHaveLength(0);
+      expect(failing.h.api.fetchedUrls).toHaveLength(0);
+      failing.expectLog("unknown");
       expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
+    });
+
+    test("logs the wire error code after a token resolves", async () => {
+      const { h, call, expectLog } = clientWithToken(async () => "token");
+      h.api.unary(SandboxService, "GetSandbox", () => {
+        throw new ConnectError("access denied", Code.PermissionDenied);
+      });
+      await expect(call()).rejects.toMatchObject({
+        code: Code.PermissionDenied,
+      });
+      expect(h.api.fetchedUrls).toHaveLength(1);
+      expectLog("PermissionDenied");
     });
 
     test("does not raise an unhandled rejection when the callback rejects after the abort", async () => {
       let rejectToken!: (error: Error) => void;
-      const { h, call } = transportOf(
+      const { h, call } = clientWithToken(
         () => new Promise<string>((_, r) => (rejectToken = r)),
       );
       const unhandled: unknown[] = [];
