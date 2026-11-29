@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -381,6 +382,135 @@ func TestReportUsageReplaySuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	var blockedLinks int
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM organization_links WHERE billing_status = 'blocked'`).Scan(&blockedLinks); err != nil || blockedLinks != 0 {
 		t.Fatalf("%d links stay blocked after the replay, %v", blockedLinks, err)
+	}
+}
+
+func TestReportUsageReplayRechecksSuspensionAfterLockWait(t *testing.T) {
+	t.Parallel()
+	const suspended = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+	for _, tc := range []struct {
+		name     string
+		advance  bool
+		wantCode connect.Code
+		want     [2]accountsv1.BillingStatus
+	}{
+		{name: "second deadline passes", advance: true, want: [2]accountsv1.BillingStatus{suspended, suspended}},
+		{name: "second deadline stays in the future", want: [2]accountsv1.BillingStatus{suspended, blocked}},
+		{name: "cancellation", wantCode: connect.CodeCanceled, want: [2]accountsv1.BillingStatus{blocked, blocked}},
+		{name: "second recomputation fails", advance: true, wantCode: connect.CodeInternal, want: [2]accountsv1.BillingStatus{suspended, blocked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			orgs := [2]string{"org-a", "org-b"}
+			accounts := [2]string{
+				createAccount(t, owner, "Unpaid A").GetBillingAccountId(),
+				createAccount(t, owner, "Unpaid B").GetBillingAccountId(),
+			}
+			statusA := link(t, env, accounts[0], orgs[0], owner.ID, "A").GetStatus()
+			env.Clock.Advance(time.Minute)
+			statusB := link(t, env, accounts[1], orgs[1], owner.ID, "B").GetStatus()
+
+			env.Clock.Advance(15 * time.Minute)
+			w := window(env.Clock.Now()).Add(-billing.WindowLength)
+			// Results follow request order, while statuses follow organization ID order.
+			reportB := report(orgs[1], meterEgress, w, 1, usd)
+			reportA := report(orgs[0], meterEgress, w, 1, usd)
+			first := reportUsage(t, env.Service(), reportB, reportA)
+			if len(first.GetResults()) != 2 || len(first.GetStatuses()) != 2 {
+				t.Fatalf("initial report = %v, want two results and two statuses", first)
+			}
+			for i, res := range first.GetResults() {
+				if res.GetDuplicate() || res.GetUnattributed() || res.GetLedgerEntryId() == "" ||
+					res.GetBillingAccountId() != accounts[1-i] || res.GetOrganizationId() != orgs[1-i] {
+					t.Fatalf("initial result %d = %v, want a new deduction", i, res)
+				}
+			}
+			for i, st := range first.GetStatuses() {
+				if st.GetOrganizationId() != orgs[i] || st.GetStatus() != blocked || st.GetSequence() == 0 {
+					t.Fatalf("initial status %d = %v, want BLOCKED for %s", i, st, orgs[i])
+				}
+			}
+
+			deadlineA, deadlineB := statusA.GetSuspendTime().AsTime(), statusB.GetSuspendTime().AsTime()
+			env.Clock.Advance(deadlineA.Add(15 * time.Second).Sub(env.Clock.Now()))
+			if now := env.Clock.Now(); now.Before(deadlineA) || !now.Before(deadlineB) {
+				t.Fatalf("replay time %v, want between deadlines %v and %v", now, deadlineA, deadlineB)
+			}
+			if tc.wantCode == connect.CodeInternal {
+				if _, err := env.DB.Pool.Exec(ctx(), `ALTER TABLE organization_links ADD CONSTRAINT test_reject_suspension_b
+					CHECK (organization_id <> 'org-b' OR billing_status <> 'suspended')`); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			release := holdAccountRow(t, env, accounts[0])
+			rpcCtx, cancel := context.WithCancel(ctx())
+			defer cancel()
+			done := reportAsyncWithContext(rpcCtx, env, reportB, reportA, reportB)
+			waitRowLockWaiters(t, env, 1)
+			t.Log("PostgreSQL confirmed the replay was waiting for account A")
+			if tc.advance {
+				env.Clock.Advance(deadlineB.Add(time.Second).Sub(env.Clock.Now()))
+			}
+			if tc.wantCode == connect.CodeCanceled {
+				cancel()
+				waitRowLockWaiters(t, env, 0)
+			}
+			release()
+
+			var replay usageOutcome
+			select {
+			case replay = <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("ReportUsage did not finish after the lock wait")
+			}
+			if tc.wantCode != 0 {
+				wantCode(t, replay.Err, tc.wantCode)
+				if tc.wantCode == connect.CodeInternal && !strings.Contains(env.Logs.String(), "test_reject_suspension_b") {
+					t.Fatal("the handler did not log the recomputation failure")
+				}
+			} else {
+				if replay.Err != nil {
+					t.Fatal(replay.Err)
+				}
+				if len(replay.Result.GetResults()) != 3 || len(replay.Result.GetStatuses()) != 2 {
+					t.Fatalf("replay = %v, want three results and two statuses", replay.Result)
+				}
+				for i, dup := range replay.Result.GetResults() {
+					original := first.GetResults()[i%2]
+					if !dup.GetDuplicate() || dup.GetUnattributed() || dup.GetLedgerEntryId() != original.GetLedgerEntryId() ||
+						dup.GetBillingAccountId() != original.GetBillingAccountId() || dup.GetOrganizationId() != original.GetOrganizationId() {
+						t.Fatalf("replayed result %d = %v, want original result %v as duplicate", i, dup, original)
+					}
+				}
+			}
+
+			for i, org := range orgs {
+				stored, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+				if err != nil || !found {
+					t.Fatalf("read stored status for %s: found = %t, error = %v", org, found, err)
+				}
+				previous := first.GetStatuses()[i].GetSequence()
+				if stored.Status.Proto() != tc.want[i] ||
+					(tc.want[i] == suspended && stored.Sequence <= previous) ||
+					(tc.want[i] == blocked && stored.Sequence != previous) {
+					t.Fatalf("stored %s = %s at sequence %d, want %s with the corresponding change from sequence %d",
+						org, stored.Status, stored.Sequence, tc.want[i], previous)
+				}
+				if tc.wantCode == 0 {
+					got := replay.Result.GetStatuses()[i]
+					if got.GetOrganizationId() != org || got.GetStatus() != tc.want[i] || got.GetSequence() != stored.Sequence {
+						t.Fatalf("replayed status %d = %v, want %s for %s at persisted sequence %d",
+							i, got, tc.want[i], org, stored.Sequence)
+					}
+				}
+				if count := usageLedgerEntries(t, env, accounts[i]); count != 1 {
+					t.Fatalf("organization %s has %d usage ledger entries, want one", org, count)
+				}
+				t.Logf("%s: %s at persisted sequence %d (initial sequence %d), one usage deduction", org, stored.Status, stored.Sequence, previous)
+			}
+		})
 	}
 }
 
