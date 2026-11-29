@@ -681,6 +681,8 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 		"OWNSAND_AGENT_LOG_LEVEL=debug",
 		"NO_COLOR=1",
 	}, runtimeEnv...)
+	// Pin the run and restart origin even when the shell sets an override.
+	agentEnv = append(agentEnv, "OWNSAND_AGENT_API_URL="+s.apiURL)
 	enroll := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand-agent"), "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
 	enroll.Env = append(os.Environ(), agentEnv...)
 	enroll.Stdin = strings.NewReader(tok.GetEnrollmentToken() + "\n")
