@@ -1728,6 +1728,30 @@ describe("runners", () => {
     await app.screenshot("runners-filter-all-states");
   });
 
+  test("attributes runner deletion to the user in Simplified Chinese", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/runners`);
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "简体中文").tap();
+
+    const runners = screen.getByRole("table", "运行器", { exact: true });
+    const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
+    await warm.getByRole("button", "删除", { exact: true }).tap();
+    const dialog = screen.getByRole("alertdialog", "删除此运行器？");
+    await dialog.getByRole("button", "删除运行器").tap();
+    await expect(dialog).toBeHidden();
+
+    await screen.getByRole("checkbox", "显示已结束的运行器").tap();
+    await expect(
+      warm.getByRole("cell", "由用户删除", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("runner-deleted-by-user-zh-hans");
+  });
+
   test("shows the new and existing outcomes after deleting a warm runner", async ({
     app,
     browser,

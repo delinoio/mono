@@ -71,7 +71,7 @@
   "enum.runnerEndReason.workDone": "任务已完成",
   "enum.runnerEndReason.surplus": "运行器过剩",
   "enum.runnerEndReason.warmReclaimed": "预热运行器已回收",
-  "enum.runnerEndReason.deletedByUser": "用户已删除",
+  "enum.runnerEndReason.deletedByUser": "由用户删除",
   "enum.runnerEndReason.startFailed": "启动失败",
   "enum.runnerEndReason.sandboxEnded": "沙盒已结束",
   "enum.runnerEndReason.cleanUp": "清理",
