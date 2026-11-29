@@ -70,6 +70,17 @@ export function BillingAccountPage({
   );
   const account = useQuery({
     ...accountQuery,
+    queryFn: async (context) => {
+      const response = await accountQuery.queryFn(context);
+      const { billingAccount } = response;
+      if (billingAccount === undefined) {
+        throw new ConnectError(
+          "GetBillingAccount response is missing the billing account",
+          Code.Internal,
+        );
+      }
+      return { ...response, billingAccount };
+    },
     // Observe fetch completion even when data and its timestamp stay the same.
     notifyOnChangeProps: "all",
   });
@@ -100,7 +111,7 @@ export function BillingAccountPage({
       </Page>
     );
   }
-  const billingAccount = account.data.billingAccount!;
+  const billingAccount = account.data.billingAccount;
   return (
     <BillingAccountProvider
       value={{
