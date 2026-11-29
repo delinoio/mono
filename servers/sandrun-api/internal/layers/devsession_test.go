@@ -288,7 +288,13 @@ func TestDevSessionEnds(t *testing.T) {
 	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
 	windowsProfile.WorkspacePath = `C:\work`
 	windowsProfileID := w.createProfile(t, windowsProfile)
+	failPreparation := make(chan struct{})
 	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		select {
+		case <-failPreparation:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		code := int64(1)
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
 	}, nil)
@@ -297,11 +303,34 @@ func TestDevSessionEnds(t *testing.T) {
 		before[sb.GetSandboxId()] = struct{}{}
 	}
 	s = w.createSession(t, member, windowsProfileID)
+	if s.GetQueuedAt() == nil {
+		t.Fatal("created Windows dev session has no queue timestamp")
+	}
+	originalQueueTime := s.GetQueuedAt().AsTime()
+	w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	// Hold off the next sandbox so the first requeue stays observable.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	w.env.Clock.Advance(time.Minute)
+	close(failPreparation)
+	queued := w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_QUEUED)
+	if got := queued.GetQueuedAt().AsTime(); !got.Equal(originalQueueTime) {
+		t.Fatalf("queue timestamp after first failed start = %v, want %v", got, originalQueueTime)
+	}
+	if got := workRequest(t, w, s.GetDevSessionId()).GetStartAttempts(); got != 1 {
+		t.Fatalf("start attempts while requeued = %d, want 1", got)
+	}
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
-	req, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: s.GetDevSessionId()}))
-	if err != nil || s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.Msg.GetRequest().GetStartAttempts() != 3 ||
-		s.GetStartedAt() != nil || req.Msg.GetRequest().GetStartedAt() != nil || !req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
-		t.Fatalf("start failures %v %v %v", s, req, err)
+	req := workRequest(t, w, s.GetDevSessionId())
+	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.GetStartAttempts() != 3 ||
+		s.GetStartedAt() != nil || req.GetStartedAt() != nil {
+		t.Fatalf("start failures %v %v", s, req)
+	}
+	if sessionTime, requestTime := s.GetQueuedAt().AsTime(), req.GetQueuedAt().AsTime(); !sessionTime.Equal(originalQueueTime) || !requestTime.Equal(originalQueueTime) {
+		t.Fatalf("queue timestamps after all failed starts: session %v, request %v, want %v", sessionTime, requestTime, originalQueueTime)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
