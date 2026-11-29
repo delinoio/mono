@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "@rstest/core";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  GetSandboxRequestSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { Disconnect, Eof, Hang, Sleep, Trickle } from "./fake-api.ts";
 import { ev, execMsg, setup } from "./harness.ts";
 import { VirtualClock } from "./virtual-clock.ts";
@@ -548,6 +552,84 @@ describe("FakeApi stream scripts", () => {
     await h.clock.advance(20);
     controller.abort(new Error("caller canceled"));
     await expect(pending).rejects.toThrow("caller canceled");
+  });
+});
+
+describe("FakeApi Request input", () => {
+  function encodeRequest(sandboxId: string) {
+    return new Uint8Array(
+      toBinary(
+        GetSandboxRequestSchema,
+        create(GetSandboxRequestSchema, { sandboxId }),
+      ),
+    );
+  }
+
+  function request(signal?: AbortSignal) {
+    return new Request(GET_SANDBOX_URL, {
+      method: "POST",
+      body: encodeRequest("original"),
+      headers: { "x-original": "request" },
+      signal,
+    });
+  }
+
+  test("inherits the encoded body, headers, and caller cancellation", async () => {
+    const h = setup();
+    const controller = new AbortController();
+    const dispatched = Promise.withResolvers<void>();
+    h.api.unary(SandboxService, "GetSandbox", (message, call) => {
+      expect(message.sandboxId).toBe("original");
+      expect(call.headers.get("x-original")).toBe("request");
+      expect(call.signal.aborted).toBe(false);
+      dispatched.resolve();
+      return new Promise(() => {});
+    });
+
+    const pending = h.api.fetch(request(controller.signal));
+    await Promise.race([
+      dispatched.promise,
+      pending.then(() => {
+        throw new Error("Expected the handler to wait for cancellation");
+      }),
+    ]);
+    const reason = new Error("caller canceled");
+    controller.abort(reason);
+
+    await expect(pending).rejects.toBe(reason);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+  });
+
+  test("applies init overrides before checking for cancellation or dispatching", async () => {
+    const h = setup();
+    const reason = new Error("caller canceled");
+    const aborted = AbortSignal.abort(reason);
+    const indexes: number[] = [];
+    h.api.unary(SandboxService, "GetSandbox", (message, call) => {
+      indexes.push(call.index);
+      expect(message.sandboxId).toBe("replacement");
+      expect(call.headers.get("x-override")).toBe("init");
+      expect(call.headers.has("x-original")).toBe(false);
+      expect(call.signal.aborted).toBe(false);
+      return { sandbox: {} };
+    });
+
+    await expect(h.api.fetch(request(aborted))).rejects.toBe(reason);
+    await expect(h.api.fetch(request(), { signal: aborted })).rejects.toBe(
+      reason,
+    );
+    expect(indexes).toEqual([]);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(0);
+
+    const response = await h.api.fetch(request(aborted), {
+      body: encodeRequest("replacement"),
+      headers: { "x-override": "init" },
+      signal: new AbortController().signal,
+    });
+
+    expect(response.status).toBe(200);
+    expect(indexes).toEqual([0]);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
   });
 });
 
