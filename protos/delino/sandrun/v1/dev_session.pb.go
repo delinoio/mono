@@ -612,9 +612,11 @@ type ListDevSessionsRequest struct {
 	//	*ListDevSessionsRequest_OwnedByCaller
 	Owner           isListDevSessionsRequest_Owner `protobuf_oneof:"owner"`
 	RunnerProfileId string                         `protobuf:"bytes,6,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
-	States          []RequestState                 `protobuf:"varint,7,rep,packed,name=states,proto3,enum=delino.sandrun.v1.RequestState" json:"states,omitempty"`
-	// Include terminal dev sessions. Default: only QUEUED, STARTING and
-	// RUNNING.
+	// When nonempty, return only dev sessions in these states, regardless of
+	// include_ended.
+	States []RequestState `protobuf:"varint,7,rep,packed,name=states,proto3,enum=delino.sandrun.v1.RequestState" json:"states,omitempty"`
+	// Applies only when states is empty. If true, include terminal dev sessions.
+	// If false, return only QUEUED, STARTING and RUNNING dev sessions.
 	IncludeEnded  bool `protobuf:"varint,8,opt,name=include_ended,json=includeEnded,proto3" json:"include_ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
