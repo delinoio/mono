@@ -4020,14 +4020,18 @@ func TestDownloadResumeKeepsReadID(t *testing.T) {
 		t.Fatal("resumed download does not contain the original bytes")
 	}
 	reads := srv.ReadRequests()
-	var ids []string
-	for _, r := range reads {
-		if r.GetPath() == guestFile {
-			ids = append(ids, r.GetReadId())
-		}
+	wantOffsets := []int64{0, ChunkSize, 2 * ChunkSize, int64(size)}
+	if len(reads) != len(wantOffsets) {
+		t.Fatalf("got %d read requests, want %d", len(reads), len(wantOffsets))
 	}
-	if len(ids) != 3 || ids[0] == "" || ids[0] != ids[1] || ids[1] != ids[2] {
-		t.Fatalf("read_ids of the download = %v, want one read_id in 3 calls", ids)
+	id := reads[0].GetReadId()
+	if id == "" {
+		t.Fatal("initial read ID is empty")
+	}
+	for i, read := range reads {
+		if read.GetPath() != guestFile || read.GetOffset() != wantOffsets[i] || read.GetReadId() != id {
+			t.Fatalf("read %d: path = %q, offset = %d, ID = %q, want %q, %d, %q", i, read.GetPath(), read.GetOffset(), read.GetReadId(), guestFile, wantOffsets[i], id)
+		}
 	}
 }
 

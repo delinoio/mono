@@ -419,11 +419,6 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 	}
 	sent := 0
 	for off < int64(len(data)) {
-		if d.s.ReadStreamChunkLimit > 0 && sent >= d.s.ReadStreamChunkLimit {
-			// Like the stream limit of sandrun-api: an OK status without the
-			// end message.
-			return nil
-		}
 		n := min(int64(len(data))-off, 1<<20)
 		if err := stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{Chunk: &sandrunv1.DevSessionFileChunk{Offset: off, Data: slices.Clone(data[off : off+n])}}}); err != nil {
 			return err
@@ -432,6 +427,11 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 		sent++
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if d.s.ReadStreamChunkLimit > 0 && sent >= d.s.ReadStreamChunkLimit {
+			// Like the stream limit of sandrun-api: an OK status without the
+			// end message.
+			return nil
 		}
 	}
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: off}}})
