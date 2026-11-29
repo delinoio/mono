@@ -44,6 +44,14 @@ func TestMain(m *testing.M) {
 	case "1":
 		main()
 	case acknowledgeInterrupt, consumeSecondInterrupt:
+		if signal.Ignored(os.Interrupt) {
+			// Go restores an inherited ignore when notification stops. Catch
+			// SIGINT and re-exec so the kernel resets it to the default.
+			signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+			err := syscall.Exec(os.Args[0], os.Args, os.Environ())
+			fmt.Fprintln(os.Stderr, "re-exec with default SIGINT:", err)
+			os.Exit(1)
+		}
 		ack := os.NewFile(interruptAcknowledgmentFD, "interrupt acknowledgment")
 		os.Exit(runSandRun(func() {
 			defer ack.Close()
