@@ -174,8 +174,8 @@ func TestFakeRejectsInvalidAppJWT(t *testing.T) {
 				return resp, nil
 			})}
 			c := githubapi.New(f.Config(), client, slog.New(slog.DiscardHandler), now)
-			if _, err := c.InstallationSuspended(t.Context(), 1); githubapi.StatusOf(err) != http.StatusUnauthorized {
-				t.Fatalf("InstallationSuspended returned %v, want HTTP 401", err)
+			if _, err := c.InstallationState(t.Context(), 1); githubapi.StatusOf(err) != http.StatusUnauthorized {
+				t.Fatalf("InstallationState returned %v, want HTTP 401", err)
 			}
 		})
 	}

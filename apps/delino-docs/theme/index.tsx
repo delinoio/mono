@@ -2,16 +2,44 @@
 // Keep the brand stylesheet first, as before the `Link` override, so the
 // order of the theme and Rspress styles does not change.
 import "./index.css";
+import "./search-button.css";
 import { forwardRef, type ComponentProps } from "react";
-import { useLang, usePage } from "@rspress/core/runtime";
+import { useI18n, useLang, usePage } from "@rspress/core/runtime";
 import {
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
+  SearchButton as BaseSearchButton,
+  IconSearch,
+  SvgWrapper,
+  type SearchButtonProps,
 } from "@rspress/core/theme-original";
 import { localizeCrossSiteHref } from "./cross-site-link";
 
 export * from "@rspress/core/theme-original";
 export { NavHamburger } from "./nav-hamburger";
+
+// Rspress 2.1.3 renders the mobile search icon in a click-only div.
+// Keep its desktop button and use a native button for mobile. Remove this
+// override and its stylesheet when Rspress makes the mobile trigger accessible.
+export function SearchButton({ setFocused }: SearchButtonProps) {
+  const t = useI18n();
+
+  return (
+    <>
+      <BaseSearchButton setFocused={setFocused} />
+      <button
+        type="button"
+        className="rp-search-button--mobile"
+        aria-label={t("searchPlaceholderText")}
+        onClick={() => setFocused(true)}
+      >
+        <span aria-hidden="true">
+          <SvgWrapper icon={IconSearch} />
+        </span>
+      </button>
+    </>
+  );
+}
 
 // Rspress emits the synthetic 404 page only as HTML. Remove this override
 // when the default hint stops advertising Markdown for that page.

@@ -657,6 +657,77 @@ test(
   },
 );
 
+// Tauri combines CLI overrides before applying them as a JSON Merge Patch.
+function mergeFixtureConfig(base, patch, applyClears) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return patch;
+  const merged =
+    base && typeof base === "object" && !Array.isArray(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null && applyClears) delete merged[key];
+    else merged[key] = mergeFixtureConfig(merged[key], value, applyClears);
+  }
+  return merged;
+}
+
+test(
+  "retains Debian notices when the caller clears Debian or Linux settings",
+  linuxOnly,
+  (t) => {
+    const { root, run } = fixture(t);
+    const rpm = { release: "2" };
+    const base = {
+      bundle: {
+        linux: {
+          deb: { depends: ["libexample"] },
+          rpm,
+        },
+      },
+    };
+    const platform = {
+      bundle: {
+        linux: {
+          deb: { files: { "/usr/share/delidev/custom.txt": "custom.txt" } },
+        },
+      },
+    };
+    const configDir = join(root, "src-tauri");
+    writeFileSync(join(configDir, "tauri.conf.json"), JSON.stringify(base));
+    writeFileSync(
+      join(configDir, "tauri.linux.conf.json"),
+      JSON.stringify(platform),
+    );
+    const platformConfig = mergeFixtureConfig(base, platform, true);
+
+    for (const command of ["build", "bundle"]) {
+      for (const [linuxPatch, expectedRpm] of [
+        [{ deb: null }, rpm],
+        [null, undefined],
+      ]) {
+        const clear = JSON.stringify({ bundle: { linux: linuxPatch } });
+        const result = run(...debianArgs(command), "--config", clear);
+        assert.equal(result.cli, "patched");
+        const overrides = result.args.reduce(
+          (merged, arg, index, args) =>
+            arg === "--config"
+              ? mergeFixtureConfig(merged, JSON.parse(args[index + 1]), false)
+              : merged,
+          {},
+        );
+        const effective = mergeFixtureConfig(platformConfig, overrides, true);
+        assert.match(effective.build.beforeBundleCommand, /cef-notices\.mjs/);
+        const { deb, rpm: actualRpm } = effective.bundle.linux;
+        const license = "/usr/share/doc/delidev/cef/LICENSE.txt";
+        const credits = "/usr/share/doc/delidev/cef/CREDITS.html";
+        assert.deepEqual(Object.keys(deb), ["files"]);
+        assert.deepEqual(Object.keys(deb.files).sort(), [credits, license]);
+        assert.match(deb.files[license], /delidev-cef-.*\/LICENSE\.txt$/);
+        assert.match(deb.files[credits], /delidev-cef-.*\/CREDITS\.html$/);
+        assert.deepEqual(actualRpm, expectedRpm);
+      }
+    }
+  },
+);
+
 test(
   "cleans Debian notice staging on CLI exit and spawn failure",
   linuxOnly,

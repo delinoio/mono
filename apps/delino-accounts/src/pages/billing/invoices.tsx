@@ -122,7 +122,7 @@ export function InvoicesSection() {
                 <div className="list-main">
                   <span className="list-title">
                     {t("invoices.summary", {
-                      kind: t(labels.ledgerKind[invoice.kind]),
+                      kind: t(labels.ledgerKind(invoice.kind)),
                       amount: formatUsd(invoice.amountUsdMicros, lang),
                     })}
                   </span>
@@ -141,6 +141,7 @@ export function InvoicesSection() {
                     amount: formatUsd(invoice.amountUsdMicros, lang),
                     transaction: invoice.paddleTransactionId,
                   })}
+                  pendingAnnouncement={t("common.loading")}
                   onClick={() => open(invoice)}
                 >
                   {t("invoices.open")}

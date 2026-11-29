@@ -205,7 +205,22 @@ test("formatted source-only sections preserve hashes and literal marker examples
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
   await writeFile(
     join(root, "docs/en/services/perfine/index.md"),
-    "# Perfine\n\n```md\n<!-- i18n:source-only example -->\nExample\n<!-- i18n:end -->\n```\n",
+    [
+      "# Perfine",
+      "",
+      "```md",
+      "<!-- i18n:source-only example -->",
+      "Example",
+      "<!-- i18n:end -->",
+      "```",
+      "",
+      "   ~~~md",
+      "<!-- i18n:source-only indented -->",
+      "[Example](/literal-missing-route/)",
+      "<!-- i18n:end -->",
+      "  ~~~~",
+      "",
+    ].join("\n"),
   );
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
