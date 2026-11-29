@@ -65,6 +65,8 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// beforeRemoveVMDir lets integration tests archive the console after VM stop.
+	beforeRemoveVMDir func(sandboxID, dir string)
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -377,7 +379,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 			delete(r.vms, spec.SandboxID)
 		}
 		r.mu.Unlock()
-		if err := removeAll(spec.Dir); err != nil {
+		if err := r.removeVMDir(v.id, v.dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
 	}
@@ -897,9 +899,16 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		}
 	}
 	if r.opts.VMsDir != "" {
-		return removeAll(r.vmDir(sandboxID))
+		return r.removeVMDir(sandboxID, r.vmDir(sandboxID))
 	}
 	return nil
+}
+
+func (r *Runtime) removeVMDir(sandboxID, dir string) error {
+	if r.beforeRemoveVMDir != nil {
+		r.beforeRemoveVMDir(sandboxID, dir)
+	}
+	return removeAll(dir)
 }
 
 // Inventory tests replace these HCS calls to exercise Running and the

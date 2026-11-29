@@ -26,6 +26,72 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// NewForConsoleArchive enables console retention only in fixture tests.
+func NewForConsoleArchive(t *testing.T, opts Options, archiveDir string) *Runtime {
+	t.Helper()
+	rt, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rt.(*Runtime)
+	if archiveDir != "" {
+		r.beforeRemoveVMDir = func(sandboxID, dir string) {
+			if err := archiveVMConsole(archiveDir, sandboxID, dir); err != nil {
+				t.Errorf("archive VM console for %s: %v", sandboxID, err)
+			}
+		}
+	}
+	return r
+}
+
+func archiveVMConsole(archiveDir, sandboxID, dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, consoleFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(archiveDir, sandboxID+".log"), data, 0o600)
+}
+
+func TestConsoleArchiveSurvivesVMTeardown(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	opts := Options{VMsDir: filepath.Join(stateDir, "vms")}
+	archiveDir := filepath.Join(stateDir, "console")
+	if err := os.Mkdir(archiveDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := NewForConsoleArchive(t, opts, archiveDir)
+	t.Cleanup(func() { _ = r.Close() })
+	for _, id := range []string{"deleted", "closed"} {
+		dir := r.vmDir(id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, consoleFile), []byte(id+" console\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.vms[id] = &vm{id: id, dir: dir, exited: make(chan struct{}), stopping: make(chan struct{})}
+	}
+	if err := r.Delete(t.Context(), "deleted"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for _, id := range []string{"deleted", "closed"} {
+		if _, err := os.Stat(r.vmDir(id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("VM directory for %s still exists: %v", id, err)
+		}
+		got, err := os.ReadFile(filepath.Join(archiveDir, id+".log"))
+		if want := id + " console\r\n"; string(got) != want || err != nil {
+			t.Errorf("archived console for %s = %q, want %q, error %v", id, got, want, err)
+		}
+	}
+}
+
 // failOpenSystem makes openSystemFunc return err for the test.
 func failOpenSystem(t *testing.T, err error) {
 	t.Helper()

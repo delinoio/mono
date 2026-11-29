@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,8 +49,8 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
-// console.log) in a directory instead of a temporary one.
+// OWNSAND_HV_TEST_STATE_DIR keeps the agent state and archives VM console logs
+// in a separate directory for each run.
 const (
 	envKernel   = "OWNSAND_HV_TEST_KERNEL"
 	envRootfs   = "OWNSAND_HV_TEST_ROOTFS"
@@ -158,23 +159,56 @@ func hostLANAddress() string {
 	return ""
 }
 
-// logFailedVMConsoles logs the end of each VM console after a test failure.
-// Defer it so it runs before the resource cleanups, even if setup calls Fatal.
-func logFailedVMConsoles(t *testing.T, vmsDir string) {
+// logFailedVMConsoles logs the last 4 KiB of each available VM console.
+func logFailedVMConsoles(t *testing.T, dir, pattern string) {
+	t.Helper()
 	if !t.Failed() {
 		return
 	}
-	logs, _ := filepath.Glob(filepath.Join(vmsDir, "*", "console.log"))
-	for _, p := range logs {
-		b, err := os.ReadFile(p)
+	root := os.DirFS(dir)
+	logs, _ := fs.Glob(root, pattern)
+	for _, name := range logs {
+		b, err := fs.ReadFile(root, name)
 		if err != nil {
 			continue
 		}
 		if len(b) > 4096 {
 			b = b[len(b)-4096:]
 		}
-		t.Logf("%s:\n%s", p, b)
+		t.Logf("%s:\n%s", filepath.Join(dir, name), b)
 	}
+}
+
+func newHyperVFixtureRuntime(t *testing.T, opts hcsrt.Options) vmruntime.Runtime {
+	t.Helper()
+	var archiveDir string
+	if stateDir := os.Getenv(envStateDir); stateDir != "" {
+		dir, err := os.MkdirTemp(stateDir, "console-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		archiveDir = dir
+		t.Logf("VM console archive: %s", archiveDir)
+	}
+	rt := hcsrt.NewForConsoleArchive(t, opts, archiveDir)
+	t.Cleanup(func() {
+		// Read live logs before Close in case there is no archive or a VM
+		// cannot be stopped. Read archived logs after Close has saved them.
+		closeRuntime := func() {
+			if err := rt.Close(); err != nil {
+				t.Errorf("close Hyper-V runtime: %v", err)
+			}
+		}
+		if archiveDir == "" {
+			logFailedVMConsoles(t, opts.VMsDir, "*/console.log")
+			closeRuntime()
+			return
+		}
+		closeRuntime()
+		logFailedVMConsoles(t, archiveDir, "*.log")
+		logFailedVMConsoles(t, opts.VMsDir, "*/console.log")
+	})
+	return rt
 }
 
 func TestHyperVIntegration(t *testing.T) {
@@ -205,12 +239,7 @@ func testHyperVIntegration(t *testing.T, diskSizing bool) {
 		t.Fatal(err)
 	}
 	vmsDir := st.Path(store.VMsDir)
-	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rt.Close() })
-	defer logFailedVMConsoles(t, vmsDir)
+	rt := newHyperVFixtureRuntime(t, hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
 	caps := rt.Capabilities(context.Background())
 	for _, c := range caps.Checks {
 		t.Logf("check %s passed=%v: %s", c.GetCheckId(), c.GetPassed(), c.GetDetail())

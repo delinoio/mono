@@ -34,7 +34,7 @@ import (
 //	$env:OWNSAND_HV_TEST_WINDOWS_IMAGE = "<state>\images\windows"
 //	.\hcsrt.test.exe -test.v -test.run TestHyperVWindowsIntegration -test.timeout 60m
 //
-// OWNSAND_HV_TEST_STATE_DIR keeps the VM directories, as for the Linux test.
+// OWNSAND_HV_TEST_STATE_DIR archives the VM console logs, as for the Linux test.
 const envWindowsImage = "OWNSAND_HV_TEST_WINDOWS_IMAGE"
 
 // windowsDiskGiB is larger than the default 32 GiB image, so the test sees
@@ -101,12 +101,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rt.Close() })
-	defer logFailedVMConsoles(t, vmsDir)
+	rt := newHyperVFixtureRuntime(t, hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
 	caps := rt.Capabilities(context.Background())
 	windowsCheck := false
 	for _, c := range caps.Checks {
