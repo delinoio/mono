@@ -66,6 +66,7 @@ import {
   type AgentVersionPolicy,
   AgentVersionPolicySchema,
   type Device,
+  DeviceAllocationSchema,
   DeviceSchema,
   DeviceService,
   type EnrollmentToken,
@@ -101,10 +102,15 @@ import {
   TemplateSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ACCOUNTS_URL } from "../config.ts";
-import { effectiveVcpuLimit, MAX_INT32 } from "../format.ts";
+import {
+  deviceAllocatedVcpu,
+  effectiveVcpuLimit,
+  MAX_INT32,
+} from "../format.ts";
 import {
   isDisplayNameTooLong,
   MAX_DISPLAY_NAME_BYTES,
+  MAX_INT64,
   MAX_TTL_SECONDS,
 } from "../forms.ts";
 import { uuidV7 } from "../uuid.ts";
@@ -1018,6 +1024,37 @@ function decodePageToken(token: string, prefix: string): string {
   return after.toLowerCase();
 }
 
+function adjustDeviceAllocation(
+  device: Device,
+  sandbox: Sandbox,
+  direction: 1n | -1n,
+): void {
+  const { resources } = sandbox;
+  if (resources === undefined) return;
+
+  // Keep the fixture's existing allocation and apply each reservation once.
+  // As on the control plane, Windows reserves memory in whole 2 MiB units.
+  const { memoryMib } = resources;
+  const memory =
+    device.hostOs === HostOs.WINDOWS &&
+    memoryMib % 2n === 1n &&
+    memoryMib < MAX_INT64
+      ? memoryMib + 1n
+      : memoryMib;
+  const cpus =
+    deviceAllocatedVcpu(device) + direction * BigInt(resources.vcpuCount);
+  const allocation = device.allocation;
+  device.allocation = create(DeviceAllocationSchema, {
+    vcpuTotalCount: cpus,
+    vcpuCount: Number(cpus > BigInt(MAX_INT32) ? BigInt(MAX_INT32) : cpus),
+    memoryMib: (allocation?.memoryMib ?? 0n) + direction * memory,
+    diskGib: (allocation?.diskGib ?? 0n) + direction * resources.diskGib,
+    macosGuestCount:
+      (allocation?.macosGuestCount ?? 0) +
+      (sandbox.guestOs === GuestOs.MACOS ? Number(direction) : 0),
+  });
+}
+
 export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
@@ -1030,6 +1067,8 @@ export function createMockTransportFactory(
 ): (userId?: string) => Transport {
   const defaultUserId = options.userId ?? MOCK_USER;
   const orgs = seed(options.northwindReadySnapshot ?? false);
+  // Extra rows exercise pagination without contributing to the seeded totals.
+  const paginationSandboxes = new WeakSet<Sandbox>();
   const acmeOrg = orgs.get(MOCK_IDS.acme);
   if (acmeOrg !== undefined) {
     for (let i = 0; i < (options.extraMembers ?? 0); i++) {
@@ -1096,6 +1135,7 @@ export function createMockTransportFactory(
       extra.sandboxId = newMockId();
       extra.labels = { extra: String(i) };
       acmeOrg.sandboxes.push(extra);
+      paginationSandboxes.add(extra);
     }
     const buildBox = acmeOrg.devices.find(
       (d) => d.deviceId === MOCK_IDS.buildBox,
@@ -1158,7 +1198,12 @@ export function createMockTransportFactory(
   );
 
   return (userId = defaultUserId) =>
-    createMockTransportFor(userId, { orgs, linkable, billingAccounts });
+    createMockTransportFor(userId, {
+      orgs,
+      linkable,
+      billingAccounts,
+      paginationSandboxes,
+    });
 }
 
 function createMockTransportFor(
@@ -1167,10 +1212,12 @@ function createMockTransportFor(
     orgs,
     linkable,
     billingAccounts,
+    paginationSandboxes,
   }: {
     orgs: Map<string, OrgState>;
     linkable: MockBillingAccount[];
     billingAccounts: Map<string, MockBillingAccount>;
+    paginationSandboxes: WeakSet<Sandbox>;
   },
 ): Transport {
   /** The billing phase of an organization, computed like the control plane. */
@@ -1960,6 +2007,7 @@ function createMockTransportFor(
           createTime,
         });
         org.sandboxes.unshift(sandbox);
+        adjustDeviceAllocation(device, sandbox, 1n);
         org.createKeys.set(req.idempotencyKey, {
           sandboxId: sandbox.sandboxId,
           request,
@@ -2010,6 +2058,9 @@ function createMockTransportFor(
           s.state = SandboxState.DELETED;
           org.billingPausedSandboxIds.delete(s.sandboxId);
           delete s.lastKnownState;
+          if (!paginationSandboxes.has(s)) {
+            adjustDeviceAllocation(findDevice(org, s.deviceId), s, -1n);
+          }
           s.endReason = SandboxEndReason.DELETED_BY_CALLER;
           s.endTime = ts();
         }
