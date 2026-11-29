@@ -206,7 +206,7 @@ function ComposerFrame({ children }: { children: React.ReactNode }) {
   return <form>{children}</form>
 }
 
-function ComposerInput() {
+function ComposerInput({ placeholder }: { placeholder?: string }) {
   const {
     state,
     actions: { update },
@@ -215,6 +215,7 @@ function ComposerInput() {
   return (
     <TextInput
       ref={inputRef}
+      placeholder={placeholder}
       value={state.input}
       onChangeText={(text) => update((s) => ({ ...s, input: text }))}
     />
@@ -460,7 +461,7 @@ function useComposerContext() {
 **UI components consume the interface, not the implementation:**
 
 ```tsx
-function ComposerInput() {
+function ComposerInput({ placeholder }: { placeholder?: string }) {
   const {
     state,
     actions: { update },
@@ -471,6 +472,7 @@ function ComposerInput() {
   return (
     <TextInput
       ref={meta.inputRef}
+      placeholder={placeholder}
       value={state.input}
       onChangeText={(text) => update((s) => ({ ...s, input: text }))}
     />
