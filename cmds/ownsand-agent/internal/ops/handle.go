@@ -269,7 +269,7 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 	if held >= d.maxHeldExecs {
 		now := d.now()
 		if oldestID == "" {
-			d.logExecRejectionLocked(sandboxID, now)
+			d.logCapacityRejectionLocked(d.execRejections, sandboxID, now, d.maxHeldExecs, "exec rejected at sandbox capacity")
 			return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent exec capacity for this sandbox reached")
 		}
 		evicted, evictedAt = d.execs[oldestID], now
@@ -533,9 +533,51 @@ func (h *handler) fileOpFor(m map[string]*fileOp, id, sandboxID string, digest [
 	if err := h.admitLocked(id); err != nil {
 		return nil, err
 	}
-	op := &fileOp{sandboxID: sandboxID, digest: digest, lastUse: d.now(), open: 1}
+	now := d.now()
+	if err := d.makeRoomForFileOpLocked(sandboxID, now); err != nil {
+		return nil, err
+	}
+	op := &fileOp{sandboxID: sandboxID, digest: digest, lastUse: now, open: 1}
 	m[id] = op
 	return op, nil
+}
+
+// makeRoomForFileOpLocked applies the shared read and write record limit.
+func (d *Dispatcher) makeRoomForFileOpLocked(sandboxID string, now time.Time) error {
+	held := 0
+	var oldestID string
+	var oldestUse time.Time
+	var oldestKind fileOpKind
+	var oldestRecords map[string]*fileOp
+	for _, group := range [...]struct {
+		kind    fileOpKind
+		records map[string]*fileOp
+	}{
+		{fileOpRead, d.reads},
+		{fileOpWrite, d.writes},
+	} {
+		for id, op := range group.records {
+			if op.sandboxID != sandboxID {
+				continue
+			}
+			held++
+			if op.open == 0 && (oldestID == "" || op.lastUse.Before(oldestUse)) {
+				oldestID, oldestUse = id, op.lastUse
+				oldestKind, oldestRecords = group.kind, group.records
+			}
+		}
+	}
+	if held < d.maxHeldFileOps {
+		return nil
+	}
+	if oldestID == "" {
+		d.logCapacityRejectionLocked(d.fileOpRejections, sandboxID, now, d.maxHeldFileOps, "file operation rejected at sandbox capacity")
+		return fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent file operation capacity for this sandbox reached")
+	}
+	d.forgetFileOpLocked(oldestRecords, oldestID, now)
+	d.logger.Debug("evicted idle file operation at sandbox capacity", "sandbox_id", sandboxID,
+		"operation_id", oldestID, "kind", string(oldestKind))
+	return nil
 }
 
 func (d *Dispatcher) releaseFileOp(op *fileOp) {

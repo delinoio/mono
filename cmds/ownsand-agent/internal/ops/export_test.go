@@ -8,6 +8,12 @@ func WithMaxHeldExecsForTest(opts Options, limit int) Options {
 	return opts
 }
 
+// WithMaxHeldFileOpsForTest sets the per-sandbox file operation limit on a test dispatcher.
+func WithMaxHeldFileOpsForTest(opts Options, limit int) Options {
+	opts.maxHeldFileOps = limit
+	return opts
+}
+
 // ExecContextErr returns the error of the forwarding context of the exec and
 // whether the exec is kept. It is nil while forwarding is still running.
 func (d *Dispatcher) ExecContextErr(execID string) (err error, kept bool) {

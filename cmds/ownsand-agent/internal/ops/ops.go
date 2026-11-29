@@ -32,8 +32,9 @@ import (
 const fileOpRetention = 15 * time.Minute
 
 const (
-	maxHeldExecsPerSandbox   = 32
-	execRejectionLogInterval = 5 * time.Second
+	maxHeldExecsPerSandbox       = 32
+	maxHeldFileOpsPerSandbox     = 256
+	capacityRejectionLogInterval = 5 * time.Second
 )
 
 // persistedExecRetention: an exec_id older than 15 minutes (plus 5 minutes
@@ -115,10 +116,17 @@ type execOp struct {
 	cancel context.CancelFunc
 }
 
-type execRejections struct {
+type capacityRejections struct {
 	lastWarning time.Time
 	rejected    int
 }
+
+type fileOpKind string
+
+const (
+	fileOpRead  fileOpKind = "read"
+	fileOpWrite fileOpKind = "write"
+)
 
 type fileOp struct {
 	sandboxID string
@@ -137,11 +145,12 @@ type persistedExec struct {
 
 // Dispatcher serves data path operations. It is safe for concurrent use.
 type Dispatcher struct {
-	sb           Sandboxes
-	st           *store.Store
-	logger       *slog.Logger
-	now          func() time.Time
-	maxHeldExecs int
+	sb             Sandboxes
+	st             *store.Store
+	logger         *slog.Logger
+	now            func() time.Time
+	maxHeldExecs   int
+	maxHeldFileOps int
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -154,8 +163,9 @@ type Dispatcher struct {
 	closed bool
 	// execs are the execs with an in-memory log.
 	execs map[string]*execOp
-	// execRejections tracks capacity warnings until the sandbox ends.
-	execRejections map[string]execRejections
+	// Track capacity warnings for each operation group until the sandbox ends.
+	execRejections   map[string]capacityRejections
+	fileOpRejections map[string]capacityRejections
 	// lost remembers accepted exec IDs whose results are no longer kept.
 	lost   map[string]persistedExec
 	reads  map[string]*fileOp
@@ -169,8 +179,9 @@ type Options struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 
-	// maxHeldExecs overrides the per-sandbox limit in tests.
-	maxHeldExecs int
+	// These fields override the per-sandbox limits in tests.
+	maxHeldExecs   int
+	maxHeldFileOps int
 }
 
 // New returns a dispatcher and loads the exec records of an earlier agent
@@ -185,21 +196,26 @@ func New(sb Sandboxes, st *store.Store, opts Options) (*Dispatcher, error) {
 	if opts.maxHeldExecs == 0 {
 		opts.maxHeldExecs = maxHeldExecsPerSandbox
 	}
+	if opts.maxHeldFileOps == 0 {
+		opts.maxHeldFileOps = maxHeldFileOpsPerSandbox
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Dispatcher{
-		sb:             sb,
-		st:             st,
-		logger:         opts.Logger,
-		now:            opts.Now,
-		maxHeldExecs:   opts.maxHeldExecs,
-		ctx:            ctx,
-		cancel:         cancel,
-		execs:          map[string]*execOp{},
-		execRejections: map[string]execRejections{},
-		lost:           map[string]persistedExec{},
-		reads:          map[string]*fileOp{},
-		writes:         map[string]*fileOp{},
-		ended:          map[string]time.Time{},
+		sb:               sb,
+		st:               st,
+		logger:           opts.Logger,
+		now:              opts.Now,
+		maxHeldExecs:     opts.maxHeldExecs,
+		maxHeldFileOps:   opts.maxHeldFileOps,
+		ctx:              ctx,
+		cancel:           cancel,
+		execs:            map[string]*execOp{},
+		execRejections:   map[string]capacityRejections{},
+		fileOpRejections: map[string]capacityRejections{},
+		lost:             map[string]persistedExec{},
+		reads:            map[string]*fileOp{},
+		writes:           map[string]*fileOp{},
+		ended:            map[string]time.Time{},
 	}
 	var saved []persistedExec
 	if err := st.LoadExecs(&saved); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -275,6 +291,7 @@ func (d *Dispatcher) ExecEnded(execID string) bool {
 func (d *Dispatcher) SandboxEnded(sandboxID string, reason ownsandv1.SandboxEndReason) {
 	d.mu.Lock()
 	delete(d.execRejections, sandboxID)
+	delete(d.fileOpRejections, sandboxID)
 	var ops []*execOp
 	for _, e := range d.execs {
 		if e.sandboxID == sandboxID {
@@ -311,8 +328,7 @@ func (d *Dispatcher) Sweep() {
 	for _, m := range []map[string]*fileOp{d.reads, d.writes} {
 		for id, op := range m {
 			if op.open == 0 && now.Sub(op.lastUse) >= fileOpRetention {
-				delete(m, id)
-				d.ended[id] = now
+				d.forgetFileOpLocked(m, id, now)
 			}
 		}
 	}
@@ -337,17 +353,22 @@ func (d *Dispatcher) forgetExecLocked(id string, e *execOp, now time.Time) {
 	}
 }
 
-// logExecRejectionLocked counts capacity refusals since the previous warning.
-func (d *Dispatcher) logExecRejectionLocked(sandboxID string, now time.Time) {
-	r, warned := d.execRejections[sandboxID]
+// forgetFileOpLocked drops an idle record and keeps its ID in ended memory.
+func (d *Dispatcher) forgetFileOpLocked(records map[string]*fileOp, id string, now time.Time) {
+	delete(records, id)
+	d.ended[id] = now
+}
+
+// logCapacityRejectionLocked counts capacity refusals since the previous warning.
+func (d *Dispatcher) logCapacityRejectionLocked(rejections map[string]capacityRejections, sandboxID string, now time.Time, limit int, message string) {
+	r, warned := rejections[sandboxID]
 	r.rejected++
-	if !warned || now.Sub(r.lastWarning) >= execRejectionLogInterval {
-		d.logger.Warn("exec rejected at sandbox capacity", "sandbox_id", sandboxID,
-			"limit", d.maxHeldExecs, "rejected", r.rejected)
+	if !warned || now.Sub(r.lastWarning) >= capacityRejectionLogInterval {
+		d.logger.Warn(message, "sandbox_id", sandboxID, "limit", limit, "rejected", r.rejected)
 		r.lastWarning = now
 		r.rejected = 0
 	}
-	d.execRejections[sandboxID] = r
+	rejections[sandboxID] = r
 }
 
 // Run sweeps every 30 seconds until ctx ends.
