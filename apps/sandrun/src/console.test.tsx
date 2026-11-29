@@ -702,9 +702,12 @@ describe("leave organization confirmation", () => {
   function renderMembers(organizationId: string, userId: Auth["userId"]) {
     const path = `/orgs/${organizationId}/members`;
     window.history.replaceState(null, "", path);
+    // These tests check the Leave action, not roster pagination. The full
+    // Acme roster renders 200 rows with a role select each for the owner,
+    // which took more than 5 seconds on loaded CI runners.
     const { transport, calls } = gatedTransport(
       "RemoveMember",
-      createMockTransport({ failFirstAcmeMemberContinuation: false }),
+      createMockTransport({ fillAcmeRoster: false }),
     );
     const queryClient = trackQueryClient(
       new QueryClient({
@@ -7824,7 +7827,11 @@ describe("invitations", () => {
     beforeList?: (signal: AbortSignal) => Promise<void> | undefined;
     revokeError?: ConnectError;
   } = {}) {
-    const mock = createMockTransport();
+    // The Members page shows invitations below the roster. These tests page
+    // invitations, not members, and the full Acme roster renders 200 rows
+    // with a role select each, which took more than 5 seconds on loaded CI
+    // runners.
+    const mock = createMockTransport({ fillAcmeRoster: false });
     const client = createClient(MemberService, mock);
     const listRequests: ListInvitationsRequest[] = [];
     const revokeRequests: RevokeInvitationRequest[] = [];
