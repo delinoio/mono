@@ -271,6 +271,28 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
+  if (
+    sessionStorage.getItem("sandrun.dev-session-profile-rename") === "enabled"
+  ) {
+    return createSettingsMock({
+      ...options,
+      workFixtures: [
+        {
+          organizationId: MOCK_IDS.acme,
+          devSessions: [
+            {
+              devSessionId: "other-profile-session",
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              runnerProfileName: "linux-build",
+              label: "other profile session",
+              state: RequestState.ENDED,
+            },
+          ],
+        },
+      ],
+    });
+  }
+
   const deletionMode = sessionStorage.getItem(DEV_SESSION_DELETION_FIXTURE);
   if (deletionMode === "starting" || deletionMode === "running") {
     return createSettingsMock({

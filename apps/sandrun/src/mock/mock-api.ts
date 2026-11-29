@@ -223,6 +223,19 @@ interface OrgState {
   audit: AuditEvent[];
 }
 
+function devSessionWithProfileName(
+  org: OrgState,
+  session: DevSession,
+): DevSession {
+  const profile = org.profiles.find(
+    (profile) => profile.runnerProfileId === session.runnerProfileId,
+  );
+  return {
+    ...session,
+    runnerProfileName: profile?.name ?? session.runnerProfileName,
+  };
+}
+
 function isEligibleInvitation(invitation: Invitation, at: number): boolean {
   return (
     invitation.state === InvitationState.PENDING &&
@@ -2432,7 +2445,7 @@ export function createMockTransport(
         );
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
@@ -2451,7 +2464,10 @@ export function createMockTransport(
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
         const p = page(items, req);
-        return { devSessions: p.items, nextPageToken: p.nextPageToken };
+        return {
+          devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
+          nextPageToken: p.nextPageToken,
+        };
       },
       deleteDevSession(req) {
         const { org, role } = membership(req.organizationId);
@@ -2461,7 +2477,8 @@ export function createMockTransport(
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
         if (s.ownerUserId !== userId) requireAdmin(role);
-        if (TERMINAL_REQUEST_STATES.has(s.state)) return { devSession: s };
+        if (TERMINAL_REQUEST_STATES.has(s.state))
+          return { devSession: devSessionWithProfileName(org, s) };
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
         const started =
@@ -2493,7 +2510,7 @@ export function createMockTransport(
           s.devSessionId,
           s.ownerUserId,
         );
-        return { devSession: s };
+        return { devSession: devSessionWithProfileName(org, s) };
       },
       // The console never runs commands or transfers files.
       execDevSession() {

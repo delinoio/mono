@@ -2281,6 +2281,52 @@ describe("OwnSand removal and work lists", () => {
   }
 });
 
+describe("Dev Sessions after profile rename", () => {
+  test("reloads dev session rows with the renamed profile", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun.dev-session-profile-rename", "enabled");
+      return null;
+    });
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    const windows = screen
+      .getByRole("listitem")
+      .filter({ hasText: "windows-dev ·" });
+    await windows.getByRole("button", "Edit").tap();
+    const edit = screen.getByRole("dialog", "Edit windows-dev");
+    await edit.getByLabel("Name").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("windows-dev-renamed");
+    await edit.getByRole("button", "Save changes").tap();
+    await waitForDialogExit(browser);
+    await expect(
+      screen.getByText("windows-dev-renamed ·", { exact: false }),
+    ).toBeVisible();
+
+    await screen.getByRole("link", "Dev sessions").tap();
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    const rows = screen.getByRole("table", "Dev sessions").getByRole("row");
+    for (const label of ["msvc build", "compiler check"]) {
+      const row = rows.filter({ hasText: label });
+      await expect(
+        row.getByRole("cell", "windows-dev-renamed", { exact: true }),
+      ).toBeVisible();
+    }
+    const other = rows.filter({ hasText: "other profile session" });
+    await expect(
+      other.getByRole("cell", "linux-build", { exact: true }),
+    ).toBeVisible();
+    await app.screenshot("dev-sessions-after-profile-rename");
+  });
+});
+
 describe("Dev Sessions after member removal", () => {
   for (const outcome of ["confirmed", "dismissed", "rejected"] as const) {
     test(`refreshes Dev Sessions after a ${outcome} member removal`, async ({
