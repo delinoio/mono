@@ -1307,7 +1307,7 @@ export function createMockTransport(
         return { organization: withRole(org.organization, Role.OWNER) };
       },
       getOrganization(req) {
-        const { org, role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId.toLowerCase());
         return { organization: withRole(org.organization, role) };
       },
       listOrganizations(req) {
@@ -1904,8 +1904,8 @@ export function createMockTransport(
         return { sandbox };
       },
       getSandbox(req) {
-        const { org } = membership(req.organizationId);
-        const s = findSandbox(org, req.sandboxId);
+        const { org } = membership(req.organizationId.toLowerCase());
+        const s = findSandbox(org, req.sandboxId.toLowerCase());
         return { sandbox: s };
       },
       listSandboxes(req) {

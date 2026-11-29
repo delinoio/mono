@@ -91,6 +91,59 @@ describe("sign-in", () => {
 });
 
 describe("routing", () => {
+  test("opens the same organization and sandbox with UUID case variants", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    const sandboxId = "0193a000-0000-7000-8000-0000000000a1";
+    const cases = [
+      { organizationId: ACME, sandboxId, screenshot: "sandbox-lowercase-ids" },
+      { organizationId: ACME.toUpperCase(), sandboxId },
+      { organizationId: ACME, sandboxId: sandboxId.toUpperCase() },
+      {
+        organizationId: ACME.toUpperCase(),
+        sandboxId: sandboxId.toUpperCase(),
+        screenshot: "sandbox-uppercase-ids",
+      },
+    ];
+    for (const { organizationId, sandboxId, screenshot } of cases) {
+      await app.open(`/orgs/${organizationId}/sandboxes/${sandboxId}`);
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Acme Robotics · Owner");
+      await expect(
+        screen.getByRole("heading", "Sandbox", { level: 1 }),
+      ).toBeVisible();
+      await expect(screen.getByText("0193a000…00a1")).toBeVisible();
+      await expect(screen.getByRole("button", "Pause")).toBeVisible();
+      if (screenshot !== undefined) await app.screenshot(screenshot);
+    }
+  });
+
+  test("shows not found for missing organization and sandbox UUIDs", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    const missingId = "0193A000-0000-7000-8000-0000000000FF";
+    const notFound = "It was not found, or you no longer have access to it.";
+
+    await app.open(`/orgs/${missingId}/sandboxes`);
+    await expect(
+      screen.getByRole("link", "Go to your organizations"),
+    ).toBeVisible();
+    await expect(screen.getByText(notFound)).toBeVisible();
+
+    await app.open(`/orgs/${ACME}/sandboxes/${missingId}`);
+    await expect(screen.getByRole("navigation", "Organization")).toBeVisible();
+    await expect(screen.getByText(notFound)).toBeVisible();
+  });
+
   test("shows Page not found for a malformed percent escape and recovers", async ({
     app,
     screen,
