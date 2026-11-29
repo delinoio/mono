@@ -157,6 +157,9 @@ var idleRoutineEnds = []idleEnd{
 	{"retirement", false, func(_ *testing.T, _ *fakeCP, sess *p2pSession) {
 		sess.end(&errSessionRetired{})
 	}},
+	{"stream-free idle notice", false, func(_ *testing.T, _ *fakeCP, sess *p2pSession) {
+		sess.dispatch(datapath.MustNewFrame(1, "", &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE}))
+	}},
 }
 
 // openIdleSession runs one operation, which opens the peer-to-peer session,
@@ -235,6 +238,9 @@ func TestIdleRoutineSessionEndKeepsDirectSetupAvailable(t *testing.T) {
 			s := cp.handle(t, cp.client(t, TransportAuto))
 			sess := openIdleSession(t, cp, s)
 			endIdle(t, cp, sess, tc)
+			if cp.openSessionCount() != 1 || len(cp.authRequests()) != 0 {
+				t.Fatal("routine session end started setup before the next operation")
+			}
 
 			if _, err := execOnce(t, s); err != nil {
 				t.Fatalf("exec after the idle end: %v", err)

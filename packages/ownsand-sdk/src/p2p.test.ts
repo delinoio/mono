@@ -2306,6 +2306,11 @@ describe("peer-to-peer data path", () => {
         end: (peer: FakeAgentPeer) => peer.endSession(SessionEndReason.EXPIRED),
       },
       {
+        scenario: "a stream-free idle notice",
+        sessions: 2,
+        end: (peer: FakeAgentPeer) => peer.endSession(SessionEndReason.IDLE),
+      },
+      {
         scenario: "a channel close on a forced peer handle",
         sessions: 2,
         transport: DataPathTransport.PEER_TO_PEER,
@@ -2321,6 +2326,8 @@ describe("peer-to-peer data path", () => {
 
         end?.(rtc.peers[0]!);
         await h.clock.settle();
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
 
         expect(await h.clock.run(read())).toHaveLength(0);
         expect(h.api.callsOf("GetIceServers")).toHaveLength(sessions);

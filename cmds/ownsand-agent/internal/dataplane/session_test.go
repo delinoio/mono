@@ -240,13 +240,33 @@ func TestSessionEndRules(t *testing.T) {
 
 func TestSessionIdleAndLabel(t *testing.T) {
 	t.Parallel()
-	t.Run("quiet session", func(t *testing.T) {
+	t.Run("idle after an operation", func(t *testing.T) {
 		w := newWorld(t)
 		dp := newPlane(w, Timing{SessionIdle: time.Second})
 		ch := newChannel(1)
 		dp.ChannelOpened(ch)
 		c, _ := w.session(t, dp, ch, time.Hour)
+		c.send(datapath.MustNewFrame(5, w.sandbox, w.execReq("/bin/true")))
+		for {
+			f := c.next()
+			if f.GetStreamId() != 5 || f.GetExecEvent() == nil {
+				t.Fatalf("exec frame: %v", f)
+			}
+			if f.GetExecEvent().GetExited() != nil {
+				break
+			}
+		}
+		f := c.next()
+		if f.GetStreamId() != 1 || f.GetSandboxId() != w.sandbox || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
+			t.Fatalf("idle notice: %v", f)
+		}
+		if err := datapath.ValidateFrame(f); err != nil {
+			t.Fatalf("validate idle notice: %v", err)
+		}
 		c.waitClosed()
+		if len(c.frames) != 0 {
+			t.Fatal("extra frames after the idle notice")
+		}
 	})
 
 	t.Run("unexpected label", func(t *testing.T) {
@@ -366,6 +386,10 @@ func TestSessionIdleEndNeedsQuietAndNoOpenRequest(t *testing.T) {
 	}
 	if ended, reason := s.endState(); !ended || reason != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
 		t.Fatalf("ended %v reason %v", ended, reason)
+	}
+	f := c.next()
+	if f.GetStreamId() != 1 || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
+		t.Fatalf("idle notice on a session without requests: %v", f)
 	}
 	c.waitClosed()
 	if s.endIdle() {
