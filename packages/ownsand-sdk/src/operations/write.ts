@@ -306,6 +306,11 @@ export async function runWriteFile(
         requestDigest(writeFileBinding(request)),
       );
       const response = await sendChunk(ctx, selector, grants, request, signal);
+      if (response.writeId !== request.writeId) {
+        throw new DataPathError("the agent acknowledged a different write", {
+          code: Code.Internal,
+        });
+      }
       if (
         response.offset !== request.offset ||
         response.length !== BigInt(request.data.length)

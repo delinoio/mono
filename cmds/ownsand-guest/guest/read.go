@@ -128,9 +128,10 @@ type readManager struct {
 	// os.Open. Tests replace it to stall a chunk read.
 	openSnapshot func(path string) (snapshotFile, error)
 	// Tests replace these filesystem calls to stall or fail snapshot I/O.
-	// Nil uses os.OpenFile or os.Remove.
-	createFile func(path string, flag int, perm os.FileMode) (*os.File, error)
-	removeFile func(path string) error
+	// Nil uses os.OpenFile, (*os.File).Close or os.Remove.
+	createFile    func(path string, flag int, perm os.FileMode) (*os.File, error)
+	closeSnapshot func(*os.File) error
+	removeFile    func(path string) error
 }
 
 // open opens the snapshot file at path for one read call.
@@ -412,7 +413,15 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 	if err != nil {
 		return 0, 0, false, fsError("read snapshot", err)
 	}
-	defer out.Close()
+	closeSnapshot := m.closeSnapshot
+	if closeSnapshot == nil {
+		closeSnapshot = (*os.File).Close
+	}
+	defer func() {
+		if closeErr := closeSnapshot(out); closeErr != nil && err == nil {
+			err = fsError("read snapshot", closeErr)
+		}
+	}()
 	select {
 	case <-m.stop:
 		return 0, 0, true, errReadsClosed()

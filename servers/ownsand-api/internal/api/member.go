@@ -481,6 +481,9 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 		if current == ownsandv1.Role_ROLE_OWNER {
 			return errPermission("the owner's role changes only with TransferOwnership")
 		}
+		if p.IsUser() && target == p.ID && !authz.RoleAllowed(current, authz.ActionManageMembers) {
+			return errPermission("the caller's role does not allow this action")
+		}
 		if authz.RoleAllowed(current, authz.ActionManageMembers) && !authz.RoleAllowed(role, authz.ActionManageMembers) {
 			revokedInvitations, err = h.revokeInvitationsByCreatorTx(ctx, tx, orgID, target, p)
 			if err != nil {
