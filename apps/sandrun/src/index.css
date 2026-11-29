@@ -249,11 +249,16 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-.agent-integration-title {
+.agent-integration-title,
+.api-key-title {
   overflow-wrap: anywhere;
 }
 
 .profile-workspace-path {
+  overflow-wrap: anywhere;
+}
+
+.profile-title {
   overflow-wrap: anywhere;
 }
 

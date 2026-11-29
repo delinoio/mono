@@ -42,6 +42,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   const { secret, generation } = invitation;
   const [recoveryGeneration, setRecoveryGeneration] = useState<number>();
   const currentInvitation = useRef(invitation);
+  const signingIn = useRef(false);
   const queryClient = useQueryClient();
   const accept = useMutation(MemberService.method.acceptInvitation, {
     // Refresh after every success, even when the user has left the page.
@@ -60,8 +61,15 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   useEffect(() => {
     return () => {
       currentAttempt.current += 1;
+      signingIn.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (auth.signInFailed) {
+      signingIn.current = false;
+    }
+  }, [auth.signInFailed]);
 
   useEffect(() => {
     const onHash = () => {
@@ -75,12 +83,27 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       const next = { secret, generation: currentAttempt.current };
       currentInvitation.current = next;
       pendingInvitation.clear();
+      if (signingIn.current) {
+        pendingInvitation.save(secret);
+      }
       resetAccept();
       setInvitation(next);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [resetAccept]);
+
+  function signIn() {
+    const currentSecret = currentInvitation.current.secret;
+    if (currentSecret === undefined) {
+      return;
+    }
+    // The fragment does not survive the redirect. Save the current secret
+    // and keep the saved copy up to date until sign-in fails or the page leaves.
+    signingIn.current = true;
+    pendingInvitation.save(currentSecret);
+    return auth.signIn();
+  }
 
   if (secret === undefined) {
     return (
@@ -135,16 +158,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
             title={t("invitation.invited")}
             description={t("invitation.signInToAccept")}
           />
-          <Button
-            onClick={async () => {
-              // The fragment does not survive the sign-in redirect, so the
-              // secret waits in sessionStorage until AcceptInvitation returns.
-              pendingInvitation.save(secret);
-              await auth.signIn();
-            }}
-          >
-            {t("invitation.signInButton")}
-          </Button>
+          <Button onClick={signIn}>{t("invitation.signInButton")}</Button>
           <SignInFailureNotice />
         </main>
       </>
@@ -160,15 +174,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
           description={t("invitation.joinDescription")}
         />
         {accept.error ? (
-          <ErrorNotice
-            error={accept.error}
-            onSignIn={async () => {
-              // The accept handler cleared the stored copy after the failure.
-              // Store the secret again so that it survives the sign-in redirect.
-              pendingInvitation.save(secret);
-              await auth.signIn();
-            }}
-          />
+          <ErrorNotice error={accept.error} onSignIn={signIn} />
         ) : null}
         <div className="actions">
           <Button

@@ -224,7 +224,7 @@ type listResult struct {
 	XMLName  xml.Name `xml:"ListBucketResult"`
 	Contents []struct {
 		Key  string `xml:"Key"`
-		Size int64  `xml:"Size"`
+		Size *int64 `xml:"Size"`
 	} `xml:"Contents"`
 	IsTruncated           bool   `xml:"IsTruncated"`
 	NextContinuationToken string `xml:"NextContinuationToken"`
@@ -264,7 +264,10 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			return nil, err
 		}
 		for _, obj := range list.Contents {
-			objects = append(objects, Object{Key: obj.Key, Size: obj.Size})
+			if obj.Size == nil {
+				return nil, errors.New("objectstore: listed object missing Size")
+			}
+			objects = append(objects, Object{Key: obj.Key, Size: *obj.Size})
 		}
 		if !list.IsTruncated {
 			return objects, nil

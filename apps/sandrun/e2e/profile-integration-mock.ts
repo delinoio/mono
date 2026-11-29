@@ -45,6 +45,10 @@ import {
   ORGANIZATION_SWITCHER_FIXTURE,
 } from "./organization-switcher-fixture.ts";
 import {
+  PROFILE_DELETION_FIXTURE,
+  profileDeletionFixture,
+} from "./profile-deletion-fixture.ts";
+import {
   pagedProfileIntegrations,
   PROFILE_INTEGRATION_FIXTURE,
 } from "./profile-integration-fixture.ts";
@@ -61,6 +65,9 @@ import {
 
 declare global {
   interface Window {
+    sandrunProfileDeletionFixture?: ReturnType<
+      typeof profileDeletionFixture
+    >["fixture"];
     sandrunDevSessionReads?: boolean[];
     sandrunOwnSandRemovalFixture?: Omit<
       ReturnType<typeof ownSandRemovalFixture>,
@@ -128,6 +135,16 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           : base
         ).unary(method, ...args),
     };
+  }
+
+  const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
+  if (profileDeletionMode === "success" || profileDeletionMode === "reject") {
+    const { transport, fixture } = profileDeletionFixture(
+      createSettingsMock(options),
+    );
+    fixture.rejectDeletion = profileDeletionMode === "reject";
+    window.sandrunProfileDeletionFixture = fixture;
+    return transport;
   }
 
   const deletionMode = sessionStorage.getItem(DEV_SESSION_DELETION_FIXTURE);

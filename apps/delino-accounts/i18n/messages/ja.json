@@ -129,7 +129,7 @@
   "topUp.accepted": "Paddleが{amount}のチャージを受け付けました。お支払いが確認されると、クレジットが反映されます。",
   "subscription.title": "サブスクリプション",
   "subscription.loading": "サブスクリプションを読み込み中",
-  "subscription.price": "月額{price}。お支払いごとに{price}分のクレジットが追加されます。サービスの利用には有効なサブスクリプションが必要です。",
+  "subscription.price": "月額{price}。お支払いごとに、割引適用後の税抜き支払額に応じて、最大{creditCap}分のクレジットが追加されます。サービスの利用には有効なサブスクリプションが必要です。",
   "subscription.pending": "初回のお支払いをPaddleが確認するまでお待ちください。お支払いが確認されると、このページが更新されます。お支払い前に決済画面を閉じた場合は、決済手続きを再開してください。",
   "subscription.pastDue": "更新時のお支払いに失敗したため、Paddleが決済を再試行します。Paddleからのメールでお支払い方法をご確認ください。",
   "subscription.endsOn": "{date}に終了します。",

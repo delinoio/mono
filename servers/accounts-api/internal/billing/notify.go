@@ -185,11 +185,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		return s.interruptedOr(ctx, n, err)
 	}
 	if deleted {
-		return s.settle(ctx, func(ctx context.Context) error {
-			_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL WHERE notification_id = $1`,
-				n.ID, s.timestamp())
-			return err
-		})
+		return s.abandonDeletedAccountNotice(ctx, n)
 	}
 	if stale, err := s.staleTopUpFailure(ctx, n); err != nil {
 		return s.interruptedOr(ctx, n, err)
@@ -289,6 +285,28 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				recipientErr = err
 			}
 		}
+		if recipientErr == nil {
+			if user.PrimaryEmail != "" {
+				if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
+					return err
+				}
+			}
+			// Use the same committed snapshot for deletion and membership.
+			// The statement holds no lock across the provider call.
+			var accountDeleted, eligible bool
+			err := s.db.Pool.QueryRow(ctx, `SELECT a.delete_time IS NOT NULL, EXISTS (
+				SELECT 1 FROM billing_account_members m
+				WHERE m.billing_account_id = a.billing_account_id AND m.user_id = $2 AND m.role IN ('owner', 'admin'))
+				FROM billing_accounts a WHERE a.billing_account_id = $1`, n.BillingAccountID, userID).Scan(&accountDeleted, &eligible)
+			switch {
+			case err != nil:
+				recipientErr = fmt.Errorf("read recipient eligibility: %w", err)
+			case accountDeleted:
+				return s.abandonDeletedAccountNotice(ctx, n)
+			case !eligible:
+				continue
+			}
+		}
 		if recipientErr != nil {
 			if ctx.Err() != nil {
 				return s.deferNotification(ctx, n, lastStarted)
@@ -315,9 +333,6 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			}
 			if n.Kind == NotifyCreditExpiry && !recipientExpiry.After(s.timestamp()) {
 				return s.abandonCreditExpiryNotice(ctx, n, "credit_expired")
-			}
-			if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
-				return err
 			}
 			err = s.email.Send(ctx, msg)
 			switch {
@@ -363,6 +378,14 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	}
 	return s.settle(ctx, func(ctx context.Context) error {
 		return s.finish(ctx, n, failed, failedRecipients)
+	})
+}
+
+func (s *Service) abandonDeletedAccountNotice(ctx context.Context, n notification) error {
+	return s.settle(ctx, func(ctx context.Context) error {
+		_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET abandon_time = $2, resume_after_user_id = NULL
+			WHERE notification_id = $1`, n.ID, s.timestamp())
+		return err
 	})
 }
 

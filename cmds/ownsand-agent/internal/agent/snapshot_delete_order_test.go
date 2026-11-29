@@ -336,8 +336,8 @@ func TestWaitForPauseEntryReportsResultAndTimeout(t *testing.T) {
 	t.Log(err)
 }
 
-func TestDeleteSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
-	for _, scenario := range []string{"retry", "restart"} {
+func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
+	for _, scenario := range []string{"delete and retry", "delete and restart", "cancel and retry"} {
 		t.Run(scenario, func(t *testing.T) {
 			cp := testcp.New(t)
 			st, id := enrollDevice(t, cp)
@@ -371,9 +371,14 @@ func TestDeleteSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 					<-resume
 				}
 			})
+			canceled := scenario == "cancel and retry"
+			failedAttempts := int32(1)
+			if canceled {
+				failedAttempts = 2
+			}
 			var removals atomic.Int32
 			h.agent.Sandboxes.SetSnapshotRemovalHookForTest(func(id string) error {
-				if id == snapID && removals.Add(1) == 1 {
+				if id == snapID && removals.Add(1) <= failedAttempts {
 					return errors.New("injected snapshot removal failure")
 				}
 				return nil
@@ -384,13 +389,21 @@ func TestDeleteSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("capture did not stage its record")
 			}
-			if res := h.command(deleteCmd); res.GetError() != nil {
+			wantState := ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING
+			if canceled {
+				wantState = ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
+				from := cp.Received()
+				cp.Current().Close()
+				// Reconnection confirms the old context ended and gives the
+				// canceled create a channel for its result once staging resumes.
+				h.wait(from, "state report after channel cancellation", isReport)
+			} else if res := h.command(deleteCmd); res.GetError() != nil {
 				t.Fatalf("delete during staging: %v", res)
 			}
 			release()
 			res := h.result(createID)
 			if res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || res.GetCreateSnapshot() != nil {
-				t.Fatalf("overtaken create: %v, want ABORTED and no snapshot", res)
+				t.Fatalf("interrupted create: %v, want ABORTED and no snapshot", res)
 			}
 			if removals.Load() != 1 {
 				t.Fatalf("cleanup attempts = %d, want 1", removals.Load())
@@ -424,10 +437,17 @@ func TestDeleteSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 				}
 				return ownsandv1.SnapshotState_SNAPSHOT_STATE_UNSPECIFIED
 			}
-			if state := reported(h.agent.Sandboxes.StateReport(2, nil), snapID); state != ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING {
-				t.Fatalf("cleanup state = %v, want DELETING", state)
+			report := h.agent.Sandboxes.StateReport(2, nil)
+			if canceled {
+				from := cp.Received()
+				cp.Current().Close()
+				env, _ := h.wait(from, "state report with failed capture", isReport)
+				report = env.GetStateReport()
 			}
-			if scenario == "restart" {
+			if state := reported(report, snapID); state != wantState {
+				t.Fatalf("cleanup state = %v, want %v", state, wantState)
+			}
+			if scenario == "delete and restart" {
 				h.stop()
 				select {
 				case err := <-h.errc:
@@ -449,7 +469,12 @@ func TestDeleteSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
 					t.Fatalf("create sandbox after restart: %v", res)
 				}
 			} else {
-				if res := h.command(deleteCmd); res.GetError() != nil || removals.Load() != 2 {
+				if canceled {
+					if res := h.command(deleteCmd); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+						t.Fatalf("delete with failed removal: %v, want INTERNAL", res)
+					}
+				}
+				if res := h.command(deleteCmd); res.GetError() != nil || removals.Load() != failedAttempts+1 {
 					t.Fatalf("retried delete: %v, cleanup attempts = %d", res, removals.Load())
 				}
 			}

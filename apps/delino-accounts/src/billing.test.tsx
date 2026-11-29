@@ -643,6 +643,40 @@ describe("billing confirmations after a role refresh", () => {
 });
 
 describe("subscription", () => {
+  test.each([
+    {
+      scenario: "the default active subscription",
+      price: "$10.00",
+    },
+    {
+      scenario: "a different API plan price",
+      subscriptionResponse: {
+        subscription: {
+          status: SubscriptionStatus.ACTIVE,
+          priceUsdMicros: 12_000_000n,
+        },
+      },
+      price: "$12.00",
+    },
+    {
+      scenario: "no subscription",
+      subscriptionResponse: {},
+      price: "$10.00",
+    },
+  ])(
+    "explains the credit cap with $scenario",
+    async ({ price, subscriptionResponse }) => {
+      const api = createFakeApi({ subscriptionResponse });
+      await renderAccount(undefined, { api });
+      const card = await screen.findByRole("region", { name: "Subscription" });
+      expect(
+        await within(card).findByText(
+          `${price} per month. Each payment adds up to $10.00 in credit, based on the amount paid after discounts and before tax. Services need an active subscription.`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   test("starts the Paddle checkout with the transaction from StartSubscription and shows the pending state", async () => {
     const api = createFakeApi();
     api.accounts.get(ACCOUNT_ID)!.subscription = {

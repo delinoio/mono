@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -101,6 +102,7 @@ func TestOrganizationLifecycleAndPagination(t *testing.T) {
 }
 
 func TestUpdateOrganizationSettings(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -153,6 +155,171 @@ func TestUpdateOrganizationSettings(t *testing.T) {
 	}
 	if n := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED); n != 4 {
 		t.Fatalf("settings events = %d, want 4", n)
+	}
+}
+
+func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		mutation  string
+		wantCode  connect.Code
+		ownerCall bool
+		wantRole  sandrunv1.Role
+		newRole   sandrunv1.Role
+		wantMax   int32
+		wantAudit int
+	}{
+		{
+			name:      "role changed to member",
+			mutation:  "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
+			wantCode:  connect.CodePermissionDenied,
+			wantMax:   3,
+			wantAudit: 0,
+		},
+		{
+			name:      "membership removed",
+			mutation:  "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2",
+			wantCode:  connect.CodeNotFound,
+			wantMax:   3,
+			wantAudit: 0,
+		},
+		{
+			name:      "owner role changed to admin",
+			mutation:  "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
+			ownerCall: true,
+			wantRole:  sandrunv1.Role_ROLE_ADMIN,
+			newRole:   sandrunv1.Role_ROLE_ADMIN,
+			wantMax:   4,
+			wantAudit: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			org := env.NewOrg("settings-lock-" + strings.ReplaceAll(tc.name, " ", "-"))
+			caller := org.Admin
+			if tc.ownerCall {
+				caller = org.Owner
+			}
+			mask := &fieldmaskpb.FieldMask{Paths: []string{"max_dev_sessions_per_user"}}
+			update := func(settings *sandrunv1.OrganizationSettings) (*sandrunv1.Organization, error) {
+				resp, err := env.User(caller).Organization.UpdateOrganizationSettings(ctx, connect.NewRequest(&sandrunv1.UpdateOrganizationSettingsRequest{
+					OrganizationId: org.ID, Settings: settings, UpdateMask: mask,
+				}))
+				if err != nil {
+					return nil, err
+				}
+				return resp.Msg.GetOrganization(), nil
+			}
+			if _, err := update(&sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: proto.Int32(3)}); err != nil {
+				t.Fatalf("set original limit: %v", err)
+			}
+			beforeAudit := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED)
+
+			conn, err := env.DB.Pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+			tx, err := conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID); err != nil {
+				t.Fatal(err)
+			}
+			blocker := conn.Conn().PgConn().PID()
+			result := make(chan struct {
+				org *sandrunv1.Organization
+				err error
+			}, 1)
+			go func() {
+				org, err := update(&sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: proto.Int32(4)})
+				result <- struct {
+					org *sandrunv1.Organization
+					err error
+				}{org: org, err: err}
+			}()
+			waitForSettingsLockWaiter(t, ctx, env, blocker)
+			if tc.mutation == "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2" {
+				_, err = tx.Exec(ctx, tc.mutation, org.ID, caller)
+			} else {
+				role := tc.newRole
+				if role == sandrunv1.Role_ROLE_UNSPECIFIED {
+					role = sandrunv1.Role_ROLE_MEMBER
+				}
+				_, err = tx.Exec(ctx, tc.mutation, org.ID, caller, int16(role))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case got := <-result:
+				if tc.wantCode != 0 {
+					wantCode(t, tc.name, got.err, tc.wantCode)
+				} else if got.err != nil {
+					t.Fatalf("settings update: %v", got.err)
+				} else if got.org.GetCallerRole() != tc.wantRole {
+					t.Fatalf("response role = %s, want %s", got.org.GetCallerRole(), tc.wantRole)
+				}
+			case <-ctx.Done():
+				t.Fatalf("settings RPC did not finish: %v", ctx.Err())
+			}
+
+			var maxDev *int32
+			if err := env.DB.Pool.QueryRow(ctx, "SELECT max_dev_sessions_per_user FROM organizations WHERE organization_id = $1", org.ID).Scan(&maxDev); err != nil {
+				t.Fatal(err)
+			}
+			if maxDev == nil || *maxDev != tc.wantMax {
+				t.Fatalf("stored limit = %v, want %d", maxDev, tc.wantMax)
+			}
+			auditCount := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED)
+			if delta := auditCount - beforeAudit; delta != tc.wantAudit {
+				t.Fatalf("settings audit event delta = %d, want %d", delta, tc.wantAudit)
+			}
+			if tc.wantAudit != 0 {
+				var actor string
+				if err := env.DB.Pool.QueryRow(ctx, `SELECT actor_user_id FROM audit_events
+					WHERE organization_id = $1 AND action = $2 ORDER BY create_time DESC, audit_event_id DESC LIMIT 1`,
+					org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED)).Scan(&actor); err != nil {
+					t.Fatal(err)
+				}
+				if actor != caller {
+					t.Fatalf("settings audit actor = %q, want %q", actor, caller)
+				}
+			}
+		})
+	}
+}
+
+func waitForSettingsLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, blocker uint32) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var waiter uint32
+		err := env.DB.Pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			AND query LIKE 'SELECT name, create_time, max_dev_sessions_per_user FROM organizations%'
+			AND $1 = ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter)
+		if err == nil {
+			return
+		}
+		if err != pgx.ErrNoRows {
+			t.Fatalf("observe settings organization lock: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("settings RPC did not wait on organization lock: %v", ctx.Err())
+		case <-tick.C:
+		}
 	}
 }
 
