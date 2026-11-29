@@ -1301,12 +1301,14 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
 	tx, err := w.env.DB.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -1315,7 +1317,8 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 		_, status := w.gh.Send("workflow_job", job("queued", 501, 60, sandRunLinux, ""))
 		done <- status
 	}()
-	waitForDeactivationLookup(t, w, tx.Conn().PgConn().PID(), done)
+	waitForWorkflowJobRowLock(t, ctx, observer, tx.Conn().PgConn().PID(), done,
+		" FROM github_installations WHERE github_installation_id = $1 FOR SHARE")
 	if _, err := tx.Exec(ctx, "UPDATE github_installations SET state = $1 WHERE github_installation_id = 501",
 		int16(sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED)); err != nil {
 		t.Fatal(err)
@@ -1323,51 +1326,11 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if status := <-done; status != http.StatusNoContent {
+	if status := waitForWorkflowJobResponse(t, ctx, done); status != http.StatusNoContent {
 		t.Fatalf("status %d", status)
 	}
 	if n := len(w.requests(t)); n != 0 {
 		t.Fatalf("%d requests for a suspended installation", n)
-	}
-}
-
-func waitForDeactivationLookup(t *testing.T, w *ghWorld, blocker uint32, done <-chan int) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	observer, err := w.env.DB.Pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire installation lock observer: %v", err)
-	}
-	defer observer.Release()
-
-	const lookupSuffix = " FROM github_installations WHERE github_installation_id = $1 FOR SHARE"
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case status := <-done:
-			t.Fatalf("delivery finished before the installation lock wait was observed (status %d)", status)
-		case <-ctx.Done():
-			t.Fatalf("waiting for the delivery's installation lock: %v", ctx.Err())
-		case <-ticker.C:
-		}
-
-		var waiting bool
-		if err := observer.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-				AND starts_with(query, 'SELECT ') AND right(query, length($2::text)) = $2
-				AND $1 = ANY(pg_blocking_pids(pid))
-		)`, blocker, lookupSuffix).Scan(&waiting); err != nil {
-			t.Fatalf("observe the delivery's installation lock: %v", err)
-		}
-		if waiting {
-			if err := ctx.Err(); err != nil {
-				t.Fatalf("waiting for the delivery's installation lock: %v", err)
-			}
-			return
-		}
 	}
 }
 
@@ -1385,12 +1348,14 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 			w := newGHWorld(t, worldOpts{manualDispatch: true})
 			w.link(t, 501, "acme")
 			profileID := w.createProfile(t, ghProfile("linux", 0))
-			ctx := t.Context()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			observer := newGitHubLockObserver(t, ctx, w)
 			tx, err := w.env.DB.Pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = tx.Rollback(context.Background()) }()
+			defer rollbackGitHubTestBarrier(t, tx)
 			if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
 				t.Fatal(err)
 			}
@@ -1399,26 +1364,15 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 				_, status := w.gh.Send("workflow_job", job(tc.action, 501, 60, sandRunLinux, ""))
 				done <- status
 			}()
-			eventually(t, "delivery to wait for the profile lock", func() bool {
-				select {
-				case status := <-done:
-					t.Fatalf("delivery finished before the profile changed (status %d)", status)
-				default:
-				}
-				var waiting bool
-				if err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-					WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				return waiting
-			})
+			waitForWorkflowJobRowLock(t, ctx, observer, tx.Conn().PgConn().PID(), done,
+				" FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE")
 			if _, err := tx.Exec(ctx, tc.change, profileID); err != nil {
 				t.Fatal(err)
 			}
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if status := <-done; status != http.StatusNoContent {
+			if status := waitForWorkflowJobResponse(t, ctx, done); status != http.StatusNoContent {
 				t.Fatalf("status %d, want %d", status, http.StatusNoContent)
 			}
 			if !strings.Contains(w.env.Logs.String(), `"detail":"labels match no runner profile"`) {
@@ -1432,6 +1386,33 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 				t.Errorf("%d GitHub jobs, want none (query error %v)", jobs, err)
 			}
 		})
+	}
+}
+
+func waitForWorkflowJobRowLock(t *testing.T, ctx context.Context, observer *pgx.Conn, blocker uint32, done <-chan int, querySuffix string) {
+	t.Helper()
+	_, query, err := observeGitHubTestBlock(ctx, observer, 0, blocker)
+	if err != nil {
+		select {
+		case status := <-done:
+			t.Fatalf("workflow job returned status %d before the row lock wait was observed: %v", status, err)
+		default:
+			t.Fatalf("observe workflow job row lock wait: %v", err)
+		}
+	}
+	if !strings.HasPrefix(query, "SELECT ") || !strings.HasSuffix(query, querySuffix) {
+		t.Fatalf("workflow job waited on %q, want a SELECT ending in %q", query, querySuffix)
+	}
+}
+
+func waitForWorkflowJobResponse(t *testing.T, ctx context.Context, done <-chan int) int {
+	t.Helper()
+	select {
+	case status := <-done:
+		return status
+	case <-ctx.Done():
+		t.Fatalf("wait for workflow job response: %v", ctx.Err())
+		return 0
 	}
 }
 
