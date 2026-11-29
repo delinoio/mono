@@ -442,12 +442,14 @@ export async function inspect(project) {
             `${locale.lang}/${unit.path}`,
           );
         validateTranslation(
-          localizeLinks(
-            unit.text,
-            locale.lang,
-            project.sourceLang,
-            project.sourceOnlyRoutes,
-          ),
+          unit.markdown
+            ? localizeLinks(
+                unit.text,
+                locale.lang,
+                project.sourceLang,
+                project.sourceOnlyRoutes,
+              )
+            : unit.text,
           value,
           unit.markdown,
         );
@@ -573,18 +575,18 @@ async function generateProject(project, translate, lang, concurrency) {
         if (results[offset].status === "rejected") continue;
         const result = results[offset].value;
         for (const unit of batch) {
-          const text = localizeLinks(
-            result[unit.id],
-            locale.lang,
-            project.sourceLang,
-            project.sourceOnlyRoutes,
-          );
           if (unit.markdown) {
+            const text = localizeLinks(
+              result[unit.id],
+              locale.lang,
+              project.sourceLang,
+              project.sourceOnlyRoutes,
+            );
             const path = join(project.root, "docs", locale.lang, unit.path);
             await mkdir(dirname(path), { recursive: true });
             await writeFile(path, text.endsWith("\n") ? text : `${text}\n`);
           } else {
-            messages[unit.key] = text;
+            messages[unit.key] = result[unit.id];
           }
           project.state[locale.lang] ??= {};
           project.state[locale.lang][unit.id] = fingerprint(unit.text);
