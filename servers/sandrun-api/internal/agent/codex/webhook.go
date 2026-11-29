@@ -305,8 +305,13 @@ func (v *Vendor) connectionRequired(ctx context.Context, tx pgx.Tx, in integrati
 	}
 	r, created, err := v.hub.CreateDirectTx(ctx, tx, v, in, agent.DirectDemand{
 		VendorRequestID: o.sessionID, SourceKey: o.sessionID + ":" + sess.Environment.ID, Repeat: true,
-		Scope: sess.Environment.ID, Endpoint: sess.Environment.RemoteURL, WorkspaceDirectory: ws,
+		RequiredLinkID: l.LinkID,
+		Scope:          sess.Environment.ID, Endpoint: sess.Environment.RemoteURL, WorkspaceDirectory: ws,
 	})
+	if errors.Is(err, agent.ErrNoActiveLink) {
+		o.ignore("no active OwnSand link")
+		return nil
+	}
 	if errors.Is(err, agent.ErrNoProfile) {
 		o.ignore("no runner profile")
 		return nil
