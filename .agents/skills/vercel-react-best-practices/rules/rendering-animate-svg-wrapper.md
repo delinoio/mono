@@ -1,15 +1,15 @@
 ---
-title: Animate SVG Wrapper Instead of SVG Element
+title: Profile SVG Spinner Animation
 impact: LOW
-impactDescription: enables hardware acceleration
+impactDescription: helps identify avoidable paints
 tags: rendering, svg, css, animation, performance
 ---
 
-## Animate SVG Wrapper Instead of SVG Element
+## Profile SVG Spinner Animation
 
-Many browsers don't have hardware acceleration for CSS3 animations on SVG elements. Wrap SVG in a `<div>` and animate the wrapper instead.
+Browsers can run eligible CSS transform animations on the compositor, including animations on an outer `<svg>`. Hardware acceleration depends on the browser, the animated property, and the element and its rendering context.
 
-**Incorrect (animating SVG directly - no hardware acceleration):**
+**CSS rotation on the outer SVG**
 
 ```tsx
 function LoadingSpinner() {
@@ -34,7 +34,7 @@ function LoadingSpinner() {
 }
 ```
 
-**Correct (animating wrapper div - hardware accelerated):**
+**CSS rotation on an HTML wrapper**
 
 ```tsx
 function LoadingSpinner() {
@@ -60,4 +60,6 @@ function LoadingSpinner() {
 }
 ```
 
-This applies to all CSS transforms and transitions (`transform`, `opacity`, `translate`, `scale`, `rotate`). The wrapper div allows browsers to use GPU acceleration for smoother animations.
+If a spinner stutters or the browser profile shows repeated paints during a transform-only spin, try animating an HTML wrapper. Compare both versions in the affected browser under the same conditions. Check for repeated paints and compare frame times before choosing the wrapper.
+
+[Chrome for Developers: Hardware-accelerated SVG animations](https://developer.chrome.com/blog/hardware-accelerated-animations#hardware_accelerated_svg_animations)
