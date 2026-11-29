@@ -58,10 +58,18 @@ func TestWarmDispatchContinuesAfterRejection(t *testing.T) {
 func TestWarmDispatchStopsAfterDeadlineOrCancellation(t *testing.T) {
 	t.Parallel()
 	const watchdogTimeout = 5 * time.Second
+	scenarios := []struct {
+		name          string
+		wantCallErr   error
+		wantParentErr error
+	}{
+		{name: "deadline", wantCallErr: context.DeadlineExceeded},
+		{name: "cancellation", wantCallErr: context.Canceled, wantParentErr: context.Canceled},
+	}
 	for _, pooled := range []bool{false, true} {
 		t.Run(warmProfileKind(pooled), func(t *testing.T) {
-			for _, scenario := range []string{"deadline", "cancellation"} {
-				t.Run(scenario, func(t *testing.T) {
+			for _, scenario := range scenarios {
+				t.Run(scenario.name, func(t *testing.T) {
 					w, first, _ := newWarmDispatchWorld(t, pooled)
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
@@ -70,14 +78,11 @@ func TestWarmDispatchStopsAfterDeadlineOrCancellation(t *testing.T) {
 					var watchdogFired bool
 					w.os.SetCreateRequestHook(func(callCtx context.Context, req *ownsandv1.CreateSandboxRequest) error {
 						attempts = append(attempts, req)
-						if scenario == "cancellation" {
-							cancel()
-							<-callCtx.Done()
-							return callCtx.Err()
-						}
-
 						watchdog := time.NewTimer(watchdogTimeout)
 						defer watchdog.Stop()
+						if scenario.name == "cancellation" {
+							cancel()
+						}
 						select {
 						case <-callCtx.Done():
 							callErr, parentErr = callCtx.Err(), ctx.Err()
@@ -91,19 +96,19 @@ func TestWarmDispatchStopsAfterDeadlineOrCancellation(t *testing.T) {
 
 					w.l.Engine.Pass(ctx, w.org.ID)
 					if watchdogFired {
-						t.Fatalf("CreateSandbox watchdog fired after %v while waiting for the RPC deadline", watchdogTimeout)
+						t.Fatalf("CreateSandbox watchdog fired after %v while waiting for the RPC context to end", watchdogTimeout)
 					}
 					if len(attempts) != 1 || attempts[0].GetLabels()[ownsandclient.LabelRunnerProfileID] != first {
 						t.Fatalf("expected one create attempt for the first profile, got %v", attempts)
 					}
-					if scenario == "deadline" && (!errors.Is(callErr, context.DeadlineExceeded) || parentErr != nil) {
-						t.Fatalf("CreateSandbox context error = %v, dispatcher parent error = %v, want %v and nil", callErr, parentErr, context.DeadlineExceeded)
+					if !errors.Is(callErr, scenario.wantCallErr) || !errors.Is(parentErr, scenario.wantParentErr) {
+						t.Fatalf("CreateSandbox context error = %v, dispatcher parent error = %v, want %v and %v", callErr, parentErr, scenario.wantCallErr, scenario.wantParentErr)
 					}
 					runners := w.runners(t)
 					if len(runners) != 1 || runners[0].GetState() != sandrunv1.RunnerState_RUNNER_STATE_CREATING || runners[0].GetOwnsandSandboxId() != "" {
 						t.Fatalf("expected one uncertain CREATING runner, got %v", runners)
 					}
-					if scenario == "deadline" {
+					if scenario.name == "deadline" {
 						checkWarmDriverRetry(t, w, attempts[0])
 					}
 				})
