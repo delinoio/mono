@@ -821,8 +821,15 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dirFile.Close()
+	t.Cleanup(func() { _ = dirFile.Close() })
 	v := &vm{id: "sb1", dir: dir, dirFile: dirFile, network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
+	// Stop can run before launch or after the explicit stop. Register it here
+	// so a failed assertion after launch still stops and reaps the child.
+	t.Cleanup(func() {
+		if err := r.stop(v); err != nil {
+			t.Errorf("stop fixture child: %v", err)
+		}
+	})
 	t.Setenv(helperEnv, "1")
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
@@ -830,10 +837,6 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 	if err := r.startProcess(ctx, v); err == nil {
 		t.Fatal("start without an API socket succeeded")
 	}
-	// startProcess keeps the child in v.cmd even when it fails, so a failed
-	// assertion below must still end and reap the child. stop is idempotent:
-	// after the explicit stop below, v.cmd is nil and this does nothing.
-	t.Cleanup(func() { _ = r.stop(v) })
 	rec, reason, err := readLaunchRecord(dir, "sb1")
 	if err != nil || reason != "" {
 		t.Fatalf("launch record: %q %v", reason, err)
