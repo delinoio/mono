@@ -18,6 +18,8 @@ const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
 const ENDED_SESSION = "0194c200-0000-7000-8000-000000000003";
 const OTHER_SESSION = "0194c200-0000-7000-8000-000000000005";
+const OTHER_LONG_LABEL_SESSION = "0194c200-0000-7000-8000-000000000007";
+const LONG_LABEL = "W".repeat(100);
 const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
 
 type Fixtures = Pick<TestFixtures & WebFixtures, "app" | "screen">;
@@ -62,6 +64,37 @@ function measureListTitle(text: string) {
       },
     ),
   };
+}
+
+async function expectWrappedChatTitle({
+  browser,
+  screen,
+}: Pick<TestFixtures & WebFixtures, "browser" | "screen">) {
+  await expect(
+    screen.getByRole("heading", LONG_LABEL, { level: 1, exact: true }),
+  ).toBeVisible();
+
+  const layout = await browser.evaluate(() => {
+    const heading = document.querySelector(".page-header h1");
+    if (!heading) throw new Error("Chat title not found");
+    const text = document.createRange();
+    text.selectNodeContents(heading);
+    const bounds = heading.getBoundingClientRect();
+    const lines = Array.from(text.getClientRects());
+    return {
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      lineCount: lines.length,
+      fitsHeading: lines.every(
+        (line) => line.left >= bounds.left && line.right <= bounds.right,
+      ),
+    };
+  });
+
+  expect(layout.viewportWidth).toBe(320);
+  expect(layout.documentWidth).toBe(320);
+  expect(layout.lineCount).toBeGreaterThan(1);
+  expect(layout.fitsHeading).toBe(true);
 }
 
 describe("organization picker", () => {
@@ -701,6 +734,44 @@ describe("chat view", () => {
     ).toBeVisible();
   });
 
+  test("wraps a long title in the owner chat at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions/new`);
+    await screen.getByLabel("Label (optional)").tap();
+    await browser.keyboard.type(LONG_LABEL);
+    await screen.getByLabel("First message").tap();
+    await browser.keyboard.type("Hello");
+    await screen.getByRole("button", "Start session").tap();
+
+    await expect(screen.getByRole("region", "Transcript")).toBeVisible();
+    await expectWrappedChatTitle({ browser, screen });
+    await app.screenshot("chat-long-title-320px");
+  });
+
+  test("wraps a long title in the metadata view at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${OTHER_LONG_LABEL_SESSION}`,
+    );
+
+    await expect(
+      screen.getByText(
+        "This session belongs to another member. Only its owner reads the chat.",
+      ),
+    ).toBeVisible();
+    await expectWrappedChatTitle({ browser, screen });
+    await app.screenshot("metadata-long-title-320px");
+  });
+
   test("fits a 320 px wide screen", async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 320, height: 720 });
     await signInAndOpen(
@@ -708,6 +779,9 @@ describe("chat view", () => {
       `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
     );
     await expect(screen.getByRole("region", "Transcript")).toBeVisible();
+    await expect(
+      screen.getByRole("heading", "Fix the flaky upload test", { level: 1 }),
+    ).toBeVisible();
     await app.screenshot("chat-view-320px");
 
     const overflow = await browser.evaluate(

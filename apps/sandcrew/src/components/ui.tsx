@@ -43,7 +43,7 @@ export function PageHeader({
 }) {
   return (
     <header className="page-header">
-      <div>
+      <div className="page-header-text">
         <h1>{title}</h1>
         {description ? <p className="muted">{description}</p> : null}
       </div>

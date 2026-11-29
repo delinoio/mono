@@ -290,7 +290,9 @@ describe("session list", () => {
         within(list).getByText("Refactor the billing module"),
       ).toBeTruthy(),
     );
-    expect(within(list).getByText(/Another member/)).toBeTruthy();
+    expect(within(list).getAllByText(/Another member/).length).toBeGreaterThan(
+      0,
+    );
     expect(window.localStorage.getItem("sandcrew.session-filter")).toBe("all");
   });
 
