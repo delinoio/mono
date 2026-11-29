@@ -96,6 +96,9 @@ type Options struct {
 	// reporter and the status poll stay idle, and the billing RPCs that need
 	// delino-accounts fail with unavailable.
 	UsageClient accountsv1connect.UsageServiceClient
+	// BillingUnlinkContext controls immediate post-commit unlinks. A nil
+	// context gives those attempts only their own timeout.
+	BillingUnlinkContext context.Context
 	// WriteOwnerUnlinks enables durable intent creation after reader rollout.
 	WriteOwnerUnlinks bool
 	// BillingTiming overrides the metering intervals (tests).
@@ -178,6 +181,7 @@ func New(opts Options) (*App, error) {
 		RelayOrigin:           opts.RelayOrigin,
 		SnapshotPartSizeBytes: opts.SnapshotPartSizeBytes,
 		Timing:                timing,
+		BillingUnlinkContext:  opts.BillingUnlinkContext,
 	}
 	control := api.NewControl(svc)
 	control.ExportVerifyTicks = opts.ExportVerifyTicks

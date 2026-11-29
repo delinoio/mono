@@ -321,7 +321,7 @@ func TestServerShutdownRetainsPublicAcceptFailure(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				done <- runServers(ctx, func() {}, srv, listener, logger, 3*time.Second, func() {}, usage, nil, nil)
+				done <- runServers(ctx, func() {}, srv, listener, logger, 3*time.Second, func() {}, func() {}, usage, nil, nil)
 			}()
 			client := &http.Client{Transport: &http.Transport{}}
 			t.Cleanup(client.CloseIdleConnections)
@@ -476,7 +476,7 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- runServers(ctx, func() { close(stopSignalCalled) }, srv, public, logger, 3*time.Second,
-					func() { close(workersStopped) }, usage, metricsSrv, metricsListener)
+					func() { close(workersStopped) }, func() {}, usage, metricsSrv, metricsListener)
 			}()
 			client := &http.Client{Transport: &http.Transport{}}
 			t.Cleanup(client.CloseIdleConnections)
@@ -599,7 +599,7 @@ func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				done <- runServers(ctx, func() {}, srv, public, logger, 3*time.Second, func() {}, usage, metricsSrv, metrics)
+				done <- runServers(ctx, func() {}, srv, public, logger, 3*time.Second, func() {}, func() {}, usage, metricsSrv, metrics)
 			}()
 
 			client := &http.Client{Transport: &http.Transport{}}

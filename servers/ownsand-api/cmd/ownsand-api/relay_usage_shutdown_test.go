@@ -174,7 +174,7 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 					httpDrainTimeout, func() {
 						env.Stop()
 						httpDraining <- time.Now()
-					}, usage, nil, nil)
+					}, func() {}, usage, nil, nil)
 			}()
 
 			var protocols http.Protocols
