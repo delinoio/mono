@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 )
@@ -83,9 +87,8 @@ func TestRunSlowPendingUnlinkDoesNotDelayWorker(t *testing.T) {
 	}
 }
 
-// TestRunStopsWithSlowPendingUnlink checks that Run waits for the retry batch
-// that it started: it returns only after the batch ended, and the batch ends
-// with the context of Run.
+// TestRunStopsWithSlowPendingUnlink checks that cancellation reaches the
+// pending unlink call and that Run waits for the retry batch to exit.
 func TestRunStopsWithSlowPendingUnlink(t *testing.T) {
 	t.Parallel()
 	f := newStatusFixture(t, time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC))
@@ -94,14 +97,55 @@ func TestRunStopsWithSlowPendingUnlink(t *testing.T) {
 	f.addPendingUnlink(t, org1)
 	gate := f.fake.Hold(accountstest.MethodUnlinkOrganization)
 	timing := billing.StatusTiming{Poll: time.Hour, Tick: 20 * time.Millisecond, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}
-	_, worker := f.runStatuses(t, timing, f.fake.Client(), nil, gate)
+	client := &heldUnlinkClient{
+		UsageServiceClient: f.fake.Client(),
+		result:             make(chan error, 1),
+		release:            make(chan struct{}),
+		exited:             make(chan struct{}),
+	}
+	// Release the call even when an assertion fails, before worker cleanup joins it.
+	release := sync.OnceFunc(func() { close(client.release) })
+	defer release()
+
+	_, worker := f.runStatuses(t, timing, client, nil, gate)
 	gate.WaitForEntry(t, worker.results)
 	worker.cancel()
-	// The call is held by the fake, but the client call ends with the
-	// context; Run returns after the batch did.
-	if err := worker.join(statusWorkerTimeout); err != nil {
-		t.Fatalf("cancel Run while UnlinkOrganization is held: %v", err)
+	if err := receive(t, client.result, "client-side unlink cancellation"); connect.CodeOf(err) != connect.CodeCanceled {
+		t.Fatalf("UnlinkOrganization returned %v, want canceled", err)
 	}
+
+	// Give Run time to return early if it does not join the blocked batch.
+	select {
+	case <-worker.exited:
+		t.Fatal("Run exited while the canceled unlink call was still held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	if err := worker.waitForResult(t); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.exited:
+	default:
+		t.Fatal("Run exited before the unlink call returned")
+	}
+}
+
+type heldUnlinkClient struct {
+	accountsv1connect.UsageServiceClient
+	result  chan error
+	release chan struct{}
+	exited  chan struct{}
+}
+
+func (c *heldUnlinkClient) UnlinkOrganization(ctx context.Context, req *connect.Request[accountsv1.UnlinkOrganizationRequest]) (*connect.Response[accountsv1.UnlinkOrganizationResponse], error) {
+	defer close(c.exited)
+	resp, err := c.UsageServiceClient.UnlinkOrganization(ctx, req)
+	c.result <- err
+	// Hold the client method after the RPC has observed cancellation. The
+	// retry batch cannot return until this method does.
+	<-c.release
+	return resp, err
 }
 
 // TestRetryPendingUnlinksStopsWithoutLease checks that a retry batch sends
