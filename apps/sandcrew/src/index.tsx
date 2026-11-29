@@ -45,6 +45,7 @@ async function start() {
           responseDelayMs: mockResponseDelayMs(),
           singleRowListPages:
             mockSetting("sandcrew.mock-single-row-list-pages") === "true",
+          vapidPublicKey: () => mockSetting("sandcrew.mock-vapid-public-key"),
           dropSendMessageResponse: () =>
             mockSetting("sandcrew.mock-drop-send-response") === "true",
           failOrganizations: () => {

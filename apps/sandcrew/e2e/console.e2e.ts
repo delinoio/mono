@@ -1816,7 +1816,7 @@ describe("settings", () => {
     ).toBeHidden();
   });
 
-  test("registers the service worker after opt-in and lists one row per browser endpoint", async ({
+  test("registers browser push, reuses the same key, and recovers after rotation", async ({
     app,
     browser,
     screen,
@@ -1836,11 +1836,13 @@ describe("settings", () => {
       const state = window as unknown as {
         e2ePermission: NotificationPermission;
         e2ePermissionRequests: number;
-        e2ePushEndpoint: string;
+        e2ePushAttempts: number;
+        e2ePushRemovals: number;
       };
-      state.e2ePushEndpoint = "https://push.example.com/send/e2e";
       state.e2ePermission = "default";
       state.e2ePermissionRequests = 0;
+      state.e2ePushAttempts = 0;
+      state.e2ePushRemovals = 0;
       Object.defineProperty(Notification, "permission", {
         configurable: true,
         get: () => state.e2ePermission,
@@ -1850,12 +1852,44 @@ describe("settings", () => {
         state.e2ePermission = "granted";
         return "granted";
       };
-      PushManager.prototype.subscribe = async () =>
-        ({
-          endpoint: state.e2ePushEndpoint,
+      let subscription: PushSubscription | null = null;
+      PushManager.prototype.getSubscription = async () => subscription;
+      PushManager.prototype.subscribe = async (options) => {
+        state.e2ePushAttempts++;
+        const key = (options?.applicationServerKey as Uint8Array<ArrayBuffer>)
+          .buffer;
+        if (subscription) {
+          const existingKey = new Uint8Array(
+            subscription.options.applicationServerKey!,
+          );
+          const requestedKey = new Uint8Array(key);
+          if (
+            existingKey.length !== requestedKey.length ||
+            existingKey.some((byte, index) => byte !== requestedKey[index])
+          ) {
+            throw new DOMException(
+              "Push options conflict",
+              "InvalidStateError",
+            );
+          }
+          return subscription;
+        }
+        subscription = {
+          endpoint:
+            state.e2ePushRemovals === 0
+              ? "https://push.example.com/send/e2e"
+              : "https://rotated.push.example.com/send/e2e",
+          options: { applicationServerKey: key, userVisibleOnly: true },
           getKey: (name: string) =>
             new Uint8Array(name === "auth" ? 16 : 65).buffer,
-        }) as unknown as PushSubscription;
+          unsubscribe: async () => {
+            state.e2ePushRemovals++;
+            subscription = null;
+            return true;
+          },
+        } as PushSubscription;
+        return subscription;
+      };
       return null;
     });
     // Open the settings again without a page load, so they read the stubs.
@@ -1906,27 +1940,47 @@ describe("settings", () => {
     await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
     await app.screenshot("mock-push-endpoint-after-two-opt-ins");
 
-    await browser.evaluate(() => {
-      (window as unknown as { e2ePushEndpoint: string }).e2ePushEndpoint =
-        "https://push-alt.example.com/send/e2e";
+    await browser.evaluate((key) => {
+      sessionStorage.setItem("sandcrew.mock-vapid-public-key", key);
       return null;
-    });
+    }, "BEykwxc6FTSTaojzkvAVSmHWiSVSc_kCLZzZz4HAba_ToDEKMCt-6oP-j27asUgPnmDTIjY985HY7AgO2F-f4A8");
     await turnOn.tap();
-    await expect(subscriptions).toContainText("https://push-alt.example.com");
+    await expect(subscriptions).toContainText(
+      "https://rotated.push.example.com",
+    );
     await expect(subscriptions.getByRole("listitem")).toHaveCount(2);
-    await app.screenshot("paginated-push-subscriptions");
+    expect(
+      await browser.evaluate(() => {
+        const state = window as unknown as {
+          e2ePushAttempts: number;
+          e2ePushRemovals: number;
+        };
+        return {
+          attempts: state.e2ePushAttempts,
+          removals: state.e2ePushRemovals,
+        };
+      }),
+    ).toEqual({ attempts: 4, removals: 1 });
+    await app.screenshot("mock-push-endpoint-after-vapid-rotation");
 
+    await app.screenshot("paginated-push-subscriptions");
     const confirmation = screen.getByRole("alertdialog");
-    for (const count of [1, 0]) {
-      await subscriptions.getByRole("button").first().tap();
-      await confirmation.getByRole("button", "Turn off").tap();
-      await expect(confirmation).toBeHidden();
-      await expect(subscriptions.getByRole("listitem")).toHaveCount(count);
-    }
+    await subscriptions.getByRole("button").first().tap();
+    await confirmation.getByRole("button", "Turn off").tap();
+    await expect(confirmation).toBeHidden();
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
+    await expect(subscriptions).toContainText(
+      "https://rotated.push.example.com",
+    );
+    await app.screenshot("mock-push-endpoint-after-removal");
+
+    await subscriptions.getByRole("button").first().tap();
+    await confirmation.getByRole("button", "Turn off").tap();
+    await expect(confirmation).toBeHidden();
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
       screen.getByText("No browser gets notifications"),
     ).toBeVisible();
-    await app.screenshot("mock-push-endpoint-after-removal");
   });
 
   test("shows members that only owners and admins change organization settings", async ({

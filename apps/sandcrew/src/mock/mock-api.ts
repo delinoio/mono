@@ -138,6 +138,8 @@ enum SessionRefreshFixture {
 export interface MockTransportOptions {
   /** Holds a catch-up response while the browser fixture publishes a change. */
   sessionRefreshFixture?: () => string | null;
+  /** Supplies the current VAPID key for notification tests. */
+  vapidPublicKey?: () => string | null;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Fails the first ListSessions call with `unavailable`. */
@@ -1955,7 +1957,9 @@ export function createMockTransport(
     router.service(NotificationService, {
       async getWebPushConfig() {
         await respond();
-        return { vapidPublicKey: MOCK_VAPID_PUBLIC_KEY };
+        return {
+          vapidPublicKey: options.vapidPublicKey?.() ?? MOCK_VAPID_PUBLIC_KEY,
+        };
       },
       async registerPushSubscription(req) {
         await respond();

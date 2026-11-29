@@ -20,6 +20,7 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import {
   GetOrganizationSettingsResponseSchema,
   OrganizationSchema,
@@ -72,7 +73,7 @@ import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
 import { RouterProvider } from "./router.tsx";
 import { buildTranscript } from "./transcript.ts";
-import type { PushEnvironment } from "./web-push.ts";
+import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
 const config = {
   apiOrigin: "https://api.test",
@@ -2223,8 +2224,10 @@ describe("settings", () => {
 });
 
 describe("web push opt-in", () => {
-  function renderSettings(env: PushEnvironment) {
-    const transport = createMockTransport({ agentStepMs: 5 });
+  function renderSettings(
+    env: PushEnvironment,
+    transport = createMockTransport({ agentStepMs: 5 }),
+  ) {
     const organization = create(OrganizationSchema, {
       organizationId: ACME,
       name: "Acme Robotics",
@@ -2253,6 +2256,117 @@ describe("web push opt-in", () => {
     );
   }
 
+  test("registers the rotated subscription and reuses it after an RPC failure", async () => {
+    let vapidPublicKey = "AQ";
+    let subscription: PushSubscription | null = null;
+    let removals = 0;
+    const base = createMockTransport({ vapidPublicKey: () => vapidPublicKey });
+    let failRegistration = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...args) {
+        if (
+          method.name ===
+            NotificationService.method.registerPushSubscription.name &&
+          failRegistration
+        ) {
+          throw new ConnectError(
+            "The notification service is unavailable.",
+            Code.Unavailable,
+          );
+        }
+        return base.unary(method, ...args);
+      },
+    });
+    renderSettings(
+      {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () =>
+            ({
+              active: {},
+              pushManager: {
+                getSubscription: async () => subscription,
+                subscribe: async ({
+                  applicationServerKey,
+                }: PushSubscriptionOptionsInit) => {
+                  const key = (applicationServerKey as Uint8Array<ArrayBuffer>)
+                    .buffer;
+                  if (subscription !== null) {
+                    if (
+                      bytesToBase64Url(
+                        subscription.options.applicationServerKey,
+                      ) !== bytesToBase64Url(key)
+                    ) {
+                      throw new DOMException(
+                        "Push options conflict",
+                        "InvalidStateError",
+                      );
+                    }
+                    return subscription;
+                  }
+                  subscription = {
+                    endpoint: `https://push.example.com/send/${removals}`,
+                    options: {
+                      applicationServerKey: key,
+                      userVisibleOnly: true,
+                    },
+                    getKey: (name: PushEncryptionKeyName) =>
+                      new Uint8Array([name === "auth" ? 1 : 2, removals])
+                        .buffer,
+                    unsubscribe: async () => {
+                      subscription = null;
+                      removals++;
+                      return true;
+                    },
+                  } as PushSubscription;
+                  return subscription;
+                },
+              },
+            }) as unknown as ServiceWorkerRegistration,
+        },
+      },
+      transport,
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "Turn on notifications on this browser",
+    });
+    await click(button);
+    vapidPublicKey = "Ag";
+    failRegistration = true;
+    await click(button);
+    expect(
+      await screen.findByText(
+        "SandCrew is not available right now. Try again in a moment.",
+      ),
+    ).toBeTruthy();
+    expect(removals).toBe(1);
+
+    failRegistration = false;
+    await click(button);
+    const requests = calls.filter(
+      (call) => call.method === "RegisterPushSubscription",
+    );
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/0",
+      p256dhKey: "AgA",
+      authKey: "AQA",
+    });
+    expect(requests[1]?.input).toMatchObject({
+      endpoint: "https://push.example.com/send/1",
+      p256dhKey: "AgE",
+      authKey: "AQE",
+    });
+    expect(requests[2]?.input).toEqual(requests[1]?.input);
+    expect(removals).toBe(1);
+  });
+
   test("asks for permission only after the click and lists the subscription", async () => {
     let asked = 0;
     const env: PushEnvironment = {
@@ -2268,6 +2382,7 @@ describe("web push opt-in", () => {
         register: async () =>
           ({
             pushManager: {
+              getSubscription: async () => null,
               subscribe: async () => ({
                 endpoint: "https://push.example.com/send/abc",
                 getKey: () => new Uint8Array([1, 2, 3]).buffer,
