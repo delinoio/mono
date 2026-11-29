@@ -1862,20 +1862,33 @@ func TestPassEnvValuesNeverInResults(t *testing.T) {
 	}
 }
 
-func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
-	needPOSIX(t)
+func newTransferRepo(t *testing.T) string {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
+	// Git setup and the SDK's Git subprocesses share the test environment.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+
 	repo := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %s", args, out)
+			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
-	run("init", "-q")
+	run("init", "-q", "--template=")
+	// Git can read the default XDG ignore file without a global config.
+	run("config", "--local", "core.excludesFile", os.DevNull)
+	return repo
+}
+
+func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
+	needPOSIX(t)
+	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1995,15 +2008,7 @@ func TestAwaitTransferStopsOnServerCancellation(t *testing.T) {
 
 func TestTransferStatusWhileSyncUploads(t *testing.T) {
 	needPOSIX(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not installed")
-	}
-	repo := t.TempDir()
-	cmd := exec.Command("git", "-C", repo, "init", "-q")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
-	}
+	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), bytes.Repeat([]byte("a"), sandrun.ChunkSize+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
