@@ -103,6 +103,28 @@ case "$1" in
   inspect)
     if [[ "$2" == --type && "$3" == container ]]; then
       [[ "\${STUB_ALIAS_INSPECT_FAIL:-}" != 1 ]] || exit 1
+      if [[ "$4" != --format ]]; then
+        shift 3
+        for id in "$@"; do find_by "$id"; done |
+          python3 -c '
+import json
+import sys
+containers = []
+for line in sys.stdin:
+    id, name, service, image, *aliases = line.split()
+    containers.append({
+        "Id": id,
+        "Name": "/" + name,
+        "Config": {
+            "Image": image,
+            "Labels": {"io.delino.service": service, "io.delino.env-snapshot": "none"},
+        },
+        "NetworkSettings": {"Networks": {"delino": {"Aliases": aliases}}},
+    })
+print(json.dumps(containers))
+'
+        exit
+      fi
       shift 5
       for id in "$@"; do
         find_by "$id" | awk '{ print "/" $2; if ($5 != "") print $5 }'
