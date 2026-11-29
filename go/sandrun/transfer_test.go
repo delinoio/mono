@@ -679,7 +679,7 @@ func TestSyncRejectsInvalidWriteAcknowledgement(t *testing.T) {
 			}
 			applies := 0
 			for _, req := range srv.ExecRequests() {
-				if env := req.GetEnv(); env[guestEnvWorkspace] != "" && env[guestEnvArchive] != "" {
+				if env := req.GetEnv(); env[guestEnvWorkspace] != "" && (env[guestEnvArchive] != "" || env[guestEnvNewArchive] != "") {
 					applies++
 				}
 			}

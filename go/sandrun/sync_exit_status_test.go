@@ -54,7 +54,7 @@ func testSyncMissingExitStatus(t *testing.T, op guestOp) {
 	lock := ds.GetWorkspacePath() + lockSuffix
 	owner := filepath.Join(lock, "owner")
 	wantOps := []guestOp{opLock, opApply, opCleanup}
-	wantWrites := 1 // The archive is uploaded before apply.
+	wantWrites := 3 // New-file archive, install list and pending journal.
 	if op == opLock {
 		if err := os.Mkdir(lock, 0o755); err != nil {
 			t.Fatal(err)

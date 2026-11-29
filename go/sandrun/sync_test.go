@@ -183,7 +183,7 @@ func TestTransferWithoutWorkspace(t *testing.T) {
 			if tc.breakArchive {
 				srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
 					env := req.GetEnv()
-					if archive := env[guestEnvArchive]; archive != "" && env[guestEnvWorkspace] != "" {
+					if archive := env[guestEnvNewArchive]; archive != "" && env[guestEnvWorkspace] != "" {
 						if err := os.WriteFile(archive, []byte("invalid tar"), 0o644); err != nil {
 							t.Error(err)
 						}
@@ -2212,7 +2212,9 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				}
 				checkPendingUpdates(t, ws, wantPending...)
 				matches, err := filepath.Glob(ws + ".sandrun-sync-*")
-				matches = slices.DeleteFunc(matches, func(name string) bool { return name == ws+pendingUpdatesSuffix })
+				matches = slices.DeleteFunc(matches, func(name string) bool {
+					return name == ws+pendingUpdatesSuffix || len(wantPending) > 0 && name == ws+createdFilesSuffix
+				})
 				if err != nil || len(matches) != 0 {
 					t.Fatalf("temporary files left: %v, glob error: %v", matches, err)
 				}
@@ -2263,7 +2265,7 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 				if m := guestManifest(t, ds); m.Version != old.Version || !maps.Equal(m.Files, old.Files) {
 					t.Fatalf("manifest after failed write = %+v, want %+v", m, old)
 				}
-				checkCleanup()
+				checkCleanup(child)
 				guestOnly = incoming + "/guest.txt"
 				if err := os.WriteFile(filepath.Join(ws, child), []byte("guest edit"), 0o644); err != nil {
 					t.Fatal(err)
@@ -2300,9 +2302,12 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 			}
 
 			res, err := sync()
-			if scenario == "ordinary deletion failure" {
-				checkCleanup(former)
-			} else {
+			switch {
+			case scenario == "ordinary deletion failure":
+				checkCleanup(former, child)
+			case strictFailure:
+				checkCleanup(child)
+			default:
 				checkCleanup()
 			}
 			if guestOnly != "" && readGuest(t, ds, guestOnly) != "keep" {
@@ -3121,7 +3126,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 				if env[guestEnvWorkspace] != "" && env[guestEnvLock] == "" && scenario == "manifest write fails" {
 					srv.Fail(writeProc, connect.NewError(connect.CodePermissionDenied, errors.New("manifest write denied")))
 				}
-				if archive := env[guestEnvArchive]; archive != "" && env[guestEnvLock] != "" && env[guestEnvForce] == "" && env[guestEnvWorkspace] == "" {
+				if archive := env[guestEnvNewArchive]; archive != "" && env[guestEnvLock] != "" && env[guestEnvForce] == "" && env[guestEnvWorkspace] == "" {
 					// rm -f fails on a directory even when the test runs as root.
 					if err := os.Remove(archive); err != nil {
 						t.Error(err)
@@ -3313,7 +3318,10 @@ func TestSyncLockAcquisitionStreamLoss(t *testing.T) {
 			if len(requests) != wantCommands || requests[0].GetExecId() != streamErr.ExecID {
 				t.Fatalf("sync issued %d commands, want %d starting with the original lock exec", len(requests), wantCommands)
 			}
-			if acquired && !maps.Equal(requests[1].GetEnv(), map[string]string{guestEnvLock: lock, guestEnvAliasReplace: "", guestEnvPendingUpdates: ""}) {
+			if acquired && !maps.Equal(requests[1].GetEnv(), map[string]string{
+				guestEnvLock: lock, guestEnvAliasReplace: "", guestEnvPendingUpdates: "",
+				guestEnvNewArchive: "", guestEnvNewFiles: "", guestEnvStage: "", guestEnvRecoverFiles: "", guestEnvCreatedFiles: "",
+			}) {
 				t.Fatal("recovery cleanup must target only the lock and ignore inherited lists")
 			}
 			if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
@@ -3597,7 +3605,8 @@ exec "$SANDRUN_TEST_REAL_TAR" "$@"
 			requireOldManifest()
 			applyCount := 0
 			for _, req := range srv.ExecRequests() {
-				if req.GetEnv()[guestEnvArchive] != "" && req.GetEnv()[guestEnvWorkspace] != "" {
+				env := req.GetEnv()
+				if env[guestEnvWorkspace] != "" && (env[guestEnvArchive] != "" || env[guestEnvNewArchive] != "") {
 					applyCount++
 				}
 			}
@@ -4343,7 +4352,7 @@ func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		var b bytes.Buffer
-		if err := writeSyncArchive(t.Context(), &b, root, local.files, false); err == nil || !strings.Contains(err.Error(), "changed during the sync") {
+		if err := writeSyncArchive(t.Context(), &b, root, local.files); err == nil || !strings.Contains(err.Error(), "changed during the sync") {
 			t.Errorf("%s: archive of a changed file = %v", name, err)
 		}
 	}
@@ -4354,7 +4363,7 @@ func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	if err := writeSyncArchive(t.Context(), &b, root, local.files, false); err != nil {
+	if err := writeSyncArchive(t.Context(), &b, root, local.files); err != nil {
 		t.Fatalf("archive of an unchanged file = %v", err)
 	}
 }
@@ -4387,7 +4396,7 @@ func TestSyncArchiveRejectsLinkedPaths(t *testing.T) {
 			requireSyncFileChange(t, err, rel, syncFileIdentityChanged)
 
 			var b bytes.Buffer
-			err = writeSyncArchive(t.Context(), &b, root, local.files, false)
+			err = writeSyncArchive(t.Context(), &b, root, local.files)
 			requireSyncFileChange(t, err, rel, syncFileIdentityChanged)
 			tr := tar.NewReader(&b)
 			for {
@@ -4419,7 +4428,7 @@ func TestSyncArchiveLinkTargetCharset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			files := []localFile{{rel: "link", target: tc.target, entry: manifestEntry{Mode: modeSymlink}}}
 			var b bytes.Buffer
-			if err := writeSyncArchive(t.Context(), &b, nil, files, false); err != nil {
+			if err := writeSyncArchive(t.Context(), &b, nil, files); err != nil {
 				t.Fatal(err)
 			}
 			header, err := tar.NewReader(&b).Next()

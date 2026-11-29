@@ -5,14 +5,17 @@ package sandrun
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +39,7 @@ const (
 	manifestSuffix       = ".sandrun-sync.json"
 	lockSuffix           = ".sandrun-sync.lock"
 	pendingUpdatesSuffix = ".sandrun-sync-pending"
+	createdFilesSuffix   = ".sandrun-sync-created"
 )
 
 // syncMetadataLimit bounds the encoded manifest and pending update list.
@@ -83,8 +87,8 @@ type SyncResult struct {
 //     lock command finds a missing workspace, sync replans against an
 //     empty manifest.
 //  3. New and changed files and selected pending updates are uploaded.
-//     Manifest paths no longer listed are deleted. Guest files that are
-//     not in the manifest stay.
+//     Sync deletes deselected manifest paths and deselected regular files
+//     that still match the identity of files created by an unsuccessful apply.
 //     With an older manifest that lacks UTF-8 validation, sync leaves an
 //     absent path with U+FFFD on the guest and drops its entry with a warning.
 //  4. A changed file above 100 MiB or changed files above 2 GiB in total
@@ -100,10 +104,12 @@ type SyncResult struct {
 //  6. The lock directory <workspace_path>.sandrun-sync.lock is created with one
 //     exec; an existing lock fails with ErrSyncLocked unless Force is set.
 //     Sync checks the manifest and reads the pending update list under the lock.
-//  7. The changed files go in one tar archive next to the workspace, which
-//     the guest tar extracts into the workspace. Before apply, sync records
-//     overwrites and strict regular-file deletions in the pending list.
-//     After confirming the new manifest, sync removes the list, archive and lock.
+//  7. The changed files go in tar archives next to the workspace. Before
+//     apply, sync journals new regular files, tracked overwrites and strict
+//     regular-file deletions. If apply creates a regular file outside the
+//     manifest, it keeps a hard link to prove the file's identity on retry.
+//     After confirming the new manifest, sync removes the recovery data,
+//     temporary inputs and lock.
 //
 // The deleted files are removed before the archive is extracted, so that a
 // path can change between a file and a directory; the directories that
@@ -232,7 +238,10 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		force = "1"
 	}
 	windows := osys == sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	cleanupEnv := map[string]string{guestEnvLock: lock, guestEnvPendingUpdates: "", guestEnvAliasReplace: ""}
+	cleanupEnv := map[string]string{
+		guestEnvLock: lock, guestEnvPendingUpdates: "", guestEnvAliasReplace: "",
+		guestEnvNewArchive: "", guestEnvNewFiles: "", guestEnvStage: "", guestEnvRecoverFiles: "", guestEnvCreatedFiles: "",
+	}
 	lr, err := c.runGuest(ctx, s, opLock, map[string]string{
 		guestEnvLock: lock, guestEnvForce: force, guestEnvWorkspace: s.GetWorkspacePath(),
 	})
@@ -299,6 +308,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		guestEnvWorkspace: s.GetWorkspacePath(), guestEnvStaleManifest: "",
 		guestEnvArchive: "", guestEnvDeletes: "", guestEnvReplaceFiles: "", guestEnvAliasReplace: "",
 		guestEnvPrunes: "", guestEnvAliasPrunes: "", guestEnvLinks: "",
+		guestEnvNewArchive: "", guestEnvNewFiles: "", guestEnvStage: "", guestEnvRecoverFiles: "", guestEnvCreatedFiles: "",
 	}
 
 	if workspaceMissing {
@@ -308,34 +318,55 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		applyEnv[guestEnvStaleManifest] = guestSibling(s, manifestSuffix)
 	}
 
-	var links []localFile
-	var archived int
+	var links, archived, newFiles []localFile
+	var newRecords []string
 	for _, f := range changed {
-		if windows && f.entry.Mode == modeSymlink {
+		_, published := cur.Files[f.rel]
+		switch {
+		case windows && f.entry.Mode == modeSymlink:
 			links = append(links, f)
-		} else {
-			archived++
+		case f.entry.Mode != modeSymlink && !published:
+			newFiles = append(newFiles, f)
+			newRecords = appendCreatedFileRecord(newRecords, f.rel)
+		default:
+			archived = append(archived, f)
 		}
 	}
-	if archived > 0 {
+
+	// Only the last published manifest authorizes ordinary deletions. Paths
+	// in the journal but outside that manifest need a guest identity check.
+	var recoveryRecords []string
+	for _, rel := range slices.Sorted(maps.Keys(pending)) {
+		_, published := cur.Files[rel]
+		_, selected := next.Files[rel]
+		if published || selected || slices.Contains(local.skipped, rel) || (windows && invalidWindowsPath(rel)) {
+			continue
+		}
+		recoveryRecords = appendCreatedFileRecord(recoveryRecords, rel)
+	}
+
+	if len(archived) > 0 {
 		archive := guestSibling(s, ".sandrun-sync-"+syncID+".tar")
-		applyEnv[guestEnvArchive] = archive
-		cleanupEnv[guestEnvArchive] = archive
-		pr, pw := io.Pipe()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			pw.CloseWithError(writeSyncArchive(ctx, pw, root, changed, windows))
-		}()
-		n, err := c.writeGuestFile(ctx, s, archive, 0o644, pr, func(done int64) {
-			report(TransferProgress{Phase: TransferUploading, BytesDone: done})
-		})
-		_ = pr.CloseWithError(errors.New("sandrun: upload ended"))
-		<-done
+		applyEnv[guestEnvArchive], cleanupEnv[guestEnvArchive] = archive, archive
+		n, err := c.uploadSyncArchive(ctx, s, archive, root, archived, res.BytesSent, report)
 		res.BytesSent += n
 		if err != nil {
 			return nil, err
 		}
+	}
+	if len(newFiles) > 0 {
+		archive := guestSibling(s, ".sandrun-sync-"+syncID+".new.tar")
+		applyEnv[guestEnvNewArchive], cleanupEnv[guestEnvNewArchive] = archive, archive
+		stage := guestSibling(s, ".sandrun-sync-"+syncID+".stage")
+		applyEnv[guestEnvStage], cleanupEnv[guestEnvStage] = stage, stage
+		n, err := c.uploadSyncArchive(ctx, s, archive, root, newFiles, res.BytesSent, report)
+		res.BytesSent += n
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(newFiles) > 0 || len(recoveryRecords) > 0 {
+		applyEnv[guestEnvCreatedFiles] = guestSibling(s, createdFilesSuffix)
 	}
 	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(deleted, changed, windows || osys == sandrunv1.GuestOs_GUEST_OS_MACOS)
 	prunes, aliasPrunes := pruneDirs(deleted, changed, osys)
@@ -344,6 +375,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		env    string
 		paths  []string
 	}{
+		{".new", guestEnvNewFiles, newRecords},
+		{".recover", guestEnvRecoverFiles, recoveryRecords},
 		{".delete", guestEnvDeletes, strictDeletes},
 		{".replace-alias", guestEnvAliasReplace, aliasReplacements},
 		{".replace", guestEnvReplaceFiles, replacedFiles},
@@ -373,9 +406,11 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 
-	// Record overwrites and strict regular-file deletions before apply can
-	// invalidate those entries in the current manifest.
+	// Persist every path that may need recovery before apply changes it.
 	previousCount := len(pending)
+	for _, f := range newFiles {
+		pending[f.rel] = struct{}{}
+	}
 	for _, f := range changed {
 		switch cur.Files[f.rel].Mode {
 		case modeFile, modeExecutable, modeSymlink:
@@ -396,7 +431,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 
 	report(TransferProgress{Phase: TransferApplying, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	var failedLinks map[string]bool
-	if workspaceMissing || plan.hasFileChanges() {
+	recovered := 0
+	if workspaceMissing || plan.hasFileChanges() || len(recoveryRecords) > 0 {
 		ar, err := c.runGuest(ctx, s, opApply, applyEnv)
 		if err != nil {
 			var streamErr *ExecStreamError
@@ -407,6 +443,14 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 		if ar.exitCode != 0 {
 			return nil, ar.failure(opApply)
+		}
+		if len(recoveryRecords) > 0 {
+			line, _, _ := bytes.Cut(ar.stdout, []byte{'\n'})
+			count, ok := strings.CutPrefix(strings.TrimSpace(string(line)), recoveredFilesPrefix)
+			recovered, err = strconv.Atoi(count)
+			if !ok || err != nil || recovered < 0 || recovered > len(recoveryRecords)/2 {
+				return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest did not report the recovered file count"))
+			}
 		}
 		var warnings []string
 		failedLinks, warnings = linkOutcome(links, ar)
@@ -430,7 +474,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
-	res.Deleted = len(deleted)
+	res.Deleted = len(deleted) + recovered
 	for _, rel := range plan.ambiguousDeletes {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
 	}
@@ -439,6 +483,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	// Only confirmed manifest publication allows cleanup of pending updates.
 	if len(pending) > 0 {
 		cleanupEnv[guestEnvPendingUpdates] = guestSibling(s, pendingUpdatesSuffix)
+		cleanupEnv[guestEnvCreatedFiles] = guestSibling(s, createdFilesSuffix)
 	}
 	cr, err := c.cleanupSync(ctx, s, cleanupEnv)
 	if err != nil || (cr.exitCode != 0 && cr.exitCode != exitPendingCleanupFailed) {
@@ -449,6 +494,27 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	return res, nil
+}
+
+// Use a flat directory so evidence for a path does not block evidence for its
+// descendants after a file-to-directory replacement or a case change.
+func appendCreatedFileRecord(records []string, rel string) []string {
+	return append(records, rel, fmt.Sprintf("%x", sha256.Sum256([]byte(rel))))
+}
+
+func (c *Client) uploadSyncArchive(ctx context.Context, s *sandrunv1.DevSession, archive string, root *os.Root, files []localFile, sent int64, report func(TransferProgress)) (int64, error) {
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pw.CloseWithError(writeSyncArchive(ctx, pw, root, files))
+	}()
+	n, err := c.writeGuestFile(ctx, s, archive, 0o644, pr, func(done int64) {
+		report(TransferProgress{Phase: TransferUploading, BytesDone: sent + done})
+	})
+	_ = pr.CloseWithError(errors.New("sandrun: upload ended"))
+	<-done
+	return n, err
 }
 
 func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) (*guestResult, error) {

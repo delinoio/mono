@@ -46,6 +46,11 @@ const (
 	guestEnvStaleManifest  = "SANDRUN_SYNC_STALE_MANIFEST"
 	guestEnvPendingUpdates = "SANDRUN_SYNC_PENDING_UPDATES"
 	guestEnvArchive        = "SANDRUN_SYNC_ARCHIVE"
+	guestEnvNewArchive     = "SANDRUN_SYNC_NEW_ARCHIVE"
+	guestEnvStage          = "SANDRUN_SYNC_STAGE"
+	guestEnvNewFiles       = "SANDRUN_SYNC_NEW_FILES"
+	guestEnvRecoverFiles   = "SANDRUN_SYNC_RECOVER_FILES"
+	guestEnvCreatedFiles   = "SANDRUN_SYNC_CREATED_FILES"
 	guestEnvDeletes        = "SANDRUN_SYNC_DELETE_LIST"
 	guestEnvReplaceFiles   = "SANDRUN_SYNC_REPLACE_FILE_LIST"
 	guestEnvAliasReplace   = "SANDRUN_SYNC_REPLACE_ALIAS_LIST"
@@ -73,6 +78,33 @@ const exitNotFound = 66
 // a symbolic link that the guest could not create.
 const linkFailedPrefix = "SANDRUN-LINK-FAILED "
 
+const recoveredFilesPrefix = "SANDRUN-RECOVERED "
+
+// Both commands check the parent chain before inspecting or changing a file.
+// With the create option, missing directories are allowed and created later.
+const posixSyncParents = `
+  safe_parent() {
+    d=$1
+    while [ "$d" != . ]; do
+      if [ -L "$d" ] || { [ ! -d "$d" ] && { [ "$2" != create ] || [ -e "$d" ]; }; }; then
+        return 1
+      fi
+      d=${d%/*}
+    done
+  }
+  owned_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ ! -L "$2" ] && [ -f "$2" ] && [ "$1" -ef "$2" ]
+  }
+`
+
+// The marker distinguishes the recovery directory from a pre-existing
+// sibling with the same name. Cleanup never traverses a replacement symlink.
+const posixCreatedFilesDir = `
+is_created_files_dir() {
+  [ ! -L "$1" ] && [ -d "$1" ] && [ ! -L "$1/.sandrun-owned" ] && [ -f "$1/.sandrun-owned" ]
+}
+`
+
 // posixScripts are the sh scripts of Linux and macOS guests.
 var posixScripts = map[guestOp]string{
 	opLock: `if [ "$SANDRUN_SYNC_FORCE" = 1 ]; then rm -rf "$SANDRUN_SYNC_LOCK" || exit 1; fi
@@ -85,7 +117,23 @@ exit 1`,
 	opApply: `set -e
 if [ -n "$SANDRUN_SYNC_STALE_MANIFEST" ]; then rm -f "$SANDRUN_SYNC_STALE_MANIFEST"; fi
 mkdir -p "$SANDRUN_SYNC_WORKSPACE"
-cd "$SANDRUN_SYNC_WORKSPACE"
+cd "$SANDRUN_SYNC_WORKSPACE"` + posixCreatedFilesDir + `
+if [ -n "$SANDRUN_SYNC_RECOVER_FILES" ]; then
+  recovered=
+  if is_created_files_dir "$SANDRUN_SYNC_CREATED_FILES"; then
+    recovered=$(xargs -0 -n 32 sh -c '` + posixSyncParents + `
+      while [ "$#" -gt 0 ]; do
+        [ "$#" -ge 2 ] || exit 255
+        p=./$1 witness=$SANDRUN_SYNC_CREATED_FILES/$2
+        if safe_parent "${p%/*}" existing && owned_file "$p" "$witness"; then
+          rm -- "$p" || exit 255
+          printf .
+        fi
+        shift 2
+      done' sandrun < "$SANDRUN_SYNC_RECOVER_FILES")
+  fi
+  printf "SANDRUN-RECOVERED %s\n" "${#recovered}"
+fi
 if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then xargs -0 rm -f -- < "$SANDRUN_SYNC_DELETE_LIST"; fi
 if [ -n "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" ]; then
   # Apple xargs with -0 and -x splits records even with -n 2.
@@ -113,19 +161,71 @@ if [ -n "$SANDRUN_SYNC_PRUNE_ALIAS_LIST" ]; then
       if [ -d "$d" ] && [ ! -L "$d" ]; then rmdir -- "$d" || exit 255; fi
     fi' sandrun < "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"
 fi
-if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
+extract_sync_archive() {
   # GNU tar otherwise applies archive parent metadata to existing directories.
   tar_version=$(LC_ALL=C tar --version 2>/dev/null) || tar_version=
   case "$tar_version" in
-    "tar (GNU tar) "*) tar --no-overwrite-dir -x -m -o -f "$SANDRUN_SYNC_ARCHIVE" ;;
-    *) tar -x -m -o -f "$SANDRUN_SYNC_ARCHIVE" ;;
+    "tar (GNU tar) "*) tar --no-overwrite-dir -x -m -o -f "$1" ;;
+    *) tar -x -m -o -f "$1" ;;
   esac
+}
+if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then extract_sync_archive "$SANDRUN_SYNC_ARCHIVE"; fi
+if [ -n "$SANDRUN_SYNC_NEW_ARCHIVE" ]; then
+  (umask 077; mkdir "$SANDRUN_SYNC_STAGE")
+  if ! is_created_files_dir "$SANDRUN_SYNC_CREATED_FILES"; then
+    (
+      umask 077
+      dir=$SANDRUN_SYNC_CREATED_FILES
+      # An interrupted first apply can leave an empty directory before the marker.
+      if [ -e "$dir" ] || [ -L "$dir" ]; then
+        [ ! -L "$dir" ] && [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || exit 1
+        for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+          if [ -e "$entry" ] || [ -L "$entry" ]; then
+            printf "Sync evidence path already exists: %s\n" "$dir" >&2
+            exit 1
+          fi
+        done
+      else
+        mkdir "$dir" || exit 1
+      fi
+      set -C
+      : > "$dir/.sandrun-owned"
+    )
+  fi
+  (cd "$SANDRUN_SYNC_STAGE"; extract_sync_archive "$SANDRUN_SYNC_NEW_ARCHIVE")
+  xargs -0 -n 32 sh -c '` + posixSyncParents + `
+    while [ "$#" -gt 0 ]; do
+      [ "$#" -ge 2 ] || exit 255
+      p=./$1 witness=$SANDRUN_SYNC_CREATED_FILES/$2 staged=$SANDRUN_SYNC_STAGE/$1
+      parent=${p%/*}
+      if ! safe_parent "$parent" create; then
+        printf "Cannot install sync file through non-directory or symbolic link: %s\n" "$parent" >&2
+        exit 255
+      fi
+      if [ ! -d "$parent" ]; then (umask 022; mkdir -p -- "$parent") || exit 255; fi
+      if owned_file "$p" "$witness"; then rm -- "$p" || exit 255; fi
+      if [ -e "$p" ] || [ -L "$p" ]; then
+        if [ ! -L "$p" ] && [ -d "$p" ]; then rmdir -- "$p" || exit 255; fi
+        mv -f -- "$staged" "$parent/" || exit 255
+      else
+        # Keep a hard link outside the workspace before publishing the file.
+        # ln targets the parent with the staged basename, so it fails if a
+        # file or directory appears at the destination before the link.
+        if [ -e "$witness" ] || [ -L "$witness" ]; then rm -- "$witness" || exit 255; fi
+        ln -- "$staged" "$witness" && ln -- "$staged" "$parent/" || exit 255
+      fi
+      shift 2
+    done' sandrun < "$SANDRUN_SYNC_NEW_FILES"
 fi`,
-	opCleanup: `status=0
-for f in "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_DELETE_LIST" "$SANDRUN_SYNC_REPLACE_FILE_LIST" "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" "$SANDRUN_SYNC_PRUNE_LIST" "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"; do
+	opCleanup: `status=0` + posixCreatedFilesDir + `
+for f in "$SANDRUN_SYNC_ARCHIVE" "$SANDRUN_SYNC_NEW_ARCHIVE" "$SANDRUN_SYNC_NEW_FILES" "$SANDRUN_SYNC_RECOVER_FILES" "$SANDRUN_SYNC_DELETE_LIST" "$SANDRUN_SYNC_REPLACE_FILE_LIST" "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" "$SANDRUN_SYNC_PRUNE_LIST" "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"; do
   if [ -n "$f" ]; then rm -f "$f" || status=1; fi
 done
-if [ -n "$SANDRUN_SYNC_PENDING_UPDATES" ]; then rm -f "$SANDRUN_SYNC_PENDING_UPDATES" || status=$((status | 2)); fi
+if [ -n "$SANDRUN_SYNC_STAGE" ]; then rm -rf "$SANDRUN_SYNC_STAGE" || status=1; fi
+if [ -n "$SANDRUN_SYNC_CREATED_FILES" ] && is_created_files_dir "$SANDRUN_SYNC_CREATED_FILES"; then
+  rm -rf "$SANDRUN_SYNC_CREATED_FILES" || status=$((status | 2))
+fi
+if [ -n "$SANDRUN_SYNC_PENDING_UPDATES" ] && [ $((status & 2)) -eq 0 ]; then rm -f "$SANDRUN_SYNC_PENDING_UPDATES" || status=$((status | 2)); fi
 if [ -n "$SANDRUN_SYNC_LOCK" ]; then rm -rf "$SANDRUN_SYNC_LOCK" || status=$((status | 1)); fi
 exit "$status"`,
 	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
@@ -142,6 +242,16 @@ size=$(wc -c < "$p") || exit 1
 printf '%s %s\n' "$kind" "$size"`,
 	opRemoveArchive: `rm -f "$SANDRUN_DOWNLOAD_ARCHIVE"`,
 }
+
+const windowsCreatedFilesDir = `
+function Test-CreatedFilesDir($path) {
+  if (!$path) { return $false }
+  $dir = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (!$dir -or !$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $marker = Get-Item -LiteralPath (Join-Path $path '.sandrun-owned') -Force -ErrorAction SilentlyContinue
+  return ($marker -and !$marker.PSIsContainer -and ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)
+}
+`
 
 // windowsScripts are the PowerShell scripts of Windows guests.
 var windowsScripts = map[guestOp]string{
@@ -162,17 +272,11 @@ if (Test-Path -LiteralPath $l) { exit 75 }
 exit 1`,
 	opApply: `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ws = $env:SANDRUN_SYNC_WORKSPACE
+$ws = $env:SANDRUN_SYNC_WORKSPACE` + windowsCreatedFilesDir + `
 if ($env:SANDRUN_SYNC_STALE_MANIFEST) { [System.IO.File]::Delete($env:SANDRUN_SYNC_STALE_MANIFEST) }
 [System.IO.Directory]::CreateDirectory($ws) | Out-Null
-if ($env:SANDRUN_SYNC_DELETE_LIST) {
-  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_DELETE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
-    $t = Join-Path $ws $p
-    if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
-  }
-}
-if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST -or $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
+if ($env:SANDRUN_SYNC_REPLACE_ALIAS_LIST -or $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST -or
+    $env:SANDRUN_SYNC_NEW_FILES -or $env:SANDRUN_SYNC_RECOVER_FILES) {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -180,7 +284,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-public static class SandRunDirectoryIdentity {
+public static class SandRunFileIdentity {
     [StructLayout(LayoutKind.Sequential)]
     public struct FileInformation {
         public FileAttributes Attributes;
@@ -195,26 +299,56 @@ public static class SandRunDirectoryIdentity {
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
 
-    private static bool IsRegularDirectory(FileAttributes attributes) {
-        return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string path, string existingPath, IntPtr reserved);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool MoveFileExW(string existingPath, string path, uint flags);
+
+    public static void Link(string path, string source) {
+        if (!CreateHardLinkW(path, source, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static string Read(string workspace, string relativePath) {
-        string[] parts = relativePath.Split('\\');
-        string path = workspace;
-        // Check each parent before descending so identity lookup cannot traverse a junction.
+    public static void Replace(string path, string source) {
+        const uint replaceExisting = 1;
+        if (!MoveFileExW(source, path, replaceExisting)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    public static FileAttributes? Attributes(string path) {
         try {
-            for (int i = 0; i < parts.Length - 1; i++) {
-                path = Path.Combine(path, parts[i]);
-                if (!IsRegularDirectory(File.GetAttributes(path))) return null;
-            }
+            return File.GetAttributes(path);
         } catch (FileNotFoundException) {
             return null;
         } catch (DirectoryNotFoundException) {
             return null;
         }
+    }
 
-        path = Path.Combine(path, parts[parts.Length - 1]);
+    private const FileAttributes Kind = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device;
+
+    public static bool SafeParents(string workspace, string relativePath, bool create) {
+        string[] parts = relativePath.Split('\\');
+        string path = workspace;
+        for (int i = 0; i < parts.Length - 1; i++) {
+            path = Path.Combine(path, parts[i]);
+            FileAttributes? attributes = Attributes(path);
+            if (!attributes.HasValue) return create;
+            if ((attributes.Value & Kind) != FileAttributes.Directory) return false;
+        }
+        return true;
+    }
+
+    public static string Read(string workspace, string relativePath) {
+        if (!SafeParents(workspace, relativePath, false)) return null;
+        return Identity(Path.Combine(workspace, relativePath), FileAttributes.Directory);
+    }
+
+    public static bool Owns(string path, string witness) {
+        string identity = Identity(witness, 0);
+        return identity != null && identity == Identity(path, 0);
+    }
+
+    private static string Identity(string path, FileAttributes kind) {
         const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
         using (SafeFileHandle handle = CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete,
                 IntPtr.Zero, FileMode.Open, backupSemantics | openReparsePoint, IntPtr.Zero)) {
@@ -226,12 +360,42 @@ public static class SandRunDirectoryIdentity {
             }
             FileInformation info;
             if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            if (!IsRegularDirectory(info.Attributes)) return null;
+            if ((info.Attributes & Kind) != kind) return null;
             return String.Format("{0}:{1}:{2}", info.VolumeSerial, info.IndexHigh, info.IndexLow);
         }
     }
 }
 '@
+}
+function Read-SyncFilePairs($list) {
+  $paths = [System.IO.File]::ReadAllLines($list, [System.Text.Encoding]::UTF8)
+  if ($paths.Length % 2 -ne 0 -or $paths -contains '') { throw 'Incomplete sync file record' }
+  return ,$paths
+}
+$created = $env:SANDRUN_SYNC_CREATED_FILES
+if ($env:SANDRUN_SYNC_RECOVER_FILES) {
+  $recovered = 0
+  if (Test-CreatedFilesDir $created) {
+    $paths = Read-SyncFilePairs $env:SANDRUN_SYNC_RECOVER_FILES
+    for ($i = 0; $i -lt $paths.Length; $i += 2) {
+      $p = $paths[$i]
+      if (![SandRunFileIdentity]::SafeParents($ws, $p, $false)) { continue }
+      $target = Join-Path $ws $p
+      $witness = Join-Path $created $paths[$i+1]
+      if ([SandRunFileIdentity]::Owns($target, $witness)) {
+        [IO.File]::Delete($target)
+        $recovered++
+      }
+    }
+  }
+  [Console]::Out.WriteLine('SANDRUN-RECOVERED ' + $recovered)
+}
+if ($env:SANDRUN_SYNC_DELETE_LIST) {
+  foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_DELETE_LIST, [System.Text.Encoding]::UTF8)) {
+    if ($p -eq '') { continue }
+    $t = Join-Path $ws $p
+    if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
+  }
 }
 function Remove-ReplacedFile($p, $incoming) {
   $t = Join-Path $ws $p
@@ -245,8 +409,8 @@ function Remove-ReplacedFile($p, $incoming) {
     if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
       [System.IO.Directory]::Delete($t)
     } elseif ($incoming) {
-      $old = [SandRunDirectoryIdentity]::Read($ws, $p)
-      if ($null -eq $old -or $old -ne [SandRunDirectoryIdentity]::Read($ws, $incoming)) {
+      $old = [SandRunFileIdentity]::Read($ws, $p)
+      if ($null -eq $old -or $old -ne [SandRunFileIdentity]::Read($ws, $incoming)) {
         # Distinct directories still use strict, nonrecursive deletion.
         [System.IO.Directory]::Delete($t)
       }
@@ -279,10 +443,10 @@ if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   $paths = [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, [System.Text.Encoding]::UTF8)
   if ($paths.Length % 3 -ne 0) { throw 'Incomplete sync alias prune record' }
   for ($i = 0; $i -lt $paths.Length; $i += 3) {
-    $old = [SandRunDirectoryIdentity]::Read($ws, $paths[$i])
-    if ($null -eq $old -or $old -ne [SandRunDirectoryIdentity]::Read($ws, $paths[$i+1])) { continue }
+    $old = [SandRunFileIdentity]::Read($ws, $paths[$i])
+    if ($null -eq $old -or $old -ne [SandRunFileIdentity]::Read($ws, $paths[$i+1])) { continue }
     $dir = $paths[$i+2]
-    if ($null -ne [SandRunDirectoryIdentity]::Read($ws, $dir)) {
+    if ($null -ne [SandRunFileIdentity]::Read($ws, $dir)) {
       [System.IO.Directory]::Delete((Join-Path $ws $dir))
     }
   }
@@ -290,6 +454,46 @@ if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
 if ($env:SANDRUN_SYNC_ARCHIVE) {
   & "$env:SystemRoot\System32\tar.exe" -x -m -f $env:SANDRUN_SYNC_ARCHIVE -C $ws
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+if ($env:SANDRUN_SYNC_NEW_ARCHIVE) {
+  $stage = $env:SANDRUN_SYNC_STAGE
+  [IO.Directory]::CreateDirectory($stage) | Out-Null
+  if (!(Test-CreatedFilesDir $created)) {
+    $attributes = [SandRunFileIdentity]::Attributes($created)
+    $directory = [IO.FileAttributes]::Directory
+    if ($null -eq $attributes) {
+      [IO.Directory]::CreateDirectory($created) | Out-Null
+    } elseif (($attributes -band ($directory -bor [IO.FileAttributes]::ReparsePoint)) -ne $directory -or
+        [IO.Directory]::GetFileSystemEntries($created).Length -ne 0) {
+      throw 'Sync evidence path already exists'
+    }
+    [IO.File]::Open((Join-Path $created '.sandrun-owned'), [IO.FileMode]::CreateNew).Dispose()
+  }
+  & "$env:SystemRoot\System32\tar.exe" -x -m -f $env:SANDRUN_SYNC_NEW_ARCHIVE -C $stage
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  $paths = Read-SyncFilePairs $env:SANDRUN_SYNC_NEW_FILES
+  for ($i = 0; $i -lt $paths.Length; $i += 2) {
+    $p = $paths[$i]
+    if (![SandRunFileIdentity]::SafeParents($ws, $p, $true)) {
+      throw ('Cannot install sync file through non-directory or reparse point: ' + $p)
+    }
+    $target = Join-Path $ws $p
+    $witness = Join-Path $created $paths[$i+1]
+    $source = Join-Path $stage $p
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+    if ([SandRunFileIdentity]::Owns($target, $witness)) { [IO.File]::Delete($target) }
+    $attributes = [SandRunFileIdentity]::Attributes($target)
+    if ($null -ne $attributes) {
+      if ($attributes -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($target) }
+      [SandRunFileIdentity]::Replace($target, $source)
+    } else {
+      # The witness exists before the file can appear in the workspace.
+      [IO.File]::Delete($witness)
+      [SandRunFileIdentity]::Link($witness, $source)
+      [SandRunFileIdentity]::Link($target, $source)
+    }
+  }
 }
 if ($env:SANDRUN_SYNC_LINK_LIST) {
   foreach ($line in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_LINK_LIST, [System.Text.Encoding]::UTF8)) {
@@ -306,9 +510,9 @@ if ($env:SANDRUN_SYNC_LINK_LIST) {
   }
 }
 exit 0`,
-	opCleanup: `$ProgressPreference = 'SilentlyContinue'
+	opCleanup: `$ProgressPreference = 'SilentlyContinue'` + windowsCreatedFilesDir + `
 $status = 0
-foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
+foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_NEW_ARCHIVE, $env:SANDRUN_SYNC_NEW_FILES, $env:SANDRUN_SYNC_RECOVER_FILES, $env:SANDRUN_SYNC_DELETE_LIST, $env:SANDRUN_SYNC_REPLACE_FILE_LIST, $env:SANDRUN_SYNC_REPLACE_ALIAS_LIST, $env:SANDRUN_SYNC_PRUNE_LIST, $env:SANDRUN_SYNC_PRUNE_ALIAS_LIST, $env:SANDRUN_SYNC_LINK_LIST)) {
   try {
     if ($f -and (Test-Path -LiteralPath $f -ErrorAction Stop)) {
       Remove-Item -LiteralPath $f -Force -ErrorAction Stop
@@ -318,8 +522,25 @@ foreach ($f in @($env:SANDRUN_SYNC_ARCHIVE, $env:SANDRUN_SYNC_DELETE_LIST, $env:
     Write-Error -ErrorRecord $_ -ErrorAction Continue
   }
 }
+foreach ($dir in @($env:SANDRUN_SYNC_STAGE, $env:SANDRUN_SYNC_CREATED_FILES)) {
+  if ($dir -eq $env:SANDRUN_SYNC_CREATED_FILES -and !(Test-CreatedFilesDir $dir)) { continue }
+  try {
+    if ($dir -and (Test-Path -LiteralPath $dir -ErrorAction Stop)) {
+      $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        [IO.Directory]::Delete($dir)
+      } else {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop
+      }
+    }
+  } catch {
+    if ($dir -eq $env:SANDRUN_SYNC_CREATED_FILES) { $status = $status -bor 2 }
+    else { $status = $status -bor 1 }
+    Write-Error -ErrorRecord $_ -ErrorAction Continue
+  }
+}
 try {
-  if ($env:SANDRUN_SYNC_PENDING_UPDATES) {
+  if ($env:SANDRUN_SYNC_PENDING_UPDATES -and ($status -band 2) -eq 0) {
     [System.IO.File]::Delete($env:SANDRUN_SYNC_PENDING_UPDATES)
   }
 } catch {

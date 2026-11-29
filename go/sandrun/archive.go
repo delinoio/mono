@@ -29,16 +29,13 @@ import (
 // Its content must still have the hashed size and SHA-256 so the manifest
 // describes what the guest receives. A change fails the archive, and
 // so the upload, before the guest can extract it.
-func writeSyncArchive(ctx context.Context, w io.Writer, root *os.Root, files []localFile, skipLinks bool) error {
+func writeSyncArchive(ctx context.Context, w io.Writer, root *os.Root, files []localFile) error {
 	tw := tar.NewWriter(w)
 	dirs := map[string]bool{}
 	now := time.Now()
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if f.entry.Mode == modeSymlink && skipLinks {
-			continue
 		}
 		// Parent directories first, so that the guest tar creates them with
 		// a usable mode.
