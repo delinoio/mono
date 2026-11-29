@@ -20,6 +20,7 @@ import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
   REMOVED_MEMBER_ID,
+  REMOVED_MEMBER_KEY_ID,
 } from "./member-removal-fixture.ts";
 import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
 import { ORGANIZATION_CREATION_FIXTURE } from "./organization-creation-fixture.ts";
@@ -2162,6 +2163,35 @@ describe("Dev Sessions after member removal", () => {
           ),
       ).toBe(true);
       await app.screenshot(`member-removal-${outcome}-history`);
+      if (outcome === "confirmed") {
+        await screen.getByRole("link", "Audit events").tap();
+        const audit = screen.getByRole("table", "Audit events");
+        const revocations = audit.getByRole("row").filter({
+          hasText: "API key revoked",
+        });
+        await expect(revocations).toHaveCount(1);
+        await expect(
+          revocations.getByRole("cell", REMOVED_MEMBER_ID, { exact: true }),
+        ).toBeVisible();
+        expect(
+          await browser.evaluate(
+            () =>
+              Array.from(
+                document.querySelectorAll<HTMLTableRowElement>(
+                  'table[aria-label="Audit events"] tbody tr',
+                ),
+              )
+                .find((row) => row.cells[1]?.textContent === "API key revoked")
+                ?.querySelector("code")?.title ?? null,
+          ),
+        ).toBe(REMOVED_MEMBER_KEY_ID);
+        await expect(audit.getByRole("cell", "Member removed")).toBeVisible();
+        await app.screenshot("member-removal-audit");
+        await screen.getByRole("link", "API keys").tap();
+        await expect(
+          screen.getByText("claude-on-laptop · Active"),
+        ).toBeVisible();
+      }
     });
   }
 });

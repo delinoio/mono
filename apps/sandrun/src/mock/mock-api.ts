@@ -204,6 +204,8 @@ const ts = (offsetSeconds = 0): Timestamp =>
 const dur = (seconds: number): Duration =>
   create(DurationSchema, { seconds: BigInt(seconds) });
 
+type PersonalApiKey = ApiKey & { userId: string };
+
 interface OrgState {
   organization: Organization;
   members: Member[];
@@ -215,7 +217,7 @@ interface OrgState {
   requests: Request[];
   runners: Runner[];
   devSessions: DevSession[];
-  apiKeys: (ApiKey & { userId: string })[];
+  apiKeys: PersonalApiKey[];
   audit: AuditEvent[];
 }
 
@@ -911,6 +913,11 @@ export interface MockTransportOptions {
     runners?: readonly MessageInitShape<typeof RunnerSchema>[];
     devSessions?: readonly MessageInitShape<typeof DevSessionSchema>[];
   }[];
+  /** Adds personal API keys for fixture members. */
+  apiKeyFixtures?: readonly (MessageInitShape<typeof ApiKeySchema> & {
+    organizationId: string;
+    userId: string;
+  })[];
   /**
    * Ends each WatchQueue stream after its snapshot and this many
    * milliseconds, like the control plane before 14 minutes. Default: the
@@ -954,6 +961,12 @@ export function createMockTransport(
         create(DevSessionSchema, { ...s, organizationId }),
       ),
     );
+  }
+  for (const { userId, ...key } of options.apiKeyFixtures ?? []) {
+    const org = orgs.get(key.organizationId);
+    if (org === undefined)
+      throw new Error(`Unknown fixture organization ${key.organizationId}`);
+    org.apiKeys.push(Object.assign(create(ApiKeySchema, key), { userId }));
   }
   let failAcmeContinuation = options.failFirstAcmeMemberContinuation ?? true;
   const watchers = new Map<string, Set<Watcher>>();
@@ -1001,6 +1014,20 @@ export function createMockTransport(
         subjectUserId,
         createTime,
       }),
+    );
+  };
+  const revokePersonalKey = (org: OrgState, key: PersonalApiKey) => {
+    if (key.state === ApiKeyState.REVOKED) return;
+    const revokedAt = ts();
+    key.state = ApiKeyState.REVOKED;
+    key.revokedAt = revokedAt;
+    audit(
+      org,
+      AuditAction.API_KEY_REVOKED,
+      AuditTargetKind.API_KEY,
+      key.apiKeyId,
+      key.userId,
+      revokedAt,
     );
   };
   const publish = (
@@ -1379,11 +1406,8 @@ export function createMockTransport(
           );
         if (m.userId !== userId) requireAdmin(role);
         org.members = org.members.filter((x) => x.userId !== req.userId);
-        for (const k of org.apiKeys) {
-          if (k.userId === req.userId && k.state === ApiKeyState.ACTIVE) {
-            k.state = ApiKeyState.REVOKED;
-            k.revokedAt = ts();
-          }
+        for (const key of org.apiKeys) {
+          if (key.userId === m.userId) revokePersonalKey(org, key);
         }
         for (const r of org.requests) {
           if (
@@ -2291,17 +2315,7 @@ export function createMockTransport(
         );
         if (k === undefined)
           throw new ConnectError("API key not found", Code.NotFound);
-        if (k.state !== ApiKeyState.REVOKED) {
-          k.state = ApiKeyState.REVOKED;
-          k.revokedAt = ts();
-          audit(
-            org,
-            AuditAction.API_KEY_REVOKED,
-            AuditTargetKind.API_KEY,
-            k.apiKeyId,
-            userId,
-          );
-        }
+        revokePersonalKey(org, k);
         const { userId: _u, ...apiKey } = k;
         return { apiKey };
       },
