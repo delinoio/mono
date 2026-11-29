@@ -256,6 +256,33 @@ func TestInstallsRuntimeAndAdapter(t *testing.T) {
 	}
 }
 
+func TestRepairsRuntimeCacheWhenNodeIsMissing(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(initial.RuntimePath); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != initial || srv.requests.Load() != 2 || len(runner.npmRuns) != 1 {
+		t.Fatalf("recovered install %+v, %d downloads, %d npm runs", recovered, srv.requests.Load(), len(runner.npmRuns))
+	}
+	if data, err := os.ReadFile(recovered.RuntimePath); err != nil || string(data) != "#!/bin/sh\n" {
+		t.Fatalf("restored node %q: %v", data, err)
+	}
+}
+
 func TestInstallsZipRuntime(t *testing.T) {
 	archive := nodeZip(t, "node-win")
 	srv := newServer(t, archive, 0)

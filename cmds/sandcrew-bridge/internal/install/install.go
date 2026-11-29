@@ -249,8 +249,13 @@ func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, a
 func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, runtimePins pins.Runtime, archive pins.RuntimeArchive) (string, error) {
 	parent := filepath.Join(i.AgentsDir, string(name))
 	final := filepath.Join(parent, runtimePins.Version)
+	root := filepath.Join(final, filepath.FromSlash(archive.Root))
 	if marker(final) == archive.SHA256 {
-		return filepath.Join(final, filepath.FromSlash(archive.Root)), nil
+		node := filepath.Join(root, filepath.FromSlash(archive.Executable))
+		if info, err := os.Stat(node); err == nil && info.Mode().IsRegular() {
+			return root, nil
+		}
+		i.Logger.Info("cached runtime executable missing or invalid", "runtime", name, "version", runtimePins.Version, "path", node)
 	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", installFailed("create %s: %w", parent, err)
@@ -278,7 +283,7 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 		return "", installFailed("install %s: %w", final, err)
 	}
 	i.Logger.Info("installed runtime", "runtime", name, "version", runtimePins.Version)
-	return filepath.Join(final, filepath.FromSlash(archive.Root)), nil
+	return root, nil
 }
 
 // download fetches url into path with Attempts attempts and verifies the
