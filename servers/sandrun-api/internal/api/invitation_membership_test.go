@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -123,11 +122,8 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 			owner := env.User(org.Owner).Member
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			holder, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer holder.Rollback(context.Background())
+			holder := beginLockHolder(t, ctx, env)
+			var err error
 			holderPID := holder.Conn().PgConn().PID()
 			var existing *sandrunv1.CreateInvitationResponse
 			if tc.createWins {
@@ -166,14 +162,14 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 
 			if tc.createWins {
 				go create()
-				creatorPID := waitForInvitationLock(t, ctx, env, holderPID, "INSERT INTO invitations%")
+				creatorPID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "INSERT INTO invitations "})
 				go change()
-				waitForInvitationLock(t, ctx, env, creatorPID, "SELECT membership_id::text, role FROM memberships%FOR UPDATE")
+				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: creatorPID, queryPrefix: "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE"})
 			} else {
 				go change()
-				changePID := waitForInvitationLock(t, ctx, env, holderPID, "UPDATE invitations SET revoke_time%")
+				changePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "UPDATE invitations SET revoke_time"})
 				go create()
-				waitForInvitationLock(t, ctx, env, changePID, "SELECT role FROM memberships%FOR SHARE")
+				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: changePID, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"})
 			}
 			if err := holder.Commit(ctx); err != nil {
 				t.Fatal(err)
@@ -195,30 +191,6 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 				t.Fatalf("invitations from concurrent creator = %d, want 1, err = %v", invitations, err)
 			}
 		})
-	}
-}
-
-// Match the SQL and the blocking backend so an unrelated lock cannot satisfy the test.
-func waitForInvitationLock(t *testing.T, ctx context.Context, env *testenv.Env, blocker uint32, query string) uint32 {
-	t.Helper()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var waiter uint32
-		err := env.DB.Pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			AND query LIKE $1 AND $2 = ANY(pg_blocking_pids(pid))`, query, blocker).Scan(&waiter)
-		if err == nil {
-			return waiter
-		}
-		if err != pgx.ErrNoRows {
-			t.Fatalf("observe lock for %q: %v", query, err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("no session blocked on %q: %v", query, ctx.Err())
-		case <-tick.C:
-		}
 	}
 }
 

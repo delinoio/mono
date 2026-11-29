@@ -33,11 +33,7 @@ func TestOrganizationDeletionRechecksOwnerBeforeCleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	org := env.NewOrg("alice")
-	tx, err := replica.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
+	tx := beginLockHolder(t, ctx, replica)
 	if err := api.LockOrganization(ctx, tx, org.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +42,7 @@ func TestOrganizationDeletionRechecksOwnerBeforeCleanup(t *testing.T) {
 		_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
 		deleted <- err
 	}()
-	waitForLockWaiter(t, env)
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: tx.Conn().PgConn().PID(), queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"})
 	// Commit the ownership change while the old owner's deletion waits
 	// between its pre-check and its authoritative check.
 	if _, err := tx.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2",
