@@ -185,9 +185,6 @@ describe("capacity after changing the OwnSand link", () => {
       await screen.getByRole("link", "Northwind Labs Member").tap();
       const pool = screen.getByRole("region", "Device pool");
       await expect(pool.getByText("northwind-build-box")).toBeVisible();
-      const otherReads = await browser.evaluate(
-        () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
-      );
 
       const switcher = screen.getByRole("combobox", "Organization");
       await switcher.tap();
@@ -259,14 +256,19 @@ describe("capacity after changing the OwnSand link", () => {
           pool.getByText(REPLACEMENT_DEVICE, { exact: true }),
         ).toBeVisible();
         await app.screenshot("relinked-overview-replacement-pool");
+        // The relink must reset only this organization's capacity. Northwind's
+        // entry can be stale by now and refetch, so hold every new read: the
+        // pool then shows Northwind's devices only if the cache kept them.
+        await browser.evaluate(() => {
+          window.sandrunOwnSandCapacityFixture!.holdCapacityReads();
+          return null;
+        });
         await switcher.tap();
         await screen.getByRole("option", "Northwind Labs").tap();
         await expect(pool.getByText("northwind-build-box")).toBeVisible();
-        expect(
-          await browser.evaluate(
-            () => window.sandrunOwnSandCapacityFixture!.capacityReads.other,
-          ),
-        ).toBe(otherReads);
+        await expect(
+          pool.getByRole("status", "Loading the device pool"),
+        ).toHaveCount(0);
       } else {
         const retry = pool.getByRole("button", "Try again");
         await expect(retry).toBeVisible();
@@ -316,9 +318,6 @@ describe("capacity after changing the OwnSand link", () => {
     const pool = screen.getByRole("region", "Device pool");
     await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
 
-    const originalReads = await browser.evaluate(
-      () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
-    );
     await browser.evaluate(() => {
       window.sandrunOwnSandCapacityFixture!.rejectNextRemoval();
       return null;
@@ -331,13 +330,17 @@ describe("capacity after changing the OwnSand link", () => {
     await app.screenshot("rejected-removal");
     await confirm.getByRole("button", "Cancel").tap();
 
+    // A stale entry can refetch here, so hold every new read: the pool then
+    // shows the current devices only if the rejected removal kept the cache.
+    await browser.evaluate(() => {
+      window.sandrunOwnSandCapacityFixture!.holdCapacityReads();
+      return null;
+    });
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
-    expect(
-      await browser.evaluate(
-        () => window.sandrunOwnSandCapacityFixture!.capacityReads.original,
-      ),
-    ).toBe(originalReads);
+    await expect(
+      pool.getByRole("status", "Loading the device pool"),
+    ).toHaveCount(0);
   });
 });
 
