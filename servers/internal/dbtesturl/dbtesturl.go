@@ -39,11 +39,12 @@ func Child(admin, name string) (string, error) {
 	if hostEnd < 0 {
 		hostEnd = len(hostAndPath)
 	}
-	if !strings.Contains(strings.ToLower(hostAndPath[:hostEnd]), "%2f") {
+	host := hostAndPath[:hostEnd]
+	if !strings.ContainsRune(host, ',') && !strings.Contains(strings.ToLower(host), "%2f") {
 		return "", errInvalidURL
 	}
-	// net/url rejects escaped slashes in the authority. Validate with the
-	// same parser as the admin connection before preserving the raw URL parts.
+	// net/url can reject host lists with mixed ports and authorities with
+	// escaped slashes. Validate with pgx before preserving the raw URL parts.
 	if _, err := pgconn.ParseConfig(admin); err != nil {
 		return "", errInvalidURL
 	}
