@@ -1190,6 +1190,27 @@ func TestExecDevSessionTimeout(t *testing.T) {
 	}
 }
 
+func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test runs the POSIX sleep command")
+	}
+	s := New()
+	t.Cleanup(s.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+	// The timeout ends before any process start can finish. It must stop
+	// the started command and must not fail the start.
+	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(),
+		ExecId: s.newID(), Command: []string{"sleep", "30"}, Timeout: durationpb.New(time.Nanosecond),
+	}))
+	events := receiveExecEvents(t, stream, err)
+	if len(events) != 2 || events[0].GetStarted() == nil || !events[1].GetExited().GetTimedOut() {
+		t.Fatalf("a timeout shorter than the process start should deliver started and a timed-out exit, got %v", events)
+	}
+}
+
 func TestExecStreamEventLimit(t *testing.T) {
 	const outputSize = 2*chunkLimit + 1
 	for _, limit := range []int{0, 1, 2} {

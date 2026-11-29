@@ -788,18 +788,19 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return failed(sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID, "the working directory does not exist")
 	}
-	ctx := execs.ctx
-	var cancel context.CancelFunc = func() {}
-	if t := req.GetTimeout(); t != nil {
-		ctx, cancel = context.WithTimeout(ctx, t.AsDuration())
-	}
+	// The request timeout limits how long the command runs, as in the
+	// guest helper, so it starts after the process starts. A timeout that
+	// is shorter than a slow process start then stops the command with a
+	// timed-out exit and does not fail the start. The timeout cancels ctx
+	// with the cause context.DeadlineExceeded.
+	ctx, cancel := context.WithCancelCause(execs.ctx)
 	cmd := newExecCommand(ctx, req.GetCommand(), req.GetEnv())
 	group := new(execGroup)
 	var timedOut bool
 	cmd.Cancel = func() error {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		deadline := errors.Is(ctx.Err(), context.DeadlineExceeded)
+		deadline := errors.Is(context.Cause(ctx), context.DeadlineExceeded)
 		err := group.cancel(deadline)
 		timedOut = deadline && err == nil
 		return err
@@ -817,7 +818,7 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	g.mu.Unlock()
 	if err != nil {
 		group.release()
-		cancel()
+		cancel(nil)
 		switch {
 		case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
 			return failed(sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND, "the program does not exist")
@@ -826,9 +827,14 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 		}
 		return failed(sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, err.Error())
 	}
+	stopTimeout := func() bool { return false }
+	if t := req.GetTimeout(); t != nil {
+		stopTimeout = time.AfterFunc(t.AsDuration(), func() { cancel(context.DeadlineExceeded) }).Stop
+	}
 	go func() {
 		defer done()
-		defer cancel()
+		defer cancel(nil)
+		defer stopTimeout()
 		// Wait joins Cmd.Cancel, but Close can still signal during output drain.
 		_ = cmd.Wait()
 		g.mu.Lock()
