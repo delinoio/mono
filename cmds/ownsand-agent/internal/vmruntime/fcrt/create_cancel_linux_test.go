@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -557,6 +558,62 @@ func TestCreateContextEndedWhileStoppingFailedRestore(t *testing.T) {
 	requireReleased(t, f)
 }
 
+func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
+	cases := []struct {
+		name string
+		ctx  func() (context.Context, func())
+		want error
+	}{
+		{"canceled", func() (context.Context, func()) {
+			ctx, cancel := context.WithCancel(context.Background())
+			return ctx, cancel
+		}, context.Canceled},
+		{"deadline", func() (context.Context, func()) {
+			ctx := newManualDeadlineContext()
+			return ctx, ctx.expire
+		}, context.DeadlineExceeded},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreateFixture(t, loadResumeAndDrop)
+			ctx, end := tc.ctx()
+			t.Cleanup(end)
+			launch := f.r.launchProcess
+			attempts, starts := 0, 0
+			f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+				attempts++
+				if attempts == 2 {
+					disk, err := os.ReadFile(filepath.Join(cmd.Dir, diskFile))
+					if err != nil || string(disk) != capturedDisk {
+						t.Errorf("fallback working disk = %q, err = %v", disk, err)
+					}
+					end()
+				}
+				err := launch(ctx, cmd)
+				if cmd.Process != nil {
+					starts++
+				}
+				return err
+			}
+
+			_, err := f.r.Create(ctx, f.spec)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("create error = %v, want %v", err, tc.want)
+			}
+			if attempts != 2 || starts != 1 {
+				t.Fatalf("launch attempts = %d, processes started = %d, want 2 and 1", attempts, starts)
+			}
+			saved, err := os.ReadFile(filepath.Join(f.spec.Snapshot.Dir, snapDisk))
+			if err != nil || string(saved) != capturedDisk {
+				t.Fatalf("saved snapshot disk = %q, err = %v", saved, err)
+			}
+			requireProcessGone(t, f.firstPID(t))
+			requireReleased(t, f)
+		})
+	}
+}
+
 // When the first process does not exit, the cleanup keeps the registration
 // and the directory so that Close and the next agent start can stop it, and
 // Create still reports the context error.
@@ -651,6 +708,15 @@ func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) {
 // attempt and boots the snapshot disk cold with a new process.
 func TestCreateLoadErrorWithLiveContextBootsCold(t *testing.T) {
 	f := newCreateFixture(t, loadResumeAndDrop)
+	launch := f.r.launchProcess
+	starts := 0
+	f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+		err := launch(ctx, cmd)
+		if cmd.Process != nil {
+			starts++
+		}
+		return err
+	}
 	_, err := f.r.Create(context.Background(), f.spec)
 	if err == nil {
 		t.Fatal("create succeeded although the fake cold boot ends in an error")
@@ -658,8 +724,8 @@ func TestCreateLoadErrorWithLiveContextBootsCold(t *testing.T) {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("create error = %v, want no context error", err)
 	}
-	if n := f.launches(t); n != 2 {
-		t.Fatalf("%d firecracker launches, want 2 (restore, then cold boot)", n)
+	if starts != 2 {
+		t.Fatalf("%d firecracker launches, want 2 (restore, then cold boot)", starts)
 	}
 	if !strings.Contains(f.logs.String(), coldFallbackLog) {
 		t.Fatal("the create did not log the cold-boot fallback")
