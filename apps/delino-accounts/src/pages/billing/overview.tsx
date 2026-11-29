@@ -79,7 +79,6 @@ function BalanceCard() {
   const subscription = useQuery(CreditService.method.getSubscription, {
     billingAccountId,
   });
-  const [toppingUp, setToppingUp] = useState(false);
   const { lang, t } = useI18n();
   const active =
     subscription.data?.subscription?.status === SubscriptionStatus.ACTIVE;
@@ -115,19 +114,36 @@ function BalanceCard() {
         </>
       )}
       {canPay ? (
-        <div className="actions">
-          <Button disabled={!active} onClick={() => setToppingUp(true)}>
-            {t("balance.topUp")}
-          </Button>
-          {!active && subscription.data !== undefined ? (
-            <span className="muted">{t("balance.topUpNeedsSubscription")}</span>
-          ) : null}
-        </div>
-      ) : null}
-      {canPay ? (
-        <TopUpDialog open={toppingUp} onOpenChange={setToppingUp} />
+        <TopUpActions
+          active={active}
+          subscriptionLoaded={subscription.data !== undefined}
+        />
       ) : null}
     </section>
+  );
+}
+
+function TopUpActions({
+  active,
+  subscriptionLoaded,
+}: {
+  active: boolean;
+  subscriptionLoaded: boolean;
+}) {
+  const [toppingUp, setToppingUp] = useState(false);
+  const { t } = useI18n();
+  return (
+    <>
+      <div className="actions">
+        <Button disabled={!active} onClick={() => setToppingUp(true)}>
+          {t("balance.topUp")}
+        </Button>
+        {!active && subscriptionLoaded ? (
+          <span className="muted">{t("balance.topUpNeedsSubscription")}</span>
+        ) : null}
+      </div>
+      <TopUpDialog open={toppingUp} onOpenChange={setToppingUp} />
+    </>
   );
 }
 
