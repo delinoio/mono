@@ -33,6 +33,9 @@ func (*recorder) ForceFlush(context.Context) error { return nil }
 
 func TestReviewedRuntimeFields(t *testing.T) {
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	// Use SDK defaults so inherited limits cannot drop or truncate reviewed fields.
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT", "128")
+	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT", "-1")
 	for _, tc := range []struct {
 		component Component
 		message   string
