@@ -909,6 +909,8 @@ describe("billing amounts", () => {
   test("shows byte counts in binary units", () => {
     expect(formatByteCount(0n)).toBe("0 B");
     expect(formatByteCount(1_000n)).toBe("1,000 B");
+    expect(formatByteCount(1_018n)).toBe("1,018 B");
+    expect(formatByteCount(1_019n)).toBe("1.00 KiB");
     // 1,023 bytes are 0.999 KiB, which shows as 1.00 KiB.
     expect(formatByteCount(1_023n)).toBe("1.00 KiB");
     expect(formatByteCount(1_024n)).toBe("1.00 KiB");
@@ -923,6 +925,7 @@ describe("billing amounts", () => {
   test("shows counts with thousands separators", () => {
     expect(formatCount(0n)).toBe("0");
     expect(formatCount(1_234_567n)).toBe("1,234,567");
+    expect(formatCount(-1_234_567n)).toBe("-1,234,567");
     expect(formatCount(9_223_372_036_854_775_807n)).toBe(
       "9,223,372,036,854,775,807",
     );
