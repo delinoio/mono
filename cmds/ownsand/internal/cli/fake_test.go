@@ -66,6 +66,8 @@ type fakeServer struct {
 	fileWrites map[string]*fakeRelayWrite
 	// execIDs are the exec IDs of the relay Exec requests, in order.
 	execIDs []string
+	// execRequests are the relay Exec requests, in order.
+	execRequests []*ownsandv1.ExecRequest
 	// billing and usage are the BillingService state; usage is served only
 	// while billing.linked is true. Only an owner sees billingAccountID in status.
 	billing          *ownsandv1.OrganizationBilling
@@ -297,6 +299,7 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 	}
 	h.f.mu.Lock()
 	h.f.execIDs = append(h.f.execIDs, r.Msg.GetExecId())
+	h.f.execRequests = append(h.f.execRequests, r.Msg)
 	h.f.mu.Unlock()
 	cmd := r.Msg.GetCommand()
 	switch cmd[0] {
