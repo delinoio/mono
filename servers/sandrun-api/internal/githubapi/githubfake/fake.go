@@ -12,6 +12,7 @@ package githubfake
 
 import (
 	"bytes"
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -356,15 +357,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		var list []githubapi.Installation
 		for _, inst := range f.installations {
-			for _, u := range inst.Users {
-				if u == user {
-					entry := inst.Installation
-					entry.SuspendedAt = f.suspendedAt(inst)
-					list = append(list, entry)
-				}
+			if slices.Contains(inst.Users, user) {
+				entry := inst.Installation
+				entry.SuspendedAt = f.suspendedAt(inst)
+				list = append(list, entry)
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "installations": list})
+		slices.SortFunc(list, func(a, b githubapi.Installation) int { return cmp.Compare(a.ID, b.ID) })
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "installations": pageOf(r, list)})
 	case r.Method == http.MethodGet && p == "/app/hook/deliveries":
 		count("list_hook_deliveries")
 		if !f.verifyJWT(r) {
@@ -431,7 +431,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	}
 	switch op {
 	case "list_runner_groups":
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(inst.Groups), "runner_groups": inst.Groups})
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(inst.Groups), "runner_groups": pageOf(r, inst.Groups)})
 	case "generate_jitconfig":
 		if f.FailJIT != 0 {
 			s := f.FailJIT
@@ -493,6 +493,26 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 	}
+}
+
+func pageOf[T any](r *http.Request, items []T) []T {
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	perPage, _ := strconv.Atoi(q.Get("per_page"))
+	if perPage < 1 {
+		perPage = 30
+	}
+	perPage = min(perPage, 100)
+
+	// Bound the page before multiplying so a large page cannot overflow the offset.
+	if len(items) == 0 || page-1 > (len(items)-1)/perPage {
+		return []T{}
+	}
+	start := (page - 1) * perPage
+	return items[start : start+min(perPage, len(items)-start)]
 }
 
 func (f *Fake) listDeliveries(w http.ResponseWriter, r *http.Request) {
