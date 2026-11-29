@@ -40,6 +40,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/internal/backoff"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
@@ -327,25 +328,21 @@ type hookListener interface {
 func (v *Vendor) serve(ctx, hooksCtx context.Context, w *agent.Watch, ln hookListener) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	backoff := hookAcceptBackoffMin
+	b := backoff.Backoff{Min: hookAcceptBackoffMin, Max: hookAcceptBackoffMax}
 	for ctx.Err() == nil {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return
 			}
-			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", backoff))
-			timer := time.NewTimer(backoff)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
+			delay := b.Next()
+			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", delay))
+			if backoff.Sleep(ctx, delay) != nil {
 				return
 			}
-			backoff = min(2*backoff, hookAcceptBackoffMax)
 			continue
 		}
-		backoff = hookAcceptBackoffMin
+		b.Reset()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

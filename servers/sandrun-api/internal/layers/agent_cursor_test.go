@@ -1448,8 +1448,9 @@ func TestCursorWatchPaginationRepeats(t *testing.T) {
 				t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
 			}
 			offending := 1 + len(tc.extra)
-			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < backoff {
-				t.Errorf("fresh list started after %v, want at least %v", elapsed, backoff)
+			minimum := backoff - backoff/5
+			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < minimum {
+				t.Errorf("fresh list started after %v, want at least %v", elapsed, minimum)
 			}
 			logs := w.env.Logs.String()
 			if !strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) || !strings.Contains(logs, `"cause":"error"`) {
