@@ -3520,7 +3520,10 @@ describe("billing errors", () => {
         billing: { [MOCK_IDS.acme]: MockBillingState.BlockedLinked },
       }),
     );
-    renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, { transport });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+      transport,
+      queryClient: createQueryClient(),
+    });
     await screen.findByRole("region", { name: "This organization is blocked" });
     await screen.findByText(/ose_91c2/);
     const statusReads = calls.GetBillingStatus ?? 0;
@@ -3533,8 +3536,14 @@ describe("billing errors", () => {
         within(dialog).getByRole("button", { name: "Create token" }),
       );
     });
-    await settle(100);
-    const notice = dialog.querySelector(".notice-error") as HTMLElement;
+    // The alert appears after the mutation settles, including any retry delay.
+    const notice = await within(dialog).findByRole(
+      "alert",
+      {},
+      {
+        timeout: 3_000,
+      },
+    );
     expect(notice.textContent).toContain(
       "has no active subscription or no balance",
     );
@@ -3546,9 +3555,10 @@ describe("billing errors", () => {
     expect(within(notice).queryByRole("button", { name: "Try again" })).toBe(
       null,
     );
-    // Never retried, and the banner's status is read again.
+    await waitFor(() =>
+      expect(calls.GetBillingStatus ?? 0).toBeGreaterThan(statusReads),
+    );
     expect(calls.CreateEnrollmentToken).toBe(1);
-    expect(calls.GetBillingStatus ?? 0).toBeGreaterThan(statusReads);
   });
 });
 
