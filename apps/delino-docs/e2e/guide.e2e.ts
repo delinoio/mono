@@ -191,6 +191,134 @@ describe("languages", () => {
     ).toHaveAttribute("aria-expanded", "false");
   });
 
+  for (const width of [768, 769]) {
+    for (const { route, destination } of [
+      { route: "/ko/", destination: "/" },
+      { route: "/ko/guide/introduction", destination: "/guide/introduction" },
+    ]) {
+      test(`uses compact languages on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const navigation = screen.getByRole("button", "탐색 메뉴", {
+          exact: true,
+        });
+        const languages = screen.getByRole("button", "한국어 · 언어", {
+          exact: true,
+        });
+        const english = screen.getByRole("link", "English", { exact: true });
+
+        async function tabTo(selector: string) {
+          for (let step = 0; step < 12; step++) {
+            await browser.keyboard.press("Tab");
+            if (
+              await browser.evaluate(
+                (target) => document.activeElement?.matches(target) ?? false,
+                selector,
+              )
+            )
+              return;
+          }
+          throw new Error(`Tab did not reach ${selector}`);
+        }
+
+        await expect(navigation).toBeVisible();
+        await tabTo(".rp-nav-hamburger");
+        await expect(navigation).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(navigation).toHaveAttribute("aria-expanded", "true");
+
+        const readScrollLock = () =>
+          Boolean(document.getElementById("rp-nav-screen-body-lock-style")) &&
+          getComputedStyle(document.body).overflowY === "hidden";
+        expect(await browser.evaluate(readScrollLock)).toBe(width === 768);
+
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+        await expect(languages).toHaveAttribute("aria-expanded", "false");
+        await expect(english).not.toBeVisible();
+        await browser.keyboard.press("Tab");
+        expect(
+          await browser.evaluate(() =>
+            Boolean(
+              document.activeElement?.closest(".rp-nav-screen-langs-group"),
+            ),
+          ),
+        ).toBe(false);
+        // Tab can leave the panel when there is no item after the disclosure.
+        await navigation.focus();
+        const navigationIsOpen = await browser.evaluate(() =>
+          Boolean(
+            document.querySelector('.rp-nav-hamburger[aria-expanded="true"]'),
+          ),
+        );
+        if (!navigationIsOpen) await browser.keyboard.press("Enter");
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+
+        for (const key of ["Enter", "Space"]) {
+          await browser.keyboard.press(key);
+          await expect(languages).toHaveAttribute("aria-expanded", "true");
+          await expect(english).toBeVisible();
+          await expect(english).toHaveAttribute("href", destination);
+          await expect(english).toHaveAttribute("lang", "en");
+          await expect(english).toHaveAttribute("hreflang", "en");
+          await expect(english).toHaveAttribute("rel", "alternate");
+          await expect(
+            browser.locator('.rp-nav-screen-langs-group [aria-current="page"]'),
+          ).toHaveText("한국어");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          if (key === "Enter") {
+            await browser.evaluate(async () => {
+              const panel = document.querySelector(
+                ".rp-nav-screen-langs-group:not([inert])",
+              );
+              await Promise.all(
+                panel?.getAnimations().map((animation) => animation.finished) ??
+                  [],
+              );
+              return null;
+            });
+            await app.screenshot("compact-language-disclosure-open");
+          }
+
+          await browser.keyboard.press("Escape");
+          await expect(languages).toBeFocused();
+          await expect(languages).toHaveAttribute("aria-expanded", "false");
+          await expect(navigation).toHaveAttribute("aria-expanded", "true");
+        }
+        await browser.keyboard.press("Escape");
+        await expect(navigation).toBeFocused();
+        await expect(navigation).toHaveAttribute("aria-expanded", "false");
+        expect(await browser.evaluate(readScrollLock)).toBe(false);
+
+        await navigation.click();
+        await languages.click();
+        await expect(english).toBeVisible();
+        await languages.click();
+        await expect(english).not.toBeVisible();
+
+        if (width === 768) {
+          await languages.click();
+          await english.click();
+        } else {
+          await browser.keyboard.press("Space");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          await browser.keyboard.press("Enter");
+        }
+        await expect(browser).toHaveURL(destination);
+        await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      });
+    }
+  }
+
   test("keeps unopened compact language navigation hidden", async ({
     app,
     browser,
@@ -473,6 +601,14 @@ describe("compact navigation focus", () => {
       await browser.keyboard.press("Space");
       await expect(browser.locator(toggle)).toHaveAttribute(
         "aria-pressed",
+        "true",
+      );
+
+      const languages = `${panel} button.rp-nav-screen-langs`;
+      await tabTo(languages);
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(languages)).toHaveAttribute(
+        "aria-expanded",
         "true",
       );
 

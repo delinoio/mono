@@ -30,10 +30,3 @@
     display: block;
   }
 }
-
-/* Rspress 2.1.3 clips language links while the pointer disclosure is closed.
- * Reveal links when they receive keyboard focus. Remove this rule when the
- * upstream language disclosure supports keyboard activation. */
-.rp-nav-screen-langs-group:has(:focus-visible) {
-  grid-template-rows: 1fr !important;
-}
