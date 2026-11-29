@@ -48,6 +48,15 @@ func newGuest(t *testing.T, link netpolicy.Link, mac net.HardwareAddr, conn net.
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	t.Cleanup(func() {
+		cancel()
+		conn.Close()
+		workers.Wait()
+		// Destroy closes the link endpoint and releases packets still queued there.
+		s.Destroy()
+	})
 	if err := s.CreateNIC(1, ethernet.New(ch)); err != nil {
 		t.Fatal(err)
 	}
@@ -58,15 +67,8 @@ func newGuest(t *testing.T, link netpolicy.Link, mac net.HardwareAddr, conn net.
 		t.Fatal(err)
 	}
 	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, Gateway: tcpip.AddrFrom4(link.Gateway.As4()), NIC: 1}})
-	g := &guest{stack: s, ch: ch}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() {
-		cancel()
-		conn.Close()
-		s.Close()
-	})
 	// Outbound frames: guest stack to the stream.
-	go func() {
+	workers.Go(func() {
 		for {
 			pkt := ch.ReadContext(ctx)
 			if pkt == nil {
@@ -83,9 +85,9 @@ func newGuest(t *testing.T, link netpolicy.Link, mac net.HardwareAddr, conn net.
 				return
 			}
 		}
-	}()
+	})
 	// Inbound frames: the stream to the guest stack.
-	go func() {
+	workers.Go(func() {
 		var hdr [4]byte
 		for {
 			if _, err := io.ReadFull(conn, hdr[:]); err != nil {
@@ -99,8 +101,62 @@ func newGuest(t *testing.T, link netpolicy.Link, mac net.HardwareAddr, conn net.
 			ch.InjectInbound(0, pkt)
 			pkt.DecRef()
 		}
-	}()
-	return g
+	})
+	return &guest{stack: s, ch: ch}
+}
+
+type writeStartedConn struct {
+	net.Conn
+	started chan struct{}
+}
+
+func (c writeStartedConn) Write(p []byte) (int, error) {
+	// The peer never reads, so this write can only return when the pipe closes.
+	close(c.started)
+	return c.Conn.Write(p)
+}
+
+func TestGuestCleanupReleasesQueuedPackets(t *testing.T) {
+	t.Parallel()
+
+	var g *guest
+	if !t.Run("blocked-write", func(t *testing.T) {
+		link, err := netpolicy.LinkFor(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer, conn := net.Pipe()
+		t.Cleanup(func() { peer.Close() })
+		started := make(chan struct{})
+		g = newGuest(t, link, net.HardwareAddr{2, 0, 0, 0, 0, 1}, writeStartedConn{Conn: conn, started: started})
+
+		enqueue := func() {
+			t.Helper()
+			pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData([]byte("frame"))})
+			defer pkt.DecRef()
+			var packets stack.PacketBufferList
+			packets.PushBack(pkt)
+			if n, err := g.ch.WritePackets(packets); err != nil || n != 1 {
+				t.Fatalf("enqueue frame: wrote %d packets, error %v", n, err)
+			}
+		}
+		enqueue()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("outbound worker did not start writing")
+		}
+		enqueue()
+		enqueue()
+		if got := g.ch.NumQueued(); got != 2 {
+			t.Fatalf("queued packets before cleanup = %d, want 2", got)
+		}
+	}) {
+		return
+	}
+	if got := g.ch.Drain(); got != 0 {
+		t.Errorf("queued packet references left after guest cleanup = %d, want 0", got)
+	}
 }
 
 func (g *guest) dial(ctx context.Context, addr string) (net.Conn, error) {
