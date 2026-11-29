@@ -257,7 +257,11 @@ func TestFileWriteConfirmation(t *testing.T) {
 // help flag comes before the command (the root flag set reads it there).
 func TestRootHelpPrintsUsage(t *testing.T) {
 	r := newRunner(t)
-	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"}} {
+	for _, args := range [][]string{
+		{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"},
+		{"--format", "json", "help"}, {"help", "--format=json", "--org", "example", "--no-color"},
+		{"help", "--help", "--format=text"}, {"help", "--", "--bogus"}, {"--", "help", "--bogus"},
+	} {
 		res := r.run(args...)
 		if res.code != ExitOK {
 			t.Errorf("%v: exit %d, want %d (stderr %q)", args, res.code, ExitOK, res.stderr)
@@ -278,6 +282,25 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 	// A subcommand help still lists the subcommand flags.
 	if res := r.run("sandbox", "create", "--help"); res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand sandbox create [flags]") {
 		t.Errorf("sandbox create --help = (%d, %q)", res.code, res.stdout)
+	}
+}
+
+func TestHelpRejectsInvalidFlags(t *testing.T) {
+	r := newRunner(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"help", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"--format", "yaml", "help"}, `unknown format "yaml"`},
+		{[]string{"help", "--help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"help", "--format=yaml", "-h"}, `unknown format "yaml"`},
+	} {
+		res := r.run(tc.args...)
+		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
+			t.Errorf("%v: %+v, want exit %d, empty stdout, and diagnostic containing %q", tc.args, res, ExitUsage, tc.want)
+		}
 	}
 }
 
