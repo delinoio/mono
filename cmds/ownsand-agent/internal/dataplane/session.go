@@ -20,6 +20,11 @@ import (
 // DataChannelLabel is the label of the one data channel of a session.
 const DataChannelLabel = "ownsand-data"
 
+// idleSessionEndStreamID supplies the nonzero ID required by the frame
+// format. SessionEnd applies to the whole peer session even without a
+// matching request stream.
+const idleSessionEndStreamID uint64 = 1
+
 // Send buffering of a data channel: a sender waits while more than
 // maxBuffered bytes are queued and continues below lowWatermark.
 const (
@@ -580,7 +585,7 @@ func (s *session) endIdle() bool {
 }
 
 // end closes the session. With a reason, it first sends a session-end
-// frame on every open stream.
+// frame on every open stream, or one idle notice for a stream-free session.
 func (s *session) end(reason ownsandv1.SessionEndReason) {
 	if teardown, ok := s.beginEnd(reason); ok {
 		s.finishEnd(teardown)
@@ -622,11 +627,15 @@ func (s *session) beginEndLocked(reason ownsandv1.SessionEndReason) sessionEnd {
 // finishEnd tears the ended session down. It runs without s.mu.
 func (s *session) finishEnd(t sessionEnd) {
 	reason, open, dc, remainingAtAnswer := t.reason, t.open, t.dc, t.remainingAtAnswer
+	noticeStreams := open
+	if reason == ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE && len(open) == 0 {
+		noticeStreams = []uint64{idleSessionEndStreamID}
+	}
 	if reason != ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED && dc != nil {
 		// Closing stop above made every waiting operation send return, so
 		// write gets sendMu without waiting for a stalled channel.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		for _, id := range open {
+		for _, id := range noticeStreams {
 			if err := s.write(ctx, datapath.MustNewFrame(id, s.sandboxID, &ownsandv1.SessionEnd{Reason: reason}), nil); err != nil {
 				s.d.logger.Warn("session-end frame not sent", "session_id", s.id, "stream_id", id, "error", err)
 				break

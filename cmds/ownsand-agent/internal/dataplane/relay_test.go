@@ -371,7 +371,7 @@ func TestRelayConnectCleansUpRejectedResponse(t *testing.T) {
 			r.mu.Lock()
 			r.running = true // Drive one attempt directly to observe the returned error.
 			r.mu.Unlock()
-			e.execGrant(e.execReq("/bin/true"))
+			e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			var openedAt time.Time
 			probeLost, err := r.connectOnce(e.ch, &openedAt)
 			if probeLost || connect.CodeOf(err) != connect.CodeUnavailable {
@@ -551,7 +551,7 @@ func TestRelayConnectBindsResponseBodyToConnection(t *testing.T) {
 			return base.RoundTrip(req)
 		})
 	})
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	e.conn()
 	e.dp.relay.mu.Lock()
 	installed := e.dp.relay.conn
@@ -773,7 +773,7 @@ func TestRelayGrantChecksCapsReplacementCloseAndRevocation(t *testing.T) {
 		t.Fatalf("stream cap %v", f)
 	}
 	// A grant whose digest does not match the request.
-	other := e.execReq("/bin/true")
+	other := e.execReq("/bin/sh", "-c", ":")
 	g2, ack := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, other.GetExecId(), make([]byte, 32), 15*time.Minute, 30*time.Minute, "")
 	if ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
 		t.Fatal(ack)
@@ -942,23 +942,23 @@ func TestRelayExpiryAndDeadline(t *testing.T) {
 func TestRelayReceiveTimeoutProbeAndIdle(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReceiveTimeout: 700 * time.Millisecond, KeepaliveInterval: time.Hour, ProbeIdle: time.Hour}, RelayLimits{})
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	e.conn()
 	// The fake sends nothing: the agent dials again after the receive
 	// timeout.
 	e.conn()
 
 	p := newRelayEnv(t, Timing{ProbeIdle: 200 * time.Millisecond, ProbeTimeout: 300 * time.Millisecond}, RelayLimits{})
-	p.execGrant(p.execReq("/bin/true"))
+	p.execGrant(p.execReq("/bin/sh", "-c", ":"))
 	rc := p.conn()
 	time.Sleep(300 * time.Millisecond)
-	p.execGrant(p.execReq("/bin/true"))
+	p.execGrant(p.execReq("/bin/sh", "-c", ":"))
 	if f := rc.next(); !f.GetRelayKeepalive().GetEchoRequested() {
 		t.Fatalf("probe %v", f)
 	}
 	rc2 := p.conn() // unanswered probe: new connection
 	time.Sleep(300 * time.Millisecond)
-	p.execGrant(p.execReq("/bin/true"))
+	p.execGrant(p.execReq("/bin/sh", "-c", ":"))
 	if f := rc2.next(); !f.GetRelayKeepalive().GetEchoRequested() {
 		t.Fatalf("probe %v", f)
 	}
@@ -970,7 +970,7 @@ func TestRelayReceiveTimeoutProbeAndIdle(t *testing.T) {
 	}
 
 	idle := newRelayEnv(t, Timing{GrantIdle: 200 * time.Millisecond, ConnectionIdle: 500 * time.Millisecond}, RelayLimits{})
-	g := idle.execGrant(idle.execReq("/bin/true"))
+	g := idle.execGrant(idle.execReq("/bin/sh", "-c", ":"))
 	rc3 := idle.conn()
 	waitFor(t, "idle grant release", func() bool { return idle.ch.released(g.GetGrantId()) })
 	select {
@@ -1266,7 +1266,7 @@ func TestRelayWatchdogRedialsWhenWriterIsBlocked(t *testing.T) {
 	g := e.execGrant(req)
 	// The connection loss ends the stream of g and releases it; this second
 	// grant stays live, so the agent has a reason to dial again.
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	// Receive the connection directly: e.conn() would also wait for a frame
 	// that this custom handler never queues. A bounded wait turns a
 	// connection that never arrives into a diagnostic instead of the outer
@@ -1391,7 +1391,7 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 				return nil
 			}
 			e.beforeAuth.Store(&hook)
-			e.execGrant(e.execReq("/bin/true"))
+			e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			select {
 			case <-entered:
 			case <-time.After(5 * time.Second):
@@ -1403,7 +1403,7 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 			e.ch.Close()
 			e.ch = newChannel(2)
 			e.dp.ChannelOpened(e.ch)
-			g := e.execGrant(e.execReq("/bin/true"))
+			g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			e.beforeAuth.Store(nil)
 			close(gate)
 			rc := e.conn()
@@ -1432,7 +1432,7 @@ func TestRelayCancelsPendingCredentialOnChannelLoss(t *testing.T) {
 		return ctx.Err()
 	}
 	e.beforeAuth.Store(&hook)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -1449,7 +1449,7 @@ func TestRelayCancelsPendingCredentialOnChannelLoss(t *testing.T) {
 	}
 	e.ch = newChannel(2)
 	e.dp.ChannelOpened(e.ch)
-	g := e.execGrant(e.execReq("/bin/true"))
+	g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	rc := e.conn()
 	e.openOK(rc, 1, g.GetGrantId())
 	if n := calls.Load(); n != 2 {
@@ -1469,7 +1469,7 @@ func TestRelayDropsCredentialOfClosedChannel(t *testing.T) {
 		return waitForRelease(ctx)
 	}
 	e.beforeAuth.Store(&hook)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -1487,7 +1487,7 @@ func TestRelayDropsCredentialOfClosedChannel(t *testing.T) {
 		t.Fatalf("credential requests = %d, want 1 without a live grant", n)
 	}
 	// A grant of the new channel starts a connection again.
-	g := e.execGrant(e.execReq("/bin/true"))
+	g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	rc := e.conn()
 	e.openOK(rc, 1, g.GetGrantId())
 }
@@ -1506,7 +1506,7 @@ func TestRelayErrorKeepsBackoff(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
 	get := scriptedRelay(e, -1)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	assertRelayRetryBackoff(t, get)
 }
 
@@ -1884,7 +1884,7 @@ func (e *relayEnv) gatedGrant(t *testing.T) (*ownsandv1.RelayGrant, func()) {
 	t.Helper()
 	hook, entered, release := newRelayCredentialGate(t)
 	e.beforeAuth.Store(&hook)
-	g := e.execGrant(e.execReq("/bin/true"))
+	g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -1913,7 +1913,7 @@ func TestRelayNoDialWhenOnlyGrantRevokedDuringCredentialRequest(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	g2 := e.execGrant(e.execReq("/bin/true"))
+	g2 := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	rc := e.conn()
 	e.openOK(rc, 1, g2.GetGrantId())
 }
@@ -1923,7 +1923,7 @@ func TestRelayDialsWhenAnotherGrantLiveAfterCredentialRequest(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: 300 * time.Millisecond}, RelayLimits{})
 	g, release := e.gatedGrant(t)
-	g2 := e.execGrant(e.execReq("/bin/true"))
+	g2 := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	e.revokeGrant(g)
 	release()
 	rc := e.conn()
@@ -2106,7 +2106,7 @@ func TestRelayStreamCloseCancelsBlockedRequestAccepted(t *testing.T) {
 	st.ctx = probe
 	d := &acceptNoticeDispatcher{probe: probe, accepted: make(chan struct{})}
 	f.r.d.opts.Dispatcher = d
-	req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/true"}, BindingSalt: make([]byte, 32)}
+	req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}, BindingSalt: make([]byte, 32)}
 
 	f.r.onFrame(f.c, datapath.MustNewFrame(st.id, g.sandboxID, req))
 	// The dispatcher accepted the request and now waits to queue the notice.
@@ -2516,7 +2516,7 @@ func TestRelayChannelLossCancelsConnectionWithBlockedWriter(t *testing.T) {
 	// teardown.
 	e.ch = newChannel(2)
 	e.dp.ChannelOpened(e.ch)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	select {
 	case <-e.conns:
 	case <-time.After(teardownGrace + 5*time.Second):
@@ -2662,7 +2662,7 @@ waitForClose:
 	}
 	e.ch = newChannel(2)
 	e.dp.ChannelOpened(e.ch)
-	req = e.execReq("/bin/true")
+	req = e.execReq("/bin/sh", "-c", ":")
 	g = e.execGrant(req)
 	rc = e.conn()
 	e.dp.ChannelLost(oldChannel)
@@ -2756,7 +2756,7 @@ func TestRelayLongLivedConnectionRestartsBackoff(t *testing.T) {
 	// fourth lives longer than the reset time; the fifth is the redial.
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
 	get := scriptedRelay(e, -1, -1, -1, 500*time.Millisecond, -1)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	at := waitAttempts(t, get, 5)
 	gap := func(i int) time.Duration { return at[i+1].started.Sub(at[i].ended) }
 	t.Logf("delays between attempts: %v, %v, %v (short connections), %v (after the long-lived one)", gap(0), gap(1), gap(2), gap(3))
@@ -2774,7 +2774,7 @@ func TestRelayRepeatedLongLivedConnectionsStayAtFirstStep(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
 	get := scriptedRelay(e, 400*time.Millisecond)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	at := waitAttempts(t, get, 4)
 	t.Logf("delays after long-lived connections: %v, %v, %v", at[1].started.Sub(at[0].ended), at[2].started.Sub(at[1].ended), at[3].started.Sub(at[2].ended))
 	for i := 0; i < 3; i++ {
@@ -2791,7 +2791,7 @@ func TestRelayShortConnectionsKeepBackoffGrowing(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
 	get := scriptedRelay(e, 100*time.Millisecond)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	at := waitAttempts(t, get, 4)
 	gap := func(i int) time.Duration { return at[i+1].started.Sub(at[i].ended) }
 	if gap(2) < 500*time.Millisecond || gap(2) <= gap(0)+200*time.Millisecond {
@@ -2816,7 +2816,7 @@ func TestRelayCredentialFailureKeepsBackoffAtShortReset(t *testing.T) {
 		return err
 	}
 	e.beforeAuth.Store(&hook)
-	e.execGrant(e.execReq("/bin/true"))
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 	assertRelayRetryBackoff(t, func() []relayAttempt {
 		mu.Lock()
 		defer mu.Unlock()

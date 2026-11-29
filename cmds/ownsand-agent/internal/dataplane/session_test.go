@@ -184,7 +184,7 @@ func TestSessionServesExec(t *testing.T) {
 		}
 	}
 	// A frame for another sandbox is rejected.
-	c.send(datapath.MustNewFrame(6, newID(t), w.execReq("/bin/true")))
+	c.send(datapath.MustNewFrame(6, newID(t), w.execReq("/bin/sh", "-c", ":")))
 	if f := c.next(); f.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED {
 		t.Fatalf("other sandbox %v", f)
 	}
@@ -240,13 +240,37 @@ func TestSessionEndRules(t *testing.T) {
 
 func TestSessionIdleAndLabel(t *testing.T) {
 	t.Parallel()
-	t.Run("quiet session", func(t *testing.T) {
+	t.Run("idle after an operation", func(t *testing.T) {
 		w := newWorld(t)
-		dp := newPlane(w, Timing{SessionIdle: time.Second})
-		ch := newChannel(1)
-		dp.ChannelOpened(ch)
-		c, _ := w.session(t, dp, ch, time.Hour)
+		const idle = time.Hour
+		c, s := idleSession(t, w, idle)
+		c.send(datapath.MustNewFrame(5, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
+		for {
+			f := c.next()
+			if f.GetStreamId() != 5 || f.GetExecEvent() == nil {
+				t.Fatalf("exec frame: %v", f)
+			}
+			if f.GetExecEvent().GetExited() != nil {
+				break
+			}
+		}
+		// The session can still hold the stream after the caller receives the exit event.
+		waitFor(t, "exec stream to close", func() bool { return s.openStreams() == 0 })
+		s.setActivity(time.Now().Add(-idle))
+		if !s.endIdle() {
+			t.Fatal("the session did not end as idle after exec")
+		}
+		f := c.next()
+		if f.GetStreamId() != 1 || f.GetSandboxId() != w.sandbox || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
+			t.Fatalf("idle notice: %v", f)
+		}
+		if err := datapath.ValidateFrame(f); err != nil {
+			t.Fatalf("validate idle notice: %v", err)
+		}
 		c.waitClosed()
+		if len(c.frames) != 0 {
+			t.Fatal("extra frames after the idle notice")
+		}
 	})
 
 	t.Run("unexpected label", func(t *testing.T) {
@@ -367,6 +391,10 @@ func TestSessionIdleEndNeedsQuietAndNoOpenRequest(t *testing.T) {
 	if ended, reason := s.endState(); !ended || reason != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
 		t.Fatalf("ended %v reason %v", ended, reason)
 	}
+	f := c.next()
+	if f.GetStreamId() != 1 || f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE {
+		t.Fatalf("idle notice on a session without requests: %v", f)
+	}
 	c.waitClosed()
 	if s.endIdle() {
 		t.Fatal("an ended session ended again")
@@ -379,7 +407,7 @@ func TestSessionRejectsRequestAfterIdleEnd(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const streamID = 7
-	frame := datapath.MustNewFrame(streamID, w.sandbox, w.execReq("/bin/true"))
+	frame := datapath.MustNewFrame(streamID, w.sandbox, w.execReq("/bin/sh", "-c", ":"))
 	for _, tc := range []struct {
 		name        string
 		endIdle     bool
