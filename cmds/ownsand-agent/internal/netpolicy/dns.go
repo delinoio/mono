@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/delinoio/mono/internal/backoff"
 )
 
 // DNSTransport names a transport of the DNS forwarder.
@@ -51,10 +53,10 @@ const dnsUDPUpstreamTimeout = 5 * time.Second
 const dnsRejectLogInterval = 5 * time.Second
 
 // A serve loop that gets an error from its socket waits and tries again
-// instead of ending: the delay starts at dnsServeBackoffMin, doubles with
-// each consecutive error up to dnsServeBackoffMax and starts over after the
-// next success. Once the delay is at the maximum, the loop logs the error at
-// most once per dnsServeBackoffMax.
+// instead of ending. The step starts at dnsServeBackoffMin, doubles with
+// each consecutive error up to dnsServeBackoffMax, and resets after success.
+// Jitter reduces each wait by up to 20% of the step. At the maximum step,
+// the loop logs the error at most once per dnsServeBackoffMax.
 const (
 	dnsServeBackoffMin = 5 * time.Millisecond
 	dnsServeBackoffMax = time.Second
@@ -62,7 +64,7 @@ const (
 
 // dnsServeRetry is the back-off state of one serve loop.
 type dnsServeRetry struct {
-	delay   time.Duration
+	b       backoff.Backoff
 	lastLog time.Time
 }
 
@@ -249,33 +251,21 @@ func (f *DNSForwarder) retryServe(transport DNSTransport, err error, r *dnsServe
 		return false
 	default:
 	}
-	switch {
-	case r.delay == 0:
-		r.delay = dnsServeBackoffMin
-	case r.delay < dnsServeBackoffMax:
-		r.delay = min(2*r.delay, dnsServeBackoffMax)
-	}
-	if now := time.Now(); r.delay < dnsServeBackoffMax || now.Sub(r.lastLog) >= dnsServeBackoffMax {
+	delay := r.b.Next()
+	if now := time.Now(); !r.b.AtMax() || now.Sub(r.lastLog) >= dnsServeBackoffMax {
 		r.lastLog = now
 		f.logger.Error("dns forwarder socket error; retrying",
 			slog.String("transport", string(transport)),
 			slog.Any("error", err),
-			slog.Duration("retry_in", r.delay))
+			slog.Duration("retry_in", delay))
 	}
-	t := time.NewTimer(r.delay)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-f.closed:
-		return false
-	}
+	return backoff.Sleep(f.ctx, delay) == nil
 }
 
 func (f *DNSForwarder) serveUDP() {
 	defer f.wg.Done()
 	buf := make([]byte, 65535)
-	var retry dnsServeRetry
+	retry := dnsServeRetry{b: backoff.Backoff{Min: dnsServeBackoffMin, Max: dnsServeBackoffMax}}
 	for {
 		n, from, err := f.udp.ReadFromUDPAddrPort(buf)
 		if err != nil {
@@ -284,7 +274,7 @@ func (f *DNSForwarder) serveUDP() {
 			}
 			continue
 		}
-		retry.delay = 0
+		retry.b.Reset()
 		// Admit before copying the query or opening an upstream socket.
 		select {
 		case f.udpSlots <- struct{}{}:
@@ -334,7 +324,7 @@ func (f *DNSForwarder) serveUDP() {
 
 func (f *DNSForwarder) serveTCP() {
 	defer f.wg.Done()
-	var retry dnsServeRetry
+	retry := dnsServeRetry{b: backoff.Backoff{Min: dnsServeBackoffMin, Max: dnsServeBackoffMax}}
 	for {
 		c, err := f.tcp.Accept()
 		if err != nil {
@@ -343,7 +333,7 @@ func (f *DNSForwarder) serveTCP() {
 			}
 			continue
 		}
-		retry.delay = 0
+		retry.b.Reset()
 		// Admit before dialing the upstream; close the excess connection.
 		select {
 		case f.tcpSlots <- struct{}{}:

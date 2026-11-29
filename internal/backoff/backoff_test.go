@@ -25,3 +25,43 @@ func TestBackoffBounds(t *testing.T) {
 		t.Fatalf("after reset %v", d)
 	}
 }
+
+func TestBackoffAtMax(t *testing.T) {
+	t.Parallel()
+
+	b := Backoff{Min: 5 * time.Millisecond, Max: time.Second}
+	if b.AtMax() {
+		t.Fatal("backoff is at the cap before Next")
+	}
+	for step := range 8 {
+		b.Next()
+		if b.AtMax() {
+			t.Fatalf("backoff is at the cap after step %d", step+1)
+		}
+	}
+	if delay := b.Next(); delay < 800*time.Millisecond || delay > time.Second || !b.AtMax() {
+		t.Fatalf("capped delay = %v, AtMax = %t", delay, b.AtMax())
+	}
+	b.Next()
+	if !b.AtMax() {
+		t.Fatal("backoff did not stay at the cap")
+	}
+	b.Reset()
+	if b.AtMax() {
+		t.Fatal("backoff is at the cap after Reset")
+	}
+
+	cappedFirst := Backoff{Min: 200 * time.Millisecond, Max: 100 * time.Millisecond}
+	cappedFirst.Next()
+	if !cappedFirst.AtMax() {
+		t.Fatal("backoff did not report a capped first step")
+	}
+
+	noPositiveCap := Backoff{Min: time.Second}
+	for step := range 10 {
+		noPositiveCap.Next()
+		if noPositiveCap.AtMax() {
+			t.Fatalf("backoff with no positive cap is at the cap after step %d", step+1)
+		}
+	}
+}

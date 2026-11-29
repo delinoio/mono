@@ -1240,12 +1240,8 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 	// Both loops fail on every call, so their back-off reaches its maximum.
 	f.tcp.SetDeadline(time.Now())
 	f.udp.SetReadDeadline(time.Now())
-	atCap := func(rec map[string]any) bool {
-		d, _ := rec["retry_in"].(float64)
-		return time.Duration(d) == dnsServeBackoffMax
-	}
-	waitForSocketError(t, logs, DNSTransportTCP, 10*time.Second, atCap)
-	waitForSocketError(t, logs, DNSTransportUDP, 10*time.Second, atCap)
+	waitForSocketError(t, logs, DNSTransportTCP, 10*time.Second, isCappedDNSRetry)
+	waitForSocketError(t, logs, DNSTransportUDP, 10*time.Second, isCappedDNSRetry)
 
 	// Both loops now sleep for about a second. Close must not wait for it.
 	start := time.Now()
@@ -1258,5 +1254,40 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 	time.Sleep(dnsServeBackoffMax + 200*time.Millisecond)
 	if m := len(logs.socketErrorRecords(DNSTransportTCP)) + len(logs.socketErrorRecords(DNSTransportUDP)); m != n {
 		t.Fatalf("retry records after Close: %d before, %d after", n, m)
+	}
+}
+
+// The step before the cap is 640 ms, below the shortest capped delay.
+func isCappedDNSRetry(rec map[string]any) bool {
+	delay, _ := rec["retry_in"].(float64)
+	return time.Duration(delay) >= dnsServeBackoffMax*4/5
+}
+
+func TestDNSForwarderThrottlesCappedRetryLogs(t *testing.T) {
+	t.Parallel()
+
+	logs := &syncBuffer{}
+	f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(logs, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
+	defer f.Close()
+
+	if err := f.tcp.SetDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.udp.SetReadDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	transports := []DNSTransport{DNSTransportTCP, DNSTransportUDP}
+	for _, transport := range transports {
+		waitForSocketError(t, logs, transport, 10*time.Second, isCappedDNSRetry)
+	}
+	before := make(map[DNSTransport]int, len(transports))
+	for _, transport := range transports {
+		before[transport] = len(logs.socketErrorRecords(transport))
+	}
+	time.Sleep(3 * dnsServeBackoffMax)
+	for _, transport := range transports {
+		if count := len(logs.socketErrorRecords(transport)) - before[transport]; count < 1 || count > 4 {
+			t.Errorf("%s logged %d retries in three seconds at the cap, want 1 to 4", transport, count)
+		}
 	}
 }
