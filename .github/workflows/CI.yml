@@ -842,6 +842,10 @@ jobs:
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # The Turborepo remote cache step exchanges the job's OIDC token.
+      id-token: write
     env:
       E2E_TELEMETRY_DISABLED: "1"
     steps:
@@ -857,6 +861,23 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
         run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+      - name: Set up the Turbo remote cache
+        id: turbo-remote-cache
+        # Exchanges the GitHub OIDC token of this job for a short-lived Vercel
+        # Remote Cache token through the team's Turborepo CLI OIDC policy and
+        # exports TURBO_TOKEN and TURBO_TEAM to later steps. Its post step
+        # revokes the token when the job ends. GitHub gives pull requests from
+        # forks no OIDC token and the action then fails, so the step runs only
+        # for other events and same-repository pull requests, and only when
+        # the TURBO_TEAM variable is set. The remote cache is an optimization:
+        # a failed exchange (for example a Vercel outage or a policy that
+        # does not match) leaves the job on the local cache instead of
+        # failing it, and the job summary records the outcome.
+        if: ${{ vars.TURBO_TEAM != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: vercel/setup-turborepo-remote-cache-action@49d7b1b46ba4c9251e1977986bfe18336feabc8f # v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
       - name: Run e2e suites
         id: run
         env:
@@ -864,8 +885,6 @@ jobs:
           # Vercel Remote Cache for the cached dependency builds of the app
           # suites (`test:e2e` itself is uncached). Same policy as the
           # workspace-packages job: only runs on main write the remote cache.
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
         shell: bash
         run: |
@@ -916,6 +935,10 @@ jobs:
     if: needs.changes.outputs.workspace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # The Turborepo remote cache step exchanges the job's OIDC token.
+      id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -937,6 +960,23 @@ jobs:
           # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set up the Turbo remote cache
+        id: turbo-remote-cache
+        # Exchanges the GitHub OIDC token of this job for a short-lived Vercel
+        # Remote Cache token through the team's Turborepo CLI OIDC policy and
+        # exports TURBO_TOKEN and TURBO_TEAM to later steps. Its post step
+        # revokes the token when the job ends. GitHub gives pull requests from
+        # forks no OIDC token and the action then fails, so the step runs only
+        # for other events and same-repository pull requests, and only when
+        # the TURBO_TEAM variable is set. The remote cache is an optimization:
+        # a failed exchange (for example a Vercel outage or a policy that
+        # does not match) leaves the job on the local cache instead of
+        # failing it, and the job summary records the outcome.
+        if: ${{ vars.TURBO_TEAM != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: vercel/setup-turborepo-remote-cache-action@49d7b1b46ba4c9251e1977986bfe18336feabc8f # v1.1.0
+        with:
+          team: ${{ vars.TURBO_TEAM }}
       - name: Build, lint, typecheck and test workspace packages outside servers/
         # Every selected package runs: `--affected` selects no package when
         # only a root input such as `package.json`, `turbo.json` or `go.mod`
@@ -947,14 +987,12 @@ jobs:
         env:
           # Vercel Remote Cache. Runs on main read and write; every other ref
           # only reads, so a pull request cannot write artifacts that main
-          # restores. Pull requests from forks receive no secrets and fall
-          # back to the local cache. Limitation: the team-scoped Vercel token
-          # can also write, and Turbo passes TURBO_TOKEN to task processes,
-          # so only TURBO_CACHE keeps a pull request read-only. The deployment
+          # restores. Without the remote cache step, Turbo uses only the local
+          # cache. Limitation: the Turborepo CLI OIDC policy grants read and
+          # write access, and Turbo passes TURBO_TOKEN to task processes, so
+          # only TURBO_CACHE keeps a pull request read-only. The deployment
           # workflow uses no cache, so a written artifact cannot reach a
           # deployed build. See docs/repository-workflow-contract.md.
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
         run: pnpm exec turbo run build lint typecheck test --continue '--filter=!./servers/*'
       - name: Record validation result
@@ -964,8 +1002,9 @@ jobs:
           COMPARISON_BASE: ${{ needs.changes.outputs.base }}
           COMPARISON_HEAD: ${{ needs.changes.outputs.head }}
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
-          # Records only whether the token is available, never its value.
-          REMOTE_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'enabled' || 'disabled, no TURBO_TOKEN' }}
+          # The outcome of the OIDC exchange step: success, failure or
+          # skipped (fork pull request or no TURBO_TEAM variable).
+          REMOTE_CACHE: ${{ steps.turbo-remote-cache.outcome }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
