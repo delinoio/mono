@@ -245,11 +245,19 @@ describe("sign-in that fails before the redirect (real SDK)", () => {
         ).disabled,
       ).toBe(false);
 
+      const replacement = "osi_REPLACEMENT";
+      await act(async () => {
+        window.location.hash = `secret=${replacement}`;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      expect(window.location.hash).toBe("");
+      expect(pendingInvitation.read()).toBeUndefined();
+
       discoveryWorks = true;
       await click("Sign in to accept");
       await expectRedirectStarted();
       await expectAlertGone();
-      expect(pendingInvitation.read()).toBe(SECRET);
+      expect(pendingInvitation.read()).toBe(replacement);
     },
     TEST_TIMEOUT_MS,
   );

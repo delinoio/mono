@@ -24,11 +24,11 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
-// maxDatagram is the largest UDP datagram the server accepts.
-const maxDatagram = 1500
-
 // headerSize is the size of a STUN message header in bytes (RFC 8489 section 5).
 const headerSize = 20
+
+// maxDatagram is the largest UDP datagram the server accepts.
+const maxDatagram = 1500
 
 // statsInterval is how often the server logs aggregate counts.
 const statsInterval = time.Minute
@@ -75,6 +75,21 @@ func Respond(datagram []byte, src *net.UDPAddr) ([]byte, error) {
 	}
 	if req.Type != pionstun.BindingRequest {
 		return nil, errors.New("not a binding request")
+	}
+	for i, attr := range req.Attributes {
+		if attr.Type != pionstun.AttrFingerprint {
+			continue
+		}
+		// Requiring the fingerprint to be last also rejects duplicates.
+		if i != len(req.Attributes)-1 {
+			return nil, errors.New("fingerprint must be the final attribute")
+		}
+		// Pion decodes the declared message but leaves Raw sized to the
+		// datagram. Its checker locates the fingerprint from the end of Raw.
+		req.Raw = req.Raw[:headerSize+int(req.Length)]
+		if err := pionstun.Fingerprint.Check(req); err != nil {
+			return nil, err
+		}
 	}
 	// RFC 8489 section 6.3.1: a request with comprehension-required
 	// attributes that this server does not understand gets a 420 error
