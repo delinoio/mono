@@ -326,7 +326,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 }
 
 // startAgent runs the start sequence up to the first IDLE. It writes the
-// bridge_error of a failure and returns false with the exit code.
+// terminal event on failure or shutdown and returns false with the exit code.
 func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool) {
 	fail := func(kind sandcrewv1.BridgeErrorKind, message string) (ExitCode, bool) {
 		b.logger.Error("start failed", "error_kind", kind.String(), "error", message)
@@ -388,6 +388,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	info, err := a.Start(startCtx, b.cfg.Workspace)
 	cancel()
 	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
+			return b.stopAndReportExit(), false
+		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErrorMessage(err))
 	}
 	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentReady{AgentReady: &sandcrewv1.AgentReady{
@@ -470,15 +473,7 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 		case <-b.fatal:
 			return ExitEventLogFailed
 		case <-ctx.Done():
-			b.logger.Info("stopping the agent")
-			b.stopAgent()
-			select {
-			case <-b.agent.Done():
-			case <-time.After(stopTimeout):
-				b.logger.Warn("the agent did not stop in time")
-				return ExitAgentExited
-			}
-			return b.agentExited()
+			return b.stopAndReportExit()
 		case <-b.agent.Done():
 			return b.agentExited()
 		case result := <-b.turnDone:
@@ -492,6 +487,14 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 			return ExitEventLogFailed
 		}
 	}
+}
+
+func (b *Bridge) stopAndReportExit() ExitCode {
+	b.logger.Info("stopping the agent")
+	if b.stopAndWait() {
+		return b.agentExited()
+	}
+	return ExitAgentExited
 }
 
 func (b *Bridge) agentExited() ExitCode {
@@ -516,16 +519,18 @@ func (b *Bridge) stopAgent() {
 }
 
 // stopAndWait stops the agent and waits until its process ended, at most
-// stopTimeout.
-func (b *Bridge) stopAndWait() {
+// stopTimeout. It reports whether the stopped agent's exit is available.
+func (b *Bridge) stopAndWait() bool {
 	if b.agent == nil {
-		return
+		return false
 	}
 	b.stopAgent()
 	select {
 	case <-b.agent.Done():
+		return true
 	case <-time.After(stopTimeout):
 		b.logger.Warn("the agent did not stop in time")
+		return false
 	}
 }
 

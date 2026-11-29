@@ -59,6 +59,9 @@ type fakeAgent struct {
 	withoutModes  bool
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
+	// holdMethod is observed on methodHeld without sending a reply.
+	holdMethod string
+	methodHeld chan struct{}
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
@@ -231,6 +234,10 @@ func (f *fakeAgent) modeState() map[string]any {
 }
 
 func (f *fakeAgent) handle(m rpc) {
+	if m.Method == f.holdMethod {
+		close(f.methodHeld)
+		return
+	}
 	switch m.Method {
 	case "initialize":
 		f.reply(m.ID, map[string]any{
