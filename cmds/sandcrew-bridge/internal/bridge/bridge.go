@@ -313,7 +313,9 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 
 	if b.inbox, err = inbox.New(filepath.Join(b.cfg.StateDir, InboxDirName)); err != nil {
 		b.logger.Error("inbox unusable", "error", err)
-		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the inbox directory cannot be created")
+		if !b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the inbox directory cannot be created") {
+			return ExitEventLogFailed
+		}
 		return ExitStartFailed
 	}
 	b.mu.Lock()

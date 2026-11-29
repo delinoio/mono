@@ -1114,6 +1114,58 @@ func (f *failingFile) Write(p []byte) (int, error) {
 func (f *failingFile) Sync() error  { return f.file.Sync() }
 func (f *failingFile) Close() error { return f.file.Close() }
 
+func TestInboxSetupFailure(t *testing.T) {
+	t.Parallel()
+	startupEvents := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed"}
+	cases := []struct {
+		name string
+		fail bool
+		code ExitCode
+		kind sandcrewv1.BridgeErrorKind
+	}{
+		{"working event log", false, ExitStartFailed, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED},
+		{"failed event log", true, ExitEventLogFailed, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			if err := os.WriteFile(filepath.Join(h.stateDir, InboxDirName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.fail {
+				h.cfg.OpenEventLog = func(path string) (eventlog.File, error) {
+					f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+					if err != nil {
+						return nil, err
+					}
+					return &failingFile{file: f, limit: len(startupEvents)}, nil
+				}
+			}
+			h.agent.killDelay = 100 * time.Millisecond
+			h.run()
+			if code := h.wait(); code != tc.code {
+				t.Fatalf("exit code %d, want %d", code, tc.code)
+			}
+			select {
+			case <-h.agent.exited:
+			default:
+				t.Fatal("Run returned before the agent process ended")
+			}
+			events := h.events()
+			if got := kinds(events); !slices.Equal(got, append(slices.Clone(startupEvents), "bridge_error")) {
+				t.Fatalf("events %v, want startup events followed by bridge_error", got)
+			}
+			if kind := events[len(startupEvents)].GetBridgeError().GetKind(); kind != tc.kind {
+				t.Fatalf("bridge_error kind %s, want %s", kind, tc.kind)
+			}
+			if !tc.fail {
+				h.checkLog()
+			}
+		})
+	}
+}
+
 func TestEventLogFailureStopsTheBridge(t *testing.T) {
 	h := newHarness(t)
 	var file *failingFile
