@@ -54,6 +54,20 @@ type hookRequest struct {
 	WorkOrder string `json:"work_order"`
 }
 
+// identityRejection returns a diagnostic safe to report without request data.
+func (req *hookRequest) identityRejection() string {
+	switch {
+	case !orderIDPattern.MatchString(req.OrderID):
+		return "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID"
+	case req.SessionID == "":
+		// SandRun runs its orchestrators with --min-idle 0.
+		return "SandRun serves only session spawn requests; pre-warming runners are not supported"
+	case !orderIDPattern.MatchString(req.SessionID):
+		return "the spawn request has no valid CLAUDE_RUNNER_SESSION_ID"
+	}
+	return ""
+}
+
 // HookResult is sandrun-api's answer to a hook.
 type HookResult string
 
@@ -119,8 +133,8 @@ func RunHook(getenv func(string) string, arg0 string, stderr io.Writer) int {
 		OrderID: getenv("CLAUDE_RUNNER_ORDER_ID"), SessionID: getenv("CLAUDE_RUNNER_SESSION_ID"), SessionUUID: getenv("CLAUDE_RUNNER_SESSION_UUID"),
 		Attempt: getenv("CLAUDE_RUNNER_ATTEMPT"), SpawnReason: getenv("CLAUDE_RUNNER_SPAWN_REASON"),
 	}
-	if req.OrderID == "" {
-		return fail(HookReject.ExitCode(), "CLAUDE_RUNNER_ORDER_ID is not set; start this hook only from a Claude Code orchestrator")
+	if message := req.identityRejection(); message != "" {
+		return fail(HookReject.ExitCode(), "%s", message)
 	}
 	file := getenv("CLAUDE_RUNNER_WORK_ORDER_FILE")
 	if file == "" {

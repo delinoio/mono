@@ -404,16 +404,10 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 		w.Logger.LogAttrs(ctx, level, "claude_spawn_request", append(attrs, slog.String("result", string(r)), slog.String("request_id", requestID))...)
 		return hookReply{Result: r, Message: msg}
 	}
-	switch {
-	case !orderIDPattern.MatchString(req.OrderID):
-		return reply(HookReject, "", "the spawn request has no valid CLAUDE_RUNNER_ORDER_ID")
-	case req.SessionID == "":
-		// Pre-warming requests (--min-idle) have no session; SandRun runs its
-		// orchestrators with --min-idle 0 and serves only session requests.
-		return reply(HookReject, "", "SandRun serves only session spawn requests; pre-warming runners are not supported")
-	case !orderIDPattern.MatchString(req.SessionID):
-		return reply(HookReject, "", "the spawn request has no valid CLAUDE_RUNNER_SESSION_ID")
-	case req.WorkOrder == "" || len(req.WorkOrder) > maxWorkOrderBytes:
+	if message := req.identityRejection(); message != "" {
+		return reply(HookReject, "", message)
+	}
+	if req.WorkOrder == "" || len(req.WorkOrder) > maxWorkOrderBytes {
 		return reply(HookRetry, "", "the spawn request has no usable work order")
 	}
 	svc := v.hub.Service()
