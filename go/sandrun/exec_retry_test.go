@@ -74,14 +74,19 @@ func (f *execRetryFixture) AttachDevSessionExec(ctx context.Context, req *connec
 	})
 }
 
+// newExecRetryFixture returns a client whose requests the fixture serves
+// over an in-memory network. A test with real-time budgets runs in a
+// synctest bubble, where the in-memory network keeps connection setup and
+// scheduling out of the budgets.
 func newExecRetryFixture(t *testing.T, step execRetryStep) (*Client, *execRetryFixture) {
 	t.Helper()
 	f := &execRetryFixture{step: step}
 	_, handler := sandrunv1connect.NewDevSessionServiceHandler(f)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
 	logger := slog.New(slog.NewJSONHandler(&f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	c, err := New(Options{BaseURL: srv.URL, HTTPClient: srv.Client(), APIKey: sandruntest.DefaultAPIKey, Logger: logger})
+	c, err := New(Options{
+		BaseURL: "http://sandrun.test", HTTPClient: synctestHTTPClient(t, handler),
+		APIKey: sandruntest.DefaultAPIKey, Logger: logger,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -578,42 +583,47 @@ func TestExecRetryHealthyIdleRotation(t *testing.T) {
 		{name: "idle after keepalive", wantDelays: []time.Duration{25 * time.Millisecond}},
 		{name: "late first keepalive", lateKeepalive: true, wantDelays: []time.Duration{25 * time.Millisecond, 50 * time.Millisecond}},
 	} {
+		// The late keepalive starts a recovery window of one budget, and the
+		// next two attaches and their 75ms of backoff must end in it. Fake
+		// time keeps the RPC round trips out of that window.
 		t.Run(tc.name, func(t *testing.T) {
-			c, f := newExecRetryFixture(t, func(ctx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
-				switch index {
-				case 0:
-					return send(retryStarted)
-				case 1:
-					if !tc.lateKeepalive {
-						if err := send(retryKeepalive); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newExecRetryFixture(t, func(ctx context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+					switch index {
+					case 0:
+						return send(retryStarted)
+					case 1:
+						if !tc.lateKeepalive {
+							if err := send(retryKeepalive); err != nil {
+								return err
+							}
+						}
+						if err := sleep(ctx, budget+100*time.Millisecond); err != nil {
 							return err
 						}
+						return send(retryKeepalive)
+					case 2:
+						return execRetryUnavailable()
+					default:
+						return send(retryExited)
 					}
-					if err := sleep(ctx, budget+100*time.Millisecond); err != nil {
-						return err
-					}
-					return send(retryKeepalive)
-				case 2:
-					return execRetryUnavailable()
-				default:
-					return send(retryExited)
+				})
+				c.timing.retryBudget = budget
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
+				if err != nil || res.Kind != ExecResultExited {
+					t.Fatalf("result = %+v, error = %v", res, err)
+				}
+				delays := f.delays(t)
+				t.Logf("planned delays = %v", delays)
+				if len(delays) != len(tc.wantDelays) {
+					t.Fatalf("delays = %v, want %v before jitter", delays, tc.wantDelays)
+				}
+				for i, want := range tc.wantDelays {
+					requireExecRetryDelay(t, delays[i], want)
 				}
 			})
-			c.timing.retryBudget = budget
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			res, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
-			if err != nil || res.Kind != ExecResultExited {
-				t.Fatalf("result = %+v, error = %v", res, err)
-			}
-			delays := f.delays(t)
-			t.Logf("planned delays = %v", delays)
-			if len(delays) != len(tc.wantDelays) {
-				t.Fatalf("delays = %v, want %v before jitter", delays, tc.wantDelays)
-			}
-			for i, want := range tc.wantDelays {
-				requireExecRetryDelay(t, delays[i], want)
-			}
 		})
 	}
 }
