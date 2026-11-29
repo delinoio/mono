@@ -18,7 +18,7 @@ import {
   NumberInputIncrement,
   NumberInput as NumberInputRoot,
 } from "@ui-sdk/react/number-input";
-import { useEffect, useImperativeHandle, useRef } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import type * as React from "react";
 import { mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
@@ -222,20 +222,20 @@ export function NumberInput({
     return () =>
       input.removeEventListener("beforeinput", allowNegativeDraft, true);
   }, [negativeDraftMin, format, locale]);
-  function checkDraft(
-    input: HTMLInputElement,
-    checkBounds = validateDraftBounds,
-  ) {
-    const inputLocale = draftLocale(input, locale);
-    const text = input.value;
-    const value = parseNumber(text, inputLocale);
-    return (
-      (checkBounds &&
-        text.trim() !== "" &&
-        (value === null || isOutsideBounds(value, min, max))) ||
-      hasFraction(text, value, inputLocale)
-    );
-  }
+  const checkDraft = useCallback(
+    (input: HTMLInputElement, checkBounds = validateDraftBounds) => {
+      const inputLocale = draftLocale(input, locale);
+      const text = input.value;
+      const value = parseNumber(text, inputLocale);
+      return (
+        (checkBounds &&
+          text.trim() !== "" &&
+          (value === null || isOutsideBounds(value, min, max))) ||
+        hasFraction(text, value, inputLocale)
+      );
+    },
+    [locale, min, max, validateDraftBounds],
+  );
   useImperativeHandle(
     draftRef,
     () => ({
@@ -250,7 +250,7 @@ export function NumberInput({
       isInvalid: () =>
         inputRef.current !== null && checkDraft(inputRef.current),
     }),
-    [draftMin, locale],
+    [checkDraft, draftMin, locale],
   );
   useImperativeHandle(
     integerBoundsDraftRef,

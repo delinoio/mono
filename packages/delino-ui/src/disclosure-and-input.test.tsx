@@ -1538,6 +1538,101 @@ describe("NumberInput", () => {
     },
   );
 
+  test("checks drafts against the current maximum without replacing the input", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const onDraftChange = rs.fn();
+    const field = (max: number) => (
+      <NumberInput
+        label="Tickets"
+        defaultValue={3}
+        min={1}
+        max={max}
+        draftRef={draftRef}
+        validateDraftBounds
+        onDraftChange={onDraftChange}
+      />
+    );
+    const { rerender } = render(field(10));
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () => input.focus());
+    rerender(field(5));
+    expect(screen.getByRole("textbox", { name: "Tickets" })).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(onDraftChange).not.toHaveBeenCalled();
+
+    await act(async () => fireEvent.input(input, { target: { value: "7" } }));
+    expect(onDraftChange).toHaveBeenLastCalledWith(true);
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+    expect(input.value).toBe("7");
+    await act(async () => input.blur());
+    expect(input.value).toBe("7");
+
+    for (const value of ["5", ""]) {
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(onDraftChange).toHaveBeenLastCalledWith(false);
+      expect(draftRef.current?.isInvalid()).toBe(false);
+    }
+    expect(onDraftChange.mock.calls).toEqual([[true], [false], [false]]);
+  });
+
+  test("updates bounds validation independently of below-minimum preservation", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const onDraftChange = rs.fn();
+    const field = (validateDraftBounds: boolean, min = 2, locale = "en-US") => (
+      <NumberInput
+        label="Tickets"
+        defaultValue={3}
+        min={min}
+        max={5}
+        locale={locale}
+        draftRef={draftRef}
+        preserveBelowMin
+        validateDraftBounds={validateDraftBounds}
+        onDraftChange={onDraftChange}
+      />
+    );
+    const { rerender } = render(field(false));
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () => input.focus());
+
+    const check = async (value: string, invalid: boolean) => {
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(onDraftChange).toHaveBeenLastCalledWith(invalid);
+      expect(draftRef.current?.isInvalid()).toBe(invalid);
+    };
+
+    await check("7", false);
+    rerender(field(true));
+    expect(document.activeElement).toBe(input);
+    expect(onDraftChange).toHaveBeenCalledTimes(1);
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    await check("1", true);
+    rerender(field(true, 1));
+    expect(draftRef.current?.isInvalid()).toBe(false);
+    await check("2", false);
+    rerender(field(false, 2, "de-DE"));
+    await check("2,5", true);
+    expect(draftRef.current?.hasFraction()).toBe(true);
+    await check("7", false);
+    await check("1", false);
+    expect(draftRef.current?.valueBelowMin()).toBe(1);
+    await act(async () => input.blur());
+    expect(input.value).toBe("1");
+    expect(onDraftChange.mock.calls).toEqual([
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+      [false],
+    ]);
+  });
+
   test("preserves drafts outside the bounds only when bounds validation is enabled", async () => {
     const draftRef = createRef<NumberInputDraft>();
     const { rerender } = render(
