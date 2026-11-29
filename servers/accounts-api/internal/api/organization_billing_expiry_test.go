@@ -41,19 +41,7 @@ func TestGetOrganizationBillingRefreshesExpiredCredit(t *testing.T) {
 			}
 			beforeBalance := 10 * usd
 			if tc.hasTopUp {
-				env.Clock.Advance(time.Hour)
-				if _, err := env.Credit(f.Owner.ID).CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
-					BillingAccountId: f.AccountID, IdempotencyKey: newKey(t), AmountUsdMicros: 25 * usd,
-				})); err != nil {
-					t.Fatal(err)
-				}
-				charge := env.Paddle.Charges()[0]
-				if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-					ID: env.Paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-					TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500, TaxCents: 250,
-				})); code != http.StatusOK {
-					t.Fatalf("top-up webhook status = %d", code)
-				}
+				addLaterTopUp(t, env, f)
 				beforeBalance += 25 * usd
 			}
 
@@ -129,6 +117,137 @@ func TestGetOrganizationBillingRefreshesExpiredCredit(t *testing.T) {
 				t.Fatalf("at suspension = %v", suspended)
 			}
 		})
+	}
+}
+
+// Each case starts a new Accounts HTTP server with a fresh PostgreSQL database
+// and no worker. Only the selected RPC can record the transition at expiry.
+func TestStatusReadersRefreshExpiredCredit(t *testing.T) {
+	t.Parallel()
+	for _, reader := range []string{"full poll", "incremental poll", "usage replay", "member list"} {
+		t.Run(reader, func(t *testing.T) {
+			for _, credit := range []string{"last grant expires", "another grant remains"} {
+				t.Run(credit, func(t *testing.T) {
+					testStatusReaderAtExpiry(t, reader, credit == "another grant remains")
+				})
+			}
+		})
+	}
+}
+
+func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
+	t.Helper()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	org := newOrg(t)
+	before := link(t, env, f.AccountID, org, f.Owner.ID, "Expiring credit").GetStatus()
+	env.Clock.Advance(15 * time.Minute)
+	usage := report(org, meterEgress, window(env.Clock.Now()).Add(-billing.WindowLength), 1, usd)
+	first := reportUsage(t, env.Service(), usage).GetResults()[0]
+	if first.GetLedgerEntryId() == "" || first.GetBillingAccountId() != f.AccountID || before.GetStatus() != allowed {
+		t.Fatalf("before expiry: status = %v, usage = %v", before, first)
+	}
+	if hasTopUp {
+		addLaterTopUp(t, env, f)
+	}
+
+	var expires time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants
+		WHERE billing_account_id = $1 AND source = 'subscription_credit'`, f.AccountID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	env.Clock.Advance(expires.Sub(env.Clock.Now()) - time.Millisecond)
+
+	var statuses []*accountsv1.OrganizationBillingStatus
+	switch reader {
+	case "full poll", "incremental poll":
+		var cursor int64
+		if reader == "incremental poll" {
+			cursor = before.GetSequence()
+		}
+		page := poll(t, env, cursor, 1)
+		statuses = page.GetStatuses()
+		next := cursor
+		if len(statuses) == 1 {
+			next = statuses[0].GetSequence()
+		}
+		if page.GetNextSequence() != next {
+			t.Fatalf("poll cursor = %d, want %d", page.GetNextSequence(), next)
+		}
+		if tail := poll(t, env, next, 1); len(tail.GetStatuses()) != 0 || tail.GetNextSequence() != next {
+			t.Fatalf("poll after page = %v, want empty with cursor %d", tail, next)
+		}
+	case "usage replay":
+		replay := reportUsage(t, env.Service(), usage)
+		want := proto.CloneOf(first)
+		want.Duplicate = true
+		if results := replay.GetResults(); len(results) != 1 || !proto.Equal(results[0], want) {
+			t.Fatalf("replay results = %v, want %v", results, want)
+		}
+		statuses = replay.GetStatuses()
+	case "member list":
+		resp, err := env.BillingUsage(f.Viewer.ID).ListLinkedOrganizations(ctx(), connect.NewRequest(&accountsv1.ListLinkedOrganizationsRequest{
+			BillingAccountId: f.AccountID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if links := resp.Msg.GetLinkedOrganizations(); len(links) == 1 {
+			statuses = append(statuses, links[0].GetStatus())
+		}
+	}
+
+	persisted, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+	if err != nil || !found {
+		t.Fatalf("read stored status: found = %t, err = %v", found, err)
+	}
+	if hasTopUp {
+		if !proto.Equal(persisted.Proto(), before) {
+			t.Fatalf("stored status with remaining credit = %v, want %v", persisted.Proto(), before)
+		}
+	} else if persisted.Status != billing.StatusBlocked || persisted.Reason != billing.ReasonNonPositiveBalance ||
+		persisted.Sequence <= before.GetSequence() || persisted.LastAllowedSequence != before.GetLastAllowedSequence() ||
+		persisted.BlockedSince == nil || persisted.BlockedSince.Before(expires) || persisted.SuspendTime == nil ||
+		!persisted.SuspendTime.Equal(persisted.BlockedSince.Add(billing.SuspendAfter)) {
+		t.Fatalf("at expiry = %v, want persisted block with fresh sequence and three-day grace period", persisted.Proto())
+	}
+	if hasTopUp && reader == "incremental poll" {
+		if len(statuses) != 0 {
+			t.Fatalf("incremental poll with remaining credit = %v, want no changes", statuses)
+		}
+	} else if len(statuses) != 1 || !proto.Equal(statuses[0], persisted.Proto()) {
+		t.Fatalf("returned statuses = %v, want %v", statuses, persisted.Proto())
+	}
+	if n := usageReportCount(t, env); n != 1 {
+		t.Fatalf("stored usage reports = %d, want 1", n)
+	}
+	var usageCount, expiryCount int
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FILTER (WHERE kind = 'usage'), count(*) FILTER (WHERE kind = 'expiry')
+		FROM ledger_entries WHERE billing_account_id = $1`, f.AccountID).Scan(&usageCount, &expiryCount); err != nil {
+		t.Fatal(err)
+	}
+	if usageCount != 1 || expiryCount != 0 {
+		t.Fatalf("ledger has %d usage and %d expiry entries, want 1 usage and 0 expiry", usageCount, expiryCount)
+	}
+	t.Logf("stored status %s (%s), sequence %d to %d, %d usage and %d expiry entries",
+		persisted.Status, persisted.Reason, before.GetSequence(), persisted.Sequence, usageCount, expiryCount)
+}
+
+func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {
+	t.Helper()
+	env.Clock.Advance(time.Hour)
+	if _, err := env.Credit(f.Owner.ID).CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+		BillingAccountId: f.AccountID, IdempotencyKey: newKey(t), AmountUsdMicros: 25 * usd,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	charge := env.Paddle.Charges()[0]
+	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
+		ID: env.Paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
+		TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500, TaxCents: 250,
+	})); code != http.StatusOK {
+		t.Fatalf("top-up webhook status = %d", code)
 	}
 }
 

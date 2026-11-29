@@ -349,16 +349,15 @@ type SuspendFilter struct {
 	BillingAccountIDs []string
 }
 
-// suspendBatchSize is the number of billing accounts that SuspendDue selects
-// and recomputes in one batch.
-const suspendBatchSize = 100
+// statusRefreshBatchSize is the maximum number of accounts selected at once.
+const statusRefreshBatchSize = 100
 
 // SuspendDue records the suspension of every BLOCKED link whose suspension
 // time has passed: it recomputes the statuses of their billing accounts.
 // The worker calls it for every link; reads call it for the links they
 // return, so a status is never reported BLOCKED after its suspension time.
 //
-// The due billing accounts are selected in batches of suspendBatchSize in
+// The due billing accounts are selected in batches of statusRefreshBatchSize in
 // billing account ID order, after the last account of the previous batch.
 // The cursor only moves forward, so the loop ends after at most one pass
 // over the accounts even when an account stays due after its recomputation.
@@ -373,7 +372,7 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 				AND ($2 = '' OR service = $2) AND (cardinality($3::uuid[]) = 0 OR billing_account_id = ANY($3::uuid[]))
 				AND ($4::uuid IS NULL OR billing_account_id > $4::uuid)
 			GROUP BY billing_account_id ORDER BY billing_account_id LIMIT $5`,
-			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, suspendBatchSize)
+			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, statusRefreshBatchSize)
 		if err != nil {
 			return err
 		}
@@ -388,7 +387,7 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 			}
 			processed++
 		}
-		if len(accounts) < suspendBatchSize {
+		if len(accounts) < statusRefreshBatchSize {
 			break
 		}
 		after = &accounts[len(accounts)-1]
@@ -401,6 +400,54 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 			slog.Int("batches", batches))
 	}
 	return nil
+}
+
+// refreshExpiredCredit records blocks for ALLOWED links whose usable balance
+// is no longer positive. A nil organizationIDs selects all organizations in
+// scope. Each candidate is recomputed under its account lock, so a concurrent
+// credit or expiry ledger update is reflected in the result.
+func (s *Service) refreshExpiredCredit(ctx context.Context, service string, organizationIDs []string, accountID *string) error {
+	var after *string
+	for {
+		rows, err := s.db.Pool.Query(ctx, `SELECT g.billing_account_id::text
+			FROM credit_grants g JOIN billing_accounts a USING (billing_account_id)
+			WHERE a.delete_time IS NULL AND g.remaining_usd_micros > 0 AND g.expire_time <= $1
+				AND ($2::uuid IS NULL OR g.billing_account_id = $2)
+				AND ($3::uuid IS NULL OR g.billing_account_id > $3)
+				AND EXISTS (
+					SELECT 1 FROM organization_links l
+					WHERE l.billing_account_id = g.billing_account_id
+						AND l.unlink_time IS NULL AND l.billing_status = 'allowed'
+						AND ($4 = '' OR l.service = $4)
+						AND ($5::text[] IS NULL OR l.organization_id = ANY($5))
+				)
+			GROUP BY g.billing_account_id, a.balance_usd_micros
+			HAVING SUM(g.remaining_usd_micros) >= a.balance_usd_micros
+			ORDER BY g.billing_account_id LIMIT $6`,
+			s.timestamp(), accountID, after, service, organizationIDs, statusRefreshBatchSize)
+		if err != nil {
+			return err
+		}
+		accounts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, id := range accounts {
+			if err := s.SyncAccount(ctx, id); err != nil {
+				return err
+			}
+		}
+		if len(accounts) == 0 && after == nil {
+			return nil
+		}
+		if len(accounts) < statusRefreshBatchSize {
+			// A grant can expire while the sweep waits for a lock. Check
+			// the scope again, including accounts behind the batch cursor.
+			after = nil
+			continue
+		}
+		after = &accounts[len(accounts)-1]
+	}
 }
 
 func nonNilIDs(ids []string) []string {
@@ -423,10 +470,13 @@ func CurrentStatus(ctx context.Context, q db.Querier, service, organizationID st
 
 // CurrentStatuses returns the statuses of the current links of the
 // organizations of the service, ordered by organization ID. Organizations
-// without a link are left out. Due suspensions are recorded first.
+// without a link are left out. Expiry blocks and due suspensions are recorded first.
 func (s *Service) CurrentStatuses(ctx context.Context, service string, organizationIDs []string) ([]OrganizationStatus, error) {
 	for {
 		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := s.refreshExpiredCredit(ctx, service, nonNilIDs(organizationIDs), nil); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
@@ -534,14 +584,19 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 }
 
 // ListStatusChanges returns up to limit current statuses of the service with
-// a sequence greater than after, in sequence order. Due suspensions of the
-// service are recorded first.
+// a sequence greater than after, in sequence order. Expiry blocks and due
+// suspensions of the service are recorded first.
 func (s *Service) ListStatusChanges(ctx context.Context, service string, after int64, limit int) ([]OrganizationStatus, error) {
 	if err := s.SuspendDue(ctx, SuspendFilter{Service: service}); err != nil {
 		return nil, err
 	}
 	for {
 		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// A stale ALLOWED link can be behind the cursor. Refresh the
+		// service before selecting the page so its new sequence is visible.
+		if err := s.refreshExpiredCredit(ctx, service, nil, nil); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
@@ -606,8 +661,8 @@ func LockAccount(ctx context.Context, tx pgx.Tx, accountID string) error {
 	return err
 }
 
-// LinkedOrganizations records due suspensions for the billing account and
-// returns up to limit current links in link order (link time, then link ID).
+// LinkedOrganizations records expiry blocks and due suspensions for the billing
+// account and returns up to limit current links in link order (link time, then link ID).
 // When after is true, the page starts after (afterTime, afterID).
 func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, afterTime time.Time, afterID string, after bool, limit int) ([]OrganizationStatus, error) {
 	if err := s.SuspendDue(ctx, SuspendFilter{BillingAccountIDs: []string{accountID}}); err != nil {
@@ -615,6 +670,9 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 	}
 	for {
 		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := s.refreshExpiredCredit(ctx, "", nil, &accountID); err != nil {
 			return nil, err
 		}
 		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l

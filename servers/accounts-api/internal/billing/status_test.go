@@ -323,7 +323,7 @@ func TestListStatusChangesSuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	t.Parallel()
 	// 101 accounts take two batches, 100 exactly one full batch and a second
 	// empty query, and 250 three batches.
-	for _, n := range []int{100, suspendBatchSize + 1, 250} {
+	for _, n := range []int{100, statusRefreshBatchSize + 1, 250} {
 		t.Run(fmt.Sprintf("%d accounts", n), func(t *testing.T) {
 			f := newFixture(t)
 			_, orgs := f.dueLinks(n)
@@ -361,7 +361,7 @@ func TestSuspendDueFiltersStillSelectOnlyMatchingLinks(t *testing.T) {
 	t.Parallel()
 	const (
 		sandRunLinks = 5
-		ownsandLinks = suspendBatchSize + 3
+		ownsandLinks = statusRefreshBatchSize + 3
 	)
 	f := newFixture(t)
 	accounts, orgs := f.dueLinks(ownsandLinks + sandRunLinks)
@@ -413,7 +413,7 @@ func TestSuspendDueFiltersStillSelectOnlyMatchingLinks(t *testing.T) {
 	f.wantStatus(ownsand[2].org, StatusBlocked, ReasonNoActiveSubscription)
 
 	// A service filter suspends the 101 remaining ownsand links, more than
-	// one batch of suspendBatchSize accounts, and leaves the other SandRun
+	// one batch of statusRefreshBatchSize accounts, and leaves the other SandRun
 	// links blocked.
 	logs := f.captureLogs()
 	if err := f.s.SuspendDue(ctx(), SuspendFilter{Service: "ownsand"}); err != nil {
