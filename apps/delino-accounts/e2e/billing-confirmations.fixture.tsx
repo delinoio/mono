@@ -24,6 +24,7 @@ import {
   ACCOUNT_ID,
   addBillingAccounts,
   ADMIN,
+  addBillingAccounts,
   createFakeApi,
   OWNER,
   VIEWER,
@@ -71,7 +72,7 @@ const checkout =
 const openedTransactions: string[] = [];
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
-const scriptReady = deferred<HTMLScriptElement>();
+let scriptReady = deferred<HTMLScriptElement>();
 let holdFirstStart = holdStage === "response";
 let paddleEvent: ((event: { name: string }) => void) | undefined;
 const transport: Transport = {
@@ -94,9 +95,18 @@ const transport: Transport = {
 };
 if (checkout !== undefined) {
   api.accounts.get(ACCOUNT_ID)!.subscription = {
-    status: SubscriptionStatus.NONE,
+    status: params.has("pending")
+      ? SubscriptionStatus.PENDING
+      : SubscriptionStatus.NONE,
     cancelAtPeriodEnd: false,
   };
+  if (params.has("second-account")) {
+    addBillingAccounts(api, 1);
+    for (const [id, account] of api.accounts) {
+      if (id !== ACCOUNT_ID)
+        account.subscription.status = SubscriptionStatus.NONE;
+    }
+  }
   const appendChild = document.head.appendChild.bind(document.head);
   document.head.appendChild = function <T extends Node>(node: T): T {
     if (
@@ -157,6 +167,19 @@ const fixture = {
       },
     });
     script.dispatchEvent(new Event("load"));
+  },
+  async failPaddle() {
+    const script = await scriptReady.promise;
+    scriptReady = deferred<HTMLScriptElement>();
+    script.dispatchEvent(new Event("error"));
+  },
+  failNextSubscriptionStart() {
+    deferNextCall(api, "StartSubscription").fail(
+      new ConnectError("down", Code.Unavailable),
+    );
+  },
+  closeCheckout() {
+    paddleEvent?.({ name: "checkout.closed" });
   },
   completeCheckout() {
     paddleEvent?.({ name: "checkout.completed" });
