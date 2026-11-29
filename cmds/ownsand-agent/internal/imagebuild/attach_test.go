@@ -8,8 +8,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -258,6 +261,93 @@ func TestWithAttachedDiskNoDetachWithoutAttach(t *testing.T) {
 	f = &fakeHdiutil{attachOut: "<plist><dict/></plist>"}
 	if err := withAttachedDisk(context.Background(), f.run, "/build/disk.img", discardLogger(), func(string) error { return nil }); err == nil || len(f.detaches()) != 0 {
 		t.Fatalf("err = %v, detaches = %v", err, f.detaches())
+	}
+}
+
+func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a Unix shell")
+	}
+
+	dir := t.TempDir()
+	disk := filepath.Join(dir, "disk.img")
+	ready := filepath.Join(dir, "ready")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := os.Stat(ready); err == nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	const device = "/dev/disk4"
+	detachErr := errors.New("disk busy")
+	var calls [][]string
+	run := func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		switch args[0] {
+		case "attach":
+			return runHostTool(ctx, "/bin/sh", "-c", `printf '%s' "$1"; printf '%s' 'attach diagnostic' >&2; : > "$2"; exec sleep 60`, "attach-fixture", attachPlist[:disk4EntryEnd], ready)
+		case "info":
+			return []byte(diskInfoPlist(disk, device)), nil
+		case "detach":
+			return nil, detachErr
+		default:
+			t.Fatalf("unexpected host arguments %v", args)
+			return nil, nil
+		}
+	}
+	err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
+		t.Fatal("use called after a failed attach")
+		return nil
+	})
+
+	var exitErr *exec.ExitError
+	if !errors.Is(err, context.Canceled) || !errors.As(err, &exitErr) || exitErr.ExitCode() != -1 {
+		t.Fatalf("error = %v, want cancellation and a killed subprocess", err)
+	}
+	if !errors.Is(err, detachErr) || !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), "attach diagnostic") {
+		t.Fatalf("error = %v, want the attach diagnostic and detach failure", err)
+	}
+	wantCalls := [][]string{
+		{"attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nomount", "-plist", disk},
+		{"info", "-plist"},
+		{"detach", device},
+		{"info", "-plist"},
+		{"detach", "-force", device},
+	}
+	if !reflect.DeepEqual(calls, wantCalls) {
+		t.Fatalf("cleanup calls = %v, want %v", calls, wantCalls)
+	}
+}
+
+func TestRunHostToolPreservesOrdinaryFailure(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a Unix shell")
+	}
+
+	out, err := runHostTool(t.Context(), "/bin/sh", "-c", "printf stdout; printf stderr >&2; exit 7")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 || !strings.Contains(err.Error(), "stderr") {
+		t.Fatalf("error = %v, want exit status 7 and stderr", err)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ordinary failure has a context error: %v", err)
+	}
+	if string(out) != "stdout" {
+		t.Fatalf("stdout = %q, want stdout", out)
 	}
 }
 

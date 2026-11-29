@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"google.golang.org/protobuf/proto"
@@ -285,7 +286,7 @@ func TestDevSessionEnds(t *testing.T) {
 	// the sandbox and returns the session to the queue; the third one fails it.
 	windowsProfile := devProfileProto("windows-dev", 0, 0)
 	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	w.useFakeWindowsTemplate(windowsProfile)
 	windowsProfile.WorkspacePath = `C:\work`
 	windowsProfileID := w.createProfile(t, windowsProfile)
 	failPreparation := make(chan struct{})
@@ -1134,7 +1135,7 @@ func TestDevSessionWindowsUNCPaths(t *testing.T) {
 	const workspace = `C:\work`
 	profile := devProfileProto("windows-dev", 0, 0)
 	profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: profile.GuestOs}
+	w.useFakeWindowsTemplate(profile)
 	profile.WorkspacePath = workspace
 	owner := w.env.User(w.org.Member)
 	session := w.createSession(t, owner, w.createProfile(t, profile))
@@ -1425,6 +1426,20 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+
+	// The fixture transaction and the blocked RPC can fill the application pool.
+	observer, err := pgx.ConnectConfig(ctx, w.env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL lock observer: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelClose()
+		if err := observer.Close(closeCtx); err != nil {
+			t.Errorf("close PostgreSQL lock observer: %v", err)
+		}
+	})
+
 	tx, err := w.env.DB.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1457,7 +1472,7 @@ func TestCreateDevSessionDuringProfileDeletion(t *testing.T) {
 		case <-ticker.C:
 		}
 		// Check which statement is blocked to verify the shared lock itself.
-		if err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (
+		if err := observer.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database()
 			  AND query LIKE 'SELECT 1 FROM runner_profiles WHERE % FOR SHARE'

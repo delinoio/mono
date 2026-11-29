@@ -113,5 +113,10 @@ func tryLockFile(f *os.File) (bool, error) {
 }
 
 func closeStateLockFile(f *os.File) {
+	// A child between fork and exec can still hold the open file
+	// description. Unlock it explicitly before closing our descriptor.
+	fd := int(f.Fd())
+	for errors.Is(syscall.Flock(fd, syscall.LOCK_UN), syscall.EINTR) {
+	}
 	_ = f.Close()
 }

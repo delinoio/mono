@@ -474,12 +474,42 @@ test("--write-manifest records a deliberate correction and the check then passes
   assert.equal(f.read(LockFile), lock);
 });
 
-test("an unknown argument exits with status 2", () => {
-  const result = spawnSync(process.execPath, [script, "--bogus"], {
+test("the command line accepts an inline root and writes the manifest", (t) => {
+  const f = fixture(t);
+  f.remove(ManifestFile);
+  const write = spawnSync(
+    process.execPath,
+    [script, "--write-manifest", `--root=${f.root}`],
+    { encoding: "utf8" },
+  );
+  assert.equal(write.status, 0, write.stderr);
+  assert.match(write.stdout, /^imported_skills_manifest_written /u);
+
+  const verify = spawnSync(process.execPath, [script, `--root=${f.root}`], {
     encoding: "utf8",
   });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /imported_skills_error/u);
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.equal(verify.stdout, "imported_skills_ok\n");
+});
+
+test("invalid command-line arguments exit with one usage error", async (t) => {
+  for (const args of [
+    ["--bogus"],
+    ["--"],
+    ["extra"],
+    ["--root"],
+    ["--root", "--write-manifest"],
+    ["--write-manifest=1"],
+  ]) {
+    await t.test(JSON.stringify(args), () => {
+      const result = spawnSync(process.execPath, [script, ...args], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^imported_skills_error [^\r\n]+\n$/u);
+    });
+  }
 });
 
 test("the repository copy test reads the checked-in tree unchanged", (t) => {

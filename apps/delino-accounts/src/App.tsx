@@ -4,7 +4,13 @@ import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { createApiTransport, createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
@@ -13,7 +19,11 @@ import {
   useAuth,
 } from "./auth.tsx";
 import { Page } from "./components/shell.tsx";
-import { PageHeader, SignInFailureNotice } from "./components/ui.tsx";
+import {
+  PageHeader,
+  SignInFailureNotice,
+  SignInUnavailableNotice,
+} from "./components/ui.tsx";
 import type { AccountsConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
@@ -154,6 +164,9 @@ function Routes({ config }: { config: AccountsConfig }) {
   const { t } = useI18n();
   const configured = config.logto !== undefined;
   if (route.id === RouteId.Callback) {
+    if (auth.storageUnavailable) {
+      return <StorageUnavailableCallback />;
+    }
     // Without a Logto registration there is no provider for the Logto
     // callback hook. Show the notice instead.
     return config.logto !== undefined ? (
@@ -198,6 +211,13 @@ function Routes({ config }: { config: AccountsConfig }) {
   }
 }
 
+function StorageUnavailableCallback() {
+  useEffect(() => {
+    pendingInvitation.clear();
+  }, []);
+  return <SignIn configured={false} />;
+}
+
 function SignIn({ configured }: { configured: boolean }) {
   const auth = useAuth();
   const { t } = useI18n();
@@ -207,15 +227,18 @@ function SignIn({ configured }: { configured: boolean }) {
         title={t("signIn.title")}
         description={t("signIn.description")}
       />
-      {configured ? (
+      {configured && !auth.storageUnavailable ? (
         <>
-          <Button onClick={() => auth.signIn()}>
+          <Button
+            pendingAnnouncement={t("common.loading")}
+            onClick={() => auth.signIn()}
+          >
             {t("auth.signInWithDelino")}
           </Button>
           <SignInFailureNotice />
         </>
       ) : (
-        <p role="alert">{t("auth.notConfigured")}</p>
+        <SignInUnavailableNotice />
       )}
     </Page>
   );

@@ -30,9 +30,6 @@ const maxDeliveryIDLength = 100
 // installationStateTimeout leaves time for the database work within GitHub's 10-second delivery limit.
 const installationStateTimeout = 3 * time.Second
 
-// renameCleanupTimeout bounds the renamed-runner cleanup after a queued event.
-const renameCleanupTimeout = 2 * time.Minute
-
 // RunnerNamePrefix is the prefix of the GitHub runner name sandrun-<runner_id>.
 const RunnerNamePrefix = "sandrun-"
 
@@ -349,13 +346,10 @@ func (l *Layer) workflowJob(ctx context.Context, tx pgx.Tx, body []byte, o *outc
 			return o.ignore("labels match no runner profile")
 		}
 		o.requestID = req.ID
-		org, profileID, pool := inst.OrganizationID, req.ProfileID, inst.PoolKey()
-		o.after = append(o.after, func(ctx context.Context) {
-			ctx, cancel := context.WithTimeout(ctx, renameCleanupTimeout)
-			defer cancel()
-			_ = l.retireRenamed(ctx, org, profileID, pool) // Queued events try cleanup on a best-effort basis.
-		})
-		return nil
+		if req.State != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+			return nil
+		}
+		return scheduleSurplusCheck(ctx, tx, inst, req.ProfileID, false)
 	case "in_progress":
 		return l.jobInProgress(ctx, tx, inst, &ev, o)
 	case "completed":
@@ -455,10 +449,7 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO github_surplus_checks (installation_id, runner_profile_id, organization_id, generation)
-		VALUES ($1, $2, $3, $4) ON CONFLICT (installation_id, runner_profile_id)
-		DO UPDATE SET generation = EXCLUDED.generation, check_after = EXCLUDED.check_after`,
-		inst.ID, req.ProfileID, inst.OrganizationID, api.NewID()); err != nil {
+	if err := scheduleSurplusCheck(ctx, tx, inst, req.ProfileID, true); err != nil {
 		return err
 	}
 	o.after = append(o.after, func(context.Context) { l.svc.WorkChanged(inst.OrganizationID) })
@@ -529,8 +520,9 @@ func (l *Layer) retireRenamed(ctx context.Context, orgID, profileID, pool string
 
 // renamePool identifies the profile and pool used to select rename candidates.
 type renamePool struct {
-	profileID string
-	key       string
+	profileID    string
+	key          string
+	claimedLabel string // Set when a profile is trying to reuse this label.
 }
 
 // removeIdleRunner deletes a GITHUB_JOB runner of inst's pool with reason
@@ -683,7 +675,8 @@ func (l *Layer) idleRunnerRegistration(ctx context.Context, tx pgx.Tx, orgID, ru
 		// Finish retirement of this registration if GitHub already accepted
 		// removal based on a mismatch. A new registration must qualify again.
 		confirmed := removedID != 0 && reg.removed && reg.githubRunnerID == removedID
-		if !confirmed && strings.EqualFold(reg.label, label) {
+		if !confirmed && (strings.EqualFold(reg.label, label) ||
+			rename.claimedLabel != "" && !strings.EqualFold(reg.label, rename.claimedLabel)) {
 			return nil, false, nil
 		}
 	}

@@ -365,6 +365,111 @@ func TestClaudeWorkOrderExpiry(t *testing.T) {
 	}
 }
 
+func TestClaudeWorkOrderExpiryBeforePreparation(t *testing.T) {
+	t.Parallel()
+	// Keep the work order deadline within the fixture's sandbox start timeout.
+	const expectedSpawn = 30 * time.Second
+	for _, scenario := range []string{"at deadline", "after lease handover"} {
+		t.Run(scenario, func(t *testing.T) {
+			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.StartRunning = false })
+			w.guest.mu.Lock()
+			w.guest.installCode = 12
+			w.guest.mu.Unlock()
+			const order = "order-prepare-expiry"
+			if code, _ := w.proc(t).Spawn(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder}); code != 0 {
+				t.Fatal(code)
+			}
+			id := w.requestBySource(t, order).GetRequestId()
+			var runnerID, sandboxID string
+			for attempt := int32(1); attempt <= 3; attempt++ {
+				eventually(t, "the attempt binds a sandbox", func() bool {
+					r := w.request(t, id)
+					if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || r.GetStartAttempts() != attempt {
+						return false
+					}
+					runnerID = r.GetRunnerId()
+					sandboxID = w.runner(t, runnerID).GetOwnsandSandboxId()
+					return sandboxID != ""
+				})
+				if attempt < 3 {
+					w.fake.SetRunning(w.osOrg, sandboxID)
+				}
+			}
+			if len(w.storedWorkOrder(t, id)) == 0 {
+				t.Fatal("the first two attempts dropped the stored order")
+			}
+
+			ctx := t.Context()
+			if scenario == "after lease handover" {
+				// Reject the terminal commit so the next lease resumes PREPARING.
+				if _, err := w.env.DB.Pool.Exec(ctx, `
+					CREATE FUNCTION reject_terminal_request() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN
+						RAISE EXCEPTION 'injected expiry commit failure' USING ERRCODE = '40001';
+					END;
+					$$;
+					CREATE CONSTRAINT TRIGGER reject_terminal_request
+						AFTER UPDATE ON requests DEFERRABLE INITIALLY DEFERRED
+						FOR EACH ROW WHEN (NEW.end_time IS NOT NULL)
+						EXECUTE FUNCTION reject_terminal_request();`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.env.Clock.Advance(expectedSpawn)
+			w.fake.SetRunning(w.osOrg, sandboxID)
+			if scenario == "after lease handover" {
+				eventually(t, "the expiry commit is rejected", func() bool {
+					return strings.Contains(w.env.Logs.String(), "injected expiry commit failure")
+				})
+				w.env.StopBackground()
+				if r := w.runner(t, runnerID); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_PREPARING {
+					t.Fatalf("runner state after aborted expiry = %v, want PREPARING", r.GetState())
+				}
+				if r := w.request(t, id); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+					t.Fatalf("request state after aborted expiry = %v, want STARTING", r.GetState())
+				}
+				if got := w.fake.Calls("Exec"); got != 2 {
+					t.Fatalf("guest execs after aborted expiry = %d, want the two earlier installations", got)
+				}
+				if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER reject_terminal_request ON requests"); err != nil {
+					t.Fatal(err)
+				}
+				var successor layers.Layers
+				w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+					Claude: claude.Options{Start: w.orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}}, &successor))
+			}
+
+			var r *sandrunv1.Request
+			eventually(t, "the request leaves STARTING", func() bool {
+				r = w.request(t, id)
+				return r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING
+			})
+			if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED ||
+				r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT || r.GetStartAttempts() != 3 {
+				t.Fatalf("state = %v, end reason = %v, attempts = %d, want EXPIRED, MAX_QUEUE_WAIT and 3",
+					r.GetState(), r.GetEndReason(), r.GetStartAttempts())
+			}
+			var cleared bool
+			if err := w.env.DB.Pool.QueryRow(ctx, `SELECT work_order_key_id IS NULL AND work_order_ciphertext IS NULL
+				FROM requests WHERE request_id = $1`, id).Scan(&cleared); err != nil || !cleared {
+				t.Fatalf("terminal work order cleared = %v, error = %v", cleared, err)
+			}
+			eventually(t, "the expired sandbox is deleted", func() bool {
+				for _, sb := range w.fake.Sandboxes(w.osOrg) {
+					if sb.GetSandboxId() == sandboxID {
+						return sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+					}
+				}
+				return false
+			})
+			if execs, writes := w.fake.Calls("Exec"), w.fake.Calls("WriteFile"); execs != 2 || writes != 0 {
+				t.Fatalf("guest execs = %d, file writes = %d, want only the two earlier installations", execs, writes)
+			}
+		})
+	}
+}
+
 func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	const expectedSpawn = 2 * time.Minute
@@ -372,18 +477,6 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	for _, scenario := range []string{"during credential write", "during order consumption", "already consumed", "on time"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
-			allowCreate := make(chan struct{})
-			releaseCreate := sync.OnceFunc(func() { close(allowCreate) })
-			t.Cleanup(releaseCreate)
-			w.fake.SetCreateHook(func(ctx context.Context) error {
-				select {
-				case <-allowCreate:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			})
-
 			writing, allowWrite := make(chan struct{}), make(chan struct{})
 			beginWrite := sync.OnceFunc(func() { close(writing) })
 			releaseWrite := sync.OnceFunc(func() { close(allowWrite) })
@@ -406,6 +499,13 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 			}
 			req := w.requestBySource(t, order)
 			id := req.GetRequestId()
+			select {
+			case <-writing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the runner did not reach the credential write")
+			}
+			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+
 			var launches atomic.Int32
 			exec, attach := w.fake.Exec, w.fake.Attach
 			w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
@@ -422,14 +522,9 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 				}
 				return exec(ctx, sandboxID, p)
 			}, attach)
+
+			// Advance only after sandbox startup so the jump cannot trigger its timeout.
 			w.env.Clock.Advance(expectedSpawn - time.Second)
-			releaseCreate()
-			select {
-			case <-writing:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the runner did not reach the credential write")
-			}
-			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 
 			wantState := sandrunv1.RequestState_REQUEST_STATE_EXPIRED
 			wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT
@@ -716,6 +811,9 @@ func TestClaudeOrganizationDeletion(t *testing.T) {
 
 func TestClaudeOrganizationDeletionWaitsForDrainingWatcher(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	script := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(script, []byte(`#!/bin/sh
 trap '
@@ -880,6 +978,9 @@ while :; do sleep 0.02; done
 // connection near the stop deadline cannot extend shutdown.
 func TestClaudeRealProcesses(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
 	if testing.Short() {
 		t.Skip("builds the sandrun-api binary")
 	}

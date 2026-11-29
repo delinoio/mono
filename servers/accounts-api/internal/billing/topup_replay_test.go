@@ -186,6 +186,90 @@ func TestManualTopUpReplayAfterFailedPaymentIsFailedPrecondition(t *testing.T) {
 	wantConnectCode(t, "replay", f.manualTopUp(acct, topUpKey), connect.CodeFailedPrecondition)
 }
 
+func TestManualTopUpReplayAfterTimedOutPaymentFails(t *testing.T) {
+	t.Parallel()
+	for _, status := range []TopUpStatus{TopUpCharged, TopUpUnknown} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			telemetry := f.captureBillingTelemetry()
+			acct := f.account()
+			f.activate(acct)
+			outcome, errorCode := "accepted", ""
+			if status == TopUpUnknown {
+				outcome, errorCode = "unknown", "bad_gateway"
+				f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway, Code: errorCode})
+			}
+			checkUnsettledReplay := func(err error) {
+				t.Helper()
+				if status == TopUpUnknown {
+					wantConnectCode(t, "unsettled charge", err, connect.CodeUnavailable)
+				} else if err != nil {
+					t.Fatalf("accepted charge: %v", err)
+				}
+			}
+
+			acceptedAt := f.clock.Now()
+			checkUnsettledReplay(f.manualTopUp(acct, topUpKey))
+			f.timeOutTopUps()
+			wantStatuses(t, "after timeout", f.topUpStatuses(acct), "failed:timed_out")
+			checkUnsettledReplay(f.manualTopUp(acct, topUpKey))
+			charges := f.paddle.Charges()
+			if len(charges) != 1 {
+				t.Fatalf("Paddle charges before failure = %d, want 1", len(charges))
+			}
+
+			id := paddletest.ChargeTopUpID(charges[0])
+			f.clock.Advance(time.Minute)
+			data := paddletest.Transaction(paddletest.TransactionData{
+				ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: id,
+			})
+			body := paddletest.Event("evt_late_failure", paddle.EventTransactionPaymentFailed, f.clock.Now(), data)
+			sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+			if code := f.deliver(body, sig); code != http.StatusOK {
+				t.Fatalf("late failure webhook status = %d, want 200", code)
+			}
+			wantStatuses(t, "after late failure", f.topUpStatuses(acct), "failed:payment_failed")
+			wantConnectCode(t, "replay after late failure", f.manualTopUp(acct, topUpKey), connect.CodeFailedPrecondition)
+
+			restarted := newFixtureOn(t, f.db)
+			restarted.clock.Set(f.clock.Now())
+			restartedTelemetry := restarted.captureBillingTelemetry()
+			if code := restarted.deliver(body, sig); code != http.StatusOK {
+				t.Fatalf("duplicate webhook status = %d, want 200", code)
+			}
+			if code := restarted.webhook(paddle.EventTransactionPaymentFailed, data); code != http.StatusOK {
+				t.Fatalf("second failure event status = %d, want 200", code)
+			}
+			wantConnectCode(t, "replay after redelivery", restarted.manualTopUp(acct, topUpKey), connect.CodeFailedPrecondition)
+			wantStatuses(t, "after redelivery", f.topUpStatuses(acct), "failed:payment_failed")
+			if n := len(f.paddle.Charges()) + len(restarted.paddle.Charges()); n != 1 {
+				t.Fatalf("total Paddle charges = %d, want 1", n)
+			}
+			if n := f.count(`SELECT count(*) FROM billing_notifications WHERE kind = 'payment_failed'`); n != 1 {
+				t.Fatalf("failure notices = %d, want 1", n)
+			}
+			var accepted *time.Time
+			if err := f.db.Pool.QueryRow(ctx(), `SELECT provider_accept_time FROM top_ups WHERE top_up_id = $1`, id).Scan(&accepted); err != nil {
+				t.Fatal(err)
+			}
+			if status == TopUpCharged && (accepted == nil || !accepted.Equal(acceptedAt)) || status == TopUpUnknown && accepted != nil {
+				t.Fatalf("provider acceptance time for %s = %v", status, accepted)
+			}
+			telemetry.wantTopUps(t, map[topUpMeasurement]int64{
+				{"accounts_top_up_attempts", TopUpManual, outcome}:    1,
+				{"accounts_top_up_results", TopUpManual, "timed_out"}: 1,
+			}, topUpLog{
+				Message: "billing_top_up_charge", BillingAccountID: acct, TopUpID: id, Kind: TopUpManual,
+				Amount: 25 * usd, Outcome: outcome, PaddleErrorCode: errorCode,
+			}, topUpLog{
+				Message: "billing_top_up_failed", BillingAccountID: acct, TopUpID: id, Kind: TopUpManual,
+				Reason: FailureTimedOut, PreviousStatus: status, Amount: 25 * usd,
+			})
+			restartedTelemetry.wantTopUps(t, nil)
+		})
+	}
+}
+
 func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
 	t.Parallel()
 	for _, status := range []TopUpStatus{TopUpCharged, TopUpUnknown, TopUpCharging} {

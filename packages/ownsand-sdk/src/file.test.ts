@@ -13,7 +13,10 @@ import {
   AttemptDeadlineError,
 } from "./relay/stream.ts";
 import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
-import type { WriteFileRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
+import type {
+  ReadFileRequest,
+  WriteFileRequest,
+} from "@delino/ownsand-protos/v1/data_frame_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { chunkSource, type WriteSource } from "./operations/write.ts";
@@ -314,41 +317,70 @@ describe("file read", () => {
   });
 
   describe("a recovery read that the agent does not accept", () => {
-    test("rejects acceptance at expiry before timer dispatch without delivering another chunk", async () => {
-      let jump = 0;
-      const h = setup((clock) => ({
-        clock: {
-          now: () => clock.now() + jump,
-          wallNow: () => clock.wallNow(),
-          sleep: (ms, signal) => clock.sleep(ms, signal),
-        },
-      }));
-      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
-        if (call.index === 0) {
-          yield file.accepted();
-          yield file.chunk(0, "a");
-          yield new Disconnect();
-          return;
-        }
-        jump = MIN - h.clock.now();
-        yield file.accepted();
-        yield file.chunk(1, "b");
-        yield file.end(2);
-      });
+    const continuationFrames = [
+      {
+        frame: "accepted",
+        replies: [file.accepted(), file.chunk(1, "b"), file.end(2)],
+        chunks: ["a", "b"],
+      },
+      {
+        frame: "chunk",
+        replies: [file.chunk(1, "b"), file.end(2)],
+        chunks: ["a", "b"],
+      },
+      { frame: "end", replies: [file.end(1)], chunks: ["a"] },
+    ];
+    test.each(
+      continuationFrames.flatMap((frame) =>
+        [-1, 0, 1].map((delay) => ({ ...frame, delay })),
+      ),
+    )(
+      "handles a recovery read's $frame at deadline + $delay ms before timer dispatch",
+      async ({ delay, replies, chunks: timelyChunks }) => {
+        let jump = 0;
+        const h = setup((clock) => ({
+          clock: {
+            now: () => clock.now() + jump,
+            wallNow: () => clock.wallNow(),
+            sleep: (ms, signal) => clock.sleep(ms, signal),
+          },
+        }));
+        h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+          if (call.index === 0) {
+            yield file.accepted();
+            yield file.chunk(0, "a");
+            yield new Disconnect();
+            return;
+          }
+          jump = MIN + delay - h.clock.now();
+          yield* replies;
+        });
 
-      const chunks: string[] = [];
-      const read = async () => {
-        for await (const chunk of h.client.sandbox(SANDBOX).readFile("/data")) {
-          chunks.push(text(chunk));
+        const chunks: string[] = [];
+        const read = async () => {
+          for await (const chunk of h.client
+            .sandbox(SANDBOX)
+            .readFile("/data")) {
+            chunks.push(text(chunk));
+          }
+        };
+        const result = h.clock.run(read());
+        if (delay < 0) {
+          await expect(result).resolves.toBeUndefined();
+          expect(chunks).toEqual(timelyChunks);
+        } else {
+          const error = await result.catch((error: unknown) => error);
+          expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+          expect(error).toMatchObject({ code: Code.Unavailable });
+          expect(chunks).toEqual(["a"]);
         }
-      };
-      const error = await h.clock.run(read()).catch((error: unknown) => error);
-      expect(error).toBeInstanceOf(AcceptanceDeadlineError);
-      expect(error).toMatchObject({ code: Code.Unavailable });
-      expect(chunks).toEqual(["a"]);
-      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
-      expect(h.clock.now()).toBeLessThan(MIN);
-    });
+        const offsets = h.api
+          .callsOf("ReadFile")
+          .map(({ request }) => (request as ReadFileRequest).offset);
+        expect(offsets).toEqual([0n, 1n]);
+        expect(h.clock.now()).toBeLessThan(MIN);
+      },
+    );
 
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();

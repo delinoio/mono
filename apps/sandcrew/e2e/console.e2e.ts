@@ -14,6 +14,8 @@ import ptBR from "../i18n/messages/pt-BR.json";
 const ACME = "0194c000-0000-7000-8000-000000000001";
 const NORTHWIND = "0194c000-0000-7000-8000-000000000002";
 const GLOBEX = "0194c000-0000-7000-8000-000000000003";
+const LINUX_PROFILE = "0194c100-0000-7000-8000-000000000001";
+const MACOS_PROFILE = "0194c100-0000-7000-8000-000000000002";
 const UNKNOWN_ORG = "0194c000-0000-7000-8000-0000000000ff";
 const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
@@ -52,6 +54,39 @@ async function openWithSingleRowPages(
     return null;
   });
   await app.open(path);
+}
+
+async function reconnectWithSessionRefreshFixture(
+  browser: WebFixtures["browser"],
+  fixture: "chat" | "list" | "quiet-list" | "cached-list",
+) {
+  await browser.evaluate(async (scenario) => {
+    const frames = () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await frames();
+    sessionStorage.setItem("sandcrew.mock-session-refresh", scenario);
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }, fixture);
+}
+
+async function releaseSessionSnapshot(browser: WebFixtures["browser"]) {
+  await browser.evaluate(async () => {
+    window.dispatchEvent(new Event("sandcrew:release-session-snapshot"));
+    // Let the local transport and the query observer deliver the response.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    return null;
+  });
 }
 
 function measureListTitle(text: string) {
@@ -116,6 +151,49 @@ async function expectWrappedChatTitle({
   expect(layout.lineCount).toBeGreaterThan(1);
   expect(layout.fitsHeading).toBe(true);
 }
+
+describe("notification sign-in", () => {
+  test("returns to the session transcript after sign-in", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await app.open(path);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen
+        .getByRole("region", "Transcript")
+        .getByText(/I cloned the repository/),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe(path);
+    await app.screenshot("notification-session-after-sign-in");
+
+    await app.open("/callback");
+    await expect(
+      screen.getByRole("heading", "Organizations", { level: 1 }),
+    ).toBeVisible();
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+
+  test("returns to the picker when the organization is inaccessible", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`/orgs/${UNKNOWN_ORG}/sessions/${ACTIVE_SESSION}`);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    await expect(
+      screen.getByText(
+        "You no longer have access to that organization. Select another one.",
+      ),
+    ).toBeVisible();
+    await expect(screen.getByRole("region", "Transcript")).toHaveCount(0);
+    expect(new URL(await browser.url()).pathname).toBe("/");
+  });
+});
 
 describe("organization picker", () => {
   test("lists the SandRun organizations and links to the SandRun console", async ({
@@ -383,11 +461,128 @@ describe("Web Push language", () => {
       screen.getByRole("combobox", ko["common.language"]),
     ).toBeEnabled();
 
+    await expect(screen.getByRole("region", "알림")).toHaveCount(0);
+    await expect(screen.getByRole("region", "Notifications")).toHaveCount(0);
     expect(await readStoredLanguage()).toBe("ko");
   });
 });
 
+/** Reopens the watch without reloading the page or changing the list query. */
+async function reopenSessionListWatch(
+  browser: WebFixtures["browser"],
+  error: "not_found" | "unavailable" | "permission_denied",
+) {
+  await browser.evaluate(async (code) => {
+    sessionStorage.setItem("sandcrew.mock-watch-sessions-error", code);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Let React pause the old watch before marking the page visible again.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }, error);
+}
+
 describe("session list", () => {
+  for (const [savedOrganization, expectedSelection] of [
+    [ACME, null],
+    [NORTHWIND, NORTHWIND],
+  ] as const) {
+    test(`leaves after the reopened watch reports lost access and ${expectedSelection === null ? "clears the lost selection" : "keeps the other selection"}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+      const list = screen.getByRole("list", "Sessions");
+      await expect(list).toContainText("Fix the flaky upload test");
+      await browser.evaluate((organizationId) => {
+        localStorage.setItem("sandcrew.selected-organization", organizationId);
+        return null;
+      }, savedOrganization);
+
+      await reopenSessionListWatch(browser, "not_found");
+
+      await expect(
+        screen.getByRole("heading", "Organizations", { level: 1 }),
+      ).toBeVisible();
+      await expect(
+        screen.getByText(
+          "You no longer have access to that organization. Select another one.",
+        ),
+      ).toBeVisible();
+      await expect(browser).toHaveURL(/\/$/);
+      await expect(list).toBeHidden();
+      expect(
+        await browser.evaluate(() =>
+          localStorage.getItem("sandcrew.selected-organization"),
+        ),
+      ).toEqual(expectedSelection);
+      await app.screenshot(
+        expectedSelection === null
+          ? "session-watch-lost-access"
+          : "session-watch-kept-other-selection",
+      );
+    });
+  }
+
+  test("automatically reconnects after a retryable watch error", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toContainText("Fix the flaky upload test");
+
+    await reopenSessionListWatch(browser, "unavailable");
+
+    const reconnecting = screen.getByText(en["sessions.reconnecting"]);
+    await expect(reconnecting).toBeVisible();
+    await expect(list).toBeVisible();
+    await app.screenshot("session-watch-reconnecting");
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      return null;
+    });
+
+    await expect(reconnecting).toBeHidden();
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(list).toBeVisible();
+  });
+
+  test("keeps manual retry after a different terminal watch error", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toContainText("Fix the flaky upload test");
+
+    await reopenSessionListWatch(browser, "permission_denied");
+
+    const notice = screen.getByText(/Live updates stopped/);
+    const retry = screen.getByRole("button", "Try again", { exact: true });
+    await expect(notice).toBeVisible();
+    await expect(list).toBeVisible();
+    await app.screenshot("session-watch-manual-retry");
+    await browser.evaluate(() => {
+      sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      return null;
+    });
+
+    await retry.tap();
+    await expect(notice).toBeHidden();
+    await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
+    await expect(list).toBeVisible();
+  });
+
   test("shows the states and end reasons of my sessions", async ({
     app,
     screen,
@@ -399,6 +594,144 @@ describe("session list", () => {
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
     await expect(list).toContainText("unless it resumes");
+  });
+
+  for (const scenario of ["first load", "cold filter"] as const) {
+    for (const order of ["snapshot-first", "watch-first"] as const) {
+      test(`reconciles the ${scenario} with ${order} ordering`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const path = `/orgs/${ACME}/sessions`;
+        const removed = screen.getByRole("link", "Fix the flaky upload test");
+        const live = screen.getByRole("link", "Updated before registration");
+
+        await signInAndOpen(
+          { app, screen },
+          scenario === "first load" ? "/" : path,
+        );
+        if (scenario === "cold filter") await expect(removed).toBeVisible();
+        await browser.evaluate((fixture) => {
+          sessionStorage.setItem("sandcrew.mock-session-refresh", fixture);
+          return null;
+        }, order);
+        if (scenario === "first load") {
+          await app.open(path);
+        } else {
+          await screen.getByRole("radio", "All sessions").tap();
+        }
+
+        if (order === "snapshot-first") {
+          await expect(removed).toBeVisible();
+          await browser.evaluate(() => {
+            window.dispatchEvent(new Event("sandcrew:release-session-watch"));
+            return null;
+          });
+        }
+        await expect(live).toBeVisible();
+        if (order === "watch-first") await releaseSessionSnapshot(browser);
+        await expect(removed).toHaveCount(0);
+        await app.screenshot(
+          `list-registration-${scenario.replace(" ", "-")}-${order}`,
+        );
+
+        await browser.evaluate(() => {
+          window.dispatchEvent(
+            new Event("sandcrew:delete-session-after-watch"),
+          );
+          return null;
+        });
+        await expect(live).toHaveCount(0);
+      });
+    }
+  }
+
+  test("reconciles a cached filter when its watch starts", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const removed = screen.getByRole("link", "Fix the flaky upload test");
+    const other = screen.getByRole("link", "Refactor the billing module");
+    await expect(removed).toBeVisible();
+    await screen.getByRole("radio", "All sessions").tap();
+    await expect(other).toBeVisible();
+    await screen.getByRole("radio", "My sessions").tap();
+    await expect(other).toHaveCount(0);
+
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandcrew.mock-session-refresh", "cached-list");
+      return null;
+    });
+    await screen.getByRole("radio", "All sessions").tap();
+
+    await expect(
+      screen.getByRole("link", "Updated before registration"),
+    ).toBeVisible();
+    await expect(removed).toHaveCount(0);
+    await expect(other).toBeVisible();
+    await app.screenshot("list-registration-cached-filter");
+  });
+
+  test("reconciles a deletion missed on reconnect", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const removed = screen.getByRole("link", "Fix the flaky upload test");
+    const live = screen.getByRole("link", "Updated before registration");
+    await expect(removed).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "cached-list");
+
+    await expect(live).toBeVisible();
+    await expect(removed).toHaveCount(0);
+    await app.screenshot("list-registration-reconnect");
+
+    await browser.evaluate(() => {
+      window.dispatchEvent(new Event("sandcrew:delete-session-after-watch"));
+      return null;
+    });
+    await expect(live).toHaveCount(0);
+  });
+
+  test("keeps a streamed deletion when a list refresh completes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    const removed = list.getByRole("link", "Fix the flaky upload test");
+    await expect(removed).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "list");
+
+    await expect(removed).toHaveCount(0);
+
+    await releaseSessionSnapshot(browser);
+
+    await expect(list).toContainText("Updated while offline");
+    await expect(removed).toHaveCount(0);
+    await app.screenshot("list-refresh-after-streamed-deletion");
+  });
+
+  test("shows missed list changes after a quiet reconnect", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "quiet-list");
+
+    await expect(list).toContainText("Updated while offline");
+    await app.screenshot("list-refresh-after-quiet-reconnect");
   });
 
   test("wraps a maximum-length session label inside its row", async ({
@@ -483,6 +816,14 @@ describe("new-session form", () => {
 
     await expect(screen.getByLabel("First message")).toBeFocused();
     await browser.keyboard.type("Clone the repository and run the tests");
+    const mode = screen.getByRole("combobox", "Mode");
+    const model = screen.getByRole("combobox", "Model");
+    await mode.tap();
+    await screen.getByRole("option", "Plan").tap();
+    await model.tap();
+    await screen.getByRole("option", "Opus").tap();
+    await expect(mode).toContainText("Plan");
+    await expect(model).toContainText("Opus");
     await app.screenshot("new-session-form");
     await screen.getByRole("button", "Start session").tap();
 
@@ -495,6 +836,15 @@ describe("new-session form", () => {
       ),
     ).toBeVisible();
 
+    await screen.getByRole("button", "Mode and model").tap();
+    const options = screen.getByRole("dialog", "Mode and model");
+    await expect(options.getByRole("combobox", "Mode")).toContainText("Plan");
+    await expect(options.getByRole("combobox", "Model")).toContainText("Opus");
+    await app.screenshot("chat-starting-options");
+    await browser.keyboard.press("Escape");
+
+    // The backdrop intercepts clicks until the dialog's exit transition ends.
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
     const sessionPath = await browser.evaluate(() => window.location.pathname);
     await screen.getByRole("link", "Sessions").tap();
     const list = screen.getByRole("list", "Sessions");
@@ -504,6 +854,77 @@ describe("new-session form", () => {
     );
     await app.screenshot("newest-session-first");
   });
+
+  for (const { selected, disallowedId, replacement, screenshot } of [
+    {
+      selected: "macOS 4 vCPU",
+      disallowedId: MACOS_PROFILE,
+      replacement: "Linux 4 vCPU",
+      screenshot: "new-session-stale-macos-profile",
+    },
+    {
+      selected: "Linux 4 vCPU",
+      disallowedId: LINUX_PROFILE,
+      replacement: "macOS 4 vCPU",
+      screenshot: "new-session-stale-explicit-default-profile",
+    },
+  ]) {
+    test(`requires a replacement when ${selected} becomes unavailable`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `/orgs/${ACME}/sessions/new`;
+      await signInAndOpen({ app, screen }, path);
+      const message = screen.getByLabel("First message");
+      const label = screen.getByLabel("Label (optional)");
+      const picker = screen.getByRole("combobox", "Runner profile");
+      const start = screen.getByRole("button", "Start session");
+      await expect(message).toBeFocused();
+      await browser.keyboard.type("Keep this message");
+      await label.tap();
+      await browser.keyboard.type("Keep this label");
+      await expect(picker).toContainText("Linux 4 vCPU");
+      await picker.tap();
+      await screen.getByRole("option", selected).tap();
+
+      await browser.evaluate(async (id) => {
+        sessionStorage.setItem("sandcrew.mock-disallowed-runner-profile", id);
+        // Age the query before simulating a return to the tab.
+        const now = Date.now;
+        Date.now = () => now() + 11_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      }, disallowedId);
+
+      await expect(
+        screen.getByText(
+          "The runner profile is no longer available. Choose another profile.",
+        ),
+      ).toBeVisible();
+      await expect(picker).toHaveAttribute("aria-invalid", "true");
+      await expect(start).toBeDisabled();
+      await expect(message).toHaveValue("Keep this message");
+      await expect(label).toHaveValue("Keep this label");
+      await app.screenshot(screenshot);
+
+      await picker.tap();
+      await expect(screen.getByRole("option", selected)).toHaveCount(0);
+      await screen.getByRole("option", replacement).tap();
+      await start.tap();
+      await expect(browser).toHaveURL(
+        new RegExp(`/orgs/${ACME}/sessions/[0-9a-f-]{36}$`),
+      );
+      await expect(
+        screen.getByText("I read your message: Keep this message"),
+      ).toBeVisible();
+    });
+  }
 
   test("keeps the remaining selected secret when the list refreshes", async ({
     app,
@@ -636,6 +1057,15 @@ describe("new-session form", () => {
     await expect(
       screen.getByText("I read your message: Start with agent defaults"),
     ).toBeVisible();
+    await screen.getByRole("button", "Mode and model").tap();
+    const options = screen.getByRole("dialog", "Mode and model");
+    await expect(options.getByRole("combobox", "Mode")).toContainText(
+      "Default",
+    );
+    await expect(options.getByRole("combobox", "Model")).toContainText(
+      "Sonnet",
+    );
+    await app.screenshot("chat-default-starting-options");
   });
 
   test("shows the SandRun session limit message", async ({
@@ -1003,6 +1433,9 @@ describe("chat view", () => {
       { app, screen },
       `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
     );
+    const transcript = screen.getByRole("region", "Transcript");
+    const history = transcript.getByText(/I cloned the repository/);
+    await expect(history).toBeVisible();
     await screen.getByRole("button", "Mode and model").tap();
     const dialog = screen.getByRole("dialog", "Mode and model");
     await dialog.getByRole("combobox", "Permissions").tap();
@@ -1010,9 +1443,10 @@ describe("chat view", () => {
     await browser.keyboard.press("Escape");
 
     await expect(dialog).toBeHidden();
-    await expect(screen.getByRole("region", "Transcript")).toContainText(
-      "Mode: Default · Auto-approve",
-    );
+    await expect(
+      transcript.getByText("Mode: Default · Auto-approve", { exact: true }),
+    ).toHaveCount(1);
+    await expect(history).toBeVisible();
   });
 
   test("resumes a paused session whose resume waited too long", async ({
@@ -1065,6 +1499,28 @@ describe("chat view", () => {
     await expect(failure).toHaveCount(0);
     await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
     await app.screenshot("paused-send-after-retry");
+  });
+
+  test("keeps the ended chat when an older running snapshot arrives", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    const composer = screen.getByRole("textbox", "Message", { exact: true });
+    await expect(composer).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "chat");
+
+    const ended = screen.getByRole("region", "Session ended");
+    await expect(ended).toBeVisible();
+    await releaseSessionSnapshot(browser);
+    await expect(ended).toBeVisible();
+    await expect(composer).toHaveCount(0);
+    await app.screenshot("ended-chat-after-stale-session-refresh");
   });
 
   test("starts a new session from the transcript of an ended session", async ({
@@ -1697,7 +2153,7 @@ describe("settings", () => {
     ).toBeHidden();
   });
 
-  test("registers the service worker after opt-in and lists one row per browser endpoint", async ({
+  test("registers browser push, reuses the same key, and recovers after rotation", async ({
     app,
     browser,
     screen,
@@ -1717,11 +2173,13 @@ describe("settings", () => {
       const state = window as unknown as {
         e2ePermission: NotificationPermission;
         e2ePermissionRequests: number;
-        e2ePushEndpoint: string;
+        e2ePushAttempts: number;
+        e2ePushRemovals: number;
       };
-      state.e2ePushEndpoint = "https://push.example.com/send/e2e";
       state.e2ePermission = "default";
       state.e2ePermissionRequests = 0;
+      state.e2ePushAttempts = 0;
+      state.e2ePushRemovals = 0;
       Object.defineProperty(Notification, "permission", {
         configurable: true,
         get: () => state.e2ePermission,
@@ -1731,12 +2189,44 @@ describe("settings", () => {
         state.e2ePermission = "granted";
         return "granted";
       };
-      PushManager.prototype.subscribe = async () =>
-        ({
-          endpoint: state.e2ePushEndpoint,
+      let subscription: PushSubscription | null = null;
+      PushManager.prototype.getSubscription = async () => subscription;
+      PushManager.prototype.subscribe = async (options) => {
+        state.e2ePushAttempts++;
+        const key = (options?.applicationServerKey as Uint8Array<ArrayBuffer>)
+          .buffer;
+        if (subscription) {
+          const existingKey = new Uint8Array(
+            subscription.options.applicationServerKey!,
+          );
+          const requestedKey = new Uint8Array(key);
+          if (
+            existingKey.length !== requestedKey.length ||
+            existingKey.some((byte, index) => byte !== requestedKey[index])
+          ) {
+            throw new DOMException(
+              "Push options conflict",
+              "InvalidStateError",
+            );
+          }
+          return subscription;
+        }
+        subscription = {
+          endpoint:
+            state.e2ePushRemovals === 0
+              ? "https://push.example.com/send/e2e"
+              : "https://rotated.push.example.com/send/e2e",
+          options: { applicationServerKey: key, userVisibleOnly: true },
           getKey: (name: string) =>
             new Uint8Array(name === "auth" ? 16 : 65).buffer,
-        }) as unknown as PushSubscription;
+          unsubscribe: async () => {
+            state.e2ePushRemovals++;
+            subscription = null;
+            return true;
+          },
+        } as PushSubscription;
+        return subscription;
+      };
       return null;
     });
     // Open the settings again without a page load, so they read the stubs.
@@ -1787,27 +2277,47 @@ describe("settings", () => {
     await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
     await app.screenshot("mock-push-endpoint-after-two-opt-ins");
 
-    await browser.evaluate(() => {
-      (window as unknown as { e2ePushEndpoint: string }).e2ePushEndpoint =
-        "https://push-alt.example.com/send/e2e";
+    await browser.evaluate((key) => {
+      sessionStorage.setItem("sandcrew.mock-vapid-public-key", key);
       return null;
-    });
+    }, "BEykwxc6FTSTaojzkvAVSmHWiSVSc_kCLZzZz4HAba_ToDEKMCt-6oP-j27asUgPnmDTIjY985HY7AgO2F-f4A8");
     await turnOn.tap();
-    await expect(subscriptions).toContainText("https://push-alt.example.com");
+    await expect(subscriptions).toContainText(
+      "https://rotated.push.example.com",
+    );
     await expect(subscriptions.getByRole("listitem")).toHaveCount(2);
-    await app.screenshot("paginated-push-subscriptions");
+    expect(
+      await browser.evaluate(() => {
+        const state = window as unknown as {
+          e2ePushAttempts: number;
+          e2ePushRemovals: number;
+        };
+        return {
+          attempts: state.e2ePushAttempts,
+          removals: state.e2ePushRemovals,
+        };
+      }),
+    ).toEqual({ attempts: 4, removals: 1 });
+    await app.screenshot("mock-push-endpoint-after-vapid-rotation");
 
+    await app.screenshot("paginated-push-subscriptions");
     const confirmation = screen.getByRole("alertdialog");
-    for (const count of [1, 0]) {
-      await subscriptions.getByRole("button").first().tap();
-      await confirmation.getByRole("button", "Turn off").tap();
-      await expect(confirmation).toBeHidden();
-      await expect(subscriptions.getByRole("listitem")).toHaveCount(count);
-    }
+    await subscriptions.getByRole("button").first().tap();
+    await confirmation.getByRole("button", "Turn off").tap();
+    await expect(confirmation).toBeHidden();
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(1);
+    await expect(subscriptions).toContainText(
+      "https://rotated.push.example.com",
+    );
+    await app.screenshot("mock-push-endpoint-after-removal");
+
+    await subscriptions.getByRole("button").first().tap();
+    await confirmation.getByRole("button", "Turn off").tap();
+    await expect(confirmation).toBeHidden();
+    await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
       screen.getByText("No browser gets notifications"),
     ).toBeVisible();
-    await app.screenshot("mock-push-endpoint-after-removal");
   });
 
   test("shows members that only owners and admins change organization settings", async ({

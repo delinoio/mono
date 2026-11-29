@@ -5,7 +5,6 @@ package api_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,24 +16,9 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// waitForLockWaiterCount waits until count transactions wait for a lock.
 func waitForLockWaiterCount(t *testing.T, env *testenv.Env, count int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := env.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting >= count {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d transactions wait for a lock, want %d", waiting, count)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForDatabaseLockWaiters(t, env, count)
 }
 
 type removalRecords struct {
@@ -60,7 +44,11 @@ func readRemovalRecords(t *testing.T, env *testenv.Env, orgID, deviceID string) 
 }
 
 func removeDevice(org *testenv.Org, deviceID string) error {
-	_, err := org.OwnerClient.Device.RemoveDevice(context.Background(), connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: deviceID}))
+	return removeDeviceWithContext(context.Background(), org, deviceID)
+}
+
+func removeDeviceWithContext(ctx context.Context, org *testenv.Org, deviceID string) error {
+	_, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: deviceID}))
 	return err
 }
 
@@ -71,33 +59,16 @@ func removeDevice(org *testenv.Org, deviceID string) error {
 func TestConcurrentRemoveDeviceWritesOneRemoval(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID); err != nil {
-		t.Fatal(err)
-	}
-	errs := make([]error, 2)
-	var wg sync.WaitGroup
-	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = removeDevice(org, dev.ID)
-		}()
-	}
-	waitForLockWaiterCount(t, env, 2)
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
-	for i, err := range errs {
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
+	remove := func(ctx context.Context) error { return removeDeviceWithContext(ctx, org, dev.ID) }
+	first := startFixtureLockWorker(t, "first RemoveDevice", remove)
+	firstPID := waitForBlockedFixtureQuery(t, env, deviceRemovalLock, holder.Conn().PgConn().PID())
+	second := startFixtureLockWorker(t, "second RemoveDevice", remove)
+	waitForBlockedFixtureQuery(t, env, deviceRemovalLock, firstPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
+	for i, err := range []error{<-first, <-second} {
 		requireNoDeadlock(t, "RemoveDevice", err)
 		if err != nil {
 			t.Fatalf("RemoveDevice %d failed: %v", i, err)
@@ -140,36 +111,25 @@ func TestRemoveDeviceRepeatKeepsTombstone(t *testing.T) {
 func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID); err != nil {
-		t.Fatal(err)
-	}
-	deleted := make(chan error, 1)
-	go func() {
-		_, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-		deleted <- err
-	}()
-	waitForLockWaiterCount(t, env, 1)
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
+	deleted := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
+		return deleteOrganizationWithContext(ctx, org)
+	})
+	deletionPID := waitForBlockedFixtureQuery(t, env, deviceRemovalUpdate, holder.Conn().PgConn().PID())
 	// A later clock makes an overwrite of the tombstone visible.
 	env.Clock.Advance(time.Minute)
-	removed := make(chan error, 1)
-	go func() { removed <- removeDevice(org, dev.ID) }()
-	waitForLockWaiterCount(t, env, 2)
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
+	removed := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
+		return removeDeviceWithContext(ctx, org, dev.ID)
+	})
+	waitForBlockedFixtureQuery(t, env, organizationShareLock, deletionPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
 	if err := <-deleted; err != nil {
 		t.Fatalf("DeleteOrganization: %v", err)
 	}
-	err = <-removed
+	err := <-removed
 	requireNoDeadlock(t, "RemoveDevice", err)
 	if testenv.Code(err) != connect.CodeNotFound {
 		t.Fatalf("RemoveDevice after the deletion: %v, want not_found", err)
@@ -231,24 +191,18 @@ func TestRemoveDevicePreservesSnapshotExportedDuringRemoval(t *testing.T) {
 
 	// The export result transaction: it holds the snapshot row until it
 	// commits the EXPORTED state.
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", exporting); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- removeDevice(org, dev.ID) }()
-	waitForLockWaiterCount(t, env, 1)
-	if _, err := holder.Exec(ctx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1",
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", exporting)
+	done := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
+		return removeDeviceWithContext(ctx, org, dev.ID)
+	})
+	waitForBlockedFixtureQuery(t, env, deviceSnapshotLock, holder.Conn().PgConn().PID())
+	lockCtx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	if _, err := holder.Exec(lockCtx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1",
 		exporting, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)); err != nil {
 		t.Fatal(err)
 	}
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", holder.Commit)
 	if err := <-done; err != nil {
 		requireNoDeadlock(t, "RemoveDevice", err)
 		t.Fatalf("RemoveDevice failed: %v", err)

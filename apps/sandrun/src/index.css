@@ -387,6 +387,11 @@ h2 {
   min-width: 240px;
 }
 
+.ownership-transfer-picker .dui-select-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

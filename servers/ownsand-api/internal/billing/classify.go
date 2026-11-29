@@ -86,12 +86,13 @@ var rpcClasses = map[string]RPCClass{
 	c.ApiKeyServiceRevokeApiKeyProcedure: RPCClassA,
 
 	// SandboxService.
-	c.SandboxServiceCreateSandboxProcedure: RPCClassA,
-	c.SandboxServiceGetSandboxProcedure:    RPCClassB,
-	c.SandboxServiceListSandboxesProcedure: RPCClassB,
-	c.SandboxServiceDeleteSandboxProcedure: RPCClassA,
-	c.SandboxServicePauseSandboxProcedure:  RPCClassA,
-	c.SandboxServiceResumeSandboxProcedure: RPCClassA,
+	c.SandboxServiceCreateSandboxProcedure:             RPCClassA,
+	c.SandboxServiceGetSandboxProcedure:                RPCClassB,
+	c.SandboxServiceGetSandboxByCreateRequestProcedure: RPCClassB,
+	c.SandboxServiceListSandboxesProcedure:             RPCClassB,
+	c.SandboxServiceDeleteSandboxProcedure:             RPCClassA,
+	c.SandboxServicePauseSandboxProcedure:              RPCClassA,
+	c.SandboxServiceResumeSandboxProcedure:             RPCClassA,
 
 	// SnapshotService.
 	c.SnapshotServiceCreateSnapshotProcedure: RPCClassA,

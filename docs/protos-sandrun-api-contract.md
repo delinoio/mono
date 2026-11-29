@@ -41,7 +41,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 | `OrganizationService`     | `CreateOrganization`         | unary            | Create an organization. The caller becomes its `owner`.                                                                                                              |
 |                           | `GetOrganization`            | unary            | Read one organization.                                                                                                                                               |
 |                           | `ListOrganizations`          | unary            | List the organizations of the signed-in user.                                                                                                                        |
-|                           | `DeleteOrganization`         | unary            | Delete the organization and start its clean-up.                                                                                                                      |
+|                           | `DeleteOrganization`         | unary            | Delete the organization. Fails with `failed_precondition` while a vendor claim admission or unused claim release is pending.                                         |
 |                           | `TransferOwnership`          | unary            | Make another member the `owner`.                                                                                                                                     |
 |                           | `UpdateOrganizationSettings` | unary            | Change the organization settings with a field mask. Today the only setting is `max_dev_sessions_per_user` (unset means no limit). `GetOrganization` returns it.      |
 | `MemberService`           | `CreateInvitation`           | unary            | Create a one-time invitation with a role. Returns the secret once.                                                                                                   |
@@ -64,7 +64,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 |                           | `GetAgentIntegration`        | unary            | Read one integration without credentials. For `OPENAI_CODEX`, includes its webhook URL.                                                                              |
 |                           | `ListAgentIntegrations`      | unary            | List integrations without credentials.                                                                                                                               |
 |                           | `UpdateAgentIntegration`     | unary            | Change the name or settings, or replace credentials.                                                                                                                 |
-|                           | `DeleteAgentIntegration`     | unary            | Delete an integration. Fails with `failed_precondition` while a runner profile names it or while SandRun holds a vendor claim of it.                                 |
+|                           | `DeleteAgentIntegration`     | unary            | Delete an integration. Fails with `failed_precondition` if a runner profile names it, or if its vendor claim is held or pending.                                     |
 | `RunnerProfileService`    | `CreateRunnerProfile`        | unary            | Create a runner profile.                                                                                                                                             |
 |                           | `GetRunnerProfile`           | unary            | Read one runner profile.                                                                                                                                             |
 |                           | `ListRunnerProfiles`         | unary            | List runner profiles.                                                                                                                                                |
@@ -77,7 +77,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 |                           | `GetRunner`                  | unary            | Read one runner.                                                                                                                                                     |
 |                           | `DeleteRunner`               | unary            | Delete a runner and its sandbox.                                                                                                                                     |
 |                           | `GetCapacity`                | unary            | Return the device pool view of the [control plane](servers-sandrun-api-foundation.md#capacity-view).                                                                 |
-|                           | `WatchQueue`                 | server-streaming | Stream request and runner changes of the organization for live views. Sends a keepalive at least every 30 seconds and ends before 14 minutes; the client reconnects. |
+|                           | `WatchQueue`                 | server-streaming | Stream request and runner changes of an organization for live views. A user can open up to 16 streams across all organizations. More fail with `resource_exhausted`. |
 | `ApiKeyService`           | `CreateApiKey`               | unary            | Create a personal API key of the caller with a name and an optional expiry. Returns the secret once.                                                                 |
 |                           | `ListApiKeys`                | unary            | List the caller's own keys with name, display prefix, expiry, last use and state, without secrets.                                                                   |
 |                           | `RevokeApiKey`               | unary            | Revoke one of the caller's own keys.                                                                                                                                 |
@@ -102,7 +102,8 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 ### OwnSand link and GitHub messages
 
-- `SetOwnSandLinkRequest` carries `ownsand_organization_id` and the credential `ownsand_api_key`. `OwnSandLink` carries the state, `credential_set` and `credential_set_at`. `GetOwnSandLinkResponse` has no `link` when the organization has no link.
+- `SetOwnSandLinkRequest` carries `ownsand_organization_id` and the credential `ownsand_api_key`. `OwnSandLink` carries the immutable UUID v7 `ownsand_link_id`, the state, `credential_set` and `credential_set_at`. `GetOwnSandLinkResponse` has no `link` when the organization has no link.
+- `RemoveOwnSandLinkRequest` accepts an optional `expected_ownsand_link_id`. A supplied ID must be a UUID v7. If the link is missing or its ID differs, the RPC returns `failed_precondition` before cleanup. If the field is absent, the RPC removes the current link or returns `not_found` when no link exists.
 - `GitHubInstallation` carries `installation_id`, `github_installation_id`, the GitHub account login and ID, the state, and the runner group (`github_runner_group_id` and its name). `LinkGitHubInstallation` takes `github_installation_id`, `code` and `state` from the GitHub callback. An `invalid_argument` error can include the empty typed detail `GitHubInstallOrganizationMismatch`. The detail means the callback state is still unused and unexpired, belongs to the caller, and was issued for a different organization where the caller can still manage integrations.
 
 ### Runner profile messages
@@ -111,7 +112,11 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 If the selected agent integration is missing during validation or when SandRun saves the profile, `CreateRunnerProfile` returns `not_found` with `agent integration not found`. The failed request creates no profile or profile-created audit event.
 
+When `CreateRunnerProfile` or `UpdateRunnerProfile` claims a former GitHub label, SandRun first tries to retire that label on other profiles. A busy runner or a pending registration returns `failed_precondition`. A GitHub cleanup error returns `unavailable`. The caller can retry. The failed claim saves no profile change or profile audit event. Any retirement that already succeeded stays in effect.
+
 Use `base_image` or `ownsand_template_id` to replace the source. If the mask names either member, the request profile must select a member named in the mask. This rule also applies when the mask includes the legacy `source` alias. A mask with `source` alone can select either member. The server replaces the source once regardless of path order. If the request omits the source or selects a member outside the mask when either member path is present, the RPC returns `invalid_argument` and leaves the stored profile and its audit history unchanged.
+
+Create and update return `invalid_argument` for a Windows `base_image` in the resulting profile. OwnSand Windows base images require `NONE` networking, and SandRun requires `OUTBOUND`.
 
 Use `resources` to replace all resource values. Use `resources.vcpu_count`, `resources.memory_mib` or `resources.disk_gib` to change individual values. The server keeps the current value of each omitted resource and validates the resulting profile.
 
@@ -173,6 +178,7 @@ Each `output_truncated` event gives the next stdout and stderr offsets for resum
 
 - `Request`: `request_id`, `runner_profile_id`, `kind`, `source_key` (the GitHub job ID or vendor request key as text, for display), `state`, `end_reason`, `priority`, `queued_at`, `started_at`, `ended_at`, `runner_id` when a runner serves it, and for `GITHUB_JOB` the `github_installation_id`, the repository full name, the workflow run ID and the job name.
 - `WatchQueueResponse` is a `oneof` of `keepalive`, `request`, `runner` and `snapshot_complete`. Each stream first sends every non-terminal request and runner and then `snapshot_complete`, and then sends each changed request or runner.
+- `WatchQueue` sends a keepalive at least every 30 seconds and ends before 14 minutes. The client reconnects. When the stream limit is reached, the server rejects additional streams before sending an event.
 - `GetCapacityResponse` lists one `DeviceCapacity` per device: the OwnSand device ID and name, `DeviceState`, the host OS and architecture as text, the limits, the effective vCPU limit, the allocation and the SandRun runner counts by `RunnerState`.
 - `Runner`: `runner_id`, `runner_profile_id`, `kind`, `state`, `end_reason`, `ownsand_sandbox_id`, `ownsand_device_id`, `request_id` when it serves one, `github_installation_id` for `GITHUB_JOB`, `created_at`, `ended_at` and, when it ended with an OwnSand end reason, that reason as text.
 

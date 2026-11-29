@@ -139,6 +139,7 @@
   "common.openBilling": "打开账单页面",
   "common.signInWithDelino": "使用 Delino 登录",
   "common.language": "语言",
+  "common.notifications": "通知",
   "common.goToOrganizations": "前往你的组织",
   "signIn.failed": "未能启动登录。请检查网络连接后重试。",
   "errors.refreshFailed": "上次刷新失败，此页面的信息可能已过时。{error}",

@@ -139,6 +139,7 @@
   "common.openBilling": "Abrir facturación",
   "common.signInWithDelino": "Iniciar sesión con Delino",
   "common.language": "Idioma",
+  "common.notifications": "Notificaciones",
   "common.goToOrganizations": "Ir a tus organizaciones",
   "signIn.failed": "No se pudo iniciar el proceso de inicio de sesión. Comprueba tu conexión y vuelve a intentarlo.",
   "errors.refreshFailed": "La última actualización falló, por lo que esta página podría estar desactualizada. {error}",

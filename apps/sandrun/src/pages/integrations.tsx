@@ -181,7 +181,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
     org?: MessageKey;
     key?: MessageKey;
   }>({});
-  const [removalTarget, setRemovalTarget] = useState<OwnSandLinkIdentity>();
+  const [removalTarget, setRemovalTarget] = useState<string>();
   const getCachedLink = () => {
     const { queryKey } = createQueryOptions(
       getLink,
@@ -206,7 +206,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   if (
     removalTarget !== undefined &&
     (!admin ||
-      (link.data !== undefined && !isSameOwnSandLink(removalTarget, current)))
+      (link.data !== undefined && removalTarget !== current?.ownsandLinkId))
   ) {
     setRemovalTarget(undefined);
   }
@@ -296,7 +296,8 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                   </Button>
                   <Button
                     variant={ButtonVariant.Danger}
-                    onClick={() => setRemovalTarget(current)}
+                    disabled={current.ownsandLinkId === ""}
+                    onClick={() => setRemovalTarget(current.ownsandLinkId)}
                   >
                     {t("integrations.ownSand.removeLink")}
                   </Button>
@@ -401,11 +402,14 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
         onConfirm={async () => {
           if (!admin || removalTarget === undefined) return;
           // A refresh may update the cache before React displays the result.
-          if (!isSameOwnSandLink(removalTarget, getCachedLink())) {
+          if (removalTarget !== getCachedLink()?.ownsandLinkId) {
             setRemovalTarget(undefined);
             return;
           }
-          await removeLink.mutateAsync({ organizationId });
+          await removeLink.mutateAsync({
+            organizationId,
+            expectedOwnsandLinkId: removalTarget,
+          });
         }}
       />
     </section>

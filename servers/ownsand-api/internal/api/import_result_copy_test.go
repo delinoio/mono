@@ -5,13 +5,11 @@ package api_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
@@ -168,71 +166,25 @@ func TestImportResultBeforeSnapshotDeletionIsInFanout(t *testing.T) {
 	}
 }
 
-// waitForImportResultLock observes the expected statement waiting on the
-// fixture transaction. pg_stat_activity includes sessions in other databases.
-func waitForImportResultLock(t *testing.T, env *testenv.Env, blockerPID uint32, statement string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-
-	const query = `
-SELECT pid FROM pg_stat_activity
-WHERE datname = current_database()
-  AND state = 'active'
-  AND wait_event_type = 'Lock'
-  AND query = $1
-  AND $2 = ANY(pg_blocking_pids(pid))
-LIMIT 1`
-	for {
-		var waiterPID int32
-		err := env.DB.Pool.QueryRow(ctx, query, statement, int32(blockerPID)).Scan(&waiterPID)
-		if err == nil {
-			t.Logf("observed backend %d waiting on backend %d: %s", waiterPID, blockerPID, statement)
-			return
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatalf("observe import result query %q blocked by backend %d: %v", statement, blockerPID, err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("wait for import result query %q to block on backend %d: %v", statement, blockerPID, ctx.Err())
-		case <-tick.C:
-		}
-	}
-}
-
 // TestImportResultWaitsForInFlightSnapshotDeletion checks the lock order: a
 // result that arrives while a deletion holds the snapshot row waits for it
 // and, when the deletion commits, finds no snapshot.
 func TestImportResultWaitsForInFlightSnapshotDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, devB, agentB := importFixture(t, env, org)
 	importID := withholdImportResult(agentB)
 	cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 
 	// A deletion that has removed the row but not committed yet.
-	tx, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "DELETE FROM snapshots WHERE snapshot_id = $1", snapID); err != nil {
-		t.Fatal(err)
-	}
+	tx := holdFixtureLock(t, env.DB.Pool, "DELETE FROM snapshots WHERE snapshot_id = $1", snapID)
 	sendImportResult(agentB, cmdID)
-	waitForImportResultLock(t, env, tx.Conn().PgConn().PID(),
-		"SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE")
+	waitForBlockedFixtureQuery(t, env, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
 	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
 		t.Fatalf("the result was applied while the deletion was uncommitted: %d delete commands", n)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", tx.Commit)
 	agentB.WaitFor("delete snapshot command", func(e *ownsandv1.AgentEnvelope) bool {
 		return e.GetCommand().GetDeleteSnapshot().GetSnapshotId() == snapID
 	})

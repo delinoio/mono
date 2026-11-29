@@ -83,7 +83,7 @@ export function ErrorNotice({
   onSignIn,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: () => Promise<unknown> | void;
   onSignIn?: () => Promise<void> | void;
 }) {
   const i18n = useI18n();
@@ -95,7 +95,11 @@ export function ErrorNotice({
       {unauthenticated ? (
         <SignInAgainButton onSignIn={onSignIn} />
       ) : onRetry ? (
-        <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+        <Button
+          variant={ButtonVariant.Secondary}
+          pendingAnnouncement={i18n.t("common.loading")}
+          onClick={onRetry}
+        >
           {i18n.t("common.tryAgain")}
         </Button>
       ) : null}
@@ -121,7 +125,7 @@ export function RefetchNotice({
   onRetry,
 }: {
   error: unknown;
-  onRetry: () => void;
+  onRetry: () => Promise<unknown> | void;
 }) {
   return error === undefined || error === null ? null : (
     <ErrorNotice error={error} onRetry={onRetry} />
@@ -136,8 +140,8 @@ export interface InfiniteListState {
   error: unknown;
   isRefetchError: boolean;
   isFetchNextPageError: boolean;
-  refetch: () => unknown;
-  fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
+  refetch: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
 }
 
 /**
@@ -161,14 +165,14 @@ export function InfiniteListNotice({ list }: { list: InfiniteListState }) {
     return (
       <RefetchNotice
         error={list.error}
-        onRetry={() => void list.fetchNextPage({ cancelRefetch: false })}
+        onRetry={() => list.fetchNextPage({ cancelRefetch: false })}
       />
     );
   }
   return (
     <RefetchNotice
       error={list.isRefetchError ? list.error : undefined}
-      onRetry={() => void list.refetch()}
+      onRetry={() => list.refetch({ cancelRefetch: false })}
     />
   );
 }
@@ -199,6 +203,7 @@ export function MorePages({ pages }: { pages: AllPages<unknown> }) {
         ) : (
           <Button
             variant={ButtonVariant.Secondary}
+            pendingAnnouncement={i18n.t("common.loading")}
             onClick={pages.retryContinuation}
           >
             {i18n.t("common.tryAgain")}
@@ -229,7 +234,8 @@ function SignInAgainButton({
     <>
       <Button
         variant={ButtonVariant.Secondary}
-        onClick={() => void (onSignIn ? onSignIn() : auth.signIn())}
+        pendingAnnouncement={t("auth.signingIn")}
+        onClick={() => (onSignIn ? onSignIn() : auth.signIn())}
       >
         {t("auth.signInWithDelino")}
       </Button>
@@ -248,6 +254,18 @@ export function SignInFailureNotice() {
   const auth = useAuth();
   const { t } = useI18n();
   return auth.signInFailed ? <p role="alert">{t("auth.didNotStart")}</p> : null;
+}
+
+export function SignInUnavailableNotice() {
+  const { storageUnavailable } = useAuth();
+  const { t } = useI18n();
+  return (
+    <p role="alert">
+      {storageUnavailable
+        ? t("auth.storageUnavailable")
+        : t("auth.notConfigured")}
+    </p>
+  );
 }
 
 export function Empty({
@@ -269,7 +287,7 @@ export function Empty({
  * Runs one submission at a time and applies its outcome only to the
  * opening that started it.
  */
-function useDialogSubmission(open: boolean) {
+export function useDialogSubmission(open: boolean) {
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
@@ -360,6 +378,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            pendingAnnouncement={t("common.loading")}
             onClick={() => submit(onConfirm, () => onOpenChange(false))}
           >
             {confirmLabel}

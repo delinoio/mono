@@ -56,6 +56,7 @@ export function ownSandCapacityFixture(base: Transport) {
             : {
                 link: {
                   organizationId: request.organizationId,
+                  ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
                   ownsandOrganizationId,
                   state: OwnSandLinkState.ACTIVE,
                   credentialSet: true,
@@ -65,6 +66,7 @@ export function ownSandCapacityFixture(base: Transport) {
         return {
           link: {
             organizationId: request.organizationId,
+            ownsandLinkId: MOCK_IDS.ownsandNorthwindLink,
             ownsandOrganizationId: MOCK_IDS.ownsandNorthwind,
             state: OwnSandLinkState.ACTIVE,
             credentialSet: true,

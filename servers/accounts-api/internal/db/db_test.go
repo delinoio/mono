@@ -609,3 +609,43 @@ func TestLedgerTimeIndexMigrationKeepsExistingRows(t *testing.T) {
 		t.Fatalf("ledger entry = %d at %v, want 5000000 at %v", amount, createTime, want)
 	}
 }
+
+func TestInvoiceMigrationKeepsExistingGrant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 13))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	const accountID = "01900000-0000-7000-8000-000000000001"
+	const grantID = "01900000-0000-7000-8000-000000000002"
+	const transactionID = "txn_old"
+	created := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
+		VALUES ($1, 'Fixture', $2, $2)`, accountID, created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO credit_grants (credit_grant_id, billing_account_id, source,
+		original_usd_micros, remaining_usd_micros, paddle_transaction_id, create_time, expire_time)
+		VALUES ($1, $2, 'manual_top_up', 5000000, 3000000, $3, $4, $5)`,
+		grantID, accountID, transactionID, created, created.AddDate(1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("migrate with an existing credit grant: %v", err)
+	}
+
+	var id, kind string
+	var amount int64
+	var date time.Time
+	if err := d.Pool.QueryRow(ctx, `SELECT invoice_id::text, kind, amount_usd_micros, create_time FROM billing_invoices
+		WHERE billing_account_id = $1 AND paddle_transaction_id = $2`, accountID, transactionID).
+		Scan(&id, &kind, &amount, &date); err != nil {
+		t.Fatal(err)
+	}
+	if id != grantID || kind != "manual_top_up" || amount != 5000000 || !date.Equal(created) {
+		t.Fatalf("migrated invoice = %s, %s, %d at %v", id, kind, amount, date)
+	}
+}

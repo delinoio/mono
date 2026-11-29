@@ -24,7 +24,7 @@
     "@rsbuild/plugin-react": "2.1.1",
     "@tauri-apps/cli": "3.0.0-alpha.6",
     "@types/node": "24.19.2",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "delino-i18n": "workspace:*",
     "typescript": "6.0.3"

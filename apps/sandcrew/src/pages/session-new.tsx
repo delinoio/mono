@@ -48,7 +48,7 @@ export function SessionNewPage() {
   const secrets = useSessionSecrets(organizationId);
 
   const [vendor, setVendor] = useState(AgentVendor.CLAUDE_CODE);
-  const [profileId, setProfileId] = useState<string>();
+  const [explicitProfileId, setExplicitProfileId] = useState<string>();
   const [message, setMessage] = useState("");
   const [label, setLabel] = useState("");
   const [secretIds, setSecretIds] = useState<ReadonlySet<string>>(new Set());
@@ -70,7 +70,9 @@ export function SessionNewPage() {
     (p) => p.allowed && p.selectable,
   );
   const selectedProfile =
-    selectable.find((p) => p.runnerProfileId === profileId) ?? selectable[0];
+    explicitProfileId === undefined
+      ? selectable[0]
+      : selectable.find((p) => p.runnerProfileId === explicitProfileId);
   const hasCredential = (credentials.data ?? []).some(
     (c) =>
       c.vendor === vendor &&
@@ -207,7 +209,22 @@ export function SessionNewPage() {
                     : profileSummary(selectedProfile, i18n)
                 }
                 value={selectedProfile?.runnerProfileId ?? null}
-                onValueChange={(v) => v !== null && setProfileId(v)}
+                error={
+                  selectedProfile === undefined
+                    ? t("newSession.error.runnerProfile")
+                    : undefined
+                }
+                onValueChange={(v) => {
+                  if (v !== null) setExplicitProfileId(v);
+                }}
+                onOpenChange={(open, details) => {
+                  if (!open && details.reason === "item-press") {
+                    // Selecting the displayed default does not change the value.
+                    setExplicitProfileId(
+                      (current) => current ?? selectedProfile?.runnerProfileId,
+                    );
+                  }
+                }}
               >
                 {selectable.map((p) => (
                   <SelectOption
@@ -324,7 +341,11 @@ export function SessionNewPage() {
               <div className="form-actions">
                 <Button
                   type="submit"
-                  disabled={create.isPending || !hasCredential}
+                  disabled={
+                    create.isPending ||
+                    !hasCredential ||
+                    selectedProfile === undefined
+                  }
                 >
                   {t("newSession.start")}
                 </Button>

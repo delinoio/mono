@@ -27,16 +27,26 @@ func newInvitation(t *testing.T, org *testenv.Org) (id, secret string) {
 }
 
 func acceptInvitation(env *testenv.Env, user, secret string) error {
-	_, err := env.User(user).Member.AcceptInvitation(context.Background(),
+	return acceptInvitationWithContext(context.Background(), env, user, secret)
+}
+
+func acceptInvitationWithContext(ctx context.Context, env *testenv.Env, user, secret string) error {
+	_, err := env.User(user).Member.AcceptInvitation(ctx,
 		connect.NewRequest(&ownsandv1.AcceptInvitationRequest{InvitationSecret: secret}))
 	return err
 }
 
 func deleteOrganization(org *testenv.Org) error {
-	_, err := org.OwnerClient.Organization.DeleteOrganization(context.Background(),
+	return deleteOrganizationWithContext(context.Background(), org)
+}
+
+func deleteOrganizationWithContext(ctx context.Context, org *testenv.Org) error {
+	_, err := org.OwnerClient.Organization.DeleteOrganization(ctx,
 		connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
 	return err
 }
+
+const invitationAcceptLock = "SELECT i.invitation_id::text,%FROM invitations i%FOR UPDATE OF i"
 
 // TestAcceptInvitationCommitsBeforeOrganizationDeletion holds the invitation
 // row lock so that AcceptInvitation stays in flight, starts the organization
@@ -53,26 +63,16 @@ func TestAcceptInvitationCommitsBeforeOrganizationDeletion(t *testing.T) {
 	org := env.NewOrg("alice")
 	invID, secret := newInvitation(t, org)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID); err != nil {
-		t.Fatal(err)
-	}
-	acceptDone := make(chan error, 1)
-	go func() { acceptDone <- acceptInvitation(env, "carol", secret) }()
-	// The acceptance waits for the invitation row lock.
-	waitLockWaiters(t, env, 1)
-	deleteDone := make(chan error, 1)
-	go func() { deleteDone <- deleteOrganization(org) }()
-	// The deletion waits for the organization row that the acceptance
-	// shares, or, with the wrong order, for the invitation row.
-	waitLockWaiters(t, env, 2)
-	if err := holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID)
+	acceptDone := startFixtureLockWorker(t, "AcceptInvitation", func(ctx context.Context) error {
+		return acceptInvitationWithContext(ctx, env, "carol", secret)
+	})
+	acceptPID := waitForBlockedFixtureQuery(t, env, invitationAcceptLock, holder.Conn().PgConn().PID())
+	deleteDone := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
+		return deleteOrganizationWithContext(ctx, org)
+	})
+	waitForBlockedFixtureQuery(t, env, organizationUpdateLock, acceptPID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
 	acceptErr, deleteErr := <-acceptDone, <-deleteDone
 	requireNoDeadlock(t, "acceptance", acceptErr)
 	requireNoDeadlock(t, "deletion", deleteErr)
@@ -98,28 +98,22 @@ func TestAcceptInvitationAfterOrganizationDeletionCommits(t *testing.T) {
 	org := env.NewOrg("alice")
 	invID, secret := newInvitation(t, org)
 
-	holder, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID); err != nil {
-		t.Fatal(err)
-	}
-	acceptDone := make(chan error, 1)
-	go func() { acceptDone <- acceptInvitation(env, "carol", secret) }()
-	waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
+	holder := holdFixtureLock(t, env.DB.Pool, organizationUpdateLock, org.ID)
+	acceptDone := startFixtureLockWorker(t, "AcceptInvitation", func(ctx context.Context) error {
+		return acceptInvitationWithContext(ctx, env, "carol", secret)
+	})
+	waitForBlockedFixtureQuery(t, env, organizationShareLock, holder.Conn().PgConn().PID())
+	lockCtx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	// Lock the invitation row like the deletion, which would deadlock with an
 	// acceptance that already holds it.
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID); err != nil {
+	if _, err := holder.Exec(lockCtx, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", invID); err != nil {
 		t.Fatalf("lock the invitation (deadlock with the acceptance?): %v", err)
 	}
-	if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org.ID); err != nil {
+	if _, err := holder.Exec(lockCtx, "DELETE FROM organizations WHERE organization_id = $1", org.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureLock(t, "commit", holder.Commit)
 	if err := <-acceptDone; testenv.Code(err) != connect.CodeNotFound {
 		t.Fatalf("acceptance after the deletion: %v", err)
 	}

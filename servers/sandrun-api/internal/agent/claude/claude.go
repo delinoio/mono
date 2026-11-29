@@ -40,6 +40,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/internal/backoff"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
@@ -327,25 +328,21 @@ type hookListener interface {
 func (v *Vendor) serve(ctx, hooksCtx context.Context, w *agent.Watch, ln hookListener) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	backoff := hookAcceptBackoffMin
+	b := backoff.Backoff{Min: hookAcceptBackoffMin, Max: hookAcceptBackoffMax}
 	for ctx.Err() == nil {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return
 			}
-			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", backoff))
-			timer := time.NewTimer(backoff)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
+			delay := b.Next()
+			w.Logger.ErrorContext(ctx, "claude_hook_accept_failed", slog.Any("error", err), slog.Duration("retry_in", delay))
+			if backoff.Sleep(ctx, delay) != nil {
 				return
 			}
-			backoff = min(2*backoff, hookAcceptBackoffMax)
 			continue
 		}
-		backoff = hookAcceptBackoffMin
+		b.Reset()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -518,7 +515,14 @@ ok || exit 13
 
 // Prepare checks git and installs claude when it is missing or too old.
 func (v *Vendor) Prepare(ctx context.Context, g *work.Guest, _ integration.Integration) error {
+	if req := g.Request; req != nil && req.Source == v.Source() && !v.hub.Service().NowUTC().Before(v.workOrderDeadline(req)) {
+		return work.ErrPreparationExpired
+	}
 	return agent.RunStep(ctx, g, "install Claude Code", InstallScript(g.Runner.GuestOS), agent.InstallTimeout, installCodes)
+}
+
+func (v *Vendor) workOrderDeadline(req *work.Request) time.Time {
+	return req.QueueTime.Add(v.opts.ExpectedSpawn)
 }
 
 // errWorkOrderUsed reports a request whose work order a runner received
@@ -549,7 +553,7 @@ func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integr
 		}
 		return work.StartResult{}, err
 	}
-	deadline := req.QueueTime.Add(v.opts.ExpectedSpawn)
+	deadline := v.workOrderDeadline(req)
 	expire := func() (work.StartResult, error) {
 		return end(sandrunv1.RequestState_REQUEST_STATE_EXPIRED, sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
 			errors.New("the work order expired before the runner could start"))

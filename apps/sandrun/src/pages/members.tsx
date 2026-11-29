@@ -17,7 +17,6 @@ import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
-  type Member,
   ListInvitationsResponseSchema,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
@@ -46,13 +45,9 @@ import {
 import { formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
-import { displayName, useMembers } from "../members.ts";
+import { displayName, memberIdentity, useMembers } from "../members.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
-
-function memberIdentity(member: Member, name: string): string {
-  return name === member.userId ? name : `${name} (${member.userId})`;
-}
 
 /** Route `members`: members, roles, leaving and invitations. */
 export function MembersPage() {
@@ -120,7 +115,7 @@ export function MembersPage() {
           {roster.members.map((m, index) => {
             const name = displayName(m);
             const repeated = repeatedNames.has(name);
-            const identity = repeated ? memberIdentity(m, name) : name;
+            const identity = repeated ? memberIdentity(m) : name;
             const identityId = `${rosterLabelId}-member-${index}`;
             const removeLabelId = `${identityId}-remove`;
             const manageable = canManageMember(role, userId, m);
@@ -194,7 +189,7 @@ export function MembersPage() {
         }}
         title={t("members.removeDialog.title", {
           name: selectedMember
-            ? memberIdentity(selectedMember, displayName(selectedMember))
+            ? memberIdentity(selectedMember)
             : (removingUserId ?? ""),
         })}
         description={t("members.removeDialog.description")}
@@ -323,6 +318,7 @@ function Invitations({
                   <Button
                     variant={ButtonVariant.Secondary}
                     size={ButtonSize.Small}
+                    pendingAnnouncement={t("common.loading")}
                     onClick={async () => {
                       try {
                         await revoke.mutateAsync({

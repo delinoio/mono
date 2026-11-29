@@ -143,7 +143,7 @@ func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 			defer cancel()
 			if change == "removing" {
-				claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID)
+				claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
 				if err != nil || !claim.HasLink() {
 					t.Fatalf("claim removal: has link = %t, error = %v", claim.HasLink(), err)
 				}

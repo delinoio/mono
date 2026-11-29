@@ -355,15 +355,34 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	}
 	requestID := api.NewID()
 	workerID := "sandrun-" + requestID
+	claim := &Claim{RequestID: requestID, OrganizationID: in.OrganizationID, IntegrationID: in.ID, Vendor: in.Vendor, VendorRequestID: d.VendorRequestID,
+		DemandMarker: d.Marker, WorkerID: workerID, Scope: d.Scope, State: ClaimHeld}
+	admission := pendingAdmission{claim: claim, integration: in, profileID: profileID, lease: leaseContext}
+	reserved, err := h.reserveAdmission(ctx, claim)
+	if err != nil {
+		if reserved {
+			// COMMIT may have succeeded. No vendor call was made.
+			admission.settled = true
+			h.recordPendingAdmission(vendorKey, admission)
+			h.reconcileAdmission(vendorKey)
+		}
+		return fmt.Errorf("reserve vendor admission: %w", err)
+	}
+	if !reserved {
+		return nil
+	}
 	if err := d.Claim(ctx, workerID); err != nil {
+		// A claim without an acknowledgement follows the vendor's expiry
+		// rules. Releasing it by vendor request ID could affect another worker.
+		admission.settled = true
+		h.recordPendingAdmission(vendorKey, admission)
+		h.reconcileAdmission(vendorKey)
 		if errors.Is(err, ErrClaimTaken) {
 			h.log.LogAttrs(ctx, slog.LevelInfo, "agent_demand_ignored", append(logAttrs, slog.String("cause", "claimed_elsewhere"))...)
 			return nil
 		}
 		return err
 	}
-	claim := &Claim{RequestID: requestID, OrganizationID: in.OrganizationID, IntegrationID: in.ID, Vendor: in.Vendor, VendorRequestID: d.VendorRequestID,
-		DemandMarker: d.Marker, WorkerID: workerID, Scope: d.Scope, State: ClaimHeld}
 	var transactionID string
 	err = h.inTx(ctx, func(tx pgx.Tx) error {
 		p, err := h.lockDemandProfile(ctx, tx, in, profileID, "")
@@ -388,20 +407,20 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 			r.ID, in.OrganizationID, in.ID, int16(in.Vendor), d.VendorRequestID, d.Marker, workerID, d.Scope, int16(ClaimHeld), now).Scan(&xid); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "DELETE FROM pending_agent_claims WHERE request_id = $1", requestID); err != nil {
+			return err
+		}
 		transactionID = xid
 		return nil
 	})
-	admission := pendingAdmission{claim: claim, integration: in, profileID: profileID, transactionID: transactionID, lease: leaseContext}
 	if transactionID != "" && err == nil {
 		h.admissionCommitted(ctx, admission)
 		return nil
 	}
-	if errors.Is(err, pgx.ErrTxCommitRollback) {
-		admission.transactionID = ""
+	if !errors.Is(err, pgx.ErrTxCommitRollback) {
+		admission.transactionID = transactionID
 	}
-	h.claimLocksMu.Lock()
-	h.pendingAdmissions[vendorKey] = admission
-	h.claimLocksMu.Unlock()
+	h.recordPendingAdmission(vendorKey, admission)
 	switch h.reconcileAdmission(vendorKey) {
 	case admissionCommitted:
 		return nil
@@ -414,6 +433,70 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	return nil
 }
 
+// reserveAdmission commits a marker before any vendor call. It takes the
+// organization and integration locks in deletion order. The organization
+// intent also prevents a new admission during deletion preparation.
+func (h *Hub) reserveAdmission(ctx context.Context, c *Claim) (bool, error) {
+	var reserved bool
+	err := h.inTx(ctx, func(tx pgx.Tx) error {
+		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			if connect.CodeOf(err) == connect.CodeNotFound {
+				return nil
+			}
+			return err
+		}
+		var integrationExists int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM agent_integrations i
+			JOIN organizations o ON o.organization_id = i.organization_id
+			WHERE i.agent_integration_id = $1 AND i.organization_id = $2
+			AND o.deletion_attempt_id IS NULL FOR KEY SHARE OF i`, c.IntegrationID, c.OrganizationID).Scan(&integrationExists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO pending_agent_claims (request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, vendor, vendor_request_id) DO NOTHING`,
+			c.RequestID, c.OrganizationID, c.IntegrationID, int16(c.Vendor), c.VendorRequestID)
+		reserved = tag.RowsAffected() == 1
+		return err
+	})
+	return reserved, err
+}
+
+func (h *Hub) clearPendingAdmission(ctx context.Context, c *Claim) error {
+	ctx, cancel := context.WithTimeout(ctx, admissionProbeTimeout)
+	defer cancel()
+	return h.inTx(ctx, func(tx pgx.Tx) error {
+		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			if connect.CodeOf(err) == connect.CodeNotFound {
+				return nil
+			}
+			return err
+		}
+		// Wait for a reservation whose COMMIT response was lost. The
+		// following DELETE uses a fresh snapshot after the row lock.
+		var integrationExists int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM agent_integrations
+			WHERE agent_integration_id = $1 FOR UPDATE`, c.IntegrationID).Scan(&integrationExists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM pending_agent_claims WHERE request_id = $1", c.RequestID)
+		return err
+	})
+}
+
+func (h *Hub) recordPendingAdmission(key vendorRequestKey, p pendingAdmission) {
+	h.claimLocksMu.Lock()
+	h.pendingAdmissions[key] = p
+	h.claimLocksMu.Unlock()
+}
+
 type pendingAdmission struct {
 	claim       *Claim
 	integration integration.Integration
@@ -421,6 +504,8 @@ type pendingAdmission struct {
 	lease       context.Context
 	// An empty transactionID means no request committed and only release remains.
 	transactionID string
+	// settled means only the durable marker needs to be cleared.
+	settled bool
 }
 
 type admissionOutcome string
@@ -478,8 +563,8 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 		return admissionAbsent
 	}
 	outcome := admissionAbsent
-	// A new lease holder can have claimed the same vendor ID. Use the
-	// original lease for both the probe and the release.
+	// Only the original lease can release an unused claim. Keep its
+	// durable marker if the lease expires before the outcome settles.
 	if p.lease.Err() == nil {
 		outcome = admissionAborted
 		if p.transactionID != "" {
@@ -491,13 +576,16 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 		case admissionCommitted:
 			h.admissionCommitted(p.lease, p)
 		case admissionAborted:
-			if p.transactionID != "" {
+			if !p.settled {
 				p.transactionID = ""
-				h.claimLocksMu.Lock()
-				h.pendingAdmissions[key] = p
-				h.claimLocksMu.Unlock()
+				p.settled = p.lease.Err() == nil && h.releaseUnusedClaim(p.lease, p)
+				h.recordPendingAdmission(key, p)
+				if !p.settled {
+					return admissionReleasePending
+				}
 			}
-			if p.lease.Err() == nil && !h.releaseUnusedClaim(p.lease, p) {
+			if err := h.clearPendingAdmission(p.lease, p.claim); err != nil {
+				h.log.WarnContext(p.lease, "agent_pending_claim_cleanup_failed", slog.String("request_id", p.claim.RequestID), slog.Any("error", err))
 				return admissionReleasePending
 			}
 		}

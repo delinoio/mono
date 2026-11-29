@@ -169,6 +169,16 @@ func TestJITRegistrationRollback(t *testing.T) {
 			if reg.JIT == "" || strings.Contains(logs, reg.JIT) || strings.Contains(w.ghLogs.String(), reg.JIT) {
 				t.Error("the fixture did not generate a JIT configuration or it appeared in the logs")
 			}
+			if tc.commitUncertain {
+				profileID := w.runner(t, runnerID).GetRunnerProfileId()
+				renameGitHubProfile(t, w, profileID)
+				if _, err := claimLinuxLabel(t, w, ""); err != nil {
+					t.Fatal(err)
+				}
+				if _, exists := w.gh.RunnerByName(runnerName); exists || w.gh.Calls("list_runners") != 1 {
+					t.Fatal("reuse did not recover and remove the registration with no stored ID")
+				}
+			}
 		})
 	}
 }

@@ -142,7 +142,7 @@ func writeEntry(ctx context.Context, tx pgx.Tx, acct *accountState, e entry, at 
 
 // expireDue writes an EXPIRY entry for every grant of the billing account
 // whose expire_time has passed and that has credit remaining.
-func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, acct *accountState, now time.Time) error {
+func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT credit_grant_id::text, remaining_usd_micros FROM credit_grants
 		WHERE billing_account_id = $1 AND remaining_usd_micros > 0 AND expire_time <= $2
 		ORDER BY expire_time, credit_grant_id FOR UPDATE`, acct.ID, now)
@@ -154,22 +154,25 @@ func (s *Service) expireDue(ctx context.Context, tx pgx.Tx, acct *accountState, 
 		return err
 	}
 	for _, g := range grants {
-		if err := s.expireGrant(ctx, tx, acct, g, now); err != nil {
+		if err := s.expireGrant(ctx, tx, observations, acct, g, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) expireGrant(ctx context.Context, tx pgx.Tx, acct *accountState, g grantBalance, now time.Time) error {
+func (s *Service) expireGrant(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, g grantBalance, now time.Time) error {
 	if err := s.forfeitGrant(ctx, tx, acct, g, now); err != nil {
 		return err
 	}
-	s.logger.InfoContext(ctx, "billing_credit_expired",
-		slog.String("billing_account_id", acct.ID),
-		slog.String("credit_grant_id", g.ID),
-		slog.Int64("amount_usd_micros", g.Remaining),
-		slog.Int64("balance_after_usd_micros", acct.Balance))
+	accountID, balance := acct.ID, acct.Balance
+	observations.pending = append(observations.pending, func() {
+		s.logger.InfoContext(ctx, "billing_credit_expired",
+			slog.String("billing_account_id", accountID),
+			slog.String("credit_grant_id", g.ID),
+			slog.Int64("amount_usd_micros", g.Remaining),
+			slog.Int64("balance_after_usd_micros", balance))
+	})
 	return nil
 }
 
@@ -276,7 +279,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	// The balance before the inline expiry is the baseline of the low-balance
 	// check: an expiry that the new grant does not make up for is a decrease.
 	before := acct.Balance
-	if err := s.expireDue(ctx, tx, acct, accountingTime); err != nil {
+	if err := s.expireDue(ctx, tx, observations, acct, accountingTime); err != nil {
 		return "", nil, err
 	}
 	debtPaid, kept := payoff(acct.Balance, in.Amount)
@@ -298,7 +301,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	// A delayed payment still pays off debt. Any remaining credit that is
 	// already due expires before it can affect alerts or fund a refund.
 	if kept > 0 && !in.ExpireTime.After(accountingTime) {
-		if err := s.expireGrant(ctx, tx, acct, grantBalance{ID: grantID, Remaining: kept}, accountingTime); err != nil {
+		if err := s.expireGrant(ctx, tx, observations, acct, grantBalance{ID: grantID, Remaining: kept}, accountingTime); err != nil {
 			return "", nil, err
 		}
 	}
@@ -308,7 +311,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	if err := s.afterIncrease(ctx, tx, acct, accountingTime); err != nil {
 		return "", nil, err
 	}
-	if _, err := s.afterDecrease(ctx, tx, acct, before, accountingTime, false); err != nil {
+	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, accountingTime, false); err != nil {
 		return "", nil, err
 	}
 	// Approved refunds and chargebacks of this purchase that arrived before
@@ -324,8 +327,8 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 // removeCredit removes amount for a refund or chargeback of grantID with a
 // REFUND entry. It takes the credit from the refunded grant first, then from
 // the other grants in FIFO order; the rest becomes debt.
-func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
-	if err := s.expireDue(ctx, tx, acct, now); err != nil {
+func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 		return "", err
 	}
 	before := acct.Balance
@@ -338,7 +341,7 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, acct *accountStat
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.afterDecrease(ctx, tx, acct, before, now, false); err != nil {
+	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -389,7 +392,7 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObserva
 	// before precedes the inline expiry so that a due expiry counts as a
 	// decrease, also for a zero-amount deduction.
 	before := acct.Balance
-	if err := s.expireDue(ctx, tx, acct, now); err != nil {
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 		return DeductionResult{}, err
 	}
 	if err := consumeGrants(ctx, tx, acct.ID, d.AmountUSDMicros, now, ""); err != nil {
@@ -402,7 +405,7 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObserva
 	if err != nil {
 		return DeductionResult{}, err
 	}
-	queued, err := s.afterDecrease(ctx, tx, acct, before, now, d.AmountUSDMicros > 0)
+	queued, err := s.afterDecrease(ctx, tx, observations, acct, before, now, d.AmountUSDMicros > 0)
 	if err != nil {
 		return DeductionResult{}, err
 	}
@@ -428,7 +431,7 @@ func (s *Service) afterIncrease(ctx context.Context, tx pgx.Tx, acct *accountSta
 // the balance below the threshold queues an automatic top-up; with it off,
 // the first decrease below the alert threshold queues one low-balance email
 // until the balance reaches the threshold again.
-func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountState, before int64, now time.Time, usage bool) (*queuedAutoTopUp, error) {
+func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, before int64, now time.Time, usage bool) (*queuedAutoTopUp, error) {
 	if acct.Deleted || acct.Balance >= before {
 		return nil, nil
 	}
@@ -458,7 +461,7 @@ func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountSta
 		slog.String("billing_account_id", acct.ID),
 		slog.Int64("balance_usd_micros", acct.Balance),
 		slog.Int64("threshold_usd_micros", settings.LowBalanceThreshold))
-	return nil, s.enqueue(ctx, tx, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
+	return nil, s.enqueue(ctx, tx, observations, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
 		map[string]string{
 			notifyDetailBalance:   fmt.Sprint(acct.Balance),
 			notifyDetailThreshold: fmt.Sprint(settings.LowBalanceThreshold),
@@ -636,9 +639,9 @@ func ListLedger(ctx context.Context, q db.Querier, accountID, beforeID string, l
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[LedgerEntry])
 }
 
-// Invoice is a completed Paddle transaction that added credit.
+// Invoice is a completed Paddle purchase or a verified zero-credit subscription payment.
 type Invoice struct {
-	CreditGrantID       string
+	ID                  string
 	PaddleTransactionID string
 	Kind                LedgerKind
 	Amount              int64
@@ -656,16 +659,16 @@ func (i Invoice) Proto() *accountsv1.Invoice {
 }
 
 // ListInvoices returns up to limit completed purchases of the billing
-// account, newest first, after the position (afterTime, afterGrantID); a zero
+// account, newest first, after the position (afterTime, afterID); a zero
 // afterTime starts at the newest.
-func ListInvoices(ctx context.Context, q db.Querier, accountID string, afterTime time.Time, afterGrantID string, limit int) ([]Invoice, error) {
+func ListInvoices(ctx context.Context, q db.Querier, accountID string, afterTime time.Time, afterID string, limit int) ([]Invoice, error) {
 	if afterTime.IsZero() {
 		afterTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-		afterGrantID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		afterID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 	}
-	rows, err := q.Query(ctx, `SELECT credit_grant_id::text, paddle_transaction_id, source, original_usd_micros, create_time
-		FROM credit_grants WHERE billing_account_id = $1 AND (create_time, credit_grant_id) < ($2, $3::uuid)
-		ORDER BY create_time DESC, credit_grant_id DESC LIMIT $4`, accountID, afterTime, afterGrantID, limit)
+	rows, err := q.Query(ctx, `SELECT invoice_id::text, paddle_transaction_id, kind, amount_usd_micros, create_time
+		FROM billing_invoices WHERE billing_account_id = $1 AND (create_time, invoice_id) < ($2, $3::uuid)
+		ORDER BY create_time DESC, invoice_id DESC LIMIT $4`, accountID, afterTime, afterID, limit)
 	if err != nil {
 		return nil, err
 	}

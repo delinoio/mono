@@ -50,6 +50,34 @@ describe("guide", () => {
   );
 });
 
+describe("search", () => {
+  for (const { route, label, query, title } of [
+    {
+      route: "/",
+      label: "Search",
+      query: "placeholder",
+      title: "Introduction",
+    },
+    { route: "/ko/", label: "검색", query: "임시", title: "소개" },
+  ]) {
+    test(`focuses the localized search textbox on ${route}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1440, height: 900 });
+      await app.open(route);
+
+      await screen.getByRole("button", new RegExp(`^${label}`)).tap();
+
+      const textbox = screen.getByRole("textbox", label, { exact: true });
+      await expect(textbox).toBeFocused();
+      await textbox.fill(query);
+      await expect(screen.getByRole("link", new RegExp(title))).toBeVisible();
+    });
+  }
+});
+
 describe("languages", () => {
   test("uses the visible Korean name for the 404 home link", async ({
     app,
@@ -81,15 +109,232 @@ describe("languages", () => {
 
     // The menu shows the native label of the selected language and lists the
     // other languages as links to the same page in that language.
-    const menu = browser.locator(
-      ".rp-nav__others > .rp-nav-menu__item > .rp-nav-menu__item__container",
-    );
-    await expect(menu).toHaveText("한국어");
-    await menu.hover();
-    await expect(screen.getByRole("link", "English")).toHaveAttribute(
-      "href",
-      "/",
-    );
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await trigger.hover();
+    await expect(english).toHaveAttribute("href", "/");
+    await browser.mouse.move(10, 200);
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.mouse.move(10, 200);
+    await browser.mouse.down();
+    await browser.mouse.up();
+    await expect(english).not.toBeVisible();
+
+    await trigger.click();
+    await english.click();
+    await expect(browser).toHaveURL("/");
+  });
+
+  test("selects English with the desktop language button", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/ko/guide/introduction");
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(english).not.toBeVisible();
+
+    for (let step = 0; step < 15; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches(
+              ".rp-nav-menu__languages-trigger",
+            ) ?? false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(english).not.toBeVisible();
+
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await browser.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Space");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL("/guide/introduction");
+    await expect(
+      screen.getByRole("button", "English · Languages", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  for (const width of [768, 769]) {
+    for (const { route, destination } of [
+      { route: "/ko/", destination: "/" },
+      { route: "/ko/guide/introduction", destination: "/guide/introduction" },
+    ]) {
+      test(`uses compact languages on ${route} at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 800 });
+        await app.open(route);
+        await browser.mouse.move(10, 200);
+
+        const navigation = screen.getByRole("button", "탐색 메뉴", {
+          exact: true,
+        });
+        const languages = screen.getByRole("button", "한국어 · 언어", {
+          exact: true,
+        });
+        const english = screen.getByRole("link", "English", { exact: true });
+
+        async function tabTo(selector: string) {
+          for (let step = 0; step < 12; step++) {
+            await browser.keyboard.press("Tab");
+            if (
+              await browser.evaluate(
+                (target) => document.activeElement?.matches(target) ?? false,
+                selector,
+              )
+            )
+              return;
+          }
+          throw new Error(`Tab did not reach ${selector}`);
+        }
+
+        await expect(navigation).toBeVisible();
+        await tabTo(".rp-nav-hamburger");
+        await expect(navigation).toBeFocused();
+        await browser.keyboard.press("Enter");
+        await expect(navigation).toHaveAttribute("aria-expanded", "true");
+
+        const readScrollLock = () =>
+          Boolean(document.getElementById("rp-nav-screen-body-lock-style")) &&
+          getComputedStyle(document.body).overflowY === "hidden";
+        expect(await browser.evaluate(readScrollLock)).toBe(width === 768);
+
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+        await expect(languages).toHaveAttribute("aria-expanded", "false");
+        await expect(english).not.toBeVisible();
+        await browser.keyboard.press("Tab");
+        expect(
+          await browser.evaluate(() =>
+            Boolean(
+              document.activeElement?.closest(".rp-nav-screen-langs-group"),
+            ),
+          ),
+        ).toBe(false);
+        // Tab can leave the panel when there is no item after the disclosure.
+        await navigation.focus();
+        const navigationIsOpen = await browser.evaluate(() =>
+          Boolean(
+            document.querySelector('.rp-nav-hamburger[aria-expanded="true"]'),
+          ),
+        );
+        if (!navigationIsOpen) await browser.keyboard.press("Enter");
+        await tabTo(".rp-nav-screen-langs");
+        await expect(languages).toBeFocused();
+
+        for (const key of ["Enter", "Space"]) {
+          await browser.keyboard.press(key);
+          await expect(languages).toHaveAttribute("aria-expanded", "true");
+          await expect(english).toBeVisible();
+          await expect(english).toHaveAttribute("href", destination);
+          await expect(english).toHaveAttribute("lang", "en");
+          await expect(english).toHaveAttribute("hreflang", "en");
+          await expect(english).toHaveAttribute("rel", "alternate");
+          await expect(
+            browser.locator('.rp-nav-screen-langs-group [aria-current="page"]'),
+          ).toHaveText("한국어");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          if (key === "Enter") {
+            await browser.evaluate(async () => {
+              const panel = document.querySelector(
+                ".rp-nav-screen-langs-group:not([inert])",
+              );
+              await Promise.all(
+                panel?.getAnimations().map((animation) => animation.finished) ??
+                  [],
+              );
+              return null;
+            });
+            await app.screenshot("compact-language-disclosure-open");
+          }
+
+          await browser.keyboard.press("Escape");
+          await expect(languages).toBeFocused();
+          await expect(languages).toHaveAttribute("aria-expanded", "false");
+          await expect(navigation).toHaveAttribute("aria-expanded", "true");
+        }
+        await browser.keyboard.press("Escape");
+        await expect(navigation).toBeFocused();
+        await expect(navigation).toHaveAttribute("aria-expanded", "false");
+        expect(await browser.evaluate(readScrollLock)).toBe(false);
+
+        await navigation.click();
+        await languages.click();
+        await expect(english).toBeVisible();
+        await languages.click();
+        await expect(english).not.toBeVisible();
+
+        if (width === 768) {
+          await languages.click();
+          await english.click();
+        } else {
+          await browser.keyboard.press("Space");
+          await browser.keyboard.press("Tab");
+          await expect(english).toBeFocused();
+          await browser.keyboard.press("Enter");
+        }
+        await expect(browser).toHaveURL(destination);
+        await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      });
+    }
+  }
+
+  test("keeps unopened compact language navigation hidden", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const width of [768, 1280]) {
+      await browser.setViewport({ width, height: 900 });
+      await app.open("/ko/");
+      await expect(browser.locator(".rp-home-hero__title-brand")).toBeVisible();
+      await expect(
+        screen.getByRole("button", "한국어 · 언어", { exact: true }),
+      ).not.toBeVisible();
+      await expect(
+        screen.getByRole("link", "English", { exact: true }),
+      ).not.toBeVisible();
+    }
   });
 
   test("keeps the selected language in links to the marketing site", async ({
@@ -159,6 +404,76 @@ describe("localized header navigation", () => {
       });
     }
   }
+});
+
+describe("small navigation screen", () => {
+  test("removes the small navigation resize listener when the screen closes", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/");
+    const trigger = browser.locator(".rp-nav-hamburger__sm");
+    const panel = browser.locator(".rp-nav-screen--open");
+    await expect(trigger).toBeVisible();
+    await browser.evaluate(() => {
+      const listeners = new Set<EventListenerOrEventListenerObject>();
+      const add = window.addEventListener.bind(window);
+      const remove = window.removeEventListener.bind(window);
+      window.addEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.add(listener);
+        add(type, listener, options);
+      };
+      window.removeEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.delete(listener);
+        remove(type, listener, options);
+      };
+      Object.defineProperty(window, "navResizeListenerCount", {
+        get: () => listeners.size,
+      });
+      return null;
+    });
+
+    const listeners = () =>
+      browser.evaluate(() => Reflect.get(window, "navResizeListenerCount"));
+    const resize = (width: number) =>
+      browser.evaluate((outerWidth) => {
+        // The hook uses the outer window width, which viewport emulation
+        // does not control consistently.
+        Object.defineProperty(window, "outerWidth", {
+          configurable: true,
+          value: outerWidth,
+        });
+        return window.dispatchEvent(new Event("resize"));
+      }, width);
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await trigger.tap();
+      await expect(panel).toBeVisible();
+      await expect.poll(listeners).toBe(1);
+      await trigger.tap();
+      await expect(panel).not.toBeVisible();
+      await expect.poll(listeners).toBe(0);
+    }
+
+    await trigger.tap();
+    await expect.poll(listeners).toBe(1);
+    await resize(767);
+    await expect(panel).toBeVisible();
+    await expect.poll(listeners).toBe(1);
+
+    await resize(768);
+    await expect(panel).not.toBeVisible();
+    await expect.poll(listeners).toBe(0);
+  });
 });
 
 describe("compact navigation focus", () => {
@@ -242,6 +557,67 @@ describe("compact navigation focus", () => {
     }
   }
 
+  for (const width of [768, 769]) {
+    test(`activates the appearance and language controls at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await app.open("/");
+      await browser.mouse.move(10, 200);
+
+      async function tabTo(selector: string) {
+        for (let step = 0; step < 8; step++) {
+          await browser.keyboard.press("Tab");
+          if (
+            await browser.evaluate(
+              (target) => document.activeElement?.matches(target) ?? false,
+              selector,
+            )
+          ) {
+            break;
+          }
+        }
+        await expect(browser.locator(selector)).toBeFocused();
+      }
+
+      const trigger = width === 768 ? smallTrigger : mediumTrigger;
+      const panel =
+        width === 768 ? ".rp-nav-screen--open" : ".docs-nav-popover";
+      await tabTo(trigger);
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(trigger)).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+
+      const toggle = `${panel} button.rp-switch-appearance`;
+      await tabTo(toggle);
+      await expect(browser.locator(toggle)).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await browser.keyboard.press("Space");
+      await expect(browser.locator(toggle)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      const languages = `${panel} button.rp-nav-screen-langs`;
+      await tabTo(languages);
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(languages)).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+
+      await tabTo(`${panel} a[hreflang="ko"]`);
+      await browser.keyboard.press("Enter");
+      await browser.waitForURL(/\/ko\/$/);
+    });
+  }
+
   test("skips the compact navigation buttons at 1281px", async ({
     app,
     browser,
@@ -290,7 +666,7 @@ describe("mobile search", () => {
         await app.open(path);
 
         const trigger = screen.getByRole("button", name, { exact: true });
-        const input = screen.getByRole("textbox", "SearchPanelInput");
+        const input = screen.getByRole("textbox", name, { exact: true });
         await expect(trigger).toBeVisible();
         await expect(input).not.toBeVisible();
 
@@ -467,6 +843,71 @@ describe("brand colors", () => {
     await browser.evaluate(installColorKit());
   };
 
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const { platform, label, shortcut } of [
+      { platform: "MacIntel", label: "⌘K", shortcut: "Meta+k" },
+      { platform: "Linux x86_64", label: "CtrlK", shortcut: "Control+k" },
+    ]) {
+      test(`keeps the ${label} search shortcut readable in ${colorScheme} mode`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width: 1440, height: 900 });
+        await browser.emulateMedia({ colorScheme });
+        await browser.addInitScript((platform) => {
+          Object.defineProperty(navigator, "platform", { value: platform });
+        }, platform);
+        await app.open("/");
+        await browser.evaluate(installColorKit());
+
+        await expect
+          .poll(() =>
+            browser.evaluate(() =>
+              document.documentElement.classList.contains("rp-dark"),
+            ),
+          )
+          .toBe(colorScheme === "dark");
+        const selector = ".rp-search-button__hotkey";
+        const hotkey = browser.locator(selector);
+        await expect(hotkey).toBeVisible();
+        await expect(hotkey).toHaveText(label);
+        const readStyle = () =>
+          browser.evaluate((selector) => {
+            const element = document.querySelector(selector);
+            if (!element) throw new Error("Missing search shortcut label");
+            const { colorKit: kit } = window as unknown as {
+              colorKit: ColorKit;
+            };
+            const { color, backgroundColor, opacity } =
+              getComputedStyle(element);
+            const surface = kit.over(
+              kit.parse(backgroundColor),
+              kit.resolve("--rp-c-bg"),
+            );
+            return {
+              opacity: Number(opacity),
+              contrast: kit.ratio(kit.over(kit.parse(color), surface), surface),
+            };
+          }, selector);
+        await expect.poll(async () => (await readStyle()).opacity).toBe(1);
+        const { contrast } = await readStyle();
+        expect(
+          contrast,
+          `${label} in ${colorScheme} mode`,
+        ).toBeGreaterThanOrEqual(4.5);
+        await app.screenshot(
+          `search-shortcut-${label === "⌘K" ? "cmd" : "ctrl"}-${colorScheme}`,
+        );
+
+        await browser.keyboard.press(shortcut);
+        await expect(
+          screen.getByRole("textbox", "Search", { exact: true }),
+        ).toBeFocused();
+      });
+    }
+  }
+
   const readSearchResults = () =>
     function () {
       const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
@@ -511,7 +952,9 @@ describe("brand colors", () => {
       }, mode === "dark");
 
       await screen.getByRole("button", /^Search/).tap();
-      await screen.getByRole("textbox", "SearchPanelInput").fill("placeholder");
+      await screen
+        .getByRole("textbox", "Search", { exact: true })
+        .fill("placeholder");
       const readResults = () => browser.evaluate(readSearchResults());
       await expect
         .poll(async () => {

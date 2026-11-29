@@ -93,7 +93,7 @@ Reference these guidelines when:
 
 ### 6. Rendering Performance (MEDIUM)
 
-- `rendering-animate-svg-wrapper` - Animate div wrapper, not SVG element
+- `rendering-animate-svg-wrapper` - Profile SVG spinner animation on the SVG and an HTML wrapper
 - `rendering-content-visibility` - Use content-visibility for long lists
 - `rendering-hoist-jsx` - Extract static JSX outside components
 - `rendering-svg-precision` - Reduce SVG coordinate precision

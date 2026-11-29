@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -342,6 +343,74 @@ func TestRunMissingStateDir(t *testing.T) {
 	})
 }
 
+func TestDefaultInstallerFiltersSubprocessEnvironment(t *testing.T) { //nolint:paralleltest // The runtime lookup uses the process PATH.
+	// Not parallel: The default runtime lookup reads the process PATH.
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Node executable is a POSIX shell script")
+	}
+
+	h := newHarness(t)
+	runtimeDir := t.TempDir()
+	node := filepath.Join(runtimeDir, "bin", "node")
+	npm := filepath.Join(runtimeDir, "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	for _, path := range []string{node, npm} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(npm, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(runtimeDir, "probe")
+	install := filepath.Join(runtimeDir, "install")
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then
+  printf '%s\n' '` + h.cfg.Pins.Runtimes[pins.RuntimeNode].ReportedVersion + `'
+  report=$FIXTURE_DIR/probe
+elif [ "$2" = ci ]; then
+  report=$FIXTURE_DIR/install
+else
+  exit 1
+fi
+if [ "${SANDCREW_VENDOR_CREDENTIAL+x}${sAnDcReW_private+x}${AnThRoPiC_ApI_KeY+x}${codex_home+x}" ]; then
+  printf 'reserved name present\n' > "$report"
+elif [ "$ORDINARY_SENTINEL" != kept ] || ! command -v node >/dev/null; then
+  printf 'ordinary environment missing\n' > "$report"
+else
+  printf 'filtered\n' > "$report"
+fi
+`
+	if err := os.WriteFile(node, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(node))
+	t.Setenv("FIXTURE_DIR", runtimeDir)
+	t.Setenv("SANDCREW_VENDOR_CREDENTIAL", testCredential)
+	t.Setenv("sAnDcReW_private", "stand-in")
+	t.Setenv("AnThRoPiC_ApI_KeY", "stand-in")
+	t.Setenv("codex_home", "stand-in")
+	h.cfg.Environ = append(h.cfg.Environ[1:],
+		"PATH="+filepath.Dir(node),
+		"FIXTURE_DIR="+runtimeDir,
+		"ORDINARY_SENTINEL=kept",
+		"sAnDcReW_private=stand-in",
+		"AnThRoPiC_ApI_KeY=stand-in",
+		"codex_home=stand-in",
+	)
+	h.cfg.Install = nil
+	h.run()
+	h.waitIdle()
+	for _, report := range []string{probe, install} {
+		data, err := os.ReadFile(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "filtered\n" {
+			t.Errorf("%s: %s", filepath.Base(report), data)
+		}
+	}
+}
+
 func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 	h := newHarness(t)
 	h.run()
@@ -667,9 +736,11 @@ func TestCancelTurn(t *testing.T) {
 // scheduler runs late.
 type slowPrompt struct{ agent.Agent }
 
-func (s slowPrompt) Prompt(ctx context.Context, text string, sent func()) (string, error) {
-	time.Sleep(50 * time.Millisecond)
-	return s.Agent.Prompt(ctx, text, sent)
+func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		s.Agent.Prompt(ctx, text, sent, complete)
+	}()
 }
 
 func TestCancelInTheSameScanFollowsThePrompt(t *testing.T) {
@@ -1150,6 +1221,217 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 	h.checkLog()
 }
 
+type heldGroupShutdown struct {
+	agent.Process
+	started chan struct{}
+	done    <-chan struct{}
+}
+
+func (p heldGroupShutdown) Kill() <-chan struct{} {
+	p.Process.Kill()
+	close(p.started)
+	return p.done
+}
+
+func TestBridgeWaitsForGroupShutdownAfterAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	started, done := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(done) })
+	defer release()
+	h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		process := heldGroupShutdown{Process: h.agent, started: started, done: done}
+		return agent.NewACPAgent(process, agent.ACPOptions{Handler: launch.Handler}), nil
+	}
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("exit"))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("group shutdown did not start after adapter exit")
+	}
+	select {
+	case code := <-h.done:
+		h.done <- code
+		t.Fatal("the bridge returned before group shutdown completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, event := range h.events()[idle:] {
+		if event.GetAgentExited() != nil {
+			t.Fatal("the bridge reported the adapter exit before group shutdown completed")
+		}
+	}
+
+	release()
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	if exit := events[len(events)-1].GetAgentExited(); exit == nil || exit.GetExitCode() != 7 {
+		t.Fatalf("expected final agent_exited with adapter exit code 7: %v", kinds(events))
+	}
+	h.checkLog()
+}
+
+type observedAdapterExit struct {
+	agent.Process
+	exited chan struct{}
+}
+
+func (p observedAdapterExit) Wait() agent.Exit {
+	exit := p.Process.Wait()
+	close(p.exited)
+	return exit
+}
+
+type heldPromptResult struct {
+	agent.Agent
+	ready   chan struct{}
+	release <-chan struct{}
+	onStop  func()
+}
+
+func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	a.Agent.Prompt(ctx, text, sent, func(reason string, err error) {
+		close(a.ready)
+		<-a.release
+		complete(reason, err)
+	})
+}
+
+func (a heldPromptResult) Stop() {
+	a.onStop()
+	a.Agent.Stop()
+}
+
+func TestBridgeRecordsPromptResultOnAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("adapter fixture needs sh")
+	}
+	const adapter = `
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line || exit 1
+if [ -n "$2" ]; then
+  while [ ! -f "$2" ]; do sleep 0.01; done
+fi
+case "$1" in
+  success) echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' ;;
+  error) echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"fixture"}}' ;;
+esac
+exit 7
+`
+	for _, tc := range []struct {
+		name, reply string
+		queued      bool
+		stopBridge  bool
+		want        sandcrewv1.StopReason
+	}{
+		{"success", "success", false, false, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+		{"RPC error", "error", false, false, sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"no reply", "", false, false, sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"queued follow-up", "success", true, false, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+		{"bridge stops before result delivery", "success", true, true, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			exited, ready := make(chan struct{}), make(chan struct{})
+			released, stopped := make(chan struct{}), make(chan struct{})
+			started := make(chan agent.Agent, 1)
+			release := sync.OnceFunc(func() { close(released) })
+			defer release()
+			gate := ""
+			if tc.queued {
+				gate = filepath.Join(h.stateDir, "reply-gate")
+			}
+			h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+				process, err := agent.ExecProcess(sh, []string{"-c", adapter, "adapter", tc.reply, filepath.ToSlash(gate)}, launch.Dir, launch.Env, launch.Stderr)
+				if err != nil {
+					return nil, err
+				}
+				a := agent.NewACPAgent(observedAdapterExit{process, exited}, agent.ACPOptions{Handler: launch.Handler})
+				started <- a
+				return heldPromptResult{a, ready, released, sync.OnceFunc(func() { close(stopped) })}, nil
+			}
+			wait := func(ch <-chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("timed out waiting for %s", what)
+				}
+			}
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("first"))
+			h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			if tc.queued {
+				id := h.write(prompt("second"))
+				h.waitAccepted(idle, id)
+				if err := os.WriteFile(gate, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wait(ready, "prompt result")
+			wait(exited, "adapter exit")
+			exitedAt := time.Now()
+			a := <-started
+			for !a.InputClosed() {
+				if time.Since(exitedAt) >= time.Second {
+					t.Fatal("the agent did not close input after exit")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if tc.stopBridge {
+				// Force loop to enter stopAndReportExit while completion is
+				// held, so only agentExited can consume the prompt result.
+				h.cancel()
+				wait(stopped, "bridge shutdown")
+			}
+			release()
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
+			}
+			if elapsed := time.Since(exitedAt); elapsed > 4*time.Second {
+				t.Fatalf("bridge took %s to settle the prompt after the adapter exited", elapsed)
+			}
+			events := h.events()
+			want := []string{"input_accepted", "user_message_chunk", "session_state", "turn_ended", "agent_exited"}
+			if tc.queued {
+				want = slices.Insert(want, 3, "input_accepted")
+			}
+			if tc.reply == "error" {
+				want = slices.Insert(want, 3, "bridge_error")
+			}
+			if got := kinds(events[idle+1:]); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			if tc.reply == "error" {
+				if got := events[idle+4].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+					t.Fatalf("bridge error = %s, want ACP_PROTOCOL_ERROR", got)
+				}
+			}
+			if got := events[len(events)-2].GetTurnEnded().GetStopReason(); got != tc.want {
+				t.Fatalf("stop reason = %s, want %s", got, tc.want)
+			}
+			if got := events[len(events)-1].GetAgentExited().GetExitCode(); got != 7 {
+				t.Fatalf("adapter exit code = %d, want 7", got)
+			}
+			h.checkLog()
+			t.Logf("stdout and events.jsonl match: %v, stop reason %s, exit latency %s", want, tc.want, time.Since(exitedAt))
+		})
+	}
+}
+
 func TestStopDuringStartupRPC(t *testing.T) {
 	t.Parallel()
 
@@ -1576,6 +1858,8 @@ func codexAuthJSON(h *harness, start *sandcrewv1.BridgeStartConfig) {
 
 func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 	h := newHarness(t, codexAuthJSON)
+	var diagnostics syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
 	h.agent.modes = []string{"read-only", "workspace-write", "agent", "agent-full-access"}
 	h.agent.currentMode = "agent"
 	h.run()
@@ -1588,23 +1872,47 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 		t.Fatalf("codex launch %+v", launch)
 	}
 	authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
-	update := func(content string, revision uint64) {
+	waitForRevision := func(revision uint64) {
 		t.Helper()
-		if err := os.WriteFile(authFile, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
 		h.waitFor(idle, fmt.Sprintf("credential_update %d", revision), func(e *sandcrewv1.BridgeEvent) bool {
 			return e.GetCredentialUpdate().GetRevision() == revision
 		})
 	}
-	update(`{"tokens":"two"}`, 1)
+	if err := os.WriteFile(authFile, []byte(`{"tokens":"two"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(1)
 	// The same content with a new modification time is no change.
 	now := time.Now().Add(time.Minute)
 	if err := os.Chtimes(authFile, now, now); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	update(`{"tokens":"three, longer"}`, 2)
+	// Keep a partial write visible across multiple native poll ticks.
+	const firstPart = `{"tokens":"synthetic-partial`
+	const secondPart = `-complete"}`
+	auth, err := os.OpenFile(authFile, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.Close()
+	if _, err := auth.WriteString(firstPart); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(6 * h.cfg.CredentialInterval)
+	for _, event := range h.events() {
+		if event.GetCredentialUpdate().GetRevision() > 1 {
+			t.Fatal("the bridge published a revision during the partial write")
+		}
+	}
+	if _, err := auth.WriteString(secondPart); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitForRevision(2)
+	time.Sleep(6 * h.cfg.CredentialInterval)
 	var updates []*sandcrewv1.BridgeEvent
 	for _, e := range h.events() {
 		if e.GetCredentialUpdate() != nil {
@@ -1619,7 +1927,10 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 			t.Fatalf("credential_update %v", e)
 		}
 	}
-	if strings.Contains(h.stdout.String(), "tokens") {
+	if strings.Contains(diagnostics.String(), "synthetic-partial") {
+		t.Fatal("bridge diagnostics contain auth.json content")
+	}
+	if strings.Contains(h.stdout.String(), "tokens") || strings.Contains(h.stdout.String(), "synthetic-partial") {
 		t.Fatal("stdout contains auth.json content")
 	}
 	h.checkLog()

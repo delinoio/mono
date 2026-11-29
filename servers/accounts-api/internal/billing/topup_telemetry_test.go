@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -122,12 +123,37 @@ func TestAutoTopUpTimeoutObservationsRequireCommit(t *testing.T) {
 			t.Fatalf("notifications = %d, want %d", got, notices)
 		}
 	}
+	type queuedLog struct {
+		Message          string           `json:"msg"`
+		BillingAccountID string           `json:"billing_account_id"`
+		Kind             NotificationKind `json:"kind"`
+		NotificationID   string           `json:"notification_id"`
+	}
+	wantQueued := func(want ...queuedLog) {
+		t.Helper()
+		var got []queuedLog
+		dec := json.NewDecoder(bytes.NewReader(telemetry.logs.Bytes()))
+		for dec.More() {
+			var log queuedLog
+			if err := dec.Decode(&log); err != nil {
+				t.Fatal(err)
+			}
+			if log.Message == "billing_notification_queued" {
+				got = append(got, log)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("enqueue logs = %+v, want %+v", got, want)
+		}
+	}
 	var pgErr *pgconn.PgError
 	if err := f.s.TimeOutTopUps(ctx()); !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_shutoff_notice" {
 		t.Fatalf("timeout error = %v, want rejected shutoff notice", err)
 	}
 	checkState("charged", true, 1, 0)
 	telemetry.wantTopUps(t, nil)
+	wantQueued()
+	t.Log("Rejected shutoff notice rolled back the earlier insert. No enqueue record was emitted.")
 
 	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE billing_notifications DROP CONSTRAINT reject_shutoff_notice`); err != nil {
 		t.Fatal(err)
@@ -147,6 +173,37 @@ func TestAutoTopUpTimeoutObservationsRequireCommit(t *testing.T) {
 			Message: "billing_auto_top_up_disabled", BillingAccountID: acct, TopUpID: id, Failures: 2,
 		})
 	}
+
+	notices := []struct {
+		kind NotificationKind
+		key  string
+	}{
+		{NotifyPaymentFailed, "payment_failed/top_up/" + id},
+		{NotifyAutoTopUpDisabled, "auto_top_up_disabled/" + id},
+	}
+	var committed []queuedLog
+	for _, notice := range notices {
+		var noticeID string
+		if err := f.db.Pool.QueryRow(t.Context(), `SELECT notification_id::text FROM billing_notifications
+			WHERE dedup_key = $1`, notice.key).Scan(&noticeID); err != nil {
+			t.Fatal(err)
+		}
+		committed = append(committed, queuedLog{"billing_notification_queued", acct, notice.kind, noticeID})
+	}
+	wantQueued(committed...)
+	t.Log("The retry committed two notices. Each database ID matched exactly one enqueue record.")
+
+	f.observedTx(func(tx pgx.Tx, observations *TxObservations) error {
+		for _, notice := range notices {
+			if err := f.s.enqueue(t.Context(), tx, observations, acct, notice.kind, notice.key, nil, f.clock.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	checkState("failed:timed_out", false, 2, 2)
+	wantQueued(committed...)
+	t.Log("Replaying both deduplication keys added zero rows and zero enqueue records.")
 }
 
 func TestTopUpCompletionObservationRequiresCommit(t *testing.T) {

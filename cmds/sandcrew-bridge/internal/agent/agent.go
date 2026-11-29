@@ -64,10 +64,11 @@ type Agent interface {
 	// Start initializes the agent and creates its session with cwd as the
 	// working directory and no MCP servers.
 	Start(ctx context.Context, cwd string) (Info, error)
-	// Prompt runs one turn and returns the ACP stop reason. It calls sent
-	// once the session/prompt request is written (or cannot be), so a
-	// later Cancel reaches the agent after the prompt.
-	Prompt(ctx context.Context, text string, sent func()) (string, error)
+	// Prompt starts one turn. It calls sent once the session/prompt request
+	// is written (or cannot be), so a later Cancel follows the prompt.
+	// It then calls complete with the stop reason or error. The callbacks
+	// must return promptly.
+	Prompt(ctx context.Context, text string, sent func(), complete func(stopReason string, err error))
 	// Cancel asks the agent to end the current turn. It returns the
 	// context error when ctx ends before the request is sent.
 	Cancel(ctx context.Context) error
@@ -78,8 +79,8 @@ type Agent interface {
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
 	// InputClosed reports whether the agent can no longer handle input.
 	InputClosed() bool
-	// Done is closed after the agent process ends and callback draining
-	// finishes or times out.
+	// Done closes after the adapter exits and process group cleanup finishes.
+	// It also waits for callbacks and the active prompt to drain or time out.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
 	Exit() Exit
@@ -107,8 +108,8 @@ type Process interface {
 	Stdout() io.Reader
 	// Wait waits for the process and returns how it ended.
 	Wait() Exit
-	// Kill ends the process and its children.
-	Kill()
+	// Kill starts process group shutdown and returns its completion signal.
+	Kill() <-chan struct{}
 }
 
 // ExecProcess starts name with args as a child process in its own process
@@ -143,7 +144,10 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		stdout.Close()
 		return nil, err
 	}
-	return &execProcess{cmd: cmd, stdin: stdin, stdout: stdout, exited: make(chan struct{})}, nil
+	return &execProcess{
+		cmd: cmd, stdin: stdin, stdout: stdout,
+		exited: make(chan struct{}), stopped: make(chan struct{}),
+	}, nil
 }
 
 type execProcess struct {
@@ -153,26 +157,15 @@ type execProcess struct {
 	exited chan struct{}
 
 	killOnce sync.Once
-	mu       sync.Mutex
-	// stopped is closed when the stop that Kill started is complete; it
-	// is nil before Kill.
-	stopped chan struct{}
+	stopped  chan struct{}
 }
 
 func (p *execProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *execProcess) Stdout() io.Reader     { return p.stdout }
 
-// Wait waits for the process. After Kill, it also waits until the rest of
-// the process group ended or got SIGKILL.
 func (p *execProcess) Wait() Exit {
 	err := p.cmd.Wait()
 	close(p.exited)
-	p.mu.Lock()
-	stopped := p.stopped
-	p.mu.Unlock()
-	if stopped != nil {
-		<-stopped
-	}
 	state := p.cmd.ProcessState
 	if state == nil {
 		return Exit{Code: -1, Signal: fmt.Sprint(err)}
@@ -200,19 +193,23 @@ const groupPollInterval = 50 * time.Millisecond
 // not end the stop: a tool of the agent can ignore SIGTERM. Windows has no
 // SIGTERM for a process group, so the SIGTERM fails there and the SIGKILL
 // ends the process.
-func (p *execProcess) Kill() {
+func (p *execProcess) Kill() <-chan struct{} {
 	p.killOnce.Do(func() {
-		stopped := make(chan struct{})
-		p.mu.Lock()
-		p.stopped = stopped
-		p.mu.Unlock()
+		select {
+		case <-p.exited:
+			if !groupAlive(p.cmd.Process) {
+				close(p.stopped)
+				return
+			}
+		default:
+		}
 		if err := procgroup.Signal(p.cmd.Process, syscall.SIGTERM); err != nil {
 			_ = procgroup.Signal(p.cmd.Process, syscall.SIGKILL)
-			close(stopped)
+			close(p.stopped)
 			return
 		}
 		go func() {
-			defer close(stopped)
+			defer close(p.stopped)
 			deadline := time.NewTimer(killGrace)
 			defer deadline.Stop()
 			ticker := time.NewTicker(groupPollInterval)
@@ -234,6 +231,7 @@ func (p *execProcess) Kill() {
 			}
 		}()
 	})
+	return p.stopped
 }
 
 // drainTimeout is the time to read buffered ACP messages after the process
@@ -252,17 +250,19 @@ type ACPAgent struct {
 	// the agent offers it.
 	authMethodID string
 
-	mu        sync.Mutex
-	sessionID string
+	mu         sync.Mutex
+	sessionID  string
+	promptDone <-chan struct{}
 
-	// exited is closed when the process ended; done follows after the
-	// remaining output.
+	// exited is closed when the adapter ends. done also waits for group
+	// cleanup and the remaining output.
 	exited chan struct{}
 	done   chan struct{}
 	exit   Exit
 
 	stopOnce sync.Once
 	stopping chan struct{}
+	stopped  <-chan struct{}
 }
 
 // ACPOptions configure an ACPAgent.
@@ -297,7 +297,11 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 	go func() {
 		a.exit = process.Wait()
 		close(a.exited)
+		// Start cleanup even when the adapter exits on its own. Drain ACP
+		// output while shutdown of any remaining tools is in progress.
+		a.Stop()
 		defer close(a.done)
+		defer func() { <-a.stopped }()
 		defer a.conn.Close()
 		deadline := time.NewTimer(2 * drainTimeout)
 		defer deadline.Stop()
@@ -310,9 +314,15 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 				_ = closer.Close()
 			}
 		}
-		// Request handlers and the connection watcher can publish events
-		// after the reader stops. Allow them to finish before agent_exited.
-		for _, done := range []<-chan struct{}{a.conn.Drained(), watchDone} {
+		a.mu.Lock()
+		promptDone := a.promptDone
+		a.mu.Unlock()
+		// A pending prompt result, request handlers and the connection
+		// watcher can report after the reader stops.
+		for _, done := range []<-chan struct{}{promptDone, a.conn.Drained(), watchDone} {
+			if done == nil {
+				continue
+			}
 			select {
 			case <-done:
 			case <-deadline.C:
@@ -411,16 +421,25 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 }
 
 // Prompt implements Agent.
-func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func()) (string, error) {
-	var resp acp.PromptResponse
-	err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, acp.PromptRequest{
-		SessionID: a.session(),
+func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	done := make(chan struct{})
+	a.mu.Lock()
+	a.promptDone = done
+	sessionID := a.sessionID
+	a.mu.Unlock()
+	req := acp.PromptRequest{
+		SessionID: sessionID,
 		Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},
-	}, &resp, sent)
-	if err = a.wrapClosed(err); err != nil {
-		return "", err
 	}
-	return resp.StopReason, nil
+	go func() {
+		defer close(done)
+		var resp acp.PromptResponse
+		if err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, req, &resp, sent); err != nil {
+			complete("", err)
+			return
+		}
+		complete(resp.StopReason, nil)
+	}()
 }
 
 // Cancel implements Agent.
@@ -473,7 +492,7 @@ func (a *ACPAgent) Stop() {
 	a.stopOnce.Do(func() {
 		close(a.stopping)
 		_ = a.process.Stdin().Close()
-		a.process.Kill()
+		a.stopped = a.process.Kill()
 	})
 }
 

@@ -39,22 +39,23 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ### Session list
 
-- Lists sessions with their state (queued, starting, running, waiting for input, pausing, paused, resume queued, resuming, disconnected, or ended with its reason), vendor, label, owner and times. It updates live with `WatchSessions`.
+- Lists sessions with their state (queued, starting, running, waiting for input, pausing, paused, resume queued, resuming, disconnected, or ended with its reason), vendor, label, owner and times. It updates live with `WatchSessions`. The first response on each stream starts a new request for the selected filter. This includes the first load, filter changes and reconnects. If the first load already failed, the console keeps its error and retry action. Updates and deletions received during a list request take precedence over its response.
 - Filters: "My sessions" (default) and "All sessions". Sessions of other members show metadata only and open the metadata view.
 - A paused session shows its scheduled deletion time when the retention is limited.
 
 ### New-session form
 
 - Fields: vendor, runner profile (only the allowed and selectable profiles), first message (the single critical input, focused when the form opens), optional label, session secrets (none preselected), and the model and mode when `GetAgentOptions` returns options for the vendor.
+- The first eligible runner profile is the default until the user chooses a profile. Selecting the displayed default counts as a choice. A refresh keeps an explicit choice by ID. If that profile becomes ineligible and other eligible profiles remain, the picker clears its displayed value, asks the user to choose an available profile, and blocks session creation until the user chooses a replacement or the original profile becomes eligible again. The form keeps the draft.
 - A successful refresh clears selections for session secrets that are no longer listed. The form keeps the other selections and uses the last successful list during a refresh failure.
 - If `GetAgentOptions` fails, the form shows an inline error with a retry for the selected vendor. Users can keep editing the draft and start a session with the agent defaults. A successful empty response leaves the optional controls hidden.
 - Without a vendor credential for the selected vendor (user or organization), the form explains it and links to the settings.
 - When `CreateSession` fails with `resource_exhausted` for the SandRun session limit, the form shows the server message: delete a session or ask an administrator.
-- When no runner profile is allowed, the form tells members to ask an administrator and shows `owner` and `admin` a link to the organization settings.
+- When no runner profile is eligible, the form tells members to ask an administrator and shows `owner` and `admin` a link to the organization settings.
 
 ### Chat view
 
-- Streams the transcript with `WatchSession` from the last sequence it has, and loads earlier events with `ListSessionEvents`. It reconnects when the stream ends and keeps the stream open only while the page is visible (the Page Visibility API), so that the server can suppress notifications for a visible session.
+- Streams the transcript with `WatchSession` from the last sequence it has, and loads earlier events with `ListSessionEvents`. It reconnects when the stream ends and keeps the stream open only while the page is visible (the Page Visibility API), so that the server can suppress notifications for a visible session. When the stream catches up, the console refreshes session metadata. A streamed session update takes precedence over a pending metadata lookup.
 - For an edit with nonempty old and new text, the tool diff indicates when the final newline was added or removed. LF and CRLF both count as final newlines.
 - Shows user and agent messages (Markdown), agent thoughts (collapsed), tool calls with their status, collapsible input and output, plans, diffs, permission requests with one button per option (the tool call details that the agent sends with a request update its tool call, which the console adds when no tool call event came before), permission answers and auto-approved records (marked as auto-approved), turn ends with their stop reason, bridge errors and unknown updates (collapsed, with their raw JSON).
 - Tool output: a nonempty output on a full tool call replaces any earlier output for the same call. If the full tool call has no output, the console keeps the earlier output. A partial update changes the output only when it supplies the field. An explicit empty value on a partial update clears the output.
@@ -68,10 +69,11 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 - User settings: vendor credentials per vendor (API key, Claude Code token from `claude setup-token`, or the Codex `auth.json` file), session secrets (name and value), and Web Push. Values are write-only: the page shows only kinds, names and times.
 - Web Push: a "Turn on notifications on this browser" button. The browser permission prompt appears only after the click, and the console asks for the permission before any request, because some browsers (Safari) show the prompt only while the click's transient activation lasts. The console then registers the service worker, subscribes with the VAPID public key of `GetWebPushConfig` and calls `RegisterPushSubscription` with a browser name such as "Firefox on Linux" as the label. The page lists the user's subscriptions and can delete them. A browser without the Push API shows that it does not support notifications, and a browser that blocks notifications for the site shows how to allow them instead of the button.
+- VAPID key rotation: the opt-in retries once after the browser reports an options conflict and the console confirms that the stale subscription is still current. The console sends the endpoint and keys of the successful subscription to the API. Users can remove obsolete server registrations from the subscription list.
 - Organization settings (`owner` and `admin`): organization vendor credentials, allowed runner profiles (profiles that are not selectable are shown disabled with their reason), pause delay and paused-session retention (with "Unlimited").
 - When organization settings refresh, the form updates untouched fields and retains unsaved edits for that organization. A value that matches the latest saved value no longer counts as an edit. A successful save uses the confirmed values even if the follow-up refresh fails.
 - Web Push notification copy: the service worker uses the effective console language for the generated title and body, including when all console tabs are closed. If it cannot read a supported preference, it uses the best supported browser language, then English. The title uses the server label when provided.
-- Notification click: opens the chat view of the session from the `organization_id` and `session_id` of the [push payload](servers-sandcrew-api-foundation.md#notifications), or focuses a window that shows it.
+- Notification click: opens the chat view of the session from the `organization_id` and `session_id` of the [push payload](servers-sandcrew-api-foundation.md#notifications), or focuses a window that shows it. If sign-in is required, the console saves the chat destination for that attempt in the current tab. A successful callback consumes the destination and replaces the callback address with the chat path. With no valid destination, the callback returns to the organization picker. The restored path goes through the same organization and session access checks as any other chat path.
 
 ### States and accessibility
 

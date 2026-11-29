@@ -4,6 +4,7 @@ package work
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -43,7 +44,8 @@ type Adapter interface {
 
 	// Prepare runs in PREPARING (lifecycle step 2) when the sandbox is
 	// RUNNING: check the runner program and install it when it is missing,
-	// or (DEV_SESSION) create the workspace. An error is a start failure.
+	// or (DEV_SESSION) create the workspace. An error other than
+	// ErrPreparationExpired is a start failure.
 	Prepare(ctx context.Context, g *Guest) error
 
 	// Start runs in lifecycle step 3 when the runner has its request (or,
@@ -73,6 +75,10 @@ type Adapter interface {
 	// example to release a Cursor or Devin claim. Errors are logged.
 	ReleaseClaim(ctx context.Context, req *Request) error
 }
+
+// ErrPreparationExpired tells the driver to expire a bound request before
+// guest preparation and clean up its sandbox.
+var ErrPreparationExpired = errors.New("the work order expired before runner preparation")
 
 // RegistrationRemover is an optional interface of an Adapter whose runners
 // have a registration outside OwnSand (GITHUB_JOB: the GitHub runner

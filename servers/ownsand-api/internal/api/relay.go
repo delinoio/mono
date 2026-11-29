@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
@@ -89,7 +90,7 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 		case <-conn.Done():
 		}
 	}()
-	err = serveRelayConn(ctx, conn, stream)
+	err = serveRelayConn(ctx, conn, stream, h.S.now)
 	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.StreamCount()))
 	return nil
 }
@@ -109,9 +110,9 @@ type relayAgentControllerKey struct{}
 func RelayAgentWriteInterrupt(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), relayAgentControllerKey{}, http.NewResponseController(w))
-		written := &atomic.Int64{}
-		ctx = context.WithValue(ctx, agentWireBytesKey{}, written)
-		next.ServeHTTP(&agentWireWriter{ResponseWriter: w, n: written}, r.WithContext(ctx))
+		writer := &agentWireWriter{ResponseWriter: w}
+		ctx = context.WithValue(ctx, agentWireWriterKey{}, writer)
+		next.ServeHTTP(writer, r.WithContext(ctx))
 	})
 }
 
@@ -130,9 +131,12 @@ func relaySendInterrupt(ctx context.Context) func() error {
 // serveRelayConn runs conn over the Connect stream until it closes. It
 // returns only after the last stream.Send ended, so the handler never returns
 // while a send still writes to the response.
-func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
+func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse], now func() time.Time) error {
 	conn.SetSendInterrupt(relaySendInterrupt(ctx))
-	conn.SetWireBytes(agentWireBytes(ctx))
+	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
+		writer.now = now
+		conn.SetWireWriteMeter(writer.meterWrites)
+	}
 	return conn.Run(func() (*ownsandv1.DataFrame, error) {
 		req, err := stream.Receive()
 		if err != nil {
@@ -458,14 +462,14 @@ type streamEvents struct {
 // sendRequest forwards the request frame within the agent's credit and the
 // request deadline, which the request gate counted from the stream_id
 // allocation, so the upload of the request body already used part of it.
-// onWritten, when set, receives the bytes of the frame on the agent
-// connection once the relay wrote it. A positive acceptance window makes
+// onWritten, when set, receives the bytes and time of each write of the
+// frame on the agent connection. A positive acceptance window makes
 // sendRequest wait for the connection writer. The request deadline then
 // covers the wait behind a blocked writer. The writer starts the acceptance
 // window if the transport send succeeds before that deadline. For a unary
 // write, sendRequest also returns when the agent ends the stream so the
 // handler can read the terminal frame.
-func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.DataFrame, deadline time.Time, onWritten func(int64), acceptance time.Duration) error {
+func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.DataFrame, deadline time.Time, onWritten func([]relay.WireWrite), acceptance time.Duration) error {
 	rctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var err error
@@ -786,7 +790,18 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	// Relay egress toward the agent: the WriteFile request frame leaves the
 	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
-	egress := func(n int64) { h.S.recordUsage(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, n) }
+	var egress func([]relay.WireWrite)
+	if usage := h.S.Usage; usage != nil {
+		egress = func(writes []relay.WireWrite) {
+			byWindow := make(map[time.Time]int64)
+			for _, write := range writes {
+				byWindow[billing.WindowStart(write.At)] += write.Bytes
+			}
+			for window, n := range byWindow {
+				usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, window, n)
+			}
+		}
+	}
 	if err := h.sendRequest(cctx, c, datapath.MustNewFrame(0, "", m), deadline, egress, 0); err != nil {
 		return nil, err
 	}

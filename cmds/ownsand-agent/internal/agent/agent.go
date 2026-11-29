@@ -81,12 +81,12 @@ type Agent struct {
 	transfer  *snapxfer.Transfer
 	dataPath  DataPath
 
-	mu         sync.Mutex
-	conn       *conn
-	generation uint64
-	reportSeq  uint64
-	resumes    map[string]chan struct{} // received resume commands that can still change a sandbox
-	urlWaiters map[string]chan *ownsandv1.SignedUrlGrant
+	mu                  sync.Mutex
+	conn                *conn
+	generation          uint64
+	reportSeq           uint64
+	pauseResumeCommands map[string]chan struct{} // received pause and resume commands that can still change a sandbox
+	urlWaiters          map[string]chan *ownsandv1.SignedUrlGrant
 	// urlGrantTimeout overrides defaultURLGrantTimeout; tests set it.
 	urlGrantTimeout time.Duration
 	restart         chan struct{}

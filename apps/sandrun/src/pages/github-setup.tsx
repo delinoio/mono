@@ -27,7 +27,7 @@ import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 
 /**
  * Links the captured GitHub App installation and continues to integrations.
- * The page links to the sole eligible organization or asks which one to use.
+ * The page links to a sole eligible organization until it has shown a picker.
  */
 export function GitHubSetupPage({
   callback,
@@ -53,8 +53,14 @@ export function GitHubSetupPage({
         )
       : [];
   const [selected, setSelected] = useState<string>();
+  const [hasShownOrganizationPicker, setHasShownOrganizationPicker] =
+    useState(false);
   const [organizationMismatches, setOrganizationMismatches] = useState(0);
-  const requiresOrganizationChoice = organizationMismatches > 0;
+  const hasOrganizationMismatch = organizationMismatches > 0;
+  // Keep requiring confirmation when a refresh narrows the picker.
+  if (!hasShownOrganizationPicker && adminOrgs.length > 1) {
+    setHasShownOrganizationPicker(true);
+  }
   const focusPicker = useCallback((form: HTMLFormElement | null) => {
     if (form === null) return;
     const frame = requestAnimationFrame(() => {
@@ -115,12 +121,13 @@ export function GitHubSetupPage({
   };
 
   const automaticOrg =
-    !requiresOrganizationChoice && adminOrgs.length === 1
+    !hasShownOrganizationPicker &&
+    !hasOrganizationMismatch &&
+    adminOrgs.length === 1
       ? adminOrgs[0]
       : undefined;
   useEffect(() => {
     if (automaticOrg !== undefined) linkTo(automaticOrg.organizationId);
-    // After a mismatch, the user must submit the picker explicitly.
   }, [automaticOrg?.organizationId]);
 
   let body;
@@ -169,7 +176,7 @@ export function GitHubSetupPage({
                 if (eligibleSelection !== undefined) linkTo(eligibleSelection);
               }}
             >
-              {requiresOrganizationChoice ? (
+              {hasOrganizationMismatch ? (
                 <div className="notice notice-error" role="alert">
                   {t("githubSetup.organizationMismatch")}
                 </div>

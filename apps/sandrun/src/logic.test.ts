@@ -213,6 +213,7 @@ describe("configuration", () => {
     ["https://api.test/", "https://api.test"],
     ["http://localhost:8080", "http://localhost:8080"],
     [" \thttp://[::1]:18400/ \n", "http://[::1]:18400"],
+    ["http://[::1]", "http://[::1]"],
     ["HTTPS://api.test", "https://api.test"],
     [" https://api.test/ ", "https://api.test"],
   ])("normalizes %j to a bare origin", (value, origin) => {

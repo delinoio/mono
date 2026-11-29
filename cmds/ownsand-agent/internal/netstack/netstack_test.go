@@ -353,6 +353,144 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	}
 }
 
+// gatedTunnelRead holds a frame that has already been read from the tunnel.
+// Closing the tunnel must still allow Serve to finish processing that frame.
+type gatedTunnelRead struct {
+	net.Conn
+	frameReady   chan struct{}
+	releaseFrame chan bool
+}
+
+func (c *gatedTunnelRead) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err == nil {
+		close(c.frameReady)
+		if !<-c.releaseFrame {
+			return 0, net.ErrClosed
+		}
+	}
+	return n, err
+}
+
+func TestNetworkCloseWaitsForServe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		n := newTestNetwork(t, flowLimits{}, nil, nil)
+		agentSide, guestSide := net.Pipe()
+		defer guestSide.Close()
+		conn := &gatedTunnelRead{Conn: agentSide, frameReady: make(chan struct{}), releaseFrame: make(chan bool)}
+		defer close(conn.releaseFrame)
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- n.Serve(t.Context(), conn, FramingLengthPrefixed) }()
+
+		frame := make([]byte, 4+header.EthernetMinimumSize+header.ARPSize)
+		binary.BigEndian.PutUint32(frame, uint32(len(frame)-4))
+		header.Ethernet(frame[4:]).Encode(&header.EthernetFields{
+			SrcAddr: tcpip.LinkAddress(n.opts.GuestMAC),
+			DstAddr: header.EthernetBroadcastAddress,
+			Type:    header.ARPProtocolNumber,
+		})
+		request := header.ARP(frame[4+header.EthernetMinimumSize:])
+		request.SetIPv4OverEthernet()
+		request.SetOp(header.ARPRequest)
+		guestIP, gatewayIP := n.opts.Link.Guest.As4(), n.opts.Link.Gateway.As4()
+		copy(request.HardwareAddressSender(), n.opts.GuestMAC)
+		copy(request.ProtocolAddressSender(), guestIP[:])
+		copy(request.ProtocolAddressTarget(), gatewayIP[:])
+		guestDone := make(chan struct{})
+		go func() {
+			defer close(guestDone)
+			for {
+				if _, err := guestSide.Write(frame); err != nil {
+					return
+				}
+			}
+		}()
+		<-conn.frameReady
+
+		closeDone := make(chan struct{})
+		go func() { n.Close(); close(closeDone) }()
+		synctest.Wait()
+		select {
+		case <-guestDone:
+		default:
+			t.Fatal("Close did not close the tunnel")
+		}
+		select {
+		case <-closeDone:
+			t.Fatal("Close returned while Serve still had a frame to deliver")
+		default:
+		}
+
+		conn.releaseFrame <- true
+		if err := <-serveDone; err != nil {
+			t.Fatalf("Serve returned %v on network shutdown", err)
+		}
+		<-closeDone
+	})
+}
+
+func TestNetworkCloseRejectsLateServe(t *testing.T) {
+	t.Parallel()
+	n := newTestNetwork(t, flowLimits{}, nil, nil)
+	n.Close()
+
+	agentSide, guestSide := net.Pipe()
+	defer agentSide.Close()
+	defer guestSide.Close()
+	if err := guestSide.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := n.Serve(ctx, agentSide, FramingLengthPrefixed); err != nil {
+		t.Fatalf("Serve after Close returned %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("Serve after Close waited for context cancellation")
+	}
+	if _, err := guestSide.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("guest read after late Serve: %v, want EOF", err)
+	}
+}
+
+func TestNetworkServeReconnectsAfterCancellation(t *testing.T) {
+	t.Parallel()
+	n := newTestNetwork(t, flowLimits{}, nil, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	agentSide, guestSide := net.Pipe()
+	defer guestSide.Close()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- n.Serve(ctx, agentSide, FramingLengthPrefixed) }()
+
+	// Send an incomplete length prefix so Serve is reading when canceled.
+	if err := guestSide.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guestSide.Write([]byte{0}); err != nil {
+		t.Fatalf("write partial frame: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v on caller cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return on caller cancellation")
+	}
+	if _, err := guestSide.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("guest read after cancellation: %v, want EOF", err)
+	}
+
+	reconnected, peer := net.Pipe()
+	peer.Close()
+	if err := n.Serve(t.Context(), reconnected, FramingLengthPrefixed); !errors.Is(err, io.EOF) {
+		t.Fatalf("Serve on reconnected tunnel returned %v, want EOF", err)
+	}
+}
+
 type trackedTCPConn struct {
 	net.Conn
 	closes atomic.Int32
@@ -701,6 +839,15 @@ func allowAllFilter(t *testing.T, logger *slog.Logger) *netpolicy.Filter {
 func newLimitedNetwork(t *testing.T, limits flowLimits, logger *slog.Logger,
 	dial func(ctx context.Context, network, address string) (net.Conn, error)) (*Network, *guest) {
 	t.Helper()
+	n := newTestNetwork(t, limits, logger, dial)
+	agentSide, guestSide := net.Pipe()
+	go n.Serve(context.Background(), agentSide, FramingLengthPrefixed)
+	return n, newGuest(t, n.opts.Link, n.opts.GuestMAC, guestSide)
+}
+
+func newTestNetwork(t *testing.T, limits flowLimits, logger *slog.Logger,
+	dial func(ctx context.Context, network, address string) (net.Conn, error)) *Network {
+	t.Helper()
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -712,9 +859,7 @@ func newLimitedNetwork(t *testing.T, limits flowLimits, logger *slog.Logger,
 		t.Fatal(err)
 	}
 	t.Cleanup(n.Close)
-	agentSide, guestSide := net.Pipe()
-	go n.Serve(context.Background(), agentSide, FramingLengthPrefixed)
-	return n, newGuest(t, link, mac, guestSide)
+	return n
 }
 
 // silentTCPServer accepts connections and never writes. The receiver owns
@@ -1063,6 +1208,116 @@ func TestTCPFlowLimit(t *testing.T) {
 	d.Close()
 	if got := rd.tcp.Load(); got != 3 {
 		t.Fatalf("host dials = %d, want 3", got)
+	}
+}
+
+// Fill the real gVisor forwarder with stalled dials so the next SYN reaches
+// its pending-handshake limit before the application can admit another flow.
+func TestTCPForwarderLimit(t *testing.T) {
+	t.Parallel()
+
+	logger, records := newCaptureLogger()
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	started := make(chan struct{}, maxInFlightTCP+1)
+	release := make(chan struct{})
+	var failNewDials atomic.Bool
+	n, g := newLimitedNetwork(t, flowLimits{}, logger, func(ctx context.Context, _, _ string) (net.Conn, error) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if failNewDials.Load() {
+			return nil, errors.New("dial refused by the test")
+		}
+		select {
+		case <-release:
+			return nil, errors.New("dial refused by the test")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	n.limiter.now = clock.Now
+	warmUp(t, g)
+
+	const addr = "203.0.113.10:80"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	var guests sync.WaitGroup
+	defer func() {
+		cancel()
+		guests.Wait()
+	}()
+	finished := make(chan error, maxInFlightTCP)
+	for range maxInFlightTCP {
+		guests.Go(func() {
+			c, err := g.dial(ctx, addr)
+			if err == nil {
+				c.Close()
+			}
+			finished <- err
+		})
+	}
+	for range maxInFlightTCP {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the forwarder to fill")
+		}
+	}
+
+	checkReset := func(scenario, addr string) {
+		t.Helper()
+		rejectedCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		conn, err := g.dial(rejectedCtx, addr)
+		requireTCPReset(t, scenario, conn, err)
+	}
+	checkReset("policy-blocked connection while the forwarder is full", "192.168.1.1:80")
+	if got := capacityRecords(records()); len(got) != 0 {
+		t.Fatalf("capacity warnings for a policy-blocked connection: %v", got)
+	}
+	checkReset("first connection beyond the TCP forwarder limit", addr)
+	checkReset("second connection beyond the TCP forwarder limit", addr)
+	checkWarnings := func(want int, rejected int64) {
+		t.Helper()
+		got := capacityRecords(records())
+		if len(got) != want {
+			t.Fatalf("capacity warnings = %v, want %d", got, want)
+		}
+		rec := got[want-1]
+		if rec.level != slog.LevelWarn || rec.attrs["transport"] != "tcp" ||
+			rec.attrs["rejected"] != rejected || rec.attrs["limit"] != int64(maxInFlightTCP) {
+			t.Fatalf("unexpected TCP capacity warning: %+v", rec)
+		}
+	}
+	checkWarnings(1, 1)
+	clock.advance(flowRejectLogInterval)
+	checkReset("connection beyond the TCP forwarder limit after the log interval", addr)
+	checkWarnings(2, 2)
+	if dials := len(started); dials != 0 {
+		t.Fatalf("extra host dials while the forwarder was full = %d, want 0", dials)
+	}
+	if slots := n.limiter.inUse(TransportTCP); slots != maxInFlightTCP {
+		t.Fatalf("TCP slots in use = %d, want %d", slots, maxInFlightTCP)
+	}
+	t.Logf("at %d stalled dials, three over-cap connections received TCP resets, made no host dial, and logged rejection counts 1 and 2", maxInFlightTCP)
+
+	// One completed dial gives the forwarder and the application room again.
+	select {
+	case release <- struct{}{}:
+	case <-ctx.Done():
+		t.Fatal("timed out releasing a stalled dial")
+	}
+	select {
+	case err := <-finished:
+		requireTCPReset(t, "released dial", nil, err)
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the released dial")
+	}
+	failNewDials.Store(true)
+	checkReset("host dial after a slot returned", addr)
+	if dials := len(started); dials != 1 {
+		t.Fatalf("host dials after a slot returned = %d, want 1", dials)
 	}
 }
 

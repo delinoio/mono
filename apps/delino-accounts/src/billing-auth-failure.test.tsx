@@ -9,13 +9,17 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { InvitationState } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  BillingAccountRole,
+  InvitationState,
+} from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   ACCOUNT_ID,
   addInvitations,
   ADMIN,
   createFakeApi,
   OWNER,
+  VIEWER,
 } from "./testing/fake-api.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -248,17 +252,23 @@ describe("subscription", () => {
 });
 
 describe("members", () => {
-  async function changeRole(failure: ConnectError | undefined) {
-    const rendered = await renderAccount(OWNER, (api) => {
-      if (failure !== undefined) api.failNext.set("UpdateMemberRole", failure);
-    });
-    await openTab("Members");
-    await screen.findByRole("list", { name: "Members" });
+  async function selectAdmin(section: HTMLElement) {
     await click(
-      await screen.findByRole("combobox", { name: "Role of Vera Viewer" }),
+      await within(section).findByRole("combobox", {
+        name: "Role of Vera Viewer",
+      }),
     );
     await click(screen.getByRole("option", { name: "Admin" }));
-    return rendered;
+  }
+
+  async function changeRole(failure: ConnectError) {
+    const rendered = await renderAccount(OWNER, (api) => {
+      api.failNext.set("UpdateMemberRole", failure);
+    });
+    await openTab("Members");
+    const section = screen.getByRole("region", { name: "Members" });
+    await selectAdmin(section);
+    return { ...rendered, section };
   }
 
   test("an ended session offers sign-in and keeps the member list", async () => {
@@ -279,13 +289,28 @@ describe("members", () => {
     expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
   });
 
-  test("a successful change keeps its success and refresh behavior", async () => {
-    const { api } = await changeRole(undefined);
-    expect(calls(api, "UpdateMemberRole")).toEqual([
-      expect.objectContaining({ role: 2 }),
-    ]);
-    expect(await screen.findByText("The role is changed.")).toBeTruthy();
-    expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
+  test("a successful role change clears the session notice", async () => {
+    const { api, section } = await changeRole(unauthenticated());
+    const members = within(section);
+    expect(members.getByText(SESSION_ENDED)).toBeTruthy();
+    expect(members.getByRole("button", SIGN_IN)).toBeTruthy();
+    const request = expect.objectContaining({
+      billingAccountId: ACCOUNT_ID,
+      userId: VIEWER,
+      role: BillingAccountRole.ADMIN,
+    });
+    expect(calls(api, "UpdateMemberRole")).toEqual([request]);
+
+    const listCallsBeforeRetry = calls(api, "ListMembers").length;
+    await selectAdmin(section);
+
+    expect(calls(api, "UpdateMemberRole")).toEqual([request, request]);
+    await expectToast("The role is changed.");
+    expect(calls(api, "ListMembers").length).toBeGreaterThan(
+      listCallsBeforeRetry,
+    );
+    expect(members.queryByText(SESSION_ENDED)).toBeNull();
+    expect(members.queryByRole("button", SIGN_IN)).toBeNull();
   });
 });
 
@@ -298,14 +323,14 @@ describe("invitations", () => {
   const revoked = "The invitation is revoked.";
   const retainedEmail = "invitee-0001@example.com";
 
-  async function revoke(failure: ConnectError | undefined) {
+  async function revoke(failure: ConnectError) {
     const rendered = await renderAccount(OWNER, (api) => {
-      if (failure !== undefined) api.failNext.set("RevokeInvitation", failure);
+      api.failNext.set("RevokeInvitation", failure);
     });
     await openTab("Members");
-    await screen.findByRole("list", { name: "Pending invitations" });
-    await click(screen.getByRole("button", { name: "Revoke" }));
-    return rendered;
+    const section = screen.getByRole("region", { name: "Invitations" });
+    await click(await within(section).findByRole("button", { name: "Revoke" }));
+    return { ...rendered, section };
   }
 
   async function revokeStaleInvitation(refreshFailure?: ConnectError) {
@@ -409,12 +434,25 @@ describe("invitations", () => {
     });
   }
 
-  test("a successful revoke keeps its success and refresh behavior", async () => {
-    const { api } = await revoke(undefined);
-    expect(calls(api, "RevokeInvitation")).toHaveLength(1);
-    expect(await screen.findByText("No pending invitations")).toBeTruthy();
+  test("a successful revoke clears the session notice", async () => {
+    const { api, section } = await revoke(unauthenticated());
+    const invitations = within(section);
+    expect(invitations.getByText(SESSION_ENDED)).toBeTruthy();
+    expect(invitations.getByRole("button", SIGN_IN)).toBeTruthy();
+    const firstAttempts = calls(api, "RevokeInvitation");
+    expect(firstAttempts).toHaveLength(1);
+    expect(calls(api, "ListInvitations")).toEqual([firstPage]);
+
+    await click(invitations.getByRole("button", { name: "Revoke" }));
+
+    expect(calls(api, "RevokeInvitation")).toEqual([
+      firstAttempts[0],
+      firstAttempts[0],
+    ]);
+    expect(await invitations.findByText("No pending invitations")).toBeTruthy();
     await expectToast(revoked);
     expect(calls(api, "ListInvitations")).toEqual([firstPage, firstPage]);
-    expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
+    expect(invitations.queryByText(SESSION_ENDED)).toBeNull();
+    expect(invitations.queryByRole("button", SIGN_IN)).toBeNull();
   });
 });

@@ -64,10 +64,10 @@ export function LanguageMenu({
 
 /** The language menu of the app shell, bound to the console's catalogs. */
 export function LanguageSelect({ className }: { className?: string }) {
-  const { lang, locales, setLanguage, t } = useI18n();
+  const { lang, locales, pendingLanguage, setLanguage, t } = useI18n();
   return (
     <LanguageMenu
-      lang={lang}
+      lang={pendingLanguage ?? lang}
       locales={locales}
       setLanguage={setLanguage}
       label={t("common.language")}

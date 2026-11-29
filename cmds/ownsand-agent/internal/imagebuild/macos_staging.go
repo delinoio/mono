@@ -110,17 +110,21 @@ func checkMacOSBuildUnused(ctx context.Context, run hostRunner, mountPoints func
 			return fmt.Errorf("attached disk inventory has an invalid image path %q", path)
 		}
 		path = filepath.Clean(path)
-		if strings.EqualFold(path, disk) || strings.EqualFold(path, resolvedDisk) {
-			return fmt.Errorf("staged disk %q is still attached; detach it before retrying", path)
+		attached := path == disk || path == resolvedDisk
+		if !attached {
+			// Keep case-equivalent paths when either file identity is unknown.
+			attached = strings.EqualFold(path, disk) || strings.EqualFold(path, resolvedDisk)
+			if diskInfo != nil {
+				info, err := os.Stat(path)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("verify attached disk path %q: %w", path, err)
+				}
+				if err == nil {
+					attached = os.SameFile(info, diskInfo)
+				}
+			}
 		}
-		if diskInfo == nil {
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("verify attached disk path %q: %w", path, err)
-		}
-		if err == nil && os.SameFile(info, diskInfo) {
+		if attached {
 			return fmt.Errorf("staged disk %q is still attached; detach it before retrying", path)
 		}
 	}

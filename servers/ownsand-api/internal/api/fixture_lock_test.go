@@ -26,6 +26,17 @@ const (
 // participate in the test schedule.
 func holdFixtureLock(t *testing.T, pool *pgxpool.Pool, query string, args ...any) pgx.Tx {
 	t.Helper()
+	tx := beginFixtureLock(t, pool)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		t.Fatalf("acquire fixture lock with %q", query)
+	}
+	return tx
+}
+
+func beginFixtureLock(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
@@ -38,18 +49,17 @@ func holdFixtureLock(t *testing.T, pool *pgxpool.Pool, query string, args ...any
 	if err != nil {
 		t.Fatal("begin fixture lock transaction")
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
-		defer cancel()
-		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			t.Error("roll back fixture lock transaction during cleanup")
-		}
-	})
-
-	if _, err := tx.Exec(ctx, query, args...); err != nil {
-		t.Fatalf("acquire fixture lock with %q", query)
-	}
+	t.Cleanup(func() { rollbackFixtureLock(t, tx) })
 	return tx
+}
+
+func rollbackFixtureLock(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Error("roll back fixture lock transaction during cleanup")
+	}
 }
 
 func finishFixtureLock(t *testing.T, action string, finish func(context.Context) error) {
@@ -112,6 +122,64 @@ func waitForFixtureLockCount(t *testing.T, env *testenv.Env, want int, location,
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+const (
+	organizationUpdateLock = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"
+	organizationShareLock  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
+	deviceRemovalLock      = "SELECT d.state FROM devices d WHERE%FOR UPDATE OF d"
+	deviceRemovalUpdate    = "UPDATE devices SET state = $3, remove_time = $4, tombstone_expire_time = $5%"
+	deviceSnapshotLock     = "SELECT snapshot_id FROM snapshots WHERE device_id = $1 ORDER BY snapshot_id FOR UPDATE"
+	snapshotDeletionLock   = "SELECT % FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE"
+	reportDeviceLock       = "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE"
+)
+
+// waitForBlockedFixtureQuery returns the PID of a waiter matching pattern
+// and blocked by the given session. A second waiter on the same row
+// can wait on the first waiter while the first waits on the holder.
+func waitForBlockedFixtureQuery(t *testing.T, env *testenv.Env, pattern string, blockerPID uint32) uint32 {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	sqlPattern := strings.ReplaceAll(pattern, "_", `\_`)
+	const query = `SELECT pid FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
+			AND query LIKE $1 AND $2 = ANY(pg_blocking_pids(pid)) LIMIT 1`
+	var pid uint32
+	expected := fmt.Sprintf("query %q waiting on PID %d", pattern, blockerPID)
+	if err := pollFixtureLockWait(ctx, t, env.DB.Pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+		err := conn.QueryRow(ctx, query, sqlPattern, int32(blockerPID)).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("observed backend %d: %s", pid, expected)
+	return pid
+}
+
+// startFixtureLockWorker joins a worker during cleanup if a test fails before
+// it reads the result. The test context is canceled before cleanup runs.
+func startFixtureLockWorker[T any](t *testing.T, name string, run func(context.Context) T) <-chan T {
+	t.Helper()
+	done := make(chan T, 1)
+	finished := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	go func() {
+		defer close(finished)
+		defer cancel()
+		done <- run(ctx)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-finished:
+		case <-time.After(fixtureLockCleanupTimeout):
+			t.Errorf("%s did not finish during cleanup", name)
+		}
+	})
+	return done
 }
 
 // pollFixtureLockWait uses the same deadline for the connection, queries,

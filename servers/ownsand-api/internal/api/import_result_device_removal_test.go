@@ -30,7 +30,6 @@ func removeDeviceRPCForCopyTest(t *testing.T, org *testenv.Org, deviceID string)
 func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, devB, agentB := importFixture(t, env, org)
 	importID := withholdImportResult(agentB)
@@ -38,14 +37,9 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 
 	// A removal that has locked the device, marked it removed and deleted its
 	// copy rows (the order of removeDeviceTx) but has not committed yet.
-	tx, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID); err != nil {
-		t.Fatal(err)
-	}
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	if _, err := tx.Exec(ctx, "UPDATE devices SET state = $2 WHERE device_id = $1", devB.ID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED)); err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +48,8 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	}
 
 	sendImportResult(agentB, cmdID)
-	waitForImportResultLock(t, env, tx.Conn().PgConn().PID(),
-		"SELECT state FROM devices WHERE device_id = $1 FOR SHARE")
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForBlockedFixtureQuery(t, env, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
+	finishFixtureLock(t, "commit", tx.Commit)
 	testenv.Eventually(t, "removed-device result logged", func() bool {
 		return strings.Contains(env.Logs.String(), `"snapshot_import_result_device_removed"`)
 	})

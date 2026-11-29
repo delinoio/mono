@@ -32,7 +32,10 @@ async function openReplacement(browser: Browser) {
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
 }
 
-async function finishSignIn(browser: Browser, outcome: "redirect" | "fail") {
+async function finishSignIn(
+  browser: Browser,
+  outcome: "redirect" | "fail" | "complete",
+) {
   await browser.evaluate((detail) => {
     window.dispatchEvent(
       new CustomEvent("ownsand-e2e-finish-sign-in", { detail }),
@@ -42,6 +45,40 @@ async function finishSignIn(browser: Browser, outcome: "redirect" | "fail") {
 }
 
 describe("invitation sign-in handoff", () => {
+  test("a concurrent token failure does not show a sign-in failure", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`/invitation-sign-in.html#secret=${FIRST_SECRET}`);
+    const signIn = screen.getByRole("button", "Sign in to accept");
+    const pendingButton = browser.locator("main button[data-pending]");
+    await signIn.tap();
+    await expect(pendingButton).toHaveCount(1);
+
+    await browser.evaluate(() => {
+      window.dispatchEvent(new Event("ownsand-e2e-request-token"));
+      return null;
+    });
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          () => document.documentElement.dataset.tokenResult ?? null,
+        ),
+      )
+      .toBe("unavailable");
+    await expect(pendingButton).toHaveCount(1);
+
+    // Keep the document open to inspect what sign-in reported after it settled.
+    await finishSignIn(browser, "complete");
+    await expect(pendingButton).toHaveCount(0);
+    await expect(
+      screen.getByText("Sign-in did not start.", { exact: false }),
+    ).toHaveCount(0);
+    await expect(signIn).toBeVisible();
+    await app.screenshot("invitation-sign-in-after-concurrent-token-failure");
+  });
+
   for (const scenario of [
     "signed-out",
     "ended-session",
@@ -92,10 +129,13 @@ describe("invitation sign-in handoff", () => {
       }
       if (scenario === "retry") {
         await finishSignIn(browser, "fail");
-        await expect(
-          screen.getByText("Sign-in did not start.", { exact: false }),
-        ).toBeVisible();
+        const signInError = screen.getByText("Sign-in did not start.", {
+          exact: false,
+        });
+        await expect(signInError).toBeVisible();
+        await app.screenshot("invitation-sign-in-retry-available");
         await signIn.tap();
+        await expect(signInError).toHaveCount(0);
         expect(await storedInvitation(browser)).toBe(CONTOSO_SECRET);
       }
 

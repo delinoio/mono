@@ -17,10 +17,16 @@
   }
 }
 
-@media (769px <= width <= 1280px) {
+@media (768px < width <= 1280px) {
   .site-nav-popover {
     display: flex;
     align-items: center;
     height: 100%;
+  }
+
+  /* Rspress 2.1.3 starts the medium button at 769px. Extend it down to
+   * the end of the small range. Remove this rule when upstream does so. */
+  .site-nav-popover .rp-nav-hamburger__md {
+    display: block;
   }
 }

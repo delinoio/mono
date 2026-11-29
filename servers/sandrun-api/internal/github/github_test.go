@@ -166,7 +166,9 @@ func TestJITRegistrationSkipsStartWhenWindowsACLPreparationFails(t *testing.T) {
 	w.link(t, 501, "acme")
 	profile := ghProfile("windows", 0)
 	profile.GuestOs = guest
-	profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: guest}
+	templateID := api.NewID()
+	w.os.SetTemplate(w.osOrg, templateID, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	profile.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
 	profileID := w.createProfile(t, profile)
 	w.send(t, "workflow_job", job("queued", 501, 9001, []string{"self-hosted", "sandrun-windows"}, ""))
 	if req := w.requestOfJob(t, 9001); req.GetRunnerProfileId() != profileID {
@@ -1079,7 +1081,9 @@ func TestRenamedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
-	w.l.GitHub.Wait()
+	eventually(t, "deletion of the old-label runner", func() bool {
+		return w.runner(t, old.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
 	if r := w.runner(t, old.GetRunnerId()); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED || r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
 		t.Fatalf("runner with the old label %v", r)
 	}

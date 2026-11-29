@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHandleSignInCallback } from "@logto/react";
-import { useEffect, useRef, useState } from "react";
-import { logtoSignInSessionState, SignInSessionState } from "../auth.tsx";
+import { useEffect, useState } from "react";
+import {
+  logtoSignInSessionState,
+  saveSignInDestination,
+  SignInSessionState,
+  takeSignInDestination,
+  useAuth,
+} from "../auth.tsx";
 import { ErrorNotice, Loading } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
@@ -18,40 +24,50 @@ export function LogtoCallbackPage({ appId }: { appId: string }) {
   );
   // The SDK checks the session before its callback error handler runs.
   if (state === SignInSessionState.Invalid) {
-    return <ErrorNotice error={UNREADABLE_SESSION} />;
+    return <CallbackError error={UNREADABLE_SESSION} />;
   }
-  if (state === SignInSessionState.None) return <LeaveCallback />;
+  if (state === SignInSessionState.None)
+    return <LeaveCallback restoreSession={false} />;
   return <CompleteSignIn />;
 }
 
-function LeaveCallback() {
-  const { navigate } = useRouter();
-  const left = useRef(false);
+const ORGANIZATION_PICK_PATH = routePath({ id: RouteId.OrganizationPick });
+
+function LeaveCallback({ restoreSession }: { restoreSession: boolean }) {
+  const { navigate, isCurrentVisit } = useRouter();
   useEffect(() => {
-    // StrictMode reruns the effect and preserves the ref.
-    if (left.current) return;
-    left.current = true;
-    navigate(routePath({ id: RouteId.OrganizationPick }), { replace: true });
-  }, [navigate]);
+    if (!isCurrentVisit()) return;
+    const path = takeSignInDestination();
+    navigate((restoreSession ? path : undefined) ?? ORGANIZATION_PICK_PATH, {
+      replace: true,
+    });
+  }, [navigate, isCurrentVisit, restoreSession]);
   return null;
 }
 
+function CallbackError({ error }: { error: Error }) {
+  const { isCurrentVisit } = useRouter();
+  useEffect(() => {
+    if (isCurrentVisit()) saveSignInDestination();
+  }, [isCurrentVisit]);
+  return <ErrorNotice error={error} />;
+}
+
 function CompleteSignIn() {
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   const { isLoading, error } = useHandleSignInCallback(() => {
-    navigate(routePath({ id: RouteId.OrganizationPick }), { replace: true });
+    if (!isCurrentVisit()) return;
+    navigate(takeSignInDestination() ?? ORGANIZATION_PICK_PATH, {
+      replace: true,
+    });
   });
-  if (error) return <ErrorNotice error={error} />;
+  if (error) return <CallbackError error={error} />;
   return isLoading ? <Loading label={t("auth.signingIn")} /> : null;
 }
 
 /** Route `callback` with the mock API. */
 export function MockCallbackPage() {
-  const { navigate } = useRouter();
-  const { t } = useI18n();
-  useEffect(() => {
-    navigate(routePath({ id: RouteId.OrganizationPick }), { replace: true });
-  }, [navigate]);
-  return <Loading label={t("auth.signingIn")} />;
+  const { isAuthenticated } = useAuth();
+  return <LeaveCallback restoreSession={isAuthenticated} />;
 }

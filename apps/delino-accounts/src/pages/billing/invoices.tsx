@@ -141,6 +141,7 @@ export function InvoicesSection() {
                     amount: formatUsd(invoice.amountUsdMicros, lang),
                     transaction: invoice.paddleTransactionId,
                   })}
+                  pendingAnnouncement={t("common.loading")}
                   onClick={() => open(invoice)}
                 >
                   {t("invoices.open")}

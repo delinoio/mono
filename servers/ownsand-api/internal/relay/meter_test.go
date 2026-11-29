@@ -4,7 +4,6 @@ package relay
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,22 +33,28 @@ func waitWrote(t *testing.T, wrote <-chan *ownsandv1.DataFrame, want *ownsandv1.
 // TestSendMeteredReportsWireBytes checks that a metered frame reports the
 // bytes that its send wrote on the connection, and only that frame.
 func TestSendMeteredReportsWireBytes(t *testing.T) {
-	for _, withCounter := range []bool{true, false} {
+	for _, withMeter := range []bool{true, false} {
 		// The fake recv never delivers a frame. On the system clock, the idle
 		// check would close the connection IdleTimeout after Run started, and
 		// on a busy machine that can happen before the writer sends the
 		// metered frame: the frame is then never written or reported. The
 		// stepClock stands still, so the idle check and keepalives never fire.
 		c, _ := newIdleTestConn(t)
-		var written atomic.Int64
-		if withCounter {
-			c.SetWireBytes(written.Load)
+		var onWritten func([]WireWrite)
+		if withMeter {
+			c.SetWireWriteMeter(func(send func() error, observe func([]WireWrite)) error {
+				onWritten = observe
+				defer func() { onWritten = nil }()
+				return send()
+			})
 		}
 		// The fake writer writes a 7-byte header and the frame encoding, and
 		// publishes each frame it wrote so the test can wait for it.
 		wrote := make(chan *ownsandv1.DataFrame, 16)
 		send := func(f *ownsandv1.DataFrame) error {
-			written.Add(7 + int64(proto.Size(f)))
+			if onWritten != nil {
+				onWritten([]WireWrite{{Bytes: 7 + int64(proto.Size(f)), At: time.Now()}})
+			}
 			wrote <- f
 			return nil
 		}
@@ -57,17 +62,17 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 		s := openStream(t, c)
 		f := acceptedFrame(s)
 		got := make(chan int64, 1)
-		if err := s.SendMetered(context.Background(), f, func(n int64) { got <- n }); err != nil {
+		if err := s.SendMetered(context.Background(), f, func(writes []WireWrite) { got <- writes[0].Bytes }); err != nil {
 			t.Fatal(err)
 		}
 		want := 7 + int64(proto.Size(f))
-		if !withCounter {
+		if !withMeter {
 			want = int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + envelopePrefix
 		}
 		select {
 		case n := <-got:
 			if n != want {
-				t.Fatalf("counter %v: metered %d bytes, want %d", withCounter, n, want)
+				t.Fatalf("transport meter %v: metered %d bytes, want %d", withMeter, n, want)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("the metered frame was not reported")
