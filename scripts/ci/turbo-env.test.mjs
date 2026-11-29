@@ -38,6 +38,7 @@ const expectedPassThroughEnv = {
     "ADDR",
     "CORS_ORIGINS",
     "DATABASE_URL",
+    "DIRECT_DATABASE_URL",
     "EMAIL_FROM",
     "LOGTO_AUDIENCE",
     "LOGTO_ISSUER",
