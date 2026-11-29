@@ -67,16 +67,25 @@ func RemoveWorkers(path string) error {
 // RemoveGroupWrite removes group entries that carry rights beyond read and execute.
 func RemoveGroupWrite(path string) error {
 	return remove(path, func(principal Principal, ace *windows.ACCESS_ALLOWED_ACE) bool {
-		if principal != WorkerGroup || ReadOnly(ace.Mask) {
-			return false
-		}
-		switch ace.Header.AceType {
-		case windows.ACCESS_ALLOWED_ACE_TYPE, allowedCompound, allowedObject, allowedCallback, allowedCallbackObject:
-			return true
-		default:
-			return false
-		}
+		return principal == WorkerGroup && !ReadOnly(ace.Mask) && isAllowACE(ace.Header.AceType)
 	})
+}
+
+// AllowSID returns the trustee of a supported allow ACE, or nil if the ACE has no such trustee.
+func AllowSID(ace *windows.ACCESS_ALLOWED_ACE) *windows.SID {
+	if !isAllowACE(ace.Header.AceType) {
+		return nil
+	}
+	return aceSID(ace)
+}
+
+func isAllowACE(aceType uint8) bool {
+	switch aceType {
+	case windows.ACCESS_ALLOWED_ACE_TYPE, allowedCompound, allowedObject, allowedCallback, allowedCallbackObject:
+		return true
+	default:
+		return false
+	}
 }
 
 func remove(path string, match func(Principal, *windows.ACCESS_ALLOWED_ACE) bool) error {
