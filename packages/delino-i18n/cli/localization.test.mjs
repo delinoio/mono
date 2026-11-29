@@ -296,6 +296,34 @@ test("generation discovers new Markdown pages and detects missing translated pag
   assert.equal((await inspect(await loadProject(data.root))).pending.length, 1);
 });
 
+test("generation preserves literal catalog paths and localizes Markdown links", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    settings: "link: /settings",
+    percent: "link: /settings/%",
+  });
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(
+    join(root, "docs/en/index.md"),
+    "# Guide\n\n[Settings](/settings)\n",
+  );
+
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 3);
+  const catalog = JSON.parse(
+    await readFile(join(root, "i18n/messages/ko.json"), "utf8"),
+  );
+  assert.equal(catalog.settings, "link: /settings");
+  assert.equal(catalog.percent, "link: /settings/%");
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    "# Guide\n\n[Settings](/ko/settings)\n",
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("authorization uses stable host, PKCE and issued registration on return", () => {
   const transaction = {
     state: "random-state",
