@@ -176,24 +176,10 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 
 	if preinstalled {
 		globalModules := filepath.Join(runtimeRoot, filepath.FromSlash(archive.GlobalModules))
-		pkgDir := filepath.Join(globalModules, filepath.FromSlash(spec.Adapter.Name))
-		// The adapter depends on the agent through a version range, so a
-		// global installation can resolve another agent version than the
-		// embedded lockfile. Both must match the pins; hello reports them.
-		adapterVersion := packageVersion(pkgDir)
-		agentVersion := resolvedVersion(pkgDir, globalModules, spec.Agent.Name)
-		if adapterVersion == spec.Adapter.Version && agentVersion == spec.Agent.Version {
-			entry := filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry))
-			if info, err := os.Stat(entry); err == nil && info.Mode().IsRegular() {
-				result.AdapterPreinstalled = true
-				result.AdapterEntry = entry
-				i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "agent", spec.Agent.Name, "agent_version", agentVersion)
-				return result, nil
-			}
-			i.Logger.Info("preinstalled adapter has no regular entry file", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry)
-		} else if adapterVersion != "" {
-			i.Logger.Info("preinstalled adapter does not match the pins", "adapter_version", adapterVersion, "agent_version", agentVersion,
-				"pinned_adapter_version", spec.Adapter.Version, "pinned_agent_version", spec.Agent.Version)
+		if entry := i.findPreinstalledAdapter(globalModules, spec); entry != "" {
+			result.AdapterPreinstalled = true
+			result.AdapterEntry = entry
+			return result, nil
 		}
 	}
 	pkgRoot, err := i.installAdapter(ctx, spec, result.RuntimePath, filepath.Join(runtimeRoot, filepath.FromSlash(archive.NpmCli)))
@@ -204,20 +190,50 @@ func (i *Installer) Install(ctx context.Context, vendor sandcrewv1.AgentVendor) 
 	return result, nil
 }
 
-// resolvedVersion returns the version of the package name that Node.js
-// resolves from the package in pkgDir inside the global node_modules
-// directory globalModules: a copy nested in pkgDir/node_modules first, then
-// the hoisted copy in globalModules. It returns "" when neither exists.
-func resolvedVersion(pkgDir, globalModules, name string) string {
-	for _, dir := range []string{
-		filepath.Join(pkgDir, "node_modules", filepath.FromSlash(name)),
-		filepath.Join(globalModules, filepath.FromSlash(name)),
-	} {
-		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
-			return packageVersion(dir)
+func (i *Installer) findPreinstalledAdapter(globalModules string, spec pins.Vendor) string {
+	pkgDir := filepath.Join(globalModules, filepath.FromSlash(spec.Adapter.Name))
+	adapterVersion := packageVersion(pkgDir)
+	if adapterVersion == "" {
+		return ""
+	}
+	entry, err := filepath.EvalSymlinks(filepath.Join(pkgDir, filepath.FromSlash(spec.Adapter.Entry)))
+	if err != nil {
+		i.Logger.Info("preinstalled adapter entry cannot be resolved", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry, "error", err)
+		return ""
+	}
+	if info, err := os.Stat(entry); err != nil || !info.Mode().IsRegular() {
+		i.Logger.Info("preinstalled adapter has no regular entry file", "adapter", spec.Adapter.Name, "entry", spec.Adapter.Entry)
+		return ""
+	}
+
+	// The adapter depends on the agent through a range. A global install
+	// can resolve a different version from the one in the embedded lockfile.
+	agentVersion := resolvedVersion(entry, spec.Agent.Name)
+	if adapterVersion != spec.Adapter.Version || agentVersion != spec.Agent.Version {
+		i.Logger.Info("preinstalled adapter does not match the pins", "adapter_version", adapterVersion, "agent_version", agentVersion,
+			"pinned_adapter_version", spec.Adapter.Version, "pinned_agent_version", spec.Agent.Version)
+		return ""
+	}
+	i.Logger.Info("using preinstalled adapter", "adapter", spec.Adapter.Name, "version", adapterVersion, "agent", spec.Agent.Name, "agent_version", agentVersion)
+	return entry
+}
+
+// resolvedVersion checks the closest node_modules package directory above
+// the real entry. Node starts the lookup there, even when the adapter is
+// linked into the global prefix. An unusable nearer package cannot verify
+// the pin even if a farther package matches it.
+func resolvedVersion(entry, name string) string {
+	for dir := filepath.Dir(entry); ; dir = filepath.Dir(dir) {
+		pkgDir := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
+		if info, err := os.Stat(pkgDir); err == nil && info.IsDir() {
+			return packageVersion(pkgDir)
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
 		}
 	}
-	return ""
 }
 
 // findRuntime returns the root of a preinstalled runtime whose reported

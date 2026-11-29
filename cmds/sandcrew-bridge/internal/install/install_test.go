@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -639,6 +641,104 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreinstalledAdapterResolvesAgentFromRealEntry(t *testing.T) {
+	t.Parallel()
+
+	const pinnedAgent = "0.3.331"
+	const otherAgent = "0.3.332"
+	for _, tc := range []struct {
+		name          string
+		globalAgent   string
+		resolvedAgent string
+		linkAdapter   bool
+		linkEntryDir  bool
+	}{
+		{name: "pinned nested", globalAgent: otherAgent, resolvedAgent: pinnedAgent},
+		{name: "pinned linked", globalAgent: otherAgent, resolvedAgent: pinnedAgent, linkAdapter: true},
+		{name: "mismatched linked", globalAgent: pinnedAgent, resolvedAgent: otherAgent, linkAdapter: true},
+		{name: "missing linked dependency", globalAgent: pinnedAgent, linkAdapter: true},
+		{name: "mismatched through linked entry directory", globalAgent: pinnedAgent, resolvedAgent: otherAgent, linkEntryDir: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			target := pins.TargetLinuxAMD64
+			if runtime.GOOS == "windows" {
+				target = pins.TargetWindowsAMD64
+			}
+			srv := newServer(t, nil, 100)
+			runner := &fakeRunner{version: "v" + testVersion}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), target, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", tc.globalAgent)
+			archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[target]
+			installer.LookPath = func(string) (string, error) {
+				return filepath.Join(prefix, filepath.FromSlash(archive.Executable)), nil
+			}
+
+			adapterDir := filepath.Join(prefix, filepath.FromSlash(archive.GlobalModules), filepath.FromSlash(adapterName))
+			entry := filepath.Join(adapterDir, "dist", "index.js")
+			agentParent := adapterDir
+			if tc.linkAdapter || tc.linkEntryDir {
+				workspace := t.TempDir()
+				link := adapterDir
+				if tc.linkEntryDir {
+					link = filepath.Dir(entry)
+				}
+				destination := filepath.Join(workspace, filepath.Base(link))
+				if err := os.Rename(link, destination); err != nil {
+					t.Fatal(err)
+				}
+				linkTestDirectory(t, link, destination)
+				agentParent = workspace
+			}
+			if tc.resolvedAgent != "" {
+				writePackage(t, filepath.Join(agentParent, "node_modules", filepath.FromSlash(agentName)), tc.resolvedAgent)
+			}
+
+			result, err := installer.Install(t.Context(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.RuntimePreinstalled || srv.requests.Load() != 0 {
+				t.Fatalf("result %+v, %d downloads, want the preinstalled runtime", result, srv.requests.Load())
+			}
+			if tc.resolvedAgent == pinnedAgent {
+				wantEntry, err := filepath.EvalSymlinks(entry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !result.AdapterPreinstalled || result.AdapterEntry != wantEntry || len(runner.npmRuns) != 0 {
+					t.Fatalf("result %+v, npm runs %v, want the preinstalled adapter at %s", result, runner.npmRuns, wantEntry)
+				}
+			} else {
+				wantEntry := filepath.Join(installer.AgentsDir, "claude-code", "0.113.0", "node_modules", filepath.FromSlash(adapterName), "dist", "index.js")
+				if result.AdapterPreinstalled || result.AdapterEntry != wantEntry ||
+					len(runner.npmRuns) != 1 || !slices.Equal(runner.npmRuns[0][2:4], []string{"ci", "--ignore-scripts"}) {
+					t.Fatalf("result %+v, npm runs %v, want one locked install at %s", result, runner.npmRuns, wantEntry)
+				}
+			}
+		})
+	}
+}
+
+func linkTestDirectory(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// npm uses junctions for directory links on Windows.
+		output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Fatalf("create fixture junction: %v: %s", err, output)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(link); err != nil {
+			t.Errorf("remove fixture link: %v", err)
+		}
+	})
 }
 
 func TestPreinstalledRuntimeWithAnotherVersionIsNotUsed(t *testing.T) {
