@@ -636,8 +636,20 @@ func (e *Engine) removeSandbox(ctx context.Context, client ownsandclient.Client,
 func (e *Engine) deleteSandboxAttempt(ctx context.Context, client ownsandclient.Client, sandboxID string) error {
 	attempt, cancel := context.WithTimeout(ctx, e.timing.deleteTimeout())
 	defer cancel()
-	_, err := client.DeleteSandbox(attempt, sandboxID)
-	return err
+	return confirmSandboxDelete(attempt, client, sandboxID)
+}
+
+// confirmSandboxDelete reports a nonterminal snapshot as retryable. OwnSand
+// can return its last observed state after recording the delete intent.
+func confirmSandboxDelete(ctx context.Context, client ownsandclient.Client, sandboxID string) error {
+	sandbox, err := client.DeleteSandbox(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	if state := sandbox.GetState(); !ownsand.IsTerminal(state) {
+		return connect.NewError(connect.CodeUnavailable, fmt.Errorf("OwnSand sandbox deletion is pending in state %s", state))
+	}
+	return nil
 }
 
 // resolveCreate finds the sandbox of a runner that has no stored sandbox ID
@@ -821,7 +833,7 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		if _, err := client.DeleteSandbox(ctx, r.SandboxID); err != nil && !isCode(err, connect.CodeNotFound) && !isCode(err, connect.CodeUnauthenticated) {
+		if err := confirmSandboxDelete(ctx, client, r.SandboxID); err != nil && !isCode(err, connect.CodeNotFound) && !isCode(err, connect.CodeUnauthenticated) {
 			return fmt.Errorf("delete sandbox: %w", err)
 		}
 	}

@@ -231,6 +231,13 @@ func (f *Fake) EndSandbox(orgID, sandboxID string, reason ownsandv1.SandboxEndRe
 	})
 }
 
+// SetSandboxState sets a sandbox's current state without assigning an end reason.
+func (f *Fake) SetSandboxState(orgID, sandboxID string, state ownsandv1.SandboxState) {
+	f.Update(orgID, func(o *Org) {
+		o.sandboxes[sandboxID].sb.State = state
+	})
+}
+
 // File returns a guest file of a sandbox.
 func (f *Fake) File(orgID, sandboxID, path string) ([]byte, bool) {
 	f.mu.Lock()
