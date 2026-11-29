@@ -393,7 +393,11 @@ exit 0
 	return agent.ScriptPrelude(guest) + `if agent --version >/dev/null 2>&1; then exit 0; fi
 command -v curl >/dev/null 2>&1 || exit 10
 command -v bash >/dev/null 2>&1 || exit 11
-curl https://cursor.com/install -fsS | bash || exit 12
+# Check the download before Bash can execute any part of it.
+tmp=$(mktemp) || exit 12
+trap 'rm -f "$tmp"' EXIT
+curl -fsS https://cursor.com/install -o "$tmp" || exit 12
+bash "$tmp" || exit 12
 agent --version >/dev/null 2>&1 || exit 13
 `
 }
