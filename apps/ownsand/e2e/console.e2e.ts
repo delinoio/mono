@@ -865,6 +865,26 @@ describe("billing", () => {
     await expect(
       banner.getByRole("link", "Manage billing at accounts.delino.io"),
     ).toHaveAttribute("href", "https://accounts.delino.io");
+  });
+
+  test("hides Billing on Settings for a member", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(
+      screen.getByRole("link", "Northwind Labs Member"),
+    ).toBeVisible();
+
+    const settingsPath = `/orgs/${NORTHWIND}/settings`;
+    await app.open(settingsPath);
+
+    await expect(browser).toHaveURL(settingsPath);
+    await expect(
+      screen.getByRole("heading", "Settings", { level: 1 }),
+    ).toBeVisible();
     await expect(screen.getByRole("region", "Billing")).toBeHidden();
   });
 
