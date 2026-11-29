@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +48,7 @@ func waitFor(t *testing.T, timeout time.Duration, o *observations, skip map[stri
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return awaitDeviceReconciled(ctx, time.Millisecond, skip, o.list, o.isReconciled, "api")
+	return awaitDeviceReconciled(ctx, time.Millisecond, skip, o.list, o.isReconciled, "api", nil)
 }
 
 func TestWaitDeviceOnlineWithoutReconciliationDoesNotReturn(t *testing.T) {
@@ -109,6 +110,51 @@ func TestWaitDeviceListErrorIsReturned(t *testing.T) {
 	}
 }
 
+func TestWaitDeviceReadinessAgentExit(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []helperMode{helperFail, helperBlock} {
+		t.Run(string(mode), func(t *testing.T) {
+			bin, args := helperArgs()
+			agent := startProcess(t, &logSink{}, "agent0", []string{envHelperMode + "=" + string(mode)}, bin, args...)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if mode == helperFail {
+				select {
+				case <-agent.done:
+				case <-ctx.Done():
+					t.Fatal("agent did not exit")
+				}
+			}
+
+			id, err := awaitDeviceReconciled(ctx, time.Minute, nil,
+				func(ctx context.Context) ([]string, error) {
+					if mode == helperFail {
+						t.Fatal("ListDevices ran after the agent exited")
+					}
+					if err := agent.cmd.Process.Kill(); err != nil {
+						t.Fatalf("kill agent: %v", err)
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+				func(string) bool { return false }, "api", agent)
+			var exitErr *exec.ExitError
+			if id != "" || !errors.Is(err, errProcessExited) || !errors.As(err, &exitErr) {
+				t.Fatalf("got ID %q and error %v, want the agent's exit error", id, err)
+			}
+			if !strings.Contains(err.Error(), "process agent0") || !strings.Contains(err.Error(), exitErr.Error()) {
+				t.Fatalf("error %q lacks the agent name or exit cause", err)
+			}
+			if mode == helperFail && exitErr.ExitCode() != 1 {
+				t.Errorf("exit code = %d, want 1", exitErr.ExitCode())
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("agent exit did not interrupt the readiness wait: %v", ctx.Err())
+			}
+		})
+	}
+}
+
 func TestWaitDeviceReadinessDeadline(t *testing.T) {
 	t.Parallel()
 	const timeout = time.Second
@@ -165,7 +211,7 @@ func TestWaitDeviceReadinessDeadline(t *testing.T) {
 							waitForDeadline()
 						}
 						return true
-					}, "api")
+					}, "api", nil)
 				if id != tc.wantID || !errors.Is(err, tc.wantErr) {
 					t.Errorf("got ID %q, error %v, want ID %q and error %v", id, err, tc.wantID, tc.wantErr)
 				}
@@ -194,7 +240,7 @@ func TestWaitDeviceRemembersOnlineObservation(t *testing.T) {
 				return []string{"dev-1"}, nil
 			}
 			return nil, nil
-		}, func(string) bool { return false }, "api")
+		}, func(string) bool { return false }, "api", nil)
 		if id != "" || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "device dev-1 was observed ONLINE") {
 			t.Errorf("got ID %q, error %v, want timeout that names the previously online device", id, err)
 		}
