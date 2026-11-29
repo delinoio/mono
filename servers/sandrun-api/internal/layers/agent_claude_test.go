@@ -372,18 +372,6 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	for _, scenario := range []string{"during credential write", "during order consumption", "already consumed", "on time"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
-			allowCreate := make(chan struct{})
-			releaseCreate := sync.OnceFunc(func() { close(allowCreate) })
-			t.Cleanup(releaseCreate)
-			w.fake.SetCreateHook(func(ctx context.Context) error {
-				select {
-				case <-allowCreate:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			})
-
 			writing, allowWrite := make(chan struct{}), make(chan struct{})
 			beginWrite := sync.OnceFunc(func() { close(writing) })
 			releaseWrite := sync.OnceFunc(func() { close(allowWrite) })
@@ -406,6 +394,13 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 			}
 			req := w.requestBySource(t, order)
 			id := req.GetRequestId()
+			select {
+			case <-writing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the runner did not reach the credential write")
+			}
+			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
+
 			var launches atomic.Int32
 			exec, attach := w.fake.Exec, w.fake.Attach
 			w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
@@ -422,14 +417,9 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 				}
 				return exec(ctx, sandboxID, p)
 			}, attach)
+
+			// Advance only after sandbox startup so the jump cannot trigger its timeout.
 			w.env.Clock.Advance(expectedSpawn - time.Second)
-			releaseCreate()
-			select {
-			case <-writing:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the runner did not reach the credential write")
-			}
-			w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 
 			wantState := sandrunv1.RequestState_REQUEST_STATE_EXPIRED
 			wantReason := sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT

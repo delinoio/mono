@@ -77,7 +77,7 @@ function shellStub(bin, name, body) {
 }
 
 // `docker` stub that keeps one line per container in `containers`:
-// `<id> <name> <service label> <image>`. It supports exactly the commands that
+// `<id> <name> <service label> <image> [<alias>]`. It supports exactly the commands that
 // the deploy script runs. `docker run` and `docker create` fail with the
 // message of the Docker daemon when the name is taken, and nothing else
 // changes. `STUB_RM_FAIL` lists the targets that a plain `docker rm` fails for.
@@ -96,17 +96,30 @@ case "$1" in
       all="$*"; service="\${all#*--filter label=io.delino.service=}"; service="\${service%% *}"
       awk -v key="$service" '$3 == key { print $1 }' "$containers"
     fi ;;
+  network)
+    [[ "$2" == inspect ]] || exit 1
+    [[ "\${STUB_NETWORK_INSPECT_FAIL:-}" != 1 ]] || exit 1
+    awk '{ print $1 }' "$containers" ;;
   inspect)
+    if [[ "$2" == --type && "$3" == container ]]; then
+      [[ "\${STUB_ALIAS_INSPECT_FAIL:-}" != 1 ]] || exit 1
+      shift 5
+      for id in "$@"; do
+        find_by "$id" | awk '{ print "/" $2; if ($5 != "") print $5 }'
+      done
+      exit 0
+    fi
     case "$3" in
       *State.Status*) echo running ;;
       *Config.Image*) find_by "$4" | awk '{ print $4 }' ;;
       *) echo 172.18.0.5 ;;
     esac ;;
   run|create)
-    name=""; service=""; args=("$@")
+    name=""; service=""; alias=""; args=("$@")
     for ((i = 0; i < \${#args[@]}; i++)); do
       case "\${args[i]}" in
         --name) name="\${args[i+1]}" ;;
+        --network-alias) alias="\${args[i+1]}" ;;
         io.delino.service=*) service="\${args[i]#io.delino.service=}" ;;
       esac
     done
@@ -116,7 +129,7 @@ case "$1" in
     fi
     count=$(( $(cat "$STUB_DIR/counter" 2> /dev/null || echo 0) + 1 ))
     echo "$count" > "$STUB_DIR/counter"
-    echo "new$count $name $service \${args[\${#args[@]}-1]}" >> "$containers"
+    echo "new$count $name $service \${args[\${#args[@]}-1]} $alias" >> "$containers"
     echo "new$count" ;;
   exec)
     active="$STUB_DIR/active-caddy.json"
@@ -361,6 +374,60 @@ for (const [label, udp, createCommand] of [
 }
 
 test(
+  "a repeated HTTP alias blocks a different digest before startup",
+  { skip },
+  (t) => {
+    const s = setup(t, { route: "# older route\n", state: `${oldestImage}\n` });
+    const first = deploy(s, { uuid: uuidA });
+    assert.equal(first.status, 0, first.output);
+    const route = s.read("caddy/sites/api.caddy");
+    const current = s.read("state/api.current");
+    const previous = s.read("state/api.previous");
+    const serving = s.containers();
+    const active = readFileSync(join(s.dir, "active-caddy.json"), "utf8");
+
+    for (const [env, diagnostic] of [
+      [{}, /network alias api-[0-9a-f]{32} is already in use/],
+      [
+        { STUB_NETWORK_INSPECT_FAIL: "1" },
+        /could not list containers on network/,
+      ],
+      [
+        { STUB_ALIAS_INSPECT_FAIL: "1" },
+        /could not inspect containers on network/,
+      ],
+    ]) {
+      const rejected = deploy(s, { uuid: uuidA, deployImage: olderImage, env });
+      assert.equal(rejected.status, 1, rejected.output);
+      assert.match(rejected.stderr, diagnostic);
+      assert.equal(withCalls(s, "docker run").length, 1);
+      assert.deepEqual(s.containers(), serving);
+      assert.equal(s.read("caddy/sites/api.caddy"), route);
+      assert.equal(s.read("state/api.current"), current);
+      assert.equal(s.read("state/api.previous"), previous);
+      assert.equal(
+        readFileSync(join(s.dir, "active-caddy.json"), "utf8"),
+        active,
+      );
+    }
+
+    const fresh = deploy(s, { uuid: uuidB, deployImage: olderImage });
+    assert.equal(fresh.status, 0, fresh.output);
+    assert.equal(withCalls(s, "docker run").length, 2);
+    assert.equal(s.read("state/api.current"), `${olderImage}\n`);
+    assert.equal(s.read("state/api.previous"), current);
+    assert.match(
+      s.read("caddy/sites/api.caddy"),
+      new RegExp(`api-${compact(uuidB)}:8080`),
+    );
+    assert.deepEqual(
+      s.containers().map(({ image }) => image),
+      [olderImage],
+    );
+  },
+);
+
+test(
   "services with the same 35-character prefix get distinct aliases",
   { skip },
   (t) => {
@@ -369,7 +436,14 @@ test(
     const s = setup(t, { services });
     const aliases = [];
     for (const [index, service] of services.entries()) {
-      // The same clock second and the same digest suffix.
+      // The clock second and digest are the same. Check the second service
+      // cannot take the first service's alias before trying a fresh UUID.
+      if (index === 1) {
+        const collision = deploy(s, { service, uuid: uuidA });
+        assert.equal(collision.status, 1, collision.output);
+        assert.match(collision.stderr, /network alias .* is already in use/);
+        assert.equal(withCalls(s, "docker run").length, 1);
+      }
       const result = deploy(s, {
         service,
         uuid: index === 0 ? uuidA : uuidB,

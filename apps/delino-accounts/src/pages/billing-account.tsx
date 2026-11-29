@@ -168,7 +168,7 @@ function BillingAccountBody() {
       <PageHeader
         title={name}
         description={t("billingAccount.yourRole", {
-          role: t(labels.role[role]),
+          role: t(labels.role(role)),
         })}
       />
       <Tabs value={tab} onValueChange={(value) => setTab(value as BillingTab)}>

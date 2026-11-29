@@ -298,3 +298,49 @@ describe("cancellation confirmation after a subscription refresh", () => {
     ).toEqual([{ billingAccountId: ACCOUNT_ID, userId: null }]);
   });
 });
+
+describe("subscription Resume pending announcement", () => {
+  for (const [locale, language, resume, pending, cancel] of [
+    ["en", "English", "Resume subscription", "Loading", "Cancel subscription"],
+    ["ko", "한국어", "구독 재개", "불러오는 중", "구독 취소"],
+  ] as const) {
+    test(`announces a delayed Resume in ${language}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(FIXTURE);
+      await screen.getByRole("combobox", "Language").click();
+      await screen.getByRole("option", language).click();
+      await browser.evaluate(
+        (status) =>
+          window.billingConfirmations
+            .setSubscription({ status, cancelAtPeriodEnd: true })
+            .then(() => null),
+        SubscriptionStatus.ACTIVE,
+      );
+      await browser.evaluate(() => {
+        window.billingConfirmations.holdResume();
+        return null;
+      });
+
+      const action = screen.getByRole("button", resume);
+      const announcement = browser.locator(
+        '[data-ui-sdk-announcer][role="status"][aria-live="polite"]',
+      );
+      await expect(announcement).toHaveText("");
+      await action.click();
+      await expect(action).toHaveAttribute("aria-busy", "true");
+      await expect(announcement).toHaveText(pending);
+      await app.screenshot(`resume-pending-${locale}`);
+
+      await browser.evaluate(() => {
+        window.billingConfirmations.releaseResume();
+        return null;
+      });
+      await expect(action).toHaveCount(0);
+      await expect(screen.getByRole("button", cancel)).toBeEnabled();
+      await app.screenshot(`resume-settled-${locale}`);
+    });
+  }
+});

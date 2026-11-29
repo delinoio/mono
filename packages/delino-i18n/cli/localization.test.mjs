@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -429,10 +436,120 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
   }
 });
 
+test("generation and the offline check protect indented and nested Markdown fences", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const containers = [
+    { intro: "", opener: "", padding: "" },
+    { intro: "", opener: " ", padding: " " },
+    { intro: "", opener: "  ", padding: "  " },
+    { intro: "", opener: "   ", padding: "   " },
+    { intro: "100. List item\n\n", opener: "     ", padding: "     " },
+    { intro: "> Quotation\n>\n", opener: ">   ", padding: "> " },
+    { intro: "", opener: "> - > ", padding: ">   > " },
+  ];
+  const before = "[Before](/guide/)\n\n";
+  const localizedBefore = "[Before](/ko/guide/)\n\n";
+  const after = "[After](/guide_(notes)/original)\n";
+  const blocks = [];
+  for (const { intro, opener, padding } of containers) {
+    for (const marker of ["```", "~~~"]) {
+      const opening = marker + marker[0];
+      const line = `${padding}value = 1`;
+      const block = [
+        `${opener}${opening}md`,
+        line,
+        `${padding}# Literal heading`,
+        `${padding}[Literal](/guide/)`,
+        `${padding}${marker}`,
+        `${padding}[Still literal](/guide/)`,
+        `${padding}${opening}${marker[0]}  `,
+      ].join("\r\n");
+      blocks.push({ text: `${intro}${block}\n\n`, line });
+    }
+  }
+  const prose = [before, ...blocks.map(({ text }) => text), after].join("");
+  const expected = prose
+    .replace(before, localizedBefore)
+    .replace(after, "[After](/ko/guide_(notes)/original)\n");
+  await writeFile(sourcePath, prose);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(await readFile(targetPath, "utf8"), expected);
+  const intact = check();
+  assert.equal(intact.status, 0, intact.stderr);
+
+  let offset = localizedBefore.length;
+  for (const { text, line } of blocks) {
+    const changed = text.replace(line, line.replace("1", "2"));
+    await writeFile(
+      targetPath,
+      expected.slice(0, offset) +
+        changed +
+        expected.slice(offset + text.length),
+    );
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(invalid.stderr, /Translation changed protected code blocks/u);
+    offset += text.length;
+  }
+
+  await writeFile(targetPath, expected.replace("/original)", "/changed)"));
+  const invalidLink = check();
+  assert.equal(invalidLink.status, 1, invalidLink.stderr);
+  assert.match(invalidLink.stderr, /Translation changed protected links/u);
+});
+
+test("fenced boundaries isolate multiline code spans and adjacent prose", () => {
+  const source = [
+    "Unmatched ` [Before](/guide/)",
+    "~~~md",
+    "`[Literal](/guide/)",
+    "# Literal heading",
+    "~~~~",
+    "[After](/guide/)",
+    "",
+    "Inline ``[Multiline]",
+    "[Still literal](/guide/) ` literal`` and [Prose](/guide/).",
+  ].join("\n");
+  const localized = source
+    .replace("[Before](/guide/)", "[Before](/ko/guide/)")
+    .replace("[After](/guide/)", "[After](/ko/guide/)")
+    .replace("[Prose](/guide/)", "[Prose](/ko/guide/)");
+  assert.equal(localizeLinks(source, "ko", "en"), localized);
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        source.replace("literal``", "changed``"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+
+  const headings = "   ~~~\n## Literal\n   ~~~\n";
+  validateTranslation(headings + "# Before\n", "# After\n" + headings, true);
+
+  const unclosedQuote = "> ~~~md\n> [Literal](/guide/)\n[After](/guide/)\n";
+  assert.equal(
+    localizeLinks(unclosedQuote, "ko", "en"),
+    unclosedQuote.replace("[After](/guide/)", "[After](/ko/guide/)"),
+  );
+});
+
 test("generation discovers new Markdown pages and detects missing translated pages", async (t) => {
   const data = await project(t);
   const source = "# Guide\n\nRead [Services](/services/).\n";
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(join(data.root, "docs/en/guide"), { recursive: true });
   await writeFile(join(data.root, "docs/en/guide/start.md"), source);
   let next = await loadProject(data.root);
@@ -466,7 +583,6 @@ test("generation preserves literal catalog paths and localizes Markdown links", 
     settings: "link: /settings",
     percent: "link: /settings/%",
   });
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(join(root, "docs/en"), { recursive: true });
   await writeFile(
     join(root, "docs/en/index.md"),

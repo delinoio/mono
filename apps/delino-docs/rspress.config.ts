@@ -112,7 +112,12 @@ export default defineConfig({
         };
       }
     }
-    return defaults;
+    return {
+      ...defaults,
+      navMenuLabel: Object.fromEntries(
+        catalogs.map(({ lang, messages }) => [lang, messages["nav.menuLabel"]]),
+      ),
+    };
   },
   title: "Delino Docs",
   description: source.description,
