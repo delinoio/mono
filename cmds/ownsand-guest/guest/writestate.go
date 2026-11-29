@@ -374,10 +374,10 @@ func decodeWriteRecord(data []byte) (writeRecord, error) {
 // cleanup removes the staging file of an expired write when it still is the
 // file that the helper created, then the record. It returns the first error
 // and keeps the record when the staging file stays, so a retry has what it
-// needs. For a finished write or a record whose staging file was absent at
-// startup, cleanup only removes the record.
+// needs. A Unix finish can leave the staging name linked to the published
+// file. Remove the staging name before releasing the reservation.
 func (m *writeManager) cleanup(e *writeEntry) error {
-	if !e.finished && !e.recordOnly {
+	if !e.recordOnly {
 		if err := m.removeStaging(e); err != nil {
 			return err
 		}

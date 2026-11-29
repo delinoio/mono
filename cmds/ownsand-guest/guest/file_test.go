@@ -690,6 +690,10 @@ func TestWriteFile(t *testing.T) {
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatal("target exists before finish")
 	}
+	staged, err := identityOfPath(tempPath(target, id))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A repeated chunk with the same bytes is harmless.
 	if _, errd := h.write(chunk(5, "world")); errd != nil {
 		t.Fatalf("repeated chunk: %v", errd)
@@ -714,6 +718,10 @@ func TestWriteFile(t *testing.T) {
 	got, err := os.ReadFile(target)
 	if err != nil || string(got) != "hellXworld" {
 		t.Fatalf("target %q %v", got, err)
+	}
+	published, err := identityOfPath(target)
+	if err != nil || staged != published {
+		t.Fatalf("destination did not retain staging identity: %v", err)
 	}
 	if runtime.GOOS != "windows" {
 		if st, _ := os.Stat(target); st.Mode().Perm() != 0o600 {

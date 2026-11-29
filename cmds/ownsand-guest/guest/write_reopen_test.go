@@ -35,15 +35,15 @@ type reopenFixture struct {
 // failRename makes the next n renames into place fail.
 func failRename(t *testing.T, n int) *int {
 	t.Helper()
-	orig := renameFile
-	t.Cleanup(func() { renameFile = orig })
+	orig := publishStaging
+	t.Cleanup(func() { publishStaging = orig })
 	calls := 0
-	renameFile = func(from, to string) error {
+	publishStaging = func(e *writeEntry, identity fileIdentity) error {
 		calls++
 		if calls <= n {
-			return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+			return &os.LinkError{Op: "rename", Old: e.tmp, New: e.target, Err: fs.ErrPermission}
 		}
-		return orig(from, to)
+		return orig(e, identity)
 	}
 	return &calls
 }
@@ -264,7 +264,7 @@ func (f *reopenFixture) stageAndFailFinish(t *testing.T) {
 }
 
 func TestWriteFinishRetryReopensStagingFileAfterFailedReopen(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0o444)
 	f.stageAndFailFinish(t)
@@ -293,7 +293,7 @@ func TestWriteFinishRetryReopensStagingFileAfterFailedReopen(t *testing.T) { //n
 }
 
 func TestWriteChunkReopensStagingFileAfterFailedReopen(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0)
 	f.stageAndFailFinish(t)
@@ -321,7 +321,7 @@ func TestWriteChunkReopensStagingFileAfterFailedReopen(t *testing.T) { //nolint:
 }
 
 func TestWriteReopenFailureStaysRetryable(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0)
 	f.stageAndFailFinish(t)
@@ -344,8 +344,79 @@ func TestWriteReopenFailureStaysRetryable(t *testing.T) { //nolint:paralleltest 
 	}
 }
 
+func TestWriteFinishRetiresUnverifiedPublication(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
+	f := newReopenFixture(t, 0o444)
+	if err := os.WriteFile(f.target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.apply(f.chunk); err != nil {
+		t.Fatalf("first chunk: %v", err)
+	}
+	entry := f.entry(t)
+	identity := *entry.identity
+	calls := 0
+	publish := publishStaging
+	t.Cleanup(func() { publishStaging = publish })
+	publishStaging = func(e *writeEntry, got fileIdentity) error {
+		calls++
+		if e != entry || got != identity {
+			t.Fatalf("publication received the wrong staging identity")
+		}
+		return errUnverifiedStaging
+	}
+
+	_, err := f.m.apply(f.finish)
+	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write staging file is gone")
+	_, err = f.m.apply(f.finish)
+	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
+	if calls != 1 {
+		t.Fatalf("publication called %d times, want 1", calls)
+	}
+	f.m.sweep(f.clock.Now())
+	if got, err := os.ReadFile(f.target); err != nil || string(got) != "old" {
+		t.Fatalf("destination after retirement: %q %v", got, err)
+	}
+	if _, err := os.Stat(entry.recordPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("record after sweep: %v", err)
+	}
+}
+
+func TestWriteFinishRetiresMissingStagingName(t *testing.T) { //nolint:paralleltest // Replaces closeStagingFile.
+	f := newReopenFixture(t, 0o600)
+	if err := os.WriteFile(f.target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.apply(f.chunk); err != nil {
+		t.Fatalf("first chunk: %v", err)
+	}
+	entry := f.entry(t)
+	closeFile := closeStagingFile
+	t.Cleanup(func() { closeStagingFile = closeFile })
+	closeStagingFile = func(file *os.File) error {
+		if err := closeFile(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(entry.tmp); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+
+	_, err := f.m.apply(f.finish)
+	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write staging file is gone")
+	f.m.sweep(f.clock.Now())
+	_, err = f.m.apply(f.finish)
+	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
+	if got, err := os.ReadFile(f.target); err != nil || string(got) != "old" {
+		t.Fatalf("destination after missing staging name: %q %v", got, err)
+	}
+	if _, err := os.Stat(entry.reservation.Dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("reservation after sweep: %v", err)
+	}
+}
+
 func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0)
 	f.stageAndFailFinish(t)
@@ -385,7 +456,7 @@ func TestWriteRetiresWriteWhenStagingFileIsGone(t *testing.T) { //nolint:paralle
 }
 
 func TestWriteRetiresWriteWhenReopenReportsMissingFile(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0)
 	f.stageAndFailFinish(t)
@@ -399,7 +470,7 @@ func TestWriteRetiresWriteWhenReopenReportsMissingFile(t *testing.T) { //nolint:
 }
 
 func TestWriteDoesNotReopenReplacedStagingFile(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	f := newReopenFixture(t, 0)
 	f.stageAndFailFinish(t)
@@ -412,7 +483,7 @@ func TestWriteDoesNotReopenReplacedStagingFile(t *testing.T) { //nolint:parallel
 }
 
 func TestWriteDoesNotReopenReplacedStagingFileDuringModeRestore(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (chmodStagingFile, openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (chmodStagingFile, openStagingFile, publishStaging)
 	// that other tests read.
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not restore staging permissions")
@@ -495,7 +566,7 @@ func (f *reopenFixture) checkRejectedReplacement(t *testing.T) {
 }
 
 func TestWriteFinishRetryWithoutOwnerReadOrWriteMode(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (openStagingFile, renameFile)
+	// Not parallel: the test replaces package-level variables (openStagingFile, publishStaging)
 	// that other tests read.
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows ignores the finish mode")

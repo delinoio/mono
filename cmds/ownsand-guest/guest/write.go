@@ -45,12 +45,16 @@ func wireToFileMode(wire uint32) fs.FileMode {
 	return mode
 }
 
+// errUnverifiedStaging means that publication could not verify the source.
+// Other filesystem errors leave the write available for retry.
+var errUnverifiedStaging = errors.New("write staging identity could not be verified")
+
 // Tests replace these operations to inject failures while finishing a write
 // or reopening a retained staging file.
 var (
 	closeStagingFile = (*os.File).Close
 	chmodStagingFile = (*os.File).Chmod
-	renameFile       = os.Rename
+	publishStaging   = publishWriteFile
 	openStagingFile  = os.OpenFile
 )
 
@@ -88,7 +92,7 @@ type writeEntry struct {
 	reservation *writeReservation
 	// recordPath is the canonical or retained temporary record location.
 	recordPath string
-	// recordOnly skips staging removal when no stage was created or found.
+	// recordOnly skips staging removal when no separate staging name needs cleanup.
 	recordOnly bool
 	// recovered marks a write of an earlier helper process: it has a staging
 	// file but no open file and no written ranges, so it can only expire.
@@ -445,7 +449,7 @@ func (e *writeEntry) retire() error {
 }
 
 // complete checks that the written ranges cover exactly [0, size), applies
-// the mode and renames the temporary file into place.
+// the mode and publishes the verified staging file.
 func (e *writeEntry) complete(finish *ownsandv1.WriteFileFinish) error {
 	size := finish.GetSizeBytes()
 	covered := (size == 0 && len(e.ranges) == 0) ||
@@ -455,6 +459,13 @@ func (e *writeEntry) complete(finish *ownsandv1.WriteFileFinish) error {
 	}
 	if err := e.ensureOpen(); err != nil {
 		return err
+	}
+	identity, err := identityOfFile(e.file)
+	if err != nil {
+		return fsError("write", err)
+	}
+	if e.identity == nil || identity != *e.identity {
+		return e.retire()
 	}
 	if err := e.file.Truncate(size); err != nil {
 		return fsError("write", err)
@@ -479,16 +490,14 @@ func (e *writeEntry) complete(finish *ownsandv1.WriteFileFinish) error {
 	if closeErr != nil {
 		return fsError("write", closeErr)
 	}
-	if err := renameFile(e.tmp, e.target); err != nil {
-		// Reopen so a retry of the finish can try again. The mode of the
-		// finish is already on the staging file, and a mode without the owner
-		// write bit (0444) would make the reopen fail for an unprivileged
-		// guest user, so ensureOpen restores a writable mode first; the retry
-		// applies the requested mode again before it renames. A failed reopen
-		// is not final: ensureOpen runs again at the start of every later
-		// chunk or finish of the write.
-		// The reopen error is not reported: the caller gets the rename error,
-		// and the next call repeats the reopen and reports its own error.
+	if err := publishStaging(e, identity); err != nil {
+		if errors.Is(err, errUnverifiedStaging) {
+			e.closeModeFile()
+			return e.retire()
+		}
+		// Restore a writable mode and reopen for retry. If reopening
+		// also fails, the next call retries it and reports its own error.
+		// Keep the publication error for this call.
 		_ = e.ensureOpen()
 		return fsError("write", err)
 	}
