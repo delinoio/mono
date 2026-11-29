@@ -227,6 +227,9 @@ type Timing struct {
 	// channel closed; a writer that is still blocked in a send after it
 	// loses its transport write (5 seconds); zero means the default.
 	WriterDrainTimeout time.Duration
+	// WriterDrainAfter lets tests control when the writer drain wait expires.
+	// A nil function uses time.After.
+	WriterDrainAfter func(time.Duration) <-chan time.Time
 	// ExportApplyRetryWindow bounds how long the channel read loop retries
 	// to apply an export result or a create-snapshot result after a
 	// transient database error (15 seconds, below the heartbeat timeout
@@ -277,6 +280,14 @@ func DefaultTiming() Timing {
 
 		UnaryBodyReadDeadline: DefaultUnaryBodyReadDeadline,
 	}
+}
+
+func (s *Service) writerDrainExpiry() <-chan time.Time {
+	after := s.Timing.WriterDrainAfter
+	if after == nil {
+		after = time.After
+	}
+	return after(s.writerDrainTimeout())
 }
 
 // writerDrainTimeout returns the wait for the channel writer after a channel

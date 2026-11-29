@@ -257,7 +257,7 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		stalled := false
 		select {
 		case <-writerDone:
-		case <-time.After(h.writerDrainTimeout()):
+		case <-h.writerDrainExpiry():
 			select {
 			case <-writerDone:
 			default:

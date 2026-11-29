@@ -11,14 +11,9 @@ import (
 	"connectrpc.com/connect"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
-
-// stalledWriterDrainTimeout is the writer drain timeout of the tests that
-// take the device row lock after the channel closed. It is longer than the
-// time that the test needs to take the lock, so the lock is held before the
-// drain wait ends and the offline write starts.
-const stalledWriterDrainTimeout = time.Second
 
 // holdDeviceLock takes the row lock of a device in a separate transaction,
 // the lock that the offline write of a closing channel waits for. The
@@ -53,11 +48,24 @@ func deviceState(t *testing.T, org *testenv.Org, deviceID string) ownsandv1.Devi
 	return d.Msg.GetDevice().GetState()
 }
 
-// closeSaturatedChannelUnderLock saturates the channel of the agent, closes
-// it with a heartbeat and takes the device row lock as soon as the channel
-// closed. It returns the release function of the lock.
-func closeSaturatedChannelUnderLock(t *testing.T, env *testenv.Env, dev *testenv.Device, agent *testenv.FakeAgent) (release func()) {
+func newStalledWriterEnv(t *testing.T) (*testenv.Env, chan time.Time) {
 	t.Helper()
+	drainExpiry := make(chan time.Time)
+	env := testenv.New(t, func(o *app.Options) {
+		o.Timing.WriterDrainAfter = func(time.Duration) <-chan time.Time {
+			return drainExpiry
+		}
+	})
+	env.App.Service.Hub.QueueFullWait = saturationQueueFullWait
+	return env, drainExpiry
+}
+
+// closeSaturatedChannelUnderLock closes the saturated channel and lets
+// the writer drain wait expire only after it holds the device row lock.
+// It returns the function that releases the lock.
+func closeSaturatedChannelUnderLock(t *testing.T, env *testenv.Env, dev *testenv.Device, agent *testenv.FakeAgent, drainExpiry chan<- time.Time) (release func()) {
+	t.Helper()
+	defer close(drainExpiry)
 	conn := env.App.Service.Hub.Get(dev.ID)
 	saturate(t, env, agent)
 	agent.Heartbeat(901)
@@ -77,13 +85,11 @@ func closeSaturatedChannelUnderLock(t *testing.T, env *testenv.Env, dev *testenv
 // handler and the outbound queue for as long as the lock was held.
 func TestStalledWriterAbortedBeforeOfflineUpdate(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
-	env.App.Service.Hub.QueueFullWait = saturationQueueFullWait
-	env.App.Service.Timing.WriterDrainTimeout = stalledWriterDrainTimeout
+	env, drainExpiry := newStalledWriterEnv(t)
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
 
-	release := closeSaturatedChannelUnderLock(t, env, dev, agent)
+	release := closeSaturatedChannelUnderLock(t, env, dev, agent, drainExpiry)
 	testenv.Eventually(t, "the blocked write was aborted while the device row is locked", func() bool {
 		return strings.Contains(env.Logs.String(), "agent_channel_writer_stalled")
 	})
@@ -117,9 +123,7 @@ func TestStalledWriterAbortedBeforeOfflineUpdate(t *testing.T) {
 // from going OFFLINE.
 func TestStalledWriterReplacementChannelKeepsDeviceOnline(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
-	env.App.Service.Hub.QueueFullWait = saturationQueueFullWait
-	env.App.Service.Timing.WriterDrainTimeout = stalledWriterDrainTimeout
+	env, drainExpiry := newStalledWriterEnv(t)
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
 
@@ -127,7 +131,7 @@ func TestStalledWriterReplacementChannelKeepsDeviceOnline(t *testing.T) {
 	// authentication writes the device row.
 	cred := env.SessionCredential(dev)
 
-	release := closeSaturatedChannelUnderLock(t, env, dev, agent)
+	release := closeSaturatedChannelUnderLock(t, env, dev, agent, drainExpiry)
 	// The old channel is unregistered as the current channel, then its
 	// offline write waits for the lock.
 	testenv.Eventually(t, "the old channel is unregistered", func() bool {
@@ -170,7 +174,7 @@ func TestStalledWriterReplacementChannelKeepsDeviceOnline(t *testing.T) {
 func TestGracefulChannelCloseDoesNotAbortWriter(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	env.App.Service.Timing.WriterDrainTimeout = stalledWriterDrainTimeout
+	env.App.Service.Timing.WriterDrainTimeout = time.Second
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
 
