@@ -179,6 +179,32 @@ describe("pagination fixture guard", () => {
     expect(requests).toEqual(["", "cursor-a", "cursor-b"]);
   });
 
+  test("rejects surplus rows on the final page", async () => {
+    const { requests, listPage } = stubPages([
+      { rows: ["id-1", "id-2"], nextPageToken: "cursor-a" },
+      { rows: ["id-3", "id-4"], nextPageToken: "" },
+    ]);
+
+    await expect(walkFixturePages(3, 2, listPage)).rejects.toThrow(
+      "Pagination exceeded the expected row count",
+    );
+    expect(requests).toEqual(["", "cursor-a"]);
+  });
+
+  test("accepts a final page that reaches the expected row count", async () => {
+    const { requests, listPage } = stubPages([
+      { rows: ["id-1", "id-2"], nextPageToken: "cursor-a" },
+      { rows: ["id-3"], nextPageToken: "" },
+    ]);
+
+    await expect(walkFixturePages(3, 2, listPage)).resolves.toEqual([
+      "id-1",
+      "id-2",
+      "id-3",
+    ]);
+    expect(requests).toEqual(["", "cursor-a"]);
+  });
+
   test("accepts an empty terminal page after five full pages", async () => {
     const ids = ["id-1", "id-2", "id-3", "id-4", "id-5"];
     const cursors = [
