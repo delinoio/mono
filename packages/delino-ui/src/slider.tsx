@@ -171,7 +171,12 @@ export function Slider({
         onValueChange={
           value === undefined
             ? (next, details) => {
-                if (isRangeValue(next) !== isRange) {
+                // The SDK shapes an empty write as undefined for scalar sliders.
+                if (
+                  next === undefined ||
+                  thumbCount(next) === 0 ||
+                  isRangeValue(next) !== isRange
+                ) {
                   details.cancel();
                   return;
                 }
