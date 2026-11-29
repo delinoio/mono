@@ -58,7 +58,7 @@ func TestLifecycleHyperVRestartDiagnostics(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &stack{t: t, logs: &logSink{}, bins: bins, agents: make([]agentProc, 1)}
+		s := &stack{t: t, logs: &logSink{}, bins: bins, agentBin: filepath.Join(bins, "ownsand-agent"), agents: make([]agentProc, 1)}
 		runHyperVRecoveryCases(t, func(t *testing.T) {
 			switch scenario {
 			case "stop-timeout":
@@ -201,7 +201,7 @@ func TestLifecycleHyperVReplacementCleanup(t *testing.T) {
 	logs := &logSink{}
 	var replacement *proc
 	t.Run("owner", func(t *testing.T) {
-		s := &stack{t: t, logs: logs, bins: bins, agents: []agentProc{{
+		s := &stack{t: t, logs: logs, bins: bins, agentBin: filepath.Join(bins, "ownsand-agent"), agents: []agentProc{{
 			env: []string{envRestartStandIn + "=block", "OWNSAND_AGENT_STATE_DIR=" + stateDir},
 		}}}
 		if !t.Run("restart", func(t *testing.T) { s.restartAgent(t, 0) }) {

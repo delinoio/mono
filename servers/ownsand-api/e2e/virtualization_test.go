@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -20,18 +22,44 @@ const (
 	envVZRootfs = "OWNSAND_VZ_TEST_ROOTFS"
 )
 
-// virtualizationAgentEnv signs the built agent ad hoc with the
-// virtualization entitlement, which needs no developer identity, and
-// returns the agent environment of the Virtualization.framework runtime
-// with the base image.
-func virtualizationAgentEnv(t *testing.T, kernel, rootfs string) []string {
-	t.Helper()
-	bins := buildBinaries(t)
-	entitlements := filepath.Join(moduleRoot(t), "cmds", "ownsand-agent", "entitlements.plist")
-	if out, err := exec.Command("codesign", "--sign", "-", "--force", "--entitlements", entitlements,
-		filepath.Join(bins, "ownsand-agent")).CombinedOutput(); err != nil {
-		t.Fatalf("codesign: %v\n%s", err, out)
+// newVirtualizationAgentBuilder publishes the copy only after signing succeeds.
+// Other runtimes can launch the original agent while the copy is being signed.
+func newVirtualizationAgentBuilder(build func() (string, error), sign func(string) error) func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		bins, err := build()
+		if err != nil {
+			return "", err
+		}
+		binary, err := os.ReadFile(filepath.Join(bins, "ownsand-agent"))
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(bins, "ownsand-agent-virtualization")
+		if err := os.WriteFile(path, binary, 0o700); err != nil {
+			return "", err
+		}
+		if err := sign(path); err != nil {
+			return "", err
+		}
+		return path, nil
+	})
+}
+
+var virtualizationAgentCached = newVirtualizationAgentBuilder(buildCached, signVirtualizationAgent)
+
+func signVirtualizationAgent(path string) error {
+	root, err := findModuleRoot()
+	if err != nil {
+		return err
 	}
+	entitlements := filepath.Join(root, "cmds", "ownsand-agent", "entitlements.plist")
+	if out, err := exec.Command("codesign", "--sign", "-", "--force", "--entitlements", entitlements, path).CombinedOutput(); err != nil {
+		return fmt.Errorf("codesign: %w\n%s", err, out)
+	}
+	return nil
+}
+
+func virtualizationAgentEnv(kernel, rootfs string) []string {
 	return []string{
 		"OWNSAND_AGENT_RUNTIME=virtualization",
 		"OWNSAND_AGENT_LINUX_KERNEL=" + kernel,
@@ -49,7 +77,7 @@ func TestLifecycleVirtualization(t *testing.T) {
 	if runtime.GOOS != "darwin" || kernel == "" || rootfs == "" {
 		t.Skip("needs a macOS host and OWNSAND_VZ_TEST_KERNEL and OWNSAND_VZ_TEST_ROOTFS; skipping the Virtualization.framework lifecycle")
 	}
-	s := newStack(t, stackOptions{agentEnv: virtualizationAgentEnv(t, kernel, rootfs)})
+	s := newStack(t)
 	for _, tr := range transports {
 		// Memory-state restore depends on the host architecture (it needs
 		// Apple silicon), so the test accepts either restore path of a

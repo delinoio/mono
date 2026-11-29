@@ -56,6 +56,7 @@ const (
 type stack struct {
 	t        *testing.T
 	bins     string
+	agentBin string
 	apiURL   string
 	stunAddr string
 	key      *ecdsa.PrivateKey
@@ -528,6 +529,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 		o.agents = 1
 	}
 	runtimeEnv := o.agentEnv
+	useVirtualization := false
 	if runtimeEnv == nil && o.noSandboxes {
 		// Skip before buildBinaries and the test database, which the agent
 		// startup failure on a Windows host would otherwise waste.
@@ -539,17 +541,26 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 		kernel, rootfs := os.Getenv(envVZKernel), os.Getenv(envVZRootfs)
 		switch kind, reason := defaultLinuxGuestRuntime(runtime.GOOS, kernel, rootfs); kind {
 		case linuxGuestRuntimeVirtualization:
-			runtimeEnv = virtualizationAgentEnv(t, kernel, rootfs)
+			runtimeEnv = virtualizationAgentEnv(kernel, rootfs)
+			useVirtualization = true
 		case linuxGuestRuntimeUnavailable:
 			t.Skip(reason)
 		}
 	}
 	bins := buildBinaries(t)
+	agentBin := filepath.Join(bins, "ownsand-agent")
+	if useVirtualization {
+		signed, err := virtualizationAgentCached()
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentBin = signed
+	}
 	logs := &logSink{}
 	t.Cleanup(func() { logs.dump(t) })
 	work := t.TempDir()
 
-	s := &stack{t: t, bins: bins, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
+	s := &stack{t: t, bins: bins, agentBin: agentBin, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
 	apiEnv := append(s.fixtureLogtoEnv(work),
 		// The e2e clients connect to the server directly, so the TCP peer is
 		// the client address for rate limits.
@@ -669,13 +680,13 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 	}, runtimeEnv...)
 	// Pin the run and restart origin even when the shell sets an override.
 	agentEnv = append(agentEnv, "OWNSAND_AGENT_API_URL="+s.apiURL)
-	enroll := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand-agent"), "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
+	enroll := exec.CommandContext(ctx, s.agentBin, "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
 	enroll.Env = append(os.Environ(), agentEnv...)
 	enroll.Stdin = strings.NewReader(tok.GetEnrollmentToken() + "\n")
 	if out, err := enroll.CombinedOutput(); err != nil {
 		t.Fatalf("ownsand-agent enroll: %v\n%s", err, out)
 	}
-	agent := startProcess(t, s.logs, fmt.Sprintf("agent%d", i), agentEnv, filepath.Join(s.bins, "ownsand-agent"), "run")
+	agent := startProcess(t, s.logs, fmt.Sprintf("agent%d", i), agentEnv, s.agentBin, "run")
 
 	known := map[string]bool{}
 	for _, a := range s.agents {
@@ -711,7 +722,7 @@ func (s *stack) killAgent(t *testing.T, i int) {
 func (s *stack) restartAgent(t *testing.T, i int) {
 	t.Helper()
 	a := &s.agents[i]
-	a.proc = startProcessFor(t, s.t, s.logs, fmt.Sprintf("agent%d-restarted", i), a.env, filepath.Join(s.bins, "ownsand-agent"), "run")
+	a.proc = startProcessFor(t, s.t, s.logs, fmt.Sprintf("agent%d-restarted", i), a.env, s.agentBin, "run")
 }
 
 // killAPI kills the control plane, as a crash does.

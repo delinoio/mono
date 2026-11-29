@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -126,6 +128,68 @@ func TestBinaryBuilderBuildsOnce(t *testing.T) {
 	}
 	if left := f.remaining(t); len(left) != 1 {
 		t.Errorf("remaining entries = %v, want only the build directory", left)
+	}
+}
+
+func TestVirtualizationAgentBuilderSharesSignedCopy(t *testing.T) {
+	t.Parallel()
+	bins := t.TempDir()
+	original := filepath.Join(bins, "ownsand-agent")
+	const unsigned = "unsigned agent"
+	const signed = "signed agent"
+	if err := os.WriteFile(original, []byte(unsigned), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var signs atomic.Int32
+	builder := newVirtualizationAgentBuilder(func() (string, error) { return bins, nil }, func(path string) error {
+		signs.Add(1)
+		return os.WriteFile(path, []byte(signed), 0o700)
+	})
+	t.Run("parallel callers", func(t *testing.T) {
+		for i := range 8 {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				path, err := builder()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := filepath.Join(bins, "ownsand-agent-virtualization"); path != want {
+					t.Fatalf("agent path = %q, want %q", path, want)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != signed {
+					t.Fatalf("published contents = %q, err = %v, want signed copy", got, err)
+				}
+			})
+		}
+	})
+	if got := signs.Load(); got != 1 {
+		t.Errorf("signing ran %d times, want 1", got)
+	}
+	if got, err := os.ReadFile(original); err != nil || string(got) != unsigned {
+		t.Errorf("original contents = %q, err = %v, want unchanged copy", got, err)
+	}
+}
+
+func TestVirtualizationAgentBuilderReportsSigningFailure(t *testing.T) {
+	t.Parallel()
+	bins := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bins, "ownsand-agent"), []byte("agent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	signErr := errors.New("simulated signing failure")
+	signs := 0
+	builder := newVirtualizationAgentBuilder(func() (string, error) { return bins, nil }, func(string) error {
+		signs++
+		return signErr
+	})
+	for i := range 2 {
+		path, err := builder()
+		if path != "" || !errors.Is(err, signErr) {
+			t.Errorf("call %d: path = %q, err = %v, want signing failure and no path", i, path, err)
+		}
+	}
+	if signs != 1 {
+		t.Errorf("signing ran %d times, want 1", signs)
 	}
 }
 
