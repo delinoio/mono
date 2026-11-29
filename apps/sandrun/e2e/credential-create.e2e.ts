@@ -9,6 +9,7 @@ import {
 import { waitForDialogExit } from "./dialog-exit.ts";
 
 const KEY_NAME = "deploy-bot";
+const GLOBEX = "0193b000-0000-7000-8000-000000000004";
 const apiKey = {
   mode: "key",
   path: "/orgs/0193b000-0000-7000-8000-000000000001/api-keys",
@@ -23,7 +24,7 @@ const apiKey = {
 };
 const invitation = {
   mode: "invitation",
-  path: "/orgs/0193b000-0000-7000-8000-000000000004/members",
+  path: `/orgs/${GLOBEX}/members`,
   initialText: "No pending invitations",
   button: "Invite someone",
   form: "Invite someone",
@@ -120,8 +121,13 @@ describe("credential creation with a pending list", () => {
     const result = screen.getByRole("dialog", apiKey.result);
     await expect.poll(() => pageTokens(browser)).toEqual(["", ""]);
     await expect(result).toBeVisible();
+    const shownKey = await browser.evaluate(
+      () => document.querySelector('code[aria-label="API key"]')!.textContent!,
+    );
+    expect(shownKey).toBe(FIXTURE_KEY);
     await result.getByRole("button", "Done").tap();
     const row = screen.getByRole("listitem").filter({ hasText: apiKey.row });
+    await expect(row.getByText(`${shownKey.slice(0, 9)}…`)).toBeVisible();
     await expect(row.getByRole("button", "Revoke")).toBeVisible();
 
     await release(browser, "list");
@@ -135,6 +141,30 @@ describe("credential creation with a pending list", () => {
     await expect(row.getByRole("button", "Revoke")).toBeVisible();
     expect(await pageTokens(browser)).toEqual(["", ""]);
     await app.screenshot("api-key-after-late-first-page");
+  });
+
+  test("accepts the invitation secret from the displayed link", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const fixtures = { app, browser, screen };
+    await openPage(fixtures, invitation);
+    const form = await openForm(fixtures, invitation);
+    await form.getByRole("button", invitation.submit).tap();
+
+    const result = screen.getByRole("dialog", invitation.result);
+    await expect(result).toBeVisible();
+    const joinedOrganizationId = await browser.evaluate(async () => {
+      const link = document.querySelector(
+        'code[aria-label="Invitation link"]',
+      )!.textContent!;
+      const fragment = new URL(link).hash.slice(1);
+      const secret = new URLSearchParams(fragment).get("secret")!;
+      return window.sandrunCredentialFixture!.acceptInvitation!(secret);
+    });
+    expect(joinedOrganizationId).toBe(GLOBEX);
+    await app.screenshot("accepted-displayed-invitation");
   });
 
   for (const feature of [apiKey, invitation]) {
