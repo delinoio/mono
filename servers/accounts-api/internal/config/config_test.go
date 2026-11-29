@@ -482,6 +482,9 @@ func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
 		"cors empty bracketed address":       {EnvCORSOrigins, "http://[]:80"},
 		"cors percent in host":               {EnvCORSOrigins, "https://exa%25mple.test"},
 		"web origin percent in host":         {EnvWebOrigin, "https://exa%25mple.test"},
+		"cors left angle bracket in host":    {EnvCORSOrigins, "https://ex<ample.test"},
+		"cors right angle bracket in host":   {EnvCORSOrigins, "https://valid.example, https://ex>ample.test"},
+		"web origin angle bracket in host":   {EnvWebOrigin, "https://ex>ample.test"},
 		"web origin whitespace in host":      {EnvWebOrigin, "https://example.test\u00a0"},
 		"cors whitespace after valid origin": {EnvCORSOrigins, "https://valid.example, https://exam\u3000ple.test"},
 	} {
