@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -136,6 +137,105 @@ describe("member pagination", () => {
           ),
         ),
       ).toEqual({ organizationId: MOCK_IDS.acme, userId: "user-alex-b" });
+    },
+  );
+});
+
+const ownershipTest = test.extend<{
+  openSettings(error?: Code): Promise<void>;
+}>({
+  openSettings: async ({ app, browser, screen }, use) => {
+    await use(async (error) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(
+        screen.getByRole("link", "Acme Robotics Owner"),
+      ).toBeVisible();
+      await browser.evaluate((code) => {
+        sessionStorage.setItem("ownsand-e2e-refresh-list", "ListMembers");
+        if (code !== null) {
+          sessionStorage.setItem("ownsand-e2e-refresh-error", String(code));
+        }
+        return null;
+      }, error ?? null);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    });
+  },
+});
+
+describe("ownership roster errors", () => {
+  ownershipTest(
+    "retries a failed first load from Settings",
+    async ({ app, browser, openSettings, screen }) => {
+      await openSettings(Code.Internal);
+      const error = screen.getByText("Something went wrong. Try again.");
+      const retry = screen.getByRole("button", "Try again");
+      const picker = screen.getByRole("combobox", "New owner");
+      const deletion = screen.getByRole("button", "Delete organization");
+      await expect(error).toBeVisible();
+      await expect(retry).toBeVisible();
+      await expect(picker).toBeHidden();
+      await expect(deletion).toBeVisible();
+      await deletion.scrollIntoView();
+      await app.screenshot("ownership-roster-first-load-error");
+
+      await browser.evaluate(() => {
+        sessionStorage.removeItem("ownsand-e2e-refresh-error");
+        return null;
+      });
+      await retry.tap();
+      await expect(error).toBeHidden();
+      await picker.tap();
+      await expect(screen.getByRole("option", "Jun Park")).toBeVisible();
+      await app.screenshot("ownership-roster-first-load-recovered");
+    },
+  );
+
+  ownershipTest(
+    "keeps the selected owner and deletion available after a failed refresh",
+    async ({ app, browser, openSettings, screen }) => {
+      await openSettings();
+      const picker = screen.getByRole("combobox", "New owner");
+      await picker.tap();
+      const candidate = screen.getByRole("option", "Jun Park");
+      await candidate.tap();
+      await expect(candidate).toBeHidden();
+
+      await browser.evaluate(async (code) => {
+        sessionStorage.setItem("ownsand-e2e-refresh-error", String(code));
+        // Treat the cached roster as stale when React Query handles the event.
+        const now = Date.now;
+        Date.now = () => now() + 11_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await Promise.resolve();
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      }, Code.Internal);
+
+      const error = screen.getByText(/The last refresh failed/);
+      const retry = screen.getByRole("button", "Try again");
+      const deletion = screen.getByRole("button", "Delete organization");
+      await expect(error).toBeVisible();
+      await expect(retry).toBeVisible();
+      await expect(picker).toHaveText("Jun Park");
+      await expect(
+        screen.getByRole("button", "Transfer", { exact: true }),
+      ).toBeEnabled();
+      await expect(deletion).toBeEnabled();
+      await deletion.scrollIntoView();
+      await app.screenshot("ownership-roster-refresh-error");
+
+      await browser.evaluate(() => {
+        sessionStorage.removeItem("ownsand-e2e-refresh-error");
+        return null;
+      });
+      await retry.tap();
+      await expect(error).toBeHidden();
+      await expect(picker).toHaveText("Jun Park");
+      await app.screenshot("ownership-roster-refresh-recovered");
     },
   );
 });
