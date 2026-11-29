@@ -50,6 +50,34 @@ describe("guide", () => {
   );
 });
 
+describe("search", () => {
+  for (const { route, label, query, title } of [
+    {
+      route: "/",
+      label: "Search",
+      query: "placeholder",
+      title: "Introduction",
+    },
+    { route: "/ko/", label: "검색", query: "임시", title: "소개" },
+  ]) {
+    test(`focuses the localized search textbox on ${route}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1440, height: 900 });
+      await app.open(route);
+
+      await screen.getByRole("button", new RegExp(`^${label}`)).tap();
+
+      const textbox = screen.getByRole("textbox", label, { exact: true });
+      await expect(textbox).toBeFocused();
+      await textbox.fill(query);
+      await expect(screen.getByRole("link", new RegExp(title))).toBeVisible();
+    });
+  }
+});
+
 describe("languages", () => {
   test("uses the visible Korean name for the 404 home link", async ({
     app,
@@ -432,7 +460,7 @@ describe("mobile search", () => {
         await app.open(path);
 
         const trigger = screen.getByRole("button", name, { exact: true });
-        const input = screen.getByRole("textbox", "SearchPanelInput");
+        const input = screen.getByRole("textbox", name, { exact: true });
         await expect(trigger).toBeVisible();
         await expect(input).not.toBeVisible();
 
@@ -653,7 +681,9 @@ describe("brand colors", () => {
       }, mode === "dark");
 
       await screen.getByRole("button", /^Search/).tap();
-      await screen.getByRole("textbox", "SearchPanelInput").fill("placeholder");
+      await screen
+        .getByRole("textbox", "Search", { exact: true })
+        .fill("placeholder");
       const readResults = () => browser.evaluate(readSearchResults());
       await expect
         .poll(async () => {
