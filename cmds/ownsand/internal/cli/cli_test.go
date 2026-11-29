@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -1113,7 +1114,7 @@ func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRunner(t)
 			r.f.mu.Lock()
-			r.f.deviceOvercommitPercent = tc.percent
+			r.f.deviceLimits.VcpuOvercommitPercent = tc.percent
 			r.f.legacyLimitsAPI = tc.legacy
 			r.f.mu.Unlock()
 			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "4", "--memory", "1", "--disk", "1")
@@ -1158,7 +1159,7 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 				t.Fatalf("calls %v, want %v", calls, tc.wantCalls)
 			}
 			r.f.mu.Lock()
-			req, percent := r.f.replacement, r.f.deviceOvercommitPercent
+			req, percent := r.f.replacement, r.f.deviceLimits.GetVcpuOvercommitPercent()
 			r.f.mu.Unlock()
 			if tc.wantCode != 0 {
 				if !strings.Contains(res.stderr, "--vcpu-overcommit") || !strings.Contains(res.stderr, "limits.vcpu_overcommit_percent") || !strings.Contains(res.stderr, "100 to 400 in steps of 25") {
@@ -1181,6 +1182,40 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 				t.Fatalf("expected a complete replacement: %v", req)
 			}
 		})
+	}
+}
+
+func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
+	t.Parallel()
+
+	r := newRunner(t)
+	initial := &ownsandv1.DeviceLimits{VcpuCount: 9, MemoryMib: 16384, DiskGib: 200, VcpuOvercommitPercent: 175}
+	updated := &ownsandv1.DeviceLimits{VcpuCount: 1500000000, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 175}
+	for _, step := range []struct {
+		name      string
+		args      []string
+		limits    *ownsandv1.DeviceLimits
+		effective int32
+		exact     int64
+	}{
+		{"replace all limits", []string{"set-limits", r.f.dev, "--vcpu", "9", "--memory", "16384", "--disk", "200", "--vcpu-overcommit", "175"}, initial, 15, 15},
+		{"read replacement", []string{"get", r.f.dev}, initial, 15, 15},
+		{"replace capacities", []string{"set-limits", r.f.dev, "--vcpu", "1500000000", "--memory", "8192", "--disk", "100"}, updated, 2147483647, 2625000000},
+		{"read preserved percentage", []string{"get", r.f.dev}, updated, 2147483647, 2625000000},
+	} {
+		res := r.run(append([]string{"--format", "json", "device"}, step.args...)...)
+		if res.code != 0 {
+			t.Fatalf("%s: %+v", step.name, res)
+		}
+		var device ownsandv1.Device
+		if err := protojson.Unmarshal([]byte(res.stdout), &device); err != nil {
+			t.Fatalf("%s: decode device: %v", step.name, err)
+		}
+		if !proto.Equal(device.GetLimits(), step.limits) || device.GetEffectiveVcpuLimit() != step.effective || device.GetEffectiveVcpuLimitCount() != step.exact {
+			t.Fatalf("%s: limits %v, effective vCPU %d (%d exact), want %v, %d (%d exact)",
+				step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount(), step.limits, step.effective, step.exact)
+		}
+		t.Logf("%s: %v, effective vCPU %d (%d exact)", step.name, device.GetLimits(), device.GetEffectiveVcpuLimit(), device.GetEffectiveVcpuLimitCount())
 	}
 }
 
