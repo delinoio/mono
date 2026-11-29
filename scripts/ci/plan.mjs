@@ -118,6 +118,10 @@ export function isWorkspaceManifest(path) {
   );
 }
 
+// The server launcher tests and the OwnSand Go SIGTERM test start launchers
+// that share this CLI entry check.
+const workspaceNodeHelper = "scripts/ci/workspace-node.mjs";
+
 // Root inputs of every workspace package task: the runtime selector, the
 // workspace manifests and lockfile, the Turbo task configuration, the root Go
 // module that the server packages build, and this workflow.
@@ -142,6 +146,7 @@ const workspaceTaskInputs = new Set([
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    path === workspaceNodeHelper ||
     path === relayDigestVectors ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
@@ -262,6 +267,7 @@ export function isGoInput(path) {
     goMigrations.some((prefix) => path.startsWith(prefix)) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
+    path === workspaceNodeHelper ||
     path === golangciConfig ||
     goTestInputs.has(path) ||
     goTestdata.test(path) ||
