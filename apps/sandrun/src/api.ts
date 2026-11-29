@@ -148,6 +148,28 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
+/** Restarts the first work-source reads after a successful setup mutation. */
+export async function refreshWorkSource(
+  queryClient: QueryClient,
+  schema: DescMethodUnary,
+  organizationId: string | undefined,
+): Promise<void> {
+  if (organizationId !== undefined) {
+    // Invalidation reuses an in-flight fetch when there is no cached data.
+    // Cancel that fetch first because it may return the list from before setup.
+    await queryClient.cancelQueries({
+      queryKey: createConnectQueryKey({
+        schema,
+        input: { organizationId },
+        cardinality: undefined,
+      }),
+      fetchStatus: "fetching",
+      predicate: (query) => query.state.data === undefined,
+    });
+  }
+  await invalidateServices(queryClient, schema.parent);
+}
+
 /** Clears every filter and loaded page of an organization's list. */
 export function resetOrganizationInfiniteList(
   queryClient: QueryClient,
