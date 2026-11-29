@@ -671,8 +671,11 @@
     cursor: pointer;
   }
 
-  .dui-select-option[data-highlighted] {
+  .dui-select-option[data-highlighted],
+  .dui-menu-item[data-highlighted] {
     background: var(--dui-color-neutral);
+    outline: 2px solid var(--dui-color-focus-ring);
+    outline-offset: -2px;
   }
 
   .dui-select-option[data-disabled] {
@@ -1324,10 +1327,6 @@
     border-radius: 8px;
     font-size: 15px;
     cursor: pointer;
-  }
-
-  .dui-menu-item[data-highlighted] {
-    background: var(--dui-color-neutral);
   }
 
   .dui-menu-item[data-destructive] {
@@ -2023,6 +2022,11 @@
   @media (forced-colors: active) {
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
+    }
+
+    .dui-select-option[data-highlighted],
+    .dui-menu-item[data-highlighted] {
+      outline-color: CanvasText;
     }
 
     /* SegmentedControl: forced colors remove the inset shadow. Draw a
