@@ -3,6 +3,7 @@
 package sandruntest_test
 
 import (
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -13,7 +14,8 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
-func TestGetOwnSandLink(t *testing.T) {
+func TestOwnSandLinkLifecycle(t *testing.T) {
+	t.Parallel()
 	server := sandruntest.New()
 	t.Cleanup(server.Close)
 	orgID := server.AddOrganization("test").GetOrganizationId()
@@ -40,23 +42,62 @@ func TestGetOwnSandLink(t *testing.T) {
 
 	checkUnlinked("before set")
 
-	const ownsandOrgID = "018f0000-0000-7000-8000-0000000000a1"
-	set, err := links.SetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
-		OrganizationId:        orgID,
-		OwnsandOrganizationId: ownsandOrgID,
-		OwnsandApiKey:         "fixture-key",
-	}))
+	const (
+		ownsandOrgID      = "018f0000-0000-7000-8000-0000000000a1"
+		otherOwnsandOrgID = "018f0000-0000-7000-8000-0000000000a2"
+		initialKey        = "fixture-key-a"
+		rotatedKey        = "fixture-key-a-rotated"
+		otherKey          = "fixture-key-b"
+	)
+	set := func(targetID, key string) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
+		return links.SetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+			OrganizationId:        orgID,
+			OwnsandOrganizationId: targetID,
+			OwnsandApiKey:         key,
+		}))
+	}
+	checkStored := func(wantLink *sandrunv1.OwnSandLink, wantKey string) {
+		t.Helper()
+		res, err := get(orgID)
+		if err != nil {
+			t.Fatalf("get linked organization: %v", err)
+		}
+		if got := res.Msg.GetLink(); !proto.Equal(got, wantLink) {
+			t.Fatalf("RPC returned link %v, want %v", got, wantLink)
+		}
+		gotLink, gotKey := server.OwnSandLink(orgID)
+		if !proto.Equal(gotLink, wantLink) || gotKey != wantKey {
+			t.Fatal("stored link or key differs from the expected value")
+		}
+	}
+
+	first, err := set(ownsandOrgID, initialKey)
 	if err != nil {
 		t.Fatalf("set link: %v", err)
 	}
-	linked, err := get(orgID)
+	firstLink := first.Msg.GetLink()
+	if firstLink.GetOrganizationId() != orgID || firstLink.GetOwnsandOrganizationId() != ownsandOrgID {
+		t.Fatalf("initial link = %v, want a link from %s to %s", firstLink, orgID, ownsandOrgID)
+	}
+	checkStored(firstLink, initialKey)
+
+	_, err = set(otherOwnsandOrgID, otherKey)
+	const diagnostic = "the organization is linked to another OwnSand organization; remove the link first"
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition || connectErr.Message() != diagnostic {
+		t.Fatalf("change target: got %v, want failed_precondition with %q", err, diagnostic)
+	}
+	checkStored(firstLink, initialKey)
+
+	rotated, err := set(ownsandOrgID, rotatedKey)
 	if err != nil {
-		t.Fatalf("get linked organization: %v", err)
+		t.Fatalf("rotate key: %v", err)
 	}
-	if got, want := linked.Msg.GetLink(), set.Msg.GetLink(); got.GetOrganizationId() != orgID ||
-		got.GetOwnsandOrganizationId() != ownsandOrgID || !proto.Equal(got, want) {
-		t.Fatalf("get stored link = %v, want the link set for %s to %s: %v", got, orgID, ownsandOrgID, want)
+	rotatedLink := rotated.Msg.GetLink()
+	if got := rotatedLink.GetOwnsandOrganizationId(); got != ownsandOrgID {
+		t.Fatalf("target after key rotation = %q, want %q", got, ownsandOrgID)
 	}
+	checkStored(rotatedLink, rotatedKey)
 
 	if _, err := links.RemoveOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{
 		OrganizationId: orgID,
@@ -65,7 +106,17 @@ func TestGetOwnSandLink(t *testing.T) {
 	}
 	checkUnlinked("after removal")
 
-	const unknownOrgID = "018f0000-0000-7000-8000-0000000000a2"
+	second, err := set(otherOwnsandOrgID, otherKey)
+	if err != nil {
+		t.Fatalf("set a different target after removal: %v", err)
+	}
+	secondLink := second.Msg.GetLink()
+	if got := secondLink.GetOwnsandOrganizationId(); got != otherOwnsandOrgID {
+		t.Fatalf("target after removal and relinking = %q, want %q", got, otherOwnsandOrgID)
+	}
+	checkStored(secondLink, otherKey)
+
+	const unknownOrgID = "018f0000-0000-7000-8000-0000000000a3"
 	if _, err := get(unknownOrgID); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("get link for unknown organization: got %v, want NotFound", err)
 	}

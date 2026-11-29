@@ -377,8 +377,12 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 	if req.Msg.GetOwnsandApiKey() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("ownsand_api_key is required"))
 	}
+	targetID := req.Msg.GetOwnsandOrganizationId()
+	if existing := l.s.links[org]; existing != nil && existing.GetOwnsandOrganizationId() != targetID {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization is linked to another OwnSand organization; remove the link first"))
+	}
 	link := &sandrunv1.OwnSandLink{
-		OrganizationId: org, OwnsandOrganizationId: req.Msg.GetOwnsandOrganizationId(),
+		OrganizationId: org, OwnsandOrganizationId: targetID,
 		State: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, CredentialSet: true,
 		CredentialSetAt: timestamppb.Now(), CreateTime: timestamppb.Now(),
 	}
