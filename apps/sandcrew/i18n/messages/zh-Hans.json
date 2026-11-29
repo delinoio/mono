@@ -341,5 +341,7 @@
   "push.restoreFailed": "无法恢复已保存的状态，会话已结束。",
   "push.pausedRetentionExpired": "已暂停会话的保留期限已到，会话已结束。",
   "push.bridgeUnsupported": "此会话使用了不受支持的桥接程序版本，已结束。",
-  "push.attention": "请查看你的 SandCrew 会话。"
+  "push.attention": "请查看你的 SandCrew 会话。",
+  "chat.diff.finalNewlineAdded": "已添加文件末尾换行符",
+  "chat.diff.finalNewlineRemoved": "已移除文件末尾换行符"
 }

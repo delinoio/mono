@@ -341,5 +341,7 @@
   "push.restoreFailed": "A sessão foi encerrada porque não foi possível restaurar o estado salvo.",
   "push.pausedRetentionExpired": "A sessão foi encerrada porque o período de retenção de sessões pausadas expirou.",
   "push.bridgeUnsupported": "A sessão foi encerrada porque usa uma versão da ponte que não é compatível.",
-  "push.attention": "Sua sessão no SandCrew precisa de atenção."
+  "push.attention": "Sua sessão no SandCrew precisa de atenção.",
+  "chat.diff.finalNewlineAdded": "Quebra de linha final adicionada",
+  "chat.diff.finalNewlineRemoved": "Quebra de linha final removida"
 }

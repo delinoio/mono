@@ -155,6 +155,8 @@
   "chat.originalContent": "Original content",
   "chat.diff.newFile": "(new file)",
   "chat.diff.changesIn": "Changes in {path}",
+  "chat.diff.finalNewlineAdded": "Final newline added",
+  "chat.diff.finalNewlineRemoved": "Final newline removed",
   "chat.terminal": "Terminal {id}",
   "chat.tool.label": "Tool call: {title}",
   "chat.tool.untitled": "Untitled",

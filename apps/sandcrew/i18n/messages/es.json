@@ -341,5 +341,7 @@
   "push.restoreFailed": "La sesión terminó porque no se pudo restaurar el estado guardado.",
   "push.pausedRetentionExpired": "La sesión terminó porque venció el período de conservación de las sesiones pausadas.",
   "push.bridgeUnsupported": "La sesión terminó porque usa una versión del puente no compatible.",
-  "push.attention": "Tu sesión de SandCrew requiere atención."
+  "push.attention": "Tu sesión de SandCrew requiere atención.",
+  "chat.diff.finalNewlineAdded": "Salto de línea final añadido",
+  "chat.diff.finalNewlineRemoved": "Salto de línea final eliminado"
 }

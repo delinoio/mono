@@ -101,7 +101,15 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
 
 function DiffView({ diff }: { diff: Diff }) {
   const { t } = useI18n();
-  const lines = diffLines(diff.oldText, diff.newText);
+  const { oldText, newText } = diff;
+  const lines = diffLines(oldText, newText);
+  // LF and CRLF both end in LF, the terminator used by the line diff.
+  const endsWithNewline = newText.endsWith("\n");
+  const finalNewlineChanged =
+    oldText !== undefined &&
+    oldText !== "" &&
+    newText !== "" &&
+    oldText.endsWith("\n") !== endsWithNewline;
   return (
     <figure className="diff">
       <figcaption>
@@ -124,6 +132,15 @@ function DiffView({ diff }: { diff: Diff }) {
           </span>
         ))}
       </pre>
+      {finalNewlineChanged ? (
+        <p className="muted">
+          {t(
+            endsWithNewline
+              ? "chat.diff.finalNewlineAdded"
+              : "chat.diff.finalNewlineRemoved",
+          )}
+        </p>
+      ) : null}
     </figure>
   );
 }
