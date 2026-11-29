@@ -540,11 +540,11 @@ type execArgs struct {
 }
 
 type execOutputArgs struct {
-	SessionID    string `json:"session_id" jsonschema:"the dev session ID"`
-	ExecID       string `json:"exec_id" jsonschema:"the exec_id of an exec result"`
-	StdoutOffset int64  `json:"stdout_offset" jsonschema:"the next stdout byte offset (next_stdout_offset of the last result)"`
-	StderrOffset int64  `json:"stderr_offset" jsonschema:"the next stderr byte offset (next_stderr_offset of the last result)"`
-	WaitSeconds  *int   `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for more output or the end, 0 to 50, default 50"`
+	SessionID    string                   `json:"session_id" jsonschema:"the dev session ID"`
+	ExecID       string                   `json:"exec_id" jsonschema:"the exec_id of an exec result"`
+	StdoutOffset execOutputOffsetArgument `json:"stdout_offset" jsonschema:"the next stdout byte offset (next_stdout_offset of the last result)"`
+	StderrOffset execOutputOffsetArgument `json:"stderr_offset" jsonschema:"the next stderr byte offset (next_stderr_offset of the last result)"`
+	WaitSeconds  *int                     `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for more output or the end, 0 to 50, default 50"`
 }
 
 // Output is the new output of one stream.
@@ -934,13 +934,17 @@ func (s *Server) execEnvironment(toolEnv map[string]string) (env map[string]stri
 	return env, missing, aliases
 }
 
-func (s *Server) execOutput(ctx context.Context, _ *mcp.CallToolRequest, in execOutputArgs) (*mcp.CallToolResult, execResult, error) {
+func (s *Server) execOutput(ctx context.Context, req *mcp.CallToolRequest, in execOutputArgs) (*mcp.CallToolResult, execResult, error) {
 	wait, err := s.waitDuration(in.WaitSeconds)
 	if err != nil {
 		return nil, execResult{}, err
 	}
-	if in.ExecID == "" || in.StdoutOffset < 0 || in.StderrOffset < 0 {
-		return nil, execResult{}, invalid("exec_id is required and the offsets must not be negative")
+	if in.ExecID == "" {
+		return nil, execResult{}, invalid("exec_id is required")
+	}
+	stdoutOffset, stderrOffset, err := execOutputOffsets(req.Params.Arguments)
+	if err != nil {
+		return nil, execResult{}, err
 	}
 	c, err := s.client(ctx)
 	if err != nil {
@@ -951,17 +955,17 @@ func (s *Server) execOutput(ctx context.Context, _ *mcp.CallToolRequest, in exec
 		return nil, execResult{}, toolError(err)
 	}
 	wait = remainingWait(ctx, wait)
-	col := newCollector(in.StdoutOffset, in.StderrOffset)
+	col := newCollector(stdoutOffset, stderrOffset)
 	res, err := s.runWithWait(ctx, wait, col, func(sctx context.Context) (*sandrun.ExecResult, error) {
 		return c.AttachExec(sctx, sandrun.AttachParams{
 			OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, ExecID: in.ExecID,
-			StdoutOffset: in.StdoutOffset, StderrOffset: in.StderrOffset, OnEvent: col.on,
+			StdoutOffset: stdoutOffset, StderrOffset: stderrOffset, OnEvent: col.on,
 		})
 	})
 	if errors.Is(err, errExecUnconfirmed) {
 		return nil, execResult{}, toolError(connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
 			"exec_output did not confirm exec %s before the wait expired. Retry with the same exec_id, stdout_offset %d, and stderr_offset %d.",
-			in.ExecID, in.StdoutOffset, in.StderrOffset)))
+			in.ExecID, stdoutOffset, stderrOffset)))
 	}
 	if err != nil {
 		return nil, execResult{}, toolError(err)

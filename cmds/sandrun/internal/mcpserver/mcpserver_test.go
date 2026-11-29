@@ -171,6 +171,12 @@ func TestToolList(t *testing.T) {
 			t.Errorf("exec has no %s argument", p)
 		}
 	}
+	offsetProps := schemas["exec_output"]["properties"].(map[string]any)
+	for _, field := range []string{"stdout_offset", "stderr_offset"} {
+		if prop, ok := offsetProps[field].(map[string]any); !ok || prop["type"] != "integer" {
+			t.Errorf("exec_output %s schema = %v, want integer", field, offsetProps[field])
+		}
+	}
 }
 
 func TestToolArgumentErrors(t *testing.T) {
@@ -1198,6 +1204,85 @@ func (f execStreamFixture) ExecDevSession(_ context.Context, req *connect.Reques
 
 func (f execStreamFixture) AttachDevSessionExec(ctx context.Context, req *connect.Request[sandrunv1.AttachDevSessionExecRequest], stream *connect.ServerStream[sandrunv1.AttachDevSessionExecResponse]) error {
 	return f.attach(ctx, req.Msg, stream)
+}
+
+func TestExecOutputExactOffsets(t *testing.T) {
+	t.Parallel()
+
+	attached := make(chan [2]int64, 16)
+	_, handler := sandrunv1connect.NewDevSessionServiceHandler(execStreamFixture{
+		attach: func(_ context.Context, req *sandrunv1.AttachDevSessionExecRequest, stream *connect.ServerStream[sandrunv1.AttachDevSessionExecResponse]) error {
+			attached <- [2]int64{req.GetStdoutOffset(), req.GetStderrOffset()}
+			return stream.Send(&sandrunv1.AttachDevSessionExecResponse{
+				Event: &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Exited{
+					Exited: &sandrunv1.DevSessionExecExited{Status: &sandrunv1.DevSessionExecExited_ExitCode{}},
+				}},
+			})
+		},
+	})
+	upstream := httptest.NewUnstartedServer(handler)
+	upstream.Config.Protocols = new(http.Protocols)
+	upstream.Config.Protocols.SetUnencryptedHTTP2(true)
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+	h := newHarness(t, Config{Client: func(context.Context) (*sandrun.Client, error) {
+		return sandrun.New(sandrun.Options{BaseURL: upstream.URL, APIKey: "test-key"})
+	}})
+
+	for _, tc := range []struct {
+		name    string
+		offsets string
+		want    [2]int64
+		bad     string
+	}{
+		{name: "around 2^53", offsets: `,"stdout_offset":9007199254740993,"stderr_offset":9007199254740991`, want: [2]int64{9007199254740993, 9007199254740991}},
+		{name: "int64 limit", offsets: `,"stdout_offset":9223372036854775807,"stderr_offset":9223372036854775806`, want: [2]int64{9223372036854775807, 9223372036854775806}},
+		{name: "integral decimal and exponent", offsets: `,"stdout_offset":9007199254740993.0,"stderr_offset":9.223372036854775807e18`, want: [2]int64{9007199254740993, 9223372036854775807}},
+		{name: "omitted", offsets: `,"stderr_offset":7`, bad: "stdout_offset"},
+		{name: "both omitted", bad: "stderr_offset"},
+		{name: "zero", offsets: `,"stdout_offset":0,"stderr_offset":0`},
+		{name: "signed zero", offsets: `,"stdout_offset":-0,"stderr_offset":-0.0e2`},
+		{name: "fraction near integer", offsets: `,"stdout_offset":1.00000000000000001,"stderr_offset":0`, bad: "stdout_offset"},
+		{name: "fraction underflows float64", offsets: `,"stdout_offset":0,"stderr_offset":1e-1000`, bad: "stderr_offset"},
+		{name: "negative", offsets: `,"stdout_offset":-1,"stderr_offset":0`, bad: "stdout_offset"},
+		{name: "overflow", offsets: `,"stdout_offset":0,"stderr_offset":9223372036854775808`, bad: "stderr_offset"},
+		{name: "string", offsets: `,"stdout_offset":"1","stderr_offset":0`, bad: "stdout_offset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := json.RawMessage(`{"session_id":"test-session","exec_id":"test-exec"` + tc.offsets + `}`)
+			res, err := h.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "exec_output", Arguments: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.bad != "" {
+				select {
+				case got := <-attached:
+					t.Errorf("invalid input reached Attach with offsets %v", got)
+				default:
+				}
+				if !res.IsError || len(res.Content) != 1 {
+					t.Fatalf("result = %+v, want invalid_argument for %s", res, tc.bad)
+				}
+				msg, ok := res.Content[0].(*mcp.TextContent)
+				if !ok || !strings.HasPrefix(msg.Text, "invalid_argument:") || !strings.Contains(msg.Text, tc.bad) {
+					t.Fatalf("content = %+v, want invalid_argument for %s", res.Content[0], tc.bad)
+				}
+				return
+			}
+			if res.IsError {
+				t.Fatalf("exec_output error = %v", res.Content[0].(*mcp.TextContent).Text)
+			}
+			select {
+			case got := <-attached:
+				if got != tc.want {
+					t.Fatalf("Attach offsets = %v, want %v", got, tc.want)
+				}
+				t.Logf("Attach offsets = %v", got)
+			default:
+				t.Fatal("exec_output did not call Attach")
+			}
+		})
+	}
 }
 
 func TestExecStreamErrorRecovery(t *testing.T) {
