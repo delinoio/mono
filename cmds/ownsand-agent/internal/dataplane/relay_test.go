@@ -2145,8 +2145,7 @@ func TestRelayStreamCloseCancelsBlockedRequestAccepted(t *testing.T) {
 	}
 }
 
-// grantReceived returns the instant at which the relay installed grant g, so
-// a test can drive sweep at exact offsets from the grant's expiry.
+// grantReceived returns the instant at which the relay installed grant g.
 func (e *relayEnv) grantReceived(g *ownsandv1.RelayGrant) time.Time {
 	e.t.Helper()
 	e.dp.relay.mu.Lock()
@@ -2259,21 +2258,30 @@ func TestRelayGrantWhoseLastStreamEndedAfterExpiryReleasesAtOnce(t *testing.T) {
 // is released as soon as that stream ends after the expiry.
 func TestRelayExpiredGrantAdmitsStreamWithinToleranceInRealTime(t *testing.T) {
 	t.Parallel()
-	e := newRelayEnv(t, Timing{GrantIdle: time.Hour, AdmissionTolerance: 8 * time.Second}, RelayLimits{})
+	const tolerance = 8 * time.Second
+	e := newRelayEnv(t, Timing{GrantIdle: time.Hour, AdmissionTolerance: tolerance}, RelayLimits{})
 	req := e.execReq("/bin/sh", "-c", "sleep 30")
-	start := time.Now()
 	g, ack := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Second, time.Hour, "")
 	if ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
 		t.Fatalf("grant ack %v", ack)
 	}
+	expiry := e.grantReceived(g).Add(g.GetExpiresIn().AsDuration())
 	rc := e.conn()
-	time.Sleep(time.Until(start.Add(2200 * time.Millisecond)))
+	time.Sleep(time.Until(expiry.Add(1200 * time.Millisecond)))
 	if e.ch.released(g.GetGrantId()) {
 		t.Fatal("the idle grant was released at its expiry, before the admission tolerance ended")
 	}
 	e.openOK(rc, 1, g.GetGrantId())
-	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
-	if f := rc.nextOn(1); f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
+	request := datapath.MustNewFrame(1, e.sandbox, req)
+	if sent := time.Now(); !sent.After(expiry) {
+		t.Fatalf("the request is about to be sent %v before grant expiry", expiry.Sub(sent))
+	}
+	rc.send(request)
+	f := rc.nextOn(1)
+	if elapsed := time.Since(expiry); elapsed > tolerance {
+		t.Fatalf("the request response arrived %v after grant expiry, beyond the %v admission tolerance", elapsed, tolerance)
+	}
+	if f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("a request within the admission tolerance got %v", f)
 	}
 	if e.ch.released(g.GetGrantId()) {
