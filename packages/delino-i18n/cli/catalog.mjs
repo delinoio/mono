@@ -241,6 +241,32 @@ function validateFrontmatter(source, target, key) {
   }
 }
 
+function markdownHeadingLevels(prose) {
+  const levels = [];
+  let paragraph = false;
+  for (const line of prose.split(/\r\n?|\n/u)) {
+    const atx = line.match(/^ {0,3}(#{1,6})(?=[ \t]|$)/u);
+    const setext = line.match(/^ {0,3}(=+|-+)[ \t]*$/u);
+    // A hyphen underline takes precedence over a thematic break after a paragraph.
+    if (atx || (paragraph && setext)) {
+      levels.push(atx ? atx[1].length : setext[1][0] === "=" ? 1 : 2);
+      paragraph = false;
+    } else if (
+      /^[ \t]*$/u.test(line) ||
+      line === "\u0000" || // A masked fence ends the paragraph.
+      /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(
+        line,
+      ) ||
+      /^ {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$))/u.test(line)
+    ) {
+      paragraph = false;
+    } else if (!/^(?: {4}| {0,3}\t)/u.test(line)) {
+      paragraph = true;
+    }
+  }
+  return levels;
+}
+
 export function validateTranslation(source, target, markdown = false) {
   if (typeof target !== "string" || !target.trim())
     throw new Error("Translation must be a nonempty string.");
@@ -301,8 +327,8 @@ export function validateTranslation(source, target, markdown = false) {
     bareProse(translated.body, targetCode),
   );
   same(
-    [...sourceProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
-    [...targetProse.matchAll(/^(#{1,6})\s/gmu)].map((match) => match[1]),
+    markdownHeadingLevels(sourceProse),
+    markdownHeadingLevels(targetProse),
     "heading structure",
   );
 }
