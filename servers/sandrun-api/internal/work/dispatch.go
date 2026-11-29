@@ -121,6 +121,8 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 					e.svc.Logger.WarnContext(ctx, "dispatch_assign_failed", slog.String("request_id", req.ID), slog.Any("error", err))
 				}
 				switch outcome {
+				case warmLinkIneligible:
+					return nil
 				case warmBound:
 					warm.RequestID = req.ID
 				case warmUnavailable:
@@ -370,9 +372,10 @@ const (
 	warmUnavailable warmAssignment = iota
 	warmAvailable
 	warmBound
+	warmLinkIneligible
 )
 
-// assignWarm reports the runner's eligibility for the rest of the pass.
+// assignWarm reports whether the pass can continue and use the runner.
 func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (warmAssignment, error) {
 	var start bindingResult
 	var commitAttempted bool
@@ -381,6 +384,18 @@ func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (wa
 		defer func() { commitAttempted = err == nil }()
 		if err := api.LockOrganizationShare(ctx, tx, req.OrganizationID); err != nil {
 			return err
+		}
+		// Hold the link lock through binding so teardown either prevents
+		// the binding or sees it when it starts runner cleanup.
+		var state int16
+		var removing bool
+		err = tx.QueryRow(ctx, "SELECT state, removing FROM ownsand_links WHERE organization_id = $1 FOR SHARE", req.OrganizationID).Scan(&state, &removing)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, pgx.ErrNoRows) || removing || sandrunv1.OwnSandLinkState(state) != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
+			outcome = warmLinkIneligible
+			return nil
 		}
 		if err := profile.LockShare(ctx, tx, req.OrganizationID, warm.ProfileID); err != nil {
 			if isCode(err, connect.CodeNotFound) {
