@@ -7,6 +7,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -515,6 +516,101 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 	}
 }
 
+// checkCLIExecJSON checks the guest outcome because JSON mode exits zero
+// for any complete result, including a nonzero guest exit code.
+func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) error {
+	type event struct {
+		Kind      string  `json:"event"`
+		Data      *string `json:"data"`
+		ExitCode  *int64  `json:"exit_code"`
+		Transport string  `json:"transport"`
+	}
+	var stdout strings.Builder
+	var result *event
+	lines := bufio.NewScanner(bytes.NewReader(output))
+	for line := 1; lines.Scan(); line++ {
+		var record event
+		if err := json.Unmarshal(lines.Bytes(), &record); err != nil {
+			return fmt.Errorf("decode exec event on line %d: %w", line, err)
+		}
+		if result != nil {
+			return fmt.Errorf("exec event %q on line %d follows the terminal result", record.Kind, line)
+		}
+		switch record.Kind {
+		case ownsand.ExecEventStarted.String(), ownsand.ExecEventStderr.String():
+		case ownsand.ExecEventStdout.String():
+			if record.Data == nil {
+				return fmt.Errorf("stdout event on line %d has no data", line)
+			}
+			stdout.WriteString(*record.Data)
+		case ownsand.ExecResultExited.String():
+			result = &record
+		default:
+			return fmt.Errorf("unexpected exec event %q on line %d", record.Kind, line)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return fmt.Errorf("read exec events: %w", err)
+	}
+	if result == nil {
+		return errors.New("missing terminal exited event")
+	}
+	if result.ExitCode == nil {
+		return errors.New("terminal exited event has no exit code")
+	}
+	if *result.ExitCode != 0 {
+		return fmt.Errorf("guest exit code = %d, want 0", *result.ExitCode)
+	}
+	if result.Transport != tr.String() {
+		return fmt.Errorf("exec transport = %q, want %q", result.Transport, tr)
+	}
+	if stdout.String() != wantStdout {
+		return fmt.Errorf("exec stdout = %q, want %q", stdout.String(), wantStdout)
+	}
+	return nil
+}
+
+func TestCLIExecJSON(t *testing.T) {
+	t.Parallel()
+	const (
+		output = `{"event":"started"}
+{"event":"stdout","data":"js"}
+{"event":"stderr","data":"ignored"}
+{"event":"stdout","data":"on\n"}
+`
+		exited = `{"event":"exited","exit_code":0,"transport":"relay"}` + "\n"
+	)
+	for _, tc := range []struct {
+		name    string
+		output  string
+		wantErr string
+	}{
+		{name: "success", output: output + exited},
+		{name: "malformed NDJSON", output: output + "{broken}\n" + exited, wantErr: "decode exec event on line 5"},
+		{name: "guest exits 7", output: output + `{"event":"exited","exit_code":7,"transport":"relay"}`, wantErr: "guest exit code = 7"},
+		{name: "missing terminal result", output: output, wantErr: "missing terminal exited event"},
+		{name: "duplicate terminal result", output: output + exited + exited, wantErr: "follows the terminal result"},
+		{name: "missing exit code", output: output + `{"event":"exited","transport":"relay"}`, wantErr: "has no exit code"},
+		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
+		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
+		{name: "missing stdout data", output: `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 1 has no data"},
+		{name: "wrong stdout", output: exited, wantErr: "exec stdout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkCLIExecJSON([]byte(tc.output), ownsand.TransportRelay, "json\n")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("checkCLIExecJSON error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // TestLifecycleCLI drives the lifecycle through the CLI binary on each
 // forced transport.
 func TestLifecycleCLI(t *testing.T) {
@@ -558,8 +654,11 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 		t.Fatalf("sandbox exec = (%d, %q, %q)", r.code, r.stdout, r.stderr)
 	}
 	r = s.cli(t, tr, nil, "sandbox", "exec", "--format", "json", id, "--", "/bin/echo", "json")
-	if r.code != 0 || !bytes.Contains(r.stdout, []byte(`"exit_code"`)) || !bytes.Contains(r.stdout, []byte(`"transport":"`+tr.String()+`"`)) {
-		t.Fatalf("sandbox exec json = (%d, %q, %q)", r.code, r.stdout, r.stderr)
+	if r.code != 0 {
+		t.Fatalf("sandbox exec json exit %d: %s", r.code, r.stderr)
+	}
+	if err := checkCLIExecJSON(r.stdout, tr, "json\n"); err != nil {
+		t.Fatalf("sandbox exec json: %v", err)
 	}
 
 	data := randomBytes(t, 2<<20+777)
