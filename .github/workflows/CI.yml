@@ -948,9 +948,9 @@ jobs:
           # Vercel Remote Cache. Runs on main read and write; every other ref
           # only reads, so a pull request cannot write artifacts that main
           # restores. Pull requests from forks receive no secrets and fall
-          # back to the local cache. Limitation: Vercel tokens cannot be
-          # read-only and Turbo passes TURBO_TOKEN to task processes, so only
-          # TURBO_CACHE keeps a pull request read-only. The deployment
+          # back to the local cache. Limitation: the team-scoped Vercel token
+          # can also write, and Turbo passes TURBO_TOKEN to task processes,
+          # so only TURBO_CACHE keeps a pull request read-only. The deployment
           # workflow uses no cache, so a written artifact cannot reach a
           # deployed build. See docs/repository-workflow-contract.md.
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
