@@ -103,6 +103,7 @@ function DevSessionLimit() {
       setError(found);
       return;
     }
+    if (value === stored) return;
     try {
       await update.mutateAsync({
         organizationId,

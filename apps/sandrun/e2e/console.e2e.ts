@@ -1193,6 +1193,55 @@ describe("organization layout", () => {
 });
 
 describe("organization settings", () => {
+  test("disables Save when a step restores the saved limit", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun-e2e-settings-limit", "1");
+      return null;
+    });
+    await app.open(`/orgs/${GLOBEX}/settings`);
+
+    const limit = screen.getByRole("region", "Dev sessions per user");
+    const input = limit.getByLabel("Limit per user");
+    const save = limit.getByRole("button", "Save limit");
+    const updates = () =>
+      browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
+
+    await expect(input).toHaveValue("1");
+    for (const method of ["button", "keyboard"]) {
+      await input.fill("0");
+      await expect(save).toBeEnabled();
+      if (method === "button") {
+        await limit.getByRole("button", "Increase").tap();
+      } else {
+        await browser.keyboard.press("ArrowUp");
+      }
+      await expect(input).toHaveValue("1");
+      await expect(save).toBeDisabled();
+      await browser.evaluate(() => {
+        const form = document
+          .getElementById("limit-title")
+          ?.parentElement?.querySelector("form");
+        if (!(form instanceof HTMLFormElement)) {
+          throw new Error("Expected the dev session limit form");
+        }
+        form.querySelector<HTMLButtonElement>("button[type=submit]")?.click();
+        form.requestSubmit();
+        form.querySelector("input")?.focus();
+        return null;
+      });
+      await browser.keyboard.press("Enter");
+      expect(await updates()).toEqual([]);
+      await app.screenshot(`settings-saved-limit-restored-by-${method}`);
+    }
+  });
+
   for (const [stored, invalid] of [
     [5, "0"],
     [5, "1.5"],
