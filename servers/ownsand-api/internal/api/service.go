@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -32,7 +33,6 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
 )
 
 // Durations of the contract.
