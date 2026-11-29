@@ -73,9 +73,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			firstCommit.wait(t, ctx)
 			w.assertUnlinkClaim(t, firstID, "first", canceledRequest, agent.ClaimHeld, 0)
 
-			if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
-				t.Fatal(err)
-			}
+			w.relinkAndWaitForWatch(t)
 			secondID := w.queueUnlinkClaim(t, "second")
 			if outcome == "rollback" {
 				if _, err := pool.Exec(ctx, `
@@ -170,6 +168,23 @@ func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	return w
+}
+
+// relinkAndWaitForWatch sets a new OwnSand link after an unlink removed the
+// old one, and waits until the new Cursor watch session follows its stream.
+// The removal stops the watcher, and the new link starts a new session. A
+// session lists the pending requests before it opens its stream, and the
+// fake sends a `created` event only to open streams. A request that is
+// added between the list and the stream is therefore never admitted. So
+// wait for the old stream to close before the new link, and for the new
+// stream to open before the caller adds a request.
+func (w *cursorWorld) relinkAndWaitForWatch(t *testing.T) {
+	t.Helper()
+	eventually(t, "the Cursor stream to close after the unlink", func() bool { return w.cursor.Streams() == 0 })
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the Cursor stream of the new link", func() bool { return w.cursor.Streams() == 1 })
 }
 
 func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
