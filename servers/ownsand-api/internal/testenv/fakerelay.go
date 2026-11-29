@@ -108,8 +108,8 @@ func (r *FakeRelay) Close() {
 // Closed is closed when the connection ends.
 func (r *FakeRelay) Closed() <-chan struct{} { return r.closed }
 
-// PauseReads stops the fake agent from reading its connection after the frame
-// it is reading now, like an agent that stopped draining its network path.
+// PauseReads stops the fake agent from starting new reads or recording the
+// result of a read already in progress.
 // The control plane's writer then blocks once the HTTP/2 flow control window
 // of the stream is full. Sending is not affected. ResumeReads undoes it.
 func (r *FakeRelay) PauseReads() {
@@ -185,6 +185,7 @@ func (r *FakeRelay) read(receive func() (*ownsandv1.ConnectResponse, error)) {
 			r.mu.Unlock()
 			return
 		}
+		r.waitResumed()
 		f := resp.GetFrame()
 		s, opened, first, ch := r.observe(f)
 		close(ch)

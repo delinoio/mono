@@ -354,12 +354,26 @@ func TestRelayGateRejectsBeforeBody(t *testing.T) {
 	org, agent, sandboxID := runningSandbox(t, env)
 	r := agent.ConnectRelay(serveRelay)
 	r.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+	deviceID := agent.Device.ID
+	channel := env.App.Service.Hub.Get(deviceID)
+	if channel == nil {
+		t.Fatal("agent channel is missing")
+	}
+	conn := env.App.Plane.Relays.Get(deviceID, channel.Generation)
+	if conn == nil {
+		t.Fatal("agent relay connection is missing")
+	}
+	r.PauseReads()
+	// This call is the only one that could allocate a stream on this
+	// connection. The last ID also counts allocations that close early.
+	lastID := conn.LastAllocatedStreamID()
 
 	req := newExec(org.ID, sandboxID)
+	const grantID = "01900000-0000-7000-8000-000000000000"
 	start := time.Now()
 	// The body would arrive after 30 s; the gate rejects the unknown grant
 	// from the headers alone.
-	stream, err := delayedRelay(env, org, "01900000-0000-7000-8000-000000000000", 30*time.Second).Exec(context.Background(), connect.NewRequest(req))
+	stream, err := delayedRelay(env, org, grantID, 30*time.Second).Exec(context.Background(), connect.NewRequest(req))
 	err = drain(t, stream, err)
 	if testenv.Code(err) != connect.CodeUnavailable || errDetail(err).GetSessionEndReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
 		t.Fatalf("unknown grant: %v", err)
@@ -367,10 +381,8 @@ func TestRelayGateRejectsBeforeBody(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the rejection waited %v for the request body", took)
 	}
-	for _, f := range r.Frames() {
-		if f.GetRelayStreamOpen() != nil {
-			t.Fatalf("a stream open frame was sent for a rejected call: %v", f)
-		}
+	if got := conn.LastAllocatedStreamID(); got != lastID {
+		t.Fatalf("rejected grant %s allocated a relay stream: last stream ID changed from %d to %d", grantID, lastID, got)
 	}
 	if !strings.Contains(env.Logs.String(), `"msg":"rpc"`) || !strings.Contains(env.Logs.String(), ownsandv1connect.RelayServiceExecProcedure) {
 		t.Fatal("missing RPC log record of the rejected call")
