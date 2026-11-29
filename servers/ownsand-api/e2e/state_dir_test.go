@@ -5,6 +5,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,7 +41,7 @@ func TestRemainingStatePaths(t *testing.T) {
 		if err == nil || len(left) != 0 {
 			t.Fatalf("remainingStatePaths = %v, %v, want no paths and an error", left, err)
 		}
-		if !strings.Contains(err.Error(), root) {
+		if !strings.Contains(err.Error(), strconv.Quote(root)) {
 			t.Fatalf("error %q does not name the path %s", err, root)
 		}
 	})
