@@ -17,6 +17,7 @@ This contract owns both components of [`delidev`](project-delidev.md):
   - `capabilities/`: Tauri permission capabilities.
   - `icons/`: app icons for every bundle format, generated with `pnpm --filter delidev tauri icon public/icon.svg -o src-tauri/icons`.
   - `src/`: app shell source and unit tests.
+  - `vendor/tauri-runtime-cef/`: the pinned Tauri CEF runtime with a Linux argument backport.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
 
 ## Runtime and Language
@@ -27,7 +28,7 @@ This contract owns both components of [`delidev`](project-delidev.md):
 - Webview runtime per target:
   - Desktop (Linux, macOS, Windows): Chromium Embedded Framework through `tauri-runtime-cef` with its `devtools` feature.
   - Mobile (Android, iOS): system webview through `tauri-runtime-wry`.
-- The `desktop` and `mobile` cfg aliases come from `tauri-build`. `src/lib.rs` selects the runtime with them and is the only place that names a runtime crate.
+- The `desktop` and `mobile` cfg aliases come from `tauri-build`. `src/lib.rs` selects the runtime with them.
 - Deviation from repository defaults: the frontend uses Rsbuild, not Rspress, and is bundled into the native app instead of deploying to Cloudflare Pages. See the [project index](project-delidev.md).
 
 ## Users and Operators
@@ -38,7 +39,8 @@ This contract owns both components of [`delidev`](project-delidev.md):
 ## Interfaces and Contracts
 
 - Entry point: `delidev_lib::run()` in `src/lib.rs`. `src/main.rs` calls it on desktop. On mobile, `tauri::mobile_entry_point` exports it to the Android and iOS host projects.
-- CEF helper processes: CEF starts the same executable again as its renderer, GPU, network and utility processes with a `--type=` switch. `#[tauri_runtime_cef::cef_entry_point]` on `run()` makes those processes run the CEF helper and return before logging starts or the Tauri app is built. Every desktop entry point must keep this attribute.
+- CEF starts renderer, GPU, network and utility processes with a `--type=` switch. The entry point dispatches these processes to the CEF helper before app logging and window creation. On Linux, it reads the switch from native argument bytes. Other desktop targets use `#[tauri_runtime_cef::cef_entry_point]`.
+- Linux launchers can pass non-UTF-8 bytes in the executable name or other arguments. The browser and helper pass the original bytes to CEF. The Cargo patch keeps the pinned runtime and its dependencies. Remove the patch and use the entry macro on Linux when the pins handle native bytes in both dispatch and CEF initialization.
 - Window: one window with the label `main` and the title `DeliDev`.
 - Frontend origin: the CEF runtime serves the bundled frontend from `http://tauri.localhost` on every desktop platform.
 - Tauri commands:
@@ -103,6 +105,7 @@ Run from the repository root:
 - `pnpm exec turbo run typecheck build --filter=delidev`: frontend type check and production build into `apps/delidev/dist/`.
 - `pnpm --filter delidev test`: offline translation check (`delino-i18n check`) and the Tauri wrapper tests.
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`: Rust checks of the root workspace on the host desktop target.
+- On Linux, run `cargo test --locked -p tauri-runtime-cef --lib preserves_native_browser_and_helper_arguments` with the CEF distribution directory on `LD_LIBRARY_PATH`. This test checks the native argument bytes in both vectors passed to CEF.
 - `pnpm --filter delidev tauri android init` and `pnpm --filter delidev tauri ios init`: generate the Android and iOS host projects under `src-tauri/gen/`. Then use `pnpm --filter delidev tauri android dev`, `pnpm --filter delidev tauri android build`, `pnpm --filter delidev tauri ios dev` and `pnpm --filter delidev tauri ios build`.
 
 `tauri dev` and `tauri build` for desktop compile the Rust crate with CEF. Physical Android and iOS devices load the development server through the LAN address in `TAURI_DEV_HOST`, which the Tauri CLI sets; `rsbuild.config.ts` binds to that address instead of the loopback address, and `turbo.json` passes `TAURI_DEV_HOST` to the `dev` task. Remove `apps/delidev/dist/` after validation.
@@ -116,6 +119,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 ## Dependencies and Integrations
 
 - npm: `@tauri-apps/api`, `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
+- The vendored runtime comes from the published `tauri-runtime-cef` 3.0.0-alpha.7 source at Tauri revision `81bfb7ca8f1a17be1e48c9b0d167c77b2137f9d3`. Its Apache and MIT license files come from the same revision.
 - Cargo: `tauri`, `tauri-build`, `tauri-runtime-cef` (desktop targets), `tauri-runtime-wry` (mobile targets), `serde`, `tracing` and `tracing-subscriber`, and `serde_json` for tests, in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
 - Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. Check bundle notices in the distribution checks of the first release.

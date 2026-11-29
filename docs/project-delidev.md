@@ -11,7 +11,7 @@ Provide DeliDev as one native app for desktop (Linux, macOS and Windows) and mob
 ## Domain Ownership Map
 
 - `apps/delidev/`: workspace package `delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
-- `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
+- `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace. The shell owns the temporary Linux compatibility patch under `apps/delidev/src-tauri/vendor/tauri-runtime-cef/`.
 
 The project has one deployable, the native app, with one bundle per target platform. The Rust crate lives inside the app path because the Tauri CLI requires the `src-tauri` layout next to the frontend; it is not a shared crate under `crates/`. The project has no `cmds`, `servers`, `crates`, `protos` or `packages` paths.
 

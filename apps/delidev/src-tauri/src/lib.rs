@@ -20,13 +20,20 @@ fn app_info() -> AppInfo {
 
 /// Starts the app.
 ///
-/// On desktop, `cef_entry_point` handles the CEF helper processes first: CEF
-/// relaunches this executable as its renderer, GPU, network and utility
-/// processes with a `--type=` switch, and the attribute makes those processes
-/// run the helper and return before the Tauri app is built.
+/// On desktop, a CEF process with a `--type=` switch runs as a helper.
+/// Helper processes return before the app starts logging or builds a window.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[cfg_attr(desktop, tauri_runtime_cef::cef_entry_point)]
+#[cfg_attr(
+    all(desktop, not(target_os = "linux")),
+    tauri_runtime_cef::cef_entry_point
+)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if is_cef_helper_process(std::env::args_os()) {
+        tauri_runtime_cef::run_cef_helper_process();
+        return;
+    }
+
     logging::init();
     let info = AppInfo::current();
     tracing::info!(
@@ -53,4 +60,39 @@ fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
 #[cfg(mobile)]
 fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
     tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default())
+}
+
+// The pinned CEF entry macro reads Unicode strings. Keep this Linux dispatch
+// until the macro recognizes switches in native arguments.
+#[cfg(target_os = "linux")]
+fn is_cef_helper_process(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    args.into_iter()
+        .skip(1)
+        .any(|arg| arg.as_bytes().starts_with(b"--type="))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    use super::is_cef_helper_process;
+
+    #[test]
+    fn dispatches_cef_processes_with_native_linux_arguments() {
+        let argv0 = OsString::from_vec(b"./delidev-\xff".to_vec());
+        let native_argument = OsString::from_vec(b"argument-\xfe".to_vec());
+
+        assert!(!is_cef_helper_process([
+            argv0.clone(),
+            native_argument.clone()
+        ]));
+        assert!(is_cef_helper_process([
+            argv0,
+            native_argument,
+            OsString::from("--type=renderer"),
+        ]));
+        assert!(!is_cef_helper_process([OsString::from("--type=renderer")]));
+    }
 }

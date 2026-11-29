@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["apps/delidev/src-tauri"]
+exclude = ["apps/delidev/src-tauri/vendor/tauri-runtime-cef"]
+
+[patch.crates-io]
+# Remove this backport when the pinned runtime accepts native Linux arguments.
+tauri-runtime-cef = { path = "apps/delidev/src-tauri/vendor/tauri-runtime-cef" }
 
 [workspace.package]
 edition = "2024"
