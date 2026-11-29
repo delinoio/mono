@@ -834,6 +834,72 @@ describe("chat view", () => {
     await app.screenshot("metadata-long-title-320px");
   });
 
+  for (const width of [320, 1280]) {
+    test(`fits a wide Markdown image at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const imageUrl = new URL("/wide-chat-image.svg", app.baseUrl).href;
+      await browser.route(imageUrl, async (route) => {
+        await route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400"><rect width="1600" height="400" fill="steelblue"/><circle cx="800" cy="200" r="140" fill="white"/></svg>',
+        });
+      });
+      await browser.setViewport({ width, height: 720 });
+      await signInAndOpen(
+        { app, screen },
+        `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+      );
+      await screen.getByLabel("Message").tap();
+      await browser.keyboard.type(`![Wide image fixture](${imageUrl})`);
+      await screen.getByRole("button", "Send").tap();
+
+      const imageSelector = '.chat-user img[alt="Wide image fixture"]';
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            (selector) =>
+              document.querySelector<HTMLImageElement>(selector)
+                ?.naturalWidth ?? 0,
+            imageSelector,
+          ),
+        )
+        .toBe(1600);
+      const layout = await browser.evaluate((selector) => {
+        const image = document.querySelector<HTMLImageElement>(selector);
+        const message = image?.closest(".markdown");
+        if (!image || !message) throw new Error("Markdown image is missing");
+
+        image.scrollIntoView({ block: "center", behavior: "instant" });
+        const imageBounds = image.getBoundingClientRect();
+        const messageBounds = message.getBoundingClientRect();
+        return {
+          imageWidth: imageBounds.width,
+          aspectRatio: imageBounds.width / imageBounds.height,
+          fitsMessage:
+            imageBounds.left >= messageBounds.left &&
+            imageBounds.right <= messageBounds.right,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      }, imageSelector);
+
+      expect(layout.fitsMessage).toBe(true);
+      expect(layout.imageWidth).toBeGreaterThan(0);
+      expect(layout.aspectRatio).toBeCloseTo(4, 2);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+      await app.screenshot(`chat-markdown-image-${width}px`);
+
+      const request = screen.getByRole(
+        "article",
+        "Permission request for go test ./...",
+      );
+      await request.getByRole("button", "Allow once").tap();
+      await expect(request).toContainText("Answer: Allow once");
+    });
+  }
+
   test("fits a 320 px wide screen", async ({ app, browser, screen }) => {
     await browser.setViewport({ width: 320, height: 720 });
     await signInAndOpen(
