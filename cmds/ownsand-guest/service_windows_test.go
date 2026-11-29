@@ -16,6 +16,49 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
+func TestServiceReportsInvalidConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, level, clock, want string
+		inEventLog               bool
+	}{
+		{"log level", "verbose", "unrelated-clock", `invalid log level "verbose"`, true},
+		{"clock mode", "error", "bogus", `invalid clock mode "bogus"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "private-state")
+			var events []string
+			h := &serviceHandler{
+				args: []string{"--state-dir", state, "--log-level", tc.level, "--clock", tc.clock},
+				reportStartupError: func(message string) error {
+					events = append(events, message)
+					return nil
+				},
+			}
+			specific, code := h.Execute(nil, nil, make(chan svc.Status, 2))
+			if !specific || code != 2 || h.code != 2 {
+				t.Fatalf("service-specific = %t, code = %d, process exit = %d; want true, 2, 2", specific, code, h.code)
+			}
+			path := filepath.Join(state, logFile)
+			if tc.inEventLog {
+				if len(events) != 1 || events[0] != tc.want {
+					t.Fatalf("got events %q, want one event %q", events, tc.want)
+				}
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("service log should not exist: %v", err)
+				}
+				return
+			}
+			if len(events) != 0 {
+				t.Fatalf("unexpected startup events: %q", events)
+			}
+			records := logRecords(t, readFile(t, path))
+			if len(records) != 1 || records[0]["msg"] != tc.want || records[0]["level"] != "ERROR" {
+				t.Fatalf("got log records %v, want one ERROR record %q", records, tc.want)
+			}
+		})
+	}
+}
+
 func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

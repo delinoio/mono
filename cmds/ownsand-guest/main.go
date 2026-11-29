@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/delinoio/mono/cmds/internal/loglevel"
 	"github.com/delinoio/mono/cmds/ownsand-agent/runtimelog"
@@ -58,14 +59,27 @@ func main() {
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], nil)
+	code := run(ctx, os.Args[1:], guestLogging{})
 	stop()
 	os.Exit(code)
 }
 
-// run serves the GuestService until ctx ends. openLog returns the log
-// output for the state directory; nil logs to standard error.
-func run(ctx context.Context, args []string, openLog func(stateDir string) (logOutput, error), processors ...sdklog.Processor) int {
+type guestLogging struct {
+	open               func(stateDir string) (logOutput, error)
+	reportStartupError func(string) error
+}
+
+func (logging guestLogging) reportConfigError(message string) {
+	if logging.reportStartupError != nil {
+		_ = logging.reportStartupError(message)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "ownsand-guest: "+message)
+}
+
+// run serves the GuestService until ctx ends. Without a log opener, it logs
+// to standard error.
+func run(ctx context.Context, args []string, logging guestLogging, processors ...sdklog.Processor) int {
 	fs := flag.NewFlagSet("ownsand-guest", flag.ContinueOnError)
 	listen := fs.String("listen", envOr(envListen, guestlisten.DefaultSpec), "listener spec: vsock://:<port>, hvsock://<service GUID>, unix://<path> or tcp://<loopback IP>:<port> (tests only) (env "+envListen+")")
 	stateDir := fs.String("state-dir", envOr(envStateDir, defaultStateDir()), "directory for read snapshots and write records on the guest disk (env "+envStateDir+")")
@@ -82,12 +96,13 @@ func run(ctx context.Context, args []string, openLog func(stateDir string) (logO
 	}
 	level, err := loglevel.Parse(*logLevel)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ownsand-guest: invalid log level %q\n", *logLevel)
+		logging.reportConfigError(fmt.Sprintf("invalid log level %q", *logLevel))
 		return 2
 	}
 	var logOut io.Writer = os.Stderr
-	if openLog != nil {
-		out, err := openLog(*stateDir)
+	var startupHandler slog.Handler
+	if logging.open != nil {
+		out, err := logging.open(*stateDir)
 		if err != nil {
 			return 1
 		}
@@ -97,10 +112,11 @@ func run(ctx context.Context, args []string, openLog func(stateDir string) (logO
 			defer out.Close()
 		}
 		logOut = out.W
+		// Write startup diagnostics locally before applying the runtime level.
+		startupHandler = slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: slog.LevelWarn}).
+			WithAttrs([]slog.Attr{slog.String("component", string(runtimelog.Guest))})
 		if len(out.Notes) > 0 {
-			// Write setup warnings to the active log before applying the runtime level.
-			handler := slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: slog.LevelWarn})
-			startupLogger := slog.New(handler).With("component", string(runtimelog.Guest))
+			startupLogger := slog.New(startupHandler)
 			for _, note := range out.Notes {
 				note(startupLogger)
 			}
@@ -115,7 +131,14 @@ func run(ctx context.Context, args []string, openLog func(stateDir string) (logO
 	case "ignore":
 		mode = guest.ClockModeIgnore
 	default:
-		fmt.Fprintf(os.Stderr, "ownsand-guest: invalid clock mode %q\n", *clock)
+		message := fmt.Sprintf("invalid clock mode %q", *clock)
+		if startupHandler != nil {
+			record := slog.NewRecord(time.Now(), slog.LevelError, message, 0)
+			if err := startupHandler.Handle(ctx, record); err == nil {
+				return 2
+			}
+		}
+		logging.reportConfigError(message)
 		return 2
 	}
 	// Take the listener before the state directory: a helper that cannot

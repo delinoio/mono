@@ -35,7 +35,7 @@ func runCapturingStderr(t *testing.T, args []string, processors ...sdklog.Proces
 	}
 	orig := os.Stderr
 	os.Stderr = w
-	code := run(context.Background(), args, nil, processors...)
+	code := run(context.Background(), args, guestLogging{}, processors...)
 	os.Stderr = orig
 	w.Close()
 	out, err := io.ReadAll(r)
@@ -76,9 +76,33 @@ func TestRunAcceptsASCIICaseFoldedLogLevel(t *testing.T) {
 		if strings.Contains(stderr, "invalid log level") {
 			t.Errorf("log level %q rejected: %q", level, stderr)
 		}
-		if !strings.Contains(stderr, "invalid clock mode") {
-			t.Errorf("log level %q: stderr %q does not reach the clock check", level, stderr)
+		if want := "ownsand-guest: invalid clock mode \"bogus\"\n"; stderr != want {
+			t.Errorf("log level %q: stderr %q, want %q", level, stderr, want)
 		}
+	}
+}
+
+func TestRunReportsInvalidClockWhenStartupLogWriteFails(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), logFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var reported []string
+	logging := guestLogging{
+		open: func(string) (logOutput, error) {
+			return logOutput{W: file}, nil
+		},
+		reportStartupError: func(message string) error {
+			reported = append(reported, message)
+			return errors.New("startup reporter unavailable")
+		},
+	}
+	code := run(context.Background(), []string{"--log-level", "error", "--clock", "bogus"}, logging)
+	if code != 2 || len(reported) != 1 || reported[0] != `invalid clock mode "bogus"` {
+		t.Fatalf("exit code = %d, diagnostics = %q; want 2 and one clock diagnostic", code, reported)
 	}
 }
 
@@ -174,7 +198,7 @@ func startHelper(t *testing.T, sock, stateDir string) *helperProcess {
 	go func() {
 		defer close(h.finished)
 		h.code <- run(ctx, []string{"--listen", "unix://" + sock, "--state-dir", stateDir, "--clock", "ignore"},
-			func(string) (logOutput, error) { return logOutput{W: h.log}, nil })
+			guestLogging{open: func(string) (logOutput, error) { return logOutput{W: h.log}, nil }})
 	}()
 	t.Cleanup(func() {
 		cancel()

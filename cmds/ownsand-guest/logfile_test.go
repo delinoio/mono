@@ -280,9 +280,9 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 			defer cancel()
 			code := make(chan int, 1)
 			go func() {
-				code <- run(ctx, args, func(dir string) (logOutput, error) {
+				code <- run(ctx, args, guestLogging{open: func(dir string) (logOutput, error) {
 					return openLogFile(dir, smallLogLimit)
-				}, processor)
+				}}, processor)
 			}()
 			waitServing(t, sock)
 			cancel()
@@ -349,9 +349,9 @@ func TestRunClosesTheLogWhenItReturns(t *testing.T) {
 	// An invalid clock mode ends run after the logger exists and before the
 	// helper listens.
 	code := run(context.Background(), []string{"--state-dir", t.TempDir(), "--clock", "bogus"},
-		func(string) (logOutput, error) {
+		guestLogging{open: func(string) (logOutput, error) {
 			return logOutput{W: io.Discard, Close: func() error { closed++; return nil }}, nil
-		})
+		}})
 	if code != 2 {
 		t.Fatalf("exit code %d, want 2", code)
 	}
