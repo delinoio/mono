@@ -63,3 +63,8 @@ export function useMembers(organizationId: string) {
 export function displayName(member: Member): string {
   return member.displayName || member.userId;
 }
+
+export function memberIdentity(member: Member): string {
+  const name = displayName(member);
+  return name === member.userId ? name : `${name} (${member.userId})`;
+}

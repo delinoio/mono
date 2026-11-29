@@ -1194,7 +1194,9 @@ describe("organization member pagination", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
     await waitFor(() => expect(tokens(lists)).toEqual(["", "p2"]));
     await openOwnerPicker();
-    expect(screen.queryByRole("option", { name: "Mina Kim" })).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: `Mina Kim (${MOCK_USER})` }),
+    ).toBeNull();
     await click(await screen.findByRole("option", { name: laterMemberId }));
     await click(screen.getByRole("button", { name: "Transfer" }));
     const dialog = await screen.findByRole("alertdialog", {
@@ -1332,7 +1334,7 @@ describe("organization member pagination", () => {
     ).toBeTruthy();
     await openOwnerPicker();
     expect(
-      await screen.findByRole("option", { name: "Ada Park" }),
+      await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
     ).toBeTruthy();
     expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
     await act(async () => {
@@ -1368,7 +1370,9 @@ describe("organization member pagination", () => {
       } else {
         await openOwnerPicker();
         expect(
-          await screen.findByRole("option", { name: "Roster member 199" }),
+          await screen.findByRole("option", {
+            name: "Roster member 199 (mock-user-roster-199)",
+          }),
         ).toBeTruthy();
       }
     },

@@ -2,7 +2,7 @@
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
-import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { MOCK_IDS, MOCK_USER } from "../src/mock/mock-api.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
 import {
   FIRST_MEMBER,
@@ -188,5 +188,97 @@ describe("Members account identity", () => {
         exact: true,
       }),
     ).toBeVisible();
+  });
+});
+
+describe("Ownership transfer account identity", () => {
+  test("keeps the first identity stable and transfers to the selected account", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "hold");
+      return null;
+    }, MEMBER_IDENTITY_FIXTURE);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    const picker = screen.getByRole("combobox", "New owner", { exact: true });
+    const option = (name: string) =>
+      screen.getByRole("option", name, { exact: true });
+    const transfer = screen.getByRole("button", "Transfer", { exact: true });
+    const confirmation = (name: string) =>
+      screen.getByRole("alertdialog", `Make ${name} the owner?`, {
+        exact: true,
+      });
+    const requests = () =>
+      browser.evaluate(() => window.sandrunMemberIdentity!.transfers);
+    const waitForPopup = (selector: string) =>
+      expect
+        .poll(() =>
+          browser.evaluate((selector) => {
+            const element = document.querySelector(selector);
+            return element ? getComputedStyle(element).opacity : null;
+          }, selector),
+        )
+        .toBe("1");
+
+    await expect
+      .poll(() => browser.evaluate(() => window.sandrunMemberIdentity!.reads))
+      .toContain("next");
+    await picker.tap();
+    await expect(option(`Mina Kim (${MOCK_USER})`)).toHaveCount(0);
+    await expect(option(identity(SECOND_MEMBER))).toHaveCount(0);
+    await expect(option(identity(FIRST_MEMBER))).toBeVisible();
+    await waitForPopup(".dui-select-content");
+    await app.screenshot("transfer-options-before-continuation");
+    await option(identity(FIRST_MEMBER)).tap();
+    await expect(picker).toHaveText(identity(FIRST_MEMBER));
+
+    await browser.evaluate(() => {
+      window.sandrunMemberIdentity!.releaseContinuation();
+      return null;
+    });
+    await expect(screen.getByText("Loading more members")).toBeHidden();
+    await expect(picker).toHaveText(identity(FIRST_MEMBER));
+
+    await picker.tap();
+    await expect(option(identity(FIRST_MEMBER))).toBeVisible();
+    await expect(option(identity(SECOND_MEMBER))).toBeVisible();
+    await waitForPopup(".dui-select-content");
+    await app.screenshot("transfer-options-after-continuation");
+    await option(UNNAMED_MEMBER).tap();
+    await expect(picker).toHaveText(UNNAMED_MEMBER);
+    await transfer.tap();
+    const unnamed = confirmation(UNNAMED_MEMBER);
+    await expect(unnamed).toBeVisible();
+    await unnamed.getByRole("button", "Cancel", { exact: true }).tap();
+    await waitForDialogExit(browser);
+    expect(await requests()).toEqual([]);
+
+    await picker.tap();
+    await option(identity(SECOND_MEMBER)).tap();
+    await expect(picker).toHaveText(identity(SECOND_MEMBER));
+    await expect(browser.locator(".dui-select-content")).toBeHidden();
+    await app.screenshot("transfer-selected-account");
+    await transfer.tap();
+    const selected = confirmation(identity(SECOND_MEMBER));
+    await expect(selected).toBeVisible();
+    await waitForPopup(".dui-dialog-content");
+    await app.screenshot("transfer-confirmation");
+    expect(await requests()).toEqual([]);
+    await selected
+      .getByRole("button", "Transfer ownership", { exact: true })
+      .tap();
+    await waitForDialogExit(browser);
+    await expect(
+      screen.getByRole("heading", "Transfer ownership", { exact: true }),
+    ).toBeHidden();
+    expect(await requests()).toEqual([
+      { organizationId: MOCK_IDS.acme, userId: SECOND_MEMBER },
+    ]);
   });
 });
