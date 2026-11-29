@@ -2264,20 +2264,22 @@ test(
   async (t) => {
     const revision = "${{ needs.plan.outputs.sha }}";
     const prefix = `binaries-unsigned-darwin-${revision}-`;
-    const artifactName = (job, producer) => {
+    const artifactUpload = (job, producer) => {
       const name = `${prefix}${producer}`;
-      assert.ok(
-        deploySteps(job).some(
-          (step) =>
-            step.startsWith("uses: actions/upload-artifact@") &&
-            step.includes(`\n          name: ${name}\n`),
-        ),
-        `expected ${job} to upload ${name}`,
+      const upload = deploySteps(job).find(
+        (step) =>
+          step.startsWith("uses: actions/upload-artifact@") &&
+          step.includes(`\n          name: ${name}\n`),
       );
-      return name;
+      assert.ok(upload, `expected ${job} to upload ${name}`);
+      const retentionDays = Number(
+        upload.match(/^ {10}retention-days: (\d+)$/m)?.[1],
+      );
+      assert.equal(retentionDays, 30, `expected ${job} to request 30 days`);
+      return { name, retentionDays };
     };
-    const cross = artifactName("build-binaries", "cross");
-    const cgo = artifactName("build-macos-binaries", "cgo");
+    const cross = artifactUpload("build-binaries", "cross");
+    const cgo = artifactUpload("build-macos-binaries", "cgo");
     const download = deploySteps("sign-macos-binaries").find((step) =>
       step.startsWith("uses: actions/download-artifact@"),
     );
@@ -2315,17 +2317,29 @@ test(
     const amd = "sandrun-cli/sandrun-darwin-amd64";
     const oldSha = "a".repeat(40);
     const mixedFiles = { [arm]: "old cgo\n", [amd]: "old cross\n" };
-    const oldCgo = [cgo.replace(revision, oldSha), { [arm]: mixedFiles[arm] }];
+    const oldCgo = [
+      cgo.name.replace(revision, oldSha),
+      { [arm]: mixedFiles[arm] },
+      cgo.retentionDays,
+    ];
     const oldCross = [
-      cross.replace(revision, oldSha),
+      cross.name.replace(revision, oldSha),
       { [amd]: mixedFiles[amd] },
+      cross.retentionDays,
     ];
     const currentAmd = { [amd]: "current amd64\n" };
     const currentFiles = { ...currentAmd, [arm]: "current arm64\n" };
-    const currentCrossName = cross.replace(revision, sha);
-    const currentCross = [currentCrossName, currentFiles];
+    const currentCrossName = cross.name.replace(revision, sha);
+    const currentCross = [currentCrossName, currentFiles, cross.retentionDays];
 
-    for (const [label, plannedSha, binaries, artifacts, expected] of [
+    for (const [
+      label,
+      plannedSha,
+      binaries,
+      artifacts,
+      expected,
+      ageInDays = 0,
+    ] of [
       [
         "old artifact listed first",
         sha,
@@ -2340,12 +2354,19 @@ test(
         [currentCross, oldCgo],
         currentFiles,
       ],
-      ["signing-only rerun", oldSha, mixedPlan, [oldCgo, oldCross], mixedFiles],
+      [
+        "signing-only rerun 29 days after upload",
+        oldSha,
+        mixedPlan,
+        [oldCgo, oldCross, currentCross],
+        mixedFiles,
+        29,
+      ],
       [
         "missing current output",
         sha,
         crossPlan,
-        [oldCgo, [currentCrossName, currentAmd]],
+        [oldCgo, [currentCrossName, currentAmd, cross.retentionDays]],
         null,
       ],
     ]) {
@@ -2353,9 +2374,13 @@ test(
         const f = fixture(t, { bash: macBash });
         const input = join(f.dir, "unsigned");
         const out = join(f.dir, "signed");
-        for (const [name, files] of artifacts) {
-          if (!matchesGlob(name, pattern.replace(revision, plannedSha)))
+        for (const [name, files, retentionDays] of artifacts) {
+          if (
+            ageInDays >= retentionDays ||
+            !matchesGlob(name, pattern.replace(revision, plannedSha))
+          ) {
             continue;
+          }
           for (const [path, bytes] of Object.entries(files)) {
             write(join(input, path), bytes);
           }
