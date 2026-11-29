@@ -617,6 +617,9 @@ func (a *app) sessionDownload(ctx context.Context, name string, args []string) e
 		return err
 	}
 	local := rest[2]
+	if local == "" {
+		return usageErr("local-path must not be empty")
+	}
 	if !filepath.IsAbs(local) {
 		wd, err := a.env.Getwd()
 		if err != nil {
