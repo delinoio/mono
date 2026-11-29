@@ -53,6 +53,7 @@ func TestInvitationMessage(t *testing.T) {
 
 func TestResendSend(t *testing.T) {
 	type requestCapture struct {
+		method         string
 		idempotencyKey string
 		authorization  string
 		body           map[string]any
@@ -66,6 +67,7 @@ func TestResendSend(t *testing.T) {
 			return
 		}
 		request := requestCapture{
+			method:         r.Method,
 			idempotencyKey: r.Header.Get("Idempotency-Key"),
 			authorization:  r.Header.Get("Authorization"),
 		}
@@ -95,6 +97,9 @@ func TestResendSend(t *testing.T) {
 	if request == nil {
 		t.Fatal("Resend request was not captured")
 	}
+	if request.method != http.MethodPost {
+		t.Fatalf("request method = %q, want %q", request.method, http.MethodPost)
+	}
 	if request.decodeErr != nil {
 		t.Fatalf("decode Resend request: %v", request.decodeErr)
 	}
@@ -103,6 +108,21 @@ func TestResendSend(t *testing.T) {
 	}
 	if request.body["from"] != "Delino <billing@delino.io>" || request.body["subject"] != "S" || request.body["text"] != "secret-body" {
 		t.Fatalf("request = %v", request.body)
+	}
+	to, ok := request.body["to"].([]any)
+	if !ok || len(to) != 1 || to[0] != msg.To {
+		t.Fatalf("request to = %v, want [%q]", request.body["to"], msg.To)
+	}
+	if html := request.body["html"]; html != msg.HTML {
+		t.Fatalf("request html = %q, want %q", html, msg.HTML)
+	}
+	tags, ok := request.body["tags"].([]any)
+	if !ok || len(tags) != 1 {
+		t.Fatalf("request tags = %v, want exactly one kind tag", request.body["tags"])
+	}
+	tag, ok := tags[0].(map[string]any)
+	if !ok || tag["name"] != "kind" || tag["value"] != "invitation" {
+		t.Fatalf("request tag = %v, want kind=invitation", tags[0])
 	}
 	for _, secret := range []string{"b@example.com", "secret-body", "re_secret"} {
 		if strings.Contains(logs.String(), secret) {
