@@ -242,6 +242,99 @@ func TestOpenSessionSignalingTimeoutRevokesSession(t *testing.T) {
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
 }
 
+func TestOpenSessionAnswerDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		late   bool
+		cancel bool
+		code   connect.Code
+	}{
+		{name: "timely_answer_consumed_late"},
+		{name: "late_answer", late: true, code: connect.CodeUnavailable},
+		{name: "canceled_with_timely_answer", cancel: true, code: connect.CodeCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			org, agent, sandboxID := runningSandbox(t, env)
+			agent.SetAckRevocations(false)
+			silentAgent(agent)
+
+			deadlines := make(chan time.Time, 1)
+			resume := make(chan struct{})
+			env.App.Plane.SetBeforeSignalingWait(func(ctx context.Context, deadline time.Time) {
+				deadlines <- deadline
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			type result struct {
+				resp *connect.Response[ownsandv1.OpenSessionResponse]
+				err  error
+			}
+			results := make(chan result, 1)
+			go func() {
+				resp, err := env.Clients(org.APIKey).DataPath.OpenSession(ctx, openSessionRequest(org.ID, sandboxID))
+				results <- result{resp: resp, err: err}
+			}()
+
+			offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
+			var deadline time.Time
+			select {
+			case deadline = <-deadlines:
+			case <-ctx.Done():
+				t.Fatalf("OpenSession did not start its signaling timer: %v", ctx.Err())
+			}
+			if tc.late {
+				time.Sleep(time.Until(deadline))
+			}
+			sessionID := offer.GetSessionId()
+			agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
+				Message: &ownsandv1.SignalingMessage_Answer{Answer: &ownsandv1.SignalingAnswer{SessionId: sessionID, Sdp: "v=0"}},
+			}}})
+			// The agent channel processes envelopes in order. The heartbeat
+			// acknowledgment confirms that the server has handled the answer.
+			const sequence = 42
+			agent.Heartbeat(sequence)
+			waitHeartbeatAck(agent, sequence)
+			if !tc.late && !time.Now().Before(deadline) {
+				t.Fatal("could not confirm delivery of the timely answer before the deadline")
+			}
+			if tc.cancel {
+				cancel()
+			} else {
+				// Let the timer expire before resuming the handler so both
+				// select cases are ready.
+				time.Sleep(time.Until(deadline) + time.Millisecond)
+				close(resume)
+			}
+
+			got := <-results
+			if tc.code != 0 {
+				if got.resp != nil || connect.CodeOf(got.err) != tc.code {
+					t.Fatalf("OpenSession response: %v, error: %v, want %v", got.resp, got.err, tc.code)
+				}
+				if tc.late && got.err.Error() != "unavailable: the agent did not answer the offer" {
+					t.Fatalf("OpenSession error: %v, want signaling timeout", got.err)
+				}
+				requireAbandonedSessionRevoked(t, env, agent, sessionID)
+				return
+			}
+			if got.err != nil || got.resp.Msg.GetSessionId() != sessionID || got.resp.Msg.GetSdpAnswer() != "v=0" {
+				t.Fatalf("OpenSession response: %v, error: %v, want timely answer", got.resp, got.err)
+			}
+			if n := env.App.Plane.OpenSessionCount(); n != 1 {
+				t.Fatalf("tracked sessions = %d, want 1", n)
+			}
+		})
+	}
+}
+
 // The control cases send no revocation: a successful open keeps its session,
 // and an agent error answer, a channel that closes while the offer waits and a
 // failure before the offer is dispatched have nothing to revoke.

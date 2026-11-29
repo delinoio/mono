@@ -46,6 +46,11 @@ type session struct {
 	retainUntil time.Time
 }
 
+type signalingResult struct {
+	answer     *ownsandv1.SignalingAnswer
+	receivedAt time.Time
+}
+
 // revocationTarget is what a pending revocation ends, for logs.
 type revocationTarget string
 
@@ -108,7 +113,12 @@ type DataPlane struct {
 	// failures limits relay RPCs that fail the grant check.
 	failures *ratelimit.Limiter
 
-	signals *hub.Waiters[string, *ownsandv1.SignalingAnswer]
+	// signalingMu keeps recording receipt and delivering an answer atomic
+	// with respect to the timeout's check for a buffered answer.
+	signalingMu sync.Mutex
+	signals     *hub.Waiters[string, signalingResult]
+	// beforeSignalingWait lets tests pause the consumer after the timer starts.
+	beforeSignalingWait atomic.Pointer[func(ctx context.Context, deadline time.Time)]
 
 	mu          sync.Mutex
 	sessions    map[string]*session
@@ -144,6 +154,16 @@ func (p *DataPlane) observeGrantWait(grantID string) {
 	if fn != nil {
 		fn(grantID)
 	}
+}
+
+// SetBeforeSignalingWait sets a test callback that runs before OpenSession
+// waits for the answer. Nil removes the callback.
+func (p *DataPlane) SetBeforeSignalingWait(fn func(ctx context.Context, deadline time.Time)) {
+	if fn == nil {
+		p.beforeSignalingWait.Store(nil)
+		return
+	}
+	p.beforeSignalingWait.Store(&fn)
 }
 
 // SetGrantSender replaces how AuthorizeRelay enqueues a relay grant for the
@@ -219,7 +239,7 @@ func NewDataPlane(s *Service, limits relay.Limits, timing RelayTiming) *DataPlan
 		S: s, Grants: grants.New(s.Now), Relays: relay.NewRegistry(), Limits: limits, Timing: timing,
 		limiter:     ratelimit.New(authorizeRate, authorizeRate, s.Now),
 		failures:    ratelimit.New(10.0/60, 10, s.Now),
-		signals:     hub.NewWaiters[string, *ownsandv1.SignalingAnswer](),
+		signals:     hub.NewWaiters[string, signalingResult](),
 		sessions:    map[string]*session{},
 		revocations: map[string]revocation{},
 	}
@@ -252,7 +272,9 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 	switch m := env.GetMessage().(type) {
 	case *ownsandv1.AgentEnvelope_Signaling:
 		if a := m.Signaling.GetAnswer(); a != nil {
-			p.signals.Deliver(conn.DeviceID+"/"+a.GetSessionId(), a)
+			p.signalingMu.Lock()
+			p.signals.Deliver(conn.DeviceID+"/"+a.GetSessionId(), signalingResult{answer: a, receivedAt: time.Now()})
+			p.signalingMu.Unlock()
 		}
 	case *ownsandv1.AgentEnvelope_RelayGrantAck:
 		a := m.RelayGrantAck
@@ -563,39 +585,59 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	}}}); err != nil {
 		return fail(errUnavailable("the agent channel closed"))
 	}
-	timer := time.NewTimer(h.Timing.Signaling)
+	deadline := time.Now().Add(h.Timing.Signaling)
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
+	if hook := h.beforeSignalingWait.Load(); hook != nil {
+		(*hook)(ctx, deadline)
+	}
+
+	var result signalingResult
 	select {
-	case ans := <-wait:
-		if e := ans.GetError(); e != nil {
-			return fail(errorFromDetail(e))
-		}
-		// The select can receive an answer even when the request has ended.
-		if err := ctx.Err(); err != nil {
-			return abandon("request_canceled", err)
-		}
-		h.mu.Lock()
-		_, alive := h.sessions[sess.id]
-		if alive {
-			// The agent starts the advertised duration before it answers.
-			// Keep the monotonic reading for this local deadline.
-			sess.retainUntil = h.S.Now().Add(remaining)
-		}
-		h.mu.Unlock()
-		if !alive {
-			return fail(errUnavailable("the session ended before it opened"))
-		}
-		h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
-			slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER.String()))
-		return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: ans.GetSdp(), ExpireTime: ts(sess.expireAt),
-			ExpiresIn: durationpb.New(sess.expireAt.Sub(h.S.now()))}), nil
+	case result = <-wait:
 	case <-timer.C:
-		return abandon("signaling_timeout", errUnavailable("the agent did not answer the offer"))
+		// An answer received on time may already be buffered. Take the
+		// same lock as delivery so its timestamp and publication agree.
+		h.signalingMu.Lock()
+		select {
+		case result = <-wait:
+		default:
+		}
+		h.signalingMu.Unlock()
 	case <-conn.Done():
 		return fail(errUnavailable("the agent channel closed"))
 	case <-ctx.Done():
 		return abandon("request_canceled", ctx.Err())
 	}
+
+	timely := result.answer != nil && result.receivedAt.Before(deadline)
+	if timely {
+		if e := result.answer.GetError(); e != nil {
+			return fail(errorFromDetail(e))
+		}
+	}
+	// The select can receive an answer even when the request has ended.
+	if err := ctx.Err(); err != nil {
+		return abandon("request_canceled", err)
+	}
+	if !timely {
+		return abandon("signaling_timeout", errUnavailable("the agent did not answer the offer"))
+	}
+	h.mu.Lock()
+	_, alive := h.sessions[sess.id]
+	if alive {
+		// The agent starts the advertised duration before it answers.
+		// Keep the monotonic reading for this local deadline.
+		sess.retainUntil = h.S.Now().Add(remaining)
+	}
+	h.mu.Unlock()
+	if !alive {
+		return fail(errUnavailable("the session ended before it opened"))
+	}
+	h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
+		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER.String()))
+	return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: result.answer.GetSdp(), ExpireTime: ts(sess.expireAt),
+		ExpiresIn: durationpb.New(sess.expireAt.Sub(h.S.now()))}), nil
 }
 
 // errorFromDetail turns an ErrorDetail into a Connect error with the same
