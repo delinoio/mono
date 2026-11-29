@@ -42,7 +42,7 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 				t.Fatal(err)
 			}
 			inv := created.Msg.GetInvitation()
-			release := holdTx(t, env, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", inv.GetInvitationId())
+			holder := holdTx(t, env, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", inv.GetInvitationId())
 			const user = "carol"
 			client := env.User(user).Member
 			accept := func() (*connect.Response[sandrunv1.AcceptInvitationResponse], error) {
@@ -60,10 +60,10 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 				done <- result{response: resp, err: err}
 			}()
 
-			waitForLockWaiter(t, env)
+			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT i.invitation_id::text, i.organization_id::text, i.role, i.secret_sha256"})
 			checkTime := inv.GetExpireTime().AsTime().Add(tc.offset)
 			env.Clock.Advance(checkTime.Sub(env.Clock.Now()))
-			release()
+			holder.commit()
 			got := <-done
 
 			wantWrites := 0
@@ -124,7 +124,7 @@ func TestAcceptInvitationRejectsOrganizationDeletedDuringLockWait(t *testing.T) 
 	}
 	// The acceptance sees the invitation until the deletion commits, but
 	// it must wait for the organization row lock before it can proceed.
-	commit := holdTx(t, env, "DELETE FROM organizations WHERE organization_id = $1", org.ID)
+	holder := holdTx(t, env, "DELETE FROM organizations WHERE organization_id = $1", org.ID)
 	done := make(chan error, 1)
 	go func() {
 		_, err := env.User("carol").Member.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{
@@ -132,7 +132,7 @@ func TestAcceptInvitationRejectsOrganizationDeletedDuringLockWait(t *testing.T) 
 		}))
 		done <- err
 	}()
-	waitForLockWaiter(t, env)
-	commit()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"})
+	holder.commit()
 	wantCode(t, "deleted organization invitation", <-done, connect.CodeNotFound)
 }

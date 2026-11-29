@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -218,20 +217,11 @@ func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
 			}
 			beforeAudit := countAction(auditActions(t, env, org.ID), sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED)
 
-			conn, err := env.DB.Pool.Acquire(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Release()
-			tx, err := conn.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = tx.Rollback(ctx) }()
+			tx := beginLockHolder(t, ctx, env)
 			if _, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID); err != nil {
 				t.Fatal(err)
 			}
-			blocker := conn.Conn().PgConn().PID()
+			blocker := tx.Conn().PgConn().PID()
 			result := make(chan struct {
 				org *sandrunv1.Organization
 				err error
@@ -243,7 +233,11 @@ func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
 					err error
 				}{org: org, err: err}
 			}()
-			waitForSettingsLockWaiter(t, ctx, env, blocker)
+			waitForLockWaiter(t, ctx, env, lockWait{
+				blockerPID:  blocker,
+				queryPrefix: "SELECT name, create_time, max_dev_sessions_per_user FROM organizations WHERE organization_id = $1 FOR UPDATE",
+			})
+			var err error
 			if tc.mutation == "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2" {
 				_, err = tx.Exec(ctx, tc.mutation, org.ID, caller)
 			} else {
@@ -296,30 +290,6 @@ func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func waitForSettingsLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, blocker uint32) {
-	t.Helper()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var waiter uint32
-		err := env.DB.Pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			AND query LIKE 'SELECT name, create_time, max_dev_sessions_per_user FROM organizations%'
-			AND $1 = ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiter)
-		if err == nil {
-			return
-		}
-		if err != pgx.ErrNoRows {
-			t.Fatalf("observe settings organization lock: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("settings RPC did not wait on organization lock: %v", ctx.Err())
-		case <-tick.C:
-		}
 	}
 }
 
@@ -694,18 +664,19 @@ func TestRequestSizeLimit(t *testing.T) {
 // restore the admin role.
 func TestSelfRoleUpdateAfterConcurrentDemotion(t *testing.T) {
 	env := testenv.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	org := env.NewOrg("alice")
 	// The held update stands in for the owner's demotion that commits while
 	// the admin's request runs.
-	commit := holdTx(t, env, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", org.ID, org.Admin, int16(sandrunv1.Role_ROLE_MEMBER))
+	holder := holdTx(t, env, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", org.ID, org.Admin, int16(sandrunv1.Role_ROLE_MEMBER))
 	errc := make(chan error, 1)
 	go func() {
 		_, err := env.User(org.Admin).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{OrganizationId: org.ID, UserId: org.Admin, Role: sandrunv1.Role_ROLE_ADMIN}))
 		errc <- err
 	}()
-	waitForLockWaiter(t, env)
-	commit()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE"})
+	holder.commit()
 	wantCode(t, "self update after demotion", <-errc, connect.CodePermissionDenied)
 	var role int16
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2", org.ID, org.Admin).Scan(&role); err != nil || sandrunv1.Role(role) != sandrunv1.Role_ROLE_MEMBER {

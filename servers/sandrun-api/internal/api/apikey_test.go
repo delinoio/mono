@@ -200,15 +200,16 @@ func TestCreateApiKeyExpiryStoragePrecision(t *testing.T) {
 
 func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 	for _, lock := range []struct {
-		name string
-		hold func(*testing.T, *testenv.Env, testenv.Org) func()
+		name        string
+		hold        func(*testing.T, *testenv.Env, testenv.Org) heldTx
+		queryPrefix string
 	}{
-		{name: "membership", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) func() {
+		{name: "membership", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) heldTx {
 			return holdTx(t, env, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Member)
-		}},
-		{name: "organization", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) func() {
+		}, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE"},
+		{name: "organization", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) heldTx {
 			return holdTx(t, env, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID)
-		}},
+		}, queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"},
 	} {
 		for _, tc := range []struct {
 			name    string
@@ -228,7 +229,7 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 				org := env.NewOrg("alice")
 				member := env.User(org.Member)
 				expires := env.Clock.Now().Add(tc.expiry)
-				release := lock.hold(t, env, org)
+				holder := lock.hold(t, env, org)
 				type result struct {
 					response *connect.Response[sandrunv1.CreateApiKeyResponse]
 					err      error
@@ -240,10 +241,10 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 					}))
 					done <- result{response: resp, err: err}
 				}()
-				waitForLockWaiter(t, env)
+				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: lock.queryPrefix})
 				env.Clock.Advance(tc.elapsed)
 				checkTime := env.Clock.Now()
-				release()
+				holder.commit()
 				got := <-done
 
 				wantWrites := 0
@@ -323,18 +324,19 @@ func TestPersonalAPIKeyFollowsMembership(t *testing.T) {
 // must not leave an unrevoked key behind.
 func TestCreateApiKeyAfterConcurrentRemoval(t *testing.T) {
 	env := testenv.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	org := env.NewOrg("alice")
 	// The held deletion stands in for a RemoveMember that commits while the
 	// creation runs.
-	commit := holdTx(t, env, "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2", org.ID, org.Member)
+	holder := holdTx(t, env, "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2", org.ID, org.Member)
 	errc := make(chan error, 1)
 	go func() {
 		_, err := env.User(org.Member).APIKey.CreateApiKey(ctx, connect.NewRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "late"}))
 		errc <- err
 	}()
-	waitForLockWaiter(t, env)
-	commit()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE"})
+	holder.commit()
 	wantCode(t, "create after removal", <-errc, connect.CodeNotFound)
 	var keys int
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND user_id = $2", org.ID, org.Member).Scan(&keys); err != nil || keys != 0 {
