@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "f422a9d4dcdb42a3ff7a0b809a6d3b0a561b4f43b390b3a1e8e9f6d94ea73e37",
+        "AGENTS.md": "691ffd80cdf888b7744cff65e15be2034e0e9d9df0a7721cee8df745bf54ff11",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "df4f06c9806b961b1268d88946e53c5549540231a7741bede96d8608099f0294",
@@ -123,7 +123,7 @@
         "rules/rendering-resource-hints.md": "351b1095d641717b930f1b2253282b7120af3023bc74e06c17675168d4286864",
         "rules/rendering-script-defer-async.md": "22ab8e4f5f938c065988846f39e6aaaf9782f729b88182d3b166d9f0fe4271e9",
         "rules/rendering-svg-precision.md": "ed468533f6e95f622859c884b122cf21f9f593ed6bb3d500a54de4b9f9bcb9fb",
-        "rules/rendering-usetransition-loading.md": "3ea8abd5911b78d49965bdac602bd12a91695bcb56d1f40df6dd427167e342e2",
+        "rules/rendering-usetransition-loading.md": "f104c422e3b6b457976f454bdb449636033850d9b886f0dc3af0e1fb9ba16f75",
         "rules/rerender-defer-reads.md": "234050a77faf50cb306be10a9e15bd4421134ab5907e75f13e6d78e2bd262dc9",
         "rules/rerender-dependencies.md": "17eb5830956fb56486fd3cfc7431f5849d39751730c05ad9e77dd4f0c27169c5",
         "rules/rerender-derived-state-no-effect.md": "cb11ec76f50aa7b6847269f02d79b120c889a30d9ecd2c1d578f75144419c77a",
