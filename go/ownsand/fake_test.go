@@ -260,10 +260,11 @@ type fakeCP struct {
 	gateHits chan string
 	// gateCanceled counts held requests whose context ended before the gate
 	// opened (the SDK gave up on them).
-	gateCanceled int
-	p2pRequests  int
-	p2pScript    func(n int) p2pAction
-	answerers    []*webrtc.PeerConnection
+	gateCanceled  int
+	p2pRequests   int
+	p2pWritePaths []string
+	p2pScript     func(n int) p2pAction
+	answerers     []*webrtc.PeerConnection
 
 	agent *fakeAgent
 	auths []string // Authorization headers seen
@@ -422,6 +423,12 @@ func (cp *fakeCP) openSessionCount() int {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	return cp.openSessions
+}
+
+func (cp *fakeCP) peerWritePaths() []string {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return append([]string(nil), cp.p2pWritePaths...)
 }
 
 func detailErr(code connect.Code, msg string, d *ownsandv1.ErrorDetail) error {
@@ -1504,6 +1511,12 @@ func newFakeAgentSession(cp *fakeCP, pc *webrtc.PeerConnection, dc *webrtc.DataC
 			return
 		}
 		for _, f := range frames {
+			// Record writes in wire order before the handlers can run out of order.
+			if req := f.GetFileWriteChunk(); req != nil {
+				cp.mu.Lock()
+				cp.p2pWritePaths = append(cp.p2pWritePaths, req.GetPath())
+				cp.mu.Unlock()
+			}
 			go s.serve(f)
 		}
 	})
