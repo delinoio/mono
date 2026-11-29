@@ -1356,22 +1356,12 @@ func (e *relayEnv) noConn(d time.Duration) {
 	}
 }
 
-// A relay endpoint that fails every connection at once gets attempts with
-// back-off, not an unthrottled reconnect loop.
 func TestRelayErrorKeepsBackoff(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
-	var attempts atomic.Int32
-	e.cp.SetRelayHandler(func(context.Context, string, *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
-		attempts.Add(1)
-		return connect.NewError(connect.CodeUnavailable, errors.New("relay unavailable"))
-	})
+	get := scriptedRelay(e, -1)
 	e.execGrant(e.execReq("/bin/true"))
-	time.Sleep(1500 * time.Millisecond)
-	// Back-off of 200, 400, 800 milliseconds allows about four attempts.
-	if n := attempts.Load(); n < 1 || n > 6 {
-		t.Fatalf("%d relay connection attempts in 1.5 seconds", n)
-	}
+	assertRelayRetryBackoff(t, get)
 }
 
 // logBuffer is a log sink that a test reads while the relay writes to it.
@@ -2485,7 +2475,7 @@ waitForClose:
 	caller.waitClosed()
 }
 
-// relayAttempt is one relay connection of a scripted control plane.
+// relayAttempt records the start and end of a relay or credential attempt.
 type relayAttempt struct {
 	started, ended time.Time
 }
@@ -2521,15 +2511,29 @@ func scriptedRelay(e *relayEnv, lives ...time.Duration) func() []relayAttempt {
 	}
 }
 
-// waitAttempts waits until the control plane saw n finished attempts.
+// waitAttempts waits until the fixture recorded n finished attempts.
 func waitAttempts(t *testing.T, get func() []relayAttempt, n int) []relayAttempt {
 	t.Helper()
 	var got []relayAttempt
-	waitFor(t, fmt.Sprintf("%d relay connection attempts", n), func() bool {
+	waitFor(t, fmt.Sprintf("%d relay attempts", n), func() bool {
 		got = get()
 		return len(got) > n || (len(got) == n && !got[n-1].ended.IsZero())
 	})
 	return got
+}
+
+func assertRelayRetryBackoff(t *testing.T, get func() []relayAttempt) {
+	t.Helper()
+	// Back-off steps of 200, 400, 800 and 1000 ms have up to 20% downward
+	// jitter. These minimum gaps allow at most four attempts in
+	// the first 1.5 seconds after the initial attempt.
+	minimumGaps := []time.Duration{160 * time.Millisecond, 320 * time.Millisecond, 640 * time.Millisecond, 800 * time.Millisecond}
+	attempts := waitAttempts(t, get, len(minimumGaps)+1)
+	for i, minimum := range minimumGaps {
+		if gap := attempts[i+1].started.Sub(attempts[i].ended); gap < minimum {
+			t.Errorf("retry %d started %v after failure, want at least %v", i+1, gap, minimum)
+		}
+	}
 }
 
 // TestRelayLongLivedConnectionRestartsBackoff checks that a connection that
@@ -2592,16 +2596,21 @@ func TestRelayShortConnectionsKeepBackoffGrowing(t *testing.T) {
 func TestRelayCredentialFailureKeepsBackoffAtShortReset(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 20 * time.Millisecond}, RelayLimits{})
-	var attempts atomic.Int32
+	var mu sync.Mutex
+	var attempts []relayAttempt
 	hook := func(context.Context) error {
-		attempts.Add(1)
-		return errors.New("credential unavailable")
+		started := time.Now()
+		err := errors.New("credential unavailable")
+		mu.Lock()
+		attempts = append(attempts, relayAttempt{started: started, ended: time.Now()})
+		mu.Unlock()
+		return err
 	}
 	e.beforeAuth.Store(&hook)
 	e.execGrant(e.execReq("/bin/true"))
-	time.Sleep(1500 * time.Millisecond)
-	// Back-off of 200, 400, 800 milliseconds allows about four attempts.
-	if n := attempts.Load(); n < 1 || n > 6 {
-		t.Fatalf("%d credential attempts in 1.5 seconds", n)
-	}
+	assertRelayRetryBackoff(t, func() []relayAttempt {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]relayAttempt(nil), attempts...)
+	})
 }
