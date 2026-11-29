@@ -16,6 +16,24 @@ import (
 
 const organizationDeletionLockSQL = `SELECT pg_try_advisory_lock(hashtextextended('sandrun.organization-deletion:' || $1::text, 0))`
 
+const maxOrganizationDeletionSessions = 4
+
+func (s *Service) tryOrganizationDeletionSlot() bool {
+	s.organizationDeletionSlotsOnce.Do(func() {
+		capacity := s.organizationDeletionCapacity
+		if capacity == 0 {
+			capacity = maxOrganizationDeletionSessions
+		}
+		s.organizationDeletionSlots = make(chan struct{}, capacity)
+	})
+	select {
+	case s.organizationDeletionSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 type organizationDeletionAttempt struct {
 	OrganizationDeletion
 	conn    *pgx.Conn
