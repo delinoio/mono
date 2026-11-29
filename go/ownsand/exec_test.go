@@ -1345,7 +1345,7 @@ func testTruncation(t *testing.T, tr Transport) {
 		t.Fatal("result not marked incomplete")
 	}
 	want := []ExecEventKind{ExecEventStarted, ExecEventStdout, ExecEventOutputTruncated, ExecEventStdout}
-	if fmt.Sprint(r.kinds[:4]) != fmt.Sprint(want) {
+	if len(r.kinds) < len(want) || !slices.Equal(r.kinds[:len(want)], want) {
 		t.Fatalf("events %v, want prefix %v", r.kinds, want)
 	}
 	if ev := r.events[2]; ev.MissingStdout != (ByteRange{From: 4, To: 6}) {
