@@ -1178,7 +1178,7 @@ describe("organization settings", () => {
     });
   }
 
-  test("enables saving only when the admin edits the limit", async ({
+  test("audits setting and clearing the limit for a signed-in admin", async ({
     app,
     browser,
     screen,
@@ -1206,6 +1206,24 @@ describe("organization settings", () => {
     ).toBeVisible();
     await expect(input).toHaveValue("4");
     await expect(save).toBeDisabled();
+    await input.fill("4");
+    await browser.keyboard.press("Enter");
+    await expect(save).toBeDisabled();
+    await app.screenshot("organization-settings-limit-set");
+
+    await input.fill("");
+    await expect(save).toBeEnabled();
+    await save.tap();
+    await expect(save).toBeDisabled();
+    await expect(input).toHaveValue("");
+    await app.screenshot("organization-settings-limit-cleared");
+
+    await screen.getByRole("link", "Audit events").tap();
+    await expect(browser).toHaveURL(`/orgs/${GLOBEX}/audit`);
+    await expect(
+      screen.getByText("Organization settings changed", { exact: true }),
+    ).toHaveCount(2);
+    await app.screenshot("organization-settings-audit-events");
   });
 });
 
