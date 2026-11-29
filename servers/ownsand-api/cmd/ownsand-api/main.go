@@ -163,6 +163,7 @@ func run() (runErr error) {
 		CORSOrigins:           cfg.CORSOrigins,
 		ClientAddressMode:     cfg.ClientAddressMode,
 		STUNURLs:              cfg.STUNURLs,
+		RelayOrigin:           cfg.RelayOrigin,
 		Objects:               objects,
 		SnapshotPartSizeBytes: cfg.SnapshotPartSizeBytes,
 		UsageClient:           usageClient,
@@ -269,7 +270,7 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 		metricsAddr = metricsListener.Addr().String()
 	}
 
-	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("log_level", string(cfg.LogLevel)),
+	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport))
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, a, metricsSrv, metricsListener)

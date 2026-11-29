@@ -410,8 +410,51 @@ func TestLoadSTUNURLsDefault(t *testing.T) {
 	if len(cfg.STUNURLs) != 1 || cfg.STUNURLs[0] != DefaultSTUNURL {
 		t.Fatalf("STUNURLs = %v, want [%s]", cfg.STUNURLs, DefaultSTUNURL)
 	}
-	if DefaultSTUNURL != "stun:ownsand.api.delino.io:3478" {
+	if DefaultSTUNURL != "stun:ownsand-relay.api.delino.io:3478" {
 		t.Fatalf("DefaultSTUNURL = %q", DefaultSTUNURL)
+	}
+}
+
+func TestLoadRelayOrigin(t *testing.T) {
+	t.Parallel()
+	cfg, err := Load(env(minimal()))
+	if err != nil || cfg.RelayOrigin != "" {
+		t.Fatalf("default RelayOrigin = %q, %v; want empty", cfg.RelayOrigin, err)
+	}
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{"production", "https://ownsand-relay.api.delino.io", "https://ownsand-relay.api.delino.io"},
+		{"trailing slash", "https://ownsand-relay.api.delino.io/", "https://ownsand-relay.api.delino.io"},
+		{"upper-case host", "https://OwnSand-Relay.API.delino.io", "https://ownsand-relay.api.delino.io"},
+		{"default port", "https://ownsand-relay.api.delino.io:443", "https://ownsand-relay.api.delino.io"},
+		{"loopback http", "http://127.0.0.1:18300", "http://127.0.0.1:18300"},
+		{"whitespace", "  https://relay.example  ", "https://relay.example"},
+		{"path", "https://relay.example/v1", ""},
+		{"query", "https://relay.example?x=1", ""},
+		{"bare query", "https://relay.example?", ""},
+		{"fragment", "https://relay.example#x", ""},
+		{"bare fragment", "https://relay.example#", ""},
+		{"user info", "https://user@relay.example", ""},
+		{"scheme", "wss://relay.example", ""},
+		{"no host", "https://", ""},
+		{"port out of range", "https://relay.example:65536", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			v := minimal()
+			v[EnvRelayOrigin] = tc.value
+			cfg, err := Load(env(v))
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("Load(%q) = %q, want an error", tc.value, cfg.RelayOrigin)
+				}
+				return
+			}
+			if err != nil || cfg.RelayOrigin != tc.want {
+				t.Fatalf("Load(%q) = %q, %v; want %q", tc.value, cfg.RelayOrigin, err, tc.want)
+			}
+		})
 	}
 }
 

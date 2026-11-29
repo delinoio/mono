@@ -249,6 +249,31 @@ func TestOpenSessionOfferLifetime(t *testing.T) {
 	}
 }
 
+// AuthorizeRelay sends the configured relay origin, and no origin without
+// one, so that callers keep relay requests on the origin that they called.
+func TestAuthorizeRelayOrigin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, origin string
+	}{
+		{"unset", ""},
+		{"relay host", "https://ownsand-relay.api.delino.io"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t, func(o *app.Options) { o.RelayOrigin = tc.origin })
+			org, _, sandboxID := runningSandbox(t, env)
+			grant, err := authorizeExec(t, env.Clients(org.APIKey), newExec(org.ID, sandboxID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := grant.GetRelayOrigin(); got != tc.origin {
+				t.Fatalf("relay_origin = %q, want %q", got, tc.origin)
+			}
+		})
+	}
+}
+
 func TestRelayExecReadWrite(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)

@@ -413,7 +413,7 @@ message AgentCommandResult {
 
 // Sent when the channel opens and after each change.
 message AgentConfiguration {
-  // For example `stun:ownsand.api.delino.io:3478`.
+  // For example `stun:ownsand-relay.api.delino.io:3478`.
   repeated string stun_urls = 1;
   DeviceLimits limits = 2;
 }

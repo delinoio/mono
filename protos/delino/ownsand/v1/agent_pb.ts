@@ -1475,7 +1475,7 @@ export const AgentCommandResultSchema: GenMessage<AgentCommandResult> = /*@__PUR
  */
 export type AgentConfiguration = Message<"delino.ownsand.v1.AgentConfiguration"> & {
   /**
-   * For example `stun:ownsand.api.delino.io:3478`.
+   * For example `stun:ownsand-relay.api.delino.io:3478`.
    *
    * @generated from field: repeated string stun_urls = 1;
    */

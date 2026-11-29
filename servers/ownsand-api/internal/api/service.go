@@ -112,6 +112,11 @@ type Service struct {
 	// STUNURLs are sent to agents in the configuration message and to
 	// callers by GetIceServers.
 	STUNURLs []string
+	// RelayOrigin is sent to callers in AuthorizeRelayResponse.relay_origin
+	// so that they send RelayService requests to the relay host, which is
+	// not behind an HTTP proxy. Empty sends no origin: callers keep using
+	// the origin that they called.
+	RelayOrigin string
 	// SnapshotPartSizeBytes is the export part size.
 	SnapshotPartSizeBytes int64
 	// Timing of the contract; tests shorten them.
