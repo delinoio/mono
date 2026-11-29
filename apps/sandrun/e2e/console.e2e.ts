@@ -58,6 +58,8 @@ import { SETUP_GUIDANCE_FIXTURE } from "./setup-guidance-fixture.ts";
 import {
   editProfile,
   ownSessionDelete,
+  runnerDelete,
+  type WorkListMode,
   WORK_DIALOG_PERMISSION_FIXTURE,
   workDialogOpenings,
 } from "./work-dialog-permission-fixture.ts";
@@ -2980,6 +2982,23 @@ describe("requests", () => {
 });
 
 describe("work management dialogs and organization role refresh", () => {
+  function focusTab() {
+    // Age cached data before triggering the normal tab-focus refresh.
+    const now = Date.now;
+    Date.now = () => now() + 10_001;
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    window.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    window.dispatchEvent(new Event("visibilitychange"));
+    return null;
+  }
+
   async function openWorkDialog(
     { app, browser, screen }: WebFixtures & Pick<TestFixtures, "screen">,
     opening: (typeof workDialogOpenings)[number],
@@ -3008,18 +3027,9 @@ describe("work management dialogs and organization role refresh", () => {
         const fixture = window.sandrunWorkDialogPermissionFixture!;
         const count = fixture.organizationReads.length;
         fixture.setRole(next);
-        // Age the organization query and exercise the tab-focus refresh.
-        const now = Date.now;
-        Date.now = () => now() + 10_001;
-        Object.defineProperty(document, "visibilityState", {
-          configurable: true,
-          value: "hidden",
-        });
-        window.dispatchEvent(new Event("visibilitychange"));
-        Reflect.deleteProperty(document, "visibilityState");
-        window.dispatchEvent(new Event("visibilitychange"));
         return count;
       }, role);
+      await browser.evaluate(focusTab);
       await expect
         .poll(() =>
           browser.evaluate(
@@ -3073,6 +3083,118 @@ describe("work management dialogs and organization role refresh", () => {
       }
       expect(await mutations()).toEqual([]);
     });
+  }
+
+  async function refreshWorkList(
+    browser: WebFixtures["browser"],
+    mode: WorkListMode,
+  ) {
+    const before = await browser.evaluate((next) => {
+      const fixture = window.sandrunWorkDialogPermissionFixture!;
+      fixture.setWorkListMode(next);
+      return fixture.workListReads.length;
+    }, mode);
+    await browser.evaluate(focusTab);
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          (count) =>
+            window.sandrunWorkDialogPermissionFixture!.workListReads.slice(
+              count,
+            ),
+          before,
+        ),
+      )
+      .toContain(mode);
+  }
+
+  for (const { opening, method, modes } of [
+    {
+      opening: runnerDelete,
+      method: "DeleteRunner",
+      modes: ["ended", "missing", "deleting"],
+    },
+    {
+      opening: ownSessionDelete,
+      method: "DeleteDevSession",
+      modes: ["ended", "missing"],
+    },
+  ] as const) {
+    for (const mode of modes) {
+      test(`withdraws the ${opening.page} deletion confirmation when the row is ${mode}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const { dialog, row, opener, mutations } = await openWorkDialog(
+          { app, browser, screen },
+          opening,
+        );
+        await app.screenshot(`${opening.page}-delete-before-${mode}`);
+        // Keep the original button to attempt submission after its dialog closes.
+        await browser.evaluate((name) => {
+          const button = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[role="alertdialog"] button',
+            ),
+          ).find((element) => element.textContent?.trim() === name);
+          if (!button) throw new Error("Missing delete confirmation button");
+          document.addEventListener(
+            "attempt-stale-delete",
+            () => button.click(),
+            { once: true },
+          );
+          return null;
+        }, opening.action);
+        await refreshWorkList(browser, mode);
+
+        await expect(dialog).toHaveCount(0);
+        await expect(opener).toHaveCount(0);
+        if (mode === "missing") {
+          await expect(row).toHaveCount(0);
+        } else {
+          await expect(row).toBeVisible();
+        }
+        await browser.evaluate(() =>
+          document.dispatchEvent(new Event("attempt-stale-delete")),
+        );
+        expect(await mutations()).toEqual([]);
+        await app.screenshot(`${opening.page}-delete-after-${mode}`);
+      });
+    }
+
+    for (const mode of ["active", "unavailable"] as const) {
+      const outcome =
+        mode === "active"
+          ? "a refresh that keeps the row active"
+          : "a transient refresh failure";
+      test(`keeps the ${opening.page} deletion confirmation after ${outcome}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const { dialog, mutations } = await openWorkDialog(
+          { app, browser, screen },
+          opening,
+        );
+        await refreshWorkList(browser, mode);
+        if (mode === "unavailable") {
+          await expect(
+            screen.getByText(/The last refresh failed/),
+          ).toBeVisible();
+          await browser.evaluate(() => {
+            window.sandrunWorkDialogPermissionFixture!.setWorkListMode(
+              "active",
+            );
+            return null;
+          });
+        }
+        await expect(dialog).toBeVisible();
+        await app.screenshot(`${opening.page}-delete-after-${mode}`);
+        await dialog.getByRole("button", opening.action).tap();
+        await expect.poll(mutations).toEqual([method]);
+      });
+    }
   }
 
   test("keeps a profile draft across a refresh that preserves permission", async ({

@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  createInfiniteQueryOptions,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import {
-  type DevSession,
   DevSessionService,
+  type DevSession,
+  type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
@@ -52,13 +61,14 @@ export function DevSessionsPage() {
   const queryClient = useQueryClient();
   const [owner, setOwner] = useState<OwnerFilter>(OwnerFilter.Everyone);
   const [includeEnded, setIncludeEnded] = useState(false);
-  const [deleting, setDeleting] = useState<DevSession>();
+  const [deletingId, setDeletingId] = useState<string>();
   const { members } = useMembers(organizationId);
   const names = useMemo(
     () => new Map(members.map((member) => [member.userId, member.displayName])),
     [members],
   );
-  const list = useInfiniteQuery(
+  const transport = useTransport();
+  const listOptions = createInfiniteQueryOptions(
     DevSessionService.method.listDevSessions,
     {
       organizationId,
@@ -71,18 +81,34 @@ export function DevSessionsPage() {
       includeEnded,
     },
     {
+      transport,
       pageParamKey: "pageToken",
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
+  const list = useInfiniteQuery(listOptions);
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
     onSuccess: () =>
       invalidateServices(queryClient, DevSessionService, WorkService),
   });
-  const canDeleteSelection =
-    deleting !== undefined && canDeleteDevSession(role, userId, deleting);
-  if (deleting !== undefined && !canDeleteSelection) {
-    setDeleting(undefined);
+  function canDeleteSession(session: DevSession) {
+    return (
+      !TERMINAL_REQUEST_STATES.has(session.state) &&
+      canDeleteDevSession(role, userId, session)
+    );
+  }
+  function canDeleteSelection(
+    data: InfiniteData<ListDevSessionsResponse> | undefined,
+  ) {
+    if (deletingId === undefined) return false;
+    const selected = data?.pages
+      .flatMap((page) => page.devSessions)
+      .find((session) => session.devSessionId === deletingId);
+    return selected !== undefined && canDeleteSession(selected);
+  }
+  const deleteOpen = canDeleteSelection(list.data);
+  if (deletingId !== undefined && !deleteOpen) {
+    setDeletingId(undefined);
   }
 
   return (
@@ -185,11 +211,11 @@ export function DevSessionsPage() {
                         </td>
                         <td>{formatTime(s.queuedAt, lang)}</td>
                         <td>
-                          {!ended && canDeleteDevSession(role, userId, s) ? (
+                          {canDeleteSession(s) ? (
                             <Button
                               variant={ButtonVariant.Danger}
                               size={ButtonSize.Small}
-                              onClick={() => setDeleting(s)}
+                              onClick={() => setDeletingId(s.devSessionId)}
                             >
                               {t("common.delete")}
                             </Button>
@@ -206,16 +232,20 @@ export function DevSessionsPage() {
       </QueryBoundary>
       <ListPagination query={list} />
       <ConfirmDialog
-        open={canDeleteSelection}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
+        open={deleteOpen}
+        onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={t("devSessions.deleteDialog.title")}
         description={t("devSessions.deleteDialog.description")}
         confirmLabel={t("devSessions.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (!canDeleteSelection) return;
+          if (
+            deletingId === undefined ||
+            !canDeleteSelection(queryClient.getQueryData(listOptions.queryKey))
+          )
+            return;
           await remove.mutateAsync({
             organizationId,
-            devSessionId: deleting.devSessionId,
+            devSessionId: deletingId,
           });
         }}
       />
