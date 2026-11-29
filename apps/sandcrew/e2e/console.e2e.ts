@@ -27,6 +27,38 @@ async function signInAndOpen({ app, screen }: Fixtures, path: string) {
   if (path !== "/") await app.open(path);
 }
 
+function measureListTitle(text: string) {
+  const title = Array.from(document.querySelectorAll(".list-title")).find(
+    (element) => element.textContent === text,
+  );
+  const row = title?.closest(".list-row");
+  if (!title || !row) throw new Error("Could not find the title in a list row");
+
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const lines = Array.from(range.getClientRects());
+  const titleBounds = title.getBoundingClientRect();
+  const rowBounds = row.getBoundingClientRect();
+  const accessories = Array.from(row.children).filter(
+    (element) => !element.contains(title),
+  );
+
+  return {
+    width: window.innerWidth,
+    wraps: lines.length > 1,
+    textFits: lines.every(
+      (line) =>
+        line.left >= titleBounds.left && line.right <= titleBounds.right,
+    ),
+    accessoriesFit: [...accessories, ...row.querySelectorAll("button")].every(
+      (element) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.left >= rowBounds.left && bounds.right <= rowBounds.right;
+      },
+    ),
+  };
+}
+
 describe("organization picker", () => {
   test("lists the SandRun organizations and links to the SandRun console", async ({
     app,
@@ -70,6 +102,37 @@ describe("session list", () => {
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
     await expect(list).toContainText("unless it resumes");
+  });
+
+  test("wraps a maximum-length session label inside its row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const label = "W".repeat(100);
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions/new`);
+    await screen.getByLabel("Label (optional)").tap();
+    await browser.keyboard.type(label);
+    await screen.getByLabel("First message").tap();
+    await browser.keyboard.type("Check this session");
+    await screen.getByRole("button", "Start session").tap();
+    await expect(screen.getByRole("region", "Transcript")).toBeVisible();
+    await screen.getByRole("link", "Sessions", { exact: true }).tap();
+
+    const session = screen.getByRole("link", label);
+    await expect(session).toBeVisible();
+    for (const width of [320, 1024]) {
+      await browser.setViewport({ width, height: 720 });
+      expect(await browser.evaluate(measureListTitle, label)).toEqual({
+        width,
+        wraps: true,
+        textFits: true,
+        accessoriesFit: true,
+      });
+    }
+
+    await session.tap();
+    await expect(screen.getByRole("region", "Transcript")).toBeVisible();
   });
 
   test("shows other members' sessions as metadata", async ({ app, screen }) => {
@@ -350,6 +413,41 @@ describe("settings", () => {
     await expect(screen.getByRole("list", "Session secrets")).toContainText(
       "NPM_TOKEN",
     );
+  });
+
+  test("wraps a maximum-length secret name beside usable actions", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const name = "W".repeat(128);
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
+    await screen.getByRole("button", "Add secret").tap();
+    await expect(screen.getByLabel("Name")).toBeFocused();
+    await browser.keyboard.type(name);
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("test-value");
+    await screen.getByRole("button", "Save secret").tap();
+
+    const list = screen.getByRole("list", "Session secrets");
+    await expect(list).toContainText(name);
+    for (const width of [1024, 320]) {
+      await browser.setViewport({ width, height: 720 });
+      expect(await browser.evaluate(measureListTitle, name)).toEqual({
+        width,
+        wraps: true,
+        textFits: true,
+        accessoriesFit: true,
+      });
+    }
+
+    await list.getByRole("button", `Replace the value of ${name}`).tap();
+    await expect(screen.getByRole("dialog", `Replace ${name}`)).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await list.getByRole("button", `Delete ${name}`).tap();
+    await expect(
+      screen.getByRole("alertdialog", `Delete ${name}?`),
+    ).toBeVisible();
   });
 
   test("shows how to allow notifications that the browser blocks", async ({
