@@ -238,6 +238,43 @@ describe("transcript", () => {
     });
   });
 
+  test.each([
+    [undefined, "full output", undefined, "full output"],
+    ["earlier output", "full output", undefined, "full output"],
+    ["earlier output", undefined, undefined, "earlier output"],
+    ["earlier output", "full output", "later output", "later output"],
+    ["earlier output", "full output", "", ""],
+  ])(
+    "merges earlier (%s), full (%s), and later (%s) tool output",
+    (earlier, full, later, expected) => {
+      const updates: EventInit[] = [];
+      if (earlier !== undefined) {
+        updates.push({
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", rawOutput: earlier },
+        });
+      }
+      updates.push({
+        case: "toolCall",
+        value: { toolCallId: "t1", title: "Run tests", rawOutput: full },
+      });
+      if (later !== undefined) {
+        updates.push({
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", rawOutput: later },
+        });
+      }
+
+      expect(buildTranscript(events(...updates)).items).toEqual([
+        expect.objectContaining({
+          kind: ChatItemKind.ToolCall,
+          title: "Run tests",
+          rawOutput: expected,
+        }),
+      ]);
+    },
+  );
+
   test("keeps only the latest plan", () => {
     const t = buildTranscript(
       events(

@@ -585,6 +585,33 @@ export function createMockTransport(
         },
       },
       {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-check-retry",
+          title: "Check the retry wait",
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.COMPLETED,
+          rawOutput: '{"result":"Retry wait added"}',
+        },
+      },
+      {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: "tool-format",
+          rawOutput: '{"result":"Formatting started"}',
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-format",
+          title: "Format the upload test",
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.COMPLETED,
+          rawOutput: '{"result":"Formatting completed"}',
+        },
+      },
+      {
         case: "toolCallUpdate",
         value: {
           toolCallId: "tool-2",
@@ -618,6 +645,13 @@ export function createMockTransport(
       },
       { case: "userMessageChunk", value: text("Run the tests now.") },
       { case: "sessionState", value: { state: AgentActivity.WORKING } },
+      {
+        case: "toolCallUpdate",
+        value: {
+          toolCallId: "tool-3",
+          rawOutput: '{"result":"Waiting for permission"}',
+        },
+      },
       {
         case: "toolCall",
         value: {
