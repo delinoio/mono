@@ -23,11 +23,12 @@ function StatusBadge({ org }: { org: LinkedOrganization }) {
   const reason = org.status
     ? labels.billingStatusReason[org.status.reason]
     : undefined;
+  const statusLabel = t(labels.billingStatus(status));
   const text =
     reason === undefined
-      ? t(labels.billingStatus[status])
+      ? statusLabel
       : t("organizations.statusWithReason", {
-          status: t(labels.billingStatus[status]),
+          status: statusLabel,
           reason: t(reason),
         });
   return (

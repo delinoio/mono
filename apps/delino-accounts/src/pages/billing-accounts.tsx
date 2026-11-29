@@ -71,7 +71,7 @@ export function BillingAccountsPage() {
                   className="list-link"
                 >
                   <span className="list-title">{account.name}</span>
-                  <Badge>{t(labels.role[account.callerRole])}</Badge>
+                  <Badge>{t(labels.role(account.callerRole))}</Badge>
                 </Link>
               </li>
             ))}

@@ -221,7 +221,7 @@ function SubscriptionBadge({ subscription }: { subscription: Subscription }) {
         : BadgeVariant.Neutral;
   return (
     <Badge variant={variant}>
-      {t(labels.subscriptionStatus[subscription.status])}
+      {t(labels.subscriptionStatus(subscription.status))}
     </Badge>
   );
 }
@@ -462,7 +462,7 @@ function CreditGrants() {
             <li key={grant.creditGrantId} className="list-row">
               <div className="list-main">
                 <span className="list-title">
-                  {t(labels.ledgerKind[grant.source])}
+                  {t(labels.ledgerKind(grant.source))}
                 </span>
                 <span className="muted">
                   {t("credit.dates", {
