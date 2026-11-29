@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Hide the click-only mobile trigger from the Rspress SearchButton. */
+div.rp-search-button--mobile {
+  display: none;
+}
+
+button.rp-search-button--mobile:focus-visible {
+  outline: 2px solid var(--rp-c-brand);
+  outline-offset: 2px;
+}
