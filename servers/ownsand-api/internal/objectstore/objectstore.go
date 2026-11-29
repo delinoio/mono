@@ -270,6 +270,9 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			objects = append(objects, Object{Key: obj.Key, Size: *obj.Size})
 		}
 		if !list.IsTruncated {
+			if list.NextContinuationToken != "" {
+				return nil, errors.New("objectstore: continuation token on a list page without IsTruncated=true")
+			}
 			return objects, nil
 		}
 		if list.NextContinuationToken == "" {

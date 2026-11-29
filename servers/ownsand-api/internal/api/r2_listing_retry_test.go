@@ -105,6 +105,12 @@ func TestCleanupAndExportVerificationRetryInvalidR2Listings(t *testing.T) {
 				{"next", `<ListBucketResult><Contents><Key>{{prefix}}1</Key></Contents></ListBucketResult>`},
 			},
 		},
+		{
+			name: "continuation token with missing truncation flag",
+			pages: []r2ListingPage{
+				{"", `<ListBucketResult><Contents><Key>{{prefix}}1</Key><Size>1048576</Size></Contents><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var failureRequests []string
