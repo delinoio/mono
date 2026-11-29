@@ -305,6 +305,14 @@ export function profileErrors(
   return errors;
 }
 
+function profileSourceFromForm(
+  values: ProfileFormValues,
+): RunnerProfile["source"] {
+  return values.sourceKind === SourceKind.BaseImage
+    ? { case: "baseImage", value: values.guestOs }
+    : { case: "ownsandTemplateId", value: values.templateId.trim() };
+}
+
 /** Builds the runner profile of a valid form. */
 export function profileFromForm(values: ProfileFormValues): RunnerProfile {
   return create(RunnerProfileSchema, {
@@ -319,10 +327,7 @@ export function profileFromForm(values: ProfileFormValues): RunnerProfile {
         ? values.workspacePath
         : "",
     guestOs: values.guestOs,
-    source:
-      values.sourceKind === SourceKind.BaseImage
-        ? { case: "baseImage", value: values.guestOs }
-        : { case: "ownsandTemplateId", value: values.templateId.trim() },
+    source: profileSourceFromForm(values),
     resources: {
       vcpuCount: values.vcpuCount!,
       memoryMib: BigInt(values.memoryMib!),
@@ -398,10 +403,11 @@ export function profileUpdateMask(
     paths.push("workspace_path");
   }
   if (before.guestOs !== after.guestOs) paths.push("guest_os");
+  const beforeSource = profileSourceFromForm(before);
+  const afterSource = profileSourceFromForm(after);
   if (
-    before.guestOs !== after.guestOs ||
-    before.sourceKind !== after.sourceKind ||
-    before.templateId !== after.templateId
+    beforeSource.case !== afterSource.case ||
+    beforeSource.value !== afterSource.value
   ) {
     paths.push("source");
   }

@@ -13,6 +13,10 @@ import {
   RequestEndReason,
   RequestState,
 } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  RunnerProfileService,
+  type UpdateRunnerProfileRequest,
+} from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
@@ -79,6 +83,10 @@ declare global {
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunProfileUpdates?: {
+      paths: string[];
+      source: { case: string; value: string | number } | null;
+    }[];
     sandrunMemberRemovalFixture?: Omit<
       ReturnType<typeof memberRemovalFixture>,
       "transport"
@@ -163,6 +171,28 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           ? pages
           : base
         ).unary(method, ...args),
+    };
+  }
+
+  if (sessionStorage.getItem("sandrun.profile-update") === "enabled") {
+    const base = createSettingsMock(options);
+    const updates: NonNullable<Window["sandrunProfileUpdates"]> = [];
+    window.sandrunProfileUpdates = updates;
+    return {
+      ...base,
+      unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          const request = args[3] as UpdateRunnerProfileRequest;
+          const source = request.profile?.source;
+          updates.push({
+            paths: request.updateMask?.paths ?? [],
+            source: source?.case === undefined ? null : source,
+          });
+        }
+        return base.unary(method, ...args);
+      },
     };
   }
 
