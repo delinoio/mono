@@ -159,7 +159,24 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 		clk.advance(testLimits.Keepalive)
 		deliver()
 	}
-	await(keepalive, "no keepalive was sent without outbound frames")
+	// The writer stores lastSend only after the send callback returned. A
+	// writer that a busy machine did not schedule between closing firstSend
+	// and that store records a later clock reading, so no keepalive is due
+	// yet. Keep stepping the clock, with a received frame after each step,
+	// until the keepalive comes.
+	for sent := false; !sent; {
+		select {
+		case <-keepalive:
+			sent = true
+		case err := <-done:
+			t.Fatalf("Run returned early: %v", err)
+		case <-hang:
+			t.Fatal("no keepalive was sent without outbound frames")
+		case <-time.After(stepSettle):
+			clk.advance(testLimits.Keepalive)
+			deliver()
+		}
+	}
 	// Give the idle check several ticks at the final clock reading. A
 	// connection that did not record the receipts would close now.
 	select {
