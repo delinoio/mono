@@ -288,6 +288,8 @@ func stderr(off int64, s string) *ownsandv1.ExecEvent {
 const (
 	execFailureDiagnostic = "program missing\nline two\t日本語"
 	execDeniedDiagnostic  = "request denied\r\nline two"
+	verboseStderrMarker   = "guest-stderr-content"
+	verboseStderrPayload  = verboseStderrMarker + "\xff\n"
 )
 
 // Exec runs scripted commands: command[0] selects the result.
@@ -314,6 +316,9 @@ func (h *fakeRelay) Exec(_ context.Context, r *connect.Request[ownsandv1.ExecReq
 		events = append(events, stdout(0, strings.Join(cmd[1:], " ")+"\n"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stderr{Stderr: &ownsandv1.ExecOutput{Offset: 0, Data: []byte("err\xff\n")}}},
 			exited(0, false))
+	case "echo-verbose":
+		events = append(events, stdout(0, strings.Join(cmd[1:], " ")+"\n"),
+			stderr(0, verboseStderrPayload), exited(0, false))
 	case "exit3":
 		events = append(events, exited(3, false))
 	case "exit300":
