@@ -234,7 +234,8 @@ function SignInAgainButton({
     <>
       <Button
         variant={ButtonVariant.Secondary}
-        onClick={() => void (onSignIn ? onSignIn() : auth.signIn())}
+        pendingAnnouncement={t("auth.signingIn")}
+        onClick={() => (onSignIn ? onSignIn() : auth.signIn())}
       >
         {t("auth.signInWithDelino")}
       </Button>
