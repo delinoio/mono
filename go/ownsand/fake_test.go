@@ -126,8 +126,10 @@ type p2pAction struct {
 	endAfter  int // send a session-end frame after N output events
 	reason    ownsandv1.SessionEndReason
 	failAfter int // close the data channel without a session-end frame
-	// endNow answers an exec request with a session-end frame before any
-	// frame, so the session ends before the agent accepted the request.
+	// frameBeforeEnd adds a frame immediately before endAfter sends the session end.
+	frameBeforeEnd func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
+	// endNow answers an exec or write request with a session-end frame
+	// instead of an operation response.
 	endNow bool
 	// failNow closes the data channel at an exec request without any frame
 	// and without a session-end frame.
@@ -154,6 +156,9 @@ type p2pAction struct {
 	// after the agent served it and before any chunk arrives. The request
 	// gets no further frame.
 	afterReadKeepalive func()
+	// writeReplyGate holds a received write's reply until the gate or the
+	// data channel closes.
+	writeReplyGate <-chan struct{}
 	// raw, when set, answers the request with this frame only.
 	raw func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
 }
@@ -224,7 +229,7 @@ type fakeCP struct {
 	iceFail      bool
 	// iceGate and openGate hold every GetIceServers or OpenSession request
 	// until the gate closes or the request context ends. The channel is
-	// created by the test before the first request and never replaced.
+	// configured by the test under cp.mu if requests have already started.
 	iceGate  chan struct{}
 	openGate chan struct{}
 	// gateErr, when set, is the error that a held request returns right
@@ -1150,10 +1155,14 @@ type fakeAgent struct {
 
 	// writeSizeDelta shifts the size in a completed write acknowledgement.
 	writeSizeDelta int64
-	watchers       []chan struct{}
-	writeReqs      []*ownsandv1.WriteFileRequest
-	readReqs       []*ownsandv1.ReadFileRequest
-	execReqs       []*ownsandv1.ExecRequest
+
+	// mutateWriteReply changes the wire reply without changing the stored outcome.
+	mutateWriteReply func(attempt int, res *ownsandv1.WriteFileResponse)
+
+	watchers  []chan struct{}
+	writeReqs []*ownsandv1.WriteFileRequest
+	readReqs  []*ownsandv1.ReadFileRequest
+	execReqs  []*ownsandv1.ExecRequest
 }
 
 type fakeReadSnapshot struct {
@@ -1378,6 +1387,16 @@ func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.writeReqs = append(a.writeReqs, proto.Clone(req).(*ownsandv1.WriteFileRequest))
+	res, err := a.applyWrite(req, grantDigest)
+	if err == nil && a.mutateWriteReply != nil {
+		res = proto.CloneOf(res)
+		a.mutateWriteReply(len(a.writeReqs), res)
+	}
+	return res, err
+}
+
+// applyWrite updates an operation under a.mu.
+func (a *fakeAgent) applyWrite(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
 	w := a.writes[req.GetWriteId()]
 	if w == nil {
 		if req.GetPath() == "" {
@@ -1523,6 +1542,11 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		case *ownsandv1.ExecEvent_Stdout, *ownsandv1.ExecEvent_Stderr:
 			outputs++
 			if act.endAfter > 0 && outputs >= act.endAfter {
+				if act.frameBeforeEnd != nil {
+					if err := s.send(act.frameBeforeEnd(id, s.sandboxID)); err != nil {
+						return err
+					}
+				}
 				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 				time.Sleep(20 * time.Millisecond)
 				_ = s.pc.Close()
@@ -1613,6 +1637,17 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		res, err := cp.agent.write(f.GetFileWriteChunk(), nil)
 		if err != nil {
 			errFrame(err)
+			return
+		}
+		if act.writeReplyGate != nil {
+			select {
+			case <-act.writeReplyGate:
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		if act.endNow {
+			_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 			return
 		}
 		_ = s.send(frame(res))

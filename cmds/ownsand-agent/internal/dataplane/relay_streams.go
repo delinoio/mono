@@ -144,13 +144,23 @@ func (r *relay) openStream(c *rconn, f *ownsandv1.DataFrame, open *ownsandv1.Rel
 		return
 	}
 	recvWin, _ := datapath.NewReceiveWindow(r.limits.StreamReceiveWindow)
+	initialWindow := datapath.MustNewFrame(id, g.sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: recvWin.InitialWindow()})
+	// The reader must return to processing frames even when the writer stalls.
+	if !c.tryEnqueue(initialWindow) {
+		c.cancel()
+		r.mu.Unlock()
+		if c.queueFullLogged.CompareAndSwap(false, true) {
+			r.d.logger.Warn("relay outbound queue is full; closing the connection instead of queueing an initial window",
+				"generation", c.gen)
+		}
+		return
+	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	st := &rstream{id: id, g: g, conn: c, send: sendWin, recv: recvWin, ctx: ctx, cancel: cancel}
 	c.streams[id] = st
 	c.credit += r.limits.StreamReceiveWindow
 	g.streams[st] = true
 	r.mu.Unlock()
-	_ = r.enqueueStream(st.ctx, st, datapath.MustNewFrame(id, g.sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: recvWin.InitialWindow()}))
 }
 
 // request handles the first request frame of a stream.

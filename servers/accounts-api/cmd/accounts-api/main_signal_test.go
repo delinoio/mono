@@ -43,6 +43,9 @@ const (
 	// every limit the parent test waits for, so an exit that waits for the drain
 	// to time out is distinguishable from a prompt one.
 	helperDrainTimeout = 30 * time.Second
+	// publicListenerClosedLine is the helper line printed after its public
+	// listener closed.
+	publicListenerClosedLine = "public_listener_closed"
 )
 
 var errPublicAccept = errors.New("public accept failed permanently")
@@ -64,7 +67,15 @@ func TestSignalHelperProcess(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	listener := newTestListener(t)
+	// The innermost public listener reports its closure, so the parent probes
+	// the port only after the close and never races it (see
+	// waitForListenerClosure). The other wrappers close through it.
+	closing := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
+	go func() {
+		<-closing.closed
+		fmt.Println(publicListenerClosedLine)
+	}()
+	var listener net.Listener = closing
 	metricsListener := newTestListener(t)
 	releaseRequest := make(chan struct{})
 	worker := func(ctx context.Context) { <-ctx.Done() }
@@ -381,22 +392,23 @@ func (h *helperProcess) finished() bool {
 	}
 }
 
+// waitForListenerClosure waits until the helper closed its public listener and
+// checks that the port then refuses connections. Shutdown logs
+// server_shutdown_started before it closes the listeners. A probe that polled
+// the port in that window could complete its handshake into the accept queue
+// of the listener just before the close, and the close then resets that
+// connection, so the probe dials only after the helper reported the close.
 func (h *helperProcess) waitForListenerClosure() {
 	h.t.Helper()
-	// Shutdown logs server_shutdown_started before closing its listeners.
-	deadline := time.Now().Add(5 * time.Second)
-	dialer := net.Dialer{Deadline: deadline, Timeout: listenerProbeTimeout}
-	for time.Now().Before(deadline) {
-		refused, err := probeTCPRefusal(h.addr, dialer.Dial)
-		if err != nil {
-			h.t.Fatalf("%v; helper output:\n%s", err, h.out.String())
-		}
-		if refused {
-			return
-		}
-		time.Sleep(min(10*time.Millisecond, time.Until(deadline)))
+	h.waitForLine(publicListenerClosedLine)
+	dialer := net.Dialer{Timeout: listenerProbeTimeout}
+	refused, err := probeTCPRefusal(h.addr, dialer.Dial)
+	if err != nil {
+		h.t.Fatalf("%v; helper output:\n%s", err, h.out.String())
 	}
-	h.t.Fatalf("helper listener at %s still accepts connections after shutdown started; output:\n%s", h.addr, h.out.String())
+	if !refused {
+		h.t.Fatalf("helper listener at %s still accepts connections after it closed; output:\n%s", h.addr, h.out.String())
+	}
 }
 
 // getAsync starts a GET and delivers the status code, or -1 on a client error.

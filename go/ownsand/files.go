@@ -705,14 +705,31 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 		var res *ownsandv1.WriteFileResponse
 		authErr := false
 		if sess != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
+			// Routing may use the rest of the recovery window. Check before
+			// starting the write, which has its own independent deadline.
+			if rec.expired() {
+				return nil, op.dpErr(rec.deadlineErr())
+			}
 			res, err = op.p2pAttempt(ctx, sess, req)
 		} else {
 			res, authErr, err = op.relayAttempt(ctx, req, rec)
 		}
 		if err == nil {
+			if res.GetWriteId() != req.GetWriteId() {
+				return nil, op.dpErr(errors.New("ownsand: write result ID does not match the request write ID"))
+			}
 			return res, nil
 		}
 		if sess != nil && s.dp.handleSessionError(sess, err) {
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
+			}
+			if isRoutineSessionEnd(err) && rec.expired() {
+				return nil, op.dpErr(rec.deadlineErr())
+			}
 			sessionErrors++
 			if sessionErrors > 5 {
 				return nil, op.dpErr(err)
