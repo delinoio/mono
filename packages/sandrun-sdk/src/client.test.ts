@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setImmediate as nextMacrotask } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rstest, test } from "@rstest/core";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
@@ -575,17 +576,32 @@ describe("error mapping", () => {
     },
   );
 
-  test.each(["unary", "stream"])(
-    "redacts aggregate transport diagnostics during a %s call",
-    async (kind) => {
+  test.each([
+    ["unary", "local"],
+    ["stream", "local"],
+    ["unary", "foreign"],
+    ["stream", "foreign"],
+  ])(
+    "redacts aggregate transport diagnostics during a %s call from a %s realm",
+    async (kind, realm) => {
       const token = "secret-aggregate-token";
       const original = ` \t${token}\r\n`;
-      const failure = new AggregateError(
+      const constructors =
+        realm === "local"
+          ? { Error, AggregateError }
+          : (runInNewContext("({ Error, AggregateError })") as {
+              Error: ErrorConstructor;
+              AggregateError: AggregateErrorConstructor;
+            });
+      const clean = new constructors.Error("clean diagnostic");
+      const failure = new constructors.AggregateError(
         [
-          new Error(`dial failed with Bearer ${token}`),
+          new constructors.Error(`dial failed with Bearer ${token}`),
           `original: ${original}`,
+          clean,
         ],
-        "fetch failed",
+        `fetch failed with ${original}`,
+        { cause: new constructors.Error(`fallback: ${token}`) },
       );
       const client = new SandRunClient({
         origin: FAKE_ORIGIN,
@@ -625,13 +641,17 @@ describe("error mapping", () => {
       const aggregate = (
         kind === "unary" ? cause.cause : cause
       ) as AggregateError;
-      expect(aggregate).toBeInstanceOf(AggregateError);
-      expect(aggregate.errors).toHaveLength(2);
-      const [dial, echo] = aggregate.errors;
-      expect(dial).toBeInstanceOf(Error);
+      expect(aggregate).toBeInstanceOf(constructors.AggregateError);
+      expect(aggregate.message).toBe("fetch failed with [redacted]");
+      expect(aggregate.stack).not.toContain(token);
+      expect((aggregate.cause as Error).message).toBe("fallback: [redacted]");
+      expect(aggregate.errors).toHaveLength(3);
+      const [dial, echo, cleanEntry] = aggregate.errors;
+      expect(dial).toBeInstanceOf(constructors.Error);
       expect(dial.message).toBe("dial failed with Bearer [redacted]");
       expect(dial.stack).not.toContain(token);
       expect(echo).toBe("original: [redacted]");
+      expect(cleanEntry).toBe(clean);
     },
   );
 
