@@ -300,7 +300,7 @@
   "common.column.request": "リクエスト",
   "common.column.priority": "優先度",
   "requests.title": "リクエスト",
-  "requests.description": "各リクエストは、GitHub Actions ジョブ、エージェントセッション、開発セッションのいずれか 1 件に対応します。待機中のリクエストは先頭にキューの順番で表示されます。",
+  "requests.description": "各リクエストは、GitHub Actions ジョブ、エージェントセッション、開発セッションのいずれか 1 件に対応します。アクティブなリクエストは、優先度の高い順に表示されます。同じ優先度では、キューに入った時刻が早いものから表示されます。終了済みのリクエストを表示すると、その後に終了した時刻が新しい順で並びます。",
   "requests.filter.allKinds": "すべての種類",
   "requests.filter.showEnded": "終了したリクエストを表示",
   "requests.loading": "リクエストを読み込み中",

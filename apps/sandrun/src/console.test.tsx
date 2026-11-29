@@ -5905,6 +5905,11 @@ describe("work", () => {
   test("shows active requests in queue order and can include ended requests", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
     const table = await screen.findByRole("table", { name: "Requests" });
+    expect(
+      screen.getByText(
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+      ),
+    ).toBeTruthy();
     const requestIds = (table: HTMLElement) =>
       within(table)
         .getAllByRole("row")

@@ -2552,16 +2552,41 @@ describe("requests", () => {
     browser,
     screen,
   }) => {
+    await browser.setViewport({ width: 1280, height: 900 });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/requests`);
+
+    await expect(
+      screen.getByText(
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        { exact: true },
+      ),
+    ).toBeVisible();
 
     const table = screen.getByRole("table", "Requests");
     const endedRequest = screen.getByText("acme-robotics/site · deploy", {
       exact: true,
     });
+    const sources = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:nth-child(4)',
+          ),
+          (cell) => cell.textContent,
+        ),
+      );
+    const activeSources = [
+      "acme-robotics/firmware · build (ubuntu)",
+      "acme-robotics/firmware · test (ubuntu)",
+      "sess_codex_4711",
+      "—",
+    ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    expect(await sources()).toEqual(activeSources);
+    await app.screenshot("requests-active-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("deploy");
     const queuedJob = table
@@ -2579,21 +2604,11 @@ describe("requests", () => {
     await expect(
       endedJob.getByRole("cell", "3 min", { exact: true }),
     ).toBeVisible();
-    const sources = await browser.evaluate(() =>
-      Array.from(
-        document.querySelectorAll(
-          'table[aria-label="Requests"] tbody td:nth-child(4)',
-        ),
-        (cell) => cell.textContent,
-      ),
-    );
-    expect(sources).toEqual([
-      "acme-robotics/firmware · build (ubuntu)",
-      "acme-robotics/firmware · test (ubuntu)",
-      "sess_codex_4711",
-      "—",
+    expect(await sources()).toEqual([
+      ...activeSources,
       "acme-robotics/site · deploy",
     ]);
+    await app.screenshot("requests-active-and-ended-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();

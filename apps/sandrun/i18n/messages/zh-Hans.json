@@ -300,7 +300,7 @@
   "common.column.request": "请求",
   "common.column.priority": "优先级",
   "requests.title": "请求",
-  "requests.description": "每个请求对应一个 GitHub Actions 作业、代理会话或开发会话。等待中的请求优先显示，并按排队顺序排列。",
+  "requests.description": "每个请求对应一个 GitHub Actions 作业、代理会话或开发会话。活跃请求按优先级从高到低排列，优先级相同的请求按入队时间从早到晚排列。如果显示已结束的请求，它们会排在活跃请求之后，按结束时间从近到远排列。",
   "requests.filter.allKinds": "所有类型",
   "requests.filter.showEnded": "显示已结束的请求",
   "requests.loading": "正在加载请求",
