@@ -806,8 +806,8 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	r.flushForPause(ctx, v)
-	return r.pauseVM(ctx, v)
+	return pauseAfterFlush(ctx, func() { r.flushForPause(ctx, v) },
+		func() error { return r.pauseVM(ctx, ctx, v) })
 }
 
 func (r *Runtime) flushForPause(ctx context.Context, v *vm) {
@@ -816,15 +816,15 @@ func (r *Runtime) flushForPause(ctx context.Context, v *vm) {
 	}
 }
 
-func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
+func (r *Runtime) pauseVM(admissionCtx, waitCtx context.Context, v *vm) error {
 	machine, _, err := v.current()
 	if err != nil {
 		return err
 	}
-	if err := machine.Pause(); err != nil {
-		return fmt.Errorf("vzrt: pause: %w", err)
+	if err := submitPause(admissionCtx, machine.Pause); err != nil {
+		return err
 	}
-	if err := waitState(ctx, machine.State, vz.VirtualMachineStatePaused); err != nil {
+	if err := waitState(waitCtx, machine.State, vz.VirtualMachineStatePaused); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -884,7 +884,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 			// the VM even if the channel closes during the native transition.
 			pauseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 			defer cancel()
-			return r.pauseVM(pauseCtx, v)
+			return r.pauseVM(ctx, pauseCtx, v)
 		},
 		func() error {
 			// Recover the source even when the snapshot context has ended.
