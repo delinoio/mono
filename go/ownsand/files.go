@@ -301,7 +301,7 @@ func (op *readOp) p2pAttempt(ctx context.Context, sess *p2pSession) readAttempt 
 	}
 	defer st.close()
 	for {
-		f, err := st.recv(ctx)
+		f, err := st.recvUntilHandleClose(ctx, op.s.dp.done)
 		if err != nil {
 			at.err = err
 			return at
@@ -784,7 +784,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 	}
 	defer st.close()
 	for {
-		f, err := st.recv(actx)
+		f, err := st.recvUntilHandleClose(actx, op.s.dp.done)
 		if err != nil {
 			return nil, attemptErr(err)
 		}
