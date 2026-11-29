@@ -557,6 +557,43 @@ describe("devices", () => {
     await expect(screen.getByRole("button", "Remove device")).toBeVisible();
   });
 
+  test("keeps the saved vCPU limit when the console language changes", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
+
+    const englishVcpu = screen.getByLabel("vCPU limit");
+    await englishVcpu.fill("1001");
+    await screen.getByRole("button", "Save limits").tap();
+    await expect(
+      screen.getByText("The device limits are saved."),
+    ).toBeVisible();
+    await expect(englishVcpu).toHaveValue("1,001");
+
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Deutsch").tap();
+    const germanVcpu = screen.getByLabel("vCPU-Limit", { exact: true });
+    await expect(germanVcpu).toHaveValue("1.001");
+    await app.screenshot("device-vcpu-limit-in-german");
+
+    await trackResourceMutation(browser, "ReplaceDeviceLimits");
+    await screen.getByLabel("Arbeitsspeicherlimit (MiB)").fill("4096");
+    await screen.getByRole("button", "Limits speichern").tap();
+    await expect(
+      screen.getByText("Die Gerätelimits wurden gespeichert."),
+    ).toBeVisible();
+
+    const writes = await resourceWrites(browser);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.limits?.vcpuCount).toBe(1001);
+    expect(writes[0]?.limits?.memoryMib).toBe("4096");
+    await expect(germanVcpu).toHaveValue("1.001");
+  });
+
   test("rejects a fractional device vCPU limit on Enter and after blur", async ({
     app,
     screen,
