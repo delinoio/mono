@@ -18,11 +18,12 @@ import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type Invitation,
+  type Member,
   ListInvitationsResponseSchema,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
@@ -49,6 +50,10 @@ import { displayName, useMembers } from "../members.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
+function memberIdentity(member: Member, name: string): string {
+  return name === member.userId ? name : `${name} (${member.userId})`;
+}
+
 /** Route `members`: members, roles, leaving and invitations. */
 export function MembersPage() {
   const { lang, t } = useI18n();
@@ -61,6 +66,17 @@ export function MembersPage() {
   const refresh = () =>
     invalidateServices(queryClient, MemberService, OrganizationService);
   const roster = useMembers(organizationId);
+  const rosterLabelId = useId();
+  const repeatedNames = useMemo(() => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const member of roster.members) {
+      const name = displayName(member);
+      if (seen.has(name)) repeated.add(name);
+      seen.add(name);
+    }
+    return repeated;
+  }, [roster.members]);
   const updateRole = useMutation(MemberService.method.updateMemberRole, {
     onSuccess: refresh,
   });
@@ -101,13 +117,18 @@ export function MembersPage() {
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <MemberListStatus roster={roster}>
         <ul className="list" aria-label={t("members.title")}>
-          {roster.members.map((m) => {
+          {roster.members.map((m, index) => {
+            const name = displayName(m);
+            const repeated = repeatedNames.has(name);
+            const identity = repeated ? memberIdentity(m, name) : name;
+            const identityId = `${rosterLabelId}-member-${index}`;
+            const removeLabelId = `${identityId}-remove`;
             const manageable = canManageMember(role, userId, m);
             return (
-              <li key={m.userId} className="list-row">
+              <li key={m.userId} className="list-row member-row">
                 <div className="list-main">
                   <span className="list-title">
-                    {displayName(m)}
+                    <span id={identityId}>{identity}</span>
                     {m.userId === userId ? (
                       <span className="muted"> {t("common.you")}</span>
                     ) : null}
@@ -121,7 +142,7 @@ export function MembersPage() {
                 {manageable ? (
                   <div className="list-actions">
                     <Select
-                      label={t("members.roleOf", { name: displayName(m) })}
+                      label={t("members.roleOf", { name: identity })}
                       value={String(m.role)}
                       onValueChange={async (v) => {
                         if (v === null || Number(v) === m.role) return;
@@ -147,9 +168,12 @@ export function MembersPage() {
                     <Button
                       variant={ButtonVariant.Danger}
                       size={ButtonSize.Small}
+                      aria-labelledby={
+                        repeated ? `${removeLabelId} ${identityId}` : undefined
+                      }
                       onClick={() => setRemovingUserId(m.userId)}
                     >
-                      {t("members.remove")}
+                      <span id={removeLabelId}>{t("members.remove")}</span>
                     </Button>
                   </div>
                 ) : (
@@ -170,7 +194,7 @@ export function MembersPage() {
         }}
         title={t("members.removeDialog.title", {
           name: selectedMember
-            ? displayName(selectedMember)
+            ? memberIdentity(selectedMember, displayName(selectedMember))
             : (removingUserId ?? ""),
         })}
         description={t("members.removeDialog.description")}

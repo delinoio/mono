@@ -37,6 +37,10 @@ import {
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
+  MEMBER_IDENTITY_FIXTURE,
+  memberIdentityFixture,
+} from "./member-identity-fixture.ts";
+import {
   MEMBER_REMOVAL_FIXTURE,
   memberRemovalFixture,
 } from "./member-removal-fixture.ts";
@@ -123,6 +127,16 @@ declare global {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  const memberIdentityMode = sessionStorage.getItem(MEMBER_IDENTITY_FIXTURE);
+  if (memberIdentityMode !== null) {
+    const { transport, ...fixture } = memberIdentityFixture(
+      createSettingsMock({ ...options, fillAcmeRoster: false }),
+      memberIdentityMode === "hold",
+    );
+    window.sandrunMemberIdentity = fixture;
+    return transport;
+  }
+
   const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);
   if (memberRemovalMode === "success" || memberRemovalMode === "rejected") {
     const { transport, ...fixture } = memberRemovalFixture(

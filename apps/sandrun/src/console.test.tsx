@@ -894,7 +894,9 @@ describe("member removal confirmation", () => {
       },
     });
     await click(await screen.findByRole("button", { name: "Remove" }));
-    await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+    await screen.findByRole("alertdialog", {
+      name: "Remove Target Member (fixture-target)?",
+    });
     return { fixture, queryClient, remove };
   }
 
@@ -931,7 +933,9 @@ describe("member removal confirmation", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(remove).not.toHaveBeenCalled();
       await click(open);
-      await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+      await screen.findByRole("alertdialog", {
+        name: "Remove Target Member (fixture-target)?",
+      });
     },
   );
 
@@ -954,7 +958,7 @@ describe("member removal confirmation", () => {
     fixture.nextPageToken = "";
     await refetch(queryClient);
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Remove Renamed Member?",
+      name: "Remove Renamed Member (fixture-target)?",
     });
     const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
       name: "Remove member",
