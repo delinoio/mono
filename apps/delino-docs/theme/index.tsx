@@ -3,15 +3,17 @@
 // order of the theme and Rspress styles does not change.
 import "./index.css";
 import "./search-button.css";
-import { forwardRef, type ComponentProps } from "react";
+import { forwardRef, useLayoutEffect, type ComponentProps } from "react";
 import { useI18n, useLang, usePage } from "@rspress/core/runtime";
 import {
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
   SearchButton as BaseSearchButton,
+  SearchPanel as BaseSearchPanel,
   IconSearch,
   SvgWrapper,
   type SearchButtonProps,
+  type SearchPanelProps,
 } from "@rspress/core/theme-original";
 import { localizeCrossSiteHref } from "./cross-site-link";
 
@@ -46,6 +48,24 @@ export function SearchButton({ setFocused }: SearchButtonProps) {
 export function LlmsHint() {
   const { page } = usePage();
   return page?.pageType === "404" ? null : <BaseLlmsHint />;
+}
+
+export function SearchPanel(props: SearchPanelProps) {
+  const t = useI18n();
+  const searchLabel = t("searchPlaceholderText");
+  const { focused } = props;
+
+  useLayoutEffect(() => {
+    if (!focused) return;
+
+    // Rspress 2.1.3 gives its portal input a fixed accessible name.
+    // Remove this override when the default panel localizes the name.
+    document
+      .querySelector(".rp-search-panel__mask input.rp-search-panel__input")
+      ?.setAttribute("aria-label", searchLabel);
+  }, [focused, searchLabel]);
+
+  return <BaseSearchPanel {...props} />;
 }
 
 // Links to Delino Site keep the language of the current page. The default
