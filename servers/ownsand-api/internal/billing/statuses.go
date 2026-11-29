@@ -404,6 +404,9 @@ func (s *Statuses) Advance(ctx context.Context) error {
 // retries after the organization is deleted. It reads the clock after the
 // pending row lock so it checks the latest retry time and unlink guards.
 func (s *Statuses) UnlinkPending(ctx context.Context, orgID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
@@ -544,6 +547,9 @@ func (s *Statuses) UnlinkPendingTx(ctx context.Context, tx pgx.Tx, orgID string,
 
 // callUnlink bounds the upstream call used by the cleanup and owner paths.
 func (s *Statuses) callUnlink(ctx context.Context, orgID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.client == nil {
 		return ErrReportingDisabled
 	}
