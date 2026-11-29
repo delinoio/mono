@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Replaces the container of one server on the shared DigitalOcean Droplet.
-# `deploy-targets.sh servers` runs this script on the Droplet as the `deploy`
+# Replaces the container of one server on the shared VPS.
+# `deploy-targets.sh servers` runs this script on the VPS as the `deploy`
 # user over SSH, with the script on standard input:
 #
-#   ssh <droplet> bash -s -- <service> <image> <port> <hostname> \
-#     <upstream-protocol> <udp-ports> < droplet-deploy.sh
+#   ssh <vps> bash -s -- <service> <image> <port> <hostname> \
+#     <upstream-protocol> <udp-ports> < vps-deploy.sh
 #
 # A maintainer rolls a service back with the same command, the image of the
 # previous deployment (`/srv/delino/state/<service>.previous`) and the other
@@ -80,7 +80,7 @@
 # ever remove a container that this run created.
 #
 # Arguments:
-#   service   Droplet service name: container name prefix, label value and
+#   service   VPS service name: container name prefix, label value and
 #             env file name. A deployment by an earlier version of this
 #             script also used it as the network alias of the reverse proxy
 #             upstream; the first deployment with this version switches the
@@ -93,38 +93,38 @@
 #             protocol from the reverse proxy to the container: `http1`
 #             (HTTP/1.1) or `h2c` (HTTP/2 without TLS, for bidirectional
 #             streams).
-#   udp-ports UDP ports that the Droplet publishes on the same host ports, as
+#   udp-ports UDP ports that the VPS publishes on the same host ports, as
 #             a comma-separated list, or `none`.
 #
-# Environment (defaults match `scripts/droplet/provision.sh`):
-#   DROPLET_ROOT            state directory (default /srv/delino).
-#   DROPLET_NETWORK         Docker network of the proxy and the servers
+# Environment (defaults match `scripts/vps/provision.sh`):
+#   VPS_ROOT            state directory (default /srv/delino).
+#   VPS_NETWORK         Docker network of the proxy and the servers
 #                           (default delino).
-#   DROPLET_PROXY           reverse proxy container name (default caddy).
-#   DROPLET_ID_SOURCE       file that yields a fresh UUID on every read (default
+#   VPS_PROXY           reverse proxy container name (default caddy).
+#   VPS_ID_SOURCE       file that yields a fresh UUID on every read (default
 #                           /proc/sys/kernel/random/uuid). Tests replace it.
-#   DROPLET_HEALTH_TIMEOUT  whole decimal seconds to wait for the health check,
+#   VPS_HEALTH_TIMEOUT  whole decimal seconds to wait for the health check,
 #                           from 0 to 9223372036 (unset or empty: 120).
 #                           Inspections, probes and retries share this deadline.
 #                           The check under the proxy lock has one attempt and
 #                           a separate deadline capped at five seconds.
-#   DROPLET_STOP_TIMEOUT    seconds between SIGTERM and SIGKILL. Accounts API
+#   VPS_STOP_TIMEOUT    seconds between SIGTERM and SIGKILL. Accounts API
 #                           defaults to 60 and SandRun API defaults to 80 for
 #                           outgoing containers and failed replacements.
 #                           Overrides for these services accept whole decimal
 #                           seconds from the service default to 9223372036.
 #                           Other services default to 30 for outgoing containers.
-#   DROPLET_LOCK_TIMEOUT    seconds to wait for a running deployment of the
+#   VPS_LOCK_TIMEOUT    seconds to wait for a running deployment of the
 #                           same service to finish before the script gives up
 #                           without a change (default 600).
-#   DROPLET_PROXY_LOCK_TIMEOUT
+#   VPS_PROXY_LOCK_TIMEOUT
 #                           seconds to wait for another service to finish its
 #                           route change and proxy reload before the script
 #                           gives up without changing the route (default: the
-#                           value of DROPLET_LOCK_TIMEOUT).
-#   DROPLET_ACCOUNTS_CAP_CUTOVER
+#                           value of VPS_LOCK_TIMEOUT).
+#   VPS_ACCOUNTS_CAP_CUTOVER
 #                           set to drain for the one-time Accounts API drain.
-#   DROPLET_ACCOUNTS_CAP_SAFE_MONTH
+#   VPS_ACCOUNTS_CAP_SAFE_MONTH
 #                           UTC YYYY-MM approved after reviewing claim history
 #                           following a completed drain. See the workflow contract.
 set -euo pipefail
@@ -135,15 +135,15 @@ set -euo pipefail
 # the script.
 main() {
   if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
-    echo "::error::droplet-deploy.sh needs Bash 4.4 or newer, not $BASH_VERSION." >&2
+    echo "::error::vps-deploy.sh needs Bash 4.4 or newer, not $BASH_VERSION." >&2
     exit 2
   fi
   if ! command -v flock > /dev/null; then
-    echo "::error::droplet-deploy.sh needs flock (util-linux) for the deployment lock." >&2
+    echo "::error::vps-deploy.sh needs flock (util-linux) for the deployment lock." >&2
     exit 2
   fi
   if (( $# != 6 )); then
-    echo "usage: droplet-deploy.sh <service> <image> <port> <hostname> <upstream-protocol> <udp-ports>" >&2
+    echo "usage: vps-deploy.sh <service> <image> <port> <hostname> <upstream-protocol> <udp-ports>" >&2
     exit 2
   fi
   local service="$1" image="$2" port="$3" hostname="$4" protocol="$5" udp_ports="$6"
@@ -188,18 +188,18 @@ main() {
     done
   fi
 
-  local root="${DROPLET_ROOT:-/srv/delino}"
-  local network="${DROPLET_NETWORK:-delino}"
-  local proxy="${DROPLET_PROXY:-caddy}"
-  local health_timeout="${DROPLET_HEALTH_TIMEOUT:-120}"
+  local root="${VPS_ROOT:-/srv/delino}"
+  local network="${VPS_NETWORK:-delino}"
+  local proxy="${VPS_PROXY:-caddy}"
+  local health_timeout="${VPS_HEALTH_TIMEOUT:-120}"
   # Limit the capture before arithmetic and discard leading zeros so Bash
   # always reads the timeout as decimal.
   if [[ ! "$health_timeout" =~ ^0*([1-9][0-9]{0,9}|0)$ ]] ||
     (( BASH_REMATCH[1] > 9223372036 )); then
-    fail "DROPLET_HEALTH_TIMEOUT must be a whole number of seconds from 0 to 9223372036."
+    fail "VPS_HEALTH_TIMEOUT must be a whole number of seconds from 0 to 9223372036."
   fi
   health_timeout="${BASH_REMATCH[1]}"
-  local stop_timeout="${DROPLET_STOP_TIMEOUT:-30}"
+  local stop_timeout="${VPS_STOP_TIMEOUT:-30}"
   local replacement_stop_timeout=""
   local minimum_stop_timeout=""
   case "$service" in
@@ -207,25 +207,25 @@ main() {
     sandrun-api) minimum_stop_timeout=80 ;;
   esac
   if [[ -n "$minimum_stop_timeout" ]]; then
-    stop_timeout="${DROPLET_STOP_TIMEOUT-$minimum_stop_timeout}"
+    stop_timeout="${VPS_STOP_TIMEOUT-$minimum_stop_timeout}"
     # Capture decimal digits without leading zeros for Bash and Docker. The
     # upper bound keeps Docker's conversion to a nanosecond duration in range.
     if [[ ! "$stop_timeout" =~ ^0*([1-9][0-9]{0,9})$ ]] ||
       (( BASH_REMATCH[1] < minimum_stop_timeout || BASH_REMATCH[1] > 9223372036 )); then
-      fail "DROPLET_STOP_TIMEOUT for $service must be a whole number of seconds from $minimum_stop_timeout to 9223372036."
+      fail "VPS_STOP_TIMEOUT for $service must be a whole number of seconds from $minimum_stop_timeout to 9223372036."
     fi
     stop_timeout="${BASH_REMATCH[1]}"
     replacement_stop_timeout="$stop_timeout"
   fi
   if ! command -v timeout > /dev/null || [[ ! -r /proc/uptime ]]; then
-    fail "droplet-deploy.sh needs GNU coreutils timeout and /proc/uptime for the health-check deadline."
+    fail "vps-deploy.sh needs GNU coreutils timeout and /proc/uptime for the health-check deadline."
   fi
   if ! command -v python3 > /dev/null; then
-    fail "droplet-deploy.sh needs python3 to read the active proxy configuration."
+    fail "vps-deploy.sh needs python3 to read the active proxy configuration."
   fi
-  local lock_timeout="${DROPLET_LOCK_TIMEOUT:-600}"
-  local proxy_lock_timeout="${DROPLET_PROXY_LOCK_TIMEOUT:-$lock_timeout}"
-  local id_source="${DROPLET_ID_SOURCE:-/proc/sys/kernel/random/uuid}"
+  local lock_timeout="${VPS_LOCK_TIMEOUT:-600}"
+  local proxy_lock_timeout="${VPS_PROXY_LOCK_TIMEOUT:-$lock_timeout}"
+  local id_source="${VPS_ID_SOURCE:-/proc/sys/kernel/random/uuid}"
   local env_file="$root/env/$service.env"
   local site="$root/caddy/sites/$service.caddy"
   local state="$root/state/$service"
@@ -241,7 +241,7 @@ main() {
 
   # One deployment of a service at a time. A deployment from the workflow and
   # a rollback that a maintainer runs by hand both run this script on the
-  # Droplet, so they take the same lock. Without it, one run could stop and
+  # VPS, so they take the same lock. Without it, one run could stop and
   # remove the container that the route of the other run names, and both runs
   # would write the same route staging and backup files. The lock belongs to
   # the open file description of the file descriptor below and the kernel
@@ -510,7 +510,7 @@ main() {
     fi
     echo "Remove the previous image $old_image"
     if ! docker image rm "$old_image" > /dev/null; then
-      echo "docker image rm failed for the previous image $old_image; it stays on the Droplet." >&2
+      echo "docker image rm failed for the previous image $old_image; it stays on the VPS." >&2
     fi
   done
   # Removes images that no container uses any more and that are dangling. A
@@ -702,7 +702,7 @@ accounts_cap_cutover() {
   local state="$1" image="$2" stop_timeout="$3"
   shift 3
   local path="$state.cap-accounting" allowlist="$state.cap-compatible-images"
-  local mode="${DROPLET_ACCOUNTS_CAP_CUTOVER:-}" safe_month="${DROPLET_ACCOUNTS_CAP_SAFE_MONTH:-}"
+  local mode="${VPS_ACCOUNTS_CAP_CUTOVER:-}" safe_month="${VPS_ACCOUNTS_CAP_SAFE_MONTH:-}"
   local month_pattern='[0-9]{4}-(0[1-9]|1[0-2])' status="" id reference image_id inventory month
   if [[ -e "$path" || -L "$path" ]]; then
     if [[ ! -f "$path" || -L "$path" ]] || ! status="$(cat "$path")" ||
@@ -736,7 +736,7 @@ accounts_cap_cutover() {
     echo "Accounts API containers drained in $month UTC. Deploy after the next UTC month begins or after reviewing this month's claims."
     exit 0
   fi
-  [[ -z "$mode" ]] || fail "DROPLET_ACCOUNTS_CAP_CUTOVER must be unset or drain."
+  [[ -z "$mode" ]] || fail "VPS_ACCOUNTS_CAP_CUTOVER must be unset or drain."
 
   case "$status" in
     draining)
@@ -1070,14 +1070,14 @@ write_route() {
   # bidirectional streams stay HTTP/2 from end to end. The route sets no
   # stream timeout, and a reload keeps the streams of the previous
   # configuration open. The server-wide 1-minute `read_body_idle` and
-  # `write_idle` defaults of Caddy still apply (see the Droplet section of
+  # `write_idle` defaults of Caddy still apply (see the VPS section of
   # docs/repository-workflow-contract.md).
   local -a transport=()
   if [[ "$protocol" == h2c ]]; then
     transport=("		transport http {" "			versions h2c" "		}")
   fi
   route="$(printf '%s\n' \
-    "# Written by scripts/ci/droplet-deploy.sh for $service. Do not edit." \
+    "# Written by scripts/ci/vps-deploy.sh for $service. Do not edit." \
     "$hostname {" \
     "	reverse_proxy $upstream:$port {" \
     "		lb_try_duration 10s" \
