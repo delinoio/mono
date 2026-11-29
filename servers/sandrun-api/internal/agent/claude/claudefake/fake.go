@@ -10,6 +10,7 @@ package claudefake
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,10 +21,17 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 )
 
+type workOrderFile interface {
+	io.StringWriter
+	io.Closer
+	Name() string
+}
+
 // Fake is the fake orchestrator starter.
 type Fake struct {
-	t   testing.TB
-	dir string
+	t               testing.TB
+	createWorkOrder func() (workOrderFile, error)
+	runHook         func(func(string) string, string, io.Writer) int
 
 	mu       sync.Mutex
 	procs    []*Proc
@@ -32,7 +40,14 @@ type Fake struct {
 
 // New returns a fake. Work order files go to a test directory.
 func New(t testing.TB) *Fake {
-	return &Fake{t: t, dir: t.TempDir()}
+	dir := t.TempDir()
+	return &Fake{
+		t: t,
+		createWorkOrder: func() (workOrderFile, error) {
+			return os.CreateTemp(dir, "work-order-")
+		},
+		runHook: claude.RunHook,
+	}
 }
 
 // FailStarts makes the next n starts fail.
@@ -168,19 +183,48 @@ type Spawn struct {
 // orchestrator environment, because the documentation does not state that
 // the orchestrator passes it on. It returns the exit code and stderr.
 func (p *Proc) Spawn(s Spawn) (int, string) {
+	p.f.t.Helper()
 	env := map[string]string{"CLAUDE_RUNNER_ORDER_ID": s.OrderID, "CLAUDE_RUNNER_SESSION_ID": s.SessionID, "CLAUDE_RUNNER_SPAWN_REASON": s.Reason,
 		"CLAUDE_RUNNER_ATTEMPT": "1", "CLAUDE_RUNNER_POOL_ID": "ccpool_test", "CLAUDE_RUNNER_ACCOUNT_EMAIL": "dev@example.com"}
 	if !s.NoWorkOrderFile {
-		f, err := os.CreateTemp(p.f.dir, "work-order-")
+		f, err := p.f.createWorkOrder()
 		if err != nil {
-			p.f.t.Fatal(err)
+			p.f.t.Fatalf("create temporary work-order file: %s", workOrderIOCause(err))
 		}
-		_, _ = f.WriteString(s.WorkOrder)
-		_ = f.Close()
-		defer os.Remove(f.Name())
-		env["CLAUDE_RUNNER_WORK_ORDER_FILE"] = f.Name()
+		path := f.Name()
+		defer os.Remove(path)
+
+		n, writeErr := f.WriteString(s.WorkOrder)
+		closeErr := f.Close()
+		if writeErr == nil && n != len(s.WorkOrder) {
+			writeErr = io.ErrShortWrite
+		}
+		if writeErr != nil {
+			p.f.t.Fatalf("write temporary work-order file: %s", workOrderIOCause(writeErr))
+		}
+		if closeErr != nil {
+			p.f.t.Fatalf("close temporary work-order file: %s", workOrderIOCause(closeErr))
+		}
+		env["CLAUDE_RUNNER_WORK_ORDER_FILE"] = path
 	}
 	var stderr bytes.Buffer
-	code := claude.RunHook(func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName), &stderr)
+	code := p.f.runHook(func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName), &stderr)
 	return code, stderr.String()
+}
+
+// workOrderIOCause omits paths and free-form error text from fixture diagnostics.
+func workOrderIOCause(err error) string {
+	var errno syscall.Errno
+	switch {
+	case errors.As(err, &errno):
+		return errno.Error()
+	case errors.Is(err, io.ErrShortWrite):
+		return io.ErrShortWrite.Error()
+	case errors.Is(err, os.ErrClosed):
+		return os.ErrClosed.Error()
+	case errors.Is(err, os.ErrInvalid):
+		return os.ErrInvalid.Error()
+	default:
+		return "I/O error"
+	}
 }
