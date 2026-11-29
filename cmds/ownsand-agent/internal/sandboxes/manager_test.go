@@ -195,8 +195,12 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 		<-r.snapBlock
 	}
 	capture := func() (vmruntime.SnapshotInfo, error) {
-		os.MkdirAll(dir, 0o700)
-		os.WriteFile(filepath.Join(dir, "disk"), []byte("disk"), 0o600)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return vmruntime.SnapshotInfo{}, fmt.Errorf("create fake snapshot directory: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "disk"), []byte("disk"), 0o600); err != nil {
+			return vmruntime.SnapshotInfo{}, fmt.Errorf("write fake snapshot disk: %w", err)
+		}
 		r.mu.Lock()
 		snapshotErr, sourceState := r.snapshotErr, r.snapshotSourceState
 		r.mu.Unlock()
@@ -3196,6 +3200,17 @@ func TestPauseResumeAndSnapshot(t *testing.T) {
 	if err != nil || snap.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY || snap.GetResources().GetVcpuCount() != 1 {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
+	dir, err := e.st.SnapshotDir(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := os.ReadFile(filepath.Join(dir, contentDir, "disk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(disk) != "disk" || snap.GetSizeBytes() != 4 {
+		t.Fatalf("snapshot disk = %q, reported size = %d, want four-byte disk", disk, snap.GetSizeBytes())
+	}
 	e.clk.Advance(time.Hour)
 	en, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
 	if err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || !en.GetIdleDeadline().AsTime().After(e.clk.Now()) {
@@ -3214,6 +3229,70 @@ func TestPauseResumeAndSnapshot(t *testing.T) {
 	}
 	if report := e.m.StateReport(2, nil); len(report.GetSnapshots()) != 1 {
 		t.Fatal("snapshot missing from the state report")
+	}
+}
+
+func TestSnapshotFilesystemErrorNeverYieldsReady(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		blockCapture func(string) error
+		logError     string
+	}{
+		{
+			name: "directory creation",
+			blockCapture: func(dir string) error {
+				return os.WriteFile(dir, []byte("blocks directory creation"), 0o600)
+			},
+			logError: "create fake snapshot directory: mkdir ",
+		},
+		{
+			name: "disk write",
+			blockCapture: func(dir string) error {
+				return os.MkdirAll(filepath.Join(dir, "disk"), 0o700)
+			},
+			logError: "write fake snapshot disk: open ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &lockedBuffer{}
+			e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			snapID, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := e.st.SnapshotDir(snapID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.rt.snapStarted = make(chan struct{})
+			e.rt.snapBlock = make(chan struct{})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			setupErr := make(chan error, 1)
+			go func() {
+				defer close(e.rt.snapBlock)
+				// The manager prepares its snapshot directory before the fake starts.
+				select {
+				case <-e.rt.snapStarted:
+					setupErr <- tc.blockCapture(filepath.Join(dir, contentDir))
+				case <-ctx.Done():
+				}
+			}()
+			entry, err := e.m.CreateSnapshot(ctx, &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			select {
+			case err := <-setupErr:
+				if err != nil {
+					t.Fatalf("prepare filesystem fixture: %v", err)
+				}
+			default:
+				t.Fatalf("snapshot returned before fixture setup: %v, %v", entry, err)
+			}
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+			if got := logs.String(); !strings.Contains(got, tc.logError) {
+				t.Fatalf("snapshot log does not include the filesystem failure %q: %s", tc.logError, got)
+			}
+		})
 	}
 }
 
