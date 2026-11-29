@@ -15,7 +15,7 @@ import {
   SessionNotOpenError,
 } from "./p2p/session.ts";
 import type { PeerConnectionConstructor } from "./p2p/webrtc.ts";
-import { type OperationContext, throwIfAborted } from "./relay/context.ts";
+import type { OperationContext } from "./relay/context.ts";
 
 /** One shared peer session setup and the callers that wait for it. */
 interface SessionSetup {
@@ -123,13 +123,13 @@ export class DataPathSelector {
     if (this.#onRelay) {
       return undefined;
     }
-    throwIfAborted(this.peerCloseSignal);
+    this.peerCloseSignal.throwIfAborted();
     const session = this.#session;
     const terminalError = session?.terminalError;
     if (session !== undefined && terminalError === undefined) {
       return session;
     }
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     // A partial send can stall after every affected operation has canceled.
     // Only live operations on that session report the stall as a peer failure.
     if (
@@ -282,7 +282,7 @@ export class DataPathSelector {
    * old session, and an automatic handle still moves to the relay.
    */
   peerFailed(cause: unknown, session?: PeerSession): void {
-    throwIfAborted(this.peerCloseSignal);
+    this.peerCloseSignal.throwIfAborted();
     if (session === undefined || this.#session === session) {
       this.#session?.close();
       this.#session = undefined;

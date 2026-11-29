@@ -11,7 +11,7 @@ import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
 import type { AuthorizeRelayResponse } from "@delino/ownsand-protos/v1/data_path_pb";
 import { resolveRelayOrigin } from "../connection.ts";
 import { LogEvent, safeLog } from "../logger.ts";
-import { type OperationContext, Timing, throwIfAborted } from "./context.ts";
+import { type OperationContext, Timing } from "./context.ts";
 import { backoffMs, FixedBudget, type RetryBudget } from "./recovery.ts";
 import { linkedController } from "./stream.ts";
 
@@ -162,7 +162,7 @@ export class GrantKeeper {
     const replacesGrantId = this.#lastGrantId;
     let lastError: unknown;
     for (let attempt = 0; ; attempt++) {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       // The attempt runs only for the time left in its window. A finite
       // bound is enforced with a timer and an abort controller, not with a
       // Connect timeout, so a response that never arrives ends the operation.
@@ -204,7 +204,7 @@ export class GrantKeeper {
         stop.abort();
         dispose();
         // The caller's cancellation wins over the window's deadline.
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         if (deadlineReached) {
           // Raised before classification: the abort must not be retried as
           // an interruption or converted to a Connect error.
@@ -229,7 +229,7 @@ export class GrantKeeper {
         dispose();
       }
 
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       // The reply can resume this attempt before the deadline callback runs.
       if (deadlineReached || (hasDeadline && budget.remainingMs() <= 0)) {
         throw this.#deadlineError(undefined);

@@ -58,10 +58,3 @@ export const Timing = {
    */
   dataChannelOpenMs: 10_000,
 } as const;
-
-/** Rejects when the signal is aborted. */
-export function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) {
-    throw signal.reason;
-  }
-}

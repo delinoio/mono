@@ -36,6 +36,20 @@ import { validateGuestPath } from "./validate.ts";
 const MIN = 60_000;
 
 describe("file read", () => {
+  test("rejects a pre-aborted read with the exact string reason before making requests", async () => {
+    const h = setup();
+    const controller = new AbortController();
+    controller.abort("stop");
+
+    await expect(
+      h.client
+        .sandbox(SANDBOX)
+        .readFileBytes("/f", { signal: controller.signal }),
+    ).rejects.toBe("stop");
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+  });
+
   test.each([
     ["an Error", new Error("consumer stopped")],
     [

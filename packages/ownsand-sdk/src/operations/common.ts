@@ -12,7 +12,7 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { LogEvent, safeLog } from "../logger.ts";
 import type { OperationContext } from "../relay/context.ts";
-import { Timing, throwIfAborted } from "../relay/context.ts";
+import { Timing } from "../relay/context.ts";
 import type { RecoveryWindow } from "../relay/recovery.ts";
 import { linkedController } from "../relay/stream.ts";
 
@@ -166,7 +166,7 @@ export async function sandboxStateWithin(
     return readSandboxState(ctx, signal);
   }
   if (remaining <= 0) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     throw new RecoveryDeadlineError("the recovery window has no time left");
   }
   const { controller, dispose } = linkedController(signal);
@@ -186,7 +186,7 @@ export async function sandboxStateWithin(
     );
   } catch (error) {
     // The caller's abort wins over the deadline.
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     if (controller.signal.reason === deadline || window.remainingMs() <= 0) {
       throw deadline;
     }
@@ -195,7 +195,7 @@ export async function sandboxStateWithin(
     stop.abort();
     dispose();
   }
-  throwIfAborted(signal);
+  signal?.throwIfAborted();
   if (controller.signal.reason === deadline || window.remainingMs() <= 0) {
     throw deadline;
   }
@@ -219,13 +219,13 @@ export async function waitForSandboxToResume(
     try {
       current = await readSandboxState(ctx, signal);
     } catch (error) {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       if (classifyFailure(error) === FailureClass.Terminal) {
         throw error;
       }
       continue;
     }
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     if (current === undefined) {
       throw new MissingSandboxError();
     }

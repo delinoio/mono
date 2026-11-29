@@ -18,11 +18,7 @@ import {
   type ExecRequest,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { PeerUnavailableError, SessionEndedError } from "../p2p/session.ts";
-import {
-  type OperationContext,
-  Timing,
-  throwIfAborted,
-} from "../relay/context.ts";
+import { type OperationContext, Timing } from "../relay/context.ts";
 import {
   type AcquiredGrant,
   GrantKeeper,
@@ -195,7 +191,7 @@ export async function* runExec(
     });
 
   for (;;) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const session = await selector.select(signal);
     const onRelay = session === undefined;
     const peerClose = onRelay ? undefined : selector.peerCloseSignal;
@@ -205,8 +201,8 @@ export async function* runExec(
         : (peerClose ?? signal);
     const checkPeer = () => {
       if (peerClose === undefined) return;
-      throwIfAborted(signal);
-      throwIfAborted(peerClose);
+      signal?.throwIfAborted();
+      peerClose.throwIfAborted();
     };
     const deliverEvent = (value: ExecStreamEvent) => ({
       value,
@@ -223,7 +219,7 @@ export async function* runExec(
           window.active ? window : undefined,
         );
       } catch (error) {
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         throw error;
       }
       const relay = ctx.relayFor(grant.origin);
@@ -318,8 +314,8 @@ export async function* runExec(
                 stdout: isStdout ? { start: next, end: offset } : undefined,
                 stderr: isStdout ? undefined : { start: next, end: offset },
               });
-              throwIfAborted(signal);
-              throwIfAborted(peerClose);
+              signal?.throwIfAborted();
+              peerClose?.throwIfAborted();
             }
             const end = offset + BigInt(data.length);
             const from = offset > next ? offset : next;
@@ -410,8 +406,8 @@ export async function* runExec(
       failure = error;
     }
 
-    throwIfAborted(signal);
-    throwIfAborted(peerClose);
+    signal?.throwIfAborted();
+    peerClose?.throwIfAborted();
     if (failure instanceof SessionEndedError) {
       if (session !== undefined) selector.sessionEnded(session);
       mode = Mode.Attach;
@@ -437,8 +433,8 @@ export async function* runExec(
       try {
         current = await sandboxStateWithin(ctx, attemptSignal, window);
       } catch (error) {
-        throwIfAborted(signal);
-        throwIfAborted(peerClose);
+        signal?.throwIfAborted();
+        peerClose?.throwIfAborted();
         if (error instanceof RecoveryDeadlineError) {
           // The lookup outlasted the recovery window: end with the window's
           // last relay failure and send no further request.
@@ -482,8 +478,8 @@ export async function* runExec(
       try {
         current = await sandboxStateWithin(ctx, attemptSignal, window);
       } catch {
-        throwIfAborted(signal);
-        throwIfAborted(peerClose);
+        signal?.throwIfAborted();
+        peerClose?.throwIfAborted();
         current = undefined;
       }
       checkPeer();
@@ -727,9 +723,9 @@ export class ExecHandle implements AsyncIterable<ExecStreamEvent> {
     const peer = next.value?.peer === true;
     try {
       if (peer || fromPrime) {
-        throwIfAborted(this.#callerSignal);
+        this.#callerSignal?.throwIfAborted();
       }
-      if (peer) throwIfAborted(this.#selector.peerCloseSignal);
+      if (peer) this.#selector.peerCloseSignal.throwIfAborted();
     } catch (error) {
       // Record the rejection before cleanup so concurrent reads see it.
       this.#failure ??= { error };

@@ -30,11 +30,7 @@ import {
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { isArrayBuffer, isUint8Array } from "../binary.ts";
 import { LogEvent, safeLog } from "../logger.ts";
-import {
-  type OperationContext,
-  throwIfAborted,
-  Timing,
-} from "../relay/context.ts";
+import { type OperationContext, Timing } from "../relay/context.ts";
 import { AsyncQueue } from "./queue.ts";
 import {
   DATA_CHANNEL_LABEL,
@@ -392,7 +388,7 @@ export class PeerSession {
     // A caller can abort while it waits for the shared session setup. The
     // abort event already fired then, so the listener below would never see
     // it. Reject before registering a stream or sending a frame.
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const streamId = this.#nextStreamId++;
     const queue = new AsyncQueue<DataFrame>();
     this.#streams.set(streamId, queue);
@@ -417,7 +413,7 @@ export class PeerSession {
         // failure, which is right for a transport failure but not for the
         // cancellation. A peer exec uses this signal for both caller abort
         // and handle closure, so neither can deliver another buffered frame.
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         if (frame.payload.case === "error") {
           throw connectErrorFromDetail(frame.payload.value);
         }
@@ -429,7 +425,7 @@ export class PeerSession {
         }
         yield accepted.value;
         // The consumer can abort while it handles the yielded value.
-        throwIfAborted(signal);
+        signal?.throwIfAborted();
         if (accepted.final) {
           return;
         }
@@ -463,7 +459,7 @@ export class PeerSession {
     const messages = encodeMessages(frame);
     const previous = this.#sendTail;
     const turn = previous.then(() => {
-      throwIfAborted(signal);
+      signal?.throwIfAborted();
       return this.#writeMessages(messages, signal);
     });
     // The next sender waits for this turn to finish, whether it failed or
@@ -489,7 +485,7 @@ export class PeerSession {
       // abort or a buffer that filled again) can hold, so re-check before
       // every send.
       while (!this.#ended && this.#channel.bufferedAmount > SEND_BUFFER_HIGH) {
-        throwIfAborted(cancellable);
+        cancellable?.throwIfAborted();
         const remaining =
           deadline === undefined ? undefined : deadline - this.#ctx.clock.now();
         if (remaining !== undefined && remaining <= 0) {
@@ -505,7 +501,7 @@ export class PeerSession {
       if (this.#ended) {
         throw this.#ended;
       }
-      throwIfAborted(cancellable);
+      cancellable?.throwIfAborted();
       try {
         this.#channel.send(message);
       } catch (error) {
