@@ -65,7 +65,7 @@ type fakeAgent struct {
 	rejectModes []string
 	// incompleteReplyMode gets a response without a result or error.
 	incompleteReplyMode string
-	failSessionNew      bool
+	sessionNewError     string
 }
 
 func newFakeAgent(t *testing.T) *fakeAgent {
@@ -255,8 +255,8 @@ func (f *fakeAgent) handle(m rpc) {
 		if f.onSessionNew != nil {
 			f.onSessionNew()
 		}
-		if f.failSessionNew {
-			f.replyError(m.ID, -32000, "Authentication required")
+		if f.sessionNewError != "" {
+			f.replyError(m.ID, -32000, f.sessionNewError)
 			return
 		}
 		result := map[string]any{"sessionId": "fake-session", "configOptions": f.configOptions()}

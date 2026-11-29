@@ -1124,8 +1124,13 @@ func startErrorMessage(err error) string {
 	var rpcErr *acp.RPCError
 	if errors.As(err, &rpcErr) {
 		message := rpcErr.Message
-		if len(message) > 200 {
-			message = message[:200]
+		remaining := 200
+		for end := range message {
+			if remaining == 0 {
+				message = message[:end]
+				break
+			}
+			remaining--
 		}
 		return fmt.Sprintf("the agent did not start its session: JSON-RPC error %d: %s", rpcErr.Code, message)
 	}

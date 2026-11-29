@@ -1051,7 +1051,7 @@ func TestStartFailures(t *testing.T) {
 			h.cfg.StartAgent = func(context.Context, Launch) (agent.Agent, error) { return nil, errors.New("exec format error") }
 		}, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED},
 		{"session/new failure", func(h *harness, _ *sandcrewv1.BridgeStartConfig) {
-			h.agent.failSessionNew = true
+			h.agent.sessionNewError = "Authentication required"
 			h.agent.killDelay = 100 * time.Millisecond
 		}, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED},
 		{"unreadable start.json", nil, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED},
@@ -1102,6 +1102,44 @@ func TestStartFailures(t *testing.T) {
 			}
 			if strings.Contains(h.stdout.String(), testCredential) {
 				t.Fatal("stdout contains the credential")
+			}
+			h.checkLog()
+		})
+	}
+}
+
+func TestStartupRPCErrorMessage(t *testing.T) {
+	t.Parallel()
+
+	crossesByteLimit := strings.Repeat("a", 199) + "한"
+	truncated := strings.Repeat("한", 200)
+	for _, tc := range []struct {
+		name, message, want string
+	}{
+		{"short ASCII", "Authentication required", "Authentication required"},
+		{"multibyte at byte boundary", crossesByteLimit, crossesByteLimit},
+		{"over character limit", truncated + "글", truncated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.agent.sessionNewError = tc.message
+			h.run()
+			if code := h.wait(); code != ExitStartFailed {
+				t.Fatalf("exit code %d, want %d", code, ExitStartFailed)
+			}
+			events := h.events()
+			if got := kinds(events); !slices.Equal(got, []string{"hello", "session_state", "bridge_error"}) {
+				t.Fatalf("events %v", got)
+			}
+			startError := events[2].GetBridgeError()
+			if got := startError.GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED {
+				t.Fatalf("bridge_error kind %s, want AGENT_START_FAILED", got)
+			}
+			want := "the agent did not start its session: JSON-RPC error -32000: " + tc.want
+			if got := startError.GetMessage(); got != want {
+				t.Fatalf("bridge_error message %q, want %q", got, want)
 			}
 			h.checkLog()
 		})
