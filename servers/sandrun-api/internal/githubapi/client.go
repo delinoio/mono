@@ -582,18 +582,16 @@ func (d Delivery) Succeeded() bool {
 	return d.Status == "OK" || (d.StatusCode >= 200 && d.StatusCode < 300)
 }
 
-// FailedDeliveries lists the failed deliveries of the app webhook that
-// GitHub delivered at or after since, newest first, with
-// GET /app/hook/deliveries?status=failure and the Link cursor. The list
-// stops at the end of the listing or on a page with an entry older than since.
-// GitHub lists the newest first, although the docs do not state the order
-// explicitly.
-func (c *Client) FailedDeliveries(ctx context.Context, since time.Time) ([]Delivery, error) {
+// ListDeliveries lists app webhook attempts of all statuses at or after since.
+// It follows the Link cursor from GET /app/hook/deliveries until the listing
+// ends or a page contains an older attempt. GitHub lists the newest attempts
+// first, although its documentation does not specify that order.
+func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Delivery, error) {
 	jwt, err := c.AppJWT()
 	if err != nil {
 		return nil, err
 	}
-	next := c.api("/app/hook/deliveries?" + url.Values{"per_page": {"100"}, "status": {"failure"}}.Encode())
+	next := c.api("/app/hook/deliveries?" + url.Values{"per_page": {"100"}}.Encode())
 	var out []Delivery
 	visited := make(map[string]struct{})
 	for next != "" {
