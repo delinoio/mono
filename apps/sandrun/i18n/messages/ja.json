@@ -185,6 +185,7 @@
   "organizations.createDialog.submit": "作成",
   "organizations.createDialog.nameInvalid": "組織名を1〜{max}文字で入力してください。",
   "organizations.createDialog.nameLabel": "組織名",
+  "organizations.createDialog.unconfirmed": "組織はすでに作成されている可能性があります。再試行する前に、このダイアログを閉じて組織一覧を確認してください。",
   "setup.title": "SandRun のセットアップ",
   "setup.stepDone": "完了",
   "setup.stepNumber": "{number}.",

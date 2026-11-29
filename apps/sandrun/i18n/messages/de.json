@@ -185,6 +185,7 @@
   "organizations.createDialog.submit": "Erstellen",
   "organizations.createDialog.nameInvalid": "Gib einen Organisationsnamen mit 1 bis {max} Zeichen ein.",
   "organizations.createDialog.nameLabel": "Organisationsname",
+  "organizations.createDialog.unconfirmed": "Die Organisation wurde möglicherweise erstellt. Schließen Sie diesen Dialog und prüfen Sie die Organisationsliste, bevor Sie es erneut versuchen.",
   "setup.title": "SandRun einrichten",
   "setup.stepDone": "Erledigt",
   "setup.stepNumber": "{number}.",

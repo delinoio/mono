@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
@@ -7,6 +8,7 @@ import { TextField } from "delino-ui/text-field";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { isUuidV7 } from "sandrun-sdk";
 import { TopBar } from "../components/shell.tsx";
 import {
   Empty,
@@ -133,9 +135,16 @@ export function OrganizationsPage() {
           const res = await create.mutateAsync({ name: trimmed });
           void refreshOrganizations(queryClient);
           if (!opening.isCurrent()) return;
+          const organizationId = res.organization?.organizationId;
+          if (!organizationId || !isUuidV7(organizationId.toLowerCase())) {
+            throw new ConnectError(
+              t("organizations.createDialog.unconfirmed"),
+              Code.FailedPrecondition,
+            );
+          }
           setCreating(false);
           setName("");
-          navigate(orgPath(RouteId.Overview, res.organization!.organizationId));
+          navigate(orgPath(RouteId.Overview, organizationId));
         }}
       >
         <TextField

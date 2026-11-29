@@ -34,6 +34,7 @@ import {
 } from "./integration-permission-fixture.ts";
 import {
   organizationCreationFixture,
+  OrganizationCreationMode,
   ORGANIZATION_CREATION_FIXTURE,
 } from "./organization-creation-fixture.ts";
 import {
@@ -340,12 +341,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     window.sandrunOwnSandCapacityFixture = fixture;
     return transport;
   }
-  const createMode = sessionStorage.getItem(ORGANIZATION_CREATION_FIXTURE);
-  if (
-    createMode === "hold-list" ||
-    createMode === "hold-create" ||
-    createMode === "fail-create"
-  ) {
+  const storedCreateMode = sessionStorage.getItem(
+    ORGANIZATION_CREATION_FIXTURE,
+  );
+  const createMode = Object.values(OrganizationCreationMode).find(
+    (mode) => mode === storedCreateMode,
+  );
+  if (createMode !== undefined) {
     const { transport, ...fixture } = organizationCreationFixture(
       createSettingsMock(options),
       createMode,

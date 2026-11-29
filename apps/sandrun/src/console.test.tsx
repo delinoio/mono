@@ -107,7 +107,10 @@ import {
   REMOVED_MEMBER_ID,
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
-import { organizationCreationFixture } from "../e2e/organization-creation-fixture.ts";
+import {
+  organizationCreationFixture,
+  OrganizationCreationMode,
+} from "../e2e/organization-creation-fixture.ts";
 import {
   ACME_UUID_SPELLINGS,
   caseInsensitiveAcmeTransport,
@@ -591,7 +594,7 @@ describe("organizations", () => {
   test("opens the created organization while the list continuation waits", async () => {
     const fixture = organizationCreationFixture(
       createMockTransport(),
-      "hold-list",
+      OrganizationCreationMode.HoldList,
     );
     renderConsole("/", { transport: fixture.transport, staleTime: 10_000 });
     await screen.findByRole("link", { name: /Acme Robotics/ });
