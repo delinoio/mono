@@ -159,33 +159,149 @@ func TestBlockedWritesEndWithTheContext(t *testing.T) {
 	defer connIn.Close()
 	// Nobody reads the agent stdin, so every write blocks.
 	connOut, agentIn := io.Pipe()
-	conn := NewConn(agentOut, agentIn, &recordingHandler{})
+	defer connOut.Close()
+	defer agentIn.Close()
+	started := make(chan struct{})
+	conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, &recordingHandler{})
 	defer conn.Close()
+
+	acceptedCtx, cancelAccepted := context.WithCancel(context.Background())
+	defer cancelAccepted()
+	accepted := make(chan error, 1)
+	go func() { accepted <- conn.Call(acceptedCtx, "session/set_mode", map[string]any{}, nil) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer did not accept the call")
+	}
+	cancelAccepted()
+	select {
+	case err := <-accepted:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("accepted Call() = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted Call stayed blocked after caller cancellation")
+	}
 
 	call := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		return conn.Call(ctx, "session/set_mode", map[string]any{}, nil)
 	}
-	// The first call blocks in the write; the second waits for the
-	// writer. Both end with their deadline.
-	for range 2 {
-		done := make(chan error, 1)
-		go func() { done <- call() }()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("Call() = %v, want the deadline error", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Call blocked after its deadline")
-		}
+	// The accepted write still owns the writer. A queued call and a
+	// queued notification each return when their own deadline expires.
+	if err := call(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Call() = %v, want the deadline error", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := conn.Notify(ctx, "session/cancel", map[string]any{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Notify() = %v, want the deadline error", err)
 	}
-	// Closing the pipe ends the blocked write.
-	connOut.Close()
+	// The accepted request still reaches the agent whole and before a later
+	// notification, even though its caller returned with a deadline error.
+	lines := make(chan string, 2)
+	go func() {
+		scanner := bufio.NewScanner(connOut)
+		for range 2 {
+			if !scanner.Scan() {
+				break
+			}
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	followUpCtx, cancelFollowUp := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFollowUp()
+	if err := conn.Notify(followUpCtx, "session/cancel", nil); err != nil {
+		t.Fatalf("follow-up Notify() = %v", err)
+	}
+	for _, want := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"session/set_mode","params":{}}`,
+		`{"jsonrpc":"2.0","method":"session/cancel","params":null}`,
+	} {
+		select {
+		case got := <-lines:
+			if got != want {
+				t.Fatalf("wire message = %q, want %q", got, want)
+			}
+		case <-followUpCtx.Done():
+			t.Fatal("agent did not receive both newline-delimited messages")
+		}
+	}
+}
+
+type writeStarted struct {
+	io.Writer
+	started chan struct{}
+	once    sync.Once
+}
+
+func (w *writeStarted) Write(data []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	return w.Writer.Write(data)
+}
+
+func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
+	for _, method := range []string{"Call", "CallSent", "Notify"} {
+		for _, closeBy := range []string{"explicit", "EOF"} {
+			t.Run(method+"/"+closeBy, func(t *testing.T) {
+				agentOut, connIn := io.Pipe()
+				defer connIn.Close()
+				connOut, agentIn := io.Pipe()
+				defer connOut.Close()
+				defer agentIn.Close()
+
+				started := make(chan struct{})
+				conn := NewConn(agentOut, &writeStarted{Writer: agentIn, started: started}, &recordingHandler{})
+				defer conn.Close()
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				callbacks := 0
+				result := make(chan error, 1)
+				go func() {
+					switch method {
+					case "Call":
+						result <- conn.Call(ctx, "session/set_mode", nil, nil)
+					case "CallSent":
+						result <- conn.CallSent(ctx, "session/set_mode", nil, nil, func() { callbacks++ })
+					case "Notify":
+						result <- conn.Notify(ctx, "session/cancel", nil)
+					}
+				}()
+
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("writer did not accept the message")
+				}
+				if closeBy == "explicit" {
+					conn.Close()
+				} else {
+					connIn.Close()
+					select {
+					case <-conn.Done():
+					case <-time.After(5 * time.Second):
+						t.Fatal("reader did not report EOF")
+					}
+				}
+
+				// The agent has not read from connOut, so the write is
+				// still blocked when the caller returns.
+				select {
+				case err := <-result:
+					if !errors.Is(err, ErrClosed) {
+						t.Fatalf("%s() = %v, want ErrClosed", method, err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s() stayed blocked after connection closure", method)
+				}
+				if method == "CallSent" && callbacks != 1 {
+					t.Fatalf("CallSent callback ran %d times, want 1", callbacks)
+				}
+			})
+		}
+	}
 }
