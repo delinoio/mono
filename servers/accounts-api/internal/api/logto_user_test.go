@@ -77,14 +77,19 @@ func TestLogtoUserNullProfile(t *testing.T) {
 
 	t.Run("billing recipient remains pending until retry", func(t *testing.T) {
 		subscribe(t, env, fixture{Owner: owner, AccountID: accountID})
-		org := newOrg(t)
-		link(t, env, accountID, org, owner.ID, "Acme")
-		env.Clock.Advance(time.Hour + billing.GrantExpireTime(env.Clock.Now()).Sub(env.Clock.Now()))
-		w := window(env.Clock.Now()).Add(-billing.WindowLength)
-		reportUsage(t, env.Service(), report(org, meterEgress, w, 1, 0))
+		// Expire the grant on an unlinked account so only the low-balance
+		// notification can consume the owner's null response.
+		now := env.Clock.Now()
+		env.Clock.Advance(billing.GrantExpireTime(now).Sub(now))
+		if err := env.Billing.ExpireGrants(ctx()); err != nil {
+			t.Fatal(err)
+		}
 
 		if err := env.Billing.DeliverNotifications(ctx()); err != nil {
 			t.Fatal(err)
+		}
+		if lookups := ownerLookups.Load(); lookups != 1 {
+			t.Fatalf("owner profile lookups on first delivery pass = %d, want 1", lookups)
 		}
 		var attempts, deliveries int
 		var settled bool
