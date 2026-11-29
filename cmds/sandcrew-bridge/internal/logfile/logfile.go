@@ -18,9 +18,10 @@ type File struct {
 	path    string
 	maxSize int64
 
-	mu   sync.Mutex
-	file *os.File
-	size int64
+	mu     sync.Mutex
+	file   *os.File
+	size   int64
+	closed bool
 }
 
 // Open opens or creates the log at path.
@@ -54,8 +55,19 @@ func (f *File) open() error {
 func (f *File) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	if f.file == nil {
+		if err := f.open(); err != nil {
+			return 0, err
+		}
+	}
 	if f.size > 0 && f.size+int64(len(p)) > f.maxSize {
 		if err := f.rotate(); err != nil {
+			return 0, err
+		}
+		if err := f.open(); err != nil {
 			return 0, err
 		}
 	}
@@ -65,21 +77,31 @@ func (f *File) Write(p []byte) (int, error) {
 }
 
 func (f *File) rotate() error {
-	if err := f.file.Close(); err != nil {
+	if err := f.closeCurrent(); err != nil {
 		return err
 	}
-	// On Windows, Rename does not replace an open file; the previous file
-	// is closed here and nothing else holds it.
-	_ = os.Remove(f.path + ".1")
-	if err := os.Rename(f.path, f.path+".1"); err != nil {
-		return err
+	// Close the active file before rename so its handle does not block
+	// replacement on Windows. Rename replaces an existing regular archive.
+	return os.Rename(f.path, f.path+".1")
+}
+
+func (f *File) closeCurrent() error {
+	file := f.file
+	f.file = nil
+	f.size = 0
+	if file == nil {
+		return nil
 	}
-	return f.open()
+	return file.Close()
 }
 
 // Close closes the file.
 func (f *File) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.file.Close()
+	if f.closed {
+		return os.ErrClosed
+	}
+	f.closed = true
+	return f.closeCurrent()
 }
