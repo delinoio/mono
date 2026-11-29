@@ -146,3 +146,40 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cf
  }
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
+diff --git a/dist/theme/components/NavHamburger/useNavScreen.js b/dist/theme/components/NavHamburger/useNavScreen.js
+index 142fecc624e5accc8d280b9bfe7c5cfb7390598c..5ab6ebdd5e1d8382efcdb84af2cd7160daa28f9c 100644
+--- a/dist/theme/components/NavHamburger/useNavScreen.js
++++ b/dist/theme/components/NavHamburger/useNavScreen.js
+@@ -5,11 +5,9 @@ function useNavScreen() {
+     const [isScreenOpen, setIsScreenOpen] = useState(false);
+     function openScreen() {
+         setIsScreenOpen(true);
+-        window.addEventListener('resize', closeScreenOnTabletWindow);
+     }
+     function closeScreen() {
+         setIsScreenOpen(false);
+-        window.removeEventListener('resize', closeScreenOnTabletWindow);
+     }
+     function toggleScreen() {
+         if (isScreenOpen) closeScreen();
+@@ -21,9 +19,17 @@ function useNavScreen() {
+         pathname,
+         hash
+     ]);
+-    function closeScreenOnTabletWindow() {
+-        window.outerWidth >= 768 && closeScreen();
+-    }
++    // Remove this patch when Rspress cleans up the resize listener on close and unmount.
++    useEffect(()=>{
++        if (!isScreenOpen) return;
++        function closeScreenOnTabletWindow() {
++            if (window.outerWidth >= 768) setIsScreenOpen(false);
++        }
++        window.addEventListener('resize', closeScreenOnTabletWindow);
++        return ()=>window.removeEventListener('resize', closeScreenOnTabletWindow);
++    }, [
++        isScreenOpen
++    ]);
+     return {
+         isScreenOpen,
+         openScreen,

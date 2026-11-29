@@ -278,6 +278,76 @@ describe("localized header navigation", () => {
   }
 });
 
+describe("small navigation screen", () => {
+  test("removes the small navigation resize listener when the screen closes", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/");
+    const trigger = browser.locator(".rp-nav-hamburger__sm");
+    const panel = browser.locator(".rp-nav-screen--open");
+    await expect(trigger).toBeVisible();
+    await browser.evaluate(() => {
+      const listeners = new Set<EventListenerOrEventListenerObject>();
+      const add = window.addEventListener.bind(window);
+      const remove = window.removeEventListener.bind(window);
+      window.addEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.add(listener);
+        add(type, listener, options);
+      };
+      window.removeEventListener = (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | EventListenerOptions,
+      ) => {
+        if (type === "resize") listeners.delete(listener);
+        remove(type, listener, options);
+      };
+      Object.defineProperty(window, "navResizeListenerCount", {
+        get: () => listeners.size,
+      });
+      return null;
+    });
+
+    const listeners = () =>
+      browser.evaluate(() => Reflect.get(window, "navResizeListenerCount"));
+    const resize = (width: number) =>
+      browser.evaluate((outerWidth) => {
+        // The hook uses the outer window width, which viewport emulation
+        // does not control consistently.
+        Object.defineProperty(window, "outerWidth", {
+          configurable: true,
+          value: outerWidth,
+        });
+        return window.dispatchEvent(new Event("resize"));
+      }, width);
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await trigger.tap();
+      await expect(panel).toBeVisible();
+      await expect.poll(listeners).toBe(1);
+      await trigger.tap();
+      await expect(panel).not.toBeVisible();
+      await expect.poll(listeners).toBe(0);
+    }
+
+    await trigger.tap();
+    await expect.poll(listeners).toBe(1);
+    await resize(767);
+    await expect(panel).toBeVisible();
+    await expect.poll(listeners).toBe(1);
+
+    await resize(768);
+    await expect(panel).not.toBeVisible();
+    await expect.poll(listeners).toBe(0);
+  });
+});
+
 describe("compact navigation focus", () => {
   const smallTrigger = ".rp-nav-hamburger__sm";
   const mediumTrigger = ".rp-nav-hamburger__md";
