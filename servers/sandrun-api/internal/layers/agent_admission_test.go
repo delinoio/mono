@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -65,8 +66,11 @@ func TestCursorAdmissionCommitOutcome(t *testing.T) {
 			eventually(t, "a dispatch notification or a vendor release", func() bool {
 				return kicks.Load() > 0 || fake.ReleaseAttempts(key) > 0
 			})
-			if proxy.armed.Load() || kicks.Load() != 1 || fake.ReleaseAttempts(key) != 0 {
-				t.Fatalf("fault armed = %t, dispatch notifications = %d, vendor release attempts = %d", proxy.armed.Load(), kicks.Load(), fake.ReleaseAttempts(key))
+			if tc.fault != admissionNoFault {
+				proxy.requireFaultConsumed(t)
+			}
+			if kicks.Load() != 1 || fake.ReleaseAttempts(key) != 0 {
+				t.Fatalf("dispatch notifications = %d, vendor release attempts = %d", kicks.Load(), fake.ReleaseAttempts(key))
 			}
 			c, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
 			if err != nil || c.State != agent.ClaimHeld {
@@ -101,6 +105,7 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	eventually(t, "admission returns with an unresolved commit", func() bool {
 		return strings.Contains(w.env.Logs.String(), "agent_admit_failed")
 	})
+	proxy.requireFaultConsumed(t)
 	w.assertNoRequestsOrClaims(t)
 	w.l.Agents.Poll(t.Context())
 	if got := fake.ReleaseAttempts(key); got != 0 {
@@ -166,6 +171,14 @@ func newAdmissionProxy(t *testing.T, fault admissionFault) *admissionProxy {
 	return p
 }
 
+func (p *admissionProxy) requireFaultConsumed(t *testing.T) {
+	t.Helper()
+	if p.armed.Load() {
+		t.Fatal("the PostgreSQL wire proxy did not consume the armed COMMIT fault")
+	}
+	t.Log("The PostgreSQL wire proxy consumed the armed COMMIT fault.")
+}
+
 func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Option {
 	t.Helper()
 	return func(opts *app.Options) {
@@ -174,6 +187,10 @@ func (p *admissionProxy) option(t *testing.T, kicks *atomic.Int32) testenv.Optio
 			if cfg.ConnConfig.TLSConfig != nil || len(cfg.ConnConfig.Fallbacks) != 0 {
 				t.Skip("the PostgreSQL wire fault fixture requires sslmode=disable")
 			}
+			// The proxy matches the claim INSERT by its Parse message.
+			// Exec sends Parse for each parameterized query and pgx sends
+			// the parameterless COMMIT as a simple Query.
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 			cfg.ConnConfig.DialFunc = p.dial
 			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 			if err != nil {
