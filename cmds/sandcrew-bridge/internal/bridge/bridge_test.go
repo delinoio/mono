@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -308,6 +309,35 @@ func inboxFiles(t *testing.T, stateDir string) []string {
 		names = append(names, entry.Name())
 	}
 	return names
+}
+
+func TestRunMissingStateDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil logger", func(t *testing.T) {
+		if code := Run(context.Background(), Config{}); code != ExitUsage {
+			t.Fatalf("Run returned %v, want %v", code, ExitUsage)
+		}
+	})
+
+	t.Run("supplied logger", func(t *testing.T) {
+		var logs bytes.Buffer
+		cfg := Config{
+			Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+			OpenEventLog: func(string) (eventlog.File, error) {
+				t.Fatal("Run opened the event log without a state directory")
+				return nil, nil
+			},
+		}
+		if code := Run(context.Background(), cfg); code != ExitUsage {
+			t.Fatalf("Run returned %v, want %v", code, ExitUsage)
+		}
+		got := logs.String()
+		if strings.Count(got, "\n") != 1 ||
+			!strings.Contains(got, `level=ERROR msg="bridge configuration failed" error="bridge: no state directory"`) {
+			t.Fatalf("log output = %q, want one missing state directory error", got)
+		}
+	})
 }
 
 func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
