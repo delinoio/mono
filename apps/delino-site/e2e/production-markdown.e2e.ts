@@ -16,12 +16,11 @@ const configPath = fileURLToPath(
 );
 const markdownAlternate =
   /<link\b(?=[^>]*\srel="alternate")(?=[^>]*\stype="text\/markdown")[^>]*>/g;
+const discoveryHint =
+  /(<div\b[^>]*\sclass="rp-llms-hint"[^>]*>)([^<]*)<\/div>/g;
 
 async function checkMarkdownDiscovery(outDir: string) {
-  const [notFoundHtml, homeHtml] = await Promise.all([
-    readFile(join(outDir, "404.html"), "utf8"),
-    readFile(join(outDir, "index.html"), "utf8"),
-  ]);
+  const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
 
   assert.ok(
     /<a\b(?=[^>]*\shref="\/")(?=[^>]*\sclass="[^"]*\brp-not-found__home-link\b)[^>]*>/.test(
@@ -39,24 +38,42 @@ async function checkMarkdownDiscovery(outDir: string) {
     { alternates: [], advertises404Markdown: false },
     "404.html must omit Markdown discovery for the error page",
   );
+  assert.doesNotMatch(notFoundHtml, /\brp-llms-hint\b/);
 
-  const homeAlternates = homeHtml.match(markdownAlternate) ?? [];
-  assert.equal(
-    homeAlternates.length,
-    1,
-    "index.html must have one Markdown alternate",
-  );
-  assert.match(homeAlternates[0], /\shref="\/index\.md"/);
-  const homeHint = homeHtml.match(
-    /<div\b[^>]*\sclass="rp-llms-hint"[^>]*>([^<]*)<\/div>/,
-  )?.[1];
-  assert.ok(homeHint, "index.html must include a Markdown discovery hint");
-  for (const file of ["index.md", "llms.txt", "llms-full.txt"]) {
-    assert.ok(homeHint.includes(`/${file}`), `home hint must mention /${file}`);
-    assert.ok(
-      (await readFile(join(outDir, file), "utf8")).trim(),
-      `${file} must contain content`,
+  for (const { lang, bundleDir } of [
+    { lang: "en", bundleDir: "" },
+    { lang: "ko", bundleDir: "ko/" },
+  ]) {
+    const route = `${bundleDir}index`;
+    const html = await readFile(join(outDir, `${route}.html`), "utf8");
+    assert.match(html, new RegExp(`<html\\b[^>]*\\slang="${lang}"`));
+
+    const alternates = (html.match(markdownAlternate) ?? []).map(
+      (link) => link.match(/\shref="([^"]*)"/)?.[1],
     );
+    const pageMarkdown = `${route}.md`;
+    assert.deepEqual(alternates, [`/${pageMarkdown}`]);
+
+    const hints = [...html.matchAll(discoveryHint)];
+    assert.equal(hints.length, 1, `${route}.html must have one discovery hint`);
+    const [, hintTag, hint] = hints[0];
+    assert.match(hintTag, /\saria-hidden="true"/);
+    assert.match(hintTag, /\sstyle="[^"]*\bclip-path:inset\(50%\)/);
+    const bundleFiles = [`${bundleDir}llms.txt`, `${bundleDir}llms-full.txt`];
+    assert.deepEqual(
+      hint.match(/\/[^\s,]+\.(?:md|txt)\b/g)?.sort(),
+      [pageMarkdown, ...bundleFiles].map((file) => `/${file}`).sort(),
+    );
+    assert.match(
+      await readFile(join(outDir, pageMarkdown), "utf8"),
+      /^> For AI agents:/,
+    );
+    for (const file of bundleFiles) {
+      assert.ok(
+        (await readFile(join(outDir, file), "utf8")).trim(),
+        `${file} must contain content`,
+      );
+    }
   }
 }
 

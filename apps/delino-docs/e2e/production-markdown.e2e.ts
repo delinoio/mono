@@ -16,12 +16,13 @@ const configPath = fileURLToPath(
 );
 const markdownAlternate =
   /<link\b(?=[^>]*\srel="alternate")(?=[^>]*\stype="text\/markdown")[^>]*>/g;
-const discoveryHint = /<div\b[^>]*\sclass="rp-llms-hint"[^>]*>([^<]*)<\/div>/;
+const discoveryHint =
+  /(<div\b[^>]*\sclass="rp-llms-hint"[^>]*>)([^<]*)<\/div>/g;
 
 const contentPages = [
-  { route: "index", bundleDir: "" },
-  { route: "guide/introduction", bundleDir: "" },
-  { route: "ko/guide/introduction", bundleDir: "ko/" },
+  { route: "index", bundleDir: "", lang: "en" },
+  { route: "guide/introduction", bundleDir: "", lang: "en" },
+  { route: "ko/guide/introduction", bundleDir: "ko/", lang: "ko" },
 ];
 
 async function checkMarkdownDiscovery(outDir: string) {
@@ -35,8 +36,9 @@ async function checkMarkdownDiscovery(outDir: string) {
   assert.doesNotMatch(notFoundHtml, /\brp-llms-hint\b/);
   assert.ok(!notFoundHtml.includes("/404.md"), "404.html must omit /404.md");
 
-  for (const { route, bundleDir } of contentPages) {
+  for (const { route, bundleDir, lang } of contentPages) {
     const html = await readFile(join(outDir, `${route}.html`), "utf8");
+    assert.match(html, new RegExp(`<html\\b[^>]*\\slang="${lang}"`));
     const alternates = (html.match(markdownAlternate) ?? []).map(
       (link) => link.match(/\shref="([^"]*)"/)?.[1],
     );
@@ -47,18 +49,21 @@ async function checkMarkdownDiscovery(outDir: string) {
       `${route}.html must advertise its Markdown file once`,
     );
 
-    const hint = html.match(discoveryHint)?.[1];
-    assert.ok(hint, `${route}.html must include a Markdown discovery hint`);
-    const expectedUrls = [
-      pageMarkdown,
-      `${bundleDir}llms.txt`,
-      `${bundleDir}llms-full.txt`,
-    ];
+    const hints = [...html.matchAll(discoveryHint)];
+    assert.equal(hints.length, 1, `${route}.html must have one discovery hint`);
+    const [, hintTag, hint] = hints[0];
+    assert.match(hintTag, /\saria-hidden="true"/);
+    assert.match(hintTag, /\sstyle="[^"]*\bclip-path:inset\(50%\)/);
+    const bundleFiles = [`${bundleDir}llms.txt`, `${bundleDir}llms-full.txt`];
     assert.deepEqual(
       hint.match(/\/[^\s,]+\.(?:md|txt)\b/g)?.sort(),
-      expectedUrls.map((file) => `/${file}`).sort(),
+      [pageMarkdown, ...bundleFiles].map((file) => `/${file}`).sort(),
     );
-    for (const file of expectedUrls) {
+    assert.match(
+      await readFile(join(outDir, pageMarkdown), "utf8"),
+      /^> For AI agents:/,
+    );
+    for (const file of bundleFiles) {
       assert.ok(
         (await readFile(join(outDir, file), "utf8")).trim(),
         `${file} must contain content`,
