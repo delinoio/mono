@@ -3445,7 +3445,7 @@ function nonUtf8CheckoutFixture(
   const directory = realpathSync(f.parent);
   const raw = latin1Name("");
   const rawCwd = entryPath(directory, raw);
-  if (tryRawEntry(directory, raw, (path) => rename(f.cwd, path)) === null)
+  if (tryNamedEntry(directory, raw, (path) => rename(f.cwd, path)) === null)
     return null;
   const checkoutArgs = (command, args) => [
     "-c",
@@ -3648,15 +3648,16 @@ const rawPath = (f, raw) => entryPath(f.cwd, raw);
 // EINVAL can describe the operation itself. Try the same operation with an
 // ASCII name in the same directory before treating it as a name rejection.
 // The fixture's parent cleanup also removes any control entry.
-function tryRawEntry(directory, raw, create, closeControl = () => {}) {
+function tryNamedEntry(directory, name, create, closeControl = () => {}) {
+  const pathFor = typeof name === "string" ? join : entryPath;
   try {
-    return create(entryPath(directory, raw));
+    return create(pathFor(directory, name));
   } catch (error) {
     if (error.code === "EILSEQ") return null;
     if (error.code !== "EINVAL") throw error;
     let control;
     try {
-      control = create(entryPath(directory, "ascii-name-control"));
+      control = create(pathFor(directory, "ascii-name-control"));
     } catch {
       throw error;
     }
@@ -3665,33 +3666,13 @@ function tryRawEntry(directory, raw, create, closeControl = () => {}) {
   }
 }
 
-function writeRaw(
-  f,
-  raw,
-  text = "const   value = 1;\n",
-  {
-    mkdir = mkdirSync,
-    open = openSync,
-    write = writeFileSync,
-    close = closeSync,
-  } = {},
+function writeNamedEntry(
+  directory,
+  name,
+  text,
+  { open = openSync, write = writeFileSync, close = closeSync } = {},
 ) {
-  const separator = raw.lastIndexOf(0x2f);
-  const directory =
-    separator === -1
-      ? f.cwd
-      : join(f.cwd, raw.subarray(0, separator).toString());
-  if (separator !== -1) mkdir(directory, { recursive: true });
-  if (isUtf8(raw)) {
-    write(join(f.cwd, raw.toString()), text);
-    return true;
-  }
-  const fd = tryRawEntry(
-    directory,
-    raw.subarray(separator + 1),
-    (path) => open(path, "w"),
-    close,
-  );
+  const fd = tryNamedEntry(directory, name, (path) => open(path, "w"), close);
   if (fd === null) return false;
   try {
     write(fd, text);
@@ -3704,6 +3685,26 @@ function writeRaw(
   }
   close(fd);
   return true;
+}
+
+function writeRaw(f, raw, text = "const   value = 1;\n", operations) {
+  const { mkdir = mkdirSync, write = writeFileSync } = operations ?? {};
+  const separator = raw.lastIndexOf(0x2f);
+  const directory =
+    separator === -1
+      ? f.cwd
+      : join(f.cwd, raw.subarray(0, separator).toString());
+  if (separator !== -1) mkdir(directory, { recursive: true });
+  if (isUtf8(raw)) {
+    write(join(f.cwd, raw.toString()), text);
+    return true;
+  }
+  return writeNamedEntry(
+    directory,
+    raw.subarray(separator + 1),
+    text,
+    operations,
+  );
 }
 
 // Whether `git ls-files -z` lists `raw` byte for byte.
@@ -3747,7 +3748,7 @@ function rawNameFixture(t, files, operations) {
 function rawSymlinkFixture(t, raw, lookalike, operations) {
   const f = fixture(t);
   const symlink = operations?.symlink ?? symlinkSync;
-  if (tryRawEntry(f.cwd, raw, (path) => symlink("target", path)) === null)
+  if (tryNamedEntry(f.cwd, raw, (path) => symlink("target", path)) === null)
     return null;
   if (lookalike) writeRaw(f, lookalike, undefined, operations);
   if (!listsRaw(f, raw) || (lookalike && !listsRaw(f, lookalike))) return null;
@@ -3987,10 +3988,13 @@ test("selectors keep a valid UTF-8 name that starts with a byte order mark", (t)
   // path to one that does not exist; the validity check must not.
   const name = "﻿bom.ts";
   const f = fixture(t);
-  try {
-    f.write(name, "const   value = 1;\n");
-  } catch {
-    return t.skip("file system rejects a name that starts with U+FEFF");
+  if (
+    !writeNamedEntry(f.cwd, name, "const   value = 1;\n") ||
+    !listsRaw(f, name)
+  ) {
+    return t.skip(
+      "file system cannot hold the exact name that starts with U+FEFF",
+    );
   }
   const base = f.base;
   f.git("add", "--", name);
