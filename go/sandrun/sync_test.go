@@ -3965,7 +3965,7 @@ func TestReplacePathRollback(t *testing.T) {
 				}
 				return os.Rename(from, to)
 			}
-			warning, err := replacePath(staged, dest, rename)
+			warning, err := replacePath(t.Context(), staged, dest, rename)
 			if warning != "" || !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("publication warning = %q, error = %v", warning, err)
 			}
@@ -3984,6 +3984,127 @@ func TestReplacePathRollback(t *testing.T) {
 			if contents, err := os.ReadFile(old); err != nil || string(contents) != "old" {
 				t.Fatalf("old content = %q, %v", contents, err)
 			}
+		})
+	}
+}
+
+func TestReplacePathSerializesPublication(t *testing.T) {
+	for _, spelling := range []string{"same path", "relative path", "parent symlink"} {
+		t.Run(spelling, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "result")
+			input := dest
+			switch spelling {
+			case "relative path":
+				wd, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				input, err = filepath.Rel(wd, dest)
+				if err != nil {
+					t.Skipf("cannot address the destination relative to the working directory: %v", err)
+				}
+			case "parent symlink":
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(parent, alias); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("cannot create a directory symlink: %v", err)
+					}
+					t.Fatal(err)
+				}
+				input = filepath.Join(alias, "result")
+			}
+			winnerDest, err := prepareDownloadDestination(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stagedDir := filepath.Join(parent, "staged-dir")
+			if err := os.Mkdir(stagedDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stagedFile := filepath.Join(parent, "staged-file")
+			stagedOther := filepath.Join(parent, "staged-other")
+			otherDest := filepath.Join(parent, "other")
+			for path, value := range map[string]string{dest: "old", stagedFile: "winner", stagedOther: "independent"} {
+				if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			synctest.Test(t, func(t *testing.T) {
+				paused := make(chan struct{})
+				resume := make(chan struct{})
+				dirDone := make(chan error, 1)
+				winnerDone := make(chan error, 1)
+				otherDone := make(chan error, 1)
+				canceledDone := make(chan error, 1)
+				publishErr := errors.New("directory publication failed")
+				go func() {
+					_, err := replacePath(t.Context(), stagedDir, dest, func(from, to string) error {
+						if from == stagedDir {
+							close(paused)
+							<-resume
+							return publishErr
+						}
+						return os.Rename(from, to)
+					})
+					dirDone <- err
+				}()
+				select {
+				case <-paused:
+				case err := <-dirDone:
+					t.Fatalf("directory publication did not reach the rename barrier: %v", err)
+				}
+				go func() {
+					_, err := replacePath(t.Context(), stagedFile, winnerDest, os.Rename)
+					winnerDone <- err
+				}()
+				go func() {
+					_, err := replacePath(t.Context(), stagedOther, otherDest, os.Rename)
+					otherDone <- err
+				}()
+				waitCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go func() {
+					_, err := replacePath(waitCtx, stagedFile, winnerDest, func(_, _ string) error {
+						return errors.New("canceled publication tried to rename a file")
+					})
+					canceledDone <- err
+				}()
+
+				synctest.Wait()
+				if len(winnerDone) != 0 {
+					t.Error("file publication completed before rollback")
+				}
+				if len(otherDone) == 0 {
+					t.Error("an independent destination could not publish during rollback")
+				}
+				cancel()
+				synctest.Wait()
+				if len(canceledDone) == 0 {
+					t.Error("a canceled publication kept waiting for rollback")
+				}
+				close(resume)
+
+				if err := <-canceledDone; !errors.Is(err, context.Canceled) {
+					t.Errorf("canceled publication error = %v, want context cancellation", err)
+				}
+				if err := <-dirDone; !errors.Is(err, publishErr) {
+					t.Errorf("directory publication error = %v, want %v", err, publishErr)
+				}
+				if err := <-winnerDone; err != nil {
+					t.Errorf("file publication error = %v", err)
+				}
+				if err := <-otherDone; err != nil {
+					t.Errorf("independent publication error = %v", err)
+				}
+				if content, err := os.ReadFile(dest); err != nil || string(content) != "winner" {
+					t.Errorf("destination = %q, %v, want winner", content, err)
+				}
+				if content, err := os.ReadFile(otherDest); err != nil || string(content) != "independent" {
+					t.Errorf("independent destination = %q, %v, want independent", content, err)
+				}
+			})
 		})
 	}
 }
