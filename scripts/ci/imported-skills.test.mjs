@@ -121,12 +121,42 @@ test("the checked-in skills match their lock entries and manifest", () => {
   assert.deepEqual(verifyImportedSkills(repositoryRoot), []);
 });
 
-test("the manifest of the checked-in skills is the one that --write-manifest builds", () => {
-  const manifest = buildManifest(repositoryRoot);
+function assertCanonicalManifest(root) {
+  const manifest = buildManifest(root);
   assert.equal(
-    readFileSync(join(repositoryRoot, ManifestFile), "utf8"),
+    readFileSync(join(root, ManifestFile), "utf8").replaceAll("\r\n", "\n"),
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
+}
+
+test("the manifest of the checked-in skills is the one that --write-manifest builds", () => {
+  assertCanonicalManifest(repositoryRoot);
+});
+
+test("the manifest comparison accepts LF and CRLF", (t) => {
+  const f = fixture(t);
+  assertCanonicalManifest(f.root);
+
+  f.write(ManifestFile, f.read(ManifestFile).replaceAll("\n", "\r\n"));
+  assertCanonicalManifest(f.root);
+});
+
+test("the manifest comparison rejects a changed hash or reordered entries", (t) => {
+  const f = fixture(t);
+  const text = f.read(ManifestFile);
+  const manifest = JSON.parse(text);
+  manifest.skills.demo.files["SKILL.md"] = "0".repeat(64);
+  f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  assert.throws(() => assertCanonicalManifest(f.root), {
+    code: "ERR_ASSERTION",
+  });
+
+  const { demo, licensed } = JSON.parse(text).skills;
+  manifest.skills = { licensed, demo };
+  f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  assert.throws(() => assertCanonicalManifest(f.root), {
+    code: "ERR_ASSERTION",
+  });
 });
 
 test("a missing NOTICE is reported", (t) => {
