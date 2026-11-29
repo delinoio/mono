@@ -150,6 +150,11 @@ func (f *Fake) Update(fn func()) {
 // SetSuspended suspends or unsuspends an installation.
 func (f *Fake) SetSuspended(id int64, v bool) { f.Update(func() { f.installations[id].Suspended = v }) }
 
+// SetAccountLogin changes the login of an installation's account.
+func (f *Fake) SetAccountLogin(id int64, login string) {
+	f.Update(func() { f.installations[id].Account.Login = login })
+}
+
 // AddCode registers an OAuth code of user.
 func (f *Fake) AddCode(code, user string) { f.Update(func() { f.codes[code] = user }) }
 
@@ -320,7 +325,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "suspended_at": f.suspendedAt(inst)})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "account": inst.Account, "suspended_at": f.suspendedAt(inst)})
 	case r.Method == http.MethodPost && len(parts) == 4 && parts[0] == "app" && parts[1] == "installations" && parts[3] == "access_tokens":
 		count("create_installation_token")
 		if !f.verifyJWT(r) {

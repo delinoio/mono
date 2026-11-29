@@ -745,48 +745,62 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 		return o.ignore("installation not linked to this organization")
 	}
 	now := l.svc.NowUTC()
-	if login := ev.Installation.Account.Login; login != "" && login != inst.Login {
+	// Suspension deliveries use the current login from the locked GitHub lookup.
+	if login := ev.Installation.Account.Login; ev.Action != "suspend" && ev.Action != "unsuspend" && login != "" && login != inst.Login {
 		if _, err := tx.Exec(ctx, "UPDATE github_installations SET github_account_login = $2, update_time = $3 WHERE installation_id = $1", inst.ID, login, now); err != nil {
 			return err
 		}
 		inst.Login = login
 	}
 	var state sandrunv1.GitHubInstallationState
+	var noTransition string
 	switch ev.Action {
 	case "deleted":
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED
 	case "suspend":
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED
 		if inst.State == state {
-			return o.ignore("installation already suspended")
+			noTransition = "installation already suspended"
 		}
 	case "unsuspend":
-		if inst.State != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
-			return o.ignore("installation not suspended")
-		}
 		state = sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE
+		if inst.State != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
+			noTransition = "installation not suspended"
+		}
 	default:
 		return o.ignore("action not handled")
 	}
 	if inst.State == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
 		return o.ignore("installation already deleted")
 	}
+	login := inst.Login
 	if state != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_DELETED {
-		// A redelivery can arrive after a newer suspension change. Read GitHub
-		// under the installation lock so concurrent deliveries cannot apply
-		// earlier state checks after later ones.
+		// For an already applied action, check GitHub only if the payload
+		// suggests that the login changed.
+		if noTransition != "" && (ev.Installation.Account.Login == "" || ev.Installation.Account.Login == login) {
+			return o.ignore(noTransition)
+		}
+		// Read GitHub under the installation lock so concurrent deliveries
+		// cannot apply earlier state and login checks after later ones.
 		lookupCtx, cancel := context.WithTimeout(ctx, installationStateTimeout)
-		suspended, err := l.gh.InstallationSuspended(lookupCtx, inst.GitHubID)
+		current, err := l.gh.InstallationState(lookupCtx, inst.GitHubID)
 		cancel()
 		if err != nil {
 			return err
 		}
-		if suspended != (state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED) {
+		if current.Suspended != (state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED) {
 			return o.ignore("suspension action disagrees with GitHub state")
 		}
+		login = current.Login
 	}
-	if _, err := tx.Exec(ctx, "UPDATE github_installations SET state = $2, update_time = $3 WHERE installation_id = $1", inst.ID, int16(state), now); err != nil {
-		return err
+	if noTransition == "" || login != inst.Login {
+		if _, err := tx.Exec(ctx, `UPDATE github_installations SET state = $2, update_time = $3, github_account_login = $4
+			WHERE installation_id = $1`, inst.ID, int16(state), now, login); err != nil {
+			return err
+		}
+	}
+	if noTransition != "" {
+		return o.ignore(noTransition)
 	}
 	if state == sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_ACTIVE {
 		return nil

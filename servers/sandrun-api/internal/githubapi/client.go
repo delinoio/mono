@@ -228,32 +228,43 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 
 func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }
 
-// InstallationSuspended reads the current installation state with the app JWT.
+// InstallationState is the current suspension state and account login.
+type InstallationState struct {
+	Suspended bool
+	Login     string
+}
+
+// InstallationState reads the current installation state with the app JWT.
 // GitHub can answer this request even when it refuses to issue an installation token.
-func (c *Client) InstallationSuspended(ctx context.Context, installationID int64) (bool, error) {
+func (c *Client) InstallationState(ctx context.Context, installationID int64) (InstallationState, error) {
 	jwt, err := c.AppJWT()
 	if err != nil {
-		return false, err
+		return InstallationState{}, err
 	}
 	var out struct {
 		ID          int64           `json:"id"`
+		Account     Account         `json:"account"`
 		SuspendedAt json.RawMessage `json:"suspended_at"`
 	}
 	if _, err := c.do(ctx, request{op: "get_installation", method: http.MethodGet,
 		url: c.api("/app/installations/" + strconv.FormatInt(installationID, 10)), auth: jwt,
 		ok: []int{http.StatusOK}, out: &out}); err != nil {
-		return false, err
+		return InstallationState{}, err
 	}
 	if out.ID != installationID {
-		return false, errors.New("github get_installation: unexpected installation ID")
+		return InstallationState{}, errors.New("github get_installation: unexpected installation ID")
 	}
 	// An explicit null means active. A missing field or invalid timestamp
 	// cannot confirm either state.
 	var suspendedAt *time.Time
 	if len(out.SuspendedAt) == 0 || json.Unmarshal(out.SuspendedAt, &suspendedAt) != nil {
-		return false, errors.New("github get_installation: invalid or missing suspended_at")
+		return InstallationState{}, errors.New("github get_installation: invalid or missing suspended_at")
 	}
-	return suspendedAt != nil, nil
+	login := out.Account.Login
+	if login == "" || strings.TrimSpace(login) != login {
+		return InstallationState{}, errors.New("github get_installation: invalid or missing account login")
+	}
+	return InstallationState{Suspended: suspendedAt != nil, Login: login}, nil
 }
 
 // InstallationToken returns an installation access token, from the cache
