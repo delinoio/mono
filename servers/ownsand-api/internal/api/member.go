@@ -415,10 +415,24 @@ func lockMembershipForChange(ctx context.Context, tx pgx.Tx, orgID, userID strin
 // membership row so an acceptance that already locked an invitation can
 // finish its membership insert while this transaction waits.
 func (h MemberHandler) revokeInvitationsByCreatorTx(ctx context.Context, tx pgx.Tx, orgID, userID string, actor auth.Principal) (int, error) {
-	rows, err := tx.Query(ctx, `UPDATE invitations SET revoke_time = $4
+	rows, err := tx.Query(ctx, `SELECT invitation_id::text FROM invitations
 		WHERE organization_id = $1 AND created_by_kind = $2 AND created_by_id = $3
 			AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $4
-		RETURNING invitation_id::text`, orgID, int16(ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER), userID, h.now())
+		ORDER BY invitations.invitation_id FOR UPDATE`, orgID, int16(ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER), userID, h.now())
+	if err != nil {
+		return 0, err
+	}
+	lockedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(lockedIDs) == 0 {
+		return 0, err
+	}
+
+	// The locked read can wait. Recheck expiry after it has locked every row.
+	now := h.now()
+	rows, err = tx.Query(ctx, `UPDATE invitations SET revoke_time = $2
+		WHERE invitation_id = ANY($1::text[]::uuid[])
+			AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $2
+		RETURNING invitation_id::text`, lockedIDs, now)
 	if err != nil {
 		return 0, err
 	}
