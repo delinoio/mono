@@ -220,8 +220,12 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 		t.Fatalf("cold-booted sandbox %q", out)
 	}
 	// Two macOS guests run now; the manager rejects a third.
-	if entry, err := e.createMacOS("", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false); err == nil {
-		t.Fatalf("third macOS guest started: %v", entry)
+	entry, err := e.createMacOS("", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false)
+	var commandErr *sandboxes.CommandError
+	if !errors.As(err, &commandErr) ||
+		commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED ||
+		commandErr.Message != "two macOS guests already run" {
+		t.Fatalf("create third macOS guest: entry = %v, error = %v, want RESOURCE_EXHAUSTED (two macOS guests already run)", entry, err)
 	}
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		deleteSandbox(id)
