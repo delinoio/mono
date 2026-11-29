@@ -86,7 +86,11 @@ func TestMeterStableIdentifiers(t *testing.T) {
 		if value.Number() == 0 {
 			continue
 		}
-		rest := strings.TrimPrefix(string(value.Name()), "METER_")
+		rest, ok := strings.CutPrefix(string(value.Name()), "METER_")
+		if !ok {
+			t.Errorf("Meter %s does not start with METER_", value.Name())
+			continue
+		}
 		id := ""
 		for service := range services {
 			if meter, ok := strings.CutPrefix(rest, service+"_"); ok && meter != "" {
