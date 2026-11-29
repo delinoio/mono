@@ -3,12 +3,154 @@ import { Code, createClient } from "@connectrpc/connect";
 import { StopReason } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  CredentialScope,
   SessionState,
+  VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
+import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
 import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+
+async function expectSingleRowPages<T>(
+  expected: T[],
+  read: (pageToken: string) => Promise<{ items: T[]; nextPageToken: string }>,
+) {
+  let pageToken = "";
+  for (const [index, id] of expected.entries()) {
+    const page = await read(pageToken);
+    expect(page.items).toEqual([id]);
+    if (index < expected.length - 1) {
+      expect(page.nextPageToken).not.toBe("");
+      expect(page.nextPageToken).not.toBe(pageToken);
+    } else {
+      expect(page.nextPageToken).toBe("");
+    }
+    pageToken = page.nextPageToken;
+  }
+}
+
+test("paginates mock organizations, runner profiles, credentials and session secrets", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+
+  await expectSingleRowPages(
+    [MOCK_IDS.acme, MOCK_IDS.northwind, MOCK_IDS.globex],
+    async (pageToken) => {
+      const page = await organizations.listOrganizations({
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.organizations.map((row) => row.organizationId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+  await expectSingleRowPages(
+    [
+      MOCK_IDS.linuxProfile,
+      MOCK_IDS.macosProfile,
+      MOCK_IDS.windowsProfile,
+      MOCK_IDS.shortProfile,
+    ],
+    async (pageToken) => {
+      const page = await organizations.listRunnerProfiles({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.profiles.map((row) => row.runnerProfileId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+
+  await credentials.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new Uint8Array([1]),
+  });
+  await expectSingleRowPages(
+    [AgentVendor.CLAUDE_CODE, AgentVendor.OPENAI_CODEX],
+    async (pageToken) => {
+      const page = await credentials.listVendorCredentials({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.credentials.map((row) => row.vendor),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+
+  await credentials.setSessionSecret({
+    organizationId: MOCK_IDS.globex,
+    name: "OTHER_ORG_TOKEN",
+  });
+  await credentials.setSessionSecret({ organizationId, name: "NPM_TOKEN" });
+  await expectSingleRowPages(
+    ["GITHUB_TOKEN", "NPM_TOKEN"],
+    async (pageToken) => {
+      const page = await credentials.listSessionSecrets({
+        organizationId,
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.secrets.map((row) => row.name),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
+});
+
+test("defaults to 50 rows and caps mock lists at 200 rows", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const labels = Array.from({ length: 201 }, (_, index) => String(index));
+  for (const label of labels) {
+    await client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${label}`,
+      label,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+    });
+  }
+
+  const first = await client.listPushSubscriptions({});
+  expect(first.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(0, 50),
+  );
+  expect(first.nextPageToken).not.toBe("");
+  const second = await client.listPushSubscriptions({
+    pageToken: first.nextPageToken,
+    pageSize: 500,
+  });
+  expect(second.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(50),
+  );
+  expect(second.nextPageToken).toBe("");
+
+  const capped = await client.listPushSubscriptions({ pageSize: 500 });
+  expect(capped.subscriptions.map((row) => row.label)).toEqual(
+    labels.slice(0, 200),
+  );
+  expect(capped.nextPageToken).not.toBe("");
+  const last = await client.listPushSubscriptions({
+    pageToken: capped.nextPageToken,
+  });
+  expect(last.subscriptions.map((row) => row.label)).toEqual(labels.slice(200));
+  expect(last.nextPageToken).toBe("");
+});
 
 test("lists mock sessions newest first across continuation pages", async () => {
   rs.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -268,6 +410,20 @@ test("registers each mock push endpoint once and deletes it by ID", async () => 
     first,
     second,
   ]);
+
+  await expectSingleRowPages(
+    [first.pushSubscriptionId, second.pushSubscriptionId],
+    async (pageToken) => {
+      const page = await client.listPushSubscriptions({
+        pageSize: 1,
+        pageToken,
+      });
+      return {
+        items: page.subscriptions.map((row) => row.pushSubscriptionId),
+        nextPageToken: page.nextPageToken,
+      };
+    },
+  );
 
   await client.deletePushSubscription({
     pushSubscriptionId: first.pushSubscriptionId,
