@@ -325,13 +325,14 @@ type registration struct {
 	githubInstallationID int64
 	githubRunnerID       int64 // 0 before the JIT configuration exists
 	removed              bool
+	label                string
 }
 
 func (l *Layer) registration(ctx context.Context, q db.Querier, runnerID string) (*registration, error) {
 	var reg registration
 	var id *int64
-	err := q.QueryRow(ctx, "SELECT github_installation_id, github_runner_id, registration_removed FROM github_runners WHERE runner_id = $1", runnerID).
-		Scan(&reg.githubInstallationID, &id, &reg.removed)
+	err := q.QueryRow(ctx, "SELECT github_installation_id, github_runner_id, registration_removed, github_label FROM github_runners WHERE runner_id = $1", runnerID).
+		Scan(&reg.githubInstallationID, &id, &reg.removed, &reg.label)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -12,10 +13,12 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -97,6 +100,254 @@ func (g *registrationLookupGate) TraceQueryStart(ctx context.Context, _ *pgx.Con
 }
 
 func (*registrationLookupGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestRenamedProfileRestoredAfterCandidateSelection(t *testing.T) {
+	t.Parallel()
+	for _, pending := range []bool{false, true} {
+		name := "registered"
+		if pending {
+			name = "pending JIT"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gate := newRenameQueryGate("lower(g.github_label) <> lower($5)", true)
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+			defer gate.release()
+			runSurplusTestDrivers(t, w)
+
+			w.link(t, 501, "acme")
+			profileID := w.createProfile(t, ghProfile("linux", 1))
+			var jitEntered chan struct{}
+			var releaseJIT func()
+			if pending {
+				jitEntered = make(chan struct{})
+				unblock := make(chan struct{})
+				releaseJIT = sync.OnceFunc(func() { close(unblock) })
+				defer releaseJIT()
+				w.gh.Update(func() {
+					w.gh.JITGate = func() {
+						close(jitEntered)
+						<-unblock
+					}
+				})
+			}
+			w.l.Engine.Pass(t.Context(), w.org.ID)
+			state := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+			if pending {
+				awaitUnlinkStep(t, "old-label JIT request", jitEntered)
+				state = sandrunv1.RunnerState_RUNNER_STATE_PREPARING
+			}
+			eventually(t, "original runner", func() bool { return len(w.runnersIn(t, state)) == 1 })
+			original := w.runnersIn(t, state)[0]
+
+			setGitHubProfileName(t, w, profileID, "linux2")
+			gate.armed.Store(true)
+			w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+			awaitUnlinkStep(t, "rename candidate selection", gate.entered)
+			setGitHubProfileName(t, w, profileID, "linux")
+			gate.release()
+			w.l.GitHub.Wait()
+			if pending {
+				releaseJIT()
+			}
+
+			assertRenameRunnerPreserved(t, w, original, "sandrun-linux")
+		})
+	}
+}
+
+func TestRenamedProfileChangesAgainBeforeCandidateSelection(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("lower(g.github_label) <> lower($5)", false)
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	defer gate.release()
+	runSurplusTestDrivers(t, w)
+
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	setGitHubProfileName(t, w, profileID, "linux2")
+	gate.armed.Store(true)
+	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+	awaitUnlinkStep(t, "candidate query after reading the linux2 profile", gate.entered)
+	setGitHubProfileName(t, w, profileID, "linux3")
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "runner registered under linux3", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	original := w.runnersIn(t, waiting)[0]
+	assertRegistrationLabel(t, w, original.GetRunnerId(), "sandrun-linux3", "acme")
+
+	gate.release()
+	w.l.GitHub.Wait()
+	assertRenameRunnerPreserved(t, w, original, "sandrun-linux3")
+}
+
+func TestRenamedProfileDeregistrationHoldsProfileLock(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("runner_profile_id = $2 FOR SHARE", false)
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	defer gate.release()
+	runSurplusTestDrivers(t, w)
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 1))
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "old-label warm runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	original := w.runnersIn(t, waiting)[0]
+
+	entered, resume := make(chan struct{}), make(chan struct{})
+	releaseDelete := sync.OnceFunc(func() { close(resume) })
+	defer releaseDelete()
+	w.gh.Update(func() {
+		w.gh.DeleteGate = func(int64) {
+			close(entered)
+			<-resume
+		}
+	})
+	setGitHubProfileName(t, w, profileID, "linux2")
+	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+	awaitUnlinkStep(t, "GitHub deregistration", entered)
+
+	_, err := w.env.DB.Pool.Exec(t.Context(), "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE NOWAIT", profileID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("exclusive profile lock during deregistration returned %v, want lock_not_available", err)
+	}
+	// A job whose queued delivery was lost takes a profile share lock.
+	w.send(t, "workflow_job", job("in_progress", 501, 2, []string{"sandrun-linux2"}, ""))
+	if w.requestOfJob(t, 2) == nil {
+		t.Fatal("job delivery did not create a request during deregistration")
+	}
+
+	gate.armed.Store(true)
+	releaseDelete()
+	awaitUnlinkStep(t, "local retirement after GitHub deregistration", gate.entered)
+	setGitHubProfileName(t, w, profileID, "linux")
+	gate.release()
+	w.l.GitHub.Wait()
+
+	if got := w.runner(t, original.GetRunnerId()); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED ||
+		got.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
+		t.Fatalf("deregistered runner was not retired after name restore: %v", got)
+	}
+	if _, ok := w.gh.RunnerByName("sandrun-" + original.GetRunnerId()); ok || w.os.Active(w.osOrg) != 0 {
+		t.Fatal("cleanup retained the old registration or sandbox")
+	}
+	t.Log("The profile stayed locked through deregistration, job delivery completed, and local retirement finished after the name was restored.")
+}
+
+func TestRenamedProfileKeepsRunnerBoundAfterCandidateSelection(t *testing.T) {
+	t.Parallel()
+	gate := newRenameQueryGate("lower(g.github_label) <> lower($5)", true)
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+	defer gate.release()
+	runSurplusTestDrivers(t, w)
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 0))
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.GitHub.Wait()
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "old-label idle runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	original := w.runnersIn(t, waiting)[0]
+
+	setGitHubProfileName(t, w, profileID, "linux2")
+	gate.armed.Store(true)
+	w.send(t, "workflow_job", job("queued", 501, 2, []string{"sandrun-linux2"}, ""))
+	awaitUnlinkStep(t, "rename candidate selection", gate.entered)
+	w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+original.GetRunnerId()))
+	gate.release()
+	w.l.GitHub.Wait()
+
+	if got := w.runner(t, original.GetRunnerId()); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		t.Fatalf("original runner did not remain bound: %v", got)
+	}
+	assertRegistrationLabel(t, w, original.GetRunnerId(), "sandrun-linux", "acme")
+	if w.gh.Calls("delete_runner") != 0 || w.os.Calls("DeleteSandbox") != 0 {
+		t.Fatal("rename cleanup tried to delete the bound runner's registration or sandbox")
+	}
+}
+
+func assertRenameRunnerPreserved(t *testing.T, w *ghWorld, original *sandrunv1.Runner, label string) {
+	t.Helper()
+	id := original.GetRunnerId()
+	eventually(t, "original runner waiting for work", func() bool {
+		return w.runner(t, id).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	})
+	assertRegistrationLabel(t, w, id, label, "acme")
+	var removed bool
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed FROM github_runners WHERE runner_id = $1", id).
+		Scan(&removed); err != nil || removed {
+		t.Fatalf("registration removed = %v, error = %v", removed, err)
+	}
+	if w.gh.Calls("delete_runner") != 0 || w.os.Calls("DeleteSandbox") != 0 {
+		t.Fatal("rename cleanup tried to delete a registration or sandbox")
+	}
+	found := slices.ContainsFunc(w.os.Sandboxes(w.osOrg), func(s *ownsandv1.Sandbox) bool {
+		return s.GetSandboxId() == original.GetOwnsandSandboxId()
+	})
+	if !found || w.os.Active(w.osOrg) != 1 {
+		t.Fatal("the original sandbox did not remain active")
+	}
+	t.Logf("The original runner kept its %s registration and its sandbox.", label)
+}
+
+type renameQueryKey struct{}
+
+type renameQueryGate struct {
+	fragment string
+	after    bool
+	armed    atomic.Bool
+	entered  chan struct{}
+	resume   chan struct{}
+	release  func()
+}
+
+func newRenameQueryGate(fragment string, after bool) *renameQueryGate {
+	resume := make(chan struct{})
+	return &renameQueryGate{
+		fragment: fragment, after: after, entered: make(chan struct{}), resume: resume,
+		release: sync.OnceFunc(func() { close(resume) }),
+	}
+}
+
+func (g *renameQueryGate) install(t *testing.T) func(*app.Options) {
+	t.Helper()
+	return func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = g
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+func (g *renameQueryGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(q.SQL, g.fragment) || !g.armed.CompareAndSwap(true, false) {
+		return ctx
+	}
+	if g.after {
+		return context.WithValue(ctx, renameQueryKey{}, true)
+	}
+	g.pause(ctx)
+	return ctx
+}
+
+func (g *renameQueryGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(renameQueryKey{}) == true {
+		g.pause(ctx)
+	}
+}
+
+func (g *renameQueryGate) pause(ctx context.Context) {
+	close(g.entered)
+	select {
+	case <-g.resume:
+	case <-ctx.Done():
+	}
+}
 
 func TestRenamedProfileWhileJITRegistrationIsPending(t *testing.T) {
 	t.Parallel()
@@ -201,8 +452,13 @@ func TestRenamedProfileKeepsBusyAndOtherPool(t *testing.T) {
 
 func renameGitHubProfile(t *testing.T, w *ghWorld, id string) {
 	t.Helper()
+	setGitHubProfileName(t, w, id, "renamed")
+}
+
+func setGitHubProfileName(t *testing.T, w *ghWorld, id, name string) {
+	t.Helper()
 	if _, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
-		OrganizationId: w.org.ID, RunnerProfileId: id, Profile: &sandrunv1.RunnerProfile{Name: "renamed"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
+		OrganizationId: w.org.ID, RunnerProfileId: id, Profile: &sandrunv1.RunnerProfile{Name: name}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
 	})); err != nil {
 		t.Fatal(err)
 	}
