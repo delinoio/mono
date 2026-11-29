@@ -41,6 +41,10 @@ import {
   memberIdentityFixture,
 } from "./member-identity-fixture.ts";
 import {
+  MEMBERSHIP_INVITATION_FIXTURE,
+  membershipInvitation,
+} from "./membership-invitation-fixture.ts";
+import {
   MEMBER_REMOVAL_FIXTURE,
   memberRemovalFixture,
 } from "./member-removal-fixture.ts";
@@ -136,6 +140,16 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     );
     window.sandrunMemberIdentity = fixture;
     return transport;
+  }
+
+  if (sessionStorage.getItem(MEMBERSHIP_INVITATION_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      invitationFixtures: [
+        ...(options?.invitationFixtures ?? []),
+        membershipInvitation(),
+      ],
+    });
   }
 
   const memberRemovalMode = sessionStorage.getItem(MEMBER_REMOVAL_FIXTURE);

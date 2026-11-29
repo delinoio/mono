@@ -918,6 +918,11 @@ export interface MockTransportOptions {
     organizationId: string;
     userId: string;
   })[];
+  /** Adds invitations to seeded organizations. */
+  invitationFixtures?: readonly (MessageInitShape<typeof InvitationSchema> & {
+    organizationId: string;
+    secret: string;
+  })[];
   /**
    * Ends each WatchQueue stream after its snapshot and this many
    * milliseconds, like the control plane before 14 minutes. Default: the
@@ -968,6 +973,16 @@ export function createMockTransport(
       throw new Error(`Unknown fixture organization ${key.organizationId}`);
     org.apiKeys.push(Object.assign(create(ApiKeySchema, key), { userId }));
   }
+  for (const { secret, ...invitation } of options.invitationFixtures ?? []) {
+    const org = orgs.get(invitation.organizationId);
+    if (org === undefined)
+      throw new Error(
+        `Unknown fixture organization ${invitation.organizationId}`,
+      );
+    org.invitations.push(
+      Object.assign(create(InvitationSchema, invitation), { secret }),
+    );
+  }
   let failAcmeContinuation = options.failFirstAcmeMemberContinuation ?? true;
   const watchers = new Map<string, Set<Watcher>>();
   const issuedStates = new Map<
@@ -1015,6 +1030,33 @@ export function createMockTransport(
         createTime,
       }),
     );
+  };
+  const revokeInvitation = (
+    org: OrgState,
+    invitation: Invitation,
+    revokedAt: Timestamp,
+  ) => {
+    invitation.state = InvitationState.REVOKED;
+    audit(
+      org,
+      AuditAction.INVITATION_REVOKED,
+      AuditTargetKind.INVITATION,
+      invitation.invitationId,
+      undefined,
+      revokedAt,
+    );
+  };
+  const revokeInvitationsByCreator = (org: OrgState, creatorId: string) => {
+    const at = now();
+    const revokedAt = timestampFromMs(at);
+    for (const invitation of org.invitations) {
+      if (
+        invitation.createdByUserId === creatorId &&
+        isEligibleInvitation(invitation, at)
+      ) {
+        revokeInvitation(org, invitation, revokedAt);
+      }
+    }
   };
   const revokePersonalKey = (org: OrgState, key: PersonalApiKey) => {
     if (key.state === ApiKeyState.REVOKED) return;
@@ -1303,15 +1345,7 @@ export function createMockTransport(
             "only a pending invitation can be revoked",
             Code.FailedPrecondition,
           );
-        i.state = InvitationState.REVOKED;
-        audit(
-          org,
-          AuditAction.INVITATION_REVOKED,
-          AuditTargetKind.INVITATION,
-          i.invitationId,
-          undefined,
-          timestampFromMs(at),
-        );
+        revokeInvitation(org, i, timestampFromMs(at));
         const { secret: _s, ...rest } = i;
         return { invitation: rest };
       },
@@ -1384,6 +1418,12 @@ export function createMockTransport(
             "role must be ADMIN or MEMBER",
             Code.InvalidArgument,
           );
+        if (
+          can(m.role, Permission.ManageMembers) &&
+          !can(req.role, Permission.ManageMembers)
+        ) {
+          revokeInvitationsByCreator(org, m.userId);
+        }
         m.role = req.role;
         audit(
           org,
@@ -1405,6 +1445,7 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         if (m.userId !== userId) requireAdmin(role);
+        revokeInvitationsByCreator(org, m.userId);
         org.members = org.members.filter((x) => x.userId !== req.userId);
         for (const key of org.apiKeys) {
           if (key.userId === m.userId) revokePersonalKey(org, key);
