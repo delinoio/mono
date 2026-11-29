@@ -638,10 +638,14 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 		}
 		switch p := resp.GetFrame().GetPayload().(type) {
 		case *ownsandv1.DataFrame_FileWriteResult:
+			finished := p.FileWriteResult.GetFinished()
+			if finished {
+				h.d.sb.Touch(req.GetSandboxId())
+			}
 			if err := h.send(ctx, p.FileWriteResult); err != nil {
 				return Outcome{}, nil
 			}
-			return Outcome{Finished: p.FileWriteResult.GetFinished()}, nil
+			return Outcome{Finished: finished}, nil
 		case *ownsandv1.DataFrame_Error:
 			return Outcome{}, &opErr{detail: p.Error}
 		}
