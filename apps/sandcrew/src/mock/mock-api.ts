@@ -11,6 +11,7 @@ import {
 import {
   ConfigOptionSchema,
   type ConfigOption,
+  type ConfigOptionSelection,
   type SessionMode,
   SessionModeSchema,
   AgentActivity,
@@ -201,19 +202,25 @@ const CLAUDE_MODES: SessionMode[] = [
   }),
 ];
 
-function claudeConfigOptions(current = "sonnet"): ConfigOption[] {
+function claudeConfigOptions(): ConfigOption[] {
   return [
     create(ConfigOptionSchema, {
       configOptionId: "model",
       name: "Model",
       category: ConfigOptionCategory.MODEL,
-      currentValueId: current,
+      currentValueId: "sonnet",
       values: [
         { valueId: "sonnet", name: "Sonnet" },
         { valueId: "opus", name: "Opus" },
       ],
     }),
   ];
+}
+
+function mockAgentOptions(vendor: AgentVendor) {
+  return vendor === AgentVendor.CLAUDE_CODE
+    ? { availableModes: CLAUDE_MODES, configOptions: claudeConfigOptions() }
+    : { availableModes: [], configOptions: [] };
 }
 
 /** A changed copy of the agent information of a session. */
@@ -1176,6 +1183,8 @@ export function createMockTransport(
       label: string;
       firstMessage: string;
       previousSessionId?: string;
+      modeId?: string;
+      configOptions?: ConfigOptionSelection[];
     },
   ) => {
     const org = orgFor(organizationId);
@@ -1234,14 +1243,38 @@ export function createMockTransport(
       await delay(stepMs);
       if (!isLiveSession(record)) return;
       append(record, hello(init.vendor));
-      const modes = init.vendor === AgentVendor.CLAUDE_CODE ? CLAUDE_MODES : [];
-      const configOptions =
-        init.vendor === AgentVendor.CLAUDE_CODE ? claudeConfigOptions() : [];
+      const { availableModes, configOptions } = mockAgentOptions(init.vendor);
+      const rejectOption = (message: string) => {
+        append(record, {
+          case: "bridgeError",
+          value: { kind: BridgeErrorKind.OPTION_REJECTED, message },
+        });
+      };
+      let currentModeId = availableModes[0]?.modeId ?? "";
+      if (init.modeId) {
+        if (availableModes.some((mode) => mode.modeId === init.modeId)) {
+          currentModeId = init.modeId;
+        } else {
+          rejectOption(`The agent rejected the mode ${init.modeId}.`);
+        }
+      }
+      for (const { configOptionId, valueId } of init.configOptions ?? []) {
+        const option = configOptions.find(
+          (option) => option.configOptionId === configOptionId,
+        );
+        if (option?.values.some((value) => value.valueId === valueId)) {
+          option.currentValueId = valueId;
+        } else {
+          rejectOption(
+            `The agent rejected the value ${valueId} for the option ${configOptionId}.`,
+          );
+        }
+      }
       append(record, {
         case: "modeChanged",
         value: {
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           permissionMode: PermissionMode.AUTO_APPROVE,
         },
       });
@@ -1255,8 +1288,8 @@ export function createMockTransport(
         ...record.session,
         agent: create(AgentInfoSchema, {
           agentVersion: "2.1.0",
-          currentModeId: modes[0]?.modeId ?? "",
-          availableModes: modes,
+          currentModeId,
+          availableModes,
           configOptions,
         }),
       };
@@ -1580,6 +1613,8 @@ export function createMockTransport(
           runnerProfileId: req.runnerProfileId,
           label: req.label,
           firstMessage: req.firstMessage,
+          modeId: req.modeId,
+          configOptions: req.configOptions,
         });
         return { session: record.session };
       },
@@ -1844,12 +1879,7 @@ export function createMockTransport(
         if (options.failAgentOptions?.()) {
           throw new ConnectError("agent options unavailable", Code.Unavailable);
         }
-        return req.vendor === AgentVendor.CLAUDE_CODE
-          ? {
-              availableModes: CLAUDE_MODES,
-              configOptions: claudeConfigOptions(),
-            }
-          : { availableModes: [], configOptions: [] };
+        return mockAgentOptions(req.vendor);
       },
       async listSessionEvents(req) {
         await respond();
