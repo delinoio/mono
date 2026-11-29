@@ -83,6 +83,13 @@ export class DataPathSelector {
     return this.#peerClose.signal;
   }
 
+  /** Cancels a peer attempt on caller abort or handle closure. */
+  peerAttemptSignal(signal: AbortSignal | undefined): AbortSignal {
+    return signal === undefined
+      ? this.peerCloseSignal
+      : AbortSignal.any([signal, this.peerCloseSignal]);
+  }
+
   /** Observes handle closure while the handle still uses peer-to-peer. */
   watchPeerClose(onClose: (reason: unknown) => void): (() => void) | undefined {
     if (this.#onRelay) return;
