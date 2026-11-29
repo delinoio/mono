@@ -150,14 +150,14 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	// Snapshots of an earlier helper process are unreachable: no read_id
 	// state survives a restart.
 	if err := clearReadRoot(root, logger); err != nil {
-		return nil, fmt.Errorf("guest: clear read snapshots: %w", err)
+		return nil, fmt.Errorf("guest: clear read snapshots: %w", pathFree(err))
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, fmt.Errorf("guest: create read snapshot directory: %w", err)
+		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
 	dir, err := os.MkdirTemp(root, snapshotDirPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("guest: create read snapshot directory: %w", err)
+		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
 	return &readManager{
 		stop:      make(chan struct{}),
