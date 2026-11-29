@@ -319,10 +319,7 @@ async function stopProcessGroup(group, signal) {
   }
 }
 
-async function runPatchedCli(cli, args, options) {
-  // The Linux CLI runs hooks in child shells. Own their process group so
-  // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
-  const child = spawn(cli, args, { ...options, detached: true });
+async function waitForCli(child, stop) {
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
@@ -337,7 +334,7 @@ async function runPatchedCli(cli, args, options) {
     const result = await Promise.race([closed, cancellation]);
     const interrupted = typeof result === "string" ? result : undefined;
     if (interrupted && child.pid !== undefined) {
-      await stopProcessGroup(child.pid, interrupted);
+      await stop(interrupted);
     }
     const { code, signal } = await closed;
     if (failure) throw failure;
@@ -347,6 +344,22 @@ async function runPatchedCli(cli, args, options) {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
   }
+}
+
+function runPatchedCli(cli, args, options) {
+  // The Linux CLI runs hooks in child shells. Own their process group so
+  // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
+  const child = spawn(cli, args, { ...options, detached: true });
+  return waitForCli(child, (signal) => stopProcessGroup(child.pid, signal));
+}
+
+function runStockCli(args, options) {
+  const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
+  const child = spawn(process.execPath, cliArgs, options);
+  return waitForCli(child, (signal) => {
+    // Ctrl-C reaches the CLI directly through the shared foreground group.
+    if (signal === "SIGTERM") child.kill(signal);
+  });
 }
 
 async function runNoticeBuild(
@@ -441,10 +454,7 @@ async function runNoticeBuild(
     if (cli) {
       process.exitCode = await runPatchedCli(cli, args, options);
     } else {
-      const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
-      const { error, status } = spawnSync(process.execPath, cliArgs, options);
-      if (error) throw error;
-      process.exitCode = status ?? 1;
+      process.exitCode = await runStockCli(args, options);
     }
   } finally {
     rmSync(noticeDir, { recursive: true, force: true });

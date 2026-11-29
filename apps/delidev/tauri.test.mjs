@@ -34,7 +34,8 @@ function fixture(t, platform = process.platform) {
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
   writeFileSync(
     join(root, "platform.cjs"),
-    `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`,
+    `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
+if (process.env.FIXTURE_EXEC_PATH) process.execPath = process.env.FIXTURE_EXEC_PATH;`,
   );
   writeFileSync(
     join(workspace, "Cargo.lock"),
@@ -90,6 +91,7 @@ if (process.env.DELIDEV_TEST_RUN_HOOK) {
   }
 }
 console.log(JSON.stringify({ cli: "stock", args }));
+process.exitCode = Number(process.env.FIXTURE_STATUS ?? 0);
 `,
   );
   writeFileSync(
@@ -769,26 +771,59 @@ process.exitCode = Number(process.env.FIXTURE_STATUS);
   },
 );
 
-for (const [command, signal, status] of [
-  ["build", "SIGTERM", 143],
-  ["bundle", "SIGTERM", 143],
-  ["bundle", "SIGINT", 130],
+test(
+  "cleans macOS notice staging on CLI exit and spawn failure",
+  unixOnly,
+  (t) => {
+    const { root, staging, invoke } = fixture(t, "darwin");
+    const args = ["build", "--config", embedCef, "--bundles", "app"];
+    for (const code of [0, 2]) {
+      const result = invoke(args, { FIXTURE_STATUS: String(code) });
+      assert.equal(result.status, code, result.stderr);
+      assert.deepEqual(readdirSync(staging), []);
+    }
+
+    const result = invoke(args, {
+      FIXTURE_EXEC_PATH: join(root, "missing-node"),
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /spawn.*missing-node ENOENT/);
+    assert.deepEqual(readdirSync(staging), []);
+  },
+);
+
+for (const [platform, command, format, signal, status] of [
+  ["linux", "build", "deb", "SIGTERM", 143],
+  ["linux", "bundle", "deb", "SIGTERM", 143],
+  ["linux", "bundle", "deb", "SIGINT", 130],
+  ["darwin", "build", "app", "SIGTERM", 143],
+  ["darwin", "bundle", "dmg", "SIGTERM", 143],
+  ["darwin", "build", "app", "SIGINT", 130],
+  ["darwin", "bundle", "dmg", "SIGINT", 130],
 ]) {
+  const isLinux = platform === "linux";
   test(
-    `waits for Debian ${command} to handle ${signal} before removing notices`,
-    { ...linuxOnly, timeout: 5000 },
+    `waits for ${platform} ${command} --bundles ${format} to handle ${signal} before removing notices`,
+    { ...(isLinux ? linuxOnly : unixOnly), timeout: 5000 },
     async (t) => {
-      const { root, staging, start } = fixture(t);
+      const { root, staging, start } = fixture(t, platform);
       writeFileSync(
-        join(root, "cargo-tauri"),
+        isLinux
+          ? join(root, "cargo-tauri")
+          : join(root, "node_modules", "@tauri-apps", "cli", "tauri.js"),
         `#!/usr/bin/env node
-import { existsSync } from "node:fs";
+const { existsSync, writeFileSync } = process.getBuiltinModule("node:fs");
+const { join } = process.getBuiltinModule("node:path");
 const noticeDir = process.env.DELIDEV_CEF_NOTICE_DIR;
+const license = join(noticeDir, "LICENSE.txt");
+const credits = join(noticeDir, "CREDITS.html");
+writeFileSync(license, "fixture license");
+writeFileSync(credits, "fixture credits");
 let deliveries = 0;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     deliveries++;
-    console.log(JSON.stringify({ signal, staged: existsSync(noticeDir) }));
+    console.log(JSON.stringify({ signal, staged: existsSync(license) && existsSync(credits) }));
   });
 }
 process.stdin.resume();
@@ -796,7 +831,11 @@ process.stdin.on("end", () => console.log(JSON.stringify({ deliveries })));
 console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
 `,
       );
-      const wrapper = start(debianArgs(command));
+      const wrapper = start(
+        isLinux
+          ? debianArgs(command)
+          : [command, "--config", embedCef, "--bundles", format],
+      );
       const exited = once(wrapper, "exit");
       const closed = once(wrapper, "close");
       let completed = false;
@@ -825,7 +864,14 @@ console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
       ]);
       assert.deepEqual(JSON.parse(shutdown.value), { signal, staged: true });
       assert.equal(wrapper.exitCode, null);
-      assert.ok(existsSync(noticeDir));
+      assert.equal(
+        readFileSync(join(noticeDir, "LICENSE.txt"), "utf8"),
+        "fixture license",
+      );
+      assert.equal(
+        readFileSync(join(noticeDir, "CREDITS.html"), "utf8"),
+        "fixture credits",
+      );
       wrapper.stdin.end();
       assert.deepEqual(JSON.parse((await lines.next()).value), {
         deliveries: 1,
