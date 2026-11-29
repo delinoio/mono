@@ -403,6 +403,32 @@ func TestNpmFailureFailsAfterThreeAttempts(t *testing.T) {
 	}
 }
 
+func TestLastLine(t *testing.T) {
+	t.Parallel()
+
+	aligned := strings.Repeat("a", 297) + "é!"
+	unaligned := strings.Repeat("a", 299)
+	fourBytePrefix := strings.Repeat("a", 298)
+	for _, tt := range []struct {
+		name string
+		out  string
+		want string
+	}{
+		{name: "empty", out: " \n\t", want: "no output"},
+		{name: "last nonempty line", out: "first\n  last  \n\t", want: "last"},
+		{name: "aligned", out: aligned + "more", want: aligned},
+		{name: "two-byte cut", out: unaligned + "émore", want: unaligned},
+		{name: "four-byte cut", out: fourBytePrefix + "🙂more", want: fourBytePrefix},
+		{name: "invalid UTF-8", out: "npm: \xff\xfe", want: "npm: \uFFFD"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := lastLine([]byte(tt.out)); got != tt.want {
+				t.Errorf("lastLine() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // preinstalledNode creates a Node.js prefix like an image would have, with
 // the adapter and its agent installed globally (the agent hoisted next to
 // the adapter). An empty version leaves the package out.
