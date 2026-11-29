@@ -76,6 +76,28 @@ func TestConn(t *testing.T) {
 		t.Fatalf("call: %v %v", err, got)
 	}
 
+	// A matched response without an outcome fails the call and reports a protocol error.
+	go func() { result <- conn.Call(context.Background(), "session/set_mode", nil, nil) }()
+	request = read()
+	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `}`)
+	err := <-result
+	handler.mu.Lock()
+	malformed := append([]error(nil), handler.malformed...)
+	handler.malformed = nil
+	handler.mu.Unlock()
+	if err == nil || len(malformed) != 1 || malformed[0] != err {
+		t.Fatalf("incomplete response: Call error = %v, malformed errors = %v", err, malformed)
+	}
+
+	// An explicit null is a result.
+	var nullResult json.RawMessage
+	go func() { result <- conn.Call(context.Background(), "session/set_mode", nil, &nullResult) }()
+	request = read()
+	send(`{"jsonrpc":"2.0","id":` + jsonText(request["id"]) + `,"result":null}`)
+	if err := <-result; err != nil || string(nullResult) != "null" {
+		t.Fatalf("null response: Call error = %v, result = %s", err, nullResult)
+	}
+
 	// An error response.
 	go func() { result <- conn.Call(context.Background(), "session/set_mode", map[string]any{}, nil) }()
 	request = read()
