@@ -590,6 +590,8 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 		// accounts-api accepted the reports; the next attempt is a duplicate
 		// that deducts nothing again.
 		m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
+		// The accepted statuses can still be applied in separate transactions.
+		m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
 		return err
 	}
 	for i, r := range rows {
