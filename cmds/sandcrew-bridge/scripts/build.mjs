@@ -68,7 +68,8 @@ export function parseArgs(argv, env) {
     const value = argv[i + 1];
     if (
       !["--out", "--version", "--commit"].includes(name) ||
-      value === undefined
+      value === undefined ||
+      (name === "--out" && value === "")
     ) {
       throw new Error(`build: unknown or incomplete argument ${name}`);
     }
