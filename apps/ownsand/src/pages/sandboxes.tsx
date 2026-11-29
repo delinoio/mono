@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import {
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   useMutation,
   useTransport,
@@ -65,7 +66,10 @@ import {
 } from "../format.ts";
 import { parseLabels, resourceErrors, ttlErrors } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { refetchUnlessRetryableLaterPageFailed } from "../pagination.ts";
+import {
+  cancelUncachedList,
+  refetchUnlessRetryableLaterPageFailed,
+} from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
@@ -77,7 +81,9 @@ const SANDBOX_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 interface CreateAttempt {
-  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema>;
+  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema> & {
+    organizationId: string;
+  };
   readonly wallDeadline: number;
   readonly monotonicDeadline: number;
   status: "pending" | "unconfirmed" | "expired";
@@ -641,7 +647,14 @@ function CreateSandboxDialog({
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
           void invalidateServices(queryClient, DeviceService);
-          void invalidateServices(queryClient, SandboxService);
+          const listKey = createConnectQueryKey({
+            schema: SandboxService.method.listSandboxes,
+            cardinality: "infinite",
+            input: { organizationId: submission.request.organizationId },
+          });
+          void cancelUncachedList(queryClient, listKey, { exact: false }).then(
+            () => invalidateServices(queryClient, SandboxService),
+          );
         }
         // A request of a dismissed opening neither closes the form of a
         // later opening nor moves the user away from the page they went to.

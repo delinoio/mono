@@ -2,31 +2,70 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const SANDBOXES = "/orgs/0193a000-0000-7000-8000-000000000001/sandboxes";
+const ACME = "0193a000-0000-7000-8000-000000000001";
+const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
+const SANDBOXES = `/orgs/${ACME}/sandboxes`;
+const SANDBOX_LIST_HOLD = "ownsand-e2e-hold-sandbox-list";
 const RESERVATION_MS = 24 * 60 * 60 * 1000;
 
 type CreateResponse =
-  "missing-sandbox" | "empty-id" | "held" | "valid" | "lost" | "lost-twice";
+  | "missing-sandbox"
+  | "empty-id"
+  | "held"
+  | "held-valid"
+  | "valid"
+  | "lost"
+  | "lost-twice";
+
+interface ListOptions {
+  hold?: { organizationId: string; includeEnded: boolean };
+  paged?: boolean;
+}
 
 const createSandbox = test.extend<{
   fixture: {
-    open(response: CreateResponse): Promise<void>;
+    open(response: CreateResponse, options?: ListOptions): Promise<void>;
+    openList(response: CreateResponse, options?: ListOptions): Promise<void>;
+    listState(): Promise<string | null>;
+    listCalls(kind: "requests" | "devices"): Promise<number>;
+    releaseList(): Promise<unknown>;
+    releaseCreate(): Promise<unknown>;
     openWithClockRollback(elapsedMs: number, ticking?: boolean): Promise<void>;
     creates(): Promise<{ request: string; sandboxId: string }[]>;
   };
 }>({
   fixture: async ({ app, browser, screen }, use) => {
-    const open = async (response: CreateResponse) => {
+    const openList = async (
+      response: CreateResponse,
+      options: ListOptions = {},
+    ) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await expect(
         screen.getByRole("link", "Acme Robotics Owner"),
       ).toBeVisible();
-      await browser.evaluate((mode) => {
-        sessionStorage.setItem("ownsand-e2e-create-response", mode);
-        return true;
-      }, response);
+      await browser.evaluate(
+        ({ mode, holdKey, hold, paged }) => {
+          sessionStorage.setItem("ownsand-e2e-create-response", mode);
+          if (hold) {
+            sessionStorage.setItem(
+              holdKey,
+              `${hold.organizationId}:${hold.includeEnded}`,
+            );
+          }
+          if (paged)
+            sessionStorage.setItem("ownsand-e2e-paged-list", "ListSandboxes");
+          return true;
+        },
+        { mode: response, holdKey: SANDBOX_LIST_HOLD, ...options },
+      );
       await app.open(SANDBOXES);
+      if (options.hold?.includeEnded) {
+        await screen.getByRole("checkbox", "Show ended sandboxes").tap();
+      }
+    };
+    const open = async (response: CreateResponse, options?: ListOptions) => {
+      await openList(response, options);
       await screen.getByRole("button", "Create sandbox").tap();
     };
     const creates = () =>
@@ -35,7 +74,28 @@ const createSandbox = test.extend<{
       );
     await use({
       open,
+      openList,
       creates,
+      listState: () =>
+        browser.evaluate(
+          (key) => sessionStorage.getItem(`${key}-state`),
+          SANDBOX_LIST_HOLD,
+        ),
+      listCalls: (kind) =>
+        browser.evaluate(
+          (key) =>
+            JSON.parse(sessionStorage.getItem(key) ?? "[]").length as number,
+          `${SANDBOX_LIST_HOLD}-${kind}`,
+        ),
+      releaseList: () =>
+        browser.evaluate(
+          (key) => window.dispatchEvent(new Event(`${key}-release`)),
+          SANDBOX_LIST_HOLD,
+        ),
+      releaseCreate: () =>
+        browser.evaluate(() =>
+          window.dispatchEvent(new Event("ownsand-e2e-release-create")),
+        ),
       async openWithClockRollback(elapsedMs, ticking = false) {
         await open("held");
         const wallStart = await browser.evaluate(() => {
@@ -246,6 +306,110 @@ describe("sandbox create replies", () => {
       await expect(dialog.getByRole("alert")).toBeHidden();
       await expect(browser).toHaveURL(SANDBOXES);
       await app.screenshot("sandbox-create-late-reply");
+    },
+  );
+
+  for (const dismissed of [false, true]) {
+    createSandbox(
+      dismissed
+        ? "restarts an uncached filtered read when a valid reply arrives after dismissal"
+        : "restarts an uncached read when the submitting form is still open",
+      async ({ app, browser, screen, fixture }) => {
+        await fixture.open(dismissed ? "held-valid" : "held", {
+          hold: { organizationId: ACME, includeEnded: dismissed },
+        });
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        await expect.poll(fixture.listState).toBe("held");
+        await dialog.getByLabel("Labels").fill("team=first-page-restart");
+        await dialog.getByRole("button", "Create").tap();
+        await expect.poll(async () => (await fixture.creates()).length).toBe(1);
+        if (dismissed) await dialog.getByRole("button", "Cancel").tap();
+        await fixture.releaseCreate();
+
+        const row = browser
+          .locator("table")
+          .getByText("team=first-page-restart");
+        await expect(row).toBeVisible();
+        expect(await fixture.listCalls("requests")).toBeGreaterThanOrEqual(2);
+        expect(await fixture.listState()).toBe("held");
+        await fixture.releaseList();
+        await expect.poll(fixture.listState).toBe("aborted");
+        await expect(row).toHaveCount(1);
+        if (dismissed) {
+          await expect(dialog).toBeHidden();
+          await expect(
+            screen.getByRole("checkbox", "Show ended sandboxes"),
+          ).toBeChecked();
+        } else {
+          await expect(dialog.getByRole("alert")).toContainText(
+            "The sandbox may have been created.",
+          );
+        }
+        await expect(browser).toHaveURL(SANDBOXES);
+        await app.screenshot(
+          dismissed
+            ? "sandbox-list-restarted-dismissed"
+            : "sandbox-list-restarted-open",
+        );
+      },
+    );
+  }
+
+  createSandbox(
+    "refreshes the loaded continuation page after creation",
+    async ({ app, screen, fixture }) => {
+      await fixture.openList("held-valid", { paged: true });
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const list = screen.getByRole("region", "Sandbox list");
+      await expect(list.getByRole("link")).toHaveCount(1);
+      await screen.getByRole("button", "Show more").tap();
+      await expect(list.getByRole("link")).toHaveCount(3);
+
+      await screen.getByRole("button", "Create sandbox").tap();
+      await dialog.getByLabel("Labels").fill("team=cached-pagination");
+      await dialog.getByRole("button", "Create").tap();
+      await expect.poll(async () => (await fixture.creates()).length).toBe(1);
+      await dialog.getByRole("button", "Cancel").tap();
+      await fixture.releaseCreate();
+
+      await expect(list.getByText("team=cached-pagination")).toBeVisible();
+      await expect(list.getByRole("link")).toHaveCount(4);
+      await app.screenshot("sandbox-list-refreshed-continuation");
+    },
+  );
+
+  createSandbox(
+    "keeps another organization's pending first page after creation",
+    async ({ app, browser, screen, fixture }) => {
+      await fixture.open("held-valid", {
+        hold: { organizationId: NORTHWIND, includeEnded: false },
+      });
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      await dialog.getByLabel("Labels").fill("team=original-organization");
+      await dialog.getByRole("button", "Create").tap();
+      await expect.poll(async () => (await fixture.creates()).length).toBe(1);
+      await dialog.getByRole("button", "Cancel").tap();
+      // Wait for the backdrop to leave before tapping the organization switcher.
+      await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      await screen.getByRole("combobox", "Organization").tap();
+      await screen.getByRole("option", "Northwind Labs").tap();
+      await expect.poll(fixture.listState).toBe("held");
+      await expect(screen.getByRole("status", "Loading devices")).toBeHidden();
+      const devicesBefore = await fixture.listCalls("devices");
+
+      await fixture.releaseCreate();
+      // The device refresh confirms the create response reached the console.
+      await expect
+        .poll(() => fixture.listCalls("devices"))
+        .toBeGreaterThan(devicesBefore);
+      await fixture.releaseList();
+      await expect.poll(fixture.listState).toBe("released");
+      expect(await fixture.listCalls("requests")).toBe(1);
+      await expect(
+        screen.getByText("No sandboxes match", { exact: false }),
+      ).toBeVisible();
+      await expect(browser).toHaveURL(`/orgs/${NORTHWIND}/sandboxes`);
+      await app.screenshot("sandbox-list-other-organization");
     },
   );
 });

@@ -51,6 +51,7 @@ import {
   type CreateSandboxRequest,
   type CreateSandboxResponse,
   type GetSandboxResponse,
+  type ListSandboxesRequest,
   type ListSandboxesResponse,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import type {
@@ -519,6 +520,10 @@ export function createMockTransport(): Transport {
   let credentialCreated = false;
   let heldRefresh = false;
   const createResponse = sessionStorage.getItem("ownsand-e2e-create-response");
+  const sandboxListHoldKey = "ownsand-e2e-hold-sandbox-list";
+  const sandboxListScope = sessionStorage.getItem(sandboxListHoldKey);
+  const sandboxListDeviceCalls = `${sandboxListHoldKey}-devices`;
+  let heldSandboxList = false;
   const creates: { request: string; sandboxId: string }[] = [];
   const snapshotCollision =
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
@@ -660,6 +665,55 @@ export function createMockTransport(): Transport {
           input,
           contextValues,
         );
+      }
+      if (sandboxListScope && method.name === "ListDevices") {
+        const { organizationId, pageToken = "" } = input as {
+          organizationId: string;
+          pageToken?: string;
+        };
+        if (sandboxListScope.startsWith(`${organizationId}:`)) {
+          recordToken(sandboxListDeviceCalls, pageToken);
+        }
+      }
+      if (sandboxListScope && method.name === "ListSandboxes") {
+        const {
+          organizationId,
+          includeEnded = false,
+          pageToken = "",
+        } = input as ListSandboxesRequest;
+        if (
+          !pageToken &&
+          sandboxListScope === `${organizationId}:${includeEnded}`
+        ) {
+          const response = await base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          if (!signal?.aborted) {
+            recordToken(`${sandboxListHoldKey}-requests`, pageToken);
+            if (!heldSandboxList) {
+              heldSandboxList = true;
+              // Prepare the response now so it cannot include a later create.
+              await new Promise<void>((resolve) => {
+                window.addEventListener(
+                  `${sandboxListHoldKey}-release`,
+                  () => resolve(),
+                  { once: true },
+                );
+                sessionStorage.setItem(`${sandboxListHoldKey}-state`, "held");
+              });
+              sessionStorage.setItem(
+                `${sandboxListHoldKey}-state`,
+                signal?.aborted ? "aborted" : "released",
+              );
+            }
+          }
+          return response;
+        }
       }
       if (method.name === "ListSnapshots" || method.name === "ListTemplates") {
         const key = `ownsand-e2e-hold-initial-${method.name}`;
@@ -1289,7 +1343,7 @@ export function createMockTransport(): Transport {
           throw new ConnectError("Response lost", Code.Unavailable);
         }
         if (creates.length > 1 || createResponse === "valid") return response;
-        if (createResponse === "held") {
+        if (createResponse === "held" || createResponse === "held-valid") {
           await new Promise<void>((resolve) => {
             window.addEventListener(
               "ownsand-e2e-release-create",
@@ -1298,6 +1352,7 @@ export function createMockTransport(): Transport {
             );
           });
         }
+        if (createResponse === "held-valid") return response;
         return {
           ...response,
           message: {
