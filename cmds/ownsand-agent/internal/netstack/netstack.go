@@ -363,13 +363,12 @@ func New(opts Options) (*Network, error) {
 		}
 		return tcpFwd.HandlePacket(id, pkt)
 	})
-	udpFwd := udp.NewForwarder(s, n.forwardUDP)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
 		// DHCP and DNS of the gateway have their own endpoints.
 		if id.LocalAddress == gw || id.LocalAddress == header.IPv4Broadcast {
 			return false
 		}
-		return udpFwd.HandlePacket(id, pkt)
+		return withUDPForwarderRequest(s, id, pkt, n.forwardUDP)
 	})
 
 	if err := n.startServices(gw, pool); err != nil {
@@ -637,6 +636,16 @@ func proxy(a, b net.Conn, halfCloseIdle time.Duration) {
 	<-done
 	a.Close()
 	b.Close()
+}
+
+// withUDPForwarderRequest holds a packet reference for the synchronous callback.
+func withUDPForwarderRequest(s *stack.Stack, id stack.TransportEndpointID, pkt *stack.PacketBuffer, handle udp.ForwarderHandler) bool {
+	// The pinned gVisor forwarder leaks its request clone. Remove this wrapper
+	// when the pinned forwarder releases that clone after the callback.
+	// CreateEndpoint queues its own clone before the callback returns.
+	pkt.IncRef()
+	defer pkt.DecRef()
+	return handle(udp.NewForwarderRequest(s, id, pkt))
 }
 
 // forwardUDP opens the host flow of one guest UDP flow (by its source and
