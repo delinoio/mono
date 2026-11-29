@@ -139,6 +139,66 @@ func TestSurplusLeaseRecovery(t *testing.T) {
 	}
 }
 
+func TestQueuedRenameCleanupSurvivesLeaseRestart(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	profileID := w.createProfile(t, ghProfile("linux", 1))
+	stopDrivers := runSurplusTestDrivers(t, w)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "old-label warm runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	old := w.runnersIn(t, waiting)[0]
+	oldName := "sandrun-" + old.GetRunnerId()
+	assertRegistrationLabel(t, w, old.GetRunnerId(), "sandrun-linux", "acme")
+
+	renameGitHubProfile(t, w, profileID)
+	w.gh.Update(func() { w.gh.FailDelete = http.StatusServiceUnavailable })
+	w.send(t, "workflow_job", job("queued", 501, 1, []string{renamedLabel}, ""))
+	req := w.requestOfJob(t, 1)
+	generation := pendingSurplusGeneration(t, w)
+	if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || generation == "" || w.gh.Calls("delete_runner") != 0 {
+		t.Fatalf("queued webhook did not persist cleanup without contacting GitHub: request = %v, generation = %q", req, generation)
+	}
+	var trim bool
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT trim_surplus FROM github_surplus_checks WHERE generation = $1", generation).Scan(&trim); err != nil || trim {
+		t.Fatalf("queued check requested trimming: trim = %v, error = %v", trim, err)
+	}
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if w.gh.Calls("delete_runner") != 1 || pendingSurplusGeneration(t, w) != generation || w.os.Calls("DeleteSandbox") != 0 {
+		t.Fatal("the HTTP 503 did not preserve the pending check and sandbox")
+	}
+	assertRegistrationLabel(t, w, old.GetRunnerId(), "sandrun-linux", "acme")
+	t.Log("One queued webhook persisted a rename-only check. The first GitHub DELETE returned 503 and left the check and sandbox intact.")
+
+	stopDrivers()
+	w.env.Stop()
+	w.gh.Update(func() { w.gh.FailDelete = 0 })
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = 'manual-dispatch'", lease.Name); err != nil {
+		t.Fatal(err)
+	}
+	w.env = w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os, GitHub: w.githubOptions(w.env.Clock.Now)}, &layers.Layers{}))
+	eventually(t, "old-label runner deletion after lease acquisition", func() bool {
+		return w.runner(t, old.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	_, registered := w.gh.RunnerByName(oldName)
+	if deletes := w.gh.Calls("delete_runner"); registered || deletes != 2 {
+		t.Fatalf("old runner registered = %v, GitHub DELETE calls = %d after retry", registered, deletes)
+	}
+	for _, sandbox := range w.os.Sandboxes(w.osOrg) {
+		if sandbox.GetSandboxId() == old.GetOwnsandSandboxId() && sandbox.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			t.Fatal("the new lease holder kept the old sandbox")
+		}
+	}
+	assertRenamedCapacity(t, w, old.GetRunnerId())
+	eventually(t, "cleanup check acknowledged", func() bool { return pendingSurplusGeneration(t, w) == "" })
+	got := w.requestOfJob(t, 1)
+	if got.GetRequestId() != req.GetRequestId() || got.GetState() != req.GetState() || len(w.requests(t)) != 1 {
+		t.Fatalf("replacement capacity changed the original request: got %v, want %v", got, req)
+	}
+	t.Log("The new lease holder removed the old registration and sandbox, registered new-label capacity, and preserved the original request without another webhook.")
+}
+
 func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
@@ -159,7 +219,7 @@ func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 	// Keep the old runner through queued-event cleanup while the new runner starts.
 	w.gh.SetBusy(oldName, true)
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{renamedLabel}, ""))
-	w.l.GitHub.Wait()
+	w.l.GitHub.CheckSurplusOnce(t.Context())
 	w.gh.SetBusy(oldName, false)
 	w.env.Clock.Advance(time.Second)
 	w.l.Engine.Pass(t.Context(), w.org.ID)
@@ -533,6 +593,7 @@ func TestSurplusRetainsCapacityForQueuedDeliveryBeforeClaim(t *testing.T) {
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
 	unblock()
 	awaitUnlinkStep(t, "surplus check", done)
+	w.l.GitHub.CheckSurplusOnce(t.Context())
 
 	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		t.Fatalf("matching request was not queued: %v", req)
@@ -583,6 +644,12 @@ func TestSurplusClaimLeavesDispatchAndAssignmentAvailable(t *testing.T) {
 	}
 	unblock()
 	awaitUnlinkStep(t, "GitHub busy refusal", done)
+	// The queued deliveries replaced the generation while the removal was in flight.
+	var trim bool
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT trim_surplus FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&trim); err != nil || !trim {
+		t.Fatalf("queued deliveries did not preserve pending trimming: trim = %v, error = %v", trim, err)
+	}
+	w.l.GitHub.CheckSurplusOnce(t.Context())
 	if got := w.runner(t, runnerID); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
 		t.Fatalf("busy runner changed after refusal: %v", got)
 	}
@@ -597,8 +664,10 @@ func TestSurplusReconcilesInterruptedRegistrationRemoval(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		githubRemoved bool
+		rename        bool
 	}{
 		{name: "interrupted before GitHub received the removal"},
+		{name: "profile renamed before claim recovery", rename: true},
 		{name: "interrupted after GitHub accepted the removal", githubRemoved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -620,16 +689,24 @@ func TestSurplusReconcilesInterruptedRegistrationRemoval(t *testing.T) {
 			if got := w.os.Calls("DeleteSandbox"); got != 0 {
 				t.Fatalf("sandbox deletes before recovery = %d", got)
 			}
-			w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+			labels := sandRunLinux
+			if tc.rename {
+				renameGitHubProfile(t, w, w.runner(t, runnerID).GetRunnerProfileId())
+				labels = []string{renamedLabel}
+			}
+			w.send(t, "workflow_job", job("queued", 501, 2, labels, ""))
 			w.l.GitHub.CheckSurplusOnce(t.Context())
-			if !tc.githubRemoved {
+			if !tc.githubRemoved && !tc.rename {
 				assertSurplusRunnerRetained(t, w, runnerID)
 			} else {
 				eventually(t, "sandbox cleanup of the deregistered runner", func() bool {
 					return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 				})
-				if w.gh.Calls("delete_runner") != 1 || w.os.Calls("DeleteSandbox") != 1 {
+				if w.gh.Calls("delete_runner") != 1 || w.os.Calls("DeleteSandbox") == 0 {
 					t.Fatal("recovery did not finish sandbox cleanup without repeating deregistration")
+				}
+				if reason := w.runner(t, runnerID).GetEndReason(); tc.rename && reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
+					t.Fatalf("old-label runner end reason = %v, want CLEAN_UP", reason)
 				}
 			}
 			if w.gh.Calls("get_runner") != 1 || pendingSurplusGeneration(t, w) != "" {

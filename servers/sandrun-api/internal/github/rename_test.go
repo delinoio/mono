@@ -143,10 +143,11 @@ func TestRenamedProfileRestoredAfterCandidateSelection(t *testing.T) {
 			setGitHubProfileName(t, w, profileID, "linux2")
 			gate.armed.Store(true)
 			w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+			done := startRenameCheck(t, w)
 			awaitUnlinkStep(t, "rename candidate selection", gate.entered)
 			setGitHubProfileName(t, w, profileID, "linux")
 			gate.release()
-			w.l.GitHub.Wait()
+			awaitUnlinkStep(t, "rename cleanup check", done)
 			if pending {
 				releaseJIT()
 			}
@@ -168,6 +169,7 @@ func TestRenamedProfileChangesAgainBeforeCandidateSelection(t *testing.T) {
 	setGitHubProfileName(t, w, profileID, "linux2")
 	gate.armed.Store(true)
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+	done := startRenameCheck(t, w)
 	awaitUnlinkStep(t, "candidate query after reading the linux2 profile", gate.entered)
 	setGitHubProfileName(t, w, profileID, "linux3")
 	w.l.Engine.Pass(t.Context(), w.org.ID)
@@ -177,7 +179,7 @@ func TestRenamedProfileChangesAgainBeforeCandidateSelection(t *testing.T) {
 	assertRegistrationLabel(t, w, original.GetRunnerId(), "sandrun-linux3", "acme")
 
 	gate.release()
-	w.l.GitHub.Wait()
+	awaitUnlinkStep(t, "rename cleanup check", done)
 	assertRenameRunnerPreserved(t, w, original, "sandrun-linux3")
 }
 
@@ -205,6 +207,7 @@ func TestRenamedProfileDeregistrationHoldsProfileLock(t *testing.T) {
 	})
 	setGitHubProfileName(t, w, profileID, "linux2")
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-linux2"}, ""))
+	done := startRenameCheck(t, w)
 	awaitUnlinkStep(t, "GitHub deregistration", entered)
 
 	_, err := w.env.DB.Pool.Exec(t.Context(), "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE NOWAIT", profileID)
@@ -223,7 +226,7 @@ func TestRenamedProfileDeregistrationHoldsProfileLock(t *testing.T) {
 	awaitUnlinkStep(t, "local retirement after GitHub deregistration", gate.entered)
 	setGitHubProfileName(t, w, profileID, "linux")
 	gate.release()
-	w.l.GitHub.Wait()
+	awaitUnlinkStep(t, "rename cleanup check", done)
 
 	if got := w.runner(t, original.GetRunnerId()); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED ||
 		got.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
@@ -253,10 +256,11 @@ func TestRenamedProfileKeepsRunnerBoundAfterCandidateSelection(t *testing.T) {
 	setGitHubProfileName(t, w, profileID, "linux2")
 	gate.armed.Store(true)
 	w.send(t, "workflow_job", job("queued", 501, 2, []string{"sandrun-linux2"}, ""))
+	done := startRenameCheck(t, w)
 	awaitUnlinkStep(t, "rename candidate selection", gate.entered)
 	w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+original.GetRunnerId()))
 	gate.release()
-	w.l.GitHub.Wait()
+	awaitUnlinkStep(t, "rename cleanup check", done)
 
 	if got := w.runner(t, original.GetRunnerId()); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
 		t.Fatalf("original runner did not remain bound: %v", got)
@@ -265,6 +269,16 @@ func TestRenamedProfileKeepsRunnerBoundAfterCandidateSelection(t *testing.T) {
 	if w.gh.Calls("delete_runner") != 0 || w.os.Calls("DeleteSandbox") != 0 {
 		t.Fatal("rename cleanup tried to delete the bound runner's registration or sandbox")
 	}
+}
+
+func startRenameCheck(t *testing.T, w *ghWorld) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.GitHub.CheckSurplusOnce(t.Context())
+	}()
+	return done
 }
 
 func assertRenameRunnerPreserved(t *testing.T, w *ghWorld, original *sandrunv1.Runner, label string) {
@@ -432,10 +446,19 @@ func TestRenamedProfileKeepsBusyAndOtherPool(t *testing.T) {
 	if busy == nil || other == nil {
 		t.Fatal("the two installations did not get separate runners")
 	}
+	eventually(t, "initial cleanup checks acknowledged", func() bool {
+		var pending bool
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE organization_id = $1)", w.org.ID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		return !pending
+	})
 	w.gh.SetBusy("sandrun-"+busy.GetRunnerId(), true)
 	renameGitHubProfile(t, w, profileID)
 	w.send(t, "workflow_job", job("queued", 501, 3, []string{renamedLabel}, ""))
-	w.l.GitHub.Wait()
+	eventually(t, "GitHub refuses removal of the busy runner", func() bool {
+		return strings.Contains(w.env.Logs.String(), "github_runner_removal_refused")
+	})
 	assertRenamedCapacity(t, w, busy.GetRunnerId())
 	for _, r := range []*sandrunv1.Runner{busy, other} {
 		if got := w.runner(t, r.GetRunnerId()); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
