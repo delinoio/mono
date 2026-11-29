@@ -94,6 +94,7 @@ import {
 import { isCancelledError, QueryClient } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
+import { completeListFixture } from "../e2e/complete-list-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
   devSessionRefreshFixture,
@@ -147,6 +148,7 @@ import {
 } from "./mock/mock-api.ts";
 import { organizationPages } from "./mock/organization-pages.ts";
 import { externalNavigation } from "./navigation.ts";
+import { refreshRunnerProfiles } from "./runner-profiles.ts";
 import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
 import * as actualCodexGuestOses from "./verified-codex-guest-oses.ts" with {
   rstest: "importActual",
@@ -530,6 +532,25 @@ describe("entry URLs during session restoration", () => {
 });
 
 describe("organizations", () => {
+  test("stops a repeated organization token and offers a retry", async () => {
+    const { transport, state } = completeListFixture(
+      createMockTransport(),
+      true,
+    );
+    renderConsole("/", { transport });
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(retry.closest('[role="alert"]')).not.toBeNull();
+    expect(state.organizationTokens).toEqual(["", "1"]);
+
+    await click(retry);
+    const list = await screen.findByRole("list", {
+      name: "Your organizations",
+    });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(state.organizationTokens).toEqual(["", "1", "", "1", "2"]);
+  });
+
   test("shares all pages in server order between home and the switcher", async () => {
     const { transport, listRequests } = await organizationPages({
       lastRole: Role.ADMIN,
@@ -4418,6 +4439,21 @@ describe("runner profiles", () => {
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
 
+  test("aborts a held runner profile continuation and restarts from the first page on refresh", async () => {
+    const { transport, state } = completeListFixture(createMockTransport());
+    const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+    });
+    await waitFor(() => expect(state.profileTokens).toEqual(["", "1"]));
+
+    await act(() => refreshRunnerProfiles(client));
+
+    expect(state.profileContinuationAborted).toBe(true);
+    const list = await screen.findByRole("list", { name: "Runner profiles" });
+    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(1);
+    expect(state.profileTokens.slice(0, 4)).toEqual(["", "1", "", "1"]);
+  });
+
   test("follows the token after a full second page to an empty terminal page", async () => {
     const mock = createMockTransport({ runnerProfileCount: 400 });
     const pages: ListRunnerProfilesRequest[] = [];
@@ -6043,19 +6079,19 @@ describe("work", () => {
       MOCK_IDS.queuedJob,
       MOCK_IDS.endedJob,
     ];
-    let pageToken = "";
+    let token = "";
     for (const [index, requestId] of expected.entries()) {
       const page = await client.listRequests({
         organizationId,
         includeEnded: true,
         pageSize: 1,
-        pageToken,
+        pageToken: token,
       });
       expect(page.requests.map((request) => request.requestId)).toEqual([
         requestId,
       ]);
-      pageToken = page.nextPageToken;
-      expect(pageToken === "").toBe(index === expected.length - 1);
+      token = page.nextPageToken;
+      expect(token === "").toBe(index === expected.length - 1);
     }
   });
 

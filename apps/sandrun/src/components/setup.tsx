@@ -14,6 +14,7 @@ import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useQuery as useReactQuery } from "@tanstack/react-query";
+import { paginate } from "sandrun-sdk";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
@@ -111,23 +112,18 @@ function useActiveGitHubInstallation(organizationId: string) {
       "active-source",
     ],
     queryFn: async ({ signal }) => {
-      let pageToken = "";
-      do {
-        const page = await callUnaryMethod(
-          transport,
-          listGitHubInstallations,
-          { organizationId, pageSize: MAX_PAGE_SIZE, pageToken },
-          { signal },
-        );
-        if (
-          page.installations.some(
-            ({ state }) => state === GitHubInstallationState.ACTIVE,
-          )
-        ) {
+      const installations = paginate(
+        (request, options) =>
+          callUnaryMethod(transport, listGitHubInstallations, request, options),
+        { organizationId, pageSize: MAX_PAGE_SIZE },
+        (page) => page.installations,
+        { signal },
+      );
+      for await (const installation of installations) {
+        if (installation.state === GitHubInstallationState.ACTIVE) {
           return true;
         }
-        pageToken = page.nextPageToken;
-      } while (pageToken !== "");
+      }
       return false;
     },
   }).data;

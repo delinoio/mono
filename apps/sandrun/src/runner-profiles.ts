@@ -4,11 +4,9 @@ import {
   createConnectQueryKey,
   useTransport,
 } from "@connectrpc/connect-query";
-import {
-  type RunnerProfile,
-  RunnerProfileService,
-} from "@delino/sandrun-protos/v1/runner_profile_pb";
+import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { collect, paginate } from "sandrun-sdk";
 import { invalidateServices, MAX_PAGE_SIZE } from "./api.ts";
 
 const listRunnerProfiles = RunnerProfileService.method.listRunnerProfiles;
@@ -26,21 +24,16 @@ export function useRunnerProfiles(organizationId: string) {
       }),
       "all-pages",
     ],
-    queryFn: async ({ signal }) => {
-      const profiles: RunnerProfile[] = [];
-      let pageToken = "";
-      do {
-        const page = await callUnaryMethod(
-          transport,
-          listRunnerProfiles,
-          { organizationId, pageSize: MAX_PAGE_SIZE, pageToken },
+    queryFn: ({ signal }) =>
+      collect(
+        paginate(
+          (request, options) =>
+            callUnaryMethod(transport, listRunnerProfiles, request, options),
+          { organizationId, pageSize: MAX_PAGE_SIZE },
+          (page) => page.profiles,
           { signal },
-        );
-        profiles.push(...page.profiles);
-        pageToken = page.nextPageToken;
-      } while (pageToken !== "");
-      return profiles;
-    },
+        ),
+      ),
   });
 }
 

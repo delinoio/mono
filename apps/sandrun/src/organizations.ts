@@ -4,11 +4,9 @@ import {
   createConnectQueryKey,
   useTransport,
 } from "@connectrpc/connect-query";
-import {
-  type Organization,
-  OrganizationService,
-} from "@delino/sandrun-protos/v1/organization_pb";
+import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { collect, paginate } from "sandrun-sdk";
 import { MAX_PAGE_SIZE } from "./api.ts";
 
 const listOrganizations = OrganizationService.method.listOrganizations;
@@ -26,21 +24,16 @@ export function useOrganizations(enabled = true) {
       "all-pages",
     ],
     enabled,
-    queryFn: async ({ signal }) => {
-      const organizations: Organization[] = [];
-      let pageToken = "";
-      do {
-        const page = await callUnaryMethod(
-          transport,
-          listOrganizations,
-          { pageSize: MAX_PAGE_SIZE, pageToken },
+    queryFn: ({ signal }) =>
+      collect(
+        paginate(
+          (request, options) =>
+            callUnaryMethod(transport, listOrganizations, request, options),
+          { pageSize: MAX_PAGE_SIZE },
+          (page) => page.organizations,
           { signal },
-        );
-        organizations.push(...page.organizations);
-        pageToken = page.nextPageToken;
-      } while (pageToken !== "");
-      return organizations;
-    },
+        ),
+      ),
   });
 }
 
