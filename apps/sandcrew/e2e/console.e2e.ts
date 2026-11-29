@@ -1030,10 +1030,14 @@ describe("settings", () => {
     screen,
   }) => {
     await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings`);
-    // Replace only the permission prompt and the push service, which a
-    // headless browser cannot provide. The service worker registration is
-    // real.
+    // Stub the permission prompt and the push service. The service worker
+    // registration is real.
     await browser.evaluate(() => {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0",
+      });
       const state = window as unknown as {
         e2ePermission: NotificationPermission;
         e2ePermissionRequests: number;
@@ -1075,9 +1079,13 @@ describe("settings", () => {
 
     await turnOn.tap();
 
-    await expect(
-      screen.getByRole("list", "Notification subscriptions"),
-    ).toContainText("https://push.example.com");
+    const subscriptions = screen.getByRole(
+      "list",
+      "Notification subscriptions",
+    );
+    await expect(subscriptions).toContainText("https://push.example.com");
+    await expect(subscriptions).toContainText("Edge on Android");
+    await app.screenshot("android-edge-push-subscription");
     expect(
       await browser.evaluate(async () => {
         const registration = await navigator.serviceWorker.getRegistration("/");
