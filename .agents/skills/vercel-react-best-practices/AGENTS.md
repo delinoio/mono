@@ -3478,8 +3478,11 @@ Values stay raw: the cache does not decode them.
 
 **Important: invalidate on external changes**
 
-If storage can change externally (another tab, server-set cookies), invalidate cache.
-Cookie changes fire no `storage` event, so the cookie cache can only be reset on a known mutation (`invalidateCookieCache()`) or when the page becomes visible again:
+The `storage` event can invalidate `localStorage` entries after another tab changes them. Cookie changes do not fire a `storage` event. Another tab or a server response can change a script-visible cookie while the page stays visible. The cache can return the old value until the next invalidation.
+
+Where the browser exposes the Cookie Store API in a secure context, listen for `cookieStore`'s `change` event. It reports changes to cookies visible to the document through the event's `changed` and `deleted` lists. Delivery is asynchronous, so a read before the listener runs can still return the cached value. Keep invalidating after local writes and when the page becomes visible as fallbacks for browsers without Cookie Store support.
+
+When a call needs the current value, invalidate immediately before calling `getCookie`, or read `document.cookie` directly. Use a fresh read even on a visible page if the call cannot wait for an invalidation signal.
 
 ```typescript
 window.addEventListener('storage', (e) => {
@@ -3488,6 +3491,8 @@ window.addEventListener('storage', (e) => {
   if (e.key === null) storageCache.clear()
   else storageCache.delete(e.key)
 })
+
+window.cookieStore?.addEventListener('change', invalidateCookieCache)
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {

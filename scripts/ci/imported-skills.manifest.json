@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "9abd383e1ef4c365713a91c4e72d8de73a8a03102b3bdf544974e2ff24ef9da2",
+        "AGENTS.md": "48083a169d40872784749812fb6169df5bdc8d12efab1030b1847a90a7b6698f",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "df4f06c9806b961b1268d88946e53c5549540231a7741bede96d8608099f0294",
@@ -102,7 +102,7 @@
         "rules/js-batch-dom-css.md": "480b891b9eaf96e929dc1e964274a4828e3a78009b7d00ccd965a0d425215959",
         "rules/js-cache-function-results.md": "206042d693a7d9ba319bf97c392907c8503497232a1cf5dda03fc458940a81eb",
         "rules/js-cache-property-access.md": "73e47431e74878a927061bf0ddc7cd91a7556cb35d2573f3421e82300d9ae311",
-        "rules/js-cache-storage.md": "6cb4b8d78c0829c5f05f4609207a2a14aeca8622936173e40475f750879e98e5",
+        "rules/js-cache-storage.md": "3ea304651bc24cc7569ba0cbc9a4746aa18e2452cee33a4c9280ea5c6196129d",
         "rules/js-combine-iterations.md": "71add08aeeb43091d4ff4c0b2842cce8b4bdef8ad3e732cc034bb5a84827e746",
         "rules/js-early-exit.md": "efa505f992323af85397df012ee8bf88461d31c4aa3e6d9a0031ca41247a2183",
         "rules/js-flatmap-filter.md": "57d9e94a989d989906f01c135c427bdd3218373125753d5d70531a6184521a57",
