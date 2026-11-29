@@ -522,6 +522,7 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
 	}
+	var expired *Request
 	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, p.OrganizationID); err != nil {
 			return err
@@ -567,6 +568,10 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 				return errSkip
 			}
 			if bind {
+				expired, err = e.expireQueuedTx(ctx, tx, cur)
+				if err != nil || expired != nil {
+					return err
+				}
 				// The request stays QUEUED until OwnSand creates the sandbox.
 				// The bound runner keeps the next pass from dispatching it again.
 				r.RequestID = req.ID
@@ -600,6 +605,10 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
 		return createFailed
+	}
+	if expired != nil {
+		e.releaseClaim(ctx, expired)
+		return createSkipped
 	}
 	stored = true
 	sb, err := e.createSandbox(ctx, client, sreq)

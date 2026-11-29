@@ -83,6 +83,99 @@ func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpt
 	return cw
 }
 
+func TestCursorColdReservationReleasesExpiredClaim(t *testing.T) {
+	t.Parallel()
+	gate := &cursorColdReservationGate{
+		lockReached: make(chan struct{}), resumeLock: make(chan struct{}),
+		commitReached: make(chan struct{}), resumeCommit: make(chan struct{}),
+	}
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = gate
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	const key = "bc-cold-reservation"
+	w.cursor.AddRequest(key, true)
+	select {
+	case <-gate.lockReached:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	req := w.requestBySource(t, key)
+	assertHeld := func() {
+		t.Helper()
+		if _, held := w.cursor.Claim(key); !held || w.cursor.FailAttempts(key) != 0 {
+			t.Fatal("Cursor claim changed before the expiry transaction committed")
+		}
+	}
+	assertHeld()
+	holder := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", req.GetRequestId())
+	close(gate.resumeLock)
+	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+	w.env.Clock.Advance(time.Hour)
+	holder.commit()
+	select {
+	case <-gate.commitReached:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if current := workRequest(t, w.workWorld, req.GetRequestId()); current.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("request before reservation commit: %v", current)
+	}
+	assertHeld()
+	close(gate.resumeCommit)
+
+	assertQueueExpiry(t, w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED))
+	eventually(t, "the Cursor claim is released with the committed expiry", func() bool {
+		claim, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+		message, ok := w.cursor.Failed(key)
+		return err == nil && claim.State == agent.ClaimReleased && ok && strings.Contains(message, "maximum queue wait")
+	})
+	if attempts, creates := w.cursor.FailAttempts(key), w.fake.Calls("CreateSandbox"); attempts != 1 || creates != 0 {
+		t.Fatalf("Cursor failure notifications = %d, CreateSandbox calls = %d, want 1 and 0", attempts, creates)
+	}
+	t.Log("The claim stayed held until the reservation committed. Cursor received one expiry notification and OwnSand received no create call.")
+}
+
+// Pause the first request lock and the commit on that connection.
+type cursorColdReservationGate struct {
+	conn                        atomic.Pointer[pgx.Conn]
+	commitPaused                atomic.Bool
+	lockReached, resumeLock     chan struct{}
+	commitReached, resumeCommit chan struct{}
+}
+
+func (g *cursorColdReservationGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	switch {
+	case strings.HasSuffix(q.SQL, "FROM requests WHERE request_id = $1 FOR UPDATE") && g.conn.CompareAndSwap(nil, conn):
+		close(g.lockReached)
+		select {
+		case <-g.resumeLock:
+		case <-ctx.Done():
+		}
+	case q.SQL == "commit" && g.conn.Load() == conn && g.commitPaused.CompareAndSwap(false, true):
+		close(g.commitReached)
+		select {
+		case <-g.resumeCommit:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*cursorColdReservationGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 func TestCursorClaimDuringProfileDeletion(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
