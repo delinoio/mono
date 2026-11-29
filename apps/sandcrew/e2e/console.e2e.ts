@@ -1005,6 +1005,105 @@ describe("chat view", () => {
     );
   });
 
+  for (const phase of ["queued", "starting", "resuming"] as const) {
+    test(`keeps a session deleted during ${phase} out of the list`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const path = `/orgs/${ACME}/sessions`;
+      const resuming = phase === "resuming";
+      await signInAndOpen(
+        { app, screen },
+        resuming ? `${path}/${PAUSED_SESSION}` : `${path}/new`,
+      );
+
+      // Hold the mock's 400 ms lifecycle timers while the browser confirms
+      // deletion. Leave other timers, including the UI's, running normally.
+      await browser.evaluate(() => {
+        const timers: Window = window;
+        const schedule = timers.setTimeout;
+        const pending: Array<() => void> = [];
+        window.addEventListener("release-mock-session-step", (event) => {
+          const next = pending.shift();
+          if (!next) return;
+          event.preventDefault();
+          next();
+        });
+        window.addEventListener(
+          "restore-mock-session-timers",
+          () => {
+            timers.setTimeout = schedule;
+            pending.splice(0).forEach((next) => next());
+          },
+          { once: true },
+        );
+        timers.setTimeout = (callback, delay, ...args: unknown[]) => {
+          if (delay === 400 && typeof callback === "function") {
+            const handle = schedule(callback, 60_000, ...args);
+            pending.push(() => {
+              window.clearTimeout(handle);
+              callback(...args);
+            });
+            return handle;
+          }
+          return schedule(callback, delay, ...args);
+        };
+        return null;
+      });
+
+      if (resuming) {
+        await screen.getByRole("button", "Resume again").tap();
+        await expect(screen.getByRole("status", "Session state")).toContainText(
+          "The session is resuming.",
+        );
+      } else {
+        await screen.getByLabel("First message").fill("Delete during startup");
+        await screen.getByRole("button", "Start session").tap();
+        await expect(browser).toHaveURL(new RegExp(`${path}/[0-9a-f-]{36}$`));
+        if (phase === "starting") {
+          await browser.evaluate(() => {
+            const pending = new Event("release-mock-session-step", {
+              cancelable: true,
+            });
+            if (window.dispatchEvent(pending)) {
+              throw new Error("Expected a pending mock lifecycle step");
+            }
+            return null;
+          });
+        }
+      }
+
+      const sessionPath = await browser.evaluate(
+        () => window.location.pathname,
+      );
+      await screen.getByRole("button", "Delete session").tap();
+      await screen
+        .getByRole("alertdialog")
+        .getByRole("button", "Delete session")
+        .tap();
+      await expect(browser).toHaveURL(path);
+      const list = screen.getByRole("list", "Sessions");
+      await expect(list).toBeVisible();
+      await browser.evaluate(async () => {
+        window.dispatchEvent(new Event("restore-mock-session-timers"));
+        // Allow a stray startup continuation and its next step to publish.
+        await new Promise((resolve) => window.setTimeout(resolve, 850));
+        return null;
+      });
+      expect(
+        await browser.evaluate(
+          (href) =>
+            Array.from(document.querySelectorAll("a")).some(
+              (link) => link.pathname === href,
+            ),
+          sessionPath,
+        ),
+      ).toBe(false);
+      await app.screenshot(`deleted-during-${phase}`);
+    });
+  }
+
   test("shows the not-found state of a deleted session", async ({
     app,
     screen,

@@ -384,6 +384,9 @@ export function createMockTransport(
 
   // ---- Sessions and transcripts -------------------------------------------
 
+  const isLiveSession = (record: SessionRecord) =>
+    sessions.get(record.session.sessionId) === record;
+
   const publishSession = (record: SessionRecord) => {
     const { session } = record;
     for (const listener of sessionListeners) {
@@ -408,11 +411,13 @@ export function createMockTransport(
     state: SessionState,
     changes: Partial<Omit<Session, "$typeName">> = {},
   ) => {
+    if (!isLiveSession(record)) return;
     record.session = { ...record.session, ...changes, state };
     publishSession(record);
   };
 
   const append = (record: SessionRecord, event: EventInit) => {
+    if (!isLiveSession(record)) return;
     const transcriptEvent = create(TranscriptEventSchema, {
       sequence: BigInt(record.events.length + 1),
       time: timestampFromMs(now()),
@@ -448,8 +453,8 @@ export function createMockTransport(
       events: [],
       acceptedInputs: new Map(),
     };
-    for (const event of events) append(record, event);
     sessions.set(record.session.sessionId, record);
+    for (const event of events) append(record, event);
     return record;
   };
 
@@ -937,7 +942,8 @@ export function createMockTransport(
     });
     setState(record, SessionState.RUNNING);
     await delay(stepMs);
-    if (record.session.state === SessionState.ENDED) return;
+    if (!isLiveSession(record) || record.session.state === SessionState.ENDED)
+      return;
     if (/permission/i.test(prompt)) {
       const toolCallId = `tool-${uuidV7()}`;
       const permissionRequestId = `perm-${uuidV7()}`;
@@ -992,7 +998,8 @@ export function createMockTransport(
 
   const endTurn = async (record: SessionRecord, stopReason: StopReason) => {
     await delay(stepMs / 2);
-    if (record.session.state === SessionState.ENDED) return;
+    if (!isLiveSession(record) || record.session.state === SessionState.ENDED)
+      return;
     append(record, { case: "turnEnded", value: { stopReason } });
     append(record, {
       case: "sessionState",
@@ -1043,6 +1050,7 @@ export function createMockTransport(
     });
     setState(record, SessionState.RUNNING);
     await delay(stepMs / 2);
+    if (!isLiveSession(record)) return;
     const allowed = optionId !== "reject";
     if (toolCallId !== undefined) {
       append(record, {
@@ -1070,6 +1078,7 @@ export function createMockTransport(
       scheduledDeletionTime: undefined,
     });
     await delay(stepMs);
+    if (!isLiveSession(record)) return;
     setState(record, SessionState.WAITING_FOR_INPUT, { pausedAt: undefined });
     if (then) await then();
   };
@@ -1143,10 +1152,12 @@ export function createMockTransport(
     publishSession(record);
     void (async () => {
       await delay(stepMs);
+      if (!isLiveSession(record)) return;
       setState(record, SessionState.STARTING, {
         startedAt: timestampFromMs(now()),
       });
       await delay(stepMs);
+      if (!isLiveSession(record)) return;
       append(record, hello(init.vendor));
       const modes = init.vendor === AgentVendor.CLAUDE_CODE ? CLAUDE_MODES : [];
       const configOptions =
@@ -1546,7 +1557,6 @@ export function createMockTransport(
         const record = ownSession(req.organizationId, req.sessionId);
         sessions.delete(req.sessionId);
         record.acceptedInputs.clear();
-        record.session = { ...record.session, state: SessionState.ENDED };
         for (const listener of sessionListeners) {
           listener({
             organizationId: req.organizationId,
