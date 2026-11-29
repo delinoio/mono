@@ -1085,6 +1085,21 @@ test("the ownsand-api launcher selects the Go checks and the workspace jobs", (t
   assert.equal(selected.e2e, false);
 });
 
+for (const [path, selectsLauncherChecks] of [
+  ["scripts/ci/workspace-node.mjs", true],
+  ["scripts/ci/deploy-signing-budget.test.mjs", false],
+]) {
+  test(`affected checks for ${path}`, (t) => {
+    const f = fixture(t);
+    f.write(path);
+    const selected = plan(f.cwd, f.base, f.commit());
+    assert.equal(selected.go, selectsLauncherChecks);
+    assert.equal(selected.workspace, selectsLauncherChecks);
+    assert.equal(selected.quality, true);
+    assert.equal(selected.fixtures, true);
+  });
+}
+
 for (const script of [
   "build-image.sh",
   "build-kernel.sh",
