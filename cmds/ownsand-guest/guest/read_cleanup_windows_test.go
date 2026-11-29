@@ -178,6 +178,9 @@ func assertReadStartupCleanupFailure(t *testing.T, cfg Config, cause error, want
 	if !errors.Is(err, cause) || srv != nil {
 		t.Fatalf("start: server returned = %t, error = %v, want %v", srv != nil, err, cause)
 	}
+	if want := "guest: clear read snapshots: " + cause.Error(); err.Error() != want {
+		t.Errorf("startup error = %q, want %q", err, want)
+	}
 	root := filepath.Join(cfg.StateDir, "reads")
 	entries, err := os.ReadDir(root)
 	if err != nil {
