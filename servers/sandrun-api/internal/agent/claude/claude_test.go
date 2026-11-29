@@ -116,7 +116,7 @@ func TestClaudeHookAcceptRecovers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		(&Vendor{}).serve(t.Context(), w, listener)
+		(&Vendor{}).serve(t.Context(), t.Context(), w, listener)
 	}()
 	for range 2 {
 		// A pre-warming request exercises the real hook exchange without a store.
@@ -165,7 +165,7 @@ func TestClaudeHookAcceptClosed(t *testing.T) {
 		}
 		return nil, &net.OpError{Op: "accept", Net: "unix", Err: net.ErrClosed}
 	})
-	(&Vendor{}).serve(t.Context(), w, listener)
+	(&Vendor{}).serve(t.Context(), t.Context(), w, listener)
 	if attempts != 1 || logs.Len() != 0 {
 		t.Fatalf("closed listener: %d accepts and %q logs, want one accept and no logs", attempts, logs.String())
 	}
@@ -188,7 +188,7 @@ func TestClaudeHookAcceptBackoff(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			(&Vendor{}).serve(ctx, w, listener)
+			(&Vendor{}).serve(ctx, t.Context(), w, listener)
 		}()
 		synctest.Wait()
 		if len(attempts) != 1 {
