@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -1069,6 +1070,108 @@ func TestRunWithWaitUsesRemainingAbsoluteBudget(t *testing.T) {
 			t.Fatalf("confirmation grace took %v, want remaining budget %v", elapsed, remaining)
 		}
 	})
+}
+
+// TestRunWithWaitAfterToolDeadline models a slow runner: the tool deadline
+// expires before runWithWait sees the end of its own wait, and the stream
+// fails because of that deadline. Each select order must give the outcome
+// of an expired wait, not the deadline error of the stream.
+func TestRunWithWaitAfterToolDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+		streamErr func(error) error
+		want      error
+	}{
+		{
+			name:      "blocked token source",
+			streamErr: func(err error) error { return fmt.Errorf("sandrun: token source: %w", err) },
+			want:      errExecUnconfirmed,
+		},
+		{
+			name:      "stream deadline before the start event",
+			streamErr: func(err error) error { return connect.NewError(connect.CodeDeadlineExceeded, err) },
+			want:      errExecUnconfirmed,
+		},
+		{
+			name:      "stream deadline after the start event",
+			confirmed: true,
+			streamErr: func(err error) error { return connect.NewError(connect.CodeDeadlineExceeded, err) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := New(Config{maxWait: time.Second})
+			t.Cleanup(s.Close)
+			// The select order is random, so repeat the call.
+			for range 200 {
+				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Millisecond), errToolDeadline)
+				col := newCollector(0, 0)
+				if tc.confirmed {
+					_ = col.on(sandrun.ExecEvent{Kind: sandrun.ExecEventStarted, ExecID: "test-exec"})
+				}
+				res, err := s.runWithWait(ctx, 0, col, func(sctx context.Context) (*sandrun.ExecResult, error) {
+					<-sctx.Done()
+					return nil, tc.streamErr(sctx.Err())
+				})
+				cancel()
+				if res != nil || !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+					t.Fatalf("runWithWait after the tool deadline = %v, %v; want nil, %v", res, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestToolDeadlineWaitsForHandedOffHandler checks that a handler that
+// handed off the deadline returns its own outcome even when it returns
+// after the deadline, while a handler blocked before the handoff does not
+// delay the deadline error.
+func TestToolDeadlineWaitsForHandedOffHandler(t *testing.T) {
+	t.Parallel()
+	const wait = time.Second
+	handlerOutcome := errors.New("handler outcome")
+	for _, tc := range []struct {
+		name     string
+		handOff  bool
+		want     string
+		duration time.Duration
+	}{
+		{name: "handed off", handOff: true, want: handlerOutcome.Error(), duration: wait + 50*time.Millisecond},
+		{name: "blocked before the handoff", want: "deadline_exceeded: context deadline exceeded", duration: wait},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				release, finished := make(chan struct{}), make(chan struct{})
+				handler := func(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, execResult, error) {
+					defer close(finished)
+					if tc.handOff {
+						handOffToolDeadline(ctx)
+						<-ctx.Done()
+						// A late timer: the handler sees the end of its wait
+						// after the tool deadline.
+						time.Sleep(50 * time.Millisecond)
+					} else {
+						<-release // A local credential read that ignores cancellation.
+					}
+					return nil, execResult{}, handlerOutcome
+				}
+				start := time.Now()
+				_, _, err := withToolDeadline(wait, handler)(t.Context(), nil, noArgs{})
+				elapsed := time.Since(start)
+				close(release)
+				<-finished
+				if err == nil || err.Error() != tc.want {
+					t.Errorf("tool error = %v, want %q", err, tc.want)
+				}
+				if elapsed != tc.duration {
+					t.Errorf("tool returned after %v, want %v", elapsed, tc.duration)
+				}
+			})
+		})
+	}
 }
 
 type execStreamFixture struct {
