@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomBytes } from "node:crypto";
+import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import type { Duration } from "@bufbuild/protobuf/wkt";
 import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
 import type {
@@ -99,42 +100,51 @@ export function compareUtf8(a: string, b: string): number {
 export function encodeRelayRequestBinding(
   b: RelayRequestBindingFields,
 ): Uint8Array {
-  const w = new ProtoWriter();
-  w.bytesField(1, b.bindingSalt);
-  w.stringField(2, b.sandboxId);
-  if (b.operationKind !== 0) {
-    w.tag(3, WIRE_VARINT);
-    w.varint(BigInt.asUintN(64, BigInt(b.operationKind)));
+  const w = new BinaryWriter();
+  if (b.bindingSalt.length > 0) {
+    w.tag(1, WireType.LengthDelimited).bytes(b.bindingSalt);
   }
-  w.stringField(4, b.operationId);
+  if (b.sandboxId !== "") {
+    w.tag(2, WireType.LengthDelimited).string(b.sandboxId);
+  }
+  if (b.operationKind !== 0) {
+    w.tag(3, WireType.Varint).int32(b.operationKind);
+  }
+  if (b.operationId !== "") {
+    w.tag(4, WireType.LengthDelimited).string(b.operationId);
+  }
   for (const arg of b.command ?? []) {
-    w.tag(5, WIRE_BYTES);
-    w.lengthDelimited(textEncoder.encode(arg));
+    w.tag(5, WireType.LengthDelimited).string(arg);
   }
   const env = b.env ?? {};
   for (const key of Object.keys(env).sort(compareUtf8)) {
-    const e = new ProtoWriter();
-    e.stringField(1, key);
-    e.stringField(2, env[key]!);
-    w.tag(6, WIRE_BYTES);
-    w.lengthDelimited(e.finish());
+    w.tag(6, WireType.LengthDelimited).fork();
+    if (key !== "") {
+      w.tag(1, WireType.LengthDelimited).string(key);
+    }
+    const value = env[key]!;
+    if (value !== "") {
+      w.tag(2, WireType.LengthDelimited).string(value);
+    }
+    w.join();
   }
-  w.stringField(7, b.workingDirectory ?? "");
+  if (b.workingDirectory) {
+    w.tag(7, WireType.LengthDelimited).string(b.workingDirectory);
+  }
   if (b.timeout !== undefined) {
-    const d = new ProtoWriter();
+    w.tag(8, WireType.LengthDelimited).fork();
     const seconds = BigInt(b.timeout.seconds);
     if (seconds !== 0n) {
-      d.tag(1, WIRE_VARINT);
-      d.varint(BigInt.asUintN(64, seconds));
+      w.tag(1, WireType.Varint).int64(seconds);
     }
     if (b.timeout.nanos !== 0) {
-      d.tag(2, WIRE_VARINT);
-      d.varint(BigInt.asUintN(64, BigInt(b.timeout.nanos)));
+      w.tag(2, WireType.Varint).int32(b.timeout.nanos);
     }
-    w.tag(8, WIRE_BYTES);
-    w.lengthDelimited(d.finish());
+    w.join();
   }
-  w.stringField(9, b.path ?? "");
+  if (b.path) {
+    w.tag(9, WireType.LengthDelimited).string(b.path);
+  }
   return w.finish();
 }
 
@@ -143,52 +153,4 @@ export function requestDigest(b: RelayRequestBindingFields): Uint8Array {
   return new Uint8Array(
     createHash("sha256").update(encodeRelayRequestBinding(b)).digest(),
   );
-}
-
-const WIRE_VARINT = 0;
-const WIRE_BYTES = 2;
-
-/** A minimal protobuf writer for the explicit binding encoding. */
-class ProtoWriter {
-  readonly #parts: number[] = [];
-
-  tag(field: number, wireType: number): void {
-    this.varint(BigInt((field << 3) | wireType));
-  }
-
-  varint(value: bigint): void {
-    let v = value;
-    while (v >= 0x80n) {
-      this.#parts.push(Number(v & 0x7fn) | 0x80);
-      v >>= 7n;
-    }
-    this.#parts.push(Number(v));
-  }
-
-  lengthDelimited(bytes: Uint8Array): void {
-    this.varint(BigInt(bytes.length));
-    for (const byte of bytes) {
-      this.#parts.push(byte);
-    }
-  }
-
-  stringField(field: number, value: string): void {
-    if (value === "") {
-      return;
-    }
-    this.tag(field, WIRE_BYTES);
-    this.lengthDelimited(textEncoder.encode(value));
-  }
-
-  bytesField(field: number, value: Uint8Array): void {
-    if (value.length === 0) {
-      return;
-    }
-    this.tag(field, WIRE_BYTES);
-    this.lengthDelimited(value);
-  }
-
-  finish(): Uint8Array {
-    return Uint8Array.from(this.#parts);
-  }
 }

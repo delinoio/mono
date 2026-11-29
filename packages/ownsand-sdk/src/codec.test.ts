@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create } from "@bufbuild/protobuf";
+import assert from "node:assert/strict";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "@rstest/core";
 import {
   encodeFrame,
@@ -35,7 +36,66 @@ function chunkFrame(streamId: bigint, size: number) {
   });
 }
 
+function writeChunkFrame(dataSize: number) {
+  return create(DataFrameSchema, {
+    kind: DataFrameKind.FILE_WRITE_CHUNK,
+    payload: {
+      case: "fileWriteChunk",
+      value: { data: new Uint8Array(dataSize).fill(7) },
+    },
+  });
+}
+
 describe("data channel codec", () => {
+  test.each([
+    [0, 0, [0]],
+    [127, 120, [0x7f]],
+    [128, 121, [0x80, 0x01]],
+    [16383, 16374, [0xff, 0x7f]],
+    [16384, 16375, [0x80, 0x80, 0x01]],
+    [MAX_FRAME_SIZE, MAX_FRAME_SIZE - 11, [0x80, 0x80, 0x44]],
+  ] as const)(
+    "encodes and decodes a %i-byte body",
+    (size, dataSize, prefix) => {
+      const frame =
+        size === 0 ? create(DataFrameSchema) : writeChunkFrame(dataSize);
+      const body = toBinary(DataFrameSchema, frame);
+      expect(body.length).toBe(size);
+
+      const encoded = encodeFrame(frame);
+      assert.deepEqual(
+        encoded.subarray(0, prefix.length),
+        Uint8Array.from(prefix),
+      );
+      assert.deepEqual(encoded.subarray(prefix.length), body);
+
+      const { frames, error } = new FrameDecoder().push(encoded);
+      expect(error).toBeUndefined();
+      assert.deepEqual(frames, [frame]);
+    },
+  );
+
+  test("rejects a body one byte over the size limit", () => {
+    const frame = writeChunkFrame(MAX_FRAME_SIZE - 10);
+    expect(() => encodeFrame(frame)).toThrow(
+      new FrameCodecError(
+        `frame of ${MAX_FRAME_SIZE + 1} bytes exceeds the frame size limit`,
+      ),
+    );
+  });
+
+  test("rejects an oversized length even when its low 32 bits fit", () => {
+    const message = new Uint8Array(5 + 16);
+    // Varint of 2 ** 32 + 16, followed by the 16 bytes a truncated reader expects.
+    message.set([0x90, 0x80, 0x80, 0x80, 0x10]);
+    const { frames, error } = new FrameDecoder().push(message);
+    expect(frames).toEqual([]);
+    expect(error).toBeInstanceOf(FrameCodecError);
+    expect(error?.message).toBe(
+      "declared frame length exceeds the frame size limit",
+    );
+  });
+
   test("splits frames into messages of at most 16 KiB and reassembles them", () => {
     const frame = chunkFrame(1n, 1 << 20);
     const messages = encodeMessages(frame);
