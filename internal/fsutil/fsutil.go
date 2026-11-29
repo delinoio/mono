@@ -366,7 +366,9 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // directory component, such as "a" -> "." followed by "b" -> "a/..". After
 // the last entry, ReadTar therefore resolves every symbolic link that it
 // created through the os.Root again and fails when one leaves dir. A link
-// that resolves to nothing stays allowed.
+// that resolves to nothing stays allowed. On Windows, a link to a
+// directory in the completed tree gets the directory link type even if its
+// target appeared later in the stream.
 //
 // On Unix, regular files and explicitly archived directories receive the
 // ordinary permission bits from their headers, regardless of the umask.
@@ -468,7 +470,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			return fmt.Errorf("fsutil: unsupported tar entry type %d", hdr.Typeflag)
 		}
 	}
-	if err := checkLinksConfined(root, links); err != nil {
+	if err := finishTarLinks(ctx, root, links); err != nil {
 		return err
 	}
 	// Resolve every deferred path before applying final modes. A symbolic
@@ -645,8 +647,8 @@ func setTarDirectoryMode(root *os.Root, name string, mode fs.FileMode) error {
 	return f.Chmod(mode)
 }
 
-// checkLinksConfined resolves each symbolic link in links through root and
-// fails when the resolution leaves root or does not finish.
+// finishTarLinks resolves each symbolic link through root and fails when
+// the resolution leaves root or does not finish.
 //
 // confinedLinkTarget cleans ".." elements lexically, as if every component
 // of the target were a real directory. A component can be a link that the
@@ -656,10 +658,21 @@ func setTarDirectoryMode(root *os.Root, name string, mode fs.FileMode) error {
 // ("path escapes from parent"), and it reports ELOOP for a chain that is too
 // deep. A link that resolves to nothing, or through a file that is not a
 // directory, is dangling and stays allowed.
-func checkLinksConfined(root *os.Root, links []string) error {
+func finishTarLinks(ctx context.Context, root *os.Root, links []string) error {
 	for _, name := range links {
-		err := recoverStat(func() (fs.FileInfo, error) { return root.Stat(name) })
-		if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := recoverStat(func() (fs.FileInfo, error) { return root.Stat(name) })
+		if err == nil {
+			if info.IsDir() {
+				if err := repairTarDirectoryLink(root, name); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
 		if errors.Is(err, errRootStatPanic) {
@@ -684,21 +697,20 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // path has no more elements than the walk index, and doInRoot (os/root_openat.go)
 // panics with "index out of range" instead of returning an error. ReadTar
 // must not crash on archive content, so the panic becomes an error, and
-// checkLinksConfined then fails the archive: it fails closed, which also
+// finishTarLinks then fails the archive: it fails closed, which also
 // rejects such a link that stays inside the root. The panic happens only on
 // Windows; on other systems recoverStat returns the result of stat
 // unchanged. Remove recoverStat when go.mod requires a Go version in which
 // os.Root.Stat returns a result or an error for such a link on Windows. The
 // doInRoot source in Go 1.26.1 through 1.26.11 and in Go 1.27.4 compares
 // len(newparts) < i without the equal case.
-func recoverStat(stat func() (fs.FileInfo, error)) (err error) {
+func recoverStat(stat func() (fs.FileInfo, error)) (_ fs.FileInfo, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%w: %v", errRootStatPanic, r)
 		}
 	}()
-	_, err = stat()
-	return err
+	return stat()
 }
 
 // confinedLinkTarget reports whether the symbolic link target linkname of

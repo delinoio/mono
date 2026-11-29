@@ -364,7 +364,7 @@ func requireLinkInside(t *testing.T, dir, name string) {
 }
 
 func TestRecoverStatReturnsPanicAsError(t *testing.T) {
-	err := recoverStat(func() (fs.FileInfo, error) {
+	_, err := recoverStat(func() (fs.FileInfo, error) {
 		var parts []string
 		_ = parts[1] // index out of range, like os.doInRoot on Windows
 		return nil, nil
@@ -379,11 +379,15 @@ func TestRecoverStatReturnsPanicAsError(t *testing.T) {
 
 func TestRecoverStatKeepsStatResult(t *testing.T) {
 	want := fs.ErrNotExist
-	if err := recoverStat(func() (fs.FileInfo, error) { return nil, want }); !errors.Is(err, want) {
+	if _, err := recoverStat(func() (fs.FileInfo, error) { return nil, want }); !errors.Is(err, want) {
 		t.Fatalf("error changed: %v", err)
 	}
-	if err := recoverStat(func() (fs.FileInfo, error) { return nil, nil }); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	wantInfo, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := recoverStat(func() (fs.FileInfo, error) { return wantInfo, nil }); info != wantInfo || err != nil {
+		t.Fatalf("recoverStat = %v, %v; want %v, nil", info, err, wantInfo)
 	}
 }
 
@@ -558,6 +562,48 @@ func TestReadTarAcceptsConfinedLinks(t *testing.T) {
 	}
 	if got, err := os.Readlink(filepath.Join(dir, "dangling")); err != nil || got != "missing" {
 		t.Fatalf("dangling: %q, %v", got, err)
+	}
+}
+
+func TestTarRoundTripDirectoryLinkOrder(t *testing.T) {
+	requireSymlinks(t)
+	src := t.TempDir()
+	const targetDir = "m-target"
+	if err := os.Mkdir(filepath.Join(src, targetDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, targetDir, "data"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// WriteTar sorts entries by name. Exercise links on both sides of
+	// m-target and a chain in which both links precede the directory.
+	for _, link := range []struct{ name, target string }{
+		{"a-dir", targetDir},
+		{"b-chain", "a-dir"},
+		{"c-file", filepath.Join(targetDir, "data")},
+		{"d-dangling", "missing"},
+		{"z-dir", targetDir},
+	} {
+		if err := os.Symlink(link.target, filepath.Join(src, link.name)); err != nil {
+			t.Fatalf("create %s: %v", link.name, err)
+		}
+	}
+
+	var archive bytes.Buffer
+	if err := WriteTar(&archive, src); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := ReadTar(&archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a-dir/data", "b-chain/data", "c-file", "z-dir/data"} {
+		if data, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(path))); err != nil || string(data) != "hello" {
+			t.Errorf("read through %s = %q, %v; want hello", path, data, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "d-dangling")); err != nil || target != "missing" {
+		t.Errorf("dangling link target = %q, %v; want missing", target, err)
 	}
 }
 
