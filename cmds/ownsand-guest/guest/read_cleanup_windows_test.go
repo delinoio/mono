@@ -28,6 +28,7 @@ func TestWindowsReadSnapshotCleanupDenial(t *testing.T) {
 		{name: "denial first", held: "z-held", deny: "a-denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			requireReadCleanupDenyEnforced(t)
 			state := t.TempDir()
 			old := filepath.Join(state, "reads", "snapshots-old")
 			nested := filepath.Join(old, "nested")
@@ -77,6 +78,7 @@ func TestWindowsReadSnapshotCleanupRootDenial(t *testing.T) {
 		{name: "root with held snapshot", heldFile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			requireReadCleanupDenyEnforced(t)
 			state := t.TempDir()
 			root := filepath.Join(state, "reads")
 			if err := os.Mkdir(root, 0o700); err != nil {
@@ -100,6 +102,28 @@ func TestWindowsReadSnapshotCleanupRootDenial(t *testing.T) {
 			restore()
 			startAfterReadCleanupFailure(t, cfg, filepath.Join(root, "snapshots-old"))
 		})
+	}
+}
+
+func requireReadCleanupDenyEnforced(t *testing.T) {
+	t.Helper()
+	probeDir := t.TempDir()
+	probe := filepath.Join(probeDir, "deny-probe")
+	if err := os.WriteFile(probe, []byte("probe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restoreParent := denyReadCleanupAccess(t, probeDir, 0x40)
+	restoreEntry := denyReadCleanupAccess(t, probe, windows.DELETE)
+	err := os.Remove(probe)
+	restoreEntry()
+	restoreParent()
+	if err == nil {
+		// Elevated runner tokens can bypass this DACL deny. Remove this skip
+		// when a non-bypassing Windows fixture is available.
+		t.Skip("current Windows token bypasses the deny DACL; cannot verify native deletion denial")
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("deny ACL probe: %v, want ERROR_ACCESS_DENIED (%d)", err, windows.ERROR_ACCESS_DENIED)
 	}
 }
 
@@ -242,6 +266,12 @@ func denyReadCleanupAccess(t *testing.T, path string, access windows.ACCESS_MASK
 		t.Fatal(err)
 	}
 	restore := sync.OnceFunc(func() {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		} else if err != nil {
+			t.Errorf("check target before restoring DACL: %v", err)
+			return
+		}
 		flags := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
 		if control&windows.SE_DACL_PROTECTED != 0 {
 			flags = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
