@@ -2367,16 +2367,70 @@ test(
   (t) => {
     const ok = runProvider(t, ["wait-pages", "site", "pages-1"], {
       responses: {
-        curl: [{ exit: 22 }, { exit: 22 }, pagesStage("deploy", "success")],
+        curl: [
+          { exit: 22 },
+          { exit: 22 },
+          pagesStage("deploy", "active"),
+          { exit: 22 },
+          { exit: 22 },
+          { exit: 22 },
+          pagesStage("deploy", "success"),
+        ],
       },
     });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-    assert.match(ok.stdout, /failure 2 of 5/);
+    assert.match(ok.stdout, /failure 3 of 5/);
     const failed = runProvider(t, ["wait-pages", "site", "pages-1"], {
       responses: { curl: [{ exit: 22 }] },
     });
     assert.equal(failed.status, 1);
     assert.match(failed.stdout, /5 times in a row/);
+  },
+);
+
+test(
+  "provider treats the Pages failed-read limit as decimal",
+  { skip: skipWait },
+  (t) => {
+    const responses = {
+      curl: [
+        ...Array.from({ length: 8 }, () => ({ exit: 22 })),
+        pagesStage("deploy", "success"),
+      ],
+    };
+    for (const [limit, status, reads, message] of [
+      ["08", 1, 8, /8 times in a row/],
+      ["010", 0, 9, /production deploy success/],
+      ["000", 1, 1, /0 times in a row/],
+    ]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses,
+        env: { DEPLOY_POLL_ERRORS: limit },
+      });
+      assert.equal(result.status, status, result.stdout + result.stderr);
+      assert.equal(result.calls.trimEnd().split("\n").length, reads, limit);
+      assert.match(result.stdout, message);
+      assert.equal(result.stderr, "stub failure\n".repeat(Math.min(reads, 8)));
+    }
+  },
+);
+
+test(
+  "provider rejects invalid Pages failed-read limits before polling",
+  { skip: skipWait },
+  (t) => {
+    for (const limit of ["1+1", "18446744073709551624"]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses: { curl: [pagesStage("deploy", "success")] },
+        env: { DEPLOY_POLL_ERRORS: limit },
+      });
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      assert.equal(result.calls, "");
+      assert.equal(
+        result.stderr.trim(),
+        "::error::DEPLOY_POLL_ERRORS must be a non-negative decimal integer in range.",
+      );
+    }
   },
 );
 
