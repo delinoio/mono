@@ -33,6 +33,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 const (
@@ -48,16 +49,16 @@ type claudeWorld struct {
 	profileID     string
 }
 
-func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Duration) *claudeWorld {
+func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
-	return newClaudeWorldWithProfile(t, agentProfileProto("claude-agents", "", guest, time.Hour), expectedSpawn)
+	return newClaudeWorldWithProfile(t, agentProfileProto("claude-agents", "", guest, time.Hour), expectedSpawn, opts...)
 }
 
-func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration) *claudeWorld {
+func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
 	orch := claudefake.New(t)
 	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn,
-		StopTimeout: time.Second}})
+		StopTimeout: time.Second}}, opts...)
 	cw := &claudeWorld{agentWorld: w, orch: orch}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
