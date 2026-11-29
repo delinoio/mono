@@ -119,6 +119,8 @@ func TestLoadCORSOrigins(t *testing.T) {
 		{"hostless with port", "https://:443", false},
 		{"hostless after valid", "https://a.example, https://:443", false},
 		{"percent in host", "https://exa%25mple.test", false},
+		{"left angle bracket in host", "https://ex<ample.test", false},
+		{"right angle bracket in host after valid", "https://a.example, https://ex>ample.test", false},
 		{"whitespace in host", "https://exam%C2%A0ple.test", false},
 		{"bare query", "https://console.example.org?", false},
 		{"user info", "https://user@console.example.org", false},

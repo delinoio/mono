@@ -30,9 +30,9 @@ import (
 // IPv4 spelling such as 127.1, 0x7f.1, 2130706433 or 0177.0.0.1 is stored as
 // 127.0.0.1, as a browser sends it. Such a host that is not an IPv4 address (for
 // example 1.2.3.4.5, 256.1.1.1 or example.1) is rejected, as browsers reject it.
-// A decoded hostname with Unicode whitespace or a domain with a percent sign
-// is rejected. Configure internationalized hostnames in Punycode to match the
-// form that browsers send.
+// A decoded hostname with Unicode whitespace or a domain with a forbidden
+// WHATWG URL domain code point is rejected. Configure internationalized
+// hostnames in Punycode to match the form that browsers send.
 func Canonical(u *url.URL) (string, bool) {
 	if u == nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return "", false
@@ -49,7 +49,10 @@ func Canonical(u *url.URL) (string, bool) {
 			return "", false
 		}
 		host = "[" + addr + "]"
-	} else if strings.Contains(host, "%") {
+	} else if strings.ContainsFunc(host, func(r rune) bool {
+		// https://url.spec.whatwg.org/#forbidden-domain-code-point
+		return r <= ' ' || r == 0x7f || strings.ContainsRune("#%/:<>?@[\\]^|", r)
+	}) {
 		return "", false
 	} else if endsInNumber(host) {
 		addr, ok := parseIPv4(host)

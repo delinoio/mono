@@ -16,6 +16,8 @@ func TestCanonical(t *testing.T) {
 		{"https://accounts.delino.io", "https://accounts.delino.io", true},
 		{"HTTPS://Accounts.Delino.IO", "https://accounts.delino.io", true},
 		{"https://exa%25mple.test", "", false},
+		{"https://ex<ample.test", "", false},
+		{"https://ex>ample.test", "", false},
 		{"https://example.test\u00a0", "", false},
 		{"https://exam\u3000ple.test", "", false},
 		{"https://exam%C2%A0ple.test", "", false},
