@@ -106,6 +106,7 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			var execStreamID uint64
 			closes := 0
 			receive := func(match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 				t.Helper()
@@ -115,7 +116,7 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 						t.Fatal(err)
 					}
 					f := r.GetFrame()
-					if f.GetRelayStreamClose() != nil {
+					if execStreamID != 0 && f.GetStreamId() == execStreamID && f.GetRelayStreamClose() != nil {
 						closes++
 					}
 					if match(f) {
@@ -184,7 +185,9 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 				events, err := collectExec(t, stream)
 				done <- acceptanceResult{events: events, err: err}
 			}()
-			open := receive(func(f *ownsandv1.DataFrame) bool { return f.GetRelayStreamOpen().GetGrantId() == grant.GetGrantId() })
+			execStreamID = receive(func(f *ownsandv1.DataFrame) bool {
+				return f.GetRelayStreamOpen().GetGrantId() == grant.GetGrantId()
+			}).GetStreamId()
 			select {
 			case <-entered:
 			case result := <-done:
@@ -194,7 +197,7 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 			}
 			// The response write is stalled before the agent grants credit,
 			// so the handler cannot observe forwarding completion when it happens.
-			send(open.GetStreamId(), sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: datapath.MinWindowSize})
+			send(execStreamID, sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: datapath.MinWindowSize})
 			receive(func(f *ownsandv1.DataFrame) bool { return f.GetExecRequest().GetExecId() == req.GetExecId() })
 			afterDeadline := time.NewTimer(2 * acceptance)
 			defer afterDeadline.Stop()
@@ -210,7 +213,7 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 				time.Sleep(acceptance / 2)
 			}
 			for _, payload := range tc.reply {
-				send(open.GetStreamId(), sandboxID, payload)
+				send(execStreamID, sandboxID, payload)
 			}
 			echo() // The relay reader has dispatched every reply before the echo.
 			if !tc.late {
