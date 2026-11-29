@@ -39,6 +39,7 @@ import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { uuidV7 } from "../uuid.ts";
 import {
   createMockTransport,
+  createMockTransportFactory,
   MOCK_IDS,
   MOCK_INVITATION_SECRET,
   MOCK_USER,
@@ -2166,14 +2167,13 @@ describe("mock member pagination", () => {
   });
 
   test("places a returning user after their former membership cursor", async () => {
-    const client = createClient(
-      MemberService,
-      createMockTransport({ userId: admin }),
-    );
+    const transportFor = createMockTransportFactory();
+    const client = createClient(MemberService, transportFor(admin));
+    const owner = createClient(MemberService, transportFor());
     const first = await client.listMembers({ organizationId, pageSize: 2 });
     expect(first.members.at(-1)?.userId).toBe(admin);
     expect(first.nextPageToken).not.toBe("");
-    const { invitationSecret } = await client.createInvitation({
+    const { invitationSecret } = await owner.createInvitation({
       organizationId,
       role: Role.MEMBER,
     });

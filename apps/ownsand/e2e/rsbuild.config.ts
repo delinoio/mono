@@ -31,6 +31,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "display-name": "./e2e/display-name-fixture.ts",
       "device-removal": "./e2e/device-removal-fixture.tsx",
       "enrollment-token": "./e2e/enrollment-token-fixture.ts",
+      "invitation-revocation": "./e2e/invitation-revocation-fixture.ts",
       "invitation-sign-in": "./e2e/invitation-sign-in-fixture.tsx",
       "member-row-identity": "./e2e/member-row-identity-fixture.tsx",
       "sandbox-idempotency": "./e2e/sandbox-idempotency-fixture.ts",
