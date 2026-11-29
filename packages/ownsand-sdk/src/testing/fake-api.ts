@@ -203,28 +203,27 @@ export class FakeApi {
   }
 
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = new URL(
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url,
-    );
+    const url = new URL(input instanceof Request ? input.url : input);
     this.fetchedUrls.push(url.href);
+    const requestInput =
+      input instanceof Request ? new Request(input, init) : undefined;
     // Like a real fetch, a call that is canceled before it is dispatched
     // rejects with the signal's reason and reaches no handler. It must leave
     // no call record and consume no per-method index, so the next live call
     // sees the script start.
-    const signal = init?.signal ?? new AbortController().signal;
+    const signal =
+      requestInput?.signal ?? init?.signal ?? new AbortController().signal;
     if (signal.aborted) throw signal.reason;
     const path = url.pathname;
     const method = METHODS.get(path);
     if (method === undefined) {
       return new Response(null, { status: 404 });
     }
-    const headers = new Headers(init?.headers);
+    const headers = new Headers(requestInput?.headers ?? init?.headers);
     const body = new Uint8Array(
-      await new Response(init?.body as BodyInit).arrayBuffer(),
+      await (
+        requestInput ?? new Response(init?.body as BodyInit)
+      ).arrayBuffer(),
     );
     // The body read is asynchronous, so the caller can cancel during it.
     if (signal.aborted) throw signal.reason;
