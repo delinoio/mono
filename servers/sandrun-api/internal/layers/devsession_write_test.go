@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -94,6 +95,23 @@ func (w *gatedFileWrite) WriteChunk(ctx context.Context, offset int64, data []by
 func (w *gatedFileWrite) Finish(ctx context.Context, offset int64, data []byte, size int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
 	w.provider.finishes.Add(1)
 	return w.FileWrite.Finish(ctx, offset, data, size, mode)
+}
+
+type writeWaitContext struct {
+	context.Context
+	reachedWait func()
+}
+
+func (c writeWaitContext) Done() <-chan struct{} {
+	// acquire reads Done when it selects on an existing write entry. The
+	// fixture holds that entry so the waiting chunk cannot acquire it yet.
+	var pcs [1]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frame, _ := runtime.CallersFrames(pcs[:n]).Next()
+	if frame.Function == "github.com/delinoio/mono/servers/sandrun-api/internal/devsession.(*writes).acquire" {
+		c.reachedWait()
+	}
+	return c.Context.Done()
 }
 
 func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {
@@ -215,11 +233,14 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(provider.resume) })
 	defer resume()
 
-	waiterStarted := make(chan struct{})
+	waiterReachedWait := make(chan struct{})
+	reachedWait := sync.OnceFunc(func() { close(waiterReachedWait) })
 	handler := w.env.App.Handler()
 	httpClient, baseURL := startStreamH2C(t, http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		close(waiterStarted)
-		handler.ServeHTTP(rw, req)
+		// Keep Connect from wrapping the observer in a deadline context.
+		// The client still cancels the request when the test context expires.
+		req.Header.Del("Connect-Timeout-Ms")
+		handler.ServeHTTP(rw, req.WithContext(writeWaitContext{Context: req.Context(), reachedWait: reachedWait}))
 	}), 1<<16)
 	waiter := sandrunv1connect.NewDevSessionServiceClient(httpClient, baseURL)
 
@@ -261,15 +282,13 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		waitingResult <- err
 	}()
 	select {
-	case <-waiterStarted:
-	case <-ctx.Done():
-		t.Fatal("waiting request did not reach SandRun")
-	}
-	select {
+	case <-waiterReachedWait:
 	case err := <-waitingResult:
-		t.Fatalf("waiting chunk returned while the first response was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+		t.Fatalf("waiting chunk returned before reaching the write entry wait: %v", err)
+	case <-ctx.Done():
+		t.Fatal("waiting chunk did not reach the write entry wait")
 	}
+	t.Log("The second chunk reached the write entry wait before credential rotation")
 
 	// AddOrg replaces the key for this fake organization and rejects further
 	// calls with the old key. It keeps the sandboxes and their write state.
@@ -293,16 +312,7 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		}
 	}
 
-	_, err := write(owner.DevSession, writeID, "wrong.txt", 2, "c", true)
-	wantCode(t, "path change after rotation", err, connect.CodeInvalidArgument)
-	res, err := write(owner.DevSession, writeID, path, 2, "c", true)
-	if err != nil || res.GetOffset() != 2 || res.GetLength() != 1 || !res.GetFinished() || res.GetSizeBytes() != 3 {
-		t.Fatalf("finish: %v, %v", res, err)
-	}
 	const resolved = "/home/dev/work/" + path
-	if got, ok := w.fake.File(w.osOrg, sandboxID, resolved); !ok || string(got) != "abc" {
-		t.Fatalf("file = %q (exists=%t), want abc", got, ok)
-	}
 	opens := provider.writeOpens()
 	if len(opens) != 3 {
 		t.Fatalf("opened %d handles, want one per write and one after rotation", len(opens))
@@ -313,7 +323,18 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 		after.params.WriteID != writeID || after.params.Path != resolved || len(after.params.BindingSalt) == 0 ||
 		before.params.WriteID != after.params.WriteID || before.params.Path != after.params.Path ||
 		!slices.Equal(before.params.BindingSalt, after.params.BindingSalt) {
-		t.Fatal("the rotated handle did not use the replacement key and the original write binding")
+		t.Fatal("the waiting chunk did not open a handle with the replacement key and the original write binding")
+	}
+	t.Log("The waiting chunk used the replacement credential and the original write binding")
+
+	_, err := write(owner.DevSession, writeID, "wrong.txt", 2, "c", true)
+	wantCode(t, "path change after rotation", err, connect.CodeInvalidArgument)
+	res, err := write(owner.DevSession, writeID, path, 2, "c", true)
+	if err != nil || res.GetOffset() != 2 || res.GetLength() != 1 || !res.GetFinished() || res.GetSizeBytes() != 3 {
+		t.Fatalf("finish: %v, %v", res, err)
+	}
+	if got, ok := w.fake.File(w.osOrg, sandboxID, resolved); !ok || string(got) != "abc" {
+		t.Fatalf("file = %q (exists=%t), want abc", got, ok)
 	}
 
 	if _, err := write(owner.DevSession, writeID, path, 2, "c", true); err != nil {
