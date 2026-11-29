@@ -488,22 +488,26 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 		key := usageReportKey{service: r.GetService(), org: org, meter: r.GetMeter(), windowStart: windowStart}
 		attribution, duplicate := f.reported[key]
 		if !duplicate {
-			k := usageKey{org: org, meter: key.meter, month: utcMonth(windowStart)}
-			u := f.usage[k]
-			f.usage[k] = [2]int64{
-				addMonthlyUsage(u[0], r.GetQuantity()),
-				addMonthlyUsage(u[1], r.GetAmountUsdMicros()),
-			}
+			amount := r.GetAmountUsdMicros()
 			if l := f.usageLinkLocked(org, windowStart); l != nil {
 				attribution.billingAccountID = l.account
 				a := f.accounts[l.account]
 				previousBalance := a.balance
-				a.balance -= r.GetAmountUsdMicros()
+				if previousBalance < math.MinInt64+amount {
+					return nil, connect.NewError(connect.CodeInternal, errors.New("usage deduction would underflow the billing account balance"))
+				}
+				a.balance -= amount
 				if a.status == accountsv1.BillingStatus_BILLING_STATUS_ALLOWED && previousBalance > 0 && a.balance <= 0 {
 					f.setAccountStatusLocked(a, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, now)
 				}
 			} else {
 				attribution.unattributed = true
+			}
+			k := usageKey{org: org, meter: key.meter, month: utcMonth(windowStart)}
+			u := f.usage[k]
+			f.usage[k] = [2]int64{
+				addMonthlyUsage(u[0], r.GetQuantity()),
+				addMonthlyUsage(u[1], amount),
 			}
 			f.reported[key] = attribution
 		}
