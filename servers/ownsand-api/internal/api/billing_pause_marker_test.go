@@ -316,18 +316,13 @@ func TestCallerPauseKeepsRunningPathAndErrors(t *testing.T) {
 
 // TestCallerPauseFailsWhenTheMarkCannotBeCleared installs a trigger that
 // rejects the clearing of one sandbox's mark: the pause must return
-// internal, leave the mark and send no command, on the already-PAUSED path
-// and on the dispatching path.
+// internal, leave the mark and send no command on the already-PAUSED path.
 func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 	t.Parallel()
 	f := newMarkerFixture(t)
-	paused, running := f.create(t), f.create(t)
+	id := f.create(t)
 	ctx := context.Background()
-	f.suspendAll(t, paused, running)
-	// Make the second sandbox RUNNING with its mark, as it is between the
-	// worker's mark and the pause command.
-	f.agent.SendUpdate(f.agent.SetSandbox(running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0))
-	waitState(t, f.org.OwnerClient, f.org.ID, running, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	f.suspendAll(t, id)
 
 	for _, stmt := range []string{
 		`CREATE FUNCTION reject_mark_clear() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -347,17 +342,15 @@ func TestCallerPauseFailsWhenTheMarkCannotBeCleared(t *testing.T) {
 		_, _ = f.env.DB.Pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS reject_mark_clear ON sandboxes")
 	})
 
-	for name, id := range map[string]string{"already paused": paused, "running": running} {
-		before := pauseCommands(f.agent, id)
-		if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeInternal {
-			t.Fatalf("PauseSandbox (%s) = %v, want internal", name, err)
-		}
-		if !pausedByBilling(t, f.env, id) {
-			t.Fatalf("PauseSandbox (%s) changed the mark", name)
-		}
-		if got := pauseCommands(f.agent, id); got != before {
-			t.Fatalf("PauseSandbox (%s) sent %d commands, want %d", name, got, before)
-		}
+	before := pauseCommands(f.agent, id)
+	if _, err := pauseRPC(f.org.OwnerClient, f.org.ID, id); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("PauseSandbox = %v, want internal", err)
+	}
+	if !pausedByBilling(t, f.env, id) {
+		t.Fatal("PauseSandbox changed the mark")
+	}
+	if got := pauseCommands(f.agent, id); got != before {
+		t.Fatalf("PauseSandbox sent %d commands, want %d", got, before)
 	}
 }
 

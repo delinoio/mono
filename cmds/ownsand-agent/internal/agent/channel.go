@@ -234,6 +234,7 @@ func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityRepor
 		Arch:                 sysinfo.Arch(),
 		AgentVersion:         version.Version,
 		ResumeFenceSupported: true,
+		PauseFenceSupported:  true,
 		Capabilities: &ownsandv1.DeviceCapabilities{
 			LogicalCpuCount:      sysinfo.LogicalCPUs(),
 			MemoryMib:            sysinfo.MemoryMiB(),

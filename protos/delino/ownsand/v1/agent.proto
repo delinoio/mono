@@ -183,6 +183,8 @@ message CapabilityReport {
   DeviceCapabilities capabilities = 4;
   // This connection can confirm completion of an earlier resume command.
   bool resume_fence_supported = 5;
+  // This connection also accepts pause command IDs in FenceResume.
+  bool pause_fence_supported = 6;
 }
 
 // State of one sandbox on the device.
@@ -300,7 +302,8 @@ message ResumeSandboxCommand {
   string sandbox_id = 1;
 }
 
-// Confirm that the named resume cannot start or change the sandbox again.
+// Confirm that the named command cannot start or change the sandbox again.
+// Use a pause ID only when the connection advertises pause fence support.
 message FenceResumeCommand {
   string sandbox_id = 1;
   string resume_command_id = 2;
@@ -392,7 +395,7 @@ message ImportSnapshotResult {
 
 message FenceResumeResult {
   string resume_command_id = 1;
-  // State read after the named resume cannot change the sandbox again.
+  // State read after the named command cannot change the sandbox again.
   SandboxStateEntry sandbox = 2;
 }
 

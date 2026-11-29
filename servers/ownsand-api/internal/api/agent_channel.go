@@ -614,6 +614,7 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 		return err
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
+	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
 	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
@@ -730,16 +731,24 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	switch {
 	case res.GetFenceResume() != nil && res.GetError() == nil && (outcome == takeUnknown || info.kind == cmdFenceResume):
 		fence := res.GetFenceResume()
-		handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox())
-	case outcome == takeUnknown || info.kind == cmdResumeSandbox:
+		handled, err = s.settleCallerPause(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox(), false)
+		if !handled && err == nil {
+			handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), fence.GetSandbox())
+		}
+	case outcome == takeUnknown || info.kind == cmdPauseSandbox:
+		handled, err = s.settleCallerPause(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
+		if outcome == takeUnknown && !handled && err == nil {
+			handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox())
+		}
+	case info.kind == cmdResumeSandbox:
 		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox())
 	}
 	if outcome == takeUnknown {
 		switch {
 		case err != nil:
-			log.WarnContext(ctx, "billing_resume_result_apply_failed", slog.Any("error", err))
+			log.WarnContext(ctx, "pending_sandbox_command_result_apply_failed", slog.Any("error", err))
 		case handled:
-			log.InfoContext(ctx, "billing_resume_result_received")
+			log.InfoContext(ctx, "pending_sandbox_command_result_received")
 		default:
 			log.InfoContext(ctx, "agent_command_result_unknown")
 		}
