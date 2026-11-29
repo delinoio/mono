@@ -3,11 +3,17 @@
 package devinfake
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDefaultQueuePageAfterMutation(t *testing.T) {
@@ -88,4 +94,134 @@ func TestDefaultQueuePageAfterMutation(t *testing.T) {
 			checkPage(cursor, tc.sessionIDs[len(tc.sessionIDs)-1], tc.lastCursor, false, 1)
 		})
 	}
+}
+
+func TestCloseRejectsLateWatch(t *testing.T) {
+	t.Parallel()
+
+	fake := &Fake{Token: "token", streams: make(map[int]chan string)}
+	accepted := make(chan struct{})
+	proceed := make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cursor") == "late" {
+			close(accepted)
+			<-proceed
+		}
+		fake.serve(w, r)
+	}))
+	closing := make(chan struct{})
+	server.Listener = &closeSignalListener{Listener: server.Listener, signal: sync.OnceFunc(func() { close(closing) })}
+	server.Start()
+	fake.Server = server
+	t.Cleanup(fake.close)
+
+	defer release()
+	currentCtx, cancelCurrent := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelCurrent()
+	current, err := server.Client().Do(watchRequest(t, currentCtx, fake, "current"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Body.Close()
+	if current.StatusCode != http.StatusOK || current.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("current watch did not open: %s, %q", current.Status, current.Header.Get("Content-Type"))
+	}
+
+	lateCtx, cancelLate := context.WithCancel(t.Context())
+	defer cancelLate()
+	late := watchRequest(t, lateCtx, fake, "late")
+	type watchResult struct {
+		status      int
+		contentType string
+		err         error
+	}
+	response := make(chan watchResult, 1)
+	go func() {
+		res, err := server.Client().Do(late)
+		if err != nil {
+			response <- watchResult{err: err}
+			return
+		}
+		defer res.Body.Close()
+		_, err = io.Copy(io.Discard, res.Body)
+		response <- watchResult{status: res.StatusCode, contentType: res.Header.Get("Content-Type"), err: err}
+	}()
+
+	await := func(ch <-chan struct{}, event string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s", event)
+		}
+	}
+	await(accepted, "the late request to reach the handler")
+	done := make(chan struct{})
+	go func() {
+		fake.close()
+		close(done)
+	}()
+	await(closing, "the listener to close")
+	release()
+	await(done, "fake cleanup with both clients still live")
+
+	select {
+	case result := <-response:
+		if result.err != nil || result.status != http.StatusServiceUnavailable || result.contentType == "text/event-stream" {
+			t.Fatalf("late watch response = %+v, want a completed HTTP 503 without SSE", result)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the late watch response")
+	}
+	if _, err := io.Copy(io.Discard, current.Body); err != nil {
+		t.Fatalf("current watch failed to end cleanly: %v", err)
+	}
+	if cursors := fake.WatchCursors(); len(cursors) != 1 || cursors[0] != "current" {
+		t.Fatalf("registered watch cursors = %v, want [current]", cursors)
+	}
+}
+
+func TestEndStreamsAllowsAnotherWatch(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	for _, cursor := range []string{"first", "second"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, cursor))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("watch at %q did not open: %s, %q", cursor, res.Status, res.Header.Get("Content-Type"))
+		}
+		fake.EndStreams()
+		if _, err := io.Copy(io.Discard, res.Body); err != nil {
+			t.Fatalf("watch at %q failed to end cleanly: %v", cursor, err)
+		}
+	}
+}
+
+func watchRequest(t *testing.T, ctx context.Context, fake *Fake, cursor string) *http.Request {
+	t.Helper()
+	query := url.Values{"watch": {"true"}, "cursor": {cursor}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?"+query.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+fake.Token)
+	return req
+}
+
+type closeSignalListener struct {
+	net.Listener
+	signal func()
+}
+
+func (l *closeSignalListener) Close() error {
+	err := l.Listener.Close()
+	l.signal()
+	return err
 }

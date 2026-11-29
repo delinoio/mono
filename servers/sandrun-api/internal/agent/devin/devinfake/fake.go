@@ -29,6 +29,7 @@ type Fake struct {
 	OutpostName string
 
 	mu              sync.Mutex
+	closing         bool
 	entries         map[string]*entry
 	order           []string
 	streams         map[int]chan string
@@ -70,11 +71,16 @@ func New(t testing.TB, token, outpostName string) *Fake {
 	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]chan string{},
 		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(func() {
-		f.EndStreams()
-		f.Server.Close()
-	})
+	t.Cleanup(f.close)
 	return f
+}
+
+func (f *Fake) close() {
+	f.mu.Lock()
+	f.closing = true
+	f.endStreamsLocked()
+	f.mu.Unlock()
+	f.Server.Close()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -222,6 +228,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	if f.closing {
+		f.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server closing"})
+		return
+	}
 	if f.htmlWatches > 0 {
 		f.htmlWatches--
 		f.mu.Unlock()
@@ -365,6 +376,10 @@ func (f *Fake) ExpireClaim(sid string) {
 func (f *Fake) EndStreams() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.endStreamsLocked()
+}
+
+func (f *Fake) endStreamsLocked() {
 	for id, ch := range f.streams {
 		close(ch)
 		delete(f.streams, id)
