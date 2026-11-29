@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   TransportProvider,
@@ -10,6 +15,7 @@ import {
   SessionEndReason,
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   SessionService,
@@ -29,6 +35,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { invalidateServices } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
@@ -529,6 +536,53 @@ describe("new-session form", () => {
     expect(
       await screen.findByText("I read your message: Clone the repository"),
     ).toBeTruthy();
+  });
+
+  test("submits only the selected secrets that remain after a refresh", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    const credentials = createClient(CredentialService, mock);
+    const {
+      secrets: [removed],
+    } = await credentials.listSessionSecrets({
+      organizationId: ACME,
+    });
+    const { secret: kept } = await credentials.setSessionSecret({
+      organizationId: ACME,
+      name: "BUILD_TOKEN",
+      value: "fixture-value",
+    });
+    const { transport, calls } = recording(mock);
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Build",
+    );
+    await click(await screen.findByRole("checkbox", { name: removed!.name }));
+    await click(screen.getByRole("checkbox", { name: kept!.name }));
+
+    await credentials.deleteSessionSecret({
+      organizationId: ACME,
+      sessionSecretId: removed!.sessionSecretId,
+    });
+    await act(() => invalidateServices(queryClient, CredentialService));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("checkbox", { name: removed!.name }),
+      ).toBeNull(),
+    );
+    expect(
+      screen
+        .getByRole("checkbox", { name: kept!.name })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(
+      calls.find((call) => call.method === "CreateSession")?.input,
+    ).toEqual(
+      expect.objectContaining({ sessionSecretIds: [kept!.sessionSecretId] }),
+    );
   });
 
   test("explains a missing vendor credential", async () => {

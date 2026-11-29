@@ -130,6 +130,8 @@ export interface MockTransportOptions {
   failOrganizations?: Code;
   /** Fails GetAgentOptions while the browser test holds the failure. */
   failAgentOptions?: () => boolean;
+  /** Simulates a secret removed outside the current page. */
+  removedSessionSecret?: () => string | null;
   /** Delays every unary response, for loading states. */
   responseDelayMs?: number;
   /**
@@ -215,6 +217,18 @@ export function createMockTransport(
     userId: string;
     secret: SessionSecret;
   }[] = [];
+  function availableSecrets(organizationId: string) {
+    const removedName = options.removedSessionSecret?.();
+    return secrets
+      .filter(
+        (row) =>
+          row.organizationId === organizationId &&
+          row.userId === MOCK_USER &&
+          row.secret.name !== removedName,
+      )
+      .map((row) => row.secret);
+  }
+
   const pushSubscriptions: PushSubscription[] = [];
   const sessions = new Map<string, SessionRecord>();
   const sessionListeners = new Set<
@@ -1347,13 +1361,7 @@ export function createMockTransport(
         await respond();
         orgFor(req.organizationId);
         return {
-          secrets: secrets
-            .filter(
-              (s) =>
-                s.organizationId === req.organizationId &&
-                s.userId === MOCK_USER,
-            )
-            .map((s) => s.secret),
+          secrets: availableSecrets(req.organizationId),
           nextPageToken: "",
         };
       },
@@ -1382,6 +1390,14 @@ export function createMockTransport(
             "label is longer than 100 characters",
             Code.InvalidArgument,
           );
+        }
+        const secretIds = new Set(
+          availableSecrets(req.organizationId).map(
+            (secret) => secret.sessionSecretId,
+          ),
+        );
+        if (req.sessionSecretIds.some((id) => !secretIds.has(id))) {
+          throw new ConnectError("secret not found", Code.NotFound);
         }
         const record = createSessionRecord(req.organizationId, {
           vendor: req.vendor,
