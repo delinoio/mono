@@ -79,8 +79,8 @@ type Agent interface {
 	SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, error)
 	// InputClosed reports whether the agent can no longer handle input.
 	InputClosed() bool
-	// Done is closed after the agent process ends and draining the callbacks
-	// and active prompt finishes or times out.
+	// Done closes after the adapter exits and process group cleanup finishes.
+	// It also waits for callbacks and the active prompt to drain or time out.
 	Done() <-chan struct{}
 	// Exit returns how the process ended, after Done is closed.
 	Exit() Exit
@@ -108,8 +108,8 @@ type Process interface {
 	Stdout() io.Reader
 	// Wait waits for the process and returns how it ended.
 	Wait() Exit
-	// Kill ends the process and its children.
-	Kill()
+	// Kill starts process group shutdown and returns its completion signal.
+	Kill() <-chan struct{}
 }
 
 // ExecProcess starts name with args as a child process in its own process
@@ -144,7 +144,10 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		stdout.Close()
 		return nil, err
 	}
-	return &execProcess{cmd: cmd, stdin: stdin, stdout: stdout, exited: make(chan struct{})}, nil
+	return &execProcess{
+		cmd: cmd, stdin: stdin, stdout: stdout,
+		exited: make(chan struct{}), stopped: make(chan struct{}),
+	}, nil
 }
 
 type execProcess struct {
@@ -154,26 +157,15 @@ type execProcess struct {
 	exited chan struct{}
 
 	killOnce sync.Once
-	mu       sync.Mutex
-	// stopped is closed when the stop that Kill started is complete; it
-	// is nil before Kill.
-	stopped chan struct{}
+	stopped  chan struct{}
 }
 
 func (p *execProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *execProcess) Stdout() io.Reader     { return p.stdout }
 
-// Wait waits for the process. After Kill, it also waits until the rest of
-// the process group ended or got SIGKILL.
 func (p *execProcess) Wait() Exit {
 	err := p.cmd.Wait()
 	close(p.exited)
-	p.mu.Lock()
-	stopped := p.stopped
-	p.mu.Unlock()
-	if stopped != nil {
-		<-stopped
-	}
 	state := p.cmd.ProcessState
 	if state == nil {
 		return Exit{Code: -1, Signal: fmt.Sprint(err)}
@@ -201,19 +193,23 @@ const groupPollInterval = 50 * time.Millisecond
 // not end the stop: a tool of the agent can ignore SIGTERM. Windows has no
 // SIGTERM for a process group, so the SIGTERM fails there and the SIGKILL
 // ends the process.
-func (p *execProcess) Kill() {
+func (p *execProcess) Kill() <-chan struct{} {
 	p.killOnce.Do(func() {
-		stopped := make(chan struct{})
-		p.mu.Lock()
-		p.stopped = stopped
-		p.mu.Unlock()
+		select {
+		case <-p.exited:
+			if !groupAlive(p.cmd.Process) {
+				close(p.stopped)
+				return
+			}
+		default:
+		}
 		if err := procgroup.Signal(p.cmd.Process, syscall.SIGTERM); err != nil {
 			_ = procgroup.Signal(p.cmd.Process, syscall.SIGKILL)
-			close(stopped)
+			close(p.stopped)
 			return
 		}
 		go func() {
-			defer close(stopped)
+			defer close(p.stopped)
 			deadline := time.NewTimer(killGrace)
 			defer deadline.Stop()
 			ticker := time.NewTicker(groupPollInterval)
@@ -235,6 +231,7 @@ func (p *execProcess) Kill() {
 			}
 		}()
 	})
+	return p.stopped
 }
 
 // drainTimeout is the time to read buffered ACP messages after the process
@@ -257,14 +254,15 @@ type ACPAgent struct {
 	sessionID  string
 	promptDone <-chan struct{}
 
-	// exited is closed when the process ended; done follows after the
-	// remaining output.
+	// exited is closed when the adapter ends. done also waits for group
+	// cleanup and the remaining output.
 	exited chan struct{}
 	done   chan struct{}
 	exit   Exit
 
 	stopOnce sync.Once
 	stopping chan struct{}
+	stopped  <-chan struct{}
 }
 
 // ACPOptions configure an ACPAgent.
@@ -299,7 +297,11 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 	go func() {
 		a.exit = process.Wait()
 		close(a.exited)
+		// Start cleanup even when the adapter exits on its own. Drain ACP
+		// output while shutdown of any remaining tools is in progress.
+		a.Stop()
 		defer close(a.done)
+		defer func() { <-a.stopped }()
 		defer a.conn.Close()
 		deadline := time.NewTimer(2 * drainTimeout)
 		defer deadline.Stop()
@@ -490,7 +492,7 @@ func (a *ACPAgent) Stop() {
 	a.stopOnce.Do(func() {
 		close(a.stopping)
 		_ = a.process.Stdin().Close()
-		a.process.Kill()
+		a.stopped = a.process.Kill()
 	})
 }
 
