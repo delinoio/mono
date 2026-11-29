@@ -39,7 +39,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ### Session list
 
-- Lists sessions with their state (queued, starting, running, waiting for input, pausing, paused, resume queued, resuming, disconnected, or ended with its reason), vendor, label, owner and times. It updates live with `WatchSessions`. The list refreshes when the stream connects. Updates and deletions received during a list request take precedence over its response.
+- Lists sessions with their state (queued, starting, running, waiting for input, pausing, paused, resume queued, resuming, disconnected, or ended with its reason), vendor, label, owner and times. It updates live with `WatchSessions`. The first response on each stream starts a new request for the selected filter. This includes the first load, filter changes and reconnects. If the first load already failed, the console keeps its error and retry action. Updates and deletions received during a list request take precedence over its response.
 - Filters: "My sessions" (default) and "All sessions". Sessions of other members show metadata only and open the metadata view.
 - A paused session shows its scheduled deletion time when the retention is limited.
 

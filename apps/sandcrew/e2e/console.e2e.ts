@@ -56,7 +56,7 @@ async function openWithSingleRowPages(
 
 async function reconnectWithSessionRefreshFixture(
   browser: WebFixtures["browser"],
-  fixture: "chat" | "list" | "quiet-list",
+  fixture: "chat" | "list" | "quiet-list" | "cached-list",
 ) {
   await browser.evaluate(async (scenario) => {
     const frames = () =>
@@ -549,6 +549,108 @@ describe("session list", () => {
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
     await expect(list).toContainText("unless it resumes");
+  });
+
+  for (const scenario of ["first load", "cold filter"] as const) {
+    for (const order of ["snapshot-first", "watch-first"] as const) {
+      test(`reconciles the ${scenario} with ${order} ordering`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const path = `/orgs/${ACME}/sessions`;
+        const removed = screen.getByRole("link", "Fix the flaky upload test");
+        const live = screen.getByRole("link", "Updated before registration");
+
+        await signInAndOpen(
+          { app, screen },
+          scenario === "first load" ? "/" : path,
+        );
+        if (scenario === "cold filter") await expect(removed).toBeVisible();
+        await browser.evaluate((fixture) => {
+          sessionStorage.setItem("sandcrew.mock-session-refresh", fixture);
+          return null;
+        }, order);
+        if (scenario === "first load") {
+          await app.open(path);
+        } else {
+          await screen.getByRole("radio", "All sessions").tap();
+        }
+
+        if (order === "snapshot-first") {
+          await expect(removed).toBeVisible();
+          await browser.evaluate(() => {
+            window.dispatchEvent(new Event("sandcrew:release-session-watch"));
+            return null;
+          });
+        }
+        await expect(live).toBeVisible();
+        if (order === "watch-first") await releaseSessionSnapshot(browser);
+        await expect(removed).toHaveCount(0);
+        await app.screenshot(
+          `list-registration-${scenario.replace(" ", "-")}-${order}`,
+        );
+
+        await browser.evaluate(() => {
+          window.dispatchEvent(
+            new Event("sandcrew:delete-session-after-watch"),
+          );
+          return null;
+        });
+        await expect(live).toHaveCount(0);
+      });
+    }
+  }
+
+  test("reconciles a cached filter when its watch starts", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const removed = screen.getByRole("link", "Fix the flaky upload test");
+    const other = screen.getByRole("link", "Refactor the billing module");
+    await expect(removed).toBeVisible();
+    await screen.getByRole("radio", "All sessions").tap();
+    await expect(other).toBeVisible();
+    await screen.getByRole("radio", "My sessions").tap();
+    await expect(other).toHaveCount(0);
+
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandcrew.mock-session-refresh", "cached-list");
+      return null;
+    });
+    await screen.getByRole("radio", "All sessions").tap();
+
+    await expect(
+      screen.getByRole("link", "Updated before registration"),
+    ).toBeVisible();
+    await expect(removed).toHaveCount(0);
+    await expect(other).toBeVisible();
+    await app.screenshot("list-registration-cached-filter");
+  });
+
+  test("reconciles a deletion missed on reconnect", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    const removed = screen.getByRole("link", "Fix the flaky upload test");
+    const live = screen.getByRole("link", "Updated before registration");
+    await expect(removed).toBeVisible();
+
+    await reconnectWithSessionRefreshFixture(browser, "cached-list");
+
+    await expect(live).toBeVisible();
+    await expect(removed).toHaveCount(0);
+    await app.screenshot("list-registration-reconnect");
+
+    await browser.evaluate(() => {
+      window.dispatchEvent(new Event("sandcrew:delete-session-after-watch"));
+      return null;
+    });
+    await expect(live).toHaveCount(0);
   });
 
   test("keeps a streamed deletion when a list refresh completes", async ({

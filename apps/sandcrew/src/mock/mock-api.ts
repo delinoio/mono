@@ -133,10 +133,13 @@ enum SessionRefreshFixture {
   Chat = "chat",
   List = "list",
   QuietList = "quiet-list",
+  SnapshotFirst = "snapshot-first",
+  WatchFirst = "watch-first",
+  CachedList = "cached-list",
 }
 
 export interface MockTransportOptions {
-  /** Holds a catch-up response while the browser fixture publishes a change. */
+  /** Controls list and watch timing in browser tests. */
   sessionRefreshFixture?: () => string | null;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
@@ -249,16 +252,20 @@ export function createMockTransport(
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
   let usedSessionRefreshFixture = false;
-  const waitForSnapshotRelease = () =>
+  const waitForBrowserEvent = (event: string) =>
     new Promise<void>((resolve) => {
-      window.addEventListener(
-        "sandcrew:release-session-snapshot",
-        () => resolve(),
-        {
-          once: true,
-        },
-      );
+      window.addEventListener(event, () => resolve(), { once: true });
     });
+  const waitForSnapshotRelease = () =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot");
+  let captureListSnapshot = () => {};
+  const listSnapshotCaptured = new Promise<void>((resolve) => {
+    captureListSnapshot = resolve;
+  });
+  let deleteBeforeRegistration = () => {};
+  const deletedBeforeRegistration = new Promise<void>((resolve) => {
+    deleteBeforeRegistration = resolve;
+  });
   const now = () => Date.now();
   const orgs = new Map<string, OrgState>();
   const credentials: VendorCredential[] = [];
@@ -1728,6 +1735,19 @@ export function createMockTransport(
         const fixture = options.sessionRefreshFixture?.();
         if (
           !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.WatchFirst
+              ? waitForSnapshotRelease()
+              : deletedBeforeRegistration;
+          captureListSnapshot();
+          await release;
+        }
+        if (
+          !usedSessionRefreshFixture &&
           (fixture === SessionRefreshFixture.List ||
             fixture === SessionRefreshFixture.QuietList) &&
           req.organizationId === MOCK_IDS.acme &&
@@ -1963,6 +1983,39 @@ export function createMockTransport(
         const error = options.failWatchSessions?.();
         if (error !== undefined) {
           throw new ConnectError("session watch failed", error);
+        }
+        const fixture = options.sessionRefreshFixture?.();
+        if (
+          !usedSessionRefreshFixture &&
+          req.organizationId === MOCK_IDS.acme &&
+          (fixture === SessionRefreshFixture.SnapshotFirst ||
+            fixture === SessionRefreshFixture.WatchFirst ||
+            fixture === SessionRefreshFixture.CachedList)
+        ) {
+          const release =
+            fixture === SessionRefreshFixture.SnapshotFirst
+              ? waitForBrowserEvent("sandcrew:release-session-watch")
+              : undefined;
+          if (fixture !== SessionRefreshFixture.CachedList) {
+            await listSnapshotCaptured;
+          }
+          if (ctx.signal.aborted) return;
+          usedSessionRefreshFixture = true;
+          removeSession(ownSession(req.organizationId, MOCK_IDS.activeSession));
+          // Give the test a visible marker from the post-registration list.
+          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
+          paused.session = {
+            ...paused.session,
+            label: "Updated before registration",
+          };
+          deleteBeforeRegistration();
+          await release;
+          if (ctx.signal.aborted) return;
+          window.addEventListener(
+            "sandcrew:delete-session-after-watch",
+            () => removeSession(paused),
+            { once: true, signal: ctx.signal },
+          );
         }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal);
         const listener: Listener<{

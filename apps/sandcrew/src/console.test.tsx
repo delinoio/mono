@@ -500,11 +500,44 @@ describe("session list", () => {
   });
 
   test("keeps a failed first load recoverable", async () => {
-    renderConsole(`/orgs/${ACME}/sessions`, {
-      mock: { failFirstSessionList: true },
+    const base = createMockTransport({ failFirstSessionList: true });
+    let releaseWatch = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseWatch = resolve;
     });
-    await click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("list", { name: "Sessions" })).toBeTruthy();
+    let registered = false;
+    const { transport, calls } = recording({
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            await held;
+            for await (const message of response.message) {
+              yield message;
+              registered = true;
+            }
+          })(),
+        };
+      },
+    });
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      await act(async () => releaseWatch());
+      await waitFor(() => expect(registered).toBe(true));
+      expect(
+        calls.filter((call) => call.method === "ListSessions"),
+      ).toHaveLength(1);
+      await click(retry);
+      expect(
+        await screen.findByRole("list", { name: "Sessions" }),
+      ).toBeTruthy();
+    } finally {
+      releaseWatch();
+    }
   });
 
   test("shows an empty state", async () => {
