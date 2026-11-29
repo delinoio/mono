@@ -4104,6 +4104,48 @@ test(
   },
 );
 
+function assertSandRunCutoverOrder(calls, timeout) {
+  const load = calls.findIndex(isProxyLoad);
+  const writePrevious = calls.findIndex(
+    (call) =>
+      call.startsWith("mv ") && call.endsWith("/state/sandrun-api.previous"),
+  );
+  const writeCurrent = calls.findIndex(
+    (call) =>
+      call.startsWith("mv ") && call.endsWith("/state/sandrun-api.current"),
+  );
+  const stop = calls.indexOf(`docker stop --time ${timeout} old1`);
+  assert.ok(
+    load >= 0 &&
+      load < writePrevious &&
+      writePrevious < writeCurrent &&
+      writeCurrent < stop,
+    calls.join("\n"),
+  );
+}
+
+test("SandRun cutover order rejects a missing or late Caddy load", () => {
+  const adapt = "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile";
+  const load =
+    "docker exec -i caddy curl --data-binary @- http://127.0.0.1:2019/config/";
+  const previous =
+    "mv -fT -- /deploy/state/previous.tmp /deploy/state/sandrun-api.previous";
+  const current =
+    "mv -fT -- /deploy/state/current.tmp /deploy/state/sandrun-api.current";
+  const stop = "docker stop --time 80 old1";
+  for (const [description, calls] of [
+    ["missing load", [adapt, previous, current, stop]],
+    ["load after .previous", [adapt, previous, load, current, stop]],
+    ["load after .current", [adapt, previous, current, load, stop]],
+  ]) {
+    assert.throws(
+      () => assertSandRunCutoverOrder(calls, 80),
+      { code: "ERR_ASSERTION" },
+      description,
+    );
+  }
+});
+
 test(
   "vps deploy publishes the SandRun route and image state before stopping the outgoing container",
   { skip: skipVps },
@@ -4121,26 +4163,7 @@ test(
         stubs: { mv: 'exec /bin/mv "$@"' },
       });
       assert.equal(result.status, 0, result.stderr);
-      const reload = result.calls.findIndex((call) =>
-        call.startsWith("docker exec caddy "),
-      );
-      const writePrevious = result.calls.findIndex(
-        (call) =>
-          call.startsWith("mv ") &&
-          call.endsWith("/state/sandrun-api.previous"),
-      );
-      const writeCurrent = result.calls.findIndex(
-        (call) =>
-          call.startsWith("mv ") && call.endsWith("/state/sandrun-api.current"),
-      );
-      const stop = result.calls.indexOf(`docker stop --time ${timeout} old1`);
-      assert.ok(
-        reload >= 0 &&
-          reload < writePrevious &&
-          writePrevious < writeCurrent &&
-          writeCurrent < stop,
-        result.calls.join("\n"),
-      );
+      assertSandRunCutoverOrder(result.calls, timeout);
       assert.equal(result.read("state/sandrun-api.current"), `${image}\n`);
       assert.equal(result.read("state/sandrun-api.previous"), `${current}\n`);
     }
