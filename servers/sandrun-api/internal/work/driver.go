@@ -148,6 +148,17 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			}
 			continue
 		}
+		retired, err := e.orphaned(ctx, r)
+		if err != nil {
+			e.svc.Logger.WarnContext(ctx, "runner_orphan_check_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+			if !wait(e.timing.SandboxPoll) {
+				return
+			}
+			continue
+		}
+		if retired {
+			continue
+		}
 		client, _, err := e.links.ClientForRemoval(ctx, r.OrganizationID)
 		if err != nil {
 			if r.State == runDeleting && connect.CodeOf(err) == connect.CodeFailedPrecondition {
@@ -159,9 +170,6 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			if !wait(e.timing.SandboxPoll) {
 				return
 			}
-			continue
-		}
-		if e.orphaned(ctx, r) {
 			continue
 		}
 		next := e.timing.SandboxPoll
@@ -205,22 +213,36 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 	}
 }
 
-// orphaned deletes a runner that was created for a request that ended
-// before the runner started its work (for example, a dev session that was
-// deleted while its sandbox was created). It reports whether it did.
-func (e *Engine) orphaned(ctx context.Context, r *Runner) bool {
-	if r.RequestID == "" || (r.State != runCreating && r.State != runPrep && r.State != runWarm) {
-		return false
+// orphaned starts cleanup when a runner's bound request ended or was purged.
+func (e *Engine) orphaned(ctx context.Context, r *Runner) (bool, error) {
+	if !hasStartupRequest(r) {
+		return false, nil
 	}
 	req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
-	if err != nil || !RequestTerminal(req.State) {
-		return false
+	switch {
+	case isCode(err, connect.CodeNotFound):
+		// Retention can purge the request before its runner finishes startup.
+	case err != nil:
+		return false, err
+	case !RequestTerminal(req.State):
+		return false, nil
 	}
-	if _, err := e.deleteRunner(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0); err != nil {
-		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		return false
-	}
-	return true
+	_, err = e.deleteRunnerMatching(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
+		return hasStartupRequest(cur) && cur.RequestID == r.RequestID
+	})
+	// Reload the runner even if its state changed before we could lock it.
+	return err == nil, err
+}
+
+func hasStartupRequest(r *Runner) bool {
+	return r.RequestID != "" && (r.State == runCreating || r.State == runPrep || r.State == runWarm)
+}
+
+// retireOrphanTx starts cleanup after a locked request lookup confirms that
+// retention purged the request. The driver resolves any missing sandbox ID.
+func (e *Engine) retireOrphanTx(ctx context.Context, tx pgx.Tx, r *Runner) (*Runner, error) {
+	retired, _, _, err := e.deleteLockedRunnerTx(ctx, tx, r, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0)
+	return retired, err
 }
 
 // stepCreating creates the sandbox with the stored request and key and
@@ -856,10 +878,24 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		}
 		if rejectedCreate {
 			start, err := e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			if isCode(err, connect.CodeNotFound) {
+				r, err = e.retireOrphanTx(ctx, tx, cur)
+				return err
+			}
 			if err != nil {
 				return err
 			}
 			ended = start.expired
+		}
+		if cur.RequestID != "" && ended == nil && !cur.hasUnresolvedCursorStart() {
+			ended, err = e.finishStartFailureTx(ctx, tx, cur)
+			if isCode(err, connect.CodeNotFound) {
+				r, err = e.retireOrphanTx(ctx, tx, cur)
+				return err
+			}
+			if err != nil {
+				return err
+			}
 		}
 		// Keep registration removal and sandbox deletion pending for the
 		// reconciler if the inline cleanup fails.
@@ -874,17 +910,19 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 			}
 			return err
 		}
-		if ended != nil || r.hasUnresolvedCursorStart() {
-			return nil
-		}
-		ended, err = e.finishStartFailureTx(ctx, tx, r)
-		return err
+		return nil
 	})
 	if err != nil || r == nil {
 		if err != nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failure_update_failed", slog.String("runner_id", runner.ID), slog.Any("error", err))
 		}
 		return err
+	}
+	if r.State == runDeleting {
+		e.ensureDriver(r.ID)
+		e.kickRunner(r.ID)
+		e.Kick(r.OrganizationID)
+		return nil
 	}
 	e.svc.Logger.WarnContext(ctx, "runner_start_failure", slog.String("runner_id", r.ID), slog.String("organization_id", r.OrganizationID), slog.String("cause", cause))
 	if warmStopped {
