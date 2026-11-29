@@ -302,6 +302,29 @@ func (s *Server) register() {
 	addTool(s.mcp, &mcp.Tool{Name: "transfer_status", Description: fmt.Sprintf("Return the progress or outcome of a sync or download in this server process. The process keeps all active transfers and the %d most recent outcomes, including failures. Older IDs return not_found. Active transfers stop when the process exits.", transferHistoryLimit)}, s.transferStatus)
 }
 
+// toolDeadlineHandoffKey is the context key of a *toolDeadlineHandoff.
+type toolDeadlineHandoffKey struct{}
+
+// toolDeadlineHandoff is closed by a handler of withToolDeadline when the
+// rest of the handler returns promptly at the tool deadline with its own
+// outcome.
+type toolDeadlineHandoff struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+// handOffToolDeadline tells withToolDeadline that the handler no longer
+// waits for work that ignores the context, such as a blocked local
+// credential read. withToolDeadline then waits for the handler at the
+// deadline and returns its outcome, for example an exec ID, transfer ID or
+// unconfirmed exec start, in place of a bare deadline error. Call it
+// before the handler checks the context after client setup.
+func handOffToolDeadline(ctx context.Context) {
+	if h, ok := ctx.Value(toolDeadlineHandoffKey{}).(*toolDeadlineHandoff); ok {
+		h.once.Do(func() { close(h.ch) })
+	}
+}
+
 // withToolDeadline passes one deadline through every RPC and lets the tool
 // return on time even if a local credential read or write is still blocked.
 func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
@@ -313,6 +336,8 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		ctx, cancel := context.WithTimeoutCause(ctx, wait, errToolDeadline)
 		defer cancel()
+		handoff := &toolDeadlineHandoff{ch: make(chan struct{})}
+		ctx = context.WithValue(ctx, toolDeadlineHandoffKey{}, handoff)
 		done := make(chan outcome, 1)
 		go func() {
 			result, output, err := handler(ctx, req, in)
@@ -321,11 +346,23 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		var result outcome
 		select {
 		case result = <-done:
+			select {
+			case <-handoff.ch:
+				// The handler chose its outcome for the deadline itself.
+				return result.result, result.output, result.err
+			default:
+			}
 		case <-ctx.Done():
 			// Preserve an operation result that arrived at the deadline. In
 			// particular, a started transfer returns its ID and progress here.
 			select {
 			case result = <-done:
+				return result.result, result.output, result.err
+			case <-handoff.ch:
+				// The operation wait of the handler ends at the deadline too,
+				// but a slow timer or scheduler can let this select run
+				// first. The handler returns at once, so wait for its result.
+				result = <-done
 				return result.result, result.output, result.err
 			default:
 			}
@@ -712,6 +749,11 @@ type execOutcome struct {
 // overall. It then cancels the stream without waiting for SDK cleanup.
 // The command can keep running in the guest. Without confirmation,
 // runWithWait returns errExecUnconfirmed.
+//
+// The wait ends only responseMargin before the tool deadline, so on a slow
+// runner the tool deadline can expire first. Then fn can also fail with
+// that deadline. Each such case gives the same outcome as an expired wait:
+// running after a confirmation, errExecUnconfirmed otherwise.
 func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *collector, fn func(context.Context) (*sandrun.ExecResult, error)) (*sandrun.ExecResult, error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -724,50 +766,62 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 		res, err := fn(sctx)
 		done <- execOutcome{res, err}
 	}()
-	select {
-	case o := <-done:
-		return o.res, o.err
-	case <-ctx.Done():
-		if errors.Is(context.Cause(ctx), errToolDeadline) {
-			if col.hasConfirmation() {
-				return nil, nil
-			}
-			return nil, errExecUnconfirmed
+	waitEnded := func() (*sandrun.ExecResult, error) {
+		if col.hasConfirmation() {
+			return nil, nil // still running
+		}
+		return nil, errExecUnconfirmed
+	}
+	// ended handles the end of the caller or tool context.
+	ended := func() (*sandrun.ExecResult, error) {
+		if toolDeadlineExpired(ctx) {
+			return waitEnded()
 		}
 		return nil, ctx.Err()
+	}
+	// finished handles an outcome of fn. An error that the tool deadline
+	// caused through sctx is not a definite outcome of the exec.
+	finished := func(o execOutcome) (*sandrun.ExecResult, error) {
+		if o.err != nil && toolDeadlineExpired(ctx) &&
+			(errors.Is(o.err, context.DeadlineExceeded) || connect.CodeOf(o.err) == connect.CodeDeadlineExceeded) {
+			return waitEnded()
+		}
+		return o.res, o.err
+	}
+	select {
+	case o := <-done:
+		return finished(o)
+	case <-ctx.Done():
+		return ended()
 	case <-timer.C:
 	}
 	timer.Reset(time.Until(graceDeadline))
 	select {
 	case o := <-done:
-		return o.res, o.err
+		return finished(o)
 	case <-ctx.Done():
-		if errors.Is(context.Cause(ctx), errToolDeadline) {
-			if col.hasConfirmation() {
-				return nil, nil
-			}
-			return nil, errExecUnconfirmed
-		}
-		return nil, ctx.Err()
+		return ended()
 	case <-col.confirmed:
 	case <-timer.C:
 	}
 	cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx.Err() != nil {
+		return ended()
 	}
 	select {
 	case o := <-done:
 		// The tool's cancellation can interrupt credential acquisition or the stream.
 		if !errors.Is(o.err, context.Canceled) {
-			return o.res, o.err
+			return finished(o)
 		}
 	default:
 	}
-	if !col.hasConfirmation() {
-		return nil, errExecUnconfirmed
-	}
-	return nil, nil // still running
+	return waitEnded()
+}
+
+// toolDeadlineExpired reports whether the withToolDeadline deadline ended ctx.
+func toolDeadlineExpired(ctx context.Context) bool {
+	return ctx.Err() != nil && errors.Is(context.Cause(ctx), errToolDeadline)
 }
 
 func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) (*mcp.CallToolResult, execResult, error) {
@@ -788,6 +842,7 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 	if err != nil {
 		return nil, execResult{}, err
 	}
+	handOffToolDeadline(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, execResult{}, toolError(err)
 	}
@@ -902,6 +957,7 @@ func (s *Server) execOutput(ctx context.Context, _ *mcp.CallToolRequest, in exec
 	if err != nil {
 		return nil, execResult{}, err
 	}
+	handOffToolDeadline(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, execResult{}, toolError(err)
 	}
@@ -1052,6 +1108,7 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	if err != nil {
 		return nil, transferResult{}, err
 	}
+	handOffToolDeadline(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, transferResult{}, toolError(err)
 	}
@@ -1083,6 +1140,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 	if err != nil {
 		return nil, transferResult{}, err
 	}
+	handOffToolDeadline(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, transferResult{}, toolError(err)
 	}
