@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -354,5 +355,92 @@ func TestAgentChannelMessageLimit(t *testing.T) {
 	}
 	if code := testenv.Code(agent.CloseErr()); code != connect.CodeResourceExhausted {
 		t.Fatalf("the channel ended with %v, want resource_exhausted", agent.CloseErr())
+	}
+}
+
+func TestAgentChannelStartupReadLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	env.WaitForLease()
+
+	for _, oversized := range []bool{true, false} {
+		name := "clean request close"
+		if oversized {
+			name = "oversized request"
+		}
+		t.Run(name, func(t *testing.T) {
+			dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+			credential := env.SessionCredential(dev)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+
+			paused := make(chan struct{})
+			release := make(chan struct{})
+			env.App.Service.SetAfterConfigLimitsReadForTest(func(deviceID string) {
+				if deviceID == dev.ID {
+					close(paused)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+			})
+			defer env.App.Service.SetAfterConfigLimitsReadForTest(nil)
+
+			stream := env.Clients(credential).Agent.Channel(ctx)
+			defer stream.CloseResponse()
+			defer cancel()
+			// Start the stream without a message so the reader is ready for
+			// the oversized frame or request EOF while configuration pauses.
+			if err := stream.Send(nil); err != nil {
+				t.Fatalf("open channel: %v", err)
+			}
+			select {
+			case <-paused:
+			case <-ctx.Done():
+				t.Fatal("the initial configuration did not reach the barrier")
+			}
+			conn := env.App.Service.Hub.Get(dev.ID)
+			if conn == nil {
+				t.Fatal("the channel was not registered at the barrier")
+			}
+
+			if oversized {
+				report := &ownsandv1.StateReport{StateEpoch: strings.Repeat("e", api.MaxRequestBytes+1)}
+				req := &ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
+					Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report},
+				}}
+				if err := stream.Send(req); err != nil && !errors.Is(err, io.EOF) {
+					t.Fatalf("send oversized frame: %v", err)
+				}
+			} else if err := stream.CloseRequest(); err != nil {
+				t.Fatalf("close request: %v", err)
+			}
+			select {
+			case <-conn.Done():
+			case <-ctx.Done():
+				t.Fatal("the reader did not close the channel at the barrier")
+			}
+
+			cause := context.Cause(conn.Context())
+			if oversized {
+				if connect.CodeOf(cause) != connect.CodeResourceExhausted {
+					t.Fatalf("channel close cause = %v, want resource_exhausted", cause)
+				}
+			} else if !errors.Is(cause, io.EOF) {
+				t.Fatalf("channel close cause = %v, want EOF", cause)
+			}
+
+			// Release configuration after the read has canceled its send.
+			close(release)
+			_, err := stream.Receive()
+			if oversized {
+				if connect.CodeOf(err) != connect.CodeResourceExhausted {
+					t.Fatalf("channel ended with %v, want resource_exhausted", err)
+				}
+			} else if !errors.Is(err, io.EOF) {
+				t.Fatalf("channel ended with %v, want EOF", err)
+			}
+		})
 	}
 }
