@@ -165,7 +165,7 @@ function ApiProviders({
 
 function Routes({ config }: { config: ConsoleConfig }) {
   const auth = useAuth();
-  const { route } = useRouter();
+  const { route, visitId } = useRouter();
   const { t } = useI18n();
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
@@ -189,7 +189,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
     return null;
   }
   if (route.id === RouteId.Invitation) {
-    return <InvitationPage configured={configured} />;
+    return <InvitationPage key={visitId} configured={configured} />;
   }
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
