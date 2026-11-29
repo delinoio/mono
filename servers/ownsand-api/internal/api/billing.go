@@ -56,6 +56,9 @@ func (s *Service) checkBilling(ctx context.Context, q db.Querier, orgID string, 
 		return nil
 	}
 	st, phase, err := s.Billing.Enforced(ctx, q, orgID)
+	if errors.Is(err, billing.ErrOrganizationNotFound) {
+		return errNotFound("organization")
+	}
 	if err != nil {
 		return s.internal(ctx, "load billing status", err)
 	}
@@ -163,6 +166,9 @@ func (h BillingHandler) GetBillingStatus(ctx context.Context, req *connect.Reque
 		return nil, err
 	}
 	st, _, err := statuses.Enforced(ctx, h.DB.Pool, orgID)
+	if errors.Is(err, billing.ErrOrganizationNotFound) {
+		return nil, errNotFound("organization")
+	}
 	if err != nil {
 		return nil, h.internal(ctx, "get billing status", err)
 	}
@@ -186,6 +192,9 @@ func (h BillingHandler) GetBillingUsage(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	st, err := statuses.Load(ctx, h.DB.Pool, orgID)
+	if errors.Is(err, billing.ErrOrganizationNotFound) {
+		return nil, errNotFound("organization")
+	}
 	if err != nil {
 		return nil, h.internal(ctx, "get billing usage", err)
 	}
