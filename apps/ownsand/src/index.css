@@ -282,6 +282,30 @@ h1[tabindex="-1"]:focus {
   gap: 8px;
 }
 
+.member-row {
+  flex-wrap: wrap;
+}
+
+.member-row > .list-main {
+  flex: 1 1 min-content;
+}
+
+.member-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.member-actions > .dui-text-field {
+  flex: 1 1 min-content;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.member-actions .dui-text-field-label {
+  overflow-wrap: anywhere;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;

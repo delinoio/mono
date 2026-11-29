@@ -34,6 +34,7 @@ const collisions = params.has("collisions");
 const transfer = params.has("transfer");
 const holdContinuation = params.has("hold-continuation");
 const holdRoleUpdates = params.has("hold-role-updates");
+const longName = params.has("long-name");
 const mock = createMockTransport({
   userId: callerId,
   extraMembers: collisions ? 2 : 0,
@@ -133,7 +134,7 @@ const transport: typeof mock = {
       }
     }
     if (
-      collisions &&
+      (collisions || longName) &&
       isMemberMethod &&
       method.name === MemberService.method.listMembers.name
     ) {
@@ -154,7 +155,8 @@ const transport: typeof mock = {
           return { ...member, userId: alexId, displayName: "Alex Kim" };
         }
         if (member.userId === "user-member-ada") {
-          return { ...member, userId: "user-unnamed" };
+          if (longName) return { ...member, displayName: "W".repeat(100) };
+          if (collisions) return { ...member, userId: "user-unnamed" };
         }
         return member;
       });

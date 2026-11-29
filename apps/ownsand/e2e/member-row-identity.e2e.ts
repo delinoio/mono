@@ -414,3 +414,116 @@ describe("member role submissions", () => {
     },
   );
 });
+
+describe("member row layout", () => {
+  for (const width of [320, 1024]) {
+    test(`keeps long-name member actions usable at ${width} CSS pixels`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const name = "W".repeat(100);
+      const roleLabel = `Role of ${name}`;
+      await browser.setViewport({ width, height: 950 });
+      await app.open("/member-row-identity.html?owner&long-name");
+      const members = screen.getByRole("list", "Members");
+      const role = members.getByRole("combobox", roleLabel, { exact: true });
+      const remove = members.getByRole("button", `Remove ${name}`, {
+        exact: true,
+      });
+      await expect(role).toBeVisible();
+      await expect(remove).toBeVisible();
+
+      const layout = await browser.evaluate((labelText) => {
+        const list = document.querySelector('ul[aria-label="Members"]')!;
+        const label = Array.from(list.querySelectorAll("label")).find(
+          (element) => element.textContent === labelText,
+        )!;
+        const row = label.closest("li")!;
+        const rowBox = row.getBoundingClientRect();
+        const role = row.querySelector('[role="combobox"]')!;
+        const remove = row.querySelector('button[aria-label^="Remove "]')!;
+        const shortLabel = Array.from(list.querySelectorAll("label")).find(
+          (element) => element.textContent === "Role of Jun Park",
+        )!;
+        const shortRow = shortLabel.closest("li")!;
+        const shortDetails =
+          shortRow.firstElementChild!.getBoundingClientRect();
+        const shortActions = shortRow.lastElementChild!.getBoundingClientRect();
+        const shortRole = shortRow
+          .querySelector('[role="combobox"]')!
+          .getBoundingClientRect();
+        const shortRemove = shortRow
+          .querySelector('button[aria-label^="Remove "]')!
+          .getBoundingClientRect();
+        const doc = document.documentElement;
+
+        const isInsideRow = (box: DOMRect) =>
+          box.width > 0 &&
+          box.height > 0 &&
+          box.left >= rowBox.left - 0.5 &&
+          box.right <= rowBox.right + 0.5 &&
+          box.top >= rowBox.top - 0.5 &&
+          box.bottom <= rowBox.bottom + 0.5;
+
+        const labelTextRange = document.createRange();
+        labelTextRange.selectNodeContents(label);
+        return {
+          viewportWidth: doc.clientWidth,
+          documentFits: doc.scrollWidth === doc.clientWidth,
+          rowFits: rowBox.left >= 0 && rowBox.right <= doc.clientWidth,
+          labelFits: Array.from(labelTextRange.getClientRects()).every(
+            isInsideRow,
+          ),
+          roleFits: isInsideRow(role.getBoundingClientRect()),
+          removeFits: isInsideRow(remove.getBoundingClientRect()),
+          shortDetailsBesideActions:
+            shortDetails.right <= shortActions.left &&
+            shortDetails.top < shortActions.bottom &&
+            shortActions.top < shortDetails.bottom,
+          shortControlsBesideEachOther:
+            shortRole.right <= shortRemove.left &&
+            shortRole.top < shortRemove.bottom &&
+            shortRemove.top < shortRole.bottom,
+        };
+      }, roleLabel);
+      expect(layout).toEqual({
+        viewportWidth: width,
+        documentFits: true,
+        rowFits: true,
+        labelFits: true,
+        roleFits: true,
+        removeFits: true,
+        shortDetailsBesideActions: true,
+        shortControlsBesideEachOther: true,
+      });
+
+      await members
+        .getByRole("button", "Remove Jun Park", { exact: true })
+        .focus();
+      await browser.keyboard.press("Tab");
+      await expect(role).toBeFocused();
+      await members
+        .getByRole("listitem")
+        .filter({ hasText: name })
+        .scrollIntoView();
+      await app.screenshot(`members-long-name-${width}`);
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByRole("listbox").getByRole("option", "Admin"),
+      ).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(role).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByRole("alertdialog", `Remove ${name}?`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(remove).toBeFocused();
+    });
+  }
+});
