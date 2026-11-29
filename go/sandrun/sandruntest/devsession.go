@@ -4,8 +4,10 @@ package sandruntest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"math"
@@ -25,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -253,6 +256,20 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	limit, err := listPageSize(m.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	after := ""
+	if token := m.GetPageToken(); token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		id, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = id.String()
+	}
+
 	var mine []*sandrunv1.DevSession
 	for _, record := range s.sessions {
 		x := record.session
@@ -268,14 +285,19 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		if len(states) > 0 && !slices.Contains(states, x.GetState()) {
 			continue
 		}
-		mine = append(mine, x)
+		if x.GetDevSessionId() > after {
+			mine = append(mine, x)
+		}
 	}
-	items, next, err := page(mine, m.GetPageSize(), m.GetPageToken())
-	if err != nil {
-		return nil, err
+	slices.SortFunc(mine, func(a, b *sandrunv1.DevSession) int {
+		return cmp.Compare(a.GetDevSessionId(), b.GetDevSessionId())
+	})
+	res := &sandrunv1.ListDevSessionsResponse{}
+	if len(mine) > limit {
+		mine = mine[:limit]
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(mine[limit-1].GetDevSessionId()))
 	}
-	res := &sandrunv1.ListDevSessionsResponse{NextPageToken: next}
-	for _, it := range items {
+	for _, it := range mine {
 		res.DevSessions = append(res.DevSessions, proto.CloneOf(it))
 	}
 	return connect.NewResponse(res), nil
