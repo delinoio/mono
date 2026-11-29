@@ -27,7 +27,7 @@ This repository uses two licenses. The license depends on the directory.
 | `servers/`                   | [Functional Source License 1.1, ALv2 Future License](servers/LICENSE) (`FSL-1.1-ALv2`)            |
 | `cmds/ownsand-agent/`        | [Functional Source License 1.1, ALv2 Future License](cmds/ownsand-agent/LICENSE) (`FSL-1.1-ALv2`) |
 | `cmds/ownsand-guest/`        | [Functional Source License 1.1, ALv2 Future License](cmds/ownsand-guest/LICENSE) (`FSL-1.1-ALv2`) |
-| All other repository content | [Apache License 2.0](LICENSE) (`Apache-2.0`)                                                      |
+| All other repository content | [Apache License 2.0](LICENSE-APACHE) (`Apache-2.0`)                                               |
 
 The `FSL-1.1-ALv2` directories contain the backend services (`servers/`), the OwnSand device agent (`cmds/ownsand-agent/`) and the OwnSand guest helper (`cmds/ownsand-guest/`). This code is source-available, not Apache-2.0:
 

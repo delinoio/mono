@@ -16,7 +16,7 @@
     ],
     "versionVariable": "github.com/delinoio/mono/cmds/sandrun/internal/cli.Version",
     "licenseFiles": [
-      "LICENSE",
+      "LICENSE-APACHE",
       "NOTICE"
     ]
   }

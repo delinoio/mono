@@ -89,7 +89,7 @@ const cli = {
   cgoPlatforms: [],
   versionVariable: "",
   entitlements: "",
-  licenseFiles: ["LICENSE", "NOTICE"],
+  licenseFiles: ["LICENSE-APACHE", "NOTICE"],
   manifestObjectKey: "",
   manifestPublicUrl: "",
 };
@@ -1169,7 +1169,7 @@ test(
     ]);
     assert.deepEqual(readdirSync(join(assets, "ownsand-cli")).sort(), [
       "GO-LICENSE",
-      "LICENSE",
+      "LICENSE-APACHE",
       "NOTICE",
       "SHA256SUMS",
       "THIRD-PARTY-LICENSES.txt",
@@ -1300,7 +1300,7 @@ test(
     const freshOutput = join(fresh, cli.name);
     const expected = [
       "GO-LICENSE",
-      "LICENSE",
+      "LICENSE-APACHE",
       "NOTICE",
       "THIRD-PARTY-LICENSES.txt",
       linuxAsset,
@@ -1326,7 +1326,7 @@ test(
   async (t) => {
     for (const [label, entry, create] of [
       ["unplanned dotfile", ".stale", (path) => write(path, "stale\n")],
-      ["directory", "LICENSE", (path) => mkdirSync(path)],
+      ["directory", "LICENSE-APACHE", (path) => mkdirSync(path)],
       [
         "symlink",
         "SHA256SUMS",

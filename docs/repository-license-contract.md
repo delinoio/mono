@@ -2,7 +2,7 @@
 
 ## Ownership
 
-Delino-owned source and future distributions use Apache-2.0, except the FSL-1.1-ALv2 directories described below. Root `LICENSE` contains the complete terms and `NOTICE` identifies the copyright holder. New repository-owned manifests must declare Apache-2.0, or `FSL-1.1-ALv2` in an FSL-1.1-ALv2 directory.
+Delino-owned source and future distributions use Apache-2.0, except the FSL-1.1-ALv2 directories described below. Root `LICENSE-APACHE` contains the complete terms and `NOTICE` identifies the copyright holder. New repository-owned manifests must declare Apache-2.0, or `FSL-1.1-ALv2` in an FSL-1.1-ALv2 directory.
 
 ## FSL-1.1-ALv2 directories
 
@@ -18,7 +18,7 @@ The license file of each directory contains the complete terms and overrides the
 
 The rest of `cmds/` stays Apache-2.0. This includes the OwnSand CLI (`cmds/ownsand/`), `cmds/internal/` and new command tools, unless this contract adds their directory to the table. The OwnSand CLI is a client of the public API and the Apache-2.0 SDKs, and package repositories that accept only OSI-approved licenses can distribute it.
 
-Root `LICENSE-FSL` exists so that the repository license summary on GitHub lists both licenses. GitHub detects license files only at the repository root. `LICENSE-FSL` starts with a scope statement that limits its terms to the directories in the table, followed by the exact text of their license files. Change it in the same change set as those files. The root `README.md` must state the license of each directory before setup instructions.
+Root `LICENSE-FSL` exists so that the repository license summary on GitHub lists both licenses. GitHub detects license files only at the repository root. The two root license files use the same `LICENSE-<license>` name pattern: `LICENSE-APACHE` and `LICENSE-FSL`. `LICENSE-FSL` starts with a scope statement that limits its terms to the directories in the table, followed by the exact text of their license files. Change it in the same change set as those files. The root `README.md` must state the license of each directory before setup instructions.
 
 ## Code sharing across licenses
 
@@ -32,6 +32,6 @@ Imported agent skills retain their upstream licenses, attribution and notices. A
 
 Future distributions must include the complete applicable license terms and notices. A server image that the deployment workflow builds is a distribution and carries `servers/LICENSE`, `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime) and `THIRD-PARTY-LICENSES.txt` (the license files of every third-party Go module that the production command package links) in `/usr/share/licenses/<service>/` ([deployment workflow](repository-workflow-contract.md#deployment-workflow)).
 
-The OwnSand CLI and SandRun CLI releases each carry the root `LICENSE` and `NOTICE`. The OwnSand device agent release carries `cmds/ownsand-agent/LICENSE` under the asset name `LICENSE`. Every Go binary release also carries `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime), `THIRD-PARTY-LICENSES.txt` (the license files of every linked third-party Go module) and `SHA256SUMS` (the SHA-256 checksums of all other release assets) next to the executables. See [Binary releases](repository-workflow-contract.md#binary-releases).
+The OwnSand CLI and SandRun CLI releases each carry the root `LICENSE-APACHE` and `NOTICE`. The OwnSand device agent release carries `cmds/ownsand-agent/LICENSE` under the asset name `LICENSE`. Every Go binary release also carries `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime), `THIRD-PARTY-LICENSES.txt` (the license files of every linked third-party Go module) and `SHA256SUMS` (the SHA-256 checksums of all other release assets) next to the executables. See [Binary releases](repository-workflow-contract.md#binary-releases).
 
-A guest image that contains the OwnSand guest helper carries `cmds/ownsand-guest/LICENSE`. Static site hosting (for example on Cloudflare Pages) falls outside the distribution requirements. The uploaded site can omit the root `LICENSE` and `NOTICE`. Validate package contents in the owning project's distribution checks. Apart from the server images and the GitHub Releases of the OwnSand device agent and both CLIs that the deployment workflow publishes, this repository publishes no runtime packages or release artifacts yet.
+A guest image that contains the OwnSand guest helper carries `cmds/ownsand-guest/LICENSE`. Static site hosting (for example on Cloudflare Pages) falls outside the distribution requirements. The uploaded site can omit the root `LICENSE-APACHE` and `NOTICE`. Validate package contents in the owning project's distribution checks. Apart from the server images and the GitHub Releases of the OwnSand device agent and both CLIs that the deployment workflow publishes, this repository publishes no runtime packages or release artifacts yet.

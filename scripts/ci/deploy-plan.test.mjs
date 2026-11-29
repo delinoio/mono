@@ -1601,7 +1601,7 @@ test("repository deployables use the documented targets", () => {
         ],
         [],
         "",
-        ["LICENSE", "NOTICE"],
+        ["LICENSE-APACHE", "NOTICE"],
         "",
       ],
       [
@@ -1618,7 +1618,7 @@ test("repository deployables use the documented targets", () => {
         ],
         [],
         "",
-        ["LICENSE", "NOTICE"],
+        ["LICENSE-APACHE", "NOTICE"],
         "",
       ],
     ],
