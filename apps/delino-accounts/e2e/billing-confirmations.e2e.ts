@@ -7,6 +7,8 @@ import { ACCOUNT_ID, ADMIN, OWNER } from "../src/testing/fake-api.ts";
 import type {} from "./billing-confirmations.fixture.tsx";
 
 const FIXTURE = "/billing-confirmations";
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const toViewer = { [ADMIN]: BillingAccountRole.VIEWER };
 const toAdmin = { [ADMIN]: BillingAccountRole.ADMIN };
 const transferToAdmin = {
@@ -238,7 +240,7 @@ describe("manual top-up after a role refresh", () => {
     ).toEqual([]);
   });
 
-  test("keeps the draft and retry key when an Owner becomes an Admin", async ({
+  test("keeps the submitted amount and retry key when an Owner becomes an Admin", async ({
     app,
     browser,
     screen,
@@ -263,9 +265,7 @@ describe("manual top-up after a role refresh", () => {
     expect(beforeRefresh).toHaveLength(1);
     const first = beforeRefresh[0]!;
     expect(first.amount).toBe("40000000");
-    expect(first.key).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
+    expect(first.key).toMatch(UUID_V7);
 
     await browser.evaluate(
       (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
@@ -273,13 +273,185 @@ describe("manual top-up after a role refresh", () => {
     );
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
     await expect(dialog).toBeVisible();
-    await expect(amount).toHaveValue("40.00");
-    await app.screenshot("top-up-draft-retained");
-    await submit.click();
+    await expect(dialog.getByText("Submitted top-up: $40.00.")).toBeVisible();
+    await app.screenshot("top-up-recovery-retained");
+    await dialog.getByRole("button", "Retry top-up").click();
     await expect(dialog).toBeHidden();
     expect(
       await browser.evaluate(() => window.billingConfirmations.topUpRequests()),
     ).toEqual([first, first]);
+  });
+});
+
+describe("manual top-up recovery", () => {
+  test("reopens a held request and replays its original account, amount and key", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(FIXTURE);
+    const launch = screen.getByRole("button", "Top up", { exact: true });
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const retry = dialog.getByRole("button", "Retry top-up");
+    const requests = () =>
+      browser.evaluate(() => window.billingConfirmations.topUpRequests());
+
+    const held = await browser.evaluate(() =>
+      window.billingConfirmations.holdTopUp(),
+    );
+    await launch.click();
+    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("button", "Top up", { exact: true }).click();
+    await expect(
+      dialog.getByText("Waiting for the top-up response."),
+    ).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await launch.click();
+    await expect(dialog.getByText("Submitted top-up: $30.00.")).toBeVisible();
+    await expect(retry).toBeDisabled();
+    const [first] = await requests();
+    expect(first).toEqual({
+      billingAccountId: ACCOUNT_ID,
+      amount: "30000000",
+      key: expect.stringMatching(UUID_V7),
+    });
+    expect(await requests()).toEqual([first]);
+    await app.screenshot("top-up-reopened-pending");
+
+    await browser.evaluate(
+      (index) => window.billingConfirmations.settleTopUp(index, true),
+      held,
+    );
+    await expect(retry).toBeEnabled();
+    await app.screenshot("top-up-reopened-retry");
+    await retry.click();
+    await expect(dialog).toBeHidden();
+    expect(await requests()).toEqual([first, first]);
+  });
+
+  test("keeps an additional payment pending when an earlier request is accepted", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(FIXTURE);
+    const launch = screen.getByRole("button", "Top up", { exact: true });
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const input = dialog.getByRole("textbox", "Amount (USD)");
+    const submit = dialog.getByRole("button", "Top up", { exact: true });
+    const readCount = () =>
+      browser.evaluate(() => window.billingConfirmations.balanceReadCount());
+
+    const first = await browser.evaluate(() =>
+      window.billingConfirmations.holdTopUp(),
+    );
+    await launch.click();
+    await input.fill("30.00");
+    await submit.click();
+    await expect(
+      dialog.getByText("Waiting for the top-up response."),
+    ).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await launch.click();
+    await dialog.getByRole("button", "Make another top-up").click();
+    await expect(input).toHaveValue("25.00");
+    const additional = await browser.evaluate(() =>
+      window.billingConfirmations.holdTopUp(),
+    );
+    await input.fill("30.00");
+    await submit.click();
+    await expect(
+      dialog.getByText("Waiting for the top-up response."),
+    ).toBeVisible();
+    const requests = await browser.evaluate(() =>
+      window.billingConfirmations.topUpRequests(),
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.amount).toBe(requests[1]!.amount);
+    expect(requests[0]!.key).not.toBe(requests[1]!.key);
+    const earlier = dialog.getByRole("button", "Review $30.00 top-up from", {
+      exact: false,
+    });
+    await expect(earlier).toBeVisible();
+    const reads = await readCount();
+
+    await browser.evaluate(
+      (index) => window.billingConfirmations.settleTopUp(index),
+      first,
+    );
+    await expect.poll(readCount).toBeGreaterThan(reads);
+    await expect(earlier).toBeHidden();
+    await expect(
+      dialog.getByText("Waiting for the top-up response."),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", "Retry top-up")).toBeDisabled();
+    await expect(
+      screen.getByText("Paddle accepted the $30.00 top-up.", { exact: false }),
+    ).toBeHidden();
+    await app.screenshot("additional-top-up-after-late-acceptance");
+
+    await browser.evaluate(
+      (index) => window.billingConfirmations.settleTopUp(index),
+      additional,
+    );
+    await expect(dialog).toBeHidden();
+  });
+
+  test("blocks an expired replay and opens a fresh draft on another account", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?two-accounts`);
+    const launch = screen.getByRole("button", "Top up", { exact: true });
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const input = dialog.getByRole("textbox", "Amount (USD)");
+    const submit = dialog.getByRole("button", "Top up", { exact: true });
+    const requests = () =>
+      browser.evaluate(() => window.billingConfirmations.topUpRequests());
+
+    await launch.click();
+    await input.fill("30.00");
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextTopUp();
+      return null;
+    });
+    await submit.click();
+    const retry = dialog.getByRole("button", "Retry top-up");
+    await expect(retry).toBeEnabled();
+    // Move the clock without running the timer, then try to submit with the
+    // old button still visible. The submit handler must check the deadline.
+    await browser.evaluate(() =>
+      window.billingConfirmations.advanceTopUpClock(),
+    );
+    await retry.click();
+    await expect(
+      dialog.getByText("The safe retry period has ended.", { exact: false }),
+    ).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+    await app.screenshot("top-up-expired");
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await screen.getByRole("link", "Billing accounts", { exact: true }).click();
+    await screen.getByRole("link", "Account 0001 Owner").click();
+    await expect(
+      screen.getByRole("heading", "Account 0001", { level: 1 }),
+    ).toBeVisible();
+    await launch.click();
+    await expect(input).toHaveValue("25.00");
+    await expect(retry).toBeHidden();
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    const [first, second] = await requests();
+    expect(first!.billingAccountId).toBe(ACCOUNT_ID);
+    expect(second!.billingAccountId).toBe(
+      "0193a1b2-0001-7000-8000-000000000001",
+    );
+    expect(first!.key).not.toBe(second!.key);
   });
 });
 
