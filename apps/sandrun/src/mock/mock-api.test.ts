@@ -1609,6 +1609,32 @@ test("capacity follows the OwnSand organization after relinking", async () => {
   expect((await work.getCapacity(organization)).devices).toEqual([]);
 });
 
+test("a stale unlink preserves the link recreated for the same destination", async () => {
+  const links = createClient(OwnSandLinkService, createMockTransport());
+  const organization = { organizationId: MOCK_IDS.acme };
+
+  await links.removeOwnSandLink(organization);
+  const { link: replacement } = await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_fixture",
+  });
+  expect(replacement?.ownsandLinkId).not.toBe(MOCK_IDS.ownsandAcmeLink);
+  await expect(
+    links.removeOwnSandLink({
+      ...organization,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  expect((await links.getOwnSandLink(organization)).link).toEqual(replacement);
+
+  await links.removeOwnSandLink({
+    ...organization,
+    expectedOwnsandLinkId: replacement!.ownsandLinkId,
+  });
+  expect((await links.getOwnSandLink(organization)).link).toBeUndefined();
+});
+
 test("capacity retains the device pool after a key replacement", async () => {
   const transport = createMockTransport();
   const work = createClient(WorkService, transport);

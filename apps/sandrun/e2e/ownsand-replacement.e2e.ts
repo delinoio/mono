@@ -78,3 +78,49 @@ for (const [scenario, next] of [
     }
   });
 }
+
+test("binds OwnSand unlink to the link shown when confirmation opens", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  await app.open("/ownsand-replacement-fixture.html");
+
+  const remove = screen.getByRole("button", "Remove link", { exact: true });
+  await remove.tap();
+  const dialog = screen.getByRole("alertdialog", "Remove the OwnSand link?");
+  await expect(dialog).toBeVisible();
+  await browser.evaluate(() => {
+    window.sandrunOwnSandReplacementFixture.relinkWithoutRefresh();
+    return null;
+  });
+  await dialog.getByRole("button", "Remove link").tap();
+  await expect(
+    dialog.getByText("the OwnSand link changed; refresh and try again"),
+  ).toBeVisible();
+  expect(
+    await browser.evaluate(
+      () => window.sandrunOwnSandReplacementFixture.removals,
+    ),
+  ).toEqual([MOCK_IDS.ownsandAcmeLink]);
+  await app.screenshot("ownsand-unlink-stale");
+
+  await browser.evaluate(async () => {
+    await window.sandrunOwnSandReplacementFixture.refreshLink();
+    return null;
+  });
+  await expect(dialog).toBeHidden();
+  await waitForDialogExit(browser);
+  await remove.tap();
+  await dialog.getByRole("button", "Remove link").tap();
+  await expect(screen.getByText("OwnSand is not linked")).toBeVisible();
+  const { removals, replacementId } = await browser.evaluate(() => {
+    const { removals, replacementId } = window.sandrunOwnSandReplacementFixture;
+    return { removals, replacementId };
+  });
+  expect(removals).toEqual([MOCK_IDS.ownsandAcmeLink, replacementId]);
+  await app.screenshot("ownsand-unlink-fresh");
+});
