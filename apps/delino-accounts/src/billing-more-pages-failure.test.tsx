@@ -17,7 +17,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
-import { listRows } from "./testing/list-rows.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
 
 /**
@@ -47,13 +47,6 @@ function pageTokens(api: ReturnType<typeof createFakeApi>) {
     .map((c) => c.request.pageToken);
 }
 
-/**
- * Bound for the notice of the failed second page. The default one-second
- * `findBy*` timeout expired on a CPU-starved CI runner while the 200 loaded
- * rows were still rendering; the bound only has to outlast that runner.
- */
-const NOTICE_WAIT_MS = 20_000;
-
 /** Renders the account list with a second page and arms its failure. */
 async function renderFailingSecondPage(failure: ConnectError) {
   const api = createFakeApi();
@@ -65,7 +58,7 @@ async function renderFailingSecondPage(failure: ConnectError) {
     await screen.findByText(
       /Some items did not load/,
       {},
-      { timeout: NOTICE_WAIT_MS },
+      { timeout: HEAVY_LIST_WAIT_MS },
     )
   ).closest('[role="alert"]') as HTMLElement;
   const rows = () => listRows("Billing accounts");
@@ -102,7 +95,9 @@ describe("a failed later page of a complete list", () => {
     expect(requestsBeforeRetry).toEqual(["", expect.stringMatching(/./)]);
     const failedToken = requestsBeforeRetry[1];
     await click(within(notice).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(rows()).toHaveLength(201));
+    await waitFor(() => expect(rows()).toHaveLength(201), {
+      timeout: HEAVY_LIST_WAIT_MS,
+    });
     expect(pageTokens(api)).toEqual([...requestsBeforeRetry, failedToken]);
     expect(screen.queryByText(/Some items did not load/)).toBeNull();
   });
@@ -146,7 +141,9 @@ describe("a failed later page of a complete list", () => {
         await click(retry());
       }
 
-      await waitFor(() => expect(rows()).toHaveLength(201));
+      await waitFor(() => expect(rows()).toHaveLength(201), {
+        timeout: HEAVY_LIST_WAIT_MS,
+      });
       expect(
         rows()
           .slice(0, 200)

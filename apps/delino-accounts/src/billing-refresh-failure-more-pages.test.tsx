@@ -12,7 +12,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
-import { listRows } from "./testing/list-rows.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
 
 /**
@@ -81,7 +81,11 @@ test("a failed refresh of a partially loaded list pauses the continuation until 
     new ConnectError("unavailable", Code.Unavailable),
   );
   const { queryClient } = renderApp("/billing", { api });
-  await screen.findByText(/Some items did not load/);
+  await screen.findByText(
+    /Some items did not load/,
+    {},
+    { timeout: HEAVY_LIST_WAIT_MS },
+  );
   expect(rows()).toHaveLength(200);
   const initialTokens = pageTokens(api);
   expect(initialTokens).toEqual(["", expect.stringMatching(/./)]);
