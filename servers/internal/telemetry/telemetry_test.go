@@ -492,40 +492,63 @@ func clearOTLPEnv(t *testing.T) {
 	}
 }
 
-// stalledCollector accepts OTLP requests and never answers them: each request
-// blocks until the client gives up or the test ends.
-func stalledCollector(t *testing.T) *httptest.Server {
+// shutdownCollector records the first OTLP request and holds it until the
+// client cancels or the test opens the response gate.
+func shutdownCollector(t *testing.T, path string, handler http.Handler) (string, <-chan struct{}, func()) {
 	t.Helper()
-	release := make(chan struct{})
+	arrived := make(chan struct{})
+	released := make(chan struct{})
+	recordArrival := sync.OnceFunc(func() { close(arrived) })
+	release := sync.OnceFunc(func() { close(released) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		recordArrival()
 		select {
 		case <-r.Context().Done():
-		case <-release:
+		case <-released:
+			if handler != nil {
+				handler.ServeHTTP(w, r)
+			}
 		}
 	}))
 	t.Cleanup(func() {
-		close(release)
+		release()
 		srv.Close()
 	})
-	return srv
+	return srv.URL + path, arrived, release
 }
 
-// TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
-// collector that never answers does not use up the shutdown deadline before
-// the log export starts: both exports run in parallel under the one deadline.
-func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
+// shutdownWithCollectors holds both responses while it checks for concurrent
+// export. After both requests arrive, it lets a healthy log collector respond.
+func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
+	t.Helper()
+	const (
+		arrivalTimeout  = time.Second
+		shutdownTimeout = 2 * time.Second
+	)
+
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
-	ctx := context.Background()
-	stalled := stalledCollector(t)
-	logCollector := &otlpServer{}
-	logSrv := httptest.NewServer(logCollector)
-	defer logSrv.Close()
-	t.Setenv(EnvOTLPMetricsEndpoint, stalled.URL)
-	t.Setenv(EnvOTLPLogsEndpoint, logSrv.URL+"/v1/logs")
+	// Keep the single log record and metric data queued until Shutdown.
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	t.Setenv("OTEL_BLRP_MAX_QUEUE_SIZE", "2048")
+	t.Setenv("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "512")
+	// The five-second export timeouts leave the shutdown context in control.
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "5000")
+	t.Setenv("OTEL_METRIC_EXPORT_TIMEOUT", "5000")
+	t.Setenv("OTEL_BLRP_EXPORT_TIMEOUT", "5000")
 
-	var out bytes.Buffer
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo})
+	metricsURL, metricsArrived, releaseMetrics := shutdownCollector(t, "/v1/metrics", nil)
+	logsURL, logsArrived, releaseLogs := shutdownCollector(t, "/v1/logs", logHandler)
+	t.Setenv(EnvOTLPMetricsEndpoint, metricsURL)
+	t.Setenv(EnvOTLPLogsEndpoint, logsURL)
+
+	ctx := t.Context()
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,18 +556,56 @@ func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
 	counter.Add(ctx, 1)
 	tel.Logger.Info("queued")
 
-	const deadline = 300 * time.Millisecond
-	shutdownCtx, cancel := context.WithTimeout(ctx, deadline)
-	defer cancel()
 	start := time.Now()
-	err = tel.Shutdown(shutdownCtx)
-	elapsed := time.Since(start)
+	shutdownCtx, cancel := context.WithDeadline(ctx, start.Add(shutdownTimeout))
+	arrivalDeadline := start.Add(arrivalTimeout)
+	arrivalTimer := time.NewTimer(time.Until(arrivalDeadline))
+	defer arrivalTimer.Stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = tel.Shutdown(shutdownCtx)
+	}()
+	defer func() {
+		cancel()
+		releaseMetrics()
+		releaseLogs()
+		<-done
+	}()
 
+	for metricsArrived != nil || logsArrived != nil {
+		select {
+		case <-metricsArrived:
+			metricsArrived = nil
+		case <-logsArrived:
+			logsArrived = nil
+		case <-arrivalTimer.C:
+			t.Fatalf("OTLP shutdown requests did not both arrive within %v (metrics arrived: %t, logs arrived: %t)",
+				arrivalTimeout, metricsArrived == nil, logsArrived == nil)
+		}
+	}
+	// A ready arrival channel can win the select after the timer fires.
+	if !time.Now().Before(arrivalDeadline) {
+		t.Fatalf("both OTLP shutdown requests must arrive within %v", arrivalTimeout)
+	}
+	if logHandler != nil {
+		releaseLogs()
+	}
+	<-done
+	if elapsed := time.Since(start); elapsed > shutdownTimeout+2*time.Second {
+		t.Errorf("Shutdown took %v with a %v deadline", elapsed, shutdownTimeout)
+	}
+	return err
+}
+
+// TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
+// collector that never answers does not use up the shutdown deadline before
+// the log export starts: both exports run in parallel under the one deadline.
+func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
+	logCollector := &otlpServer{}
+	err := shutdownWithCollectors(t, logCollector)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Shutdown error = %v, want a deadline error from the stalled metrics export", err)
-	}
-	if elapsed > deadline+2*time.Second {
-		t.Errorf("Shutdown took %v with a %v deadline", elapsed, deadline)
 	}
 	logCollector.mu.Lock()
 	defer logCollector.mu.Unlock()
@@ -556,23 +617,7 @@ func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
 // TestShutdownReportsBothExportErrors checks that Shutdown joins the errors of
 // the metrics and the log export when both collectors stall.
 func TestShutdownReportsBothExportErrors(t *testing.T) {
-	clearResourceEnv(t)
-	clearOTLPEnv(t)
-	ctx := context.Background()
-	t.Setenv(EnvOTLPMetricsEndpoint, stalledCollector(t).URL)
-	t.Setenv(EnvOTLPLogsEndpoint, stalledCollector(t).URL)
-
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
-	counter.Add(ctx, 1)
-	tel.Logger.Info("queued")
-
-	shutdownCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	err = tel.Shutdown(shutdownCtx)
+	err := shutdownWithCollectors(t, nil)
 	joined, ok := err.(interface{ Unwrap() []error })
 	if !ok || len(joined.Unwrap()) != 2 {
 		t.Fatalf("Shutdown error = %v, want the errors of both providers joined", err)
