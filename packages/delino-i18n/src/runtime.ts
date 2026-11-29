@@ -103,6 +103,12 @@ export function isRegistered(registry: LocaleRegistry, lang: string): boolean {
   return registry.locales.some((locale) => locale.lang === lang);
 }
 
+function ownText(catalog: Messages, key: string): string | undefined {
+  if (!Object.hasOwn(catalog, key)) return undefined;
+  const value = catalog[key];
+  return typeof value === "string" ? value : undefined;
+}
+
 /**
  * Looks up and formats catalog texts for one language. A key missing from the
  * target catalog falls back to the source catalog. The offline check
@@ -122,7 +128,7 @@ export class Translator<K extends string = string> {
 
   /** Returns the raw catalog text of `key`. */
   text(key: K): string {
-    const value = this.messages[key] ?? this.source[key];
+    const value = ownText(this.messages, key) ?? ownText(this.source, key);
     if (value === undefined) {
       // A missing source key is a programming error; show the key.
       console.error("i18n_missing_key", { key, lang: this.lang });
