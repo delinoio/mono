@@ -1520,7 +1520,8 @@ test("repository deployables use the documented targets", () => {
       [
         "ownsand-api",
         "ownsand-api",
-        "ownsand.api.delino.io",
+        // The relay host stays DNS-only, so the API host can use a proxy.
+        "ownsand.api.delino.io,ownsand-relay.api.delino.io",
         "8080",
         "h2c",
         "3478",
