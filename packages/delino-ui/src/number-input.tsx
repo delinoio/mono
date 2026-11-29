@@ -18,7 +18,13 @@ import {
   NumberInputIncrement,
   NumberInput as NumberInputRoot,
 } from "@ui-sdk/react/number-input";
-import { useCallback, useEffect, useImperativeHandle, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type * as React from "react";
 import { mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
@@ -76,9 +82,26 @@ export type NumberInputProps = Omit<
    * Use with draftRef for a plain decimal field that requires whole numbers.
    */
   validateDraftBounds?: boolean;
-  /** Reports the validity of the text each time the user types or clears it. */
+  /** Reports validity on text edits and when a step clears an invalid draft. */
   onDraftChange?: (invalid: boolean) => void;
 };
+
+function DraftControl({
+  defaultValue,
+  reconcileDraft,
+  ...props
+}: React.ComponentProps<"input"> & { reconcileDraft: () => void }) {
+  const previousText = useRef(defaultValue);
+  useLayoutEffect(() => {
+    if (previousText.current === defaultValue) return;
+    previousText.current = defaultValue;
+    // The SDK control exposes its display text as defaultValue. A step can
+    // rewrite it without a numeric change. Remove this when the SDK reports
+    // the replacement through an input event.
+    reconcileDraft();
+  }, [defaultValue, reconcileDraft]);
+  return <input {...props} defaultValue={defaultValue} />;
+}
 
 function draftLocale(input: HTMLInputElement, locale: string | undefined) {
   return locale ?? pageLocale(input) ?? "en-US";
@@ -178,6 +201,7 @@ export function NumberInput({
     disabled,
   );
   const inputRef = useRef<HTMLInputElement>(null);
+  const reportedInvalidDraft = useRef(false);
   const { min, max, locale, format } = rootProps;
   const draftMin =
     draftRef && (preserveBelowMin || validateDraftBounds) ? min : undefined;
@@ -269,6 +293,18 @@ export function NumberInput({
     }),
     [locale, min, max],
   );
+  const reconcileDraft = useCallback(() => {
+    const input = inputRef.current;
+    if (
+      onDraftChange &&
+      reportedInvalidDraft.current &&
+      input &&
+      !checkDraft(input)
+    ) {
+      reportedInvalidDraft.current = false;
+      onDraftChange(false);
+    }
+  }, [checkDraft, onDraftChange]);
   const validateDraft = draftRef || onDraftChange || validateDraftBounds;
   const keepDraft = (input: HTMLInputElement) =>
     (integerBoundsDraftRef &&
@@ -320,16 +356,22 @@ export function NumberInput({
             // after blur. Skip those SDK handlers while the draft is invalid.
             // The browser still submits on Enter and the SDK still handles steps.
             // Remove when the UI SDK supports validating unsnapped typed values.
-            ref={draftRef || integerBoundsDraftRef ? inputRef : undefined}
+            ref={
+              draftRef || integerBoundsDraftRef || onDraftChange
+                ? inputRef
+                : undefined
+            }
             render={
               validateDraft || integerBoundsDraftRef
                 ? ({ onInput, onKeyDown, onBlur, ...control }) => (
-                    <input
+                    <DraftControl
                       {...control}
+                      reconcileDraft={reconcileDraft}
                       onInput={(event) => {
                         const invalid = onDraftChange
                           ? checkDraft(event.currentTarget)
                           : false;
+                        reportedInvalidDraft.current = invalid;
                         onInput?.(event);
                         onDraftChange?.(invalid);
                       }}
