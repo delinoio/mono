@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import { scanMarkdownCode } from "./markdown-code.mjs";
 
@@ -55,14 +56,6 @@ export async function files(directory) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
-}
-
-function strings(value, path = "") {
-  if (typeof value === "string") return [[path, value]];
-  if (!value || typeof value !== "object") return [[path, value]];
-  return Object.entries(value).flatMap(([key, item]) =>
-    strings(item, `${path}/${key}`),
-  );
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
@@ -179,9 +172,54 @@ function bareUrls(text) {
   return urls.sort();
 }
 
-// These are content fields in Rspress frontmatter. All other values are structural.
-const TEXT_FIELD =
-  /\/(?:title|description|name|text|tagline|footer|details|alt)$/u;
+function validateBareUrls(source, target) {
+  if (!isDeepStrictEqual(bareUrls(source), bareUrls(target)))
+    throw new Error("Translation changed protected bare URLs.");
+}
+
+// Only strings in these Rspress frontmatter fields are translatable.
+const TEXT_FIELDS = new Set([
+  "title",
+  "description",
+  "name",
+  "text",
+  "tagline",
+  "footer",
+  "details",
+  "alt",
+]);
+
+function containerKind(value) {
+  if (Array.isArray(value)) return "sequence";
+  if (
+    value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  )
+    return "mapping";
+}
+
+function validateFrontmatter(source, target, key) {
+  if (typeof source === "string" && TEXT_FIELDS.has(key)) {
+    if (typeof target !== "string" || !target.trim())
+      throw new Error("Invalid translated frontmatter text.");
+    validateBareUrls(source, target);
+    return;
+  }
+  const kind = containerKind(source);
+  if (kind !== containerKind(target))
+    throw new Error("Translation changed protected frontmatter fields.");
+  if (kind) {
+    const keys = Object.keys(source);
+    if (!isDeepStrictEqual(keys, Object.keys(target)))
+      throw new Error("Translation changed protected frontmatter fields.");
+    for (const child of keys)
+      validateFrontmatter(source[child], target[child], child);
+  } else if (!isDeepStrictEqual(source, target)) {
+    throw new Error("Translation changed protected frontmatter values.");
+  }
+}
+
 export function validateTranslation(source, target, markdown = false) {
   if (typeof target !== "string" || !target.trim())
     throw new Error("Translation must be a nonempty string.");
@@ -196,37 +234,13 @@ export function validateTranslation(source, target, markdown = false) {
     captures(target, /\{\{[^{}]+\}\}|\{[A-Za-z_][\w.]*\}/gu),
     "placeholders",
   );
-  const sameUrls = (left, right) =>
-    same(bareUrls(left), bareUrls(right), "bare URLs");
   if (!markdown) {
-    sameUrls(source, target);
+    validateBareUrls(source, target);
     return;
   }
   const original = frontmatter(source);
   const translated = frontmatter(target);
-  const sourceFields = strings(original.data);
-  const targetFields = strings(translated.data);
-  same(
-    sourceFields.map(([key]) => key),
-    targetFields.map(([key]) => key),
-    "frontmatter fields",
-  );
-  same(
-    sourceFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    targetFields.filter(([key]) => !TEXT_FIELD.test(key)),
-    "frontmatter values",
-  );
-  for (const [key, value] of sourceFields.filter(([key]) =>
-    TEXT_FIELD.test(key),
-  )) {
-    const next = targetFields.find(([field]) => field === key)?.[1];
-    if (
-      typeof value !== typeof next ||
-      (typeof next === "string" && !next.trim())
-    )
-      throw new Error("Invalid translated frontmatter text.");
-    if (typeof value === "string") sameUrls(value, next);
-  }
+  validateFrontmatter(original.data, translated.data);
   const sourceCode = scanMarkdownCode(original.body);
   const targetCode = scanMarkdownCode(translated.body);
   const codeValues = (text, ranges, fenced) =>
@@ -261,7 +275,7 @@ export function validateTranslation(source, target, markdown = false) {
     const masked = replaceCode(text, code, () => "\u0000");
     return replaceCode(masked, markdownLinkRanges(masked), () => "\u0000");
   };
-  sameUrls(
+  validateBareUrls(
     bareProse(original.body, sourceCode),
     bareProse(translated.body, targetCode),
   );
