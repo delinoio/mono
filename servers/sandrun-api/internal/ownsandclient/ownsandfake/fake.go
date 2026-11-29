@@ -565,10 +565,13 @@ type fileWrite struct {
 }
 
 func (w *fileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
-	return w.send(offset, data, nil)
+	return w.send(ctx, offset, data, nil)
 }
 
 func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	w.c.f.mu.Lock()
 	onWrite := w.c.f.orgs[w.c.org].OnFileWriteFinish
 	w.c.f.mu.Unlock()
@@ -577,15 +580,21 @@ func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeB
 			return nil, err
 		}
 	}
-	return w.send(offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
+	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
 }
 
-func (w *fileWrite) send(offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
+func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish *ownsandv1.WriteFileFinish) (*ownsandv1.WriteFileResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := w.c.running("WriteFile", w.sandboxID); err != nil {
 		return nil, err
 	}
 	w.c.f.mu.Lock()
 	defer w.c.f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	org := w.c.f.orgs[w.c.org]
 	if err := org.FileError; err != nil {
 		return nil, err
