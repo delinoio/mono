@@ -118,6 +118,7 @@ type archiveExtractor struct {
 	fileLimit  int64
 	totalLimit int64
 	link       func(*os.Root, string, string) error
+	symlink    func(*os.Root, string, string) error
 }
 
 // extractArchive extracts the tar archive r into the directory dir, which
@@ -140,6 +141,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 	regular := map[string]bool{}
 	fileNames := map[string][]archiveFileName{}
 	directoryNames := archiveDirectoryNames{}
+	var hasSymlinks bool
 	tr := tar.NewReader(localContextReader{ctx: ctx, src: r})
 	for {
 		if err := ctx.Err(); err != nil {
@@ -147,7 +149,16 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 		}
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return st, verifyLinks(ctx, dir)
+			if err := verifyLinks(ctx, dir); err != nil {
+				return st, err
+			}
+			if runtime.GOOS == "windows" && hasSymlinks {
+				if err := e.repairDirectorySymlinks(ctx, root, dir, st); err != nil {
+					return st, err
+				}
+				return st, verifyLinks(ctx, dir)
+			}
+			return st, nil
 		}
 		if err != nil {
 			return st, err
@@ -210,12 +221,11 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				fileNames[key] = names
 				previous = -1
 			}
-			if err := root.Symlink(filepath.FromSlash(hdr.Linkname), name); err != nil {
-				// A Windows account without the symbolic link privilege
-				// cannot create links; the download keeps the rest.
-				st.warnings = append(st.warnings, fmt.Sprintf("%s: the symbolic link could not be created", filepath.ToSlash(name)))
+			if err := e.createSymlink(root, filepath.FromSlash(hdr.Linkname), name); err != nil {
+				st.warnSymlink(name)
 				continue
 			}
+			hasSymlinks = true
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
 			st.files++
 		case tar.TypeLink:
@@ -246,6 +256,17 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			st.warnings = append(st.warnings, fmt.Sprintf("%s: skipped an archive entry of an unsupported type", filepath.ToSlash(name)))
 		}
 	}
+}
+
+func (e archiveExtractor) createSymlink(root *os.Root, target, name string) error {
+	if e.symlink != nil {
+		return e.symlink(root, target, name)
+	}
+	return root.Symlink(target, name)
+}
+
+func (st *extractStats) warnSymlink(name string) {
+	st.warnings = append(st.warnings, fmt.Sprintf("%s: the symbolic link could not be created", filepath.ToSlash(name)))
 }
 
 type archiveDirectoryNames map[string]archiveDirectoryName
