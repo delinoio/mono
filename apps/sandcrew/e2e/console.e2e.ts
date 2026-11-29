@@ -649,6 +649,63 @@ describe("new-session form", () => {
 });
 
 describe("chat view", () => {
+  test("shows final newline additions and removals in tool diffs", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 1000 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole("article", "Tool call: Edit final newlines");
+    await expect(tool.getByText("Final newline added")).toBeVisible();
+    await expect(tool.getByText("Final newline removed")).toBeVisible();
+    const readDiffs = (title: string) =>
+      browser.evaluate(
+        (title) =>
+          Array.from(
+            document.querySelectorAll(
+              `[aria-label="Tool call: ${title}"] .diff`,
+            ),
+            (figure) => ({
+              path: figure.querySelector("figcaption")?.textContent ?? "",
+              lines: Array.from(figure.querySelectorAll(".diff-line"), (line) =>
+                line.textContent.trim(),
+              ),
+              note: figure.querySelector("p")?.textContent ?? "",
+            }),
+          ),
+        title,
+      );
+
+    expect(await readDiffs("Edit final newlines")).toEqual([
+      { path: "added.txt", lines: ["hello"], note: "Final newline added" },
+      { path: "removed.txt", lines: ["hello"], note: "Final newline removed" },
+      { path: "equal.txt", lines: ["hello"], note: "" },
+      { path: "normalized.txt", lines: ["hello"], note: "" },
+      { path: "blank.txt", lines: ["hello", "+"], note: "" },
+      { path: "new.txt (new file)", lines: ["+ hello"], note: "" },
+    ]);
+    expect(await readDiffs("Edit upload_test.go")).toEqual([
+      {
+        path: "uploader/upload_test.go",
+        lines: [
+          "func TestUpload(t *testing.T) {",
+          "- \ttime.Sleep(time.Second)",
+          "+ \twaitForRetry(t)",
+          "}",
+        ],
+        note: "",
+      },
+    ]);
+
+    await tool.scrollIntoView();
+    await app.screenshot("tool-diff-final-newlines");
+  });
+
   test("shows and copies raw transcript payloads as supplied", async ({
     app,
     browser,

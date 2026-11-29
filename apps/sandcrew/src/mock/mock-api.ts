@@ -615,6 +615,27 @@ export function createMockTransport(
       {
         case: "toolCall",
         value: {
+          toolCallId: "tool-edit-line-endings",
+          title: "Edit final newlines",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.COMPLETED,
+          content: [
+            { path: "added.txt", oldText: "hello", newText: "hello\n" },
+            { path: "removed.txt", oldText: "hello\r\n", newText: "hello" },
+            { path: "equal.txt", oldText: "hello", newText: "hello" },
+            {
+              path: "normalized.txt",
+              oldText: "hello\r\n",
+              newText: "hello\n",
+            },
+            { path: "blank.txt", oldText: "hello\n", newText: "hello\n\n" },
+            { path: "new.txt", newText: "hello\n" },
+          ].map((value) => ({ content: { case: "diff", value } })),
+        },
+      },
+      {
+        case: "toolCall",
+        value: {
           toolCallId: "tool-check-retry",
           title: "Check the retry wait",
           kind: ToolKind.EXECUTE,

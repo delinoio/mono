@@ -341,5 +341,7 @@
   "push.restoreFailed": "La session a pris fin parce que son état enregistré n’a pas pu être restauré.",
   "push.pausedRetentionExpired": "La session a pris fin parce que sa période de conservation en pause a expiré.",
   "push.bridgeUnsupported": "La session a pris fin parce qu’elle utilise une version non prise en charge du pont.",
-  "push.attention": "Votre session SandCrew requiert votre attention."
+  "push.attention": "Votre session SandCrew requiert votre attention.",
+  "chat.diff.finalNewlineAdded": "Saut de ligne final ajouté",
+  "chat.diff.finalNewlineRemoved": "Saut de ligne final supprimé"
 }
