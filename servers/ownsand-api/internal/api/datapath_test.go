@@ -28,6 +28,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
@@ -1337,7 +1338,7 @@ func failGrantSender(env *testenv.Env, err error) (fail *atomic.Bool, entered ch
 	fail = &atomic.Bool{}
 	fail.Store(true)
 	entered = make(chan struct{}, 8)
-	env.App.Plane.SetGrantSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
+	env.App.Plane.SetDataPathSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
 		entered <- struct{}{}
 		if fail.Load() {
 			return err
@@ -1373,7 +1374,7 @@ func TestAuthorizeRelayEnqueueFailure(t *testing.T) {
 		OperationId: req.GetExecId(), RequestDigest: relaybinding.ExecDigest(req), AuthorizationId: authID}
 	fail, _ := failGrantSender(env, context.Canceled)
 	_, err := c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(areq))
-	if testenv.Code(err) != connect.CodeUnavailable || errDetail(err).GetRetryAfter() != nil {
+	if testenv.Code(err) != connect.CodeCanceled || errDetail(err).GetRetryAfter() != nil {
 		t.Fatalf("enqueue failure: %v", err)
 	}
 	if n := env.App.Plane.Grants.Len(); n != 0 {
@@ -1428,7 +1429,7 @@ func TestAuthorizeRelayReplacementEnqueueFailure(t *testing.T) {
 	rep.AuthorizationId = repID
 	rep.ReplacesGrantId = &prev
 	fail, _ := failGrantSender(env, context.Canceled)
-	if _, err := c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(rep)); testenv.Code(err) != connect.CodeUnavailable {
+	if _, err := c.DataPath.AuthorizeRelay(ctx, connect.NewRequest(rep)); testenv.Code(err) != connect.CodeCanceled {
 		t.Fatalf("replacement enqueue failure: %v", err)
 	}
 	if env.App.Plane.Grants.Admittable(prev) == nil || env.App.Plane.Grants.Len() != 1 {
@@ -1466,7 +1467,7 @@ func installPredecessorReleaseHook(env *testenv.Env, agent *testenv.FakeAgent, p
 		mu       sync.Mutex
 		hookFail error
 	)
-	env.App.Plane.SetGrantSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
+	env.App.Plane.SetDataPathSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
 		if release {
 			agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantRelease{RelayGrantRelease: &ownsandv1.RelayGrantRelease{GrantId: prev}}})
 		}
@@ -1645,7 +1646,7 @@ func TestAuthorizeRelayEnqueueFailureWakesWaiters(t *testing.T) {
 	t.Cleanup(releaseSender)
 	var senderCalls atomic.Int32
 	entered := make(chan struct{}, 2)
-	env.App.Plane.SetGrantSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
+	env.App.Plane.SetDataPathSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
 		senderCalls.Add(1)
 		entered <- struct{}{}
 		select {
@@ -1681,7 +1682,7 @@ func TestAuthorizeRelayEnqueueFailureWakesWaiters(t *testing.T) {
 		t.Fatal("the second call did not wait on the pending reservation")
 	}
 	releaseSender()
-	check := func(name string, ch <-chan error, wantMessage string) {
+	check := func(name string, ch <-chan error, wantCode connect.Code, wantMessage string) {
 		t.Helper()
 		select {
 		case err := <-ch:
@@ -1689,16 +1690,16 @@ func TestAuthorizeRelayEnqueueFailureWakesWaiters(t *testing.T) {
 			if !errors.As(err, &ce) {
 				t.Fatalf("%s call: %v, want a connect error", name, err)
 			}
-			if ce.Code() != connect.CodeUnavailable || errDetail(err).GetRetryAfter() != nil || ce.Message() != wantMessage {
-				t.Fatalf("%s call: code %v message %q retry_after %v, want unavailable %q without retry_after",
-					name, ce.Code(), ce.Message(), errDetail(err).GetRetryAfter(), wantMessage)
+			if ce.Code() != wantCode || errDetail(err).GetRetryAfter() != nil || ce.Message() != wantMessage {
+				t.Fatalf("%s call: code %v message %q retry_after %v, want %v %q without retry_after",
+					name, ce.Code(), ce.Message(), errDetail(err).GetRetryAfter(), wantCode, wantMessage)
 			}
 		case <-time.After(barrierTimeout):
 			t.Fatalf("the %s call did not return after the enqueue failure", name)
 		}
 	}
-	check("first", first, "the agent channel closed")
-	check("second", second, "the relay grant could not be delivered to the agent")
+	check("first", first, connect.CodeDeadlineExceeded, context.DeadlineExceeded.Error())
+	check("second", second, connect.CodeUnavailable, "the relay grant could not be delivered to the agent")
 	if n := senderCalls.Load(); n != 1 {
 		t.Fatalf("grant sender called %d times, want 1", n)
 	}
@@ -1832,5 +1833,163 @@ func TestUnacknowledgedGrantRevocationExpires(t *testing.T) {
 	}
 	if n := env.App.Plane.PendingRevocations(); n != 0 {
 		t.Fatalf("pending revocations after OpenSession at the grant expiry = %d, want 0", n)
+	}
+}
+
+// enqueueWaitContext signals when Conn.Send reaches its full-queue wait.
+// Conn.Send checks Err without calling Done when the queue has room.
+type enqueueWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c enqueueWaitContext) Done() <-chan struct{} {
+	close(c.waiting)
+	return c.Context.Done()
+}
+
+func TestDataPathSaturatedEnqueue(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range []string{"OpenSession", "AuthorizeRelay"} {
+		for _, tc := range []struct {
+			name    string
+			code    connect.Code
+			sendErr error
+		}{
+			{"canceled", connect.CodeCanceled, context.Canceled},
+			{"deadline", connect.CodeDeadlineExceeded, context.DeadlineExceeded},
+			{"closed", connect.CodeUnavailable, hub.ErrChannelClosed},
+		} {
+			t.Run(rpc+"/"+tc.name, func(t *testing.T) {
+				env := testenv.New(t)
+				env.App.Service.Hub.QueueFullWait = committedStateQueueFullWait
+				org, agent, sandboxID := runningSandbox(t, env)
+				saturate(t, env, agent)
+				defer agent.ResumeReads()
+				conn := env.App.Service.Hub.Get(agent.Device.ID)
+				queued := conn.PendingOutbound()
+
+				req := newExec(org.ID, sandboxID)
+				authID, _ := uuidv7.NewString()
+				grantReq := &ownsandv1.AuthorizeRelayRequest{
+					OrganizationId: org.ID, SandboxId: sandboxID, AuthorizationId: authID,
+					OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
+					OperationId:   req.GetExecId(), RequestDigest: relaybinding.ExecDigest(req),
+				}
+				// Scope cancellation to the server handler so the client can
+				// still receive the status over HTTP.
+				var cancelHandler context.CancelFunc
+				svc := env.App.Service
+				interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, config.ClientAddressDirect)
+				interceptors = append(interceptors, connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+					return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+						ctx, cancel := context.WithCancel(ctx)
+						defer cancel()
+						cancelHandler = cancel
+						return next(ctx, req)
+					}
+				}))
+				_, handler := ownsandv1connect.NewDataPathServiceHandler(api.DataPathHandler{DataPlane: env.App.Plane}, connect.WithInterceptors(interceptors...))
+				server := httptest.NewServer(handler)
+				t.Cleanup(server.Close)
+
+				client := ownsandv1connect.NewDataPathServiceClient(server.Client(), server.URL)
+				call := func(ctx context.Context) error {
+					if rpc == "OpenSession" {
+						req := openSessionRequest(org.ID, sandboxID)
+						req.Header().Set("Authorization", "Bearer "+org.APIKey)
+						_, err := client.OpenSession(ctx, req)
+						return err
+					}
+					req := connect.NewRequest(grantReq)
+					req.Header().Set("Authorization", "Bearer "+org.APIKey)
+					_, err := client.AuthorizeRelay(ctx, req)
+					return err
+				}
+				waiting := make(chan struct{})
+				sendResult := make(chan error, 1)
+				env.App.Plane.SetDataPathSender(func(ctx context.Context, conn *hub.Conn, e *ownsandv1.AgentEnvelope) error {
+					if tc.code == connect.CodeDeadlineExceeded {
+						deadline, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+						defer cancel()
+						ctx = deadline
+					}
+					err := conn.Send(enqueueWaitContext{Context: ctx, waiting: waiting}, e)
+					if tc.code == connect.CodeUnavailable {
+						// A cancellation after Send returns must leave the
+						// channel failure status intact.
+						cancelHandler()
+					}
+					sendResult <- err
+					return err
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), rpcTimeout)
+				defer cancel()
+				result := make(chan error, 1)
+				go func() { result <- call(ctx) }()
+
+				select {
+				case <-waiting:
+				case err := <-result:
+					t.Fatalf("RPC returned before the full-queue wait: %v", err)
+				case <-ctx.Done():
+					t.Fatal("RPC did not reach the full-queue wait")
+				}
+				switch tc.code {
+				case connect.CodeCanceled:
+					cancelHandler()
+				case connect.CodeUnavailable:
+					conn.Close(hub.ErrChannelClosed)
+				}
+				if err := <-result; testenv.Code(err) != tc.code {
+					t.Fatalf("RPC returned %v, want %v", err, tc.code)
+				}
+				select {
+				case err := <-sendResult:
+					if !errors.Is(err, tc.sendErr) {
+						t.Fatalf("agent enqueue returned %v, want %v", err, tc.sendErr)
+					}
+				default:
+					t.Fatal("agent enqueue did not return")
+				}
+				if n := conn.PendingOutbound(); n != queued {
+					t.Errorf("queued envelopes after failed send = %d, want %d", n, queued)
+				}
+				if n := env.App.Plane.SessionCount(); n != 0 {
+					t.Errorf("sessions after failed send = %d, want 0", n)
+				}
+				if n := env.App.Plane.Grants.Len(); n != 0 {
+					t.Errorf("grants after failed send = %d, want 0", n)
+				}
+				if n := env.App.Plane.PendingRevocations(); n != 0 {
+					t.Errorf("pending revocations after failed send = %d, want 0", n)
+				}
+				if tc.code == connect.CodeUnavailable {
+					return
+				}
+
+				env.App.Plane.SetDataPathSender(nil)
+				agent.ResumeReads()
+				testenv.Eventually(t, "agent queue drained", func() bool { return conn.PendingOutbound() == 0 })
+				retryCtx, cancelRetry := context.WithTimeout(t.Context(), rpcTimeout)
+				defer cancelRetry()
+				if err := call(retryCtx); err != nil {
+					t.Fatalf("retry: %v", err)
+				}
+				var offers, grants int
+				for _, msg := range agent.Received() {
+					if isOffer(msg) {
+						offers++
+					}
+					if msg.GetRelayGrant() != nil {
+						grants++
+					}
+				}
+				if rpc == "OpenSession" && (offers != 1 || grants != 0) ||
+					rpc == "AuthorizeRelay" && (offers != 0 || grants != 1) {
+					t.Fatalf("agent received %d offers and %d grants after retrying %s", offers, grants, rpc)
+				}
+			})
+		}
 	}
 }

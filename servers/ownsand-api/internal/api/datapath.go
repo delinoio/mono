@@ -123,11 +123,9 @@ type DataPlane struct {
 	mu          sync.Mutex
 	sessions    map[string]*session
 	revocations map[string]revocation
-	// grantSender replaces the agent channel enqueue of a relay grant; nil
-	// uses hub.Conn.Send. Tests set it to inject an enqueue failure on a live
-	// channel, which a running channel produces only when the outbound queue
-	// is full and the caller's context ends.
-	grantSender func(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) error
+	// dataPathSender lets tests control enqueue for session offers and relay
+	// grants. Nil uses hub.Conn.Send.
+	dataPathSender atomic.Pointer[func(context.Context, *hub.Conn, *ownsandv1.AgentEnvelope) error]
 	// grantWaitObserver is called with the grant ID when a retried call finds
 	// an existing reservation and is about to wait for its outcome; nil does
 	// nothing. Tests use it to know that a concurrent call is waiting.
@@ -166,20 +164,9 @@ func (p *DataPlane) SetBeforeSignalingWait(fn func(ctx context.Context, deadline
 	p.beforeSignalingWait.Store(&fn)
 }
 
-// SetGrantSender replaces how AuthorizeRelay enqueues a relay grant for the
-// agent (tests only); nil restores hub.Conn.Send.
-func (p *DataPlane) SetGrantSender(fn func(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.grantSender = fn
-}
-
-func (p *DataPlane) sendGrant(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) error {
-	p.mu.Lock()
-	fn := p.grantSender
-	p.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, conn, env)
+func (p *DataPlane) sendDataPathMessage(ctx context.Context, conn *hub.Conn, env *ownsandv1.AgentEnvelope) error {
+	if send := p.dataPathSender.Load(); send != nil {
+		return (*send)(ctx, conn, env)
 	}
 	return conn.Send(ctx, env)
 }
@@ -578,12 +565,12 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	if remaining <= 0 {
 		return fail(errPrecondition("the session expired before its offer could be sent"))
 	}
-	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
+	if err := h.sendDataPathMessage(ctx, conn, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
 		Message: &ownsandv1.SignalingMessage_Offer{Offer: &ownsandv1.SignalingOffer{
 			SessionId: sess.id, SandboxId: sb.ID, Principal: pr.Proto(), ExpireTime: ts(sess.expireAt), ExpiresIn: durationpb.New(remaining), Sdp: m.GetSdpOffer(),
 		}},
 	}}}); err != nil {
-		return fail(errUnavailable("the agent channel closed"))
+		return fail(dataPathEnqueueError(err))
 	}
 	deadline := time.Now().Add(h.Timing.Signaling)
 	timer := time.NewTimer(time.Until(deadline))
@@ -652,6 +639,13 @@ func errorFromDetail(d *ownsandv1.ErrorDetail) error {
 		e.AddDetail(detail)
 	}
 	return e
+}
+
+func dataPathEnqueueError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return errUnavailable("the agent channel closed")
 }
 
 // enqueueErrorCategory names why queueing a message for the agent failed, for
@@ -770,7 +764,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 		if replaces != "" {
 			msg.ReplacesGrantId = &replaces
 		}
-		if err := h.sendGrant(ctx, conn, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrant{RelayGrant: msg}}); err != nil {
+		if err := h.sendDataPathMessage(ctx, conn, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrant{RelayGrant: msg}}); err != nil {
 			// The grant never entered the outbound queue, so the agent cannot
 			// acknowledge it. Release the exact reservation (and the
 			// predecessor's pending-successor link) before the caller sees the
@@ -779,7 +773,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 			h.S.Logger.WarnContext(ctx, "relay_grant_enqueue_failed", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 				slog.String("operation_kind", g.Kind.String()), slog.Bool("replacement", replaces != ""),
 				slog.String("error_category", enqueueErrorCategory(err)), slog.Bool("reservation_removed", removed))
-			return nil, errUnavailable("the agent channel closed")
+			return nil, dataPathEnqueueError(err)
 		}
 	}
 	if existing {
