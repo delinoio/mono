@@ -321,6 +321,19 @@ type RunnerGroup struct {
 
 func orgPath(org string) string { return "/orgs/" + url.PathEscape(org) + "/actions" }
 
+// UserCanManageRunners checks the GitHub user's access to the organization's
+// runner groups. Only the HTTP status is needed.
+func (c *Client) UserCanManageRunners(ctx context.Context, userToken, org string) (bool, error) {
+	_, err := c.do(ctx, request{op: "check_user_runner_admin", method: http.MethodGet,
+		url: c.api(orgPath(org) + "/runner-groups?per_page=1"), auth: userToken, ok: []int{http.StatusOK}})
+	switch StatusOf(err) {
+	case http.StatusForbidden, http.StatusNotFound:
+		return false, nil
+	default:
+		return err == nil, err
+	}
+}
+
 // RunnerGroups lists the runner groups of the installation's organization.
 func (c *Client) RunnerGroups(ctx context.Context, installationID int64, org string) ([]RunnerGroup, error) {
 	var all []RunnerGroup

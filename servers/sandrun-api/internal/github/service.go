@@ -34,6 +34,18 @@ const (
 	maxStateLength = 128
 )
 
+type linkDeniedReason string
+
+const (
+	linkDeniedNotVisible     linkDeniedReason = "not_visible"
+	linkDeniedNotRunnerAdmin linkDeniedReason = "not_runner_admin"
+)
+
+func (l *Layer) logLinkDenied(ctx context.Context, organizationID string, githubInstallationID int64, reason linkDeniedReason) {
+	l.svc.Logger.WarnContext(ctx, "github_installation_link_denied", slog.String("organization_id", organizationID),
+		slog.Int64("github_installation_id", githubInstallationID), slog.String("reason", string(reason)))
+}
+
 func hashState(state string) []byte {
 	h := sha256.Sum256([]byte(state))
 	return h[:]
@@ -74,10 +86,9 @@ func (h *Handler) CreateGitHubInstallUrl(ctx context.Context, req *connect.Reque
 }
 
 // LinkGitHubInstallation consumes the state, exchanges the code for a
-// GitHub user access token, checks with GET /user/installations that the
-// user can access the installation and that it is on an organization
-// account, selects the Default runner group and stores the link. The user
-// access token is discarded after the check.
+// GitHub user access token, and verifies that the user can access the
+// installation and manage the GitHub organization's self-hosted runners.
+// It selects the Default runner group with the installation token and stores the link.
 func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Request[sandrunv1.LinkGitHubInstallationRequest]) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
 	l := h.l
 	s := l.svc
@@ -130,6 +141,7 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		}
 	}
 	if found == nil || (found.AppID != 0 && found.AppID != l.gh.AppID()) {
+		l.logLinkDenied(ctx, c.OrganizationID, ghID, linkDeniedNotVisible)
 		return nil, api.ErrPermission("the GitHub user cannot access this installation of the SandRun GitHub App")
 	}
 	if !found.IsOrganization() {
@@ -137,6 +149,14 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	}
 	if found.SuspendedAt != nil {
 		return nil, api.ErrPrecondition("the installation is suspended in GitHub; unsuspend it first")
+	}
+	canManageRunners, err := l.gh.UserCanManageRunners(ctx, token, found.Account.Login)
+	if err != nil {
+		return nil, l.gitHubUnavailable(ctx, "check user runner administration", err)
+	}
+	if !canManageRunners {
+		l.logLinkDenied(ctx, c.OrganizationID, ghID, linkDeniedNotRunnerAdmin)
+		return nil, api.ErrPermission("the GitHub user must be able to manage self-hosted runners of the GitHub organization (an organization owner)")
 	}
 	groups, err := l.gh.RunnerGroups(ctx, ghID, found.Account.Login)
 	if err != nil {

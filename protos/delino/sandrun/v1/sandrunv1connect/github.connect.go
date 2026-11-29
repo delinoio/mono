@@ -60,6 +60,7 @@ type GitHubServiceClient interface {
 	// Return the app installation URL with a single-use `state`.
 	CreateGitHubInstallUrl(context.Context, *connect.Request[v1.CreateGitHubInstallUrlRequest]) (*connect.Response[v1.CreateGitHubInstallUrlResponse], error)
 	// Link an installation with `github_installation_id`, `code` and `state`.
+	// The GitHub user must be able to manage the organization's self-hosted runners.
 	LinkGitHubInstallation(context.Context, *connect.Request[v1.LinkGitHubInstallationRequest]) (*connect.Response[v1.LinkGitHubInstallationResponse], error)
 	// List linked installations with their account, state and runner group.
 	ListGitHubInstallations(context.Context, *connect.Request[v1.ListGitHubInstallationsRequest]) (*connect.Response[v1.ListGitHubInstallationsResponse], error)
@@ -167,6 +168,7 @@ type GitHubServiceHandler interface {
 	// Return the app installation URL with a single-use `state`.
 	CreateGitHubInstallUrl(context.Context, *connect.Request[v1.CreateGitHubInstallUrlRequest]) (*connect.Response[v1.CreateGitHubInstallUrlResponse], error)
 	// Link an installation with `github_installation_id`, `code` and `state`.
+	// The GitHub user must be able to manage the organization's self-hosted runners.
 	LinkGitHubInstallation(context.Context, *connect.Request[v1.LinkGitHubInstallationRequest]) (*connect.Response[v1.LinkGitHubInstallationResponse], error)
 	// List linked installations with their account, state and runner group.
 	ListGitHubInstallations(context.Context, *connect.Request[v1.ListGitHubInstallationsRequest]) (*connect.Response[v1.ListGitHubInstallationsResponse], error)

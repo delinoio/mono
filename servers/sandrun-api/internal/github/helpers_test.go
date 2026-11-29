@@ -237,11 +237,17 @@ func stays(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// addLinkableInstallation installs the app and grants octo runner access.
+func (w *ghWorld) addLinkableInstallation(ghID int64, login string) {
+	w.gh.AddInstallation(ghID, login, "Organization", "octo")
+	w.gh.AddRunnerAdmin(ghID, "octo")
+}
+
 // link installs the app on a GitHub organization and links it through
 // the RPCs, as the console does.
 func (w *ghWorld) link(t *testing.T, ghID int64, login string) *sandrunv1.GitHubInstallation {
 	t.Helper()
-	w.gh.AddInstallation(ghID, login, "Organization", "octo")
+	w.addLinkableInstallation(ghID, login)
 	state := w.installState(t, w.org.Admin)
 	code := "code-" + strconv.FormatInt(ghID, 10)
 	w.gh.AddCode(code, "octo")

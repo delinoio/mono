@@ -1641,6 +1641,8 @@ func TestLinkFlow(t *testing.T) {
 		stateCheckCode   = "oauthcode1"
 		personalCode     = "oauthcode2"
 		inaccessibleCode = "oauthcode3"
+		readerCode       = "repo-reader-oauth-code"
+		retryReaderCode  = "retry-repo-reader-oauth-code"
 		firstLinkCode    = "oauthcode4"
 		duplicateCode    = "oauthcode5"
 		crossOrgCode     = "oauthcode6"
@@ -1660,9 +1662,10 @@ func TestLinkFlow(t *testing.T) {
 		wantCode(t, label, err, want)
 		return err
 	}
-	w.gh.AddInstallation(501, "acme", "Organization", "octo")
+	w.addLinkableInstallation(501, "acme")
 	w.gh.AddInstallation(502, "octo", "User", "octo")
 	w.gh.AddInstallation(503, "other", "Organization", "someone")
+	w.gh.AddInstallation(504, "acme2", "Organization", "reader")
 
 	resp, err := admin.CreateGitHubInstallUrl(ctx, connect.NewRequest(&sandrunv1.CreateGitHubInstallUrlRequest{OrganizationId: w.org.ID}))
 	if err != nil || !strings.HasPrefix(resp.Msg.GetUrl(), w.gh.Server.URL+"/apps/sandrun-test/installations/new?state=") ||
@@ -1687,6 +1690,19 @@ func TestLinkFlow(t *testing.T) {
 	link("personal account", w.org, w.installState(t, w.org.Admin), personalCode, 502, connect.CodeFailedPrecondition)
 	w.gh.AddCode(inaccessibleCode, "octo")
 	link("not the user's installation", w.org, w.installState(t, w.org.Admin), inaccessibleCode, 503, connect.CodePermissionDenied)
+	readerState := w.installState(t, w.org.Admin)
+	w.gh.AddCode(readerCode, "reader")
+	wantLinkErrorMessage(t, link("repository reader", w.org, readerState, readerCode, 504, connect.CodePermissionDenied),
+		"the GitHub user must be able to manage self-hosted runners of the GitHub organization (an organization owner)")
+	w.gh.AddCode(retryReaderCode, "reader")
+	link("state consumed on runner admin denial", w.org, readerState, retryReaderCode, 504, connect.CodeInvalidArgument)
+	assertNoGitHubLink(t, w, 504, 0)
+	if got := w.gh.Calls("check_user_runner_admin"); got != 1 {
+		t.Errorf("runner administration checks = %d, want 1", got)
+	}
+	if got := w.gh.Calls("create_installation_token"); got != 0 {
+		t.Errorf("installation token requests after denied links = %d, want 0", got)
+	}
 	w.gh.AddCode(firstLinkCode, "octo")
 	link("first link", w.org, w.installState(t, w.org.Admin), firstLinkCode, 501, noError)
 	w.gh.AddCode(duplicateCode, "octo")
@@ -1754,18 +1770,69 @@ func TestLinkFlow(t *testing.T) {
 	// After the unlink, the installation can be linked again.
 	w.gh.AddCode(relinkCode, "octo")
 	link("relink", w.org, w.installState(t, w.org.Admin), relinkCode, 501, noError)
+	controlPlaneLog := w.env.Logs.String()
+	for _, denial := range []struct {
+		id     int64
+		reason string
+	}{{503, "not_visible"}, {504, "not_runner_admin"}} {
+		want := fmt.Sprintf(`"msg":"github_installation_link_denied","organization_id":%q,"github_installation_id":%d,"reason":%q`,
+			w.org.ID, denial.id, denial.reason)
+		if !strings.Contains(controlPlaneLog, want) {
+			t.Errorf("missing link denial log for %s", denial.reason)
+		}
+	}
 	for _, log := range []struct {
 		name string
 		text string
 	}{
-		{name: "control-plane", text: w.env.Logs.String()},
+		{name: "control-plane", text: controlPlaneLog},
 		{name: "GitHub API client", text: w.ghLogs.String()},
 	} {
+		if strings.Contains(log.text, "ghu_fake_") || strings.Contains(log.text, "ghs_fake_") {
+			t.Errorf("synthetic GitHub token found in %s log", log.name)
+		}
 		for _, attempt := range attempts {
 			if strings.Contains(log.text, attempt.code) {
 				t.Errorf("%s: synthetic OAuth code found in %s log", attempt.label, log.name)
 			}
 		}
+	}
+}
+
+func TestLinkRequiresRunnerAdmin(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	ctx := t.Context()
+
+	installed := w.link(t, 501, "acme")
+	if installed.GetGithubRunnerGroupId() != 1 || installed.GetRunnerGroupName() != "Default" {
+		t.Fatalf("linked runner group = %d (%q), want 1 (Default)", installed.GetGithubRunnerGroupId(), installed.GetRunnerGroupName())
+	}
+
+	const failedID = 505
+	w.addLinkableInstallation(failedID, "acme2")
+	w.gh.Update(func() { w.gh.FailUserRunnerAdmin = http.StatusInternalServerError })
+	client, req := newGitHubLinkAttempt(t, ctx, w, w.org, failedID, "runner-admin-check-failed-code")
+	_, err := client.LinkGitHubInstallation(ctx, req)
+	wantCode(t, "runner administration check failed", err, connect.CodeUnavailable)
+	assertNoGitHubLink(t, w, failedID, 1)
+	if got := w.gh.Calls("create_installation_token"); got != 1 {
+		t.Errorf("installation token requests = %d, want 1 for the successful link", got)
+	}
+}
+
+func assertNoGitHubLink(t *testing.T, w *ghWorld, installationID int64, wantAuditCount int) {
+	t.Helper()
+	var links, auditCount int
+	err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM github_installations WHERE github_installation_id = $1),
+		(SELECT count(*) FROM audit_events WHERE organization_id = $2 AND action = $3)`,
+		installationID, w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_GITHUB_INSTALLATION_LINKED)).Scan(&links, &auditCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if links != 0 || auditCount != wantAuditCount {
+		t.Errorf("links for %d = %d, link audit events = %d; want 0 links and %d link audit events", installationID, links, auditCount, wantAuditCount)
 	}
 }
 
@@ -1777,7 +1844,7 @@ func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 
 	const code = "test-install-state-expiry-code"
 	const invalidState = "invalid state: unknown, expired, already used or created by another user or organization; start the installation again"
-	w.gh.AddInstallation(501, "acme", "Organization", "octo")
+	w.addLinkableInstallation(501, "acme")
 	w.gh.AddCode(code, "octo")
 	link := func(user, state string) error {
 		_, err := w.env.User(user).GitHub.LinkGitHubInstallation(ctx, connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
@@ -1899,7 +1966,7 @@ func TestLinkGitHubInstallationContention(t *testing.T) {
 			}
 
 			const githubID = 501
-			w.gh.AddInstallation(githubID, "acme", "Organization", "octo")
+			w.addLinkableInstallation(githubID, "acme")
 			secondOrg := w.org
 			if tc.crossOrg {
 				secondOrg = w.env.NewOrg("bob")
@@ -1984,7 +2051,7 @@ func TestLinkGitHubInstallationUnrelatedUniqueViolation(t *testing.T) {
 	if _, err := w.env.DB.Pool.Exec(ctx, "ALTER TABLE github_installations ADD UNIQUE (github_account_login)"); err != nil {
 		t.Fatal(err)
 	}
-	w.gh.AddInstallation(502, "acme", "Organization", "octo")
+	w.addLinkableInstallation(502, "acme")
 	client, req := newGitHubLinkAttempt(t, ctx, w, w.org, 502, "unrelated-conflict")
 	_, err := client.LinkGitHubInstallation(ctx, req)
 	wantCode(t, "unrelated unique violation", err, connect.CodeInternal)
@@ -2063,8 +2130,8 @@ func TestLinkFlowSuspension(t *testing.T) {
 	w := newGHWorld(t, worldOpts{})
 	admin := w.env.User(w.org.Admin).GitHub
 	const activeID, suspendedID = 501, 502
-	w.gh.AddInstallation(activeID, "active", "Organization", "octo")
-	w.gh.AddInstallation(suspendedID, "acme", "Organization", "octo")
+	w.addLinkableInstallation(activeID, "active")
+	w.addLinkableInstallation(suspendedID, "acme")
 	link := func(id int64, code string) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
 		w.gh.AddCode(code, "octo")
 		return admin.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
@@ -2117,9 +2184,9 @@ func TestLinkFlowOrganizationRecovery(t *testing.T) {
 	w.env.Join(issuer.ID, issuer.Owner, w.org.Admin, sandrunv1.Role_ROLE_ADMIN)
 	client := w.env.User(w.org.Admin).GitHub
 	ctx := t.Context()
-	w.gh.AddInstallation(501, "recovery", "Organization", "octo")
+	w.addLinkableInstallation(501, "recovery")
 	w.gh.AddCode("recovery-code", "octo")
-	w.gh.AddInstallation(502, "concurrent", "Organization", "octo")
+	w.addLinkableInstallation(502, "concurrent")
 	w.gh.AddCode("concurrent-code", "octo")
 
 	issue := func(user string) string {

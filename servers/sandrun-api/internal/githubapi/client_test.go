@@ -154,6 +154,53 @@ func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
 	}
 }
 
+func TestUserCanManageRunners(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		status  int
+		allowed bool
+		wantErr bool
+	}{
+		{name: "ok", status: http.StatusOK, allowed: true},
+		{name: "forbidden", status: http.StatusForbidden},
+		{name: "not found", status: http.StatusNotFound},
+		{name: "server error", status: http.StatusInternalServerError, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const token = "synthetic-github-user-token"
+			f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.RequestURI() != "/orgs/acme/actions/runner-groups?per_page=1" {
+					t.Error("unexpected runner administration request")
+				}
+				if r.Header.Get("Authorization") != "Bearer "+token {
+					t.Error("runner administration request did not send the GitHub user token")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, token)
+			}))
+			t.Cleanup(f.Close)
+			var logs bytes.Buffer
+			c := githubapi.New(githubapi.Config{APIOrigin: f.URL}, f.Client(), slog.New(slog.NewJSONHandler(&logs, nil)), nil)
+
+			allowed, err := c.UserCanManageRunners(t.Context(), token, "acme")
+			if allowed != tc.allowed || (err != nil) != tc.wantErr {
+				t.Fatalf("allowed = %v, error present = %v; want %v, %v", allowed, err != nil, tc.allowed, tc.wantErr)
+			}
+			if tc.wantErr {
+				var apiErr *githubapi.Error
+				if !errors.As(err, &apiErr) || apiErr.Op != "check_user_runner_admin" || apiErr.Status != tc.status {
+					t.Error("unexpected runner administration API error")
+				}
+			}
+			if strings.Contains(logs.String(), token) || (err != nil && strings.Contains(err.Error(), token)) {
+				t.Error("GitHub user token found in log or error")
+			}
+		})
+	}
+}
+
 func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.FixedZone("UTC+09", 9*60*60))

@@ -419,6 +419,7 @@ export const GitHubService: GenService<{
   },
   /**
    * Link an installation with `github_installation_id`, `code` and `state`.
+   * The GitHub user must be able to manage the organization's self-hosted runners.
    *
    * @generated from rpc delino.sandrun.v1.GitHubService.LinkGitHubInstallation
    */

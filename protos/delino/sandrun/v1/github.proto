@@ -15,6 +15,7 @@ service GitHubService {
   // Return the app installation URL with a single-use `state`.
   rpc CreateGitHubInstallUrl(CreateGitHubInstallUrlRequest) returns (CreateGitHubInstallUrlResponse);
   // Link an installation with `github_installation_id`, `code` and `state`.
+  // The GitHub user must be able to manage the organization's self-hosted runners.
   rpc LinkGitHubInstallation(LinkGitHubInstallationRequest) returns (LinkGitHubInstallationResponse);
   // List linked installations with their account, state and runner group.
   rpc ListGitHubInstallations(ListGitHubInstallationsRequest) returns (ListGitHubInstallationsResponse);

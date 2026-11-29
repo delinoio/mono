@@ -65,12 +65,14 @@ type Fake struct {
 	FailInstallationToken int
 	// FailInstallationLookup makes the installation lookup answer this status once.
 	FailInstallationLookup int
+	// FailUserRunnerAdmin makes the user-token permission check answer this status once.
+	FailUserRunnerAdmin int
 	// JITGate, when set, runs before a generate-jitconfig call is served,
 	// without the fake lock, so a test can hold a runner start there.
 	JITGate func()
 	// DeleteGate runs before the fake serves a runner deletion, without the fake lock.
 	DeleteGate func(runnerID int64)
-	// RunnerGroupsGate runs before the fake serves a runner group listing, without the fake lock.
+	// RunnerGroupsGate runs without the fake lock before listing runner groups with an installation token.
 	RunnerGroupsGate func()
 }
 
@@ -79,8 +81,10 @@ type Installation struct {
 	githubapi.Installation
 	Suspended bool
 	// Users can see the installation in GET /user/installations.
-	Users  []string
-	Groups []githubapi.RunnerGroup
+	Users []string
+	// RunnerAdmins can list the organization's runner groups with a user token.
+	RunnerAdmins []string
+	Groups       []githubapi.RunnerGroup
 }
 
 type installationToken struct {
@@ -138,6 +142,14 @@ func (f *Fake) AddInstallation(id int64, login, accountType string, users ...str
 	}
 	f.installations[id] = inst
 	return inst
+}
+
+// AddRunnerAdmin grants a user the runner administration permission.
+func (f *Fake) AddRunnerAdmin(installationID int64, user string) {
+	f.Update(func() {
+		inst := f.installations[installationID]
+		inst.RunnerAdmins = append(inst.RunnerAdmins, user)
+	})
 }
 
 // Update runs fn with the fake lock held.
@@ -294,8 +306,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && len(parts) == 4 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runner-groups" {
 		f.mu.Lock()
 		gate := f.RunnerGroupsGate
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		_, userToken := f.userTokens[token]
 		f.mu.Unlock()
-		if gate != nil {
+		if gate != nil && !userToken {
 			gate()
 		}
 	}
@@ -421,7 +435,32 @@ func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) 
 	return inst, 0
 }
 
+func (f *Fake) serveUserRunnerGroups(w http.ResponseWriter, r *http.Request, org, user string) {
+	f.calls["check_user_runner_admin"]++
+	if status := f.FailUserRunnerAdmin; status != 0 {
+		f.FailUserRunnerAdmin = 0
+		writeJSON(w, status, map[string]string{"message": "permission check failed"})
+		return
+	}
+	for _, inst := range f.installations {
+		if !inst.IsOrganization() || inst.Suspended || !strings.EqualFold(inst.Account.Login, org) ||
+			!slices.Contains(inst.Users, user) || !slices.Contains(inst.RunnerAdmins, user) {
+			continue
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(inst.Groups), "runner_groups": pageOf(r, inst.Groups)})
+		return
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{"message": "denied"})
+}
+
 func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest []string) {
+	if r.Method == http.MethodGet && len(rest) == 1 && rest[0] == "runner-groups" {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if user, ok := f.userTokens[token]; ok {
+			f.serveUserRunnerGroups(w, r, org, user)
+			return
+		}
+	}
 	inst, status := f.installationOf(r, org)
 	op := "org_" + strings.Join(rest, "_")
 	switch {
