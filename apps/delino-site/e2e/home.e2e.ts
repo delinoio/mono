@@ -98,6 +98,19 @@ describe("home", () => {
 });
 
 describe("languages", () => {
+  test("uses the visible Korean name for the 404 home link", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/ko/this-route-does-not-exist");
+
+    const homeLink = screen.getByRole("link", "홈으로", { exact: true });
+    await expect(homeLink).toHaveText("홈으로");
+    await homeLink.tap();
+    await expect(browser).toHaveURL("/ko/");
+  });
+
   test("renders the Korean home page with a language menu", async ({
     app,
     browser,
@@ -840,8 +853,7 @@ describe("brand colors", () => {
         return true;
       }, mode === "dark");
 
-      // The visible text is "Take me home". The aria-label names the link.
-      await screen.getByRole("link", "go to home").hover();
+      await screen.getByRole("link", "Take me home", { exact: true }).hover();
       const stock = await readSettledNotFoundLink(browser);
       const brand = mode === "dark" ? "163,180,255" : stock.brandDark;
       expect(stock.color).toBe(brand);
