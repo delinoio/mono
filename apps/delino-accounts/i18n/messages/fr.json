@@ -41,7 +41,7 @@
   "validation.emailRequired": "Saisissez une adresse e-mail.",
   "validation.emailInvalid": "Saisissez une adresse e-mail, par exemple nom@example.com.",
   "validation.amountRequired": "Saisissez un montant.",
-  "validation.amountInvalid": "Saisissez un montant en USD, par exemple 25,00.",
+  "validation.amountInvalid": "Saisissez un montant en USD, par exemple 25.00.",
   "validation.amountTooPrecise": "Utilisez au maximum 6 décimales.",
   "validation.amountNotWholeCents": "Saisissez un montant en cents entiers (2 décimales au maximum).",
   "validation.amountMin": "Saisissez un montant d’au moins {amount}.",
