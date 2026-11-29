@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { API_RESOURCE, type LogtoSettings } from "./config.ts";
+import { parseRoute, RouteId, routePath } from "./router.tsx";
 
 /** The signed-in state that the console needs, independent of the provider. */
 export interface Auth {
@@ -118,6 +119,43 @@ function browserSessionStorage(): Storage | undefined {
   }
 }
 
+const SIGN_IN_DESTINATION_KEY = "sandcrew.sign-in-destination";
+
+/** A new attempt replaces any previous destination in this tab. */
+export function saveSignInDestination(pathname?: string): void {
+  const route = pathname === undefined ? undefined : parseRoute(pathname);
+  try {
+    if (route?.id === RouteId.SessionChat) {
+      window.sessionStorage.setItem(SIGN_IN_DESTINATION_KEY, routePath(route));
+    } else {
+      window.sessionStorage.removeItem(SIGN_IN_DESTINATION_KEY);
+    }
+  } catch {
+    // Sign-in still works without session storage.
+  }
+}
+
+/** Consume a saved chat path once. Ignore paths outside the chat route. */
+export function takeSignInDestination(): string | undefined {
+  try {
+    const pathname = window.sessionStorage.getItem(SIGN_IN_DESTINATION_KEY);
+    window.sessionStorage.removeItem(SIGN_IN_DESTINATION_KEY);
+    if (pathname === null) return undefined;
+    const route = parseRoute(pathname);
+    if (route.id !== RouteId.SessionChat) return undefined;
+    const path = routePath(route);
+    if (
+      path === pathname &&
+      new URL(path, window.location.origin).pathname === path
+    ) {
+      return path;
+    }
+  } catch {
+    // Fall back to the organization picker.
+  }
+  return undefined;
+}
+
 /**
  * Logto single-page application sign-in. The SDK requests access tokens for
  * the control plane API resource; the console never stores tokens itself.
@@ -172,9 +210,10 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
   // the promise directly once the SDK reports the failure through it.
   useEffect(() => {
     if (settledSignIn === undefined) return;
-    setSignInFailed(
-      sdkError !== undefined && sdkError !== settledSignIn.previousError,
-    );
+    const failed =
+      sdkError !== undefined && sdkError !== settledSignIn.previousError;
+    if (failed) saveSignInDestination();
+    setSignInFailed(failed);
     setSettledSignIn(undefined);
     signingIn.current = false;
   }, [sdkError, settledSignIn]);
@@ -183,6 +222,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     if (signingIn.current) return;
     signingIn.current = true;
     setSignInFailed(false);
+    saveSignInDestination(window.location.pathname);
     await signIn(window.location.origin + CALLBACK_PATH);
     setSettledSignIn({ previousError: sdkError });
   }, [sdkError, signIn]);
@@ -251,6 +291,7 @@ export function MockAuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async () => {
     try {
       window.sessionStorage.setItem(key, "signed-in");
+      saveSignInDestination(window.location.pathname);
     } catch {
       setSignedIn(true);
       return;
