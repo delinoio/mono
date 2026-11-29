@@ -148,6 +148,12 @@ export function workDialogPermissionFixture(base: Transport) {
     transport,
     organizationReads,
     mutations,
+    replayOwnSessionDeletion() {
+      return sessions.deleteDevSession({
+        organizationId: MOCK_IDS.acme,
+        devSessionId: MOCK_IDS.queuedDev,
+      });
+    },
     setRole(next: Role) {
       role = next;
     },

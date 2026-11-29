@@ -14,6 +14,7 @@ import {
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   AuditAction,
+  type AuditEvent,
   AuditService,
   AuditTargetKind,
 } from "@delino/sandrun-protos/v1/audit_pb";
@@ -2085,11 +2086,24 @@ async function readSnapshotRunnerIds(
   }
 }
 
+function expectOneDevSessionDeletion(
+  events: AuditEvent[],
+  devSessionId: string,
+) {
+  expect(
+    events.filter(
+      (event) =>
+        event.action === AuditAction.DEV_SESSION_DELETED &&
+        event.targetId === devSessionId,
+    ),
+  ).toHaveLength(1);
+}
+
 test.each([
   { state: RequestState.STARTING, runnerState: RunnerState.PREPARING },
   { state: RequestState.RUNNING, runnerState: RunnerState.BUSY },
 ])(
-  "deleting a started dev session ends its paired runner ($runnerState)",
+  "replaying a started dev session deletion ends its paired runner once ($runnerState)",
   async ({ state, runnerState }) => {
     const organizationId = MOCK_IDS.acme;
     const devSessionId = "active-dev";
@@ -2129,6 +2143,7 @@ test.each([
     });
     const work = createClient(WorkService, transport);
     const sessions = createClient(DevSessionService, transport);
+    const audit = createClient(AuditService, transport);
     const org = { organizationId };
     const capacity = async () =>
       (await work.getCapacity(org)).devices.find(
@@ -2144,10 +2159,11 @@ test.each([
       [Symbol.asyncIterator]();
     try {
       expect(await readSnapshotRunnerIds(stream)).toContain(runnerId);
-      const { devSession } = await sessions.deleteDevSession({
-        ...org,
-        devSessionId,
-      });
+      const deletion = { ...org, devSessionId };
+      const firstResponse = structuredClone(
+        await sessions.deleteDevSession(deletion),
+      );
+      const { devSession } = firstResponse;
       const { request } = await work.getRequest({
         ...org,
         requestId: devSessionId,
@@ -2174,6 +2190,22 @@ test.each([
         (await work.listRunners({ ...org, includeEnded: true })).runners,
       ).toContainEqual(runner);
       expect(await capacity()).toEqual([]);
+      const firstRunner = structuredClone(runner);
+      const firstAudit = await audit.listAuditEvents(org);
+      expectOneDevSessionDeletion(firstAudit.events, devSessionId);
+
+      await expect(sessions.deleteDevSession(deletion)).resolves.toEqual(
+        firstResponse,
+      );
+      expect(await audit.listAuditEvents(org)).toEqual(firstAudit);
+      expect((await work.getRunner({ ...org, runnerId })).runner).toEqual(
+        firstRunner,
+      );
+
+      const { request: nextRequest } = await work.cancelRequest({
+        ...org,
+        requestId: MOCK_IDS.queuedAgent,
+      });
       await expect(stream.next()).resolves.toMatchObject({
         done: false,
         value: { event: { case: "request", value: request } },
@@ -2182,38 +2214,99 @@ test.each([
         done: false,
         value: { event: { case: "runner", value: runner } },
       });
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: nextRequest } },
+      });
     } finally {
       await stream.return?.();
     }
   },
 );
 
-test("deleting a queued dev session cancels its request and leaves runners alone", async () => {
+test("replaying a queued dev session deletion preserves the canceled request", async () => {
   const transport = createMockTransport();
   const sessions = createClient(DevSessionService, transport);
   const work = createClient(WorkService, transport);
+  const audit = createClient(AuditService, transport);
   const org = { organizationId: MOCK_IDS.acme };
+  const deletion = { ...org, devSessionId: MOCK_IDS.queuedDev };
   const runnerList = { ...org, includeEnded: true };
   const runnersBefore = await work.listRunners(runnerList);
   const capacityBefore = await work.getCapacity(org);
 
-  const { devSession } = await sessions.deleteDevSession({
-    ...org,
-    devSessionId: MOCK_IDS.queuedDev,
+  const stream = work
+    .watchQueue(org, { timeoutMs: 2000 })
+    [Symbol.asyncIterator]();
+  try {
+    await readSnapshotRunnerIds(stream);
+    const firstResponse = structuredClone(
+      await sessions.deleteDevSession(deletion),
+    );
+    const firstAudit = await audit.listAuditEvents(org);
+    expectOneDevSessionDeletion(firstAudit.events, deletion.devSessionId);
+    await expect(sessions.deleteDevSession(deletion)).resolves.toEqual(
+      firstResponse,
+    );
+    expect(await audit.listAuditEvents(org)).toEqual(firstAudit);
+
+    const { request } = await work.getRequest({
+      ...org,
+      requestId: deletion.devSessionId,
+    });
+    const canceled = {
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.CANCELED_BY_USER,
+      endedAt: expect.any(Object),
+    };
+    expect(firstResponse.devSession).toMatchObject(canceled);
+    expect(request).toMatchObject(canceled);
+    expect(firstResponse.devSession?.endedAt).toEqual(request?.endedAt);
+    expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
+    expect(await work.getCapacity(org)).toEqual(capacityBefore);
+
+    // A known update must follow the first deletion without an extra event.
+    const { request: nextRequest } = await work.cancelRequest({
+      ...org,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+    for (const update of [request, nextRequest]) {
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: update } },
+      });
+    }
+  } finally {
+    await stream.return?.();
+  }
+});
+
+test("deleting a terminal dev session still requires access to the session", async () => {
+  const organizationId = MOCK_IDS.northwind;
+  const devSessionId = "other-ended-dev";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            devSessionId,
+            ownerUserId: "mock-user-ada",
+            state: RequestState.ENDED,
+            endReason: RequestEndReason.SESSION_DELETED,
+          },
+        ],
+      },
+    ],
   });
-  const { request } = await work.getRequest({
-    ...org,
-    requestId: MOCK_IDS.queuedDev,
-  });
-  const canceled = {
-    state: RequestState.CANCELED,
-    endReason: RequestEndReason.CANCELED_BY_USER,
-    endedAt: expect.any(Object),
-  };
-  expect(devSession).toMatchObject(canceled);
-  expect(request).toMatchObject(canceled);
-  expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
-  expect(await work.getCapacity(org)).toEqual(capacityBefore);
+  const sessions = createClient(DevSessionService, transport);
+
+  await expect(
+    sessions.deleteDevSession({ organizationId, devSessionId }),
+  ).rejects.toMatchObject({ code: Code.PermissionDenied });
+  await expect(
+    sessions.deleteDevSession({ organizationId, devSessionId: "missing-dev" }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
 });
 
 test("GitHub unlink sends a terminal runner event and omits the runner from fresh queue snapshots", async () => {

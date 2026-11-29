@@ -2723,6 +2723,37 @@ describe("work management dialogs and organization role refresh", () => {
     await dialog.getByRole("button", ownSessionDelete.action).tap();
     await expect.poll(mutations).toEqual(["DeleteDevSession"]);
   });
+
+  test("replays dev session deletion through the mock without a second audit event", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, row } = await openWorkDialog(
+      { app, browser, screen },
+      ownSessionDelete,
+    );
+    await dialog.getByRole("button", ownSessionDelete.action).tap();
+    await expect(dialog).toBeHidden();
+    await browser.evaluate(async () => {
+      await window.sandrunWorkDialogPermissionFixture!.replayOwnSessionDeletion();
+      return null;
+    });
+
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    await expect(
+      row.getByRole("cell", "Canceled", { exact: true }),
+    ).toBeVisible();
+    await expect(row.getByRole("cell", "Canceled by user")).toBeVisible();
+    await app.screenshot("dev-session-after-deletion-replay");
+
+    await screen.getByRole("link", "Audit events").tap();
+    const audit = screen.getByRole("table", "Audit events");
+    const deletions = audit.getByRole("cell", "Dev session deleted");
+    await expect(deletions).toHaveCount(1);
+    await expect(deletions).toBeVisible();
+    await app.screenshot("audit-after-dev-session-deletion-replay");
+  });
 });
 
 describe("request cancellation", () => {
