@@ -149,8 +149,10 @@ from pathlib import Path
 
 
 def service_routes(config):
-    # Provisioning imports the site form written by vps-deploy.sh. The
-    # adapter emits no HTTP app when there are no sites.
+    # Provisioning imports the site form written by vps-deploy.sh: one site
+    # per service, whose host matcher lists every hostname of the service. The
+    # adapter emits no HTTP app when there are no sites. Each hostname maps
+    # to the upstream of its site.
     servers = config.get("apps", {}).get("http", {}).get("servers", {})
     sites = {}
     for server in servers.values():
@@ -158,20 +160,25 @@ def service_routes(config):
         if not isinstance(routes, list):
             raise ValueError("expected a list of HTTP routes")
         for site in routes:
-            hostname = None
+            hostnames = None
             try:
                 [matcher] = site["match"]
-                [host] = matcher["host"]
-                if isinstance(host, str):
-                    hostname = host
+                hosts = matcher["host"]
+                if isinstance(hosts, list) and all(isinstance(host, str) for host in hosts):
+                    hostnames = hosts
                 [subroute] = site["handle"]
                 [route] = subroute["routes"]
                 [proxy] = route["handle"]
                 [upstream] = proxy["upstreams"]
                 dial = upstream["dial"]
                 if (
-                    site["match"] != [{"host": [hostname]}]
-                    or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", hostname)
+                    not hostnames
+                    or site["match"] != [{"host": hostnames}]
+                    or len(set(hostnames)) != len(hostnames)
+                    or not all(
+                        re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", hostname)
+                        for hostname in hostnames
+                    )
                     or site.get("group")
                     or subroute["handler"] != "subroute"
                     or route.get("match")
@@ -181,11 +188,12 @@ def service_routes(config):
                 ):
                     raise ValueError
             except (KeyError, TypeError, ValueError, AttributeError):
-                subject = f" for {hostname}" if hostname else ""
+                subject = f" for {', '.join(hostnames)}" if hostnames else ""
                 raise ValueError(f"unrecognized service route{subject}") from None
-            if hostname in sites:
-                raise ValueError(f"more than one service route for {hostname}")
-            sites[hostname] = dial
+            for hostname in hostnames:
+                if hostname in sites:
+                    raise ValueError(f"more than one service route for {hostname}")
+                sites[hostname] = dial
     return sites
 
 

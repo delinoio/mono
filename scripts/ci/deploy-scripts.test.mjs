@@ -7794,6 +7794,85 @@ test(
 );
 
 test(
+  "start-caddy keeps service routes that list several host names",
+  { skip: skipVps },
+  (t) => {
+    const setup = setupVps(t, relayArgs, {
+      prepare: (root) =>
+        writeFileSync(join(root, "env/worker.env"), "LOG_LEVEL=info\n"),
+    });
+    const api = executeVps(setup, relayArgs);
+    assert.equal(api.status, 0, api.stderr);
+    const worker = executeVps(setup, [
+      ...workerArgs.slice(0, 3),
+      "worker.example.com,shared.example.com",
+      ...workerArgs.slice(4),
+    ]);
+    assert.equal(worker.status, 0, worker.stderr);
+    const dials = ["relay.example.com", "shared.example.com"].map((host) =>
+      activeDial(setup.dir, host),
+    );
+    const email = "updated@example.com";
+    const reload = reloadCaddyUnderLock(setup, { STUB_CADDY_EMAIL: email });
+    assert.equal(reload.status, 0, reload.stderr);
+    assert.match(
+      setup.calls().at(-1),
+      /exec -i caddy-id .*If-Match: "\/config\/ [0-9a-f]+"/,
+    );
+    const live = JSON.parse(
+      readFileSync(join(setup.dir, "active-caddy.json"), "utf8"),
+    );
+    assert.equal(live.apps.tls.automation.policies[0].issuers[0].email, email);
+    assert.deepEqual(
+      live.apps.http.servers.srv0.routes.map((route) => route.match),
+      [
+        [{ host: ["api.example.com", "relay.example.com"] }],
+        [{ host: ["worker.example.com", "shared.example.com"] }],
+      ],
+    );
+    assert.deepEqual(
+      ["relay.example.com", "shared.example.com"].map((host) =>
+        activeDial(setup.dir, host),
+      ),
+      dials,
+    );
+  },
+);
+
+test(
+  "start-caddy blocks a host name that a site file adds before it is live",
+  { skip: skipVps },
+  (t) => {
+    const setup = setupVps(t, httpArgs);
+    const api = executeVps(setup, httpArgs);
+    assert.equal(api.status, 0, api.stderr);
+    const site = join(setup.deployRoot, "caddy/sites/api.caddy");
+    writeFileSync(
+      site,
+      readFileSync(site, "utf8").replace(
+        /^api\.example\.com \{$/m,
+        "api.example.com, relay.example.com {",
+      ),
+    );
+    const liveFile = join(setup.dir, "active-caddy.json");
+    const active = readFileSync(liveFile, "utf8");
+    const result = reloadCaddyUnderLock(setup);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /change the Caddy route for relay\.example\.com.*deployment or rollback/,
+    );
+    assert.deepEqual(setup.calls(), [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+    ]);
+    assert.equal(readFileSync(liveFile, "utf8"), active);
+  },
+);
+
+test(
   "start-caddy fails closed on an unusable candidate or live snapshot",
   { skip: skipVps },
   (t) => {
@@ -7836,6 +7915,24 @@ test(
       [
         active.replace('"reverse_proxy"', '"static_response"'),
         /unrecognized service route for api\.example\.com/,
+      ],
+      [
+        active.replace(
+          '"host":["api.example.com"]',
+          '"host":["api.example.com","api.example.com"]',
+        ),
+        /unrecognized service route for api\.example\.com, api\.example\.com/,
+      ],
+      [
+        active.replace('"host":["api.example.com"]', '"host":[]'),
+        /unrecognized service route\./,
+      ],
+      [
+        active.replace(
+          '"host":["api.example.com"]',
+          '"host":["api.example.com","Relay.example.com"]',
+        ),
+        /unrecognized service route for api\.example\.com, Relay\.example\.com/,
       ],
     ]) {
       writeFileSync(liveFile, live);
