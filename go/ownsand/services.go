@@ -249,6 +249,19 @@ func (s *SandboxService) Get(ctx context.Context, req *ownsandv1.GetSandboxReque
 	return unary(ctx, s.c, s.c.sandboxes.GetSandbox, req)
 }
 
+// GetByCreateRequest reads the sandbox bound to the original create request
+// and its unexpired idempotency key.
+func (s *SandboxService) GetByCreateRequest(ctx context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.GetSandboxByCreateRequestResponse, error) {
+	if req == nil {
+		req = &ownsandv1.CreateSandboxRequest{}
+	}
+	send, err := withOrganization(s.c, req)
+	if err != nil {
+		return nil, err
+	}
+	return unaryNoOrg(ctx, s.c.sandboxes.GetSandboxByCreateRequest, &ownsandv1.GetSandboxByCreateRequestRequest{CreateRequest: send})
+}
+
 // List lists sandboxes.
 func (s *SandboxService) List(ctx context.Context, req *ownsandv1.ListSandboxesRequest) (*ownsandv1.ListSandboxesResponse, error) {
 	return unary(ctx, s.c, s.c.sandboxes.ListSandboxes, req)

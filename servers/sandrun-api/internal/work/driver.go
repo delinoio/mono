@@ -781,6 +781,19 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	var sb *ownsandv1.Sandbox
 	if e.canReplayCreate(r) {
 		sb, err = e.createSandbox(ctx, client, req)
+		if ownsand.IsBillingError(err) {
+			attempt, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+			sb, err = client.GetSandboxByCreateRequest(attempt, req)
+			cancel()
+			if err != nil {
+				e.logCreateLookupError(ctx, r, err)
+				return "", false
+			}
+			// An empty lookup does not prove that an earlier create failed.
+			if sb.GetSandboxId() == "" {
+				return "", false
+			}
+		}
 	} else {
 		sb, err = e.findCreatedSandbox(ctx, client, r, req)
 		if err != nil {
