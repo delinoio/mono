@@ -130,6 +130,9 @@ type Config struct {
 }
 
 func (c *Config) defaults() error {
+	if c.Logger == nil {
+		c.Logger = slog.New(slog.DiscardHandler)
+	}
 	if c.StateDir == "" {
 		return errors.New("bridge: no state directory")
 	}
@@ -144,9 +147,6 @@ func (c *Config) defaults() error {
 	}
 	if c.AgentStderr == nil {
 		c.AgentStderr = io.Discard
-	}
-	if c.Logger == nil {
-		c.Logger = slog.New(slog.DiscardHandler)
 	}
 	if c.Pins == nil {
 		p, err := pins.Load()
