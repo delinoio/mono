@@ -106,16 +106,17 @@ func (f *fakeAgent) Wait() agent.Exit {
 	return agent.Exit{Code: f.exitCode, Signal: f.exitSignal}
 }
 
-func (f *fakeAgent) Kill() {
+func (f *fakeAgent) Kill() <-chan struct{} {
 	if f.killDelay > 0 {
 		// Like a process group whose tools stop only after the escalation.
 		go func() {
 			time.Sleep(f.killDelay)
 			f.exit(-1, "killed")
 		}()
-		return
+		return f.exited
 	}
 	f.exit(-1, "terminated")
+	return f.exited
 }
 
 func (f *fakeAgent) exit(code int, signal string) {

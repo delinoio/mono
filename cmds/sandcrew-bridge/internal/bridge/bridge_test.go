@@ -1221,6 +1221,60 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 	h.checkLog()
 }
 
+type heldGroupShutdown struct {
+	agent.Process
+	started chan struct{}
+	done    <-chan struct{}
+}
+
+func (p heldGroupShutdown) Kill() <-chan struct{} {
+	p.Process.Kill()
+	close(p.started)
+	return p.done
+}
+
+func TestBridgeWaitsForGroupShutdownAfterAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	started, done := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(done) })
+	defer release()
+	h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		process := heldGroupShutdown{Process: h.agent, started: started, done: done}
+		return agent.NewACPAgent(process, agent.ACPOptions{Handler: launch.Handler}), nil
+	}
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("exit"))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("group shutdown did not start after adapter exit")
+	}
+	select {
+	case code := <-h.done:
+		h.done <- code
+		t.Fatal("the bridge returned before group shutdown completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, event := range h.events()[idle:] {
+		if event.GetAgentExited() != nil {
+			t.Fatal("the bridge reported the adapter exit before group shutdown completed")
+		}
+	}
+
+	release()
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	if exit := events[len(events)-1].GetAgentExited(); exit == nil || exit.GetExitCode() != 7 {
+		t.Fatalf("expected final agent_exited with adapter exit code 7: %v", kinds(events))
+	}
+	h.checkLog()
+}
+
 type observedAdapterExit struct {
 	agent.Process
 	exited chan struct{}
