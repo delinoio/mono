@@ -1371,3 +1371,41 @@ func testConcurrentPendingUnlinks(t *testing.T, t0 time.Time, newFixture func(*t
 		}
 	})
 }
+
+// TestLoadWithoutStatusRow separates the two causes of a missing status row.
+// An organization that still exists is treated as unlinked and blocked, and
+// the missing row is logged. A deleted organization, whose deletion removed
+// the row, returns ErrOrganizationNotFound: a gated RPC that authorized
+// before the deletion committed reports not_found, not a billing block.
+func TestLoadWithoutStatusRow(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, t0)
+	ctx := context.Background()
+	f.addOrg(t, org1)
+	f.addOrg(t, org2)
+	if _, err := f.db.Pool.Exec(ctx, "DELETE FROM organization_billing WHERE organization_id = $1", org1); err != nil {
+		t.Fatal(err)
+	}
+	st, phase, err := f.statuses.Enforced(ctx, f.db.Pool, org1)
+	if err != nil || st.Linked() || phase != billing.PhaseBlocked {
+		t.Fatalf("existing organization without a status row: status=%+v phase=%v err=%v, want unlinked and blocked", st, phase, err)
+	}
+	if !strings.Contains(f.logText(), `"msg":"billing_status_missing"`) {
+		t.Fatalf("missing status row of an existing organization not logged: %s", f.logText())
+	}
+
+	if _, err := f.db.Pool.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org2); err != nil {
+		t.Fatal(err)
+	}
+	logsBefore := f.logText()
+	if _, err := f.statuses.Load(ctx, f.db.Pool, org2); !errors.Is(err, billing.ErrOrganizationNotFound) {
+		t.Fatalf("Load of a deleted organization: %v, want ErrOrganizationNotFound", err)
+	}
+	if _, _, err := f.statuses.Enforced(ctx, f.db.Pool, org2); !errors.Is(err, billing.ErrOrganizationNotFound) {
+		t.Fatalf("Enforced of a deleted organization: %v, want ErrOrganizationNotFound", err)
+	}
+	if logs := strings.TrimPrefix(f.logText(), logsBefore); strings.Contains(logs, "billing_status_missing") {
+		t.Fatalf("deleted organization logged as a missing status row: %s", logs)
+	}
+}

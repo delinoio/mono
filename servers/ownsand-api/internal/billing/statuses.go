@@ -184,15 +184,34 @@ func (s *Statuses) Committed(ctx context.Context, changes ...Change) {
 	}
 }
 
+// ErrOrganizationNotFound is returned by Load and Enforced when neither the
+// status row nor the organization row exists: the organization was deleted
+// after the caller's authorization read its membership.
+var ErrOrganizationNotFound = errors.New("organization not found")
+
 // Load returns the cached status of an existing organization. An
 // organization without a row (none is expected) is treated as unlinked and
-// blocked from now.
+// blocked from now. When the organization row is missing too, it returns
+// ErrOrganizationNotFound.
+//
+// Gated RPCs authorize and then call Load in separate statements without an
+// organization lock, so under READ COMMITTED an organization deletion can
+// commit between the two. The deletion removes the status row with the
+// organization, and the caller must report not_found as for a deletion
+// that committed before the authorization, not a missing billing account.
 func (s *Statuses) Load(ctx context.Context, q db.Querier, orgID string) (Status, error) {
 	st, ok, err := LoadStatus(ctx, q, orgID, false)
 	if err != nil {
 		return Status{}, err
 	}
 	if !ok {
+		var exists bool
+		if err := q.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM organizations WHERE organization_id = $1)", orgID).Scan(&exists); err != nil {
+			return Status{}, err
+		}
+		if !exists {
+			return Status{}, ErrOrganizationNotFound
+		}
 		now := s.now()
 		s.logger.ErrorContext(ctx, "billing_status_missing", slog.String("organization_id", orgID))
 		return unlinkedStatus(orgID, now, 0, now), nil

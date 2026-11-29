@@ -209,6 +209,48 @@ func TestCreateRPCAfterOrganizationDeletionCommits(t *testing.T) {
 	}
 }
 
+// TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck lets the
+// RPC authorize, holds its read of the billing status row and commits the
+// organization deletion in that window. The deletion removes the status row
+// with the organization, so the billing check finds neither: the RPC must
+// report not_found as for an earlier deletion, not resource_exhausted with
+// a missing billing account.
+func TestCreateRPCWhenOrganizationDeletionCommitsBeforeBillingCheck(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range createRPCs {
+		t.Run(rpc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			f := newCreateOrgLockFixture(t, env)
+
+			holder, err := env.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holder.Rollback(ctx) }()
+			// The billing check is the first statement of the RPC that
+			// reads organization_billing, and it runs after the membership
+			// read of the authorization.
+			if _, err := holder.Exec(ctx, "LOCK TABLE organization_billing IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			rpcDone := make(chan error, 1)
+			go func() { rpcDone <- rpc.call(f) }()
+			waitForLockWaiter(t, env, "FROM organization_billing", "WHERE organization_id")
+
+			if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", f.org.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-rpcDone; testenv.Code(err) != connect.CodeNotFound {
+				t.Fatalf("%s after the deletion committed before its billing check: %v, want not_found", rpc.name, err)
+			}
+		})
+	}
+}
+
 // TestConcurrentCreateRPCAndOrganizationDeletion starts an RPC and the
 // deletion together and expects a serial outcome without a deadlock: the RPC
 // either commits first, or the deletion wins and the RPC gets not_found.
