@@ -65,7 +65,7 @@ version="6.18.64"
 sha256="020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562"
 image="debian:trixie-20261104"
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 cache="${OWNSAND_KERNEL_CACHE:-$HOME/.cache/ownsand-kernel}"
 mkdir -p "$cache"

@@ -21,7 +21,7 @@ if [ "$#" -lt 1 ]; then
 fi
 out="$1"
 size_mib="${2:-256}"
-repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
+repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
 # Keep staging beside the output so publication stays on one file system.
 stage=""
