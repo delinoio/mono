@@ -226,8 +226,8 @@ func TestCallerPauseAdoptionByEveryCaller(t *testing.T) {
 	for name, c := range map[string]*testenv.Clients{"user": stranger.OwnerClient, "api key": f.env.Clients(stranger.APIKey)} {
 		before := pauseCommands(f.agent, byMember)
 		_, err := pauseRPC(c, f.org.ID, byMember)
-		if code := connect.CodeOf(err); code != connect.CodeNotFound && code != connect.CodePermissionDenied {
-			t.Fatalf("%s of another organization: PauseSandbox = %v", name, err)
+		if connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatalf("%s of another organization: PauseSandbox = %v, want not_found", name, err)
 		}
 		// The caller's own organization does not own the sandbox either.
 		_, err = pauseRPC(c, stranger.ID, byMember)
