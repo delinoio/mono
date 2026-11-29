@@ -139,13 +139,13 @@ func TestFakeInstallationTokenExpiry(t *testing.T) {
 	}
 }
 
-func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
+func TestInstallationStateUsesAppJWT(t *testing.T) {
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
 	for _, want := range []bool{false, true, false} {
 		f.SetSuspended(1, want)
-		got, err := c.InstallationSuspended(t.Context(), 1)
-		if err != nil || got != want {
+		got, err := c.InstallationState(t.Context(), 1)
+		if err != nil || got.Suspended != want || got.Login != "acme" {
 			t.Fatalf("installation suspended = %v, error = %v, want %v", got, err, want)
 		}
 	}
@@ -173,8 +173,8 @@ func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 
 	for _, suspended := range []bool{false, true, false} {
 		f.SetSuspended(501, suspended)
-		got, err := c.InstallationSuspended(t.Context(), 501)
-		if err != nil || got != suspended {
+		got, err := c.InstallationState(t.Context(), 501)
+		if err != nil || got.Suspended != suspended || got.Login != "acme" {
 			t.Fatalf("app lookup suspended = %v, error = %v, want %v", got, err, suspended)
 		}
 		list, err := c.UserInstallations(t.Context(), token)
@@ -195,16 +195,18 @@ func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
 	}
 }
 
-func TestInstallationSuspendedRejectsUnverifiableState(t *testing.T) {
+func TestInstallationStateRejectsUnverifiableResponse(t *testing.T) {
 	_, f, _ := newClient(t)
 	for _, tc := range []struct {
 		name string
 		body string
 	}{
-		{"missing state", `{"id":1}`},
-		{"invalid timestamp", `{"id":1,"suspended_at":"invalid"}`},
-		{"invalid type", `{"id":1,"suspended_at":false}`},
-		{"wrong installation", `{"id":2,"suspended_at":null}`},
+		{"missing state", `{"id":1,"account":{"login":"acme"}}`},
+		{"invalid timestamp", `{"id":1,"account":{"login":"acme"},"suspended_at":"invalid"}`},
+		{"invalid type", `{"id":1,"account":{"login":"acme"},"suspended_at":false}`},
+		{"wrong installation", `{"id":2,"account":{"login":"acme"},"suspended_at":null}`},
+		{"missing login", `{"id":1,"account":{},"suspended_at":null}`},
+		{"blank login", `{"id":1,"account":{"login":" "},"suspended_at":null}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -214,7 +216,7 @@ func TestInstallationSuspendedRejectsUnverifiableState(t *testing.T) {
 			cfg := f.Config()
 			cfg.APIOrigin = upstream.URL
 			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
-			if _, err := c.InstallationSuspended(t.Context(), 1); err == nil {
+			if _, err := c.InstallationState(t.Context(), 1); err == nil {
 				t.Fatal("accepted unverifiable installation state")
 			}
 		})
