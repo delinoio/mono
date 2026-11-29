@@ -483,6 +483,9 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	if m.GetOffset() > math.MaxInt64-chunkSize {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid offset: the chunk end offset exceeds the maximum int64 value"))
 	}
+	if m.GetMode() > 0o7777 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid mode: must be at most 07777"))
+	}
 	key := writeKey{
 		organizationID: ds.GetOrganizationId(),
 		devSessionID:   ds.GetDevSessionId(),

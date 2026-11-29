@@ -74,6 +74,15 @@ func TestFakeWriteBinding(t *testing.T) {
 				path, offset, m, len(data), final, wantSize)
 		}
 	}
+	checkInvalidMode := func(t *testing.T, message *sandrunv1.WriteDevSessionFileRequest) {
+		t.Helper()
+		_, err := sendWrite(t, message)
+		var rpcErr *connect.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeInvalidArgument ||
+			rpcErr.Message() != "invalid mode: must be at most 07777" {
+			t.Fatalf("write error = %v, want invalid_argument: invalid mode: must be at most 07777", err)
+		}
+	}
 	checkFile := func(t *testing.T, session *sandrunv1.DevSession, path, want string) {
 		t.Helper()
 		got, err := os.ReadFile(filepath.Join(session.GetWorkspacePath(), path))
@@ -248,6 +257,78 @@ func TestFakeWriteBinding(t *testing.T) {
 		checkAbsent(t, session, changed)
 	})
 
+	t.Run("invalid modes leave write state intact", func(t *testing.T) {
+		session := newSession(t)
+
+		t.Run("initial chunk", func(t *testing.T) {
+			request := &sandrunv1.WriteDevSessionFileRequest{
+				OrganizationId: orgID,
+				DevSessionId:   session.GetDevSessionId(),
+				WriteId:        "invalid-initial-mode",
+				Path:           "rejected.txt",
+				Data:           []byte("rejected"),
+				Mode:           0o10000,
+			}
+			checkInvalidMode(t, request)
+			checkAbsent(t, session, request.GetPath())
+
+			corrected := proto.CloneOf(request)
+			corrected.Path = "corrected.txt"
+			corrected.Data = []byte("corrected")
+			corrected.Mode = 0o644
+			corrected.Final = true
+			if _, err := sendWrite(t, corrected); err != nil {
+				t.Fatal(err)
+			}
+			checkFile(t, session, corrected.GetPath(), "corrected")
+			checkAbsent(t, session, request.GetPath())
+		})
+
+		t.Run("final chunk", func(t *testing.T) {
+			const id, path = "invalid-final-mode", "pending.txt"
+			checkChunk(t, session, id, path, 0, "ab", false)
+			request := &sandrunv1.WriteDevSessionFileRequest{
+				OrganizationId: orgID,
+				DevSessionId:   session.GetDevSessionId(),
+				WriteId:        id,
+				Path:           path,
+				Offset:         2,
+				Data:           []byte("xy"),
+				Mode:           0o10644,
+				Final:          true,
+			}
+			checkInvalidMode(t, request)
+			checkAbsent(t, session, path)
+
+			corrected := proto.CloneOf(request)
+			corrected.Data = []byte("cd")
+			corrected.Mode = 0o644
+			if _, err := sendWrite(t, corrected); err != nil {
+				t.Fatal(err)
+			}
+			checkFile(t, session, path, "abcd")
+		})
+	})
+
+	t.Run("maximum mode", func(t *testing.T) {
+		session := newSession(t)
+		const id, path = "maximum-mode", "maximum.txt"
+		res, err := sendWrite(t, &sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: orgID,
+			DevSessionId:   session.GetDevSessionId(),
+			WriteId:        id,
+			Path:           path,
+			Data:           []byte("max"),
+			Mode:           0o7777,
+			Final:          true,
+		})
+		want := &sandrunv1.WriteDevSessionFileResponse{WriteId: id, Length: 3, Finished: true, SizeBytes: 3}
+		if err != nil || !proto.Equal(res.Msg, want) {
+			t.Fatalf("maximum mode write = %v, %v, want %v", res, err, want)
+		}
+		checkFile(t, session, path, "max")
+	})
+
 	t.Run("completed retry", func(t *testing.T) {
 		session := newSession(t)
 		const id, path = "retry-completed", "fixture.txt"
@@ -272,13 +353,20 @@ func TestFakeWriteBinding(t *testing.T) {
 		}
 		checkFile(t, session, path, "abcd")
 
+		t.Run("invalid mode", func(t *testing.T) {
+			retry := proto.CloneOf(final)
+			retry.Mode = 0o10644
+			checkInvalidMode(t, retry)
+			checkFile(t, session, path, "abcd")
+		})
+
 		for _, tc := range []struct {
 			name   string
 			change func(*sandrunv1.WriteDevSessionFileRequest)
 		}{
 			{"non-final", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Final = false }},
 			{"mode", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Mode = 0o600 }},
-			{"raw mode with same permissions", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Mode = 0o10644 }},
+			{"raw mode with same permissions", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Mode = 0o1644 }},
 			{"offset", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Offset = 1 }},
 			{"length", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Data = []byte("c") }},
 			{"data", func(m *sandrunv1.WriteDevSessionFileRequest) { m.Data = []byte("xy") }},
