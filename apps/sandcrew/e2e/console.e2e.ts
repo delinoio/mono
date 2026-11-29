@@ -173,6 +173,15 @@ describe("new-session form", () => {
         "I read your message: Clone the repository and run the tests",
       ),
     ).toBeVisible();
+
+    const sessionPath = await browser.evaluate(() => window.location.pathname);
+    await screen.getByRole("link", "Sessions").tap();
+    const list = screen.getByRole("list", "Sessions");
+    await expect(list.getByRole("link").first()).toHaveAttribute(
+      "href",
+      sessionPath,
+    );
+    await app.screenshot("newest-session-first");
   });
 
   test("shows the SandRun session limit message", async ({

@@ -72,6 +72,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { uuidV7 } from "../api.ts";
 import { MOCK_USER_ID } from "../auth.tsx";
+import { compareTimestamps } from "../format.ts";
 
 /**
  * An in-browser fake of the SandCrew control plane for the development
@@ -1409,9 +1410,7 @@ export function createMockTransport(
           .filter(
             (s) => req.states.length === 0 || req.states.includes(s.state),
           )
-          .sort((a, b) =>
-            Number((b.createdAt?.seconds ?? 0n) - (a.createdAt?.seconds ?? 0n)),
-          );
+          .sort((a, b) => compareTimestamps(b.createdAt, a.createdAt));
         const pageSize = Math.min(req.pageSize || 50, 200);
         const start = req.pageToken === "" ? 0 : Number(req.pageToken);
         const page = list.slice(start, start + pageSize);
