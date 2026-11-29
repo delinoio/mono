@@ -207,7 +207,7 @@ func TestInstallScript(t *testing.T) {
 			}
 		}
 		cmd := exec.Command("/bin/sh", "-c", script)
-		cmd.Env = []string{"HOME=" + home, "PATH=" + tools, "TMPDIR=" + home}
+		cmd.Env = []string{"HOME=" + home, "PATH=" + tools, "TMPDIR=" + home, "npm_config_omit=optional"}
 		out, err := cmd.CombinedOutput()
 		var exitErr *exec.ExitError
 		if err != nil && !errors.As(err, &exitErr) {
@@ -216,7 +216,9 @@ func TestInstallScript(t *testing.T) {
 		return cmd.ProcessState.ExitCode(), string(out)
 	}
 	npmChecks := `[ "$NPM_CONFIG_PREFIX" = "$HOME/.local" ] || exit 9
-[ "$3" = "@openai/codex@` + CodexVersion + `" ] || exit 8
+[ "$npm_config_omit" = optional ] || exit 9
+[ "$1" = install ] && [ "$2" = -g ] && [ "$3" = --include=optional ] || exit 8
+[ "$4" = "@openai/codex@` + CodexVersion + `" ] || exit 8
 `
 	npm := npmChecks + `printf '#!/bin/sh\n[ "$1" = "--version" ]\n' > "$HOME/.local/bin/codex"; chmod +x "$HOME/.local/bin/codex"`
 	brokenNPM := npmChecks + `printf '#!/bin/sh\nexit 1\n' > "$HOME/.local/bin/codex"; chmod +x "$HOME/.local/bin/codex"`

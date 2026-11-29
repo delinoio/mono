@@ -216,8 +216,11 @@ func TestCodexSessionLifecycle(t *testing.T) {
 		}
 	}
 	all := w.guest.all()
-	for _, want := range []string{"mkdir -p '/tmp/codex-workspace'", `npm install -g "@openai/codex@` + codex.CodexVersion + `"`,
-		"https://nodejs.org/dist/v" + codex.NodeVersion + "/$file"} {
+	for _, want := range []string{
+		"mkdir -p '/tmp/codex-workspace'",
+		`npm install -g --include=optional "@openai/codex@` + codex.CodexVersion + `"`,
+		"https://nodejs.org/dist/v" + codex.NodeVersion + "/$file",
+	} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("guest execs lack %q", want)
 		}
