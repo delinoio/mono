@@ -47,7 +47,7 @@ func (g *handoverRenewalGate) close() {
 	g.closed = true
 }
 
-func newOfflineHandoverEnv(t *testing.T, ticks <-chan time.Time) (*testenv.Env, *handoverRenewalGate) {
+func newHandoverEnv(t *testing.T, ticks <-chan time.Time) (*testenv.Env, *handoverRenewalGate) {
 	t.Helper()
 	gate := &handoverRenewalGate{blocked: make(chan struct{}, 1)}
 	env := testenv.New(t, func(o *app.Options) {
@@ -55,6 +55,45 @@ func newOfflineHandoverEnv(t *testing.T, ticks <-chan time.Time) (*testenv.Env, 
 		o.LeaseRenewTicks = ticks
 	})
 	return env, gate
+}
+
+// waitForBlockedHandoverRenewal forces a tick after release and verifies
+// that the original worker leaves the lease row free for the peer.
+func waitForBlockedHandoverRenewal(t *testing.T, env *testenv.Env, renewal *handoverRenewalGate, ticks chan<- time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case ticks <- time.Now():
+	case <-ctx.Done():
+		t.Fatal("the original lease worker did not receive the renewal tick")
+	}
+	select {
+	case <-renewal.blocked:
+	case <-ctx.Done():
+		t.Fatal("the original lease worker did not hit the renewal gate")
+	}
+	var leaseExists bool
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM instance_leases WHERE lease_name = $1)", lease.Name).Scan(&leaseExists); err != nil {
+		t.Fatalf("check for a reclaimed lease: %v", err)
+	}
+	if leaseExists {
+		t.Fatal("the original lease worker reclaimed the row before the successor started")
+	}
+	t.Log("the original worker attempted renewal after release and the lease row stayed absent")
+}
+
+func checkHandoverLeaseHolder(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var holder string
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT holder FROM instance_leases WHERE lease_name = $1", lease.Name).Scan(&holder); err != nil {
+		t.Fatalf("query the lease holder after handover: %v", err)
+	}
+	if want := env.App.Lease.InstanceID; holder != want {
+		t.Fatalf("database lease holder = %q, want %q", holder, want)
+	}
 }
 
 func runHandoverLease(t *testing.T, env *testenv.Env) (stop func()) {
@@ -114,7 +153,7 @@ func waitForOfflineLeaseSkip(t *testing.T, env *testenv.Env, deviceID string) {
 func TestOfflineWriteAfterLeaseHandover(t *testing.T) {
 	t.Parallel()
 	ticks := make(chan time.Time)
-	env, renewal := newOfflineHandoverEnv(t, ticks)
+	env, renewal := newHandoverEnv(t, ticks)
 	org := env.NewOrg("alice")
 	dev, _ := setupAgent(t, env, org, nil)
 	created, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(createReq(org.ID)))
@@ -134,26 +173,7 @@ func TestOfflineWriteAfterLeaseHandover(t *testing.T) {
 		t.Fatal("old channel did not reach the close listener")
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	select {
-	case ticks <- time.Now():
-	case <-ctx.Done():
-		t.Fatal("the original lease worker did not receive the renewal tick")
-	}
-	select {
-	case <-renewal.blocked:
-	case <-ctx.Done():
-		t.Fatal("the original lease worker did not hit the renewal gate")
-	}
-	var leaseExists bool
-	if err := env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM instance_leases WHERE lease_name = $1)", lease.Name).Scan(&leaseExists); err != nil {
-		t.Fatalf("check for a reclaimed lease: %v", err)
-	}
-	if leaseExists {
-		t.Fatal("the original lease worker reclaimed the row before the successor started")
-	}
-	t.Log("the original worker attempted renewal after release and the lease row stayed absent")
+	waitForBlockedHandoverRenewal(t, env, renewal, ticks)
 
 	successor := env.StartPeer()
 	runHandoverLease(t, successor)
@@ -183,7 +203,7 @@ func TestOfflineWriteDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 			name = "reacquisition"
 		}
 		t.Run(name, func(t *testing.T) {
-			env, renewal := newOfflineHandoverEnv(t, nil)
+			env, renewal := newHandoverEnv(t, nil)
 			org := env.NewOrg("alice")
 			dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 			env.WaitForLease()
@@ -226,7 +246,7 @@ func TestOfflineWriteDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 
 func TestOfflineWriteFromEarlierLeasePeriodAfterReacquisition(t *testing.T) {
 	t.Parallel()
-	env, renewal := newOfflineHandoverEnv(t, nil)
+	env, renewal := newHandoverEnv(t, nil)
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	env.WaitForLease()
