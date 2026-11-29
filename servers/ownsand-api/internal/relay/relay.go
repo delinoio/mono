@@ -121,6 +121,10 @@ type Conn struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 
+	// replaced is independent of the close cause because a connection can
+	// receive EOF while a replacement registers and its RPCs are still open.
+	replaced atomic.Bool
+
 	// pendingEcho coalesces echo requests while the writer is busy. It
 	// lets the receiver keep reading even when no ordinary slot is free.
 	pendingEcho chan struct{}
@@ -282,6 +286,9 @@ func (c *Conn) Err() error { return context.Cause(c.ctx) }
 
 // Close closes the connection, fails its streams and discards queued frames.
 func (c *Conn) Close(cause error) {
+	if errors.Is(cause, ErrReplaced) {
+		c.replaced.Store(true)
+	}
 	c.cancel(cause)
 	c.mu.Lock()
 	streams := c.streams
@@ -890,12 +897,24 @@ func (s *Stream) fail(err error) {
 	close(ch)
 }
 
-// Next returns the next frame from the agent. It returns the stream error
-// when the stream or connection failed, and ctx.Err() when ctx ended. wake,
-// when not nil, makes Next return (nil, nil) when it fires, for timers.
+// Replaced reports whether a newer connection replaced the stream's connection.
+func (s *Stream) Replaced() bool { return s.conn.replaced.Load() }
+
+// Next returns the next frame from the agent. Replacement takes precedence
+// over queued frames. For other failures Next drains the queue first so an
+// agent can send its terminal frame and then close its send side.
+// Next returns the stream error when the stream or connection fails, and
+// ctx.Err() when ctx ends. If wake fires, Next can return (nil, nil).
 func (s *Stream) Next(ctx context.Context, wake <-chan time.Time) (*ownsandv1.DataFrame, error) {
 	for {
 		s.mu.Lock()
+		if s.Replaced() {
+			s.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, ErrReplaced
+		}
 		if len(s.queue) > 0 {
 			f := s.queue[0]
 			s.queue[0] = nil
@@ -921,7 +940,9 @@ func (s *Stream) Next(ctx context.Context, wake <-chan time.Time) (*ownsandv1.Da
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-wake:
-			return nil, nil
+			if !s.Replaced() {
+				return nil, nil
+			}
 		}
 	}
 }
@@ -1034,6 +1055,10 @@ func (r *Registry) Register(c *Conn, current func() bool) error {
 		return ErrStaleChannel
 	}
 	old := r.conns[c.DeviceID]
+	if old != nil {
+		// Mark the old connection before new RPCs can use the replacement.
+		old.replaced.Store(true)
+	}
 	r.conns[c.DeviceID] = c
 	ch := r.changed
 	r.changed = make(chan struct{})

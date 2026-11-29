@@ -1070,3 +1070,28 @@ func TestRegistryReplacesSameGenerationConnection(t *testing.T) {
 		t.Fatal("the newer connection is not current")
 	}
 }
+
+func TestStreamNextReplacementPreemptsQueuedFrames(t *testing.T) {
+	t.Parallel()
+	registry := NewRegistry()
+	conn := NewConn(t.Context(), "device", 1, testLimits)
+	if err := registry.Register(conn, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := openStream(t, conn)
+	if err := conn.dispatch(acceptedFrame(s)); err != nil {
+		t.Fatal(err)
+	}
+	replacement := NewConn(t.Context(), conn.DeviceID, conn.Generation, testLimits)
+	if err := registry.Register(replacement, nil); err != nil {
+		t.Fatal(err)
+	}
+	if frame, err := s.Next(t.Context(), nil); frame != nil || !errors.Is(err, ErrReplaced) {
+		t.Errorf("Next = %v, %v, want only ErrReplaced", frame, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if frame, err := s.Next(ctx, nil); frame != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("Next after cancel = %v, %v, want only context.Canceled", frame, err)
+	}
+}

@@ -27,6 +27,7 @@ import (
 // only when the test releases the result.
 type writeResultCall struct {
 	env       *testenv.Env
+	agent     *testenv.FakeAgent
 	relay     *testenv.FakeRelay
 	grant     string
 	stream    uint64
@@ -66,7 +67,7 @@ func startWriteCall(t *testing.T, deadline time.Duration, initialCredit int64, o
 	org, agent, sandboxID := runningSandbox(t, env)
 	writeID, _ := uuidv7.NewString()
 	c := &writeResultCall{
-		env: env, deadline: deadline, sandboxID: sandboxID, writeID: writeID,
+		env: env, agent: agent, deadline: deadline, sandboxID: sandboxID, writeID: writeID,
 		release: make(chan struct{}), callbackEntered: make(chan struct{}), callbackStopped: make(chan struct{}),
 		done: make(chan error, 1), resp: make(chan *ownsandv1.WriteFileResponse, 1),
 	}
