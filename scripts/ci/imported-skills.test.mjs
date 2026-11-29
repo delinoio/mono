@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildManifest,
   LockFile,
@@ -350,6 +350,48 @@ test("a missing lock file and a missing manifest are reported", (t) => {
   assert.deepEqual(kinds(f.root), [ProblemKind.ManifestMissing]);
   f.remove(LockFile);
   assert.deepEqual(kinds(f.root), [ProblemKind.LockMissing]);
+});
+
+test("the CLI reports the same missing lock through a symlinked script path", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "imported-skills-cli-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = join(root, "ci");
+  symlinkSync(
+    dirname(script),
+    link,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const options = { encoding: "utf8" };
+  const direct = spawnSync(process.execPath, [script, "--root", root], options);
+  const linked = spawnSync(
+    process.execPath,
+    [join(link, "imported-skills.mjs"), "--root", root],
+    options,
+  );
+
+  assert.equal(direct.status, 1, direct.stderr);
+  assert.equal(direct.stdout, "");
+  assert.match(direct.stderr, /^imported_skills_problem kind=lock-missing /u);
+  assert.equal(linked.status, direct.status, linked.stderr);
+  assert.equal(linked.stdout, direct.stdout);
+  assert.equal(linked.stderr, direct.stderr);
+});
+
+test("importing the verifier does not run the CLI", () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      "await import(process.argv[1]);",
+      pathToFileURL(script).href,
+    ],
+    { encoding: "utf8" },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "");
 });
 
 test("the check never writes the lock file or the manifest", (t) => {
