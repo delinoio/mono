@@ -205,6 +205,53 @@ func TestFileWriteMode(t *testing.T) {
 	}
 }
 
+func TestFileWriteConfirmation(t *testing.T) {
+	const path = "/tmp/upload"
+	const contents = "uploaded bytes"
+	for _, tc := range []struct {
+		name       string
+		format     string
+		failStderr bool
+		wantCode   int
+	}{
+		{name: "failed text confirmation", format: "text", failStderr: true, wantCode: ExitError},
+		{name: "text confirmation", format: "text", wantCode: ExitOK},
+		{name: "JSON result", format: "json", failStderr: true, wantCode: ExitOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			r.stdin = contents
+			var stdout, stderr bytes.Buffer
+			var errWriter io.Writer = &stderr
+			if tc.failStderr {
+				errWriter = &failingWriter{err: errDiskFull}
+			}
+
+			code := r.runWriters(&stdout, errWriter, "file", "write", r.f.sb, path, "--format", tc.format)
+			if code != tc.wantCode {
+				t.Errorf("exit %d, want %d", code, tc.wantCode)
+			}
+			r.f.mu.Lock()
+			writes, stored := r.f.writes, string(r.f.files[path])
+			r.f.mu.Unlock()
+			if writes != 1 || stored != contents {
+				t.Errorf("relay received %d writes and stored %q, want one write with %q", writes, stored, contents)
+			}
+
+			var wantStdout, wantStderr string
+			switch tc.name {
+			case "text confirmation":
+				wantStderr = fmt.Sprintf("Wrote %d bytes.\n", len(contents))
+			case "JSON result":
+				wantStdout = fmt.Sprintf("{\"sandbox_id\":%q,\"size_bytes\":%d}\n", r.f.sb, len(contents))
+			}
+			if stdout.String() != wantStdout || stderr.String() != wantStderr {
+				t.Errorf("stdout %q, stderr %q, want stdout %q, stderr %q", stdout.String(), stderr.String(), wantStdout, wantStderr)
+			}
+		})
+	}
+}
+
 // TestRootHelpPrintsUsage checks that every form of the root help prints the
 // full command usage on standard output and exits with 0, also when the
 // help flag comes before the command (the root flag set reads it there).
