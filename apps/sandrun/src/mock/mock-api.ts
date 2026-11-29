@@ -831,13 +831,13 @@ function seed(
 }
 
 function listPageSize(pageSize: number): number {
-  if (pageSize < 0 || pageSize > 200) {
+  if (pageSize < 0) {
     throw new ConnectError(
-      "page_size must be at most 200",
+      "page_size must not be negative",
       Code.InvalidArgument,
     );
   }
-  return pageSize === 0 ? 50 : pageSize;
+  return pageSize === 0 ? 50 : Math.min(pageSize, 200);
 }
 
 /** Serves one page of a list with numeric offsets as page tokens. */
@@ -1328,7 +1328,8 @@ export function createMockTransport(
       },
       listMembers(req) {
         const { org } = membership(req.organizationId);
-        const p = page(org.members, req);
+        // A full page can be followed by an empty terminal page.
+        const { items: members, nextPageToken } = page(org.members, req, true);
         if (
           req.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
@@ -1338,13 +1339,7 @@ export function createMockTransport(
           failAcmeContinuation = false;
           throw new ConnectError("mock member page failure", Code.Internal);
         }
-        // Like ListMembers on the server, a full page can be followed by an
-        // empty terminal page.
-        const nextPageToken =
-          p.items.length === (req.pageSize || 50)
-            ? String(Number(req.pageToken) + p.items.length)
-            : "";
-        return { members: p.items, nextPageToken };
+        return { members, nextPageToken };
       },
       updateMemberRole(req) {
         const { org, role } = membership(req.organizationId);

@@ -1302,6 +1302,9 @@ describe("organization member pagination", () => {
       screen.getByText("Some members are not shown yet."),
     ).toBeVisible();
     await screen.getByRole("button", "Try again").tap();
+    await expect(
+      screen.getByText("Some members are not shown yet."),
+    ).toBeHidden();
 
     const picker = screen.getByRole("combobox", "New owner");
     await picker.tap();
