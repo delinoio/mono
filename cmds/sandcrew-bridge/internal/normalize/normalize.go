@@ -110,6 +110,9 @@ func SessionUpdate(raw json.RawMessage) (Update, error) {
 		if err := json.Unmarshal(raw, &update); err != nil {
 			return Update{}, fmt.Errorf("normalize: config_option_update: %w", err)
 		}
+		if update.ConfigOptions == nil {
+			return Update{}, errors.New("normalize: config_option_update requires a configOptions array")
+		}
 		options, err := ConfigOptions(update.ConfigOptions)
 		if err != nil {
 			return Update{}, err

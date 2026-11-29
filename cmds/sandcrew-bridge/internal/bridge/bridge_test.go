@@ -725,6 +725,53 @@ func TestModeAndConfigOptionChanges(t *testing.T) {
 	h.checkLog()
 }
 
+func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	last := h.waitIdle()
+	for _, update := range []map[string]any{
+		{"sessionUpdate": "config_option_update"},
+		{"sessionUpdate": "config_option_update", "configOptions": nil},
+		{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}},
+	} {
+		h.agent.update(update)
+		failed := h.waitKind(last+1, "bridge_error")
+		events := h.events()
+		if got := kinds(events[last+1 : failed+1]); !slices.Equal(got, []string{"bridge_error"}) {
+			t.Fatalf("events after %v: %v", update, got)
+		}
+		if got := events[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("error kind after %v: %s", update, got)
+		}
+
+		input := h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetConfigOption{SetConfigOption: &sandcrewv1.SetConfigOptionInput{
+			ConfigOptionId: "fast", ValueId: "true",
+		}}})
+		accepted := h.waitAccepted(failed+1, input)
+		last = h.waitKind(accepted+1, "config_options")
+		_, _, _, setOptions, _ := h.agent.snapshot()
+		if request := setOptions[len(setOptions)-1]; request["type"] != "boolean" || request["value"] != true {
+			t.Fatalf("set_config_option after %v: %v", update, request)
+		}
+	}
+
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{}})
+	cleared := h.waitKind(last+1, "config_options")
+	if got := h.events()[cleared].GetConfigOptions().GetOptions(); len(got) != 0 {
+		t.Fatalf("options after empty update: %v", got)
+	}
+
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": h.agent.configOptions()})
+	restored := h.waitKind(cleared+1, "config_options")
+	options := h.events()[restored].GetConfigOptions().GetOptions()
+	if len(options) != 2 || options[1].GetConfigOptionId() != "fast" || options[1].GetCurrentValueId() != "true" {
+		t.Fatalf("options after valid update: %v", options)
+	}
+	h.checkLog()
+}
+
 func TestRejectedPermissionModeSwitchKeepsTheMode(t *testing.T) {
 	h := newHarness(t)
 	h.agent.rejectModes = []string{"default"}
