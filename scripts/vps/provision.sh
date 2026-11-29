@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Prepares the shared DigitalOcean Droplet that runs every server under
-# `servers/`. Run it once as root on a new Ubuntu 24.04 LTS Droplet, and
+# Prepares the shared VPS that runs every server under
+# `servers/`. Run it once as root on a new Ubuntu 24.04 LTS VPS, and
 # again after a change to this script; every step can run more than once.
 #
 #   provision.sh <deploy-public-key-file> <acme-email>
@@ -24,7 +24,7 @@
 #     script. Caddy terminates TLS for every server host name with
 #     automatic Let's Encrypt certificates.
 #
-# It does not configure the DigitalOcean Cloud Firewall, the registry login
+# It does not configure the inbound firewall, the registry login
 # or the server env files; docs/repository-workflow-contract.md lists those
 # steps.
 set -euo pipefail
@@ -123,7 +123,7 @@ install -d -m 0755 -o "$deploy_user" -g "$deploy_user" "$root" "$root/state"
 # Server env files hold secrets.
 install -d -m 0700 -o "$deploy_user" -g "$deploy_user" "$root/env"
 proxy_lock="$root/state/.proxy.lock"
-proxy_lock_timeout="${DROPLET_PROXY_LOCK_TIMEOUT:-${DROPLET_LOCK_TIMEOUT:-600}}"
+proxy_lock_timeout="${VPS_PROXY_LOCK_TIMEOUT:-${VPS_LOCK_TIMEOUT:-600}}"
 log "Acquire the Caddy proxy lock"
 # Create the lock as the deploy user so its first open works even when root
 # provisions with a restrictive umask. Preserve the inode on every rerun.
@@ -154,7 +154,7 @@ caddyfile="{
 	email $acme_email
 }
 
-# One route file per server, written by scripts/ci/droplet-deploy.sh.
+# One route file per server, written by scripts/ci/vps-deploy.sh.
 import sites/*.caddy"
 printf '%s\n' "$caddyfile" > "$root/caddy/Caddyfile"
 chown "$deploy_user:$deploy_user" "$root/caddy/Caddyfile"
@@ -179,4 +179,4 @@ log "Start the Caddy reverse proxy"
 "$(dirname "${BASH_SOURCE[0]}")/start-caddy.sh" "$caddy_image" "$root" "$network"
 exec {proxy_lock_fd}>&-
 
-log "Done. Next: log in to the registry as $deploy_user, create the server env files and configure the Cloud Firewall."
+log "Done. Next: log in to the registry as $deploy_user, create the server env files and configure the inbound firewall."

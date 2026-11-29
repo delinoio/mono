@@ -797,6 +797,62 @@ describe("exec helper", () => {
     });
   });
 
+  test.each([
+    {
+      phase: "initial",
+      initial: [],
+      diagnostic: "protocol error: missing EndStreamResponse",
+      expectedMessage: "protocol error: missing EndStreamResponse",
+      backoff: [],
+    },
+    {
+      phase: "attach",
+      initial: [
+        started,
+        out(0, "abc"),
+        err(0, "de"),
+        new ConnectError("relay restarting", Code.Unavailable),
+      ],
+      diagnostic:
+        "protocol error: missing EndStreamResponse for sandrun_personal_key",
+      expectedMessage:
+        "protocol error: missing EndStreamResponse for [redacted]",
+      backoff: [1_000],
+    },
+  ])(
+    "stops on a terminal wire status in the $phase stream",
+    async ({ phase, initial, diagnostic, expectedMessage, backoff }) => {
+      const terminal = new ConnectError(diagnostic, Code.FailedPrecondition);
+      const { server, execs, attachRequests } =
+        phase === "initial"
+          ? execServer([terminal], [])
+          : execServer(initial, [[terminal]]);
+      const clock = new RecordingClock();
+      const error = await client(server.fetch, clock)
+        .runDevSessionExec({ ...execInput, execId: EXEC })
+        .catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error).toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: expectedMessage,
+      });
+      expect(execs).toHaveLength(1);
+      expect(attachRequests).toEqual(
+        phase === "initial"
+          ? []
+          : [
+              expect.objectContaining({
+                execId: EXEC,
+                stdoutOffset: 3n,
+                stderrOffset: 2n,
+              }),
+            ],
+      );
+      expect(clock.sleeps).toEqual(backoff);
+    },
+  );
+
   test("never sends ExecDevSession twice and ends with its error when the command never started", async () => {
     const { server, execs, attachRequests } = execServer(
       [new ConnectError("overloaded", Code.Unavailable)],

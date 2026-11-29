@@ -31,6 +31,12 @@ func (s *Service) ReconcileStateReportForTest(ctx context.Context, deviceID stri
 // from using.
 func (s *Service) WatcherCount() int { return s.watch.count() }
 
+// WatchSandboxForTest subscribes directly so a test can observe a wakeup
+// without creating a delete intent.
+func (s *Service) WatchSandboxForTest(id string) (<-chan struct{}, func()) {
+	return s.watch.watch(id)
+}
+
 // SetAfterConfigLimitsReadForTest sets a hook that runs after a configuration
 // send read the device limits and before it queues the message; nil removes
 // it. A test pauses a sender there to open the window between the read and the

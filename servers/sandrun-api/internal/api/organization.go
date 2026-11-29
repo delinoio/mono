@@ -330,6 +330,13 @@ func (h OrganizationHandler) UpdateOrganizationSettings(ctx context.Context, req
 		if err != nil {
 			return err
 		}
+		// The initial authorization avoids queueing callers who lack access.
+		// Recheck after acquiring the organization lock so a concurrent role
+		// change or membership removal takes effect before the setting write.
+		c, err = h.Authorize(ctx, tx, c.OrganizationID, authz.ActionManageSettings)
+		if err != nil {
+			return err
+		}
 		// Lowering the limit ends no existing dev session; the dev session
 		// layer checks it only in CreateDevSession.
 		if !equalOptional(oldMax, newMax) {

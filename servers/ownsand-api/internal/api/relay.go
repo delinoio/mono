@@ -461,10 +461,10 @@ type streamEvents struct {
 // onWritten, when set, receives the bytes of the frame on the agent
 // connection once the relay wrote it. A positive acceptance window makes
 // sendRequest wait for the connection writer. The request deadline then
-// covers the wait behind a blocked writer, and the writer starts the
-// acceptance window after it sends the frame. For a unary write, which has no
-// acceptance window, sendRequest also returns when the agent ends the stream
-// so the handler can read the terminal frame.
+// covers the wait behind a blocked writer. The writer starts the acceptance
+// window if the transport send succeeds before that deadline. For a unary
+// write, sendRequest also returns when the agent ends the stream so the
+// handler can read the terminal frame.
 func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.DataFrame, deadline time.Time, onWritten func(int64), acceptance time.Duration) error {
 	rctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -472,7 +472,13 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 	if acceptance > 0 {
 		err = c.stream.SendConfirmed(rctx, f, onWritten, acceptance)
 	} else {
-		err = c.stream.SendWriteRequest(rctx, f, onWritten)
+		var onDone func()
+		// The relay writer can account for a queued WriteFile after the RPC
+		// ends. Give the frame its own registration before queue admission.
+		if onWritten != nil {
+			onDone = p.S.enterUsage()
+		}
+		err = c.stream.SendWriteRequest(rctx, f, onWritten, onDone)
 	}
 	if err != nil {
 		if errors.Is(err, relay.ErrConnClosed) {
@@ -768,7 +774,7 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	cctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	// Relay egress toward the agent: the WriteFile request frame leaves the
-	// Droplet on the agent's relay connection.
+	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
 	egress := func(n int64) { h.S.recordUsage(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, n) }
 	if err := h.sendRequest(cctx, c, datapath.MustNewFrame(0, "", m), deadline, egress, 0); err != nil {

@@ -3,7 +3,9 @@
 package ownsandfake_test
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,79 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) {
+	return f(p)
+}
+
+func TestReadFileCountsBytesAcceptedBeforeWriterError(t *testing.T) {
+	t.Parallel()
+
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	const startOffset = 4
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("0123456789"), 110)
+	fake.SetFile(org, sb.GetSandboxId(), path, data)
+
+	writeErr := errors.New("writer full")
+	for _, tc := range []struct {
+		name       string
+		failOnCall int
+		count      int
+		wantOffset int64
+	}{
+		{name: "first chunk partial", failOnCall: 1, count: 2, wantOffset: 6},
+		{name: "second chunk partial", failOnCall: 2, count: 3, wantOffset: 1007},
+		{name: "second chunk zero", failOnCall: 2, wantOffset: 1004},
+		{name: "second chunk negative count", failOnCall: 2, count: -1, wantOffset: 1004},
+		{name: "first chunk excessive count", failOnCall: 1, count: 1001, wantOffset: 1004},
+		{name: "complete read", wantOffset: 1100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			var dst io.Writer = &buf
+			var wantErr error
+			calls := 0
+			if tc.failOnCall > 0 {
+				wantErr = writeErr
+				dst = writerFunc(func(p []byte) (int, error) {
+					calls++
+					if calls == tc.failOnCall {
+						buf.Write(p[:min(max(tc.count, 0), len(p))])
+						return tc.count, writeErr
+					}
+					return buf.Write(p)
+				})
+			}
+
+			offset, err := client.ReadFile(t.Context(), sb.GetSandboxId(), ownsand.FileReadParams{
+				ReadID: api.NewID(),
+				Path:   path,
+				Offset: startOffset,
+			}, dst)
+			if offset != tc.wantOffset || err != wantErr {
+				t.Errorf("ReadFile = (%d, %v), want (%d, %v)", offset, err, tc.wantOffset, wantErr)
+			}
+			if tc.failOnCall > 0 && calls != tc.failOnCall {
+				t.Errorf("writer calls = %d, want %d", calls, tc.failOnCall)
+			}
+			if !bytes.Equal(buf.Bytes(), data[startOffset:tc.wantOffset]) {
+				t.Errorf("writer did not receive the expected file prefix [%d:%d]", startOffset, tc.wantOffset)
+			}
+		})
+	}
+}
 
 func TestActiveWritePathBinding(t *testing.T) {
 	t.Parallel()

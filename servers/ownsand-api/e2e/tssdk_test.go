@@ -4,18 +4,22 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/internal/procgroup"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -55,7 +59,18 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 }
 
 func runTypeScriptSDKCommand(cmd *exec.Cmd) ([]byte, error) {
-	// A descendant can keep the output pipe open after pnpm is killed.
+	if runtime.GOOS != "windows" {
+		procgroup.Set(cmd)
+		cmd.Cancel = func() error {
+			err := procgroup.Signal(cmd.Process, syscall.SIGKILL)
+			if errors.Is(err, syscall.ESRCH) {
+				// Preserve the normal exit result if the group already exited.
+				return os.ErrProcessDone
+			}
+			return err
+		}
+	}
+	// Bound draining even if a descendant still holds an output pipe.
 	cmd.WaitDelay = typeScriptSDKPipeDrainDelay
 	return cmd.CombinedOutput()
 }

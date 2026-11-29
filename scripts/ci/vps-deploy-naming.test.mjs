@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Fixtures for the container name and network alias that `droplet-deploy.sh`
+// Fixtures for the container name and network alias that `vps-deploy.sh`
 // gives to every replacement. Unlike the stub in `deploy-scripts.test.mjs`,
 // the `docker` stub here keeps the containers between invocations and rejects
 // a duplicate container name like Docker does, so a test can run deployments
@@ -22,8 +22,8 @@ import test from "node:test";
 import { deadlineSkipReason } from "./fixture-deadline.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const dropletDeploy = join(root, "scripts/ci/droplet-deploy.sh");
-const script = readFileSync(dropletDeploy, "utf8");
+const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
+const script = readFileSync(vpsDeploy, "utf8");
 
 // The script needs Bash 4.4 or newer and util-linux `flock`; macOS ships
 // Bash 3.2, and Windows has neither.
@@ -50,7 +50,7 @@ function skipReason() {
 const skip = skipReason();
 
 const digestImage = (char) =>
-  `registry.digitalocean.com/delino/api@sha256:${char.repeat(64)}`;
+  `ghcr.io/delinoio/mono/api@sha256:${char.repeat(64)}`;
 const image = digestImage("e");
 const olderImage = digestImage("c");
 const oldestImage = digestImage("b");
@@ -62,7 +62,7 @@ const udpPorts = "3478,5349";
 const dnsLabel = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function scratch(t) {
-  const dir = mkdtempSync(join(tmpdir(), "droplet-naming-"));
+  const dir = mkdtempSync(join(tmpdir(), "vps-naming-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -119,11 +119,12 @@ case "$1" in
     echo "new$count $name $service \${args[\${#args[@]}-1]}" >> "$containers"
     echo "new$count" ;;
   exec)
+    active="$STUB_DIR/active-caddy.json"
     if [[ "$2" == -i ]]; then
-      cat > /dev/null
+      cat > "$active"
       printf '%s' 200
     elif [[ "$3" == caddy && "$4" == adapt ]]; then
-      awk '/^[a-z0-9.-]+ [{]$/ { host = $1 } /reverse_proxy / { print host, $2 }' "$DROPLET_ROOT"/caddy/sites/*.caddy |
+      awk '/^[a-z0-9.-]+ [{]$/ { host = $1 } /reverse_proxy / { print host, $2 }' "$VPS_ROOT"/caddy/sites/*.caddy |
         python3 -c '
 import json
 import sys
@@ -136,7 +137,10 @@ for line in sys.stdin:
 print(json.dumps({"apps": {"http": {"servers": {"srv0": {"routes": routes}}}}}))
 '
     else
-      printf '%s' '"/config/ abcd"'
+      cat "$active"
+      if [[ "$*" == *'%header{etag}'* ]]; then
+        printf '\\n%s' '"/config/ abcd"'
+      fi
     fi ;;
   rm)
     force=""; target="$2"
@@ -149,7 +153,7 @@ print(json.dumps({"apps": {"http": {"servers": {"srv0": {"routes": routes}}}}}))
   logs) echo "server log line" ;;
 esac`;
 
-// Prepares a Droplet root with the env files of `services` and an optional
+// Prepares a VPS root with the env files of `services` and an optional
 // serving container, route and state for `api`.
 function setup(t, { services = ["api"], serving = false, route, state } = {}) {
   const dir = scratch(t);
@@ -161,6 +165,7 @@ function setup(t, { services = ["api"], serving = false, route, state } = {}) {
   mkdirSync(join(deployRoot, "state"), { recursive: true });
   writeFileSync(join(dir, "calls.log"), "");
   writeFileSync(join(dir, "containers"), "");
+  writeFileSync(join(dir, "active-caddy.json"), "{}");
   for (const service of services) {
     writeFileSync(
       join(deployRoot, "env", `${service}.env`),
@@ -223,14 +228,14 @@ function deploy(
     ...process.env,
     PATH: `${s.bin}${delimiter}${process.env.PATH}`,
     STUB_DIR: s.dir,
-    DROPLET_ROOT: s.deployRoot,
-    DROPLET_HEALTH_TIMEOUT: "3",
+    VPS_ROOT: s.deployRoot,
+    VPS_HEALTH_TIMEOUT: "3",
     ...env,
   };
   if (idSource === null) {
-    delete spawnEnv.DROPLET_ID_SOURCE;
+    delete spawnEnv.VPS_ID_SOURCE;
   } else {
-    spawnEnv.DROPLET_ID_SOURCE = idSource ?? source;
+    spawnEnv.VPS_ID_SOURCE = idSource ?? source;
   }
   const result = spawnSync(
     "bash",

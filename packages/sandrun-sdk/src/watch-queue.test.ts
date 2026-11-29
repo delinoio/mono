@@ -206,46 +206,52 @@ describe("watchQueue", () => {
     ]);
   });
 
-  test("redacts an echoed normalized token from a terminal stream status", async () => {
-    const server = fakeServer((router) => {
-      router.service(WorkService, {
-        async *watchQueue(_req, ctx) {
-          yield { event: { case: "snapshotComplete", value: {} } };
-          const auth = ctx.requestHeader.get("authorization");
-          throw new ConnectError(
-            `no access with ${auth}`,
-            Code.PermissionDenied,
-            {
-              "x-sandrun-test": "rejected",
-            },
-          );
-        },
+  test.each(["no access", "protocol error: missing EndStreamResponse"])(
+    "stops on a terminal wire status with diagnostic %s",
+    async (diagnostic) => {
+      const server = fakeServer((router) => {
+        router.service(WorkService, {
+          async *watchQueue(_req, ctx) {
+            yield { event: { case: "snapshotComplete", value: {} } };
+            const auth = ctx.requestHeader.get("authorization");
+            throw new ConnectError(
+              `${diagnostic} with ${auth}`,
+              Code.PermissionDenied,
+              {
+                "x-sandrun-test": "rejected",
+              },
+            );
+          },
+        });
       });
-    });
-    const client = new SandRunClient({
-      origin: FAKE_ORIGIN,
-      fetch: server.fetch,
-      token: "secret-access-token\r\n",
-      clock: new RecordingClock(),
-    });
-    const stream = client.watchQueue({ organizationId: ORG });
-    expect((await stream.next()).value).toEqual({
-      kind: WatchQueueEventKind.SnapshotComplete,
-    });
-    const error = (await stream
-      .next()
-      .catch((e: unknown) => e)) as ConnectError;
-    expect(server.calls[0]?.headers.get("authorization")).toBe(
-      "Bearer secret-access-token",
-    );
-    expect(error).toBeInstanceOf(ConnectError);
-    expect(error.code).toBe(Code.PermissionDenied);
-    expect(error.metadata.get("x-sandrun-test")).toBe("rejected");
-    expect(error.message).toBe(
-      "[permission_denied] no access with Bearer [redacted]",
-    );
-    expect(error.rawMessage).toBe("no access with Bearer [redacted]");
-  });
+      const clock = new RecordingClock();
+      const client = new SandRunClient({
+        origin: FAKE_ORIGIN,
+        fetch: server.fetch,
+        token: "secret-access-token\r\n",
+        clock,
+      });
+      const stream = client.watchQueue({ organizationId: ORG });
+      expect((await stream.next()).value).toEqual({
+        kind: WatchQueueEventKind.SnapshotComplete,
+      });
+      const error = (await stream
+        .next()
+        .catch((e: unknown) => e)) as ConnectError;
+      expect(server.calls[0]?.headers.get("authorization")).toBe(
+        "Bearer secret-access-token",
+      );
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(error.metadata.get("x-sandrun-test")).toBe("rejected");
+      expect(error.message).toBe(
+        `[permission_denied] ${diagnostic} with Bearer [redacted]`,
+      );
+      expect(error.rawMessage).toBe(`${diagnostic} with Bearer [redacted]`);
+      expect(server.callsOf("WatchQueue")).toHaveLength(1);
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
 
   test("redacts the retained cause of a stream body read error", async () => {
     const client = new SandRunClient({

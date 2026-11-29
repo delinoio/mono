@@ -179,8 +179,8 @@ test("every shared fixture input selects tests", async (t) => {
     "rstack.config.ts",
     "lefthook.yml",
     "scripts/install-git-hooks.mjs",
-    "scripts/droplet/start-caddy.sh",
-    "scripts/droplet/configure-docker-logs.sh",
+    "scripts/vps/start-caddy.sh",
+    "scripts/vps/configure-docker-logs.sh",
     "scripts/protos.sh",
     "skills-lock.json",
     ".agents/skills/postgres/SKILL.md",
@@ -205,11 +205,11 @@ test("every shared fixture input selects tests", async (t) => {
   }
 });
 
-test("Droplet validation selects fixtures for provisioning inputs", async (t) => {
+test("VPS validation selects fixtures for provisioning inputs", async (t) => {
   for (const [path, selected] of [
-    ["scripts/droplet/provision.sh", true],
-    ["scripts/droplet/configure-docker-logs.sh", true],
-    ["scripts/droplet/start-caddy.sh", true],
+    ["scripts/vps/provision.sh", true],
+    ["scripts/vps/configure-docker-logs.sh", true],
+    ["scripts/vps/start-caddy.sh", true],
     ["assets/image.svg", false],
   ]) {
     await t.test(path, (t) => {
@@ -634,7 +634,7 @@ test("release file selection ignores files that no release declares", async (t) 
   });
   await t.test("a file that only a non-release package declares", (t) => {
     const f = fixture(t);
-    writeReleasePackage(f, { target: "droplet" });
+    writeReleasePackage(f, { target: "vps" });
     const base = f.commit();
     f.write("cmds/ownsand-agent/entitlements.plist", "changed\n");
     assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);

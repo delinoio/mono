@@ -5,7 +5,7 @@
 # `LICENSE`, the Go toolchain license as `GO-LICENSE` and the license files of
 # the linked third-party Go modules as `THIRD-PARTY-LICENSES.txt`, like
 # accounts-api.
-# The `deploy` field of package.json makes the Droplet deployment publish UDP
+# The `deploy` field of package.json makes the VPS deployment publish UDP
 # port 3478 for STUN and proxy h2c to the container (see
 # docs/servers-ownsand-api-foundation.md, Runtime and Language).
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

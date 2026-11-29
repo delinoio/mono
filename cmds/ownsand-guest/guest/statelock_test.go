@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,7 +20,9 @@ const forkReleaseWait = 5 * time.Second
 // newAfterRelease starts a server on a state directory that an earlier server
 // may just have released.
 //
-// Workaround: the tests of this package run in parallel, and some of them run
+// Windows tests require the first replacement attempt to succeed.
+//
+// Workaround: on Unix, the tests of this package run in parallel, and some of them run
 // commands, which forks the test process. Until the child calls exec, it holds
 // a copy of every open file descriptor of the process, including the state
 // directory lock of a server that another test closes at that moment. The
@@ -33,6 +36,9 @@ const forkReleaseWait = 5 * time.Second
 // directly. Remove it when the tests that run commands no longer run in
 // parallel with the tests that restart a server.
 func newAfterRelease(cfg Config) (*Server, error) {
+	if runtime.GOOS == "windows" {
+		return New(cfg)
+	}
 	syscall.ForkLock.RLock()
 	syscall.ForkLock.RUnlock()
 	deadline := time.Now().Add(forkReleaseWait)
