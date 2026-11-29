@@ -510,6 +510,8 @@ describe("new-session form", () => {
     await app.screenshot("chat-starting-options");
     await browser.keyboard.press("Escape");
 
+    // The backdrop intercepts clicks until the dialog's exit transition ends.
+    await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
     const sessionPath = await browser.evaluate(() => window.location.pathname);
     await screen.getByRole("link", "Sessions").tap();
     const list = screen.getByRole("list", "Sessions");
