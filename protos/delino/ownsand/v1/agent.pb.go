@@ -3280,7 +3280,7 @@ func (*AgentCommandResult_FenceResume) isAgentCommandResult_Result() {}
 // Sent when the channel opens and after each change.
 type AgentConfiguration struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// For example `stun:ownsand.api.delino.io:3478`.
+	// For example `stun:ownsand-relay.api.delino.io:3478`.
 	StunUrls      []string      `protobuf:"bytes,1,rep,name=stun_urls,json=stunUrls,proto3" json:"stun_urls,omitempty"`
 	Limits        *DeviceLimits `protobuf:"bytes,2,opt,name=limits,proto3" json:"limits,omitempty"`
 	unknownFields protoimpl.UnknownFields

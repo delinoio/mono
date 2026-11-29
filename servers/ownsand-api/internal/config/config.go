@@ -35,6 +35,7 @@ const (
 	EnvAllowDirectClientAddress = "ALLOW_DIRECT_CLIENT_ADDRESS"
 	EnvRunMigrations            = "RUN_MIGRATIONS"
 	EnvSTUNURLs                 = "STUN_URLS"
+	EnvRelayOrigin              = "RELAY_ORIGIN"
 	EnvR2Endpoint               = "R2_ENDPOINT"
 	EnvR2Bucket                 = "R2_BUCKET"
 	EnvR2AccessKeyID            = "R2_ACCESS_KEY_ID"
@@ -60,7 +61,9 @@ const (
 	// DefaultCORSOrigin is the production console origin.
 	DefaultCORSOrigin = "https://ownsand.delino.io"
 	// DefaultSTUNURL is the production STUN URL that callers and agents get.
-	DefaultSTUNURL = "stun:ownsand.api.delino.io:3478"
+	// It names the relay host, because STUN needs the VPS address and the
+	// API host can be behind an HTTP proxy.
+	DefaultSTUNURL = "stun:ownsand-relay.api.delino.io:3478"
 	// DefaultSTUNAddr is the UDP listen address of the STUN service.
 	DefaultSTUNAddr = "127.0.0.1:13478"
 	// DefaultSTUNRateBytesPerSecond and DefaultSTUNRateBurstBytes are the
@@ -216,6 +219,11 @@ type Config struct {
 
 	// STUNURLs are the STUN server URLs for callers and agents.
 	STUNURLs []string
+	// RelayOrigin is the origin of the relay host (for example
+	// https://ownsand-relay.api.delino.io) that AuthorizeRelay sends to
+	// callers, in the form that weborigin.Canonical returns. Empty: callers
+	// send relay requests to the origin that they call for AuthorizeRelay.
+	RelayOrigin string
 
 	R2                    R2
 	SnapshotPartSizeBytes int64
@@ -360,6 +368,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must list stun: URLs with a host", EnvSTUNURLs)
 		}
 	}
+	if v := get(EnvRelayOrigin); v != "" {
+		origin, ok := parseRelayOrigin(v)
+		if !ok {
+			return Config{}, fmt.Errorf("%s must be an origin such as https://ownsand-relay.api.delino.io", EnvRelayOrigin)
+		}
+		cfg.RelayOrigin = origin
+	}
 	cfg.R2 = R2{
 		Endpoint:        get(EnvR2Endpoint),
 		Bucket:          get(EnvR2Bucket),
@@ -488,6 +503,21 @@ func validateURL(name, value string) error {
 		return fmt.Errorf("%s must be an http or https URL", name)
 	}
 	return nil
+}
+
+// parseRelayOrigin returns the canonical form of an http or https origin
+// with a host, an optional port and at most a single "/" path. It rejects
+// user information, a query and a fragment, because callers append the
+// RelayService paths to the origin and send their credential to it.
+func parseRelayOrigin(v string) (string, bool) {
+	u, err := url.Parse(v)
+	if err != nil || !validHTTPURL(u) || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" ||
+		// A bare "?" leaves u.RawQuery empty and only sets u.ForceQuery, and
+		// a bare "#" leaves u.Fragment empty, so check both too.
+		u.ForceQuery || u.User != nil || u.Fragment != "" || strings.ContainsAny(v, "?#") {
+		return "", false
+	}
+	return weborigin.Canonical(u)
 }
 
 func validHTTPURL(u *url.URL) bool {

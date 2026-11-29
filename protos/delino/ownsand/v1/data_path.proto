@@ -24,7 +24,7 @@ service DataPathService {
 }
 
 message IceServer {
-  // For example `stun:ownsand.api.delino.io:3478`.
+  // For example `stun:ownsand-relay.api.delino.io:3478`.
   repeated string urls = 1;
 }
 
@@ -76,4 +76,11 @@ message AuthorizeRelayResponse {
   // Remaining lifetime when the control plane sent the response. The SDK
   // measures it on its monotonic clock.
   google.protobuf.Duration expires_in = 3;
+  // Origin of the relay host that serves RelayService for this grant, for
+  // example `https://ownsand-relay.api.delino.io`: a scheme and a host with
+  // an optional port, without a path. The relay host is not behind an HTTP
+  // proxy, so relay server streams and WriteFile calls reach the control
+  // plane over HTTP/2 from end to end. Empty: send the RelayService
+  // requests to the origin that served this call.
+  string relay_origin = 4;
 }

@@ -772,5 +772,5 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 		slog.String("operation_kind", g.Kind.String()), slog.Bool("retry", existing), slog.Bool("replacement", m.ReplacesGrantId != nil),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY.String()))
-	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: g.ID, ExpireTime: ts(g.ExpireAt), ExpiresIn: durationpb.New(g.ExpireAt.Sub(now))}), nil
+	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: g.ID, ExpireTime: ts(g.ExpireAt), ExpiresIn: durationpb.New(g.ExpireAt.Sub(now)), RelayOrigin: h.S.RelayOrigin}), nil
 }

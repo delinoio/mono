@@ -27,7 +27,7 @@ const (
 
 type IceServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// For example `stun:ownsand.api.delino.io:3478`.
+	// For example `stun:ownsand-relay.api.delino.io:3478`.
 	Urls          []string `protobuf:"bytes,1,rep,name=urls,proto3" json:"urls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -395,7 +395,14 @@ type AuthorizeRelayResponse struct {
 	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
 	// Remaining lifetime when the control plane sent the response. The SDK
 	// measures it on its monotonic clock.
-	ExpiresIn     *durationpb.Duration `protobuf:"bytes,3,opt,name=expires_in,json=expiresIn,proto3" json:"expires_in,omitempty"`
+	ExpiresIn *durationpb.Duration `protobuf:"bytes,3,opt,name=expires_in,json=expiresIn,proto3" json:"expires_in,omitempty"`
+	// Origin of the relay host that serves RelayService for this grant, for
+	// example `https://ownsand-relay.api.delino.io`: a scheme and a host with
+	// an optional port, without a path. The relay host is not behind an HTTP
+	// proxy, so relay server streams and WriteFile calls reach the control
+	// plane over HTTP/2 from end to end. Empty: send the RelayService
+	// requests to the origin that served this call.
+	RelayOrigin   string `protobuf:"bytes,4,opt,name=relay_origin,json=relayOrigin,proto3" json:"relay_origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -451,6 +458,13 @@ func (x *AuthorizeRelayResponse) GetExpiresIn() *durationpb.Duration {
 	return nil
 }
 
+func (x *AuthorizeRelayResponse) GetRelayOrigin() string {
+	if x != nil {
+		return x.RelayOrigin
+	}
+	return ""
+}
+
 var File_delino_ownsand_v1_data_path_proto protoreflect.FileDescriptor
 
 const file_delino_ownsand_v1_data_path_proto_rawDesc = "" +
@@ -486,13 +500,14 @@ const file_delino_ownsand_v1_data_path_proto_rawDesc = "" +
 	"\x0erequest_digest\x18\x05 \x01(\fR\rrequestDigest\x12)\n" +
 	"\x10authorization_id\x18\x06 \x01(\tR\x0fauthorizationId\x12/\n" +
 	"\x11replaces_grant_id\x18\a \x01(\tH\x00R\x0freplacesGrantId\x88\x01\x01B\x14\n" +
-	"\x12_replaces_grant_id\"\xaa\x01\n" +
+	"\x12_replaces_grant_id\"\xcd\x01\n" +
 	"\x16AuthorizeRelayResponse\x12\x19\n" +
 	"\bgrant_id\x18\x01 \x01(\tR\agrantId\x12;\n" +
 	"\vexpire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"expireTime\x128\n" +
 	"\n" +
-	"expires_in\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\texpiresIn2\xba\x02\n" +
+	"expires_in\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\texpiresIn\x12!\n" +
+	"\frelay_origin\x18\x04 \x01(\tR\vrelayOrigin2\xba\x02\n" +
 	"\x0fDataPathService\x12b\n" +
 	"\rGetIceServers\x12'.delino.ownsand.v1.GetIceServersRequest\x1a(.delino.ownsand.v1.GetIceServersResponse\x12\\\n" +
 	"\vOpenSession\x12%.delino.ownsand.v1.OpenSessionRequest\x1a&.delino.ownsand.v1.OpenSessionResponse\x12e\n" +

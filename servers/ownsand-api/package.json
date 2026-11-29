@@ -7,6 +7,9 @@
     "target": "vps",
     "service": "ownsand-api",
     "hostname": "ownsand.api.delino.io",
+    "additionalHostnames": [
+      "ownsand-relay.api.delino.io"
+    ],
     "port": 8080,
     "upstreamProtocol": "h2c",
     "udpPorts": [

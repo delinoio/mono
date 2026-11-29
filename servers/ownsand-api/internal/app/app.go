@@ -63,6 +63,9 @@ type Options struct {
 
 	// STUNURLs are sent to agents and callers.
 	STUNURLs []string
+	// RelayOrigin is the relay host origin that AuthorizeRelay sends to
+	// callers; empty keeps relay requests on the origin that callers use.
+	RelayOrigin string
 	// Objects signs snapshot part URLs; nil disables exports.
 	Objects               objectstore.Store
 	SnapshotPartSizeBytes int64
@@ -169,6 +172,7 @@ func New(opts Options) (*App, error) {
 		Hub:                   hub.New(),
 		Objects:               opts.Objects,
 		STUNURLs:              opts.STUNURLs,
+		RelayOrigin:           opts.RelayOrigin,
 		SnapshotPartSizeBytes: opts.SnapshotPartSizeBytes,
 		Timing:                timing,
 	}
