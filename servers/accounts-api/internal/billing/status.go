@@ -273,7 +273,7 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 		next := cur
 		next.Status, next.Reason, next.BlockedSince, next.SuspendTime, next.Sequence = status, reason, blocked, suspend, seq
 		next.LastAllowedSequence = lastAllowed
-		if err := s.queueStatusNotification(ctx, tx, cur.Status, next, now); err != nil {
+		if err := s.queueStatusNotification(ctx, tx, observations, cur.Status, next, now); err != nil {
 			return err
 		}
 		observations.pending = append(observations.pending, func() {
@@ -313,7 +313,7 @@ func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to O
 
 // queueStatusNotification deduplicates blocked and suspended emails by link
 // and block start.
-func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, from LinkStatus, to OrganizationStatus, now time.Time) error {
+func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observations *TxObservations, from LinkStatus, to OrganizationStatus, now time.Time) error {
 	if to.Status == from || to.BlockedSince == nil {
 		return nil
 	}
@@ -322,7 +322,7 @@ func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, from L
 		kind = NotifyOrganizationSuspended
 	}
 	key := fmt.Sprintf("%s/%s/%d", kind, to.LinkID, to.BlockedSince.UnixMicro())
-	return s.enqueue(ctx, tx, to.BillingAccountID, kind, key, map[string]string{
+	return s.enqueue(ctx, tx, observations, to.BillingAccountID, kind, key, map[string]string{
 		notifyDetailService:          to.Service,
 		notifyDetailOrganizationID:   to.OrganizationID,
 		notifyDetailOrganizationName: to.OrganizationName,

@@ -308,7 +308,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	if err := s.afterIncrease(ctx, tx, acct, accountingTime); err != nil {
 		return "", nil, err
 	}
-	if _, err := s.afterDecrease(ctx, tx, acct, before, accountingTime, false); err != nil {
+	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, accountingTime, false); err != nil {
 		return "", nil, err
 	}
 	// Approved refunds and chargebacks of this purchase that arrived before
@@ -324,7 +324,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 // removeCredit removes amount for a refund or chargeback of grantID with a
 // REFUND entry. It takes the credit from the refunded grant first, then from
 // the other grants in FIFO order; the rest becomes debt.
-func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
+func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
 	if err := s.expireDue(ctx, tx, acct, now); err != nil {
 		return "", err
 	}
@@ -338,7 +338,7 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, acct *accountStat
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.afterDecrease(ctx, tx, acct, before, now, false); err != nil {
+	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -402,7 +402,7 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObserva
 	if err != nil {
 		return DeductionResult{}, err
 	}
-	queued, err := s.afterDecrease(ctx, tx, acct, before, now, d.AmountUSDMicros > 0)
+	queued, err := s.afterDecrease(ctx, tx, observations, acct, before, now, d.AmountUSDMicros > 0)
 	if err != nil {
 		return DeductionResult{}, err
 	}
@@ -428,7 +428,7 @@ func (s *Service) afterIncrease(ctx context.Context, tx pgx.Tx, acct *accountSta
 // the balance below the threshold queues an automatic top-up; with it off,
 // the first decrease below the alert threshold queues one low-balance email
 // until the balance reaches the threshold again.
-func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountState, before int64, now time.Time, usage bool) (*queuedAutoTopUp, error) {
+func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, before int64, now time.Time, usage bool) (*queuedAutoTopUp, error) {
 	if acct.Deleted || acct.Balance >= before {
 		return nil, nil
 	}
@@ -458,7 +458,7 @@ func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountSta
 		slog.String("billing_account_id", acct.ID),
 		slog.Int64("balance_usd_micros", acct.Balance),
 		slog.Int64("threshold_usd_micros", settings.LowBalanceThreshold))
-	return nil, s.enqueue(ctx, tx, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
+	return nil, s.enqueue(ctx, tx, observations, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
 		map[string]string{
 			notifyDetailBalance:   fmt.Sprint(acct.Balance),
 			notifyDetailThreshold: fmt.Sprint(settings.LowBalanceThreshold),
