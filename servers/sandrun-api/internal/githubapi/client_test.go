@@ -5,6 +5,9 @@ package githubapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +23,8 @@ import (
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 func newClient(t *testing.T) (*githubapi.Client, *githubfake.Fake, *bytes.Buffer) {
@@ -48,6 +53,131 @@ func TestSignature(t *testing.T) {
 	}
 	if githubapi.VerifySignature([]byte("other"), body, want) || githubapi.VerifySignature(secret, []byte("Hello, World?"), want) {
 		t.Fatal("accepted another secret or body")
+	}
+}
+
+func TestAppJWT(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return time.Unix(1_800_000_000, 0) }
+	f := githubfake.New(now)
+	t.Cleanup(f.Server.Close)
+	c := githubapi.New(f.Config(), f.Server.Client(), slog.New(slog.DiscardHandler), now)
+
+	raw, err := c.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := base64.RawURLEncoding.DecodeString(strings.SplitN(raw, ".", 2)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]string
+	if err := json.Unmarshal(header, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 2 || fields["alg"] != "RS256" || fields["typ"] != "JWT" {
+		t.Fatalf("unexpected protected header: %s", header)
+	}
+
+	var claims map[string]json.RawMessage
+	if err := token.Claims(&f.PrivateKey.PublicKey, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 3 || string(claims["iss"]) != fmt.Sprintf("%q", f.ClientID) ||
+		string(claims["iat"]) != "1799999940" || string(claims["exp"]) != "1800000540" {
+		t.Fatalf("unexpected claims: %s", claims)
+	}
+}
+
+type appJWTTestTransport func(*http.Request) (*http.Response, error)
+
+func (trip appJWTTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return trip(req)
+}
+
+func TestFakeRejectsInvalidAppJWT(t *testing.T) {
+	t.Parallel()
+	const unixNow = 1_800_000_000
+	now := func() time.Time { return time.Unix(unixNow, 0) }
+	f := githubfake.New(now)
+	t.Cleanup(f.Server.Close)
+	f.AddInstallation(1, "acme", "Organization")
+	f.ClientSecret = strings.Repeat("s", 32)
+	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	date := func(sec int64) *jwt.NumericDate { return jwt.NewNumericDate(time.Unix(sec, 0)) }
+	claims := jwt.Claims{Issuer: f.ClientID, IssuedAt: date(unixNow - 60), Expiry: date(unixNow + 540)}
+	sign := func(alg jose.SignatureAlgorithm, key any, claims jwt.Claims) string {
+		t.Helper()
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := encode([]byte(`{"alg":"none"}`)) + "." + encode(payload) + "."
+	rs256 := func(iss string, iat, exp *jwt.NumericDate) string {
+		return sign(jose.RS256, f.PrivateKey, jwt.Claims{Issuer: iss, IssuedAt: iat, Expiry: exp})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"wrong RSA key", "Bearer " + sign(jose.RS256, otherKey, claims)},
+		{"HS256", "Bearer " + sign(jose.HS256, []byte(f.ClientSecret), claims)},
+		{"RS384", "Bearer " + sign(jose.RS384, f.PrivateKey, claims)},
+		{"unsigned", "Bearer " + unsigned},
+		{"wrong issuer", "Bearer " + rs256("another-client", claims.IssuedAt, claims.Expiry)},
+		{"expired", "Bearer " + rs256(f.ClientID, claims.IssuedAt, date(unixNow))},
+		{"lifetime exceeds limit", "Bearer " + rs256(f.ClientID, claims.IssuedAt, date(unixNow+541))},
+		{"future issue time", "Bearer " + rs256(f.ClientID, date(unixNow+1), claims.Expiry)},
+		{"missing issue time", "Bearer " + rs256(f.ClientID, nil, claims.Expiry)},
+		{"missing expiry", "Bearer " + rs256(f.ClientID, claims.IssuedAt, nil)},
+		{"malformed", "Bearer abc"},
+		{"missing bearer prefix", rs256(f.ClientID, claims.IssuedAt, claims.Expiry)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := f.Server.Client()
+			client := &http.Client{Transport: appJWTTestTransport(func(req *http.Request) (*http.Response, error) {
+				req = req.Clone(req.Context())
+				req.Header.Set("Authorization", tc.header)
+				resp, err := httpClient.Do(req)
+				if err != nil {
+					return nil, err
+				}
+				var body struct {
+					Message string `json:"message"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					t.Errorf("decode fake response: %v", err)
+				}
+				if resp.StatusCode != http.StatusUnauthorized || body.Message != "bad jwt" {
+					t.Errorf("got HTTP %d with message %q, want HTTP 401 with message bad jwt", resp.StatusCode, body.Message)
+				}
+				return resp, nil
+			})}
+			c := githubapi.New(f.Config(), client, slog.New(slog.DiscardHandler), now)
+			if _, err := c.InstallationSuspended(t.Context(), 1); githubapi.StatusOf(err) != http.StatusUnauthorized {
+				t.Fatalf("InstallationSuspended returned %v, want HTTP 401", err)
+			}
+		})
 	}
 }
 
