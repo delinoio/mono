@@ -72,6 +72,9 @@ func TestNewHTTPClientRejectsInvalidOrigin(t *testing.T) {
 		{"HTTPS with port only", "https://:443", "requires a hostname"},
 		{"HTTP with port only", "http://:18300", "requires a hostname"},
 		{"malformed URL", "https://example.test:bad-port/control", "invalid control plane origin URL"},
+		{"port above maximum", "https://example.test:65536/control", "invalid control plane origin URL"},
+		{"zero-padded port above maximum", "http://[::1]:065536", "invalid control plane origin URL"},
+		{"port overflows uint64", "https://example.test:18446744073709551616", "invalid control plane origin URL"},
 		{"unsupported scheme", "ftp://example.test", "must use https or http"},
 		{"query", "https://agent.example.test?source=setup", "must not include a query"},
 		{"empty query", "https://agent.example.test?", "must not include a query"},
@@ -96,6 +99,10 @@ func TestNewHTTPClientSelectsHTTP2Transport(t *testing.T) {
 		{"http://127.0.0.1:18300", false},
 		{"http://[::1]:18300", false},
 		{"https://example.test:8443/control%3F%23/", true},
+		{"http://example.test:0", false},
+		{"http://example.test:1", false},
+		{"https://example.test:0443", true},
+		{"https://[::1]:65535/control/", true},
 	} {
 		t.Run(tc.origin, func(t *testing.T) {
 			client, err := NewHTTPClient(tc.origin, nil)
