@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Browser } from "@e2e-dev/web";
+import type { Browser, WebRoute } from "@e2e-dev/web";
 import { API_RESOURCE } from "../src/config.ts";
 
 export const API_ORIGIN = "http://127.0.0.1:28100";
 export const LOGTO_ENDPOINT = "https://logto.test";
 export const LOGTO_APP_ID = "accounts-e2e";
-const FIXTURE_USER_ID = "fixture-user";
+export const FIXTURE_USER_ID = "fixture-user";
 
 export async function seedFixtureSession(browser: Browser, appOrigin: string) {
   // Let the real SDK read a fixture session. Its tokens are only usable with
@@ -45,4 +45,58 @@ export async function seedFixtureSession(browser: Browser, appOrigin: string) {
       userId: FIXTURE_USER_ID,
     },
   );
+}
+
+const REQUEST_BYTES_HEADER = "x-e2e-request-bytes";
+
+export async function captureFixtureRequestBytes(
+  browser: Browser,
+  appOrigin: string,
+  procedures: string[],
+) {
+  // The route exposes the body as UTF-8 text. Copy the exact bytes to a header
+  // on intercepted fixture requests and leave the Connect body intact.
+  await browser.addInitScript(
+    ({ appOrigin, apiOrigin, procedures, header }) => {
+      if (location.origin !== appOrigin) return;
+      const fetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(
+          input instanceof Request ? input.url : input,
+          location.href,
+        );
+        if (
+          url.origin !== apiOrigin ||
+          !procedures.some((procedure) =>
+            url.pathname.endsWith(`/${procedure}`),
+          )
+        ) {
+          return fetch(input, init);
+        }
+        const request = new Request(input, init);
+        if (request.method === "POST" && request.body) {
+          const bytes = new Uint8Array(await request.clone().arrayBuffer());
+          request.headers.set(
+            header,
+            btoa(
+              Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""),
+            ),
+          );
+        }
+        return fetch(request);
+      };
+    },
+    {
+      appOrigin,
+      apiOrigin: API_ORIGIN,
+      procedures,
+      header: REQUEST_BYTES_HEADER,
+    },
+  );
+}
+
+export function fixtureRequestBytes(request: WebRoute["request"]): Uint8Array {
+  const encoded = request.headers[REQUEST_BYTES_HEADER];
+  if (!encoded) throw new Error("Missing binary request body");
+  return Uint8Array.from(atob(encoded), (byte) => byte.charCodeAt(0));
 }
