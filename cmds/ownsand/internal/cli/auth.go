@@ -200,8 +200,10 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 	// session, which another process may have refreshed. It reports whether
 	// the stored refresh token differs from the cached one. A removed or
 	// replaced session makes the source stale.
-	adopt := func() (bool, error) {
-		stored, err := st.Load()
+	applyStored := func(ctx context.Context, stored *credstore.Credentials, err error) (bool, error) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
 		switch {
 		case errors.Is(err, credstore.ErrNotFound):
 			a.logger.Debug("ownsand found the stored credentials removed before a Logto token refresh")
@@ -215,8 +217,21 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 			return false, staleErr
 		}
 		rotated := stored.RefreshToken != creds.RefreshToken
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
 		*creds = *stored
 		return rotated, nil
+	}
+	adoptWith := func(ctx context.Context, deadline time.Time) (bool, error) {
+		stored, err := st.LoadContext(ctx, deadline)
+		return applyStored(ctx, stored, err)
+	}
+	// adopt uses the ordinary store read for checks outside the bounded
+	// invalid_grant recovery wait.
+	adopt := func() (bool, error) {
+		stored, err := st.Load()
+		return applyStored(context.Background(), stored, err)
 	}
 	return func(ctx context.Context) (string, error) {
 		mu.Lock()
@@ -248,14 +263,16 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 				// the request was in flight.
 				var oe *logto.Error
 				if errors.As(err, &oe) && oe.Code() == logto.InvalidGrant {
-					rotated, aerr := adopt()
+					adoptionDeadline := time.Now().Add(a.refreshAdoptWait())
+					adoptForWait := func() (bool, error) { return adoptWith(ctx, adoptionDeadline) }
+					rotated, aerr := adoptForWait()
 					if aerr != nil {
 						return "", aerr
 					}
 					if !rotated {
 						// The refresh in another process may have rotated
 						// the token without publishing the result yet.
-						if rotated, aerr = a.awaitRefreshRotation(ctx, adopt); aerr != nil {
+						if rotated, aerr = a.awaitRefreshRotationUntil(ctx, adoptionDeadline, adoptForWait); aerr != nil {
 							return "", aerr
 						}
 					}
@@ -321,31 +338,52 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 // replacement. Check the store at the deadline to catch publications after
 // the final poll.
 func (a *app) awaitRefreshRotation(ctx context.Context, adopt func() (bool, error)) (bool, error) {
-	wait, poll := a.env.RefreshAdoptWait, a.env.RefreshAdoptPoll
+	deadline := time.Now().Add(a.refreshAdoptWait())
+	return a.awaitRefreshRotationUntil(ctx, deadline, adopt)
+}
+
+func (a *app) refreshAdoptWait() time.Duration {
+	wait := a.env.RefreshAdoptWait
 	if wait <= 0 {
-		wait = defaultRefreshAdoptWait
+		return defaultRefreshAdoptWait
 	}
+	return wait
+}
+
+func (a *app) awaitRefreshRotationUntil(ctx context.Context, deadline time.Time, adopt func() (bool, error)) (bool, error) {
+	poll := a.env.RefreshAdoptPoll
 	if poll <= 0 {
 		poll = defaultRefreshAdoptPoll
 	}
+	wait := time.Until(deadline)
+	if wait < 0 {
+		wait = 0
+	}
 	a.logger.Debug("ownsand waits for another process to publish the rotated Logto refresh token",
 		slog.Duration("wait", wait), slog.Duration("poll", poll))
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-	tick := time.NewTicker(poll)
-	defer tick.Stop()
 	for {
-		reachedDeadline := false
-		select {
-		case <-ctx.Done():
-		case <-deadline.C:
-			reachedDeadline = true
-		case <-tick.C:
+		if err := ctx.Err(); err != nil {
+			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", err)
+		}
+		reachedDeadline := !time.Now().Before(deadline)
+		if !reachedDeadline {
+			timer := time.NewTimer(min(poll, time.Until(deadline)))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", ctx.Err())
+			case <-timer.C:
+			}
+			reachedDeadline = !time.Now().Before(deadline)
 		}
 		if err := ctx.Err(); err != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", err)
 		}
-		if rotated, err := adopt(); reachedDeadline || rotated || err != nil {
+		rotated, err := adopt()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", ctxErr)
+		}
+		if reachedDeadline || rotated || err != nil {
 			return rotated, err
 		}
 	}

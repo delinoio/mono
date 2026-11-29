@@ -1000,26 +1000,28 @@ Reference: [https://github.com/isaacs/node-lru-cache](https://github.com/isaacs/
 
 When loading static assets (fonts, logos, images, config files) in route handlers or server functions, hoist the I/O operation to module level. Cache the loaded data in module scope so it is read once per module instance, not on every request. Start asynchronous loads lazily on the first request and cache the promise: a promise created at import time has no rejection handler until a request awaits it, so a load that fails before the first request becomes an unhandled rejection. This eliminates redundant file system reads or network fetches that would otherwise run on every invocation.
 
-**Incorrect: reads font file on every request**
+For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` and the logo at `public/images/logo.png` under the Next.js project root. The routes use the Node.js runtime.
+
+**Incorrect: reads both files on every request**
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 export async function GET(request: Request) {
-  // Runs on EVERY request - expensive!
-  const fontData = await fetch(
-    new URL('./fonts/Inter.ttf', import.meta.url)
-  ).then(res => res.arrayBuffer())
-
-  const logoData = await fetch(
-    new URL('./images/logo.png', import.meta.url)
-  ).then(res => res.arrayBuffer())
+  // Both reads run on every request.
+  const [fontData, logoData] = await Promise.all([
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ])
+  const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
   return new ImageResponse(
     <div style={{ display: 'flex', fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -1031,22 +1033,20 @@ export async function GET(request: Request) {
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 // Module-level cache: the first request starts the load, later and
 // concurrent requests reuse the same promise. Importing this module
 // starts no I/O.
-let assets: Promise<{ font: ArrayBuffer; logo: ArrayBuffer }> | undefined
+let assets: Promise<{ font: Buffer; logo: ArrayBuffer }> | undefined
 
 function loadAssets() {
   return (assets ??= Promise.all([
-    fetch(new URL('./fonts/Inter.ttf', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-    fetch(new URL('./images/logo.png', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-  ]).then(([font, logo]) => ({ font, logo })))
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ]).then(([font, logo]) => ({ font, logo: Uint8Array.from(logo).buffer })))
 }
 
 export async function GET(request: Request) {
@@ -1056,7 +1056,7 @@ export async function GET(request: Request) {
 
   return new ImageResponse(
     <div style={{ display: 'flex', fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
       <img src={logo} />
       Hello World
     </div>,
@@ -1081,6 +1081,31 @@ const fontData = readFileSync(
 const logoData = readFileSync(
   join(process.cwd(), 'public/images/logo.png')
 )
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
+
+export async function GET(request: Request) {
+  return new ImageResponse(
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
+      Hello World
+    </div>,
+    { fonts: [{ name: 'Inter', data: fontData }] }
+  )
+}
+```
+
+**Alternative (synchronous fs at module level):**
+
+```typescript
+// app/api/og/route.tsx
+import { ImageResponse } from 'next/og'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// Synchronous reads block only during module initialization.
+const fontData = readFileSync(join(process.cwd(), 'public/fonts/Inter.ttf'))
+const logoData = readFileSync(join(process.cwd(), 'public/images/logo.png'))
 const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
 export async function GET(request: Request) {
@@ -2327,15 +2352,19 @@ function FilteredList({ initialItems }: { initialItems: Item[] }) {
 function UserProfile() {
   // JSON.parse runs only on initial render
   const [settings, setSettings] = useState(() => {
-    const stored = localStorage.getItem('settings')
-    return stored ? JSON.parse(stored) : {}
+    try {
+      const stored = localStorage.getItem('settings')
+      return stored ? JSON.parse(stored) : {}
+    } catch {
+      return {}
+    }
   })
   
   return <SettingsForm settings={settings} onChange={setSettings} />
 }
 ```
 
-The lazy initializer runs during the component's initial render. When the component is server-rendered, that render happens on the server, where `localStorage` does not exist, so the initializer throws. Even where `localStorage` exists, reading it during the first render can make the first client render differ from the server HTML.
+The lazy initializer runs during the component's initial render. If `localStorage` is unavailable on the server, the initializer uses empty settings. If the first client render reads saved settings, its output can differ from the server HTML.
 
 **Correct: server-rendered, deterministic first render with saved settings loaded after hydration**
 

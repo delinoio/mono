@@ -107,10 +107,27 @@ func (g *guest) dial(ctx context.Context, addr string) (net.Conn, error) {
 	return gonet.DialContextTCP(ctx, g.stack, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(ap.Addr().As4()), Port: ap.Port()}, ipv4.ProtocolNumber)
 }
 
+func requireTCPReset(t *testing.T, scenario string, conn net.Conn, err error) {
+	t.Helper()
+	if err == nil {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatalf("%s: TCP dial succeeded with %T, want connection refusal", scenario, conn)
+	}
+
+	// gonet keeps only the text of the gVisor error in the cause.
+	want := (&tcpip.ErrConnectionRefused{}).String()
+	opErr, ok := errors.AsType[*net.OpError](err)
+	if !ok || opErr.Op != "connect" || opErr.Net != "tcp" || opErr.Err == nil || opErr.Err.Error() != want {
+		t.Fatalf("%s: TCP dial returned %v (%T), want TCP connect error %q", scenario, err, err, want)
+	}
+}
+
 // TestNetworkForwardsAllowedAndBlocksPolicyDestinations runs a guest stack
 // against a sandbox network over the stream framing: a TCP connection to
 // an allowed public address reaches the host dialer, and connections to
-// private, loopback and host addresses are reset without a host dial.
+// blocked destinations on the guest link are reset without a host dial.
 func TestNetworkForwardsAllowedAndBlocksPolicyDestinations(t *testing.T) {
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -175,11 +192,17 @@ func TestNetworkForwardsAllowedAndBlocksPolicyDestinations(t *testing.T) {
 		t.Fatalf("host dial %q", got)
 	}
 
-	for _, blocked := range []string{"192.168.1.1:80", "127.0.0.1:80", "10.1.2.3:443", "198.51.100.7:22", "198.51.100.99:80", "169.254.169.254:80"} {
-		if c, err := g.dial(ctx, blocked); err == nil {
-			c.Close()
-			t.Fatalf("guest connected to blocked destination %s", blocked)
-		}
+	// gVisor skips the guest gateway for loopback and drops loopback packets
+	// on the agent's Ethernet interface. Check the loopback rule directly.
+	if filter.Allows(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("network policy allowed 127.0.0.1")
+	}
+
+	for _, blocked := range []string{"192.168.1.1:80", "100.64.0.1:80", "10.1.2.3:443", "198.51.100.7:22", "198.51.100.99:80", "169.254.169.254:80"} {
+		blockedCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		c, err := g.dial(blockedCtx, blocked)
+		cancel()
+		requireTCPReset(t, blocked, c, err)
 	}
 	select {
 	case got := <-dials:
@@ -819,12 +842,10 @@ func TestTCPFlowLimit(t *testing.T) {
 	hostA := <-accepted
 	t.Cleanup(func() { hostA.Close() })
 
-	cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
-	if c, err := g.dial(cctx, "203.0.113.10:80"); err == nil {
-		c.Close()
-		t.Fatal("the connection beyond the limit was admitted")
-	}
-	ccancel()
+	rejectedCtx, cancelRejected := context.WithTimeout(context.Background(), 5*time.Second)
+	c, err := g.dial(rejectedCtx, "203.0.113.10:80")
+	cancelRejected()
+	requireTCPReset(t, "connection beyond the TCP flow limit", c, err)
 	if got := rd.tcp.Load(); got != 2 {
 		t.Fatalf("host dials = %d after the rejected connection, want 2", got)
 	}
