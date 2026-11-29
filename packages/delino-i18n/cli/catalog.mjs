@@ -390,8 +390,16 @@ async function output(project, locale) {
 }
 
 export async function inspect(project) {
-  const issues = [];
+  const obsolete = [];
   const pending = [];
+  const registered = new Set(project.locales.map(({ lang }) => lang));
+  for (const lang of Object.keys(project.state)) {
+    if (!registered.has(lang))
+      obsolete.push(
+        `${lang}: obsolete translation state in i18n/state.json. Remove this locale entry explicitly.`,
+      );
+  }
+  const issues = [...obsolete];
   for (const locale of project.locales.filter(
     (locale) => locale.lang !== project.sourceLang,
   )) {
@@ -406,10 +414,11 @@ export async function inspect(project) {
         .map((path) => `docs/${path}`),
       ...Object.keys(project.state[locale.lang] ?? {}),
     ].filter((id) => !known.has(id));
-    for (const id of new Set(extra))
-      issues.push(
-        `${locale.lang}: obsolete translation ${id}; remove it and its state entry explicitly.`,
-      );
+    for (const id of new Set(extra)) {
+      const issue = `${locale.lang}: obsolete translation ${id}; remove it and its state entry explicitly.`;
+      obsolete.push(issue);
+      issues.push(issue);
+    }
     for (const unit of project.units.filter((unit) => !unit.sourceOnly)) {
       const value = values[unit.id];
       let invalid;
@@ -448,7 +457,7 @@ export async function inspect(project) {
       }
     }
   }
-  return { issues, pending };
+  return { issues, obsolete, pending };
 }
 
 /** The default and maximum number of concurrent requests per app. */
@@ -507,10 +516,7 @@ async function generateProject(project, translate, lang, concurrency) {
     )
   )
     throw new Error("Unknown target language.");
-  const { pending, issues } = await inspect(project);
-  const obsolete = issues.filter((issue) =>
-    issue.includes(": obsolete translation "),
-  );
+  const { obsolete, pending } = await inspect(project);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
   let count = 0;
   for (const locale of project.locales.filter(
