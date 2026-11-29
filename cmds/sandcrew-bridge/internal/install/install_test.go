@@ -459,10 +459,11 @@ func TestLastLine(t *testing.T) {
 // preinstalledNode creates a Node.js prefix like an image would have, with
 // the adapter and its agent installed globally (the agent hoisted next to
 // the adapter). An empty version leaves the package out.
-func preinstalledNode(t *testing.T, adapterVersion, agentVersion string) string {
+func preinstalledNode(t *testing.T, installer *Installer, adapterVersion, agentVersion string) string {
 	t.Helper()
 	prefix := t.TempDir()
-	for _, file := range []string{"bin/node", "lib/node_modules/npm/bin/npm-cli.js"} {
+	archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[installer.Target]
+	for _, file := range []string{archive.Executable, archive.NpmCli} {
 		path := filepath.Join(prefix, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -472,10 +473,18 @@ func preinstalledNode(t *testing.T, adapterVersion, agentVersion string) string 
 		}
 	}
 	if adapterVersion != "" {
-		writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(adapterName)), adapterVersion)
+		adapterDir := filepath.Join(prefix, filepath.FromSlash(archive.GlobalModules), filepath.FromSlash(adapterName))
+		writePackage(t, adapterDir, adapterVersion)
+		entry := filepath.Join(adapterDir, "dist", "index.js")
+		if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(entry, []byte("// adapter\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if agentVersion != "" {
-		writePackage(t, filepath.Join(prefix, "lib", "node_modules", filepath.FromSlash(agentName)), agentVersion)
+		writePackage(t, filepath.Join(prefix, filepath.FromSlash(archive.GlobalModules), filepath.FromSlash(agentName)), agentVersion)
 	}
 	return prefix
 }
@@ -491,10 +500,10 @@ func writePackage(t *testing.T, dir, version string) {
 }
 
 func TestPreinstalledComponentsWithThePinnedVersion(t *testing.T) {
-	prefix := preinstalledNode(t, "0.113.0", "0.3.331")
 	srv := newServer(t, nil, 100)
 	runner := &fakeRunner{version: "v" + testVersion}
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
 	installer.LookPath = func(name string) (string, error) {
 		if name != "node" {
 			return "", errors.New("not found")
@@ -515,11 +524,77 @@ func TestPreinstalledComponentsWithThePinnedVersion(t *testing.T) {
 	}
 }
 
+func TestIncompletePreinstalledAdapterUsesLockedInstall(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		target     pins.Target
+		directory  bool
+		npmOutputs []string
+	}{
+		{name: "missing entry", target: pins.TargetLinuxAMD64},
+		{name: "entry is a directory", target: pins.TargetWindowsAMD64, directory: true},
+		{name: "install failure", target: pins.TargetLinuxAMD64, npmOutputs: []string{"offline fixture failure", "offline fixture failure", "offline fixture failure"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := newServer(t, nil, 100)
+			runner := &fakeRunner{version: "v" + testVersion, npmOutputs: tc.npmOutputs}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), tc.target, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+			archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[tc.target]
+			nodePath := filepath.Join(prefix, filepath.FromSlash(archive.Executable))
+			installer.LookPath = func(string) (string, error) { return nodePath, nil }
+
+			entry := filepath.Join(prefix, filepath.FromSlash(archive.GlobalModules), filepath.FromSlash(adapterName), "dist", "index.js")
+			if err := os.Remove(entry); err != nil {
+				t.Fatal(err)
+			}
+			if tc.directory {
+				if err := os.Mkdir(entry, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			result, err := installer.Install(context.Background(), claude)
+			if srv.requests.Load() != 0 {
+				t.Fatalf("unexpected runtime downloads: %d", srv.requests.Load())
+			}
+			if len(tc.npmOutputs) > 0 {
+				if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+					t.Fatalf("install error kind = %s, want AGENT_INSTALL_FAILED", kind)
+				}
+				if len(runner.npmRuns) != Attempts || !strings.Contains(err.Error(), "offline fixture failure") {
+					t.Fatalf("npm runs %d, error %v", len(runner.npmRuns), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolved, err := filepath.EvalSymlinks(nodePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			localEntry := filepath.Join(installer.AgentsDir, "claude-code", "0.113.0", "node_modules", filepath.FromSlash(adapterName), "dist", "index.js")
+			if !result.RuntimePreinstalled || result.AdapterPreinstalled || result.RuntimePath != resolved || result.AdapterEntry != localEntry {
+				t.Fatalf("result %+v, want preinstalled runtime and local adapter at %s", result, localEntry)
+			}
+			if len(runner.npmRuns) != 1 || len(runner.npmRuns[0]) < 4 ||
+				runner.npmRuns[0][0] != resolved || !slices.Equal(runner.npmRuns[0][2:4], []string{"ci", "--ignore-scripts"}) {
+				t.Fatalf("npm runs %v, want one locked installation with %s", runner.npmRuns, resolved)
+			}
+		})
+	}
+}
+
 func TestPreinstalledRuntimeWithAnotherAdapterVersion(t *testing.T) {
-	prefix := preinstalledNode(t, "0.100.0", "0.3.331")
 	srv := newServer(t, nil, 100)
 	runner := &fakeRunner{version: "v" + testVersion}
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.100.0", "0.3.331")
 	installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
 	result, err := installer.Install(context.Background(), claude)
 	if err != nil {
@@ -549,11 +624,11 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
-			prefix := preinstalledNode(t, "0.113.0", "0.3.331")
-			change(t, prefix)
 			srv := newServer(t, nil, 100)
 			runner := &fakeRunner{version: "v" + testVersion}
 			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+			change(t, prefix)
 			installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
 			result, err := installer.Install(context.Background(), claude)
 			if err != nil {
@@ -567,11 +642,11 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 }
 
 func TestPreinstalledRuntimeWithAnotherVersionIsNotUsed(t *testing.T) {
-	prefix := preinstalledNode(t, "0.113.0", "0.3.331")
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{version: "v22.0.0"}
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
 	installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
 	result, err := installer.Install(context.Background(), claude)
 	if err != nil {
