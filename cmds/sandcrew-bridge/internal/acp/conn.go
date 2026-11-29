@@ -85,7 +85,8 @@ type Conn struct {
 
 	// out passes messages to the writer goroutine. A write to an agent
 	// that stops reading blocks in the pipe; only the writer goroutine
-	// waits there, and senders give up when their context ends.
+	// waits there. Senders stop waiting when their context ends or the
+	// connection closes.
 	out chan outgoing
 
 	mu      sync.Mutex
@@ -134,9 +135,9 @@ func (c *Conn) Call(ctx context.Context, method string, params any, result any) 
 	return c.CallSent(ctx, method, params, result, nil)
 }
 
-// CallSent is Call that calls sent once the request is written or cannot
-// be written any more, before it waits for the response. A message that
-// the caller sends after sent is therefore written after the request.
+// CallSent is Call with a callback. It calls sent once after it stops
+// waiting for the write, before waiting for the response or returning a
+// send error. The writer keeps accepted messages in order.
 func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func()) error {
 	var once sync.Once
 	markSent := func() {
@@ -144,8 +145,6 @@ func (c *Conn) CallSent(ctx context.Context, method string, params any, result a
 			once.Do(sent)
 		}
 	}
-	// An early return (a closed connection or a failed write) also counts
-	// as sent: nothing will be written for this request.
 	defer markSent()
 	c.mu.Lock()
 	if c.closed {
@@ -231,6 +230,8 @@ func (c *Conn) send(ctx context.Context, m message) error {
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-c.ctx.Done():
+		return ErrClosed
 	}
 }
 
