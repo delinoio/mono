@@ -118,6 +118,7 @@
   "credentials.error.fileTooLarge": "ファイルのサイズが 64 KiB を超えています。",
   "credentials.error.notObject": "ファイルの内容が JSON オブジェクトではありません。",
   "credentials.error.notJson": "ファイルの内容が有効な JSON ではありません。",
+  "credentials.error.fileReadFailed": "ファイルを読み込めませんでした。",
   "credentials.error.chooseFile": "auth.json ファイルを選択してください。",
   "credentials.error.enterValue": "値を入力してください。",
   "credentials.loading": "ベンダーの認証情報を読み込み中",

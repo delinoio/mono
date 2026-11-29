@@ -21,6 +21,7 @@ import {
 } from "@testing-library/react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
 import {
@@ -1152,10 +1153,8 @@ describe("settings", () => {
     expect(within(dialog).queryByText("Selected: auth.json")).toBeNull();
   });
 
-  test("does not save an earlier file while its replacement loads", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
+  test("preserves file errors until a readable, valid selection replaces them", async () => {
+    const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(
       await screen.findByRole("button", {
@@ -1163,32 +1162,181 @@ describe("settings", () => {
       }),
     );
     const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
     await choose(
-      within(dialog).getByRole("combobox", { name: "Kind" }),
+      form.getByRole("combobox", { name: "Kind" }),
       "Codex auth.json",
     );
-    const input = within(dialog).getByLabelText("auth.json file");
-    const first = new File(['{"account":"a"}'], "a.json", {
-      type: "application/json",
-    });
-    await act(async () => {
-      fireEvent.change(input, { target: { files: [first] } });
-    });
-    await settle();
-    expect(within(dialog).getByText("Selected: a.json")).toBeTruthy();
-    const second = new File(['{"account":"b"}'], "b.json", {
-      type: "application/json",
-    });
-    second.arrayBuffer = () => new Promise(() => {});
-    await act(async () => {
-      fireEvent.change(input, { target: { files: [second] } });
-    });
-    await click(
-      within(dialog).getByRole("button", { name: "Save credential" }),
+    const input = form.getByLabelText("auth.json file");
+    const save = form.getByRole("button", { name: "Save credential" });
+    const credentialWrites = () =>
+      calls.filter((c) => c.method === "SetVendorCredential");
+
+    const oversized = new File(
+      [new Uint8Array(MAX_AUTH_JSON_BYTES + 1)],
+      "oversized.json",
     );
-    expect(within(dialog).queryByText("Selected: a.json")).toBeNull();
-    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+    let reads = 0;
+    oversized.arrayBuffer = async () => {
+      reads++;
+      return new ArrayBuffer(0);
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [oversized] } }),
+    );
+    expect(form.getByRole("alert").textContent).toBe(
+      "The file is larger than 64 KiB.",
+    );
+    expect(form.queryByText("Selected: oversized.json")).toBeNull();
+    await click(save);
+    expect(form.getByRole("alert").textContent).toBe(
+      "The file is larger than 64 KiB.",
+    );
+    expect(reads).toBe(0);
+    expect(credentialWrites()).toHaveLength(0);
+
+    const unreadable = new File(["{}"], "unreadable.json");
+    unreadable.arrayBuffer = async () => {
+      throw new DOMException("Synthetic read failure", "NotReadableError");
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [unreadable] } }),
+    );
+    expect(form.getByRole("alert").textContent).toBe(
+      "Could not read the file.",
+    );
+    await click(save);
+    expect(form.getByRole("alert").textContent).toBe(
+      "Could not read the file.",
+    );
+    expect(credentialWrites()).toHaveLength(0);
+
+    const validJson = '{"account":"fixture"}'.padEnd(MAX_AUTH_JSON_BYTES);
+    const valid = new File([validJson], "valid.json");
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [valid] } }),
+    );
+    expect(await form.findByText("Selected: valid.json")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
+    await click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(credentialWrites()).toHaveLength(1);
+    const inputBytes = (credentialWrites()[0]!.input as { value: Uint8Array })
+      .value;
+    expect(new TextDecoder().decode(inputBytes)).toBe(validJson);
   });
+
+  test("clears an early Save prompt and submits only the current file", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file");
+    const first = new File(['{"account":"previous"}'], "previous.json");
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [first] } }),
+    );
+    expect(await form.findByText("Selected: previous.json")).toBeTruthy();
+
+    const second = new File(['{"account":"current"}'], "current.json");
+    const read = second.arrayBuffer.bind(second);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    second.arrayBuffer = async () => {
+      await held;
+      return read();
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [second] } }),
+    );
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(form.queryByText("Selected: previous.json")).toBeNull();
+    expect(form.getByRole("alert").textContent).toBe(
+      "Choose the auth.json file.",
+    );
+    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+
+    await act(async () => release());
+    expect(await form.findByText("Selected: current.json")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const writes = calls.filter((c) => c.method === "SetVendorCredential");
+    expect(writes).toHaveLength(1);
+    const inputBytes = (writes[0]!.input as { value: Uint8Array }).value;
+    expect(new TextDecoder().decode(inputBytes)).toBe('{"account":"current"}');
+  });
+
+  test.each(["replacement", "kind change", "dismissal"] as const)(
+    "ignores a file read rejection after %s",
+    async (transition) => {
+      renderConsole(`/orgs/${ACME}/settings`);
+      const open = async () => {
+        await click(
+          await screen.findByRole("button", {
+            name: "Set the OpenAI Codex credential",
+          }),
+        );
+        const dialog = await screen.findByRole("dialog");
+        await choose(
+          within(dialog).getByRole("combobox", { name: "Kind" }),
+          "Codex auth.json",
+        );
+        return dialog;
+      };
+      const selectFile = async (dialog: HTMLElement, file: File) => {
+        await act(async () =>
+          fireEvent.change(within(dialog).getByLabelText("auth.json file"), {
+            target: { files: [file] },
+          }),
+        );
+      };
+      let dialog = await open();
+      const obsolete = new File(["{}"], "obsolete.json");
+      let rejectRead = () => {};
+      obsolete.arrayBuffer = () =>
+        new Promise((_, reject) => {
+          rejectRead = () =>
+            reject(
+              new DOMException("Synthetic read failure", "NotReadableError"),
+            );
+        });
+      await selectFile(dialog, obsolete);
+
+      if (transition === "kind change") {
+        const kind = within(dialog).getByRole("combobox", { name: "Kind" });
+        await choose(kind, "API key");
+        await choose(kind, "Codex auth.json");
+      }
+      if (transition === "dismissal") {
+        await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        dialog = await open();
+      }
+      if (transition === "replacement") {
+        await selectFile(dialog, new File(["{}"], "current.json"));
+        expect(
+          await within(dialog).findByText("Selected: current.json"),
+        ).toBeTruthy();
+      }
+      await act(async () => rejectRead());
+      if (transition === "replacement") {
+        expect(within(dialog).getByText("Selected: current.json")).toBeTruthy();
+      }
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    },
+  );
 
   test("adds a session secret and shows only its name", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
