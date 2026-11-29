@@ -5,12 +5,32 @@
 # `deploy-targets.sh servers` runs this script on the VPS as the `deploy`
 # user over SSH, with the script on standard input:
 #
-#   ssh <vps> bash -s -- <service> <image> <port> <hostname> \
-#     <upstream-protocol> <udp-ports> < vps-deploy.sh
+#   { printf "vps_env_payload='%s'\n" <base64 env file>; cat vps-deploy.sh; } |
+#     ssh <vps> bash -s -- <service> <image> <port> <hostname> \
+#       <upstream-protocol> <udp-ports> <env>
 #
-# A maintainer rolls a service back with the same command, the image of the
-# previous deployment (`/srv/delino/state/<service>.previous`) and the other
-# values from the `deploy` field of the server's package.json.
+# A maintainer rolls a service back without the payload line:
+#
+#   ssh <vps> bash -s -- <service> <image> <port> <hostname> \
+#     <upstream-protocol> <udp-ports> [<env>] < vps-deploy.sh
+#
+# with the image (first line) and the env snapshot (second line, when there
+# is one) of the previous deployment (`/srv/delino/state/<service>.previous`)
+# and the other values from the `deploy` field of the server's package.json.
+#
+# Env snapshots: the configuration of every deployment from the workflow is an
+# env snapshot, `env/<service>/<hex>.env`, named after the SHA-256 digest
+# (`sha256:<hex>`) of its content. The workflow reads it from Infisical and
+# sends it as the base64 value of `vps_env_payload`, an unexported shell
+# variable that the line before the script assigns. The script decodes it under
+# the service lock, checks the digest of the seventh argument and the format
+# (`NAME=value` lines, no `ADDR`), and stores the snapshot with mode 0600.
+# Without a payload, the snapshot of the seventh argument must exist already,
+# as for a rollback. The state files record the image and the env snapshot
+# together, and after the route switch the script deletes every snapshot of
+# the service that neither `<service>.current` nor `<service>.previous` names.
+# Without the seventh argument, the script uses the env file
+# `env/<service>.env` that a maintainer keeps by hand.
 #
 # A lock file `state/<service>.lock` (`flock`) serializes deployments and
 # rollbacks of one service: a second run waits until the first one ends.
@@ -95,6 +115,8 @@
 #             streams).
 #   udp-ports UDP ports that the VPS publishes on the same host ports, as
 #             a comma-separated list, or `none`.
+#   env       optional SHA-256 digest of the env snapshot (`sha256:<hex>`).
+#             Without it, the script uses `env/<service>.env`.
 #
 # Environment (defaults match `scripts/vps/provision.sh`):
 #   VPS_ROOT            state directory (default /srv/delino).
@@ -142,11 +164,15 @@ main() {
     echo "::error::vps-deploy.sh needs flock (util-linux) for the deployment lock." >&2
     exit 2
   fi
-  if (( $# != 6 )); then
-    echo "usage: vps-deploy.sh <service> <image> <port> <hostname> <upstream-protocol> <udp-ports>" >&2
+  if (( $# != 6 && $# != 7 )); then
+    echo "usage: vps-deploy.sh <service> <image> <port> <hostname> <upstream-protocol> <udp-ports> [<env>]" >&2
     exit 2
   fi
-  local service="$1" image="$2" port="$3" hostname="$4" protocol="$5" udp_ports="$6"
+  local service="$1" image="$2" port="$3" hostname="$4" protocol="$5" udp_ports="$6" env_ref="${7:-}"
+  # Keep the payload out of every child process, also in case a caller
+  # exported it.
+  local env_payload="${vps_env_payload:-}"
+  unset vps_env_payload
   # The planner already checks these values; check them again, because they
   # become file names, container names and proxy configuration here.
   # A DNS label has at most 63 characters, as in the planner's host check.
@@ -165,6 +191,12 @@ main() {
   fi
   if [[ "$protocol" != http1 && "$protocol" != h2c ]]; then
     fail "the upstream protocol ${protocol@Q} is not http1 or h2c."
+  fi
+  if (( $# == 7 )) && [[ ! "$env_ref" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    fail "the env snapshot ${env_ref@Q} is not a SHA-256 digest (sha256:<hex>)."
+  fi
+  if [[ -z "$env_ref" && -n "$env_payload" ]]; then
+    fail "an env payload needs the SHA-256 digest of the env snapshot as the seventh argument."
   fi
   # Each UDP port is published on the same host port: `--publish <p>:<p>/udp`.
   local -a publish=()
@@ -227,16 +259,24 @@ main() {
   local proxy_lock_timeout="${VPS_PROXY_LOCK_TIMEOUT:-$lock_timeout}"
   local id_source="${VPS_ID_SOURCE:-/proc/sys/kernel/random/uuid}"
   local env_file="$root/env/$service.env"
+  local snapshots="$root/env/$service"
   local site="$root/caddy/sites/$service.caddy"
   local state="$root/state/$service"
 
-  if [[ ! -f "$env_file" ]]; then
-    fail "$env_file does not exist. Create it with the service configuration before the first deployment."
-  fi
-  # The script owns the listen address, so that the proxy route and the
-  # process agree on the port.
-  if grep -Eq '^[[:space:]]*ADDR=' "$env_file"; then
-    fail "$env_file sets ADDR. Remove it; the deployment sets ADDR=:$port."
+  if [[ -n "$env_ref" ]]; then
+    env_file="$snapshots/${env_ref#sha256:}.env"
+    if ! command -v sha256sum > /dev/null || ! command -v base64 > /dev/null; then
+      fail "vps-deploy.sh needs sha256sum and base64 (GNU coreutils) for the env snapshot."
+    fi
+  else
+    if [[ ! -f "$env_file" ]]; then
+      fail "$env_file does not exist. Create it with the service configuration before the first deployment, or deploy with an env snapshot."
+    fi
+    # The script owns the listen address, so that the proxy route and the
+    # process agree on the port.
+    if grep -Eq '^[[:space:]]*ADDR=' "$env_file"; then
+      fail "$env_file sets ADDR. Remove it; the deployment sets ADDR=:$port."
+    fi
   fi
 
   # One deployment of a service at a time. A deployment from the workflow and
@@ -266,6 +306,10 @@ main() {
   deployment_id="${deployment_id,,}"
   if [[ ! "$deployment_id" =~ ^[0-9a-f]{32}$ ]]; then
     fail "$id_source did not yield a UUID; nothing was changed."
+  fi
+  if [[ -n "$env_ref" ]]; then
+    store_env_snapshot "$snapshots" "${env_ref#sha256:}" "$env_payload" "$deployment_id" "$port"
+    env_payload=""
   fi
 
   echo "Pull $image"
@@ -452,7 +496,8 @@ main() {
   # The proxy routes to the replacement now, so it is the deployed image.
   # Record it before the cleanup: a failed cleanup must not leave the state
   # files naming the image that the route no longer serves.
-  record_state "$state" "$image" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
+  record_state "$state" "$image" "$env_ref" || fail "the route of $service now serves $image, but the state files $state.current and $state.previous were not updated."
+  prune_env_snapshots "$snapshots" "$state"
   trap - TERM INT HUP
   if [[ -n "$pending_signal" ]]; then
     local previous_status="any running previous containers keep running"
@@ -810,28 +855,133 @@ interrupted() {
   exit $((128 + $(signal_number "$name")))
 }
 
-# Records the image that the route serves: `<state>.current` becomes the image
-# and `<state>.previous` the image that `<state>.current` held. A retry with
-# the same image keeps `<state>.previous`, so a rollback still finds the image
-# that served before the first attempt. An empty or missing `<state>.current`
-# (a write that an interrupted earlier attempt left behind) names no image, so
-# it never replaces `<state>.previous`. `<state>.current` is published through
-# a temporary file and a rename, so an interruption leaves either the old or
-# the new file and never an empty one. The caller evaluates this function as an
+# Records the deployment that the route serves: `<state>.current` becomes the
+# image and, on a second line, the env snapshot digest (only for a deployment
+# with an env snapshot), and `<state>.previous` the deployment that
+# `<state>.current` held. One file holds both values, so a rename publishes
+# them together. A retry of the same deployment (the same image and env
+# snapshot) keeps `<state>.previous`, so a rollback still finds the deployment
+# that served before the first attempt; a new env snapshot with the same image
+# is a new deployment. An empty or missing `<state>.current` (a write that an
+# interrupted earlier attempt left behind) names no image, so it never
+# replaces `<state>.previous`. `<state>.current` is published through a
+# temporary file and a rename, so an interruption leaves either the old or the
+# new file and never an empty one. The caller evaluates this function as an
 # `if` or `||` operand, which disables `set -e` inside it, so every step checks
 # its own status.
 record_state() {
-  local state="$1" image="$2" current=""
+  local state="$1" image="$2" env_ref="$3" current="" deployed="$2"
+  if [[ -n "$env_ref" ]]; then
+    deployed+=$'\n'"$env_ref"
+  fi
   mkdir -p "$(dirname "$state")" || return 1
   if [[ -f "$state.current" ]]; then
     current="$(< "$state.current")" || return 1
   fi
-  if [[ -n "$current" && "$current" != "$image" ]]; then
+  if [[ -n "$current" && "$current" != "$deployed" ]]; then
     cp -f "$state.current" "$state.previous.new" || return 1
     mv -fT -- "$state.previous.new" "$state.previous" || return 1
   fi
-  echo "$image" > "$state.current.new" || return 1
+  printf '%s\n' "$deployed" > "$state.current.new" || return 1
   mv -fT -- "$state.current.new" "$state.current" || return 1
+}
+
+# Stores the env snapshot `<dir>/<hex>.env` of a deployment and checks it, or
+# only checks it when no payload came with the deployment (a rollback). The
+# file name is the SHA-256 digest of the content, so the same configuration
+# always has the same snapshot and a changed or truncated file never passes. A
+# payload is decoded to a staging file and becomes the snapshot only after the
+# checks pass. The caller holds the service lock, so no other run of the
+# service writes or deletes a snapshot meanwhile. Fails before any `docker`
+# command.
+store_env_snapshot() {
+  local dir="$1" digest="$2" payload="$3" deployment_id="$4" port="$5"
+  local snapshot="$1/$2.env" staged="$1/.$4.env.new" problem
+  if [[ ! -d "$dir" ]] && ! (umask 077 && mkdir -- "$dir"); then
+    fail "could not create the env snapshot directory $dir; nothing was changed."
+  fi
+  if [[ -n "$payload" ]]; then
+    if ! (umask 077 && printf '%s' "$payload" | base64 --decode > "$staged"); then
+      rm -f -- "$staged"
+      fail "the env payload is not valid base64; nothing was changed."
+    fi
+    if ! problem="$(env_file_problem "$staged" "$digest" "$port")"; then
+      rm -f -- "$staged"
+      fail "the env payload $problem; nothing was changed."
+    fi
+    if ! mv -fT -- "$staged" "$snapshot"; then
+      rm -f -- "$staged"
+      fail "could not store the env snapshot $snapshot; nothing was changed."
+    fi
+  elif [[ ! -f "$snapshot" ]]; then
+    fail "the env snapshot $snapshot does not exist; nothing was changed. Deploy from the workflow, or roll back to a deployment that $dir still holds."
+  elif ! problem="$(env_file_problem "$snapshot" "$digest" "$port")"; then
+    fail "the env snapshot $snapshot $problem; nothing was changed."
+  fi
+  chmod 0600 -- "$snapshot" || fail "could not restrict the access to $snapshot; nothing was changed."
+}
+
+# Prints the problem of an env snapshot file and returns 1, or returns 0 when
+# the file has the SHA-256 digest `$2` and only `NAME=value` lines. Docker keeps
+# the value of such a line as written. A line with only a name would copy the
+# variable from the environment of the Docker CLI, so a snapshot allows none,
+# and no comment or empty line either. The deployment sets `ADDR`.
+env_file_problem() {
+  local file="$1" digest="$2" port="$3" actual line number=0
+  actual="$(sha256sum < "$file" | cut -d ' ' -f 1)" || actual=""
+  if [[ "$actual" != "$digest" ]]; then
+    echo "does not match the digest sha256:$digest"
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    number=$((number + 1))
+    if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= || "$line" == *$'\r'* ]]; then
+      echo "has a line $number that is not a NAME=value line"
+      return 1
+    fi
+    if [[ "$line" == ADDR=* ]]; then
+      echo "sets ADDR (the deployment sets ADDR=:$port)"
+      return 1
+    fi
+  done < "$file"
+  if (( number == 0 )); then
+    echo "is empty"
+    return 1
+  fi
+}
+
+# Deletes the env snapshots that neither `<state>.current` nor
+# `<state>.previous` names, and staging files that an interrupted run left, so
+# replaced secrets do not stay on the VPS. A running container keeps the
+# configuration that Docker copied at creation, so the deletion does not change
+# it. A failure is only logged: the replacement already serves. When a state
+# file cannot be read, nothing is deleted, so a rollback never loses its
+# snapshot.
+prune_env_snapshots() {
+  local dir="$1" state="$2" file name
+  local -a lines
+  local -A keep=()
+  [[ -d "$dir" ]] || return 0
+  for file in "$state.current" "$state.previous"; do
+    if [[ -e "$file" ]]; then
+      if ! { mapfile -t lines < "$file"; } 2> /dev/null; then
+        echo "Could not read $file; the env snapshots of $dir stay." >&2
+        return 0
+      fi
+      for name in "${lines[@]}"; do
+        if [[ "$name" =~ ^sha256:([0-9a-f]{64})$ ]]; then
+          keep[${BASH_REMATCH[1]}.env]=1
+        fi
+      done
+    fi
+  done
+  for file in "$dir"/*.env "$dir"/.*.env.new; do
+    [[ -e "$file" ]] || continue
+    name="${file##*/}"
+    if [[ -z "${keep[$name]:-}" ]]; then
+      rm -f -- "$file" || echo "Could not remove the unused env snapshot $file." >&2
+    fi
+  done
 }
 
 # Prints the unique network alias of a replacement container. The alias is a

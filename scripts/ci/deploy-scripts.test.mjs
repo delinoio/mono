@@ -2426,11 +2426,18 @@ function shellStub(bin, name, body = "") {
 
 const digest = `sha256:${"d".repeat(64)}`;
 
-// Runs deploy-targets.sh with stubbed `pnpm`, `docker`, `ssh`, guard and
-// provider. The provider stub runs the local Pages ID parser and skips polling.
-// The guard fails once `withdrawn` exists, as when a changeset is withdrawn on
-// main. The `ssh` stub saves the remote script from standard
-// input to `remote-<n>.sh`. The script appends its job summary to `summary.md`
+// The env file that the server env stub prints for the Infisical folder of a
+// server, and the digest that the deploy loop passes to vps-deploy.sh.
+const targetsServerEnv = (dir) => `LOG_LEVEL=info\nSERVICE_DIR=/${dir}\n`;
+const targetsEnvDigest = (dir) =>
+  `sha256:${createHash("sha256").update(targetsServerEnv(dir)).digest("hex")}`;
+
+// Runs deploy-targets.sh with stubbed `pnpm`, `docker`, `ssh`, server env
+// command, guard and provider. The provider stub runs the local Pages ID
+// parser and skips polling. The guard fails once `withdrawn` exists, as when a
+// changeset is withdrawn on main. The server env stub prints
+// `targetsServerEnv` for its folder argument. The `ssh` stub saves its
+// standard input (the payload line and the remote script) to `remote-<n>.sh`. The script appends its job summary to `summary.md`
 // in the fixture directory, never to the `GITHUB_STEP_SUMMARY` file that this
 // process may inherit from a CI job; the content is returned as `summary`.
 function runTargets(
@@ -2441,6 +2448,7 @@ function runTargets(
     pnpmBody = "",
     dockerBody = "",
     sshBody = "",
+    serverEnvBody = 'printf "LOG_LEVEL=info\\nSERVICE_DIR=%s\\n" "$1"',
     relativeCdpath,
     guardResponses,
   } = {},
@@ -2475,6 +2483,7 @@ ${pnpmBody}`,
     `n=$(ls "$STUB_DIR" | grep -c '^remote-' || true); cat > "$STUB_DIR/remote-$n.sh"\n${sshBody}`,
   );
   writeFileSync(join(dir, "ssh_config"), "Host vps\n");
+  const serverEnvStub = shellStub(bin, "serverenv", serverEnvBody);
   const guardStub = shellStub(
     bin,
     "guard",
@@ -2544,9 +2553,11 @@ esac`,
       REAL_DEPLOY_PROVIDER: provider,
       VPS_REGISTRY: "ghcr.io/delinoio/mono",
       VPS_SSH_CONFIG: join(dir, "ssh_config"),
+      SERVER_ENV: serverEnvStub,
       SERVERS: JSON.stringify([
         {
           name: "api",
+          dir: "servers/api",
           version: "1.0.0",
           service: "api",
           hostname: "api.example.com",
@@ -2556,6 +2567,7 @@ esac`,
         },
         {
           name: "worker",
+          dir: "servers/worker",
           version: "1.0.0",
           service: "worker-svc",
           hostname: "worker.example.com",
@@ -2852,8 +2864,8 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
     servers.summary,
     [
       "## Servers",
-      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, image \`${registry}/api@${digest}\``,
-      `- worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\``,
+      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
+      `- worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\`, env snapshot \`${targetsEnvDigest("servers/worker")}\``,
       "",
     ].join("\n"),
   );
@@ -3095,25 +3107,52 @@ test(
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const sha = "a".repeat(40);
     const registry = "ghcr.io/delinoio/mono";
+    const apiEnv = targetsEnvDigest("servers/api");
+    const workerEnv = targetsEnvDigest("servers/worker");
     assert.deepEqual(result.calls, [
+      "serverenv /servers/api",
       `docker load --quiet --input ${result.dir}/servers/api.tar.gz`,
       `docker tag api:${sha} ${registry}/api:${sha}`,
       `docker push --quiet ${registry}/api:${sha}`,
       `docker buildx imagetools inspect ${registry}/api:${sha} --format {{json .Manifest}}`,
       "guard ",
-      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com h2c 3478`,
+      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com h2c 3478 ${apiEnv}`,
+      "serverenv /servers/worker",
       `docker load --quiet --input ${result.dir}/servers/worker.tar.gz`,
       `docker tag worker:${sha} ${registry}/worker-svc:${sha}`,
       `docker push --quiet ${registry}/worker-svc:${sha}`,
       `docker buildx imagetools inspect ${registry}/worker-svc:${sha} --format {{json .Manifest}}`,
       "guard ",
-      `ssh -F ${result.dir}/ssh_config vps bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none`,
+      `ssh -F ${result.dir}/ssh_config vps bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none ${workerEnv}`,
     ]);
-    // The remote side receives the deploy script on standard input.
-    assert.equal(
-      readFileSync(join(result.dir, "remote-0.sh"), "utf8"),
-      readFileSync(join(root, "scripts/ci/vps-deploy.sh"), "utf8"),
-    );
+    // The remote side receives the env file as the assignment of an
+    // unexported variable, followed by the deploy script, on standard input.
+    // The env file never appears in a process argument.
+    const script = readFileSync(join(root, "scripts/ci/vps-deploy.sh"), "utf8");
+    for (const [index, dir] of [
+      [0, "servers/api"],
+      [1, "servers/worker"],
+    ]) {
+      const payload = Buffer.from(targetsServerEnv(dir)).toString("base64");
+      assert.equal(
+        readFileSync(join(result.dir, `remote-${index}.sh`), "utf8"),
+        `vps_env_payload='${payload}'\n${script}`,
+      );
+    }
+    assert.ok(!result.calls.some((call) => call.includes("SERVICE_DIR")));
+  },
+);
+
+test(
+  "targets stop before the image push when the server env cannot be read",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "servers", {
+      serverEnvBody: 'echo "::error::the folder has no secrets" >&2; exit 1',
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /the folder has no secrets/);
+    assert.deepEqual(result.calls, ["serverenv /servers/api"]);
   },
 );
 
@@ -3556,17 +3595,27 @@ esac`,
   return { dir, bin, deployRoot, read, calls, spawnEnv };
 }
 
-function runVps(t, args = httpArgs, { env = {}, watchdog, ...options } = {}) {
+// `payload` is an env file that the run receives the way deploy-targets.sh
+// sends it: as the base64 assignment of `vps_env_payload` before the script.
+function runVps(
+  t,
+  args = httpArgs,
+  { env = {}, watchdog, payload, ...options } = {},
+) {
   const setup = setupVps(t, args, options);
-  return executeVps(setup, args, env, watchdog);
+  return executeVps(setup, args, env, watchdog, payload);
 }
 
-function executeVps(setup, args, env, watchdog) {
+function executeVps(setup, args, env, watchdog, payload) {
   writeFileSync(join(setup.dir, "calls.log"), "");
   const start = performance.now();
+  const prefix =
+    payload === undefined
+      ? ""
+      : `vps_env_payload='${Buffer.from(payload).toString("base64")}'\n`;
   const result = spawnSync("bash", ["-s", "--", ...args], {
     encoding: "utf8",
-    input: readFileSync(vpsDeploy, "utf8"),
+    input: prefix + readFileSync(vpsDeploy, "utf8"),
     env: setup.spawnEnv(env),
     timeout: watchdog,
     killSignal: "SIGKILL",
@@ -5268,6 +5317,277 @@ test(
         id,
       );
     }
+  },
+);
+
+const envDigest = (content) =>
+  createHash("sha256").update(content).digest("hex");
+const snapshotEnv =
+  "DATABASE_URL=postgres://u:secret-marker@db/app\nLOG_LEVEL=info\n";
+const snapshotArgs = (content = snapshotEnv) => [
+  ...httpArgs,
+  `sha256:${envDigest(content)}`,
+];
+
+test(
+  "vps deploy stores the env snapshot of the payload and records it with the image",
+  { skip: skipVps },
+  (t) => {
+    const args = snapshotArgs();
+    const hex = envDigest(snapshotEnv);
+    const result = runVps(t, args, {
+      old: ["old1"],
+      envFile: null,
+      state: `${olderImage}\n`,
+      payload: snapshotEnv,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const snapshot = join(result.deployRoot, "env", "api", `${hex}.env`);
+    assert.equal(readFileSync(snapshot, "utf8"), snapshotEnv);
+    assert.equal(statSync(snapshot).mode & 0o777, 0o600);
+    assert.equal(
+      statSync(join(result.deployRoot, "env", "api")).mode & 0o777,
+      0o700,
+    );
+    const run = result.calls.find((call) => call.startsWith("docker run"));
+    assert.ok(run.includes(`--env-file ${snapshot} --env ADDR=:8080`), run);
+    // The values reach Docker only through the snapshot file.
+    assert.ok(
+      !result.calls.some((call) => call.includes("secret-marker")),
+      result.calls.join("\n"),
+    );
+    assert.ok(!(result.stdout + result.stderr).includes("secret-marker"));
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n${args[6]}\n`);
+    assert.equal(result.read("state/api.previous"), `${olderImage}\n`);
+    // No staging file stays behind.
+    assert.deepEqual(readdirSync(join(result.deployRoot, "env", "api")), [
+      `${hex}.env`,
+    ]);
+  },
+);
+
+test(
+  "vps deploy rejects an env payload or argument before any docker command",
+  { skip: skipVps },
+  (t) => {
+    const valid = snapshotArgs();
+    for (const [name, args, payload, message] of [
+      [
+        "digest mismatch",
+        valid,
+        "LOG_LEVEL=debug\n",
+        /env payload does not match the digest/,
+      ],
+      ["ADDR", snapshotArgs("ADDR=:1\n"), "ADDR=:1\n", /env payload sets ADDR/],
+      [
+        "name only",
+        snapshotArgs("LOG_LEVEL\n"),
+        "LOG_LEVEL\n",
+        /line 1 that is not a NAME=value line/,
+      ],
+      [
+        "comment",
+        snapshotArgs("A=1\n# note\n"),
+        "A=1\n# note\n",
+        /line 2 that is not a NAME=value line/,
+      ],
+      [
+        "carriage return",
+        snapshotArgs("A=1\r\n"),
+        "A=1\r\n",
+        /line 1 that is not a NAME=value line/,
+      ],
+      // An empty payload is no payload, so the snapshot must exist already.
+      ["empty", snapshotArgs(""), "", /does not exist; nothing was changed/],
+      [
+        "not a digest",
+        [...httpArgs, "sha256:abc"],
+        snapshotEnv,
+        /is not a SHA-256 digest/,
+      ],
+      [
+        "payload without digest",
+        httpArgs,
+        snapshotEnv,
+        /needs the SHA-256 digest/,
+      ],
+    ]) {
+      const result = runVps(t, args, {
+        old: ["old1"],
+        envFile: null,
+        payload,
+      });
+      assert.equal(result.status, 1, name);
+      assert.match(result.stderr, message, name);
+      assert.deepEqual(result.calls, [""], name);
+      assert.equal(result.read("state/api.current"), undefined, name);
+      // A rejected payload leaves no snapshot and no staging file.
+      const dir = join(result.deployRoot, "env", "api");
+      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], [], name);
+      assert.ok(!result.stderr.includes("secret-marker"), name);
+    }
+  },
+);
+
+test(
+  "vps deploy rolls back to a stored env snapshot without a payload",
+  { skip: skipVps },
+  (t) => {
+    const args = snapshotArgs();
+    const hex = envDigest(snapshotEnv);
+    const result = runVps(t, args, {
+      old: ["old1"],
+      envFile: null,
+      prepare: (deployRoot) => {
+        mkdirSync(join(deployRoot, "env", "api"), { mode: 0o700 });
+        writeFileSync(
+          join(deployRoot, "env", "api", `${hex}.env`),
+          snapshotEnv,
+        );
+      },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const run = result.calls.find((call) => call.startsWith("docker run"));
+    assert.ok(run.includes(`/env/api/${hex}.env --env ADDR=:8080`), run);
+
+    const missing = runVps(t, args, { old: ["old1"], envFile: null });
+    assert.equal(missing.status, 1);
+    assert.match(
+      missing.stderr,
+      /env snapshot .* does not exist; nothing was changed/,
+    );
+    assert.deepEqual(missing.calls, [""]);
+
+    const tampered = runVps(t, args, {
+      old: ["old1"],
+      envFile: null,
+      prepare: (deployRoot) => {
+        mkdirSync(join(deployRoot, "env", "api"), { mode: 0o700 });
+        writeFileSync(
+          join(deployRoot, "env", "api", `${hex}.env`),
+          "LOG_LEVEL=debug\n",
+        );
+      },
+    });
+    assert.equal(tampered.status, 1);
+    assert.match(tampered.stderr, /does not match the digest/);
+    assert.deepEqual(tampered.calls, [""]);
+  },
+);
+
+test(
+  "vps deploy treats a new env snapshot with the same image as a new deployment",
+  { skip: skipVps },
+  (t) => {
+    const earlier = `sha256:${"a".repeat(64)}`;
+    const args = snapshotArgs();
+    // The same image with another env snapshot: the earlier deployment
+    // becomes the rollback target.
+    const rotated = runVps(t, args, {
+      envFile: null,
+      state: `${vpsImage}\n${earlier}\n`,
+      previous: `${olderImage}\n`,
+      payload: snapshotEnv,
+    });
+    assert.equal(rotated.status, 0, rotated.stderr);
+    assert.equal(
+      rotated.read("state/api.current"),
+      `${vpsImage}\n${args[6]}\n`,
+    );
+    assert.equal(
+      rotated.read("state/api.previous"),
+      `${vpsImage}\n${earlier}\n`,
+    );
+    // A retry of the same image and env snapshot keeps the rollback target.
+    const retry = runVps(t, args, {
+      envFile: null,
+      state: `${vpsImage}\n${args[6]}\n`,
+      previous: `${olderImage}\n`,
+      payload: snapshotEnv,
+    });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(retry.read("state/api.current"), `${vpsImage}\n${args[6]}\n`);
+    assert.equal(retry.read("state/api.previous"), `${olderImage}\n`);
+    // A deployment with the hand-kept env file records only the image.
+    const legacy = runVps(t, undefined, {
+      state: `${vpsImage}\n${args[6]}\n`,
+    });
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.equal(legacy.read("state/api.current"), `${vpsImage}\n`);
+    assert.equal(
+      legacy.read("state/api.previous"),
+      `${vpsImage}\n${args[6]}\n`,
+    );
+  },
+);
+
+test(
+  "vps deploy deletes the env snapshots that the state files no longer name",
+  { skip: skipVps },
+  (t) => {
+    const hex = (c) => c.repeat(64);
+    const args = snapshotArgs();
+    const result = runVps(t, args, {
+      envFile: null,
+      state: `${vpsImage}\nsha256:${hex("a")}\n`,
+      previous: `${olderImage}\nsha256:${hex("b")}\n`,
+      payload: snapshotEnv,
+      prepare: (deployRoot) => {
+        const dir = join(deployRoot, "env", "api");
+        mkdirSync(dir, { mode: 0o700 });
+        for (const name of [
+          `${hex("a")}.env`,
+          `${hex("b")}.env`,
+          `${hex("c")}.env`,
+          ".0190a1b2c3d47e5f8a9b0c1d2e3f4a5c.env.new",
+        ]) {
+          writeFileSync(join(dir, name), "A=1\n");
+        }
+        // Other services keep their snapshots.
+        mkdirSync(join(deployRoot, "env", "worker"), { mode: 0o700 });
+        writeFileSync(
+          join(deployRoot, "env", "worker", `${hex("c")}.env`),
+          "A=1\n",
+        );
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      readdirSync(join(result.deployRoot, "env", "api")).sort(),
+      [`${envDigest(snapshotEnv)}.env`, `${hex("a")}.env`].sort(),
+    );
+    assert.deepEqual(readdirSync(join(result.deployRoot, "env", "worker")), [
+      `${hex("c")}.env`,
+    ]);
+  },
+);
+
+test(
+  "vps deploy keeps every env snapshot when the replacement does not take over",
+  { skip: skipVps },
+  (t) => {
+    const args = snapshotArgs();
+    const earlier = `sha256:${"a".repeat(64)}`;
+    const result = runVps(t, args, {
+      old: ["old1"],
+      envFile: null,
+      state: `${vpsImage}\n${earlier}\n`,
+      payload: snapshotEnv,
+      env: { STUB_HEALTHY: "0" },
+      prepare: (deployRoot) => {
+        mkdirSync(join(deployRoot, "env", "api"), { mode: 0o700 });
+        writeFileSync(
+          join(deployRoot, "env", "api", `${"a".repeat(64)}.env`),
+          "A=1\n",
+        );
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n${earlier}\n`);
+    assert.deepEqual(
+      readdirSync(join(result.deployRoot, "env", "api")).sort(),
+      [`${envDigest(snapshotEnv)}.env`, `${"a".repeat(64)}.env`].sort(),
+    );
   },
 );
 

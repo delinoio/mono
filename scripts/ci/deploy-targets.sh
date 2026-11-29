@@ -24,6 +24,10 @@
 #                        defines the host alias `vps`.
 #   VPS_DEPLOY       remote deploy script that runs on the VPS
 #                        (default scripts/ci/vps-deploy.sh).
+#   SERVER_ENV       command that prints the env file of one server for
+#                        the Infisical folder `/<package directory>`
+#                        (default scripts/ci/infisical-env.sh), with the
+#                        environment that it needs.
 #   GITHUB_STEP_SUMMARY  optional summary file.
 #   DEPLOY_GUARD         stale-plan check command
 #                        (default scripts/ci/check-pending-changesets.sh).
@@ -47,6 +51,7 @@ here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 guard="${DEPLOY_GUARD:-$here/check-pending-changesets.sh}"
 provider="${DEPLOY_PROVIDER:-$here/deploy-provider.sh}"
 remote_deploy="${VPS_DEPLOY:-$here/vps-deploy.sh}"
+server_env="${SERVER_ENV:-$here/infisical-env.sh}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Requires a nonempty JSON array of objects that have every given field, so
@@ -64,11 +69,19 @@ check_plan() {
   CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
 
-# Pushes each server image to the registry and replaces its container on the
-# VPS. `vps-deploy.sh` waits for the health check on the VPS, so
-# its exit code is the verdict.
+# Pushes each server image to the registry, reads the configuration of the
+# server from Infisical and replaces its container on the VPS.
+# `vps-deploy.sh` waits for the health check on the VPS, so its exit code is
+# the verdict.
+#
+# The env file reaches the VPS inside the SSH session and never as a process
+# argument or a file on the runner disk: the remote shell reads one assignment
+# of `vps_env_payload` (the base64 env file) and then the deploy script from
+# standard input. The variable is not exported. The seventh argument names the
+# SHA-256 digest of the env file, which `vps-deploy.sh` checks before it
+# stores the snapshot.
 deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" name version service hostname port upstreamProtocol udpPorts
+  require_targets SERVERS "${SERVERS:-}" name dir version service hostname port upstreamProtocol udpPorts
   if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
     echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
     exit 1
@@ -81,9 +94,19 @@ deploy_servers() {
   source "$here/changeset-plan.sh"
   validate_changeset_plan
   echo "## Servers" >> "$summary"
-  local name version service hostname port protocol udp_ports ref digest image
-  while IFS=$'\t' read -r -u 3 name version service hostname port protocol udp_ports; do
+  local name dir version service hostname port protocol udp_ports ref digest image
+  local env_content env_digest env_payload
+  while IFS=$'\t' read -r -u 3 name dir version service hostname port protocol udp_ports; do
     echo "::group::Deploy $name@$version to VPS service $service"
+    # Read the configuration first, so that a missing or invalid secret stops
+    # the run before the image push. The Infisical folder mirrors the package
+    # directory, as in development.
+    env_content="$("$server_env" "/$dir" < /dev/null)"
+    # Command substitution removes the final line feed; every line of the env
+    # file ends with one.
+    env_digest="sha256:$(printf '%s\n' "$env_content" | sha256sum | cut -d ' ' -f 1)"
+    env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
+    env_content=""
     docker load --quiet --input "$RUNNER_TEMP/servers/$name.tar.gz" < /dev/null
     ref="$VPS_REGISTRY/$service:$SHA"
     docker tag "$name:$SHA" "$ref" < /dev/null
@@ -98,11 +121,14 @@ deploy_servers() {
     fi
     image="$VPS_REGISTRY/$service@$digest"
     check_plan
-    ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
-      "$service" "$image" "$port" "$hostname" "$protocol" "$udp_ports" < "$remote_deploy"
+    # Base64 has no quote, so the single-quoted assignment holds it verbatim.
+    { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
+      ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
+        "$service" "$image" "$port" "$hostname" "$protocol" "$udp_ports" "$env_digest"
+    env_payload=""
     echo "::endgroup::"
-    echo "- $name@$version: VPS service \`$service\` at \`https://$hostname\`, image \`$image\`" >> "$summary"
-  done 3< <(jq -r '.[] | [.name, .version, .service, .hostname, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
+    echo "- $name@$version: VPS service \`$service\` at \`https://$hostname\`, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
+  done 3< <(jq -r '.[] | [.name, .dir, .version, .service, .hostname, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
 }
 
 # Prints the build environment of one site as NUL-terminated `NAME=value`

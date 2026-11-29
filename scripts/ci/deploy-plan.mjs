@@ -395,7 +395,7 @@ function deployable(pkg) {
   }
   const base = { name, dir: pkg.dir, kind: rule.kind, target: deploy.target };
   // Only a static site build reads `deploy.buildEnv`: a server reads its
-  // configuration from its env file on the VPS, and a binary build takes
+  // configuration from Infisical when it deploys, and a binary build takes
   // no repository variables.
   if (
     deploy.target !== DeployTarget.CloudflarePages &&
