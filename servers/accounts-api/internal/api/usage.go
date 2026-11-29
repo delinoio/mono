@@ -602,10 +602,7 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}
-	if err := h.billing.SuspendDue(ctx, billing.SuspendFilter{BillingAccountIDs: []string{accountID}}); err != nil {
-		return nil, h.internal(ctx, "list_linked_organizations", err)
-	}
-	statuses, err := billing.LinkedOrganizations(ctx, h.db.Pool, accountID, afterTime, afterID, tok.After != "", size+1)
+	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1)
 	if err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}

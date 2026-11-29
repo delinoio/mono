@@ -606,16 +606,36 @@ func LockAccount(ctx context.Context, tx pgx.Tx, accountID string) error {
 	return err
 }
 
-// LinkedOrganizations returns up to limit current links of the billing
-// account in link order (link time, then link ID), after the position
-// (afterTime, afterID) when after is true.
-func LinkedOrganizations(ctx context.Context, q db.Querier, accountID string, afterTime time.Time, afterID string, after bool, limit int) ([]OrganizationStatus, error) {
-	rows, err := q.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
-		WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
-			AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
-		ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)
-	if err != nil {
+// LinkedOrganizations records due suspensions for the billing account and
+// returns up to limit current links in link order (link time, then link ID).
+// When after is true, the page starts after (afterTime, afterID).
+func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, afterTime time.Time, afterID string, after bool, limit int) ([]OrganizationStatus, error) {
+	if err := s.SuspendDue(ctx, SuspendFilter{BillingAccountIDs: []string{accountID}}); err != nil {
 		return nil, err
 	}
-	return collectStatuses(rows)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
+			WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
+				AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
+			ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)
+		if err != nil {
+			return nil, err
+		}
+		statuses, err := collectStatuses(rows)
+		if err != nil {
+			return nil, err
+		}
+
+		// A deadline can pass while the sweep or the page query waits.
+		// After recomputing, read the same page for the persisted statuses and sequences.
+		if len(s.dueAccounts(statuses)) == 0 {
+			return statuses, nil
+		}
+		if err := s.SyncAccount(ctx, accountID); err != nil {
+			return nil, err
+		}
+	}
 }
