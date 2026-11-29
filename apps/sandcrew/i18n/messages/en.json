@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "this browser",
   "notifications.turnOff": "Turn off",
   "notifications.turnOffTitle": "Turn off notifications for {browser}?",
-  "notifications.turnOffDescription": "SandCrew stops sending notifications to that browser."
+  "notifications.turnOffDescription": "SandCrew stops sending notifications to that browser.",
+  "push.turnEnded": "The agent is waiting for your input.",
+  "push.permissionRequested": "The agent asks for permission.",
+  "push.deviceLost": "The session ended: its device was lost.",
+  "push.restoreFailed": "The session ended: its saved state could not be restored.",
+  "push.pausedRetentionExpired": "The session ended: the paused-session retention ended.",
+  "push.bridgeUnsupported": "The session ended: it uses an unsupported bridge version.",
+  "push.attention": "Your SandCrew session needs attention."
 }

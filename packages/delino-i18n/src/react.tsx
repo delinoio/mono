@@ -33,6 +33,8 @@ export interface I18nOptions<M extends Messages> {
   readonly load: (lang: string) => Promise<Messages>;
   /** The `localStorage` key that keeps an explicit language selection. */
   readonly storageKey: string;
+  /** Optional persistence for consumers outside the page, including workers. */
+  readonly persistEffectiveLanguage?: (lang: string) => Promise<void>;
 }
 
 /** The language state that the app loads before its first render. */
@@ -46,7 +48,7 @@ export interface I18n<K extends string> {
   readonly lang: string;
   /** The registered languages, in registry order. */
   readonly locales: readonly Locale[];
-  /** True while the catalog of a newly selected language loads. */
+  /** True while a language selection loads or its persistence callback runs. */
   readonly switching: boolean;
   /** Loads and selects a language, and keeps the selection. */
   setLanguage(lang: string): Promise<void>;
@@ -89,7 +91,8 @@ function applyDocumentLanguage(lang: string) {
  */
 export function createI18n<M extends Messages>(options: I18nOptions<M>) {
   type K = Extract<keyof M, string>;
-  const { registry, source, load, storageKey } = options;
+  const { registry, source, load, storageKey, persistEffectiveLanguage } =
+    options;
 
   function bind(
     current: InitialLanguage,
@@ -148,15 +151,16 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       stored && isRegistered(registry, stored)
         ? stored
         : matchLanguage(registry, requested);
+    let current: InitialLanguage;
     try {
-      const messages = await catalog(lang);
-      applyDocumentLanguage(lang);
-      return { lang, messages };
+      current = { lang, messages: await catalog(lang) };
     } catch (error) {
       console.error("i18n_catalog_load_failed", { lang, error });
-      applyDocumentLanguage(registry.sourceLang);
-      return { lang: registry.sourceLang, messages: source };
+      current = { lang: registry.sourceLang, messages: source };
     }
+    if (persistEffectiveLanguage) await persistEffectiveLanguage(current.lang);
+    applyDocumentLanguage(current.lang);
+    return current;
   }
 
   function I18nProvider({
@@ -182,6 +186,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         storeLanguage(storageKey, lang);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
+        if (persistEffectiveLanguage) await persistEffectiveLanguage(lang);
       } finally {
         if (request === latest.current) setSwitching(false);
       }

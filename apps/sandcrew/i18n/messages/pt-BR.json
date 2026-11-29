@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "este navegador",
   "notifications.turnOff": "Desativar",
   "notifications.turnOffTitle": "Desativar notificações para {browser}?",
-  "notifications.turnOffDescription": "O SandCrew deixará de enviar notificações para esse navegador."
+  "notifications.turnOffDescription": "O SandCrew deixará de enviar notificações para esse navegador.",
+  "push.turnEnded": "O agente está aguardando sua resposta.",
+  "push.permissionRequested": "O agente está pedindo permissão.",
+  "push.deviceLost": "A sessão foi encerrada porque o dispositivo foi perdido.",
+  "push.restoreFailed": "A sessão foi encerrada porque não foi possível restaurar o estado salvo.",
+  "push.pausedRetentionExpired": "A sessão foi encerrada porque o período de retenção de sessões pausadas expirou.",
+  "push.bridgeUnsupported": "A sessão foi encerrada porque usa uma versão da ponte que não é compatível.",
+  "push.attention": "Sua sessão no SandCrew precisa de atenção."
 }

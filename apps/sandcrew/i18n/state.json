@@ -335,7 +335,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "ja": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -673,7 +680,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "zh-Hans": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1011,7 +1025,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "es": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1349,7 +1370,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "fr": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1687,7 +1715,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "de": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2025,7 +2060,14 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   },
   "pt-BR": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2363,6 +2405,13 @@
     "messages/notifications.thisBrowser": "4662c556e5b9ad1c0b2703b186dbd240d8d80fa8d84dd01f58295ce04823132d",
     "messages/notifications.turnOff": "06f0e210b27d4d6215fba1ac31899dd4e95c6281888e2f107cfd19ed1dfda23f",
     "messages/notifications.turnOffTitle": "379b6a0045a2b7aa43f262984a1cea835741dd982dd91607fd23be65cf1105af",
-    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd"
+    "messages/notifications.turnOffDescription": "10553c2678495ac6a6976c9e0efcde8715f9bc0df2411b87e192bba5cbcb18bd",
+    "messages/push.turnEnded": "2081750c455402fa151fccd07537ab65d77d12160d6e200962e44b0349836966",
+    "messages/push.permissionRequested": "d42e708b17d2755274d8c8f93cc76f51ebc4fb83ab6076f58001a912ded0e3a5",
+    "messages/push.deviceLost": "fab7e0aa83df572af53a3b8048c4d1d0a336706ac6f9e68e166520f13131dbd6",
+    "messages/push.restoreFailed": "96c0d0e535324e921834a24c239fdca76312a4f3e36b76064e221a84f2e3fc98",
+    "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
+    "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
+    "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43"
   }
 }

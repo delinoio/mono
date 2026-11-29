@@ -334,5 +334,12 @@
   "notifications.thisBrowser": "ce navigateur",
   "notifications.turnOff": "Désactiver",
   "notifications.turnOffTitle": "Désactiver les notifications pour {browser} ?",
-  "notifications.turnOffDescription": "SandCrew n’enverra plus de notifications à ce navigateur."
+  "notifications.turnOffDescription": "SandCrew n’enverra plus de notifications à ce navigateur.",
+  "push.turnEnded": "L’agent attend votre réponse.",
+  "push.permissionRequested": "L’agent demande une autorisation.",
+  "push.deviceLost": "La session a pris fin parce que son appareil a été perdu.",
+  "push.restoreFailed": "La session a pris fin parce que son état enregistré n’a pas pu être restauré.",
+  "push.pausedRetentionExpired": "La session a pris fin parce que sa période de conservation en pause a expiré.",
+  "push.bridgeUnsupported": "La session a pris fin parce qu’elle utilise une version non prise en charge du pont.",
+  "push.attention": "Votre session SandCrew requiert votre attention."
 }

@@ -5,6 +5,7 @@ import de from "../i18n/messages/de.json";
 import en from "../i18n/messages/en.json";
 import es from "../i18n/messages/es.json";
 import fr from "../i18n/messages/fr.json";
+import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 
 // The suite runs the development server with PUBLIC_SANDCREW_MOCK_API=true
@@ -320,6 +321,49 @@ describe("localized account navigation", () => {
       }
     });
   }
+});
+
+describe("Web Push language", () => {
+  test("stores the effective language for the worker when the console language changes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, "/");
+    const readStoredLanguage = () =>
+      browser.evaluate(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            const open = indexedDB.open("sandcrew-notifications");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const transaction = db.transaction("preferences");
+              const request = transaction
+                .objectStore("preferences")
+                .get("language");
+              transaction.oncomplete = () => {
+                db.close();
+                resolve(request.result);
+              };
+              transaction.onabort = () => {
+                db.close();
+                reject(transaction.error);
+              };
+            };
+          }),
+      );
+
+    expect(await readStoredLanguage()).toBe("en");
+
+    await screen.getByRole("combobox", en["common.language"]).tap();
+    await screen.getByRole("option", "한국어").tap();
+    await expect(
+      screen.getByRole("combobox", ko["common.language"]),
+    ).toBeEnabled();
+
+    expect(await readStoredLanguage()).toBe("ko");
+  });
 });
 
 describe("session list", () => {
