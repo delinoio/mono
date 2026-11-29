@@ -1463,6 +1463,36 @@ func TestRunEscapesConnectErrorMessage(t *testing.T) {
 	}
 }
 
+func TestSessionDownloadRejectsEmptyDestination(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected RPC: %s", r.URL.Path)
+		return nil, errors.New("unexpected RPC")
+	})}
+	const marker = "keep"
+	markerPath := filepath.Join(f.wd, "marker.txt")
+	if err := os.WriteFile(markerPath, []byte(marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.run("", "session", "download", "session-id", "guest.txt", "")
+	if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "local-path must not be empty") {
+		t.Errorf("download exit = %d, stdout = %q, stderr = %q, want an empty destination usage error", r.code, r.stdout, r.stderr)
+	}
+	entries, err := os.ReadDir(f.wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "marker.txt" {
+		t.Errorf("working directory entries = %v, want only marker.txt", entries)
+	}
+	if data, err := os.ReadFile(markerPath); err != nil || string(data) != marker {
+		t.Errorf("marker.txt = %q, error = %v, want %q", data, err, marker)
+	}
+}
+
 func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
