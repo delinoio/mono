@@ -233,7 +233,7 @@ export function createMockTransport(
       .map((row) => row.secret);
   }
 
-  const pushSubscriptions: PushSubscription[] = [];
+  const pushSubscriptions = new Map<string, PushSubscription>();
   const sessions = new Map<string, SessionRecord>();
   const sessionListeners = new Set<
     Listener<{ organizationId: string; response: WatchSessionsResponse }>
@@ -1741,28 +1741,34 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        const existing = pushSubscriptions.get(req.endpoint);
+        if (existing !== undefined) return { subscription: existing };
+
         const subscription = create(PushSubscriptionSchema, {
           pushSubscriptionId: uuidV7(),
           label: req.label,
           endpointOrigin: new URL(req.endpoint).origin,
           createdAt: timestampFromMs(now()),
         });
-        pushSubscriptions.push(subscription);
+        pushSubscriptions.set(req.endpoint, subscription);
         return { subscription };
       },
       async listPushSubscriptions() {
         await respond();
-        return { subscriptions: [...pushSubscriptions], nextPageToken: "" };
+        return {
+          subscriptions: [...pushSubscriptions.values()],
+          nextPageToken: "",
+        };
       },
       async deletePushSubscription(req) {
         await respond();
-        const index = pushSubscriptions.findIndex(
-          (s) => s.pushSubscriptionId === req.pushSubscriptionId,
-        );
-        if (index === -1)
-          throw new ConnectError("subscription not found", Code.NotFound);
-        pushSubscriptions.splice(index, 1);
-        return {};
+        for (const [endpoint, subscription] of pushSubscriptions) {
+          if (subscription.pushSubscriptionId === req.pushSubscriptionId) {
+            pushSubscriptions.delete(endpoint);
+            return {};
+          }
+        }
+        throw new ConnectError("subscription not found", Code.NotFound);
       },
     });
   });
