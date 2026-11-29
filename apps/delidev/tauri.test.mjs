@@ -717,9 +717,11 @@ console.log(JSON.stringify({ noticeDir }));
       const wrapper = start(debianArgs(command));
       const exited = once(wrapper, "exit");
       const closed = once(wrapper, "close");
+      let completed = false;
       t.after(async () => {
-        // Kill the fixture group even if the wrapper exits and leaves its CLI running.
-        if (wrapper.exitCode !== status) {
+        wrapper.stdin.destroy();
+        // An early wrapper exit can leave the CLI holding the fixture pipes open.
+        if (!completed && wrapper.pid !== undefined) {
           try {
             process.kill(-wrapper.pid, "SIGKILL");
           } catch (error) {
@@ -751,6 +753,7 @@ console.log(JSON.stringify({ noticeDir }));
       });
       assert.deepEqual(await closed, [status, null]);
       assert.deepEqual(readdirSync(staging), []);
+      completed = true;
     },
   );
 }
