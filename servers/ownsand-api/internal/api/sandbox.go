@@ -764,6 +764,9 @@ func (s *Service) waitSandbox(ctx context.Context, orgID, sandboxID string) (*sa
 			return sb, err
 		}
 		last = sb
+		if hook := s.afterSandboxWaitRead.Load(); hook != nil {
+			(*hook)(waitCtx, sandboxID)
+		}
 		select {
 		case <-changed:
 		case <-poll.C:

@@ -31,6 +31,16 @@ func (s *Service) ReconcileStateReportForTest(ctx context.Context, deviceID stri
 // from using.
 func (s *Service) WatcherCount() int { return s.watch.count() }
 
+// SetAfterSandboxWaitReadForTest sets a hook that runs after a waiter
+// reads a nonterminal state. Passing nil clears the hook.
+func (s *Service) SetAfterSandboxWaitReadForTest(fn func(context.Context, string)) {
+	if fn == nil {
+		s.afterSandboxWaitRead.Store(nil)
+		return
+	}
+	s.afterSandboxWaitRead.Store(&fn)
+}
+
 // WatchSandboxForTest subscribes directly so a test can observe a wakeup
 // without creating a delete intent.
 func (s *Service) WatchSandboxForTest(id string) (<-chan struct{}, func()) {
