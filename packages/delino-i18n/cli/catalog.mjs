@@ -144,6 +144,27 @@ function markdownLinkRanges(text) {
   return links;
 }
 
+function* inlineDocumentLinks(text) {
+  const tokens = /\\[!\\[\]]|!?\[|\]/gu;
+  const labels = [];
+  for (let match; (match = tokens.exec(text));) {
+    const [token] = match;
+    if (token === "[" || token === "![") {
+      labels.push(token);
+    } else if (token === "]" && labels.length) {
+      const label = labels.pop();
+      if (text[tokens.lastIndex] !== "(") continue;
+      const link = scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (!link) continue;
+      tokens.lastIndex = link.close + 1;
+      const destination = text.slice(link.start, link.end);
+      if (label === "[" && /^\/(?!\/)/u.test(destination)) {
+        yield { start: link.start, end: link.end, destination };
+      }
+    }
+  }
+}
+
 function protectedMarkdownLinks(text) {
   return markdownLinkRanges(text)
     .map(({ start, end }) => text.slice(start, end))
@@ -245,7 +266,7 @@ export function validateTranslation(source, target, markdown = false) {
     "code spans",
   );
   const withoutFences = (text, ranges) =>
-    replaceCode(
+    replaceRanges(
       text,
       ranges.filter(({ fenced }) => fenced),
       () => "\u0000",
@@ -258,8 +279,8 @@ export function validateTranslation(source, target, markdown = false) {
     "links",
   );
   const bareProse = (text, code) => {
-    const masked = replaceCode(text, code, () => "\u0000");
-    return replaceCode(masked, markdownLinkRanges(masked), () => "\u0000");
+    const masked = replaceRanges(text, code, () => "\u0000");
+    return replaceRanges(masked, markdownLinkRanges(masked), () => "\u0000");
   };
   sameUrls(
     bareProse(original.body, sourceCode),
@@ -281,7 +302,7 @@ export function documentRoute(path) {
   );
 }
 
-function replaceCode(text, ranges, replacement) {
+function replaceRanges(text, ranges, replacement) {
   const parts = [];
   let from = 0;
   for (const [index, { start, end }] of ranges.entries()) {
@@ -295,7 +316,7 @@ function replaceCode(text, ranges, replacement) {
 function maskCode(text, replace) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
   const ranges = scanMarkdownCode(text, bodyStart);
-  const masked = replaceCode(
+  const masked = replaceRanges(
     text,
     ranges,
     (index) => `\u0000CODE${index}\u0000`,
@@ -330,36 +351,42 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
+function routeFromDestination(destination) {
+  return documentRoute(
+    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
+  );
+}
+
 export function localizeLinks(text, lang, sourceLang, sourceOnlyRoutes = []) {
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
   // Source-only destinations stay on their unprefixed English routes.
-  const localize = (_match, before, path) => {
-    const route = documentRoute(
-      decodeURIComponent(path.split(/[?#]/u)[0]).slice(1),
-    );
-    return `${before}${sourceOnlyRoutes.includes(route) ? "" : prefix}${path}`;
-  };
-  return maskCode(text, (masked) =>
-    masked
-      .replace(/(\]\()(\/(?!\/)[^\s)]*)/gu, localize)
+  const localizeDestination = (destination) =>
+    sourceOnlyRoutes.includes(routeFromDestination(destination))
+      ? destination
+      : prefix + destination;
+  const localize = (_match, before, path) => before + localizeDestination(path);
+  return maskCode(text, (masked) => {
+    const links = [...inlineDocumentLinks(masked)];
+    return replaceRanges(masked, links, (index) =>
+      localizeDestination(links[index].destination),
+    )
       .replace(/(^\s*(?:-\s*)?link:\s*["']?)(\/(?!\/)[^\s"']*)/gmu, localize)
-      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize),
-  );
+      .replace(/(^\[[^\]\n]+\]:\s*)(\/(?!\/)[^\s]*)/gmu, localize);
+  });
 }
 
 function validateDocumentLinks(text, routes, path) {
   maskCode(text, (masked) => {
     const links = [
-      ...masked.matchAll(/\]\((\/(?!\/)[^\s)]*)/gu),
-      ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
-      ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ...[...inlineDocumentLinks(masked)].map(({ destination }) => destination),
+      ...[
+        ...masked.matchAll(/^\s*(?:-\s*)?link:\s*["']?(\/(?!\/)[^\s"']*)/gmu),
+        ...masked.matchAll(/^\[[^\]\n]+\]:\s*(\/(?!\/)[^\s]*)/gmu),
+      ].map(([, destination]) => destination),
     ];
-    for (const [, link] of links) {
-      const route = documentRoute(
-        decodeURIComponent(link.split(/[?#]/u)[0]).slice(1),
-      );
-      if (!routes.has(route))
+    for (const link of links) {
+      if (!routes.has(routeFromDestination(link)))
         throw new Error(`Unknown document route in ${path}: ${link}`);
     }
     return masked;
