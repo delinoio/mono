@@ -1108,20 +1108,26 @@ func TestExecRequestPathProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestExecDevSessionTimeout(t *testing.T) {
+func TestExecDevSessionValidation(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	validCommand := []string{executable, "-test.run=^$"}
+	const invalidTimeout = "invalid timeout: must be greater than zero"
 	for _, tc := range []struct {
-		name        string
-		timeout     *durationpb.Duration
-		wantInvalid bool
+		name      string
+		command   []string
+		timeout   *durationpb.Duration
+		wantError string
 	}{
-		{name: "zero", timeout: &durationpb.Duration{}, wantInvalid: true},
-		{name: "negative", timeout: durationpb.New(-time.Second), wantInvalid: true},
-		{name: "malformed", timeout: &durationpb.Duration{Seconds: 1, Nanos: -1}, wantInvalid: true},
-		{name: "positive", timeout: durationpb.New(5 * time.Second)},
+		{name: "empty program", command: []string{""}, wantError: "invalid command: the program is required"},
+		{name: "empty command", wantError: "exec_id and command are required"},
+		{name: "empty trailing argument", command: []string{executable, "-test.run=^$", ""}},
+		{name: "zero timeout", command: validCommand, timeout: &durationpb.Duration{}, wantError: invalidTimeout},
+		{name: "negative timeout", command: validCommand, timeout: durationpb.New(-time.Second), wantError: invalidTimeout},
+		{name: "malformed timeout", command: validCommand, timeout: &durationpb.Duration{Seconds: 1, Nanos: -1}, wantError: invalidTimeout},
+		{name: "positive timeout", command: validCommand, timeout: durationpb.New(5 * time.Second)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := New()
@@ -1135,10 +1141,10 @@ func TestExecDevSessionTimeout(t *testing.T) {
 				OrganizationId: ds.GetOrganizationId(),
 				DevSessionId:   ds.GetDevSessionId(),
 				ExecId:         s.newID(),
-				Command:        []string{executable, "-test.run=^$"},
+				Command:        tc.command,
 				Timeout:        tc.timeout,
 			}
-			if tc.wantInvalid {
+			if tc.wantError != "" {
 				stream, err := client.ExecDevSession(ctx, listTestRequest(req))
 				if err == nil {
 					defer stream.Close()
@@ -1149,8 +1155,8 @@ func TestExecDevSessionTimeout(t *testing.T) {
 				}
 				var connectErr *connect.Error
 				if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
-					connectErr.Message() != "invalid timeout: must be greater than zero" {
-					t.Fatalf("exec error = %v, want invalid_argument for invalid timeout", err)
+					connectErr.Message() != tc.wantError {
+					t.Fatalf("exec error = %v, want invalid_argument with message %q", err, tc.wantError)
 				}
 				if hooks, history := hookCalls.Load(), len(s.ExecRequests()); hooks != 0 || history != 0 {
 					t.Fatalf("rejected exec left %d hook calls and %d history entries, want zero", hooks, history)
@@ -1171,6 +1177,7 @@ func TestExecDevSessionTimeout(t *testing.T) {
 				if connect.CodeOf(err) != connect.CodeNotFound {
 					t.Fatalf("attach to rejected exec returned %v, want not_found", err)
 				}
+				req.Command = validCommand
 				req.Timeout = nil
 			}
 
