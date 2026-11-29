@@ -17,6 +17,13 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
     "src/nested/deeper/quoted.css":
       '@layer ui-sdk;\n@import /* theme */\nURL(\n"@ui-sdk/core/web.css"\n) layer(ui-sdk);',
     "src/nested/deeper/unquoted.css": "@import url(\n@ui-sdk/core/web.css\n);",
+    "src/escaped-string.css": String.raw`@import "\40 ui-sdk/core/web\2e css";`,
+    "src/escaped-quoted-url.css": String.raw`@import url('@ui-sdk/core/web.cs\s');`,
+    "src/escaped-unquoted-url.css": String.raw`@import url(\@ui-sdk/core/web\00002e css);`,
+    "src/escaped-unquoted-crlf.css":
+      "@import url(@ui-sdk/core/web\\2E\r\ncss);",
+    "src/escaped-string-continuation.css":
+      '@import "@ui-\\\nsdk/core/web.css";',
   };
   const allowed = {
     "src/components.tsx": [
@@ -32,6 +39,14 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
       '/* @import "@ui-sdk/core/web.css"; */',
       ".toast::before { content: '@import \"@ui-sdk/core/web.css\";'; }",
       '@import "./other.css" layer(ui-sdk);',
+    ].join("\n"),
+    "src/escaped-controls.css": [
+      String.raw`/* @import "\40 ui-sdk/core/web\2e css"; */`,
+      String.raw`"@import url(\40 ui-sdk/core/web\2e css);";`,
+      String.raw`@media screen { @import url(\40 ui-sdk/core/web\2e css); }`,
+      String.raw`@import url(\40 other-sdk/core/web\2e css);`,
+      String.raw`@import "@ui-sdk/core/web\2ecss";`,
+      String.raw`@import url(@ui-sdk/core/web\2e  css);`,
     ].join("\n"),
     "src/nested/guard.test.ts": violations["src/import.tsx"],
     "src/nested/guard.test.tsx": violations["src/import.tsx"],

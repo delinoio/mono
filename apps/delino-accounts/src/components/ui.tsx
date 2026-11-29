@@ -95,7 +95,11 @@ export function ErrorNotice({
       {unauthenticated ? (
         <SignInAgainButton onSignIn={onSignIn} />
       ) : onRetry ? (
-        <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+        <Button
+          variant={ButtonVariant.Secondary}
+          pendingAnnouncement={i18n.t("common.loading")}
+          onClick={onRetry}
+        >
           {i18n.t("common.tryAgain")}
         </Button>
       ) : null}
@@ -199,6 +203,7 @@ export function MorePages({ pages }: { pages: AllPages<unknown> }) {
         ) : (
           <Button
             variant={ButtonVariant.Secondary}
+            pendingAnnouncement={i18n.t("common.loading")}
             onClick={pages.retryContinuation}
           >
             {i18n.t("common.tryAgain")}
@@ -360,6 +365,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            pendingAnnouncement={t("common.loading")}
             onClick={() => submit(onConfirm, () => onOpenChange(false))}
           >
             {confirmLabel}

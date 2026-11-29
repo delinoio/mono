@@ -219,13 +219,22 @@ func (l *flowLimiter) acquire(t Transport) (release func(), ok bool) {
 			})
 		}, true
 	}
+	l.mu.Unlock()
+	l.reject(t, s.limit)
+	return nil, false
+}
+
+// reject records an overload at either the flow limit or the pending TCP limit.
+func (l *flowLimiter) reject(t Transport, limit int) {
+	l.mu.Lock()
+	s := l.slots[t]
 	s.rejected++
 	now := l.now()
 	if s.logged && now.Sub(s.last) < flowRejectLogInterval {
 		l.mu.Unlock()
-		return nil, false
+		return
 	}
-	count, limit := s.rejected, s.limit
+	count := s.rejected
 	s.rejected = 0
 	s.logged = true
 	s.last = now
@@ -234,7 +243,6 @@ func (l *flowLimiter) acquire(t Transport) (release func(), ok bool) {
 		slog.String("transport", string(t)),
 		slog.Int("rejected", count),
 		slog.Int("limit", limit))
-	return nil, false
 }
 
 // inUse returns the number of slots of the transport that are taken.
@@ -356,12 +364,30 @@ func New(opts Options) (*Network, error) {
 	n.limiter = newFlowLimiter(n.logger, opts.limits, time.Now)
 
 	tcpFwd := tcp.NewForwarder(s, 0, maxInFlightTCP, func(r *tcp.ForwarderRequest) { n.forwardTCP(r) })
+	pendingDrops := s.Stats().TCP.ForwardMaxInFlightDrop
+	var tcpForwarderMu sync.Mutex
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
 		// The gateway's own TCP port 53 is the DNS listener.
 		if id.LocalAddress == gw && id.LocalPort == 53 {
 			return false
 		}
-		return tcpFwd.HandlePacket(id, pkt)
+		// gVisor returns true for both accepted and dropped SYNs. The sole
+		// forwarder on this stack increments pendingDrops inside HandlePacket
+		// when it drops a SYN at capacity. Serialize the calls to attribute
+		// each increment to its packet until gVisor exposes the result directly.
+		tcpForwarderMu.Lock()
+		before := pendingDrops.Value()
+		handled := tcpFwd.HandlePacket(id, pkt)
+		dropped := pendingDrops.Value() != before
+		tcpForwarderMu.Unlock()
+		if dropped {
+			if n.opts.Filter.Allows(destination(id.LocalAddress)) {
+				n.limiter.reject(TransportTCP, maxInFlightTCP)
+			}
+			// Let gVisor's unknown-destination handler send the TCP reset.
+			return false
+		}
+		return handled
 	})
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
 		// DHCP and DNS of the gateway have their own endpoints.

@@ -197,6 +197,7 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
+          pendingAnnouncement={t("common.loading")}
           onClick={() => auth.signOut()}
         >
           {t("topBar.signOut")}
