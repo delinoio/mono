@@ -25,16 +25,21 @@ export const file_delino_sandcrew_v1_bridge: GenFile = /*@__PURE__*/
  */
 export type BridgeEvent = Message<"delino.sandcrew.v1.BridgeEvent"> & {
   /**
-   * Starts at 1 and increases by 1 for each event that the guest event log
-   * holds. A credential_update repeats the sequence of the last logged
-   * event.
+   * Starts at 1 and increases by 1 for each event appended to the guest
+   * event log. A credential_update or a bridge_error with kind
+   * BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED appears only on stdout and
+   * repeats the last logged sequence. The sequence is 0 on a new log
+   * before the first successful append.
    *
    * @generated from field: uint64 sequence = 1;
    */
   sequence: bigint;
 
   /**
-   * Byte offset in the guest event log after the line of this event.
+   * Byte offset after this event's line in the guest event log. Stdout-only
+   * events reuse the offset from the last successful append or the offset
+   * recovered when the bridge opened the log. The recovered offset can
+   * include a repaired partial line. The offset starts at 0 on a new log.
    *
    * @generated from field: uint64 log_end_offset = 2;
    */
