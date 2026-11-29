@@ -20,6 +20,7 @@ import (
 func TestCommandGraceIgnoresForwardWallStep(t *testing.T) {
 	t.Parallel()
 	timing := commandExpiryTiming()
+	timing.OfflineSweep = time.Hour
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
 	org := env.NewOrg("alice")
 	svc := env.App.Service
@@ -27,8 +28,8 @@ func TestCommandGraceIgnoresForwardWallStep(t *testing.T) {
 
 	env.Clock.Advance(api.DefaultCommandGrace - 10*time.Second)
 	env.Clock.StepWall(10 * time.Minute)
-	// Give the sweep several rounds to (wrongly) remove the record.
-	time.Sleep(300 * time.Millisecond)
+	// Run the same expiry pass as the background worker and wait for it to finish.
+	svc.ExpireCommandsForTest(t.Context())
 	if got := svc.PendingCommands(); got != 1 {
 		t.Fatalf("retained commands after a forward wall step = %d, want 1", got)
 	}
