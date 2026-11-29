@@ -532,6 +532,56 @@ func TestListRunnersFilters(t *testing.T) {
 	}
 }
 
+func TestCreateApiKeyName(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("test").GetOrganizationId()
+	client := sandrunv1connect.NewApiKeyServiceClient(http.DefaultClient, s.URL)
+
+	for _, tc := range []struct {
+		label   string
+		name    string
+		wantErr string
+	}{
+		{label: "64 ASCII", name: strings.Repeat("a", 64)},
+		{label: "65 ASCII", name: strings.Repeat("a", 65), wantErr: "invalid name: must be at most 64 characters"},
+		{label: "64 Hangul", name: strings.Repeat("한", 64)},
+		{label: "65 Hangul", name: strings.Repeat("한", 65), wantErr: "invalid name: must be at most 64 characters"},
+		{label: "preserve surrounding spaces", name: "  한  "},
+		{label: "empty", wantErr: "invalid name: is required"},
+		{label: "whitespace only", name: " \t\u3000", wantErr: "invalid name: is required"},
+		{label: "C0 control", name: "a\x1fb", wantErr: "invalid name: must not contain control characters"},
+		{label: "DEL control", name: "a\x7fb", wantErr: "invalid name: must not contain control characters"},
+		{label: "C1 control", name: "a\u0085b", wantErr: "invalid name: must not contain control characters"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			res, err := client.CreateApiKey(t.Context(), listTestRequest(&sandrunv1.CreateApiKeyRequest{
+				OrganizationId: org, Name: tc.name,
+			}))
+			if tc.wantErr != "" {
+				assertInvalidListFilter(t, err, tc.wantErr)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Msg.GetApiKey().GetName(); got != tc.name {
+				t.Errorf("created key name = %q, want %q", got, tc.name)
+			}
+		})
+	}
+
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		// The protobuf codec rejects invalid UTF-8 before it reaches the handler.
+		service := &apiKeyService{s: s}
+		_, err := service.CreateApiKey(t.Context(), connect.NewRequest(&sandrunv1.CreateApiKeyRequest{
+			OrganizationId: org, Name: "a\xffb",
+		}))
+		assertInvalidListFilter(t, err, "invalid name: must be valid UTF-8")
+	})
+}
+
 func TestCreateApiKeyExpiry(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
