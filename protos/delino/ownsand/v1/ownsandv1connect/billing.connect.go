@@ -74,11 +74,14 @@ type BillingServiceClient interface {
 	// billing account fails with `already_exists`; unlink it first. Linking to
 	// the linked billing account again changes nothing.
 	LinkBillingAccount(context.Context, *connect.Request[v1.LinkBillingAccountRequest]) (*connect.Response[v1.LinkBillingAccountResponse], error)
-	// Remove the link of the organization. Organization owner only; API keys
-	// get `permission_denied`. The organization becomes blocked with
-	// ACCOUNT_REQUIRED at once. Idempotent: an organization without a link
-	// succeeds and changes nothing. Usage of earlier windows stays on the
-	// former billing account.
+	// Remove the organization's billing link. Only the organization owner
+	// can unlink. API keys get `permission_denied`.
+	// If the request includes `expected_billing_account_id`, a missing local
+	// link or a link to a different account returns `failed_precondition`
+	// before any call to Accounts. If the request omits the field, unlink
+	// succeeds after Accounts confirms removal or absence of the link.
+	// On success, the organization is blocked with ACCOUNT_REQUIRED. Usage
+	// of earlier windows stays on the former billing account.
 	UnlinkBillingAccount(context.Context, *connect.Request[v1.UnlinkBillingAccountRequest]) (*connect.Response[v1.UnlinkBillingAccountResponse], error)
 }
 
@@ -182,11 +185,14 @@ type BillingServiceHandler interface {
 	// billing account fails with `already_exists`; unlink it first. Linking to
 	// the linked billing account again changes nothing.
 	LinkBillingAccount(context.Context, *connect.Request[v1.LinkBillingAccountRequest]) (*connect.Response[v1.LinkBillingAccountResponse], error)
-	// Remove the link of the organization. Organization owner only; API keys
-	// get `permission_denied`. The organization becomes blocked with
-	// ACCOUNT_REQUIRED at once. Idempotent: an organization without a link
-	// succeeds and changes nothing. Usage of earlier windows stays on the
-	// former billing account.
+	// Remove the organization's billing link. Only the organization owner
+	// can unlink. API keys get `permission_denied`.
+	// If the request includes `expected_billing_account_id`, a missing local
+	// link or a link to a different account returns `failed_precondition`
+	// before any call to Accounts. If the request omits the field, unlink
+	// succeeds after Accounts confirms removal or absence of the link.
+	// On success, the organization is blocked with ACCOUNT_REQUIRED. Usage
+	// of earlier windows stays on the former billing account.
 	UnlinkBillingAccount(context.Context, *connect.Request[v1.UnlinkBillingAccountRequest]) (*connect.Response[v1.UnlinkBillingAccountResponse], error)
 }
 
