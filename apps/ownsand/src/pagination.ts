@@ -71,10 +71,11 @@ export const FOLLOW_ALL_PAGES_OPTIONS = {
 export function cancelUncachedList(
   queryClient: QueryClient,
   queryKey: QueryKey,
+  { exact = true } = {},
 ): Promise<void> {
   return queryClient.cancelQueries({
     queryKey,
-    exact: true,
+    exact,
     fetchStatus: "fetching",
     predicate: (query) => query.state.data === undefined,
   });
