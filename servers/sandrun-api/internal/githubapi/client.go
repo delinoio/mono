@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package githubapi is the GitHub REST client of sandrun-api for the SandRun
-// GitHub App, on net/http without a third-party client: the app JWT
-// (RS256), installation state and access tokens (cached until shortly before
-// they expire), the organization self-hosted runner endpoints (runner groups, JIT
-// configurations, runner lookup and removal), the OAuth code exchange with
-// GET /user/installations, and the app webhook deliveries with redelivery.
+// GitHub App. It sends REST requests with net/http and signs the RS256 app JWT
+// with go-jose. The client reads installation state and caches access tokens
+// until shortly before they expire. It handles organization runner groups, JIT
+// configurations, runner lookup and removal, user installation lookup with OAuth,
+// and app webhook deliveries with redelivery.
 // It also verifies webhook signatures.
 //
 // Every GitHub API error is logged with its operation and HTTP status. Tokens,
@@ -17,12 +17,9 @@ package githubapi
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,6 +34,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 // APIVersion is the X-GitHub-Api-Version that SandRun sends.
@@ -128,18 +127,21 @@ func IsNotFound(err error) bool { return StatusOf(err) == http.StatusNotFound }
 // ID, as GitHub recommends.
 func (c *Client) AppJWT() (string, error) {
 	now := c.now().Unix()
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
-	claims, err := json.Marshal(map[string]any{"iat": now - 60, "exp": now + 9*60, "iss": c.cfg.ClientID})
-	if err != nil {
-		return "", err
-	}
-	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(claims)
-	digest := sha256.Sum256([]byte(signingInput))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, c.cfg.PrivateKey, crypto.SHA256, digest[:])
+	opts := (&jose.SignerOptions{}).WithType("JWT")
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: c.cfg.PrivateKey}, opts)
 	if err != nil {
 		return "", fmt.Errorf("sign the app JWT: %w", err)
 	}
-	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+	claims := jwt.Claims{
+		Issuer:   c.cfg.ClientID,
+		IssuedAt: jwt.NewNumericDate(time.Unix(now-60, 0)),
+		Expiry:   jwt.NewNumericDate(time.Unix(now+9*60, 0)),
+	}
+	token, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		return "", fmt.Errorf("sign the app JWT: %w", err)
+	}
+	return token, nil
 }
 
 // request is one GitHub call.

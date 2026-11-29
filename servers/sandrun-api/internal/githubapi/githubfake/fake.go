@@ -13,11 +13,8 @@ package githubfake
 import (
 	"bytes"
 	"cmp"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -31,6 +28,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 // Fake is the fake GitHub.
@@ -235,31 +234,21 @@ func (f *Fake) verifyJWT(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {
 		return false
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if rsa.VerifyPKCS1v15(&f.PrivateKey.PublicKey, crypto.SHA256, digest[:], sig) != nil {
+	var claims jwt.Claims
+	if err := token.Claims(&f.PrivateKey.PublicKey, &claims); err != nil {
 		return false
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return false
-	}
-	var claims struct {
-		Iat, Exp int64
-		Iss      string
-	}
-	if json.Unmarshal(payload, &claims) != nil {
+	if claims.Issuer != f.ClientID || claims.Expiry == nil || claims.IssuedAt == nil {
 		return false
 	}
 	now := f.now().Unix()
-	return claims.Iss == f.ClientID && claims.Exp > now && claims.Exp-claims.Iat <= 600 && claims.Iat <= now
+	expiry, issuedAt := int64(*claims.Expiry), int64(*claims.IssuedAt)
+	// The time checks order the dates, so unsigned subtraction keeps their span exact.
+	return expiry > now && issuedAt <= now && uint64(expiry)-uint64(issuedAt) <= 600
 }
 
 // suspendedAt projects installation state into the API response with f.mu held.
