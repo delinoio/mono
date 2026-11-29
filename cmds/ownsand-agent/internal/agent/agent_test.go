@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -424,6 +425,77 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
+	const gib = 1 << 30
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	samples := []int64{
+		10 * gib, // Initial capability report.
+		8 * gib,  // First heartbeat probe.
+		6 * gib,  // Free space changes again as the refresh is built.
+		8 * gib,  // Second heartbeat probe.
+	}
+	var sample atomic.Int64
+	h := startWith(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) {
+			i := min(sample.Add(1)-1, int64(len(samples)-1))
+			return samples[i], nil
+		}
+	})
+	next := func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeat() != nil || e.GetCapabilityReport() != nil
+	}
+	env, index := h.wait(0, "initial capability report", next)
+	if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != 10*gib {
+		t.Fatalf("initial report free disk = %d, want %d", got, 10*gib)
+	}
+	for i, want := range []int64{6 * gib, 8 * gib} {
+		env, index = h.wait(index+1, "heartbeat", next)
+		if got := env.GetHeartbeat().GetSequence(); got != uint64(i+1) {
+			t.Fatalf("heartbeat sequence = %d, want %d", got, i+1)
+		}
+		env, index = h.wait(index+1, "free disk refresh", next)
+		if got := env.GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != want {
+			t.Fatalf("capability report after heartbeat %d has free disk %d, want %d", i+1, got, want)
+		}
+	}
+}
+
+func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
+	const lastFree = 10 << 30
+	const free = lastFree - (1 << 29)
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free, nil }
+		opts.HeartbeatInterval = CapabilityInterval / 2
+		opts.AckTimeout = 2 * CapabilityInterval
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		go a.heartbeats(ctx, c, cancel, time.Now(), lastFree)
+
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 1 || (<-c.queue).GetHeartbeat().GetSequence() != 1 {
+			t.Fatal("expected only the first heartbeat before the periodic refresh")
+		}
+
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 2 || (<-c.queue).GetHeartbeat().GetSequence() != 2 {
+			t.Fatal("expected the second heartbeat and a periodic refresh")
+		}
+		if got := (<-c.queue).GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != free {
+			t.Fatalf("periodic refresh free disk = %d, want %d", got, free)
+		}
+	})
 }
 
 // TestStatusRecordsCapabilities checks that the status file holds the
