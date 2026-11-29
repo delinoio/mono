@@ -135,6 +135,22 @@ function redactText(text: string, secrets: readonly string[]): string {
   return out;
 }
 
+function isForeignError(value: unknown): value is Error {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  try {
+    // The built-in Error tag works across realms. Ignore custom tags so
+    // ordinary objects cannot opt into diagnostic traversal.
+    return (
+      !(Symbol.toStringTag in value) &&
+      Object.prototype.toString.call(value) === "[object Error]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function redactChain(
   value: unknown,
   secrets: readonly string[],
@@ -148,7 +164,8 @@ function redactChain(
   if (typeof value === "string") {
     return redactText(value, secrets);
   }
-  if (!(value instanceof Error)) {
+  const localError = value instanceof Error;
+  if (!localError && !isForeignError(value)) {
     return value;
   }
   if (traversal.ancestors.has(value)) {
@@ -160,8 +177,12 @@ function redactChain(
     originalCause === undefined
       ? undefined
       : redactChain(originalCause, secrets, depth + 1, traversal);
+  // Standard foreign aggregates have the Error tag and an own,
+  // non-enumerable errors property.
   const aggregate =
-    value instanceof AggregateError
+    value instanceof AggregateError ||
+    (!localError &&
+      Object.getOwnPropertyDescriptor(value, "errors")?.enumerable === false)
       ? redactAggregateEntries(value, secrets, depth + 1, traversal)
       : undefined;
   traversal.ancestors.delete(value);
@@ -240,7 +261,7 @@ function redactChain(
 }
 
 function redactAggregateEntries(
-  value: AggregateError,
+  value: Error & { errors?: unknown },
   secrets: readonly string[],
   depth: number,
   traversal: RedactionTraversal,
