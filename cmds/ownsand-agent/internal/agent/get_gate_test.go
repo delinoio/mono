@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -67,7 +68,14 @@ func TestGetGateEndsWhenTheRequestIsCanceled(t *testing.T) {
 	}
 	cancel()
 	waitClosed(t, done, "the hook to end after the cancellation")
-	<-errc
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("gated GET error = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the gated GET result after cancellation")
+	}
 	select {
 	case <-gate.release:
 		t.Fatal("the cancellation released the gate")
