@@ -395,6 +395,16 @@ func (e *Engine) EndRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 // a source reports that the work completed). It returns nil when the
 // request was already terminal. A runner of the request is not changed.
 func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
+	return e.endRequest(ctx, orgID, id, end, true)
+}
+
+// EndAgentRequestForClaimPoller ends a request within the caller's context.
+// The agent claim poller releases the held claim after the transaction commits.
+func (e *Engine) EndAgentRequestForClaimPoller(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
+	return e.endRequest(ctx, orgID, id, end, false)
+}
+
+func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEnd, releaseClaim bool) (*Request, error) {
 	var out *Request
 	var prev sandrunv1.RequestState
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -408,7 +418,7 @@ func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEn
 	if err != nil {
 		return nil, err
 	}
-	if out != nil && prev != reqRunning {
+	if releaseClaim && out != nil && prev != reqRunning {
 		e.releaseClaim(ctx, out)
 	}
 	e.Kick(orgID)

@@ -505,6 +505,100 @@ func TestClaudeWorkOrderExpiryBeforeLaunch(t *testing.T) {
 	}
 }
 
+func TestClaudeStartupExpiryDuringLeaseShutdown(t *testing.T) {
+	t.Parallel()
+	const expectedSpawn = 2 * time.Minute
+	const shutdownBudget = 3 * time.Second
+	for _, holdLock := range []bool{true, false} {
+		name := "release request lock"
+		if holdLock {
+			name = "hold request lock"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
+			ctx := t.Context()
+			installing, finishInstall := make(chan struct{}), make(chan struct{})
+			exec, attach := w.fake.Exec, w.fake.Attach
+			w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+				if strings.Contains(p.Command[len(p.Command)-1], "claude.ai/install.sh") {
+					close(installing)
+					select {
+					case <-finishInstall:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				return exec(ctx, sandboxID, p)
+			}, attach)
+
+			proc := w.proc(t)
+			const order = "order-shutdown-expiry"
+			if code, _ := proc.Spawn(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder}); code != 0 {
+				t.Fatal(code)
+			}
+			select {
+			case <-installing:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the runner did not reach installation")
+			}
+			id := w.requestBySource(t, order).GetRequestId()
+			tx, err := w.env.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			var blocker int32
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM requests WHERE request_id = $1 FOR UPDATE`, id).Scan(&blocker); err != nil {
+				t.Fatal(err)
+			}
+			w.env.Clock.Advance(expectedSpawn)
+			close(finishInstall)
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: blocker, query: "FROM requests WHERE request_id = $1 FOR UPDATE"})
+			start := time.Now()
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				w.env.StopBackground()
+			}()
+			if !holdLock {
+				eventually(t, "the orchestrator to stop after lease cancellation", proc.Exited)
+				if err := tx.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-stopped:
+				t.Logf("lease supervisor stopped in %v", time.Since(start))
+			case <-time.After(time.Until(start.Add(shutdownBudget))):
+				t.Fatal("the lease supervisor exceeded its shutdown budget")
+			}
+
+			r := w.request(t, id)
+			if holdLock {
+				if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+					t.Fatalf("request with its row still locked = %v, want STARTING", r.GetState())
+				}
+				t.Log("the request is still STARTING and its row is still locked")
+				return
+			}
+			if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED || r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
+				t.Fatalf("request = %v, end reason = %v, want EXPIRED/MAX_QUEUE_WAIT", r.GetState(), r.GetEndReason())
+			}
+			if c := w.storedWorkOrder(t, id); c != nil {
+				t.Fatal("the terminal work order is still stored")
+			}
+			var successor layers.Layers
+			w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.fake, AgentTiming: fastAgentTiming(),
+				Claude: claude.Options{Start: w.orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}}, &successor))
+			eventually(t, "the next lease holder to release the claim", func() bool {
+				c, err := successor.Agents.Claim(ctx, id)
+				return err == nil && c.State == agent.ClaimReleased
+			})
+			t.Log("the request is EXPIRED/MAX_QUEUE_WAIT, the work order is cleared, and the successor released the claim")
+		})
+	}
+}
+
 // TestClaudeStartFailureKeepsWorkOrder: a start failure before the runner
 // received the work order (here the installation) returns the request to
 // the queue with its stored work order, and the next runner uses it.
