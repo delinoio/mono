@@ -194,6 +194,8 @@ type Manager struct {
 	// onRunningCommitFailed is a test hook that publishRunning calls after
 	// a failed RUNNING commit, before it waits for the next attempt.
 	onRunningCommitFailed func(attempt int, willRetry bool)
+	// beforeEndCommit is a test hook called after claiming the end and before recording it.
+	beforeEndCommit func()
 	// beforeIdleReports is a test hook that Tick calls after it collected the
 	// pending idle reports and released mu, before it publishes them.
 	beforeIdleReports func([]idleReport)
@@ -989,11 +991,6 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	}
 	m.logger.Warn("sandbox VM ended unexpectedly", "sandbox_id", sb.rec.SandboxID)
 	if _, err := m.endLocked(context.Background(), sb, finalStateFor(reason), reason); err != nil {
-		m.mu.Lock()
-		if sb.vm == vm && sb.rec.Live() && sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
-			sb.vmExitPending = true
-		}
-		m.mu.Unlock()
 		m.logger.Error("record lost sandbox failed", "sandbox_id", sb.rec.SandboxID, "error", err)
 	}
 }
@@ -1022,11 +1019,23 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		}
 		m.mu.Lock()
 		if !m.closed && !sb.rec.Terminal() {
+			// The watcher may have returned while this end owned the sandbox.
+			// Retain a confirmed exit if the end failed before recording DELETING.
+			if sb.vm != nil && sb.rec.Live() && sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
+				select {
+				case <-sb.vm.Exited():
+					sb.vmExitPending = true
+				default:
+				}
+			}
 			sb.ending = false
 		}
 		m.mu.Unlock()
 	}()
 	if !stopped {
+		if m.beforeEndCommit != nil {
+			m.beforeEndCommit()
+		}
 		if _, err := m.update(sb, func(r *Record) {
 			if r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 				r.PausedAtEnd = true
