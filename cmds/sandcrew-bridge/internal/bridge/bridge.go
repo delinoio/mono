@@ -478,7 +478,7 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 		case <-b.agent.Done():
 			return b.agentExited()
 		case result := <-b.turnDone:
-			b.finishTurn(result)
+			b.finishTurn(result, true)
 		case <-notified:
 			b.processInbox()
 		case <-ticker.C:
@@ -499,6 +499,13 @@ func (b *Bridge) stopAndReportExit() ExitCode {
 }
 
 func (b *Bridge) agentExited() ExitCode {
+	// Done normally follows prompt completion. Take the result here when
+	// the exit case won the select, without waiting past the drain deadline.
+	select {
+	case result := <-b.turnDone:
+		b.finishTurn(result, false)
+	default:
+	}
 	exit := b.agent.Exit()
 	event := &sandcrewv1.AgentExited{}
 	if exit.Signal != "" {
@@ -725,13 +732,14 @@ func (b *Bridge) startTurnLocked(text string) {
 	sent := make(chan struct{})
 	b.promptSent = sent
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	go func() {
-		stopReason, err := b.agent.Prompt(b.ctx, text, func() { close(sent) })
+	// Stopping the agent closes the ACP connection after it drains stdout.
+	// Keep the prompt alive through that drain when the bridge is canceled.
+	b.agent.Prompt(context.WithoutCancel(b.ctx), text, func() { close(sent) }, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
-	}()
+	})
 }
 
-func (b *Bridge) finishTurn(result turnResult) {
+func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	stopReason := normalize.StopReason(result.stopReason)
@@ -744,7 +752,7 @@ func (b *Bridge) finishTurn(result turnResult) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_TurnEnded{TurnEnded: &sandcrewv1.TurnEnded{StopReason: stopReason}}})
 	b.logger.Info("turn ended", "stop_reason", stopReason.String())
 	b.turnActive = false
-	if b.agent.InputClosed() {
+	if !allowFollowUp || b.ctx.Err() != nil || b.agent.InputClosed() {
 		return
 	}
 	if len(b.queue) > 0 {

@@ -667,9 +667,11 @@ func TestCancelTurn(t *testing.T) {
 // scheduler runs late.
 type slowPrompt struct{ agent.Agent }
 
-func (s slowPrompt) Prompt(ctx context.Context, text string, sent func()) (string, error) {
-	time.Sleep(50 * time.Millisecond)
-	return s.Agent.Prompt(ctx, text, sent)
+func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		s.Agent.Prompt(ctx, text, sent, complete)
+	}()
 }
 
 func TestCancelInTheSameScanFollowsThePrompt(t *testing.T) {
@@ -1148,6 +1150,163 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 		t.Fatalf("agent_exited is not the last event: %v", kinds(h.events()))
 	}
 	h.checkLog()
+}
+
+type observedAdapterExit struct {
+	agent.Process
+	exited chan struct{}
+}
+
+func (p observedAdapterExit) Wait() agent.Exit {
+	exit := p.Process.Wait()
+	close(p.exited)
+	return exit
+}
+
+type heldPromptResult struct {
+	agent.Agent
+	ready   chan struct{}
+	release <-chan struct{}
+	onStop  func()
+}
+
+func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	a.Agent.Prompt(ctx, text, sent, func(reason string, err error) {
+		close(a.ready)
+		<-a.release
+		complete(reason, err)
+	})
+}
+
+func (a heldPromptResult) Stop() {
+	a.onStop()
+	a.Agent.Stop()
+}
+
+func TestBridgeRecordsPromptResultOnAdapterExit(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("adapter fixture needs sh")
+	}
+	const adapter = `
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line || exit 1
+if [ -n "$2" ]; then
+  while [ ! -f "$2" ]; do sleep 0.01; done
+fi
+case "$1" in
+  success) echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' ;;
+  error) echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"fixture"}}' ;;
+esac
+exit 7
+`
+	for _, tc := range []struct {
+		name, reply string
+		queued      bool
+		stopBridge  bool
+		want        sandcrewv1.StopReason
+	}{
+		{"success", "success", false, false, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+		{"RPC error", "error", false, false, sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"no reply", "", false, false, sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"queued follow-up", "success", true, false, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+		{"bridge stops before result delivery", "success", true, true, sandcrewv1.StopReason_STOP_REASON_END_TURN},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			exited, ready := make(chan struct{}), make(chan struct{})
+			released, stopped := make(chan struct{}), make(chan struct{})
+			started := make(chan agent.Agent, 1)
+			release := sync.OnceFunc(func() { close(released) })
+			defer release()
+			gate := ""
+			if tc.queued {
+				gate = filepath.Join(h.stateDir, "reply-gate")
+			}
+			h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+				process, err := agent.ExecProcess(sh, []string{"-c", adapter, "adapter", tc.reply, filepath.ToSlash(gate)}, launch.Dir, launch.Env, launch.Stderr)
+				if err != nil {
+					return nil, err
+				}
+				a := agent.NewACPAgent(observedAdapterExit{process, exited}, agent.ACPOptions{Handler: launch.Handler})
+				started <- a
+				return heldPromptResult{a, ready, released, sync.OnceFunc(func() { close(stopped) })}, nil
+			}
+			wait := func(ch <-chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("timed out waiting for %s", what)
+				}
+			}
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("first"))
+			h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			if tc.queued {
+				id := h.write(prompt("second"))
+				h.waitAccepted(idle, id)
+				if err := os.WriteFile(gate, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wait(ready, "prompt result")
+			wait(exited, "adapter exit")
+			exitedAt := time.Now()
+			a := <-started
+			for !a.InputClosed() {
+				if time.Since(exitedAt) >= time.Second {
+					t.Fatal("the agent did not close input after exit")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if tc.stopBridge {
+				// Force loop to enter stopAndReportExit while completion is
+				// held, so only agentExited can consume the prompt result.
+				h.cancel()
+				wait(stopped, "bridge shutdown")
+			}
+			release()
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("bridge exit code = %d, want %d", code, ExitAgentExited)
+			}
+			if elapsed := time.Since(exitedAt); elapsed > 4*time.Second {
+				t.Fatalf("bridge took %s to settle the prompt after the adapter exited", elapsed)
+			}
+			events := h.events()
+			want := []string{"input_accepted", "user_message_chunk", "session_state", "turn_ended", "agent_exited"}
+			if tc.queued {
+				want = slices.Insert(want, 3, "input_accepted")
+			}
+			if tc.reply == "error" {
+				want = slices.Insert(want, 3, "bridge_error")
+			}
+			if got := kinds(events[idle+1:]); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			if tc.reply == "error" {
+				if got := events[idle+4].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+					t.Fatalf("bridge error = %s, want ACP_PROTOCOL_ERROR", got)
+				}
+			}
+			if got := events[len(events)-2].GetTurnEnded().GetStopReason(); got != tc.want {
+				t.Fatalf("stop reason = %s, want %s", got, tc.want)
+			}
+			if got := events[len(events)-1].GetAgentExited().GetExitCode(); got != 7 {
+				t.Fatalf("adapter exit code = %d, want 7", got)
+			}
+			h.checkLog()
+			t.Logf("stdout and events.jsonl match: %v, stop reason %s, exit latency %s", want, tc.want, time.Since(exitedAt))
+		})
+	}
 }
 
 func TestStopDuringStartupRPC(t *testing.T) {
