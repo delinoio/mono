@@ -32,7 +32,6 @@ import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
   Detail,
-  ErrorNotice,
   ListNoun,
   MorePagesNotice,
   PageHeader,
@@ -42,7 +41,7 @@ import {
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import { useMembers } from "../members.ts";
+import { membersBoundary, useMembers } from "../members.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
@@ -276,40 +275,40 @@ function OwnerActions() {
       <section className="section" aria-labelledby="transfer-title">
         <h2 id="transfer-title">{t("ownership.title")}</h2>
         <p className="muted">{t("ownership.description")}</p>
-        {terminalMembersError ? (
-          <ErrorNotice
-            error={members.error}
-            onRetry={() => void members.refetch()}
-          />
-        ) : (
-          <>
-            <div className="inline-form">
-              <Select
-                label={t("ownership.newOwner")}
-                placeholder={t("ownership.chooseMember")}
-                value={selectedMember?.userId ?? null}
-                onValueChange={(userId) => {
-                  setTarget(userId);
-                  setConfirmTransfer(false);
-                }}
-              >
-                {candidates.map((m) => (
-                  <SelectOption key={m.userId} value={m.userId}>
-                    {m.label}
-                  </SelectOption>
-                ))}
-              </Select>
-              <Button
-                variant={ButtonVariant.Secondary}
-                disabled={selectedMember === undefined}
-                onClick={() => setConfirmTransfer(true)}
-              >
-                {t("ownership.transfer")}
-              </Button>
-            </div>
-            <MorePagesNotice noun={ListNoun.Members} pages={members} />
-          </>
-        )}
+        <QueryBoundary
+          query={membersBoundary(members)}
+          loading={t("members.loading")}
+        >
+          {() => (
+            <>
+              <div className="inline-form">
+                <Select
+                  label={t("ownership.newOwner")}
+                  placeholder={t("ownership.chooseMember")}
+                  value={selectedMember?.userId ?? null}
+                  onValueChange={(userId) => {
+                    setTarget(userId);
+                    setConfirmTransfer(false);
+                  }}
+                >
+                  {candidates.map((m) => (
+                    <SelectOption key={m.userId} value={m.userId}>
+                      {m.label}
+                    </SelectOption>
+                  ))}
+                </Select>
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={selectedMember === undefined}
+                  onClick={() => setConfirmTransfer(true)}
+                >
+                  {t("ownership.transfer")}
+                </Button>
+              </div>
+              <MorePagesNotice noun={ListNoun.Members} pages={members} />
+            </>
+          )}
+        </QueryBoundary>
       </section>
       <section className="section danger-zone" aria-labelledby="delete-title">
         <h2 id="delete-title">{t("deleteOrganization.title")}</h2>
