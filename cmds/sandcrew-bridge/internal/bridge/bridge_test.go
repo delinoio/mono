@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
@@ -1146,6 +1147,46 @@ func TestAgentExitEndsTheBridge(t *testing.T) {
 		t.Fatalf("agent_exited is not the last event: %v", kinds(h.events()))
 	}
 	h.checkLog()
+}
+
+func TestStopDuringStartupRPC(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{acp.MethodInitialize, acp.MethodAuthenticate, acp.MethodSessionNew} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+				start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+				start.CredentialKind = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY
+			})
+			h.agent.holdMethod = method
+			h.agent.methodHeld = make(chan struct{})
+			h.agent.killDelay = 10 * time.Millisecond
+			h.run()
+			select {
+			case <-h.agent.methodHeld:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the agent did not receive %s", method)
+			}
+			if code := h.stop(); code != ExitAgentExited {
+				t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			}
+			select {
+			case <-h.agent.exited:
+			default:
+				t.Fatal("Run returned before the agent process ended")
+			}
+			events := h.events()
+			if got := kinds(events); !slices.Equal(got, []string{"hello", "session_state", "agent_exited"}) {
+				t.Fatalf("events %v", got)
+			}
+			if signal := events[2].GetAgentExited().GetSignal(); signal != "killed" {
+				t.Fatalf("agent_exited signal %q, want killed", signal)
+			}
+			h.checkLog()
+		})
+	}
 }
 
 func TestStartFailures(t *testing.T) {
