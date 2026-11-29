@@ -978,6 +978,55 @@ describe("exec over the relay", () => {
         yield new Disconnect();
       });
 
+    test.each(["Exec", "AttachExec"])(
+      "ends a recovering %s that is accepted at expiry before timer dispatch",
+      async (method) => {
+        let jump = 0;
+        const h = setup((clock) => ({
+          clock: {
+            now: () => clock.now() + jump,
+            wallNow: () => clock.wallNow(),
+            sleep: (ms, signal) => clock.sleep(ms, signal),
+          },
+        }));
+        const retryExec = method === "Exec";
+        h.api.stream(RelayService, "Exec", async function* (_req, call) {
+          if (call.index === 0) {
+            if (!retryExec) {
+              yield execMsg(ev.accepted());
+              yield execMsg(ev.started());
+            }
+            yield new Disconnect();
+            return;
+          }
+          jump = MIN - h.clock.now();
+          yield execMsg(ev.accepted());
+          yield execMsg(ev.exited(0));
+        });
+        h.api.stream(RelayService, "AttachExec", async function* () {
+          if (retryExec)
+            throw new ConnectError("no exec record", Code.NotFound);
+          jump = MIN - h.clock.now();
+          yield attachMsg(ev.accepted());
+          yield attachMsg(ev.exited(0));
+        });
+
+        const error = await h.clock
+          .run(
+            h.client
+              .sandbox(SANDBOX)
+              .exec({ command: ["x"] })
+              .wait(),
+          )
+          .catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+        expect(error).toMatchObject({ code: Code.Unavailable });
+        expect(h.api.callsOf("Exec")).toHaveLength(retryExec ? 2 : 1);
+        expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+        expect(h.clock.now()).toBeLessThan(MIN);
+      },
+    );
+
     test("ends at the remaining window while only keepalives arrive", async () => {
       const h = setup();
       failFirstExec(h);

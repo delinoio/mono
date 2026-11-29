@@ -690,6 +690,82 @@ func TestWithdrawWhilePendingIdleNeverInstalls(t *testing.T) {
 	}
 }
 
+func TestWithdrawRetriesArtifactRemoval(t *testing.T) {
+	r := newRelease(t, nil)
+	busy := &atomic.Bool{}
+	busy.Store(true)
+	u, inst, _ := newUpdater(t, r, "1.0.0", busy)
+	var logs strings.Builder
+	u.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	if err := update(u, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	artifact := u.artifact
+	// A non-empty directory fails os.Remove even when the tests run as root.
+	if err := os.Remove(artifact); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(artifact, "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	staleOrder := u.NextOrder()
+	var removalErr *os.PathError
+	if err := u.Withdraw(); !errors.As(err, &removalErr) || removalErr.Path != artifact {
+		t.Fatalf("withdrawal error = %v, want removal error for %s", err, artifact)
+	}
+	if !strings.Contains(logs.String(), "withdrawn update artifact removal failed") || !strings.Contains(logs.String(), "path=") {
+		t.Fatalf("missing withdrawal cleanup diagnostic: %s", logs.String())
+	}
+	if state, target := u.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE || target != "" || u.artifact != "" {
+		t.Fatalf("withdrawal left state %v, target %q, artifact %q", state, target, u.artifact)
+	}
+	busy.Store(false)
+	if installed, err := u.TryInstall(); installed || err != nil || inst.installed.Load() != 0 {
+		t.Fatalf("failed cleanup admitted the withdrawn update: %v, %v", installed, err)
+	}
+
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.WithdrawOrdered(staleOrder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("superseded withdrawal changed the retained path: %v", err)
+	}
+	if err := u.Withdraw(); err != nil {
+		t.Fatalf("retry withdrawal: %v", err)
+	}
+	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retained path after successful retry: %v", err)
+	}
+}
+
+func TestWithdrawWithMissingArtifact(t *testing.T) {
+	r := newRelease(t, nil)
+	busy := &atomic.Bool{}
+	busy.Store(true)
+	u, _, _ := newUpdater(t, r, "1.0.0", busy)
+	if err := update(u, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(u.artifact); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Withdraw(); err != nil {
+		t.Fatalf("withdrawal of an absent artifact: %v", err)
+	}
+	if u.artifact != "" || len(u.withdrawalCleanup) != 0 {
+		t.Fatalf("absent artifact still tracked: queue %q, cleanup %v", u.artifact, u.withdrawalCleanup)
+	}
+}
+
 func TestWithdrawDuringDownloadNeverInstalls(t *testing.T) {
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}

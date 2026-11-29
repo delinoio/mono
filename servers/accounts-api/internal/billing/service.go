@@ -74,6 +74,11 @@ type Service struct {
 	autoTopUpBudget            time.Duration
 	elapsed                    func() time.Time
 	notificationDeliveryBudget time.Duration
+	// notificationDeliveryContext derives the context that bounds the new
+	// delivery work of a worker pass from the pass context and the budget.
+	// Tests replace it to end the delivery at a chosen point, independent of
+	// how fast the earlier sends run.
+	notificationDeliveryContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 
 	// pendingReconcileRun serializes local reconciliation runs so they can
 	// share a cursor. A waiting run can still stop when its context ends.
@@ -105,12 +110,13 @@ func New(cfg Config) *Service {
 		productID:     cfg.TopUpProductID,
 		webOrigin:     cfg.WebOrigin,
 
-		paddleCallTimeout:          paddleCallTimeout,
-		outcomeTimeout:             topUpOutcomeTimeout,
-		autoTopUpBudget:            autoTopUpBudget,
-		elapsed:                    time.Now,
-		notificationDeliveryBudget: notificationDeliveryBudget,
-		wake:                       make(chan struct{}, 1),
+		paddleCallTimeout:           paddleCallTimeout,
+		outcomeTimeout:              topUpOutcomeTimeout,
+		autoTopUpBudget:             autoTopUpBudget,
+		elapsed:                     time.Now,
+		notificationDeliveryBudget:  notificationDeliveryBudget,
+		notificationDeliveryContext: context.WithTimeout,
+		wake:                        make(chan struct{}, 1),
 
 		pendingReconcileRun: make(chan struct{}, 1),
 	}

@@ -2439,6 +2439,46 @@ func TestCreateRecoversFromOneRevisionFailure(t *testing.T) {
 	}
 }
 
+func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
+	e := newEnv(t)
+	e.m.runningBackoff = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	id := cmd.GetSandboxId()
+	var restore func()
+	e.rt.onCreate = func(vmruntime.Spec) { restore = failRevisions(t, e.st) }
+	failures := 0
+	e.m.onRunningCommitFailed = func(attempt int, willRetry bool) {
+		failures++
+		if attempt != 1 || !willRetry {
+			t.Errorf("attempt %d willRetry = %t, want 1 and true", attempt, willRetry)
+		}
+		restore()
+		cancel()
+	}
+
+	entry, err := e.m.Create(ctx, cmd)
+	requireInternal(t, err)
+	rec := persistedRecord(t, e.st, id)
+	if rec.State != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+		rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED ||
+		!proto.Equal(rec.Entry(e.m.Epoch()), entry) {
+		t.Fatalf("saved record = %v / %v, result = %v, want a matching FAILED / CREATE_FAILED entry", rec.State, rec.EndReason, entry)
+	}
+	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{
+		ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
+		ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+		ownsandv1.SandboxState_SANDBOX_STATE_FAILED,
+	})
+	if failures != 1 || e.rt.startCount() != 1 || e.rt.deleteCalls != 1 {
+		t.Fatalf("failed attempts %d, VM starts %d, deletes %d, want 1 each", failures, e.rt.startCount(), e.rt.deleteCalls)
+	}
+	if ids, err := e.rt.Running(context.Background()); err != nil || len(ids) != 0 || e.rt.hasFiles(id) {
+		t.Fatalf("running VMs %v, error %v, files remain %t", ids, err, e.rt.hasFiles(id))
+	}
+}
+
 func TestCreateRecoversFromOneRecordSaveFailure(t *testing.T) {
 	t.Run("unacknowledged", func(t *testing.T) {
 		testCreateRunningRecordSaveFailures(t, 1, false)
