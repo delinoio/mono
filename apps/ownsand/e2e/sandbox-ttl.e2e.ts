@@ -205,3 +205,49 @@ describe("sandbox create TTLs", () => {
     },
   );
 });
+
+describe("sandbox create memory", () => {
+  const cases = [
+    { action: "Enter", correction: "1000", expectedMemory: 1_000n },
+    { action: "Tab then Create", correction: "100", expectedMemory: 256n },
+  ] as const;
+
+  for (const { action, correction, expectedMemory } of cases) {
+    testCreateForm(
+      `rejects zero memory on ${action} and creates after correction`,
+      async ({ app, browser, screen, creates }) => {
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const memory = dialog.getByLabel("Memory (MiB)");
+        const submit = async () => {
+          if (action === "Enter") {
+            await browser.keyboard.press("Enter");
+          } else {
+            await browser.keyboard.press("Tab");
+            await dialog.getByRole("button", "Create").tap();
+          }
+        };
+
+        await memory.fill("0");
+        await submit();
+        await expect(
+          dialog.getByText("Enter the memory in MiB."),
+        ).toBeVisible();
+        await expect(memory).toHaveAttribute("aria-invalid", "true");
+        await expect(memory).toHaveValue("0");
+        expect(await creates()).toEqual([]);
+        await app.screenshot("sandbox-create-zero-memory-error");
+
+        await memory.fill(correction);
+        await submit();
+        await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+        const recorded = await creates();
+        expect(recorded).toHaveLength(1);
+        const { resources } = fromJsonString(
+          CreateSandboxRequestSchema,
+          recorded[0]!.request,
+        );
+        expect(resources?.memoryMib).toBe(expectedMemory);
+      },
+    );
+  }
+});
