@@ -114,9 +114,9 @@ func (e *handlerError) Unwrap() error { return e.err }
 // watchOnce runs one WatchQueue stream. healthy reports that the stream
 // delivered its snapshot.
 func (c *Client) watchOnce(ctx context.Context, organizationID string, handle func(QueueEvent) error) (healthy bool, _ error) {
-	ctx, cancel := context.WithCancel(ctx)
+	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream, err := c.work.WatchQueue(ctx, connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: organizationID}))
+	stream, err := c.work.WatchQueue(streamCtx, connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: organizationID}))
 	if err != nil {
 		return false, err
 	}
