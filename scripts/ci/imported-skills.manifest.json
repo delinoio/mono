@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "b32082999926efbc6e4771470fcc70e5977c134271951c6275625807d39cdcda",
+        "AGENTS.md": "9abd383e1ef4c365713a91c4e72d8de73a8a03102b3bdf544974e2ff24ef9da2",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "df4f06c9806b961b1268d88946e53c5549540231a7741bede96d8608099f0294",
@@ -110,7 +110,7 @@
         "rules/js-index-maps.md": "2d91943d22de8fc40b4ee6ca271b299f7565e9af65970e69e46892758462ba1e",
         "rules/js-length-check-first.md": "8b54a311c826b299272f29187fc58bc55772a04c4a72eeb29456ee96dc9fc624",
         "rules/js-min-max-loop.md": "888af616c99a8292078ec741b5bd72f0c998a54cfecc796696e947875b8c1f14",
-        "rules/js-request-idle-callback.md": "ee08f83905b4011abbc33d594033157d77561b5bbd9b36b04f0f409581ffec32",
+        "rules/js-request-idle-callback.md": "82f823d547ea3ff7556ad5b74c84e12520071900865d1e0f0e3289c19ea2813a",
         "rules/js-set-map-lookups.md": "a7fd781a6ba9ad49065961b6f9a90ef486bf6b648390e1a08704025f98e1642b",
         "rules/js-tosorted-immutable.md": "d0a5e1b0fec48a0a81397957e2f068e224329f7c42cb5feeed8aae6fa64025e8",
         "rules/rendering-activity.md": "1e5e7eaf3555e61d6a2e900089c676527d26259501db5594f59544b6c664f85a",
