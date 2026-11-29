@@ -331,6 +331,59 @@ describe("compact navigation focus", () => {
     }
   }
 
+  for (const width of [768, 769]) {
+    test(`activates the appearance and language controls at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await app.open("/");
+      await browser.mouse.move(10, 200);
+
+      async function tabTo(selector: string) {
+        for (let step = 0; step < 8; step++) {
+          await browser.keyboard.press("Tab");
+          if (
+            await browser.evaluate(
+              (target) => document.activeElement?.matches(target) ?? false,
+              selector,
+            )
+          ) {
+            break;
+          }
+        }
+        await expect(browser.locator(selector)).toBeFocused();
+      }
+
+      const trigger = width === 768 ? smallTrigger : mediumTrigger;
+      const panel =
+        width === 768 ? ".rp-nav-screen--open" : ".docs-nav-popover";
+      await tabTo(trigger);
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(trigger)).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+
+      const toggle = `${panel} button.rp-switch-appearance`;
+      await tabTo(toggle);
+      await expect(browser.locator(toggle)).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await browser.keyboard.press("Space");
+      await expect(browser.locator(toggle)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      await tabTo(`${panel} a[hreflang="ko"]`);
+      await browser.keyboard.press("Enter");
+      await browser.waitForURL(/\/ko\/$/);
+    });
+  }
+
   test("skips the compact navigation buttons at 1281px", async ({
     app,
     browser,
