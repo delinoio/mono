@@ -413,6 +413,45 @@ func TestTextListKeepsNextPageHint(t *testing.T) {
 	}
 }
 
+func TestTextListEscapesNextPageToken(t *testing.T) {
+	const token = "next\x1b\x07\n\r\t\x7f\u0085\u202e\U000e0001"
+	const escaped = `next\x1b\x07\n\r\t\x7f\x85\u202e\U000e0001`
+	r := newRunner(t)
+	r.f.nextPageToken = token
+
+	text := r.run("sandbox", "list", "--no-color")
+	if text.code != ExitOK {
+		t.Fatalf("%+v", text)
+	}
+	assertNoControlBytes(t, text.stderr)
+	if want := "More results: pass --page-token " + escaped + "\n"; text.stderr != want {
+		t.Errorf("stderr = %q, want %q", text.stderr, want)
+	}
+
+	jsonResult := r.run("sandbox", "list", "--format", "json")
+	if jsonResult.code != ExitOK || jsonResult.stderr != "" {
+		t.Fatalf("%+v", jsonResult)
+	}
+	var decoded ownsandv1.ListSandboxesResponse
+	if err := protojson.Unmarshal([]byte(jsonResult.stdout), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.GetNextPageToken(); got != token {
+		t.Errorf("next_page_token = %q, want %q", got, token)
+	}
+}
+
+func TestTextListEscapesInvalidUTF8InNextPageToken(t *testing.T) {
+	var stderr bytes.Buffer
+	a := &app{env: Env{Stdout: io.Discard, Stderr: &stderr}}
+	if err := a.printList(nil, "next\xff", []string{"ID"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "More results: pass --page-token next\\xff\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
 func TestTextListNextPageHintWriteErrorExitsWithError(t *testing.T) {
 	r := newRunner(t)
 	var stdout bytes.Buffer
