@@ -259,6 +259,7 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(n.Close)
 	agentSide, guestSide := net.Pipe()
 	go n.Serve(context.Background(), agentSide, FramingLengthPrefixed)
 	g := newGuest(t, link, mac, guestSide)
