@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "a913538592df5525ff2eca344a50bf9ad8688d339866fec4dcea9079137ff650",
+        "AGENTS.md": "f422a9d4dcdb42a3ff7a0b809a6d3b0a561b4f43b390b3a1e8e9f6d94ea73e37",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "df4f06c9806b961b1268d88946e53c5549540231a7741bede96d8608099f0294",
@@ -97,7 +97,7 @@
         "rules/bundle-preload.md": "2ddd320697566a06b95ae2671c4ba2eeb088cfb6ffc043b5da14681966086952",
         "rules/client-event-listeners.md": "819a3022fecc8345994f008ad44757c9b30b5783724f575c6464fe265b4e80c4",
         "rules/client-localstorage-schema.md": "50b3a54bc30ace7e9925d55ed801a3318d713ea22529af4f45a506d175bbc5e5",
-        "rules/client-passive-event-listeners.md": "1f35016f9053de69e884ee9be00654e37979c2ca85f5e57764dc2626ff7acb4b",
+        "rules/client-passive-event-listeners.md": "fe7ed6e1409aa1eebe89129c682a477fb7516b86151c2bebf4e10fb5a3c56ac7",
         "rules/client-swr-dedup.md": "d6cfd65bdbaa1e9344ddf952e82d5db8fbb61175cb1e5b2a962c1984d9c950e4",
         "rules/js-batch-dom-css.md": "480b891b9eaf96e929dc1e964274a4828e3a78009b7d00ccd965a0d425215959",
         "rules/js-cache-function-results.md": "206042d693a7d9ba319bf97c392907c8503497232a1cf5dda03fc458940a81eb",
