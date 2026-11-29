@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  useInfiniteQuery,
+  createInfiniteQueryOptions,
   useMutation,
   useQuery,
+  useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { RunnerState } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { type Runner, WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import {
+  type ListRunnersResponse,
+  WorkService,
+} from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
 import { invalidateServices, PAGE_SIZE } from "../api.ts";
 import { SetupEmpty } from "../components/setup.tsx";
@@ -57,6 +65,10 @@ function runnerTone(state: RunnerState): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
+function isDeletableRunnerState(state: RunnerState): boolean {
+  return !TERMINAL_RUNNER_STATES.has(state) && state !== RunnerState.DELETING;
+}
+
 /** Route `runners`: runners with profile, device, state and end reason. */
 export function RunnersPage() {
   const { lang, t } = useI18n();
@@ -65,7 +77,7 @@ export function RunnersPage() {
   const [state, setState] = useState<string>(ALL);
   const [profileId, setProfileId] = useState("");
   const [includeEnded, setIncludeEnded] = useState(false);
-  const [deleting, setDeleting] = useState<Runner>();
+  const [deletingId, setDeletingId] = useState<string>();
   const { query: profiles, profileNames } =
     useWorkRunnerProfiles(organizationId);
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
@@ -82,7 +94,8 @@ export function RunnersPage() {
   const effectiveIncludeEnded = hasStateFilter
     ? stateFilter.some((s) => TERMINAL_RUNNER_STATES.has(s))
     : includeEnded;
-  const list = useInfiniteQuery(
+  const transport = useTransport();
+  const listOptions = createInfiniteQueryOptions(
     WorkService.method.listRunners,
     {
       organizationId,
@@ -93,17 +106,29 @@ export function RunnersPage() {
       includeEnded: effectiveIncludeEnded,
     },
     {
+      transport,
       pageParamKey: "pageToken",
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
+  const list = useInfiniteQuery(listOptions);
   const remove = useMutation(WorkService.method.deleteRunner, {
     onSuccess: () =>
       invalidateServices(queryClient, WorkService, DevSessionService),
   });
   const admin = can(role, Permission.DeleteRunners);
-  if (!admin && deleting !== undefined) {
-    setDeleting(undefined);
+  function canDeleteSelection(
+    data: InfiniteData<ListRunnersResponse> | undefined,
+  ) {
+    if (!admin || deletingId === undefined) return false;
+    const selected = data?.pages
+      .flatMap((page) => page.runners)
+      .find((runner) => runner.runnerId === deletingId);
+    return selected !== undefined && isDeletableRunnerState(selected.state);
+  }
+  const deleteOpen = canDeleteSelection(list.data);
+  if (deletingId !== undefined && !deleteOpen) {
+    setDeletingId(undefined);
   }
 
   return (
@@ -217,11 +242,11 @@ export function RunnersPage() {
                         <td>{formatTime(r.createdAt, lang)}</td>
                         {admin ? (
                           <td>
-                            {!ended && r.state !== RunnerState.DELETING ? (
+                            {isDeletableRunnerState(r.state) ? (
                               <Button
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
-                                onClick={() => setDeleting(r)}
+                                onClick={() => setDeletingId(r.runnerId)}
                               >
                                 {t("common.delete")}
                               </Button>
@@ -239,16 +264,20 @@ export function RunnersPage() {
       </QueryBoundary>
       <ListPagination query={list} />
       <ConfirmDialog
-        open={admin && deleting !== undefined}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
+        open={deleteOpen}
+        onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={t("runners.deleteDialog.title")}
         description={t("runners.deleteDialog.description")}
         confirmLabel={t("runners.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (!admin || deleting === undefined) return;
+          if (
+            deletingId === undefined ||
+            !canDeleteSelection(queryClient.getQueryData(listOptions.queryKey))
+          )
+            return;
           await remove.mutateAsync({
             organizationId,
-            runnerId: deleting.runnerId,
+            runnerId: deletingId,
           });
         }}
       />
