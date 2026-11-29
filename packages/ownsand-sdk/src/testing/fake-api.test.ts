@@ -5,6 +5,7 @@ import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { Disconnect, Eof, Hang, Sleep, Trickle } from "./fake-api.ts";
 import { ev, execMsg, setup } from "./harness.ts";
+import { VirtualClock } from "./virtual-clock.ts";
 
 const EXEC_URL = `https://ownsand.api.test/${RelayService.typeName}/Exec`;
 // One enveloped, empty request message.
@@ -49,6 +50,45 @@ async function open(h: ReturnType<typeof setup>) {
   };
   return { controller, reader, readFrame };
 }
+
+describe("VirtualClock", () => {
+  test("preserves both overlapping advances without timers", async () => {
+    const clock = new VirtualClock();
+
+    const first = clock.advance(100).then(() => clock.now());
+    const second = clock.advance(10).then(() => clock.now());
+
+    expect(await Promise.all([first, second])).toEqual([100, 110]);
+    expect(clock.now()).toBe(110);
+  });
+
+  test("fires timers in order during overlapping advances", async () => {
+    const clock = new VirtualClock();
+    const events: [string, number][] = [];
+    const laterTimer = clock
+      .sleep(50)
+      .then(() => events.push(["timer", clock.now()]));
+    const earlierTimer = clock
+      .sleep(5)
+      .then(() => events.push(["timer", clock.now()]));
+
+    const first = clock
+      .advance(10)
+      .then(() => events.push(["advance", clock.now()]));
+    const second = clock
+      .advance(100)
+      .then(() => events.push(["advance", clock.now()]));
+    await Promise.all([laterTimer, earlierTimer, first, second]);
+
+    expect(events).toEqual([
+      ["timer", 5],
+      ["advance", 10],
+      ["timer", 50],
+      ["advance", 110],
+    ]);
+    expect(clock.now()).toBe(110);
+  });
+});
 
 describe("FakeApi stream scripts", () => {
   test("delivers the next message after consecutive Sleep steps", async () => {
