@@ -31,10 +31,10 @@ type localCredTokenSource struct {
 	// empty makes a failing call return an empty token instead of an error.
 	empty bool
 	// onFail, when set, replaces the error of a failing call.
-	onFail func() error
+	onFail func(context.Context) error
 }
 
-func (ts *localCredTokenSource) fn(context.Context) (string, error) {
+func (ts *localCredTokenSource) fn(ctx context.Context) (string, error) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	ts.calls++
@@ -43,7 +43,7 @@ func (ts *localCredTokenSource) fn(context.Context) (string, error) {
 			return "", nil
 		}
 		if ts.onFail != nil {
-			return "", ts.onFail()
+			return "", ts.onFail(ctx)
 		}
 		return "", errLocalCredTestSentinel
 	}
@@ -79,20 +79,34 @@ func TestLocalCredentialFailureEndsOperationAndKeepsPeerRouting(t *testing.T) {
 		name string
 		// failCall is the token source call that fails: 1 is GetIceServers,
 		// 2 is OpenSession.
-		failCall int
-		empty    bool
+		failCall     int
+		empty        bool
+		setupExpires bool
 	}{
 		{name: "callback error on GetIceServers", failCall: 1},
 		{name: "empty token on GetIceServers", failCall: 1, empty: true},
 		{name: "callback error on OpenSession", failCall: 2},
 		{name: "empty token on OpenSession", failCall: 2, empty: true},
+		{name: "setup expires in GetIceServers callback", failCall: 1, setupExpires: true},
+		{name: "setup expires in OpenSession callback", failCall: 2, setupExpires: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = func(_ []string, e *fakeExec) { e.finish(exitedEvent(3)) }
 			ts := &localCredTokenSource{failFrom: tc.failCall, failTo: tc.failCall, empty: tc.empty}
-			s := cp.handle(t, localCredClient(t, cp, TransportAuto, ts))
+			c := localCredClient(t, cp, TransportAuto, ts)
+			if tc.setupExpires {
+				c.timing.p2pOpenTimeout = 500 * time.Millisecond
+				ts.onFail = func(ctx context.Context) error {
+					<-ctx.Done()
+					if cause := context.Cause(ctx); cause != errSetupTimeout {
+						t.Errorf("token source context cause = %v, want setup timeout", cause)
+					}
+					return errLocalCredTestSentinel
+				}
+			}
+			s := cp.handle(t, c)
 			before := s.Transport()
 
 			_, err := localCredExecOnce(s, context.Background())
@@ -122,6 +136,10 @@ func TestLocalCredentialFailureEndsOperationAndKeepsPeerRouting(t *testing.T) {
 			// The token source recovers: the next operation on the same
 			// handle sets the session up again.
 			iceBefore := cp.iceCallCount()
+			if iceBefore != tc.failCall-1 || cp.openSessionCount() != 0 {
+				t.Fatalf("failed setup sent %d GetIceServers and %d OpenSession requests", iceBefore, cp.openSessionCount())
+			}
+			c.timing.p2pOpenTimeout = testTiming().p2pOpenTimeout
 			res, err := localCredExecOnce(s, context.Background())
 			if err != nil {
 				t.Fatalf("exec after recovery: %v", err)
@@ -202,7 +220,7 @@ func TestLocalCredentialFailureAfterCallerCancellationReturnsContextError(t *tes
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// The token source observes the caller's cancellation and reports it.
-	ts := &localCredTokenSource{failFrom: 1, failTo: 1, onFail: func() error {
+	ts := &localCredTokenSource{failFrom: 1, failTo: 1, onFail: func(context.Context) error {
 		cancel()
 		return ctx.Err()
 	}}
@@ -244,7 +262,7 @@ func TestRelayStreamCredentialEOF(t *testing.T) {
 					}
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
-					ts := &localCredTokenSource{failFrom: 2, failTo: 2, onFail: func() error {
+					ts := &localCredTokenSource{failFrom: 2, failTo: 2, onFail: func(context.Context) error {
 						if tc.cancelCaller {
 							cancel()
 						}
@@ -329,7 +347,7 @@ func TestLocalTokenDeadlineEndsRelayAuthorization(t *testing.T) {
 				}
 				return relayAction{}
 			}
-			ts := &localCredTokenSource{failFrom: tc.failCall, failTo: tc.failCall, onFail: func() error { return callbackErr }}
+			ts := &localCredTokenSource{failFrom: tc.failCall, failTo: tc.failCall, onFail: func(context.Context) error { return callbackErr }}
 			c := localCredClient(t, cp, TransportRelay, ts)
 			s := cp.handle(t, c)
 

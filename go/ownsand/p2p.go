@@ -147,9 +147,9 @@ var errSetupTimeout = errors.New("peer-to-peer session setup did not finish with
 // openP2PSession sets up one session. The setup window (timing.p2pOpenTimeout)
 // starts with the call and covers GetIceServers, ICE gathering, OpenSession and
 // the wait for the data channel to open. A setup that uses the whole window
-// ends with *errP2POpen, so automatic routing uses the relay; when ctx ends
-// first, the error of ctx (or of the request that it cancelled) comes back and
-// the caller returns ctx.Err() without recovery.
+// normally ends with *errP2POpen, so automatic routing uses the relay. A
+// local credential failure keeps its cause. When ctx ends first, the router
+// returns ctx.Err() without recovery.
 func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2pSession, error) {
 	sctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -158,6 +158,9 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 	// expired reports an error of a step that the setup window cut short, as
 	// a setup failure that is not a caller cancellation.
 	expired := func(err error) error {
+		if isLocalCredentialError(err) {
+			return err
+		}
 		if ctx.Err() == nil && errors.Is(context.Cause(sctx), errSetupTimeout) {
 			return &errP2POpen{cause: errSetupTimeout}
 		}
