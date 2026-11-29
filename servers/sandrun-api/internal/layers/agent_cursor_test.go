@@ -64,7 +64,15 @@ func startCursorWorld(t *testing.T, guest sandrunv1.GuestOs, timing agent.Timing
 
 func startCursorWorldRelisting(t *testing.T, guest sandrunv1.GuestOs, timing agent.Timing, fake *cursorfake.Fake, relist time.Duration, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
-	w := newAgentWorld(t, layers.Options{Cursor: cursor.Options{BaseURL: fake.Server.URL, RelistInterval: relist}, AgentTiming: timing}, opts...)
+	return startCursorWorldWithOptions(t, guest, layers.Options{Cursor: cursor.Options{RelistInterval: relist}, AgentTiming: timing}, fake, opts...)
+}
+
+// startCursorWorldWithOptions is startCursorWorld with explicit layer
+// options. It sets the Cursor API origin to the fake.
+func startCursorWorldWithOptions(t *testing.T, guest sandrunv1.GuestOs, layerOpts layers.Options, fake *cursorfake.Fake, opts ...testenv.Option) *cursorWorld {
+	t.Helper()
+	layerOpts.Cursor.BaseURL = fake.Server.URL
+	w := newAgentWorld(t, layerOpts, opts...)
 	cw := &cursorWorld{agentWorld: w, cursor: fake}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",

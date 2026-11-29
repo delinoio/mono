@@ -17,9 +17,11 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -71,9 +73,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			firstCommit.wait(t, ctx)
 			w.assertUnlinkClaim(t, firstID, "first", canceledRequest, agent.ClaimHeld, 0)
 
-			if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
-				t.Fatal(err)
-			}
+			w.relinkAndWaitForWatch(t)
 			secondID := w.queueUnlinkClaim(t, "second")
 			if outcome == "rollback" {
 				if _, err := pool.Exec(ctx, `
@@ -157,7 +157,12 @@ func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour // Keep automatic retries out of the ordering checks.
-	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, fake, opts...)
+	workTiming := testenv.FastWorkTiming()
+	// Only work changes start dispatcher passes. See queueUnlinkClaim.
+	workTiming.PassInterval = time.Hour
+	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, layers.Options{
+		Cursor: cursor.Options{RelistInterval: time.Hour}, AgentTiming: timing, WorkTiming: &workTiming,
+	}, fake, opts...)
 	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
@@ -165,10 +170,43 @@ func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	return w
 }
 
+// relinkAndWaitForWatch sets a new OwnSand link after an unlink removed the
+// old one, and waits until the new Cursor watch session follows its stream.
+// The removal stops the watcher, and the new link starts a new session. A
+// session lists the pending requests before it opens its stream, and the
+// fake sends a `created` event only to open streams. A request that is
+// added between the list and the stream is therefore never admitted. So
+// wait for the old stream to close before the new link, and for the new
+// stream to open before the caller adds a request.
+func (w *cursorWorld) relinkAndWaitForWatch(t *testing.T) {
+	t.Helper()
+	eventually(t, "the Cursor stream to close after the unlink", func() bool { return w.cursor.Streams() == 0 })
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the Cursor stream of the new link", func() bool { return w.cursor.Streams() == 1 })
+}
+
 func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
 	t.Helper()
+	creates := w.fake.Calls("CreateSandbox")
 	w.cursor.AddRequest(vendorID, true)
 	id := w.requestBySource(t, vendorID).GetRequestId()
+	// The new request starts a dispatcher pass. The pass stores a runner for
+	// the request before it calls CreateSandbox, and it deletes that runner
+	// when OwnSand reports no capacity. An unlink that starts before the
+	// deletion deletes the runner itself, and the request then ends with
+	// FAILED and RUNNER_LOST, not CANCELED. So wait until the pass deleted
+	// its runner. No later pass starts before the unlink, because the world
+	// has no periodic passes and the tests make no other work change
+	// before they unlink.
+	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
+		var runners int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {
+			t.Fatal(err)
+		}
+		return w.fake.Calls("CreateSandbox") > creates && runners == 0
+	})
 	w.assertUnlinkClaim(t, id, vendorID, queuedRequest, agent.ClaimHeld, 0)
 	return id
 }
