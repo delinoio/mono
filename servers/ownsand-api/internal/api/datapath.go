@@ -552,9 +552,13 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	key := conn.DeviceID + "/" + sess.id
 	wait := h.signals.Register(key)
 	defer h.signals.Cancel(key)
+	remaining := sess.expireAt.Sub(h.S.now())
+	if remaining <= 0 {
+		return fail(errPrecondition("the session expired before its offer could be sent"))
+	}
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
 		Message: &ownsandv1.SignalingMessage_Offer{Offer: &ownsandv1.SignalingOffer{
-			SessionId: sess.id, SandboxId: sb.ID, Principal: pr.Proto(), ExpireTime: ts(sess.expireAt), ExpiresIn: durationpb.New(sessionLifetime), Sdp: m.GetSdpOffer(),
+			SessionId: sess.id, SandboxId: sb.ID, Principal: pr.Proto(), ExpireTime: ts(sess.expireAt), ExpiresIn: durationpb.New(remaining), Sdp: m.GetSdpOffer(),
 		}},
 	}}}); err != nil {
 		return fail(errUnavailable("the agent channel closed"))
@@ -575,7 +579,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 		if alive {
 			// The agent starts the advertised duration before it answers.
 			// Keep the monotonic reading for this local deadline.
-			sess.retainUntil = h.S.Now().Add(sessionLifetime)
+			sess.retainUntil = h.S.Now().Add(remaining)
 		}
 		h.mu.Unlock()
 		if !alive {
