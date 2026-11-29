@@ -32,13 +32,13 @@ func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 	defer cancel()
 	workspace := t.TempDir()
 	client, ds := createExecTestSession(t, ctx, s, workspace)
-	pidFile := execGroupPIDFile(t, workspace)
+	pids := newExecGroupPIDFile(t, workspace)
 	const timeout = 300 * time.Millisecond
 	startedAt := time.Now()
 	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
 		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
 		Command: []string{"/bin/sh", "-c", execGroupSetup + "; exit 0"},
-		Env:     map[string]string{"PID_FILE": pidFile},
+		Env:     map[string]string{"PID_FILE": pids.path},
 		Timeout: durationpb.New(timeout),
 	}))
 	events := receiveExecEvents(t, stream, err)
@@ -50,7 +50,7 @@ func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 		t.Errorf("terminal event = %v, want exit code 0 without timeout", final)
 	}
 
-	leader, child := readExecGroupPIDs(t, pidFile)
+	leader, child := readExecGroupPIDs(t, pids.path)
 	if execTestProcessRunning(leader) || !execTestProcessRunning(child) {
 		t.Errorf("expected exited leader %d and surviving descendant %d", leader, child)
 	}
@@ -77,11 +77,11 @@ func TestExecGroupCancellation(t *testing.T) {
 			defer cancel()
 			workspace := t.TempDir()
 			client, ds := createExecTestSession(t, ctx, s, workspace)
-			pidFile := execGroupPIDFile(t, workspace)
+			pids := newExecGroupPIDFile(t, workspace)
 			req := &sandrunv1.ExecDevSessionRequest{
 				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
 				Command: []string{"/bin/sh", "-c", execGroupSetup + "; wait"},
-				Env:     map[string]string{"PID_FILE": pidFile},
+				Env:     map[string]string{"PID_FILE": pids.path},
 			}
 			deadline := stop == "deadline"
 			if deadline {
@@ -96,7 +96,7 @@ func TestExecGroupCancellation(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer stream.Close()
-				leader, child := readExecGroupPIDs(t, pidFile)
+				leader, child := readExecGroupPIDs(t, pids.path)
 				if !execTestProcessRunning(leader) || !execTestProcessRunning(child) {
 					t.Fatal("expected a running process group before Close")
 				}
@@ -108,9 +108,10 @@ func TestExecGroupCancellation(t *testing.T) {
 			if exited.GetSignal() != int32(syscall.SIGKILL) || exited.GetTimedOut() != deadline {
 				t.Errorf("terminal event = %v, want SIGKILL and timed_out=%t", final, deadline)
 			}
-			leader, child := readExecGroupPIDs(t, pidFile)
+			leader, child := readExecGroupPIDs(t, pids.path)
 			waitForExecTestProcessExit(t, leader)
 			waitForExecTestProcessExit(t, child)
+			pids.childExited = true
 		})
 	}
 }
@@ -131,17 +132,17 @@ func testCloseDuringExecOutputDrain(t *testing.T, raceCompletion bool) {
 	defer cancel()
 	workspace := t.TempDir()
 	client, ds := createExecTestSession(t, ctx, s, workspace)
-	pidFile := execGroupPIDFile(t, workspace)
+	pids := newExecGroupPIDFile(t, workspace)
 	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
 		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
 		Command: []string{"/bin/sh", "-c", "trap 'exit 17' USR1; " + execGroupSetup + "; wait"},
-		Env:     map[string]string{"PID_FILE": pidFile},
+		Env:     map[string]string{"PID_FILE": pids.path},
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	leader, child := readExecGroupPIDs(t, pidFile)
+	leader, child := readExecGroupPIDs(t, pids.path)
 	if !execTestProcessRunning(child) {
 		t.Fatalf("descendant %d was not running before the direct child exited", child)
 	}
@@ -182,6 +183,7 @@ func testCloseDuringExecOutputDrain(t *testing.T, raceCompletion bool) {
 	if execTestProcessRunning(child) {
 		t.Fatalf("descendant %d was still running when Close returned", child)
 	}
+	pids.childExited = true
 	if !errors.Is(syscall.Kill(groupID, 0), syscall.ESRCH) {
 		t.Errorf("process group anchor %d was not reaped", groupID)
 	}
@@ -192,8 +194,8 @@ func testCloseDuringExecOutputDrain(t *testing.T, raceCompletion bool) {
 }
 
 func TestExecDeadlineSkipsExitedGroupLeader(t *testing.T) {
-	pidFile := execGroupPIDFile(t, t.TempDir())
-	cmd := newExecCommand(t.Context(), []string{"/bin/sh", "-c", execGroupSetup + "; exit 0"}, map[string]string{"PID_FILE": pidFile})
+	pids := newExecGroupPIDFile(t, t.TempDir())
+	cmd := newExecCommand(t.Context(), []string{"/bin/sh", "-c", execGroupSetup + "; exit 0"}, map[string]string{"PID_FILE": pids.path})
 	group := new(execGroup)
 	t.Cleanup(group.release)
 	if err := group.start(t.Context(), cmd); err != nil {
@@ -205,7 +207,7 @@ func TestExecDeadlineSkipsExitedGroupLeader(t *testing.T) {
 			_ = cmd.Wait()
 		}
 	})
-	leader, child := readExecGroupPIDs(t, pidFile)
+	leader, child := readExecGroupPIDs(t, pids.path)
 	waitForExecTestProcessExit(t, leader)
 
 	checkDeadline := func(phase string) {
@@ -242,16 +244,88 @@ func checkExecGroupEvents(t *testing.T, events []*sandrunv1.DevSessionExecEvent)
 	return final
 }
 
-func execGroupPIDFile(t *testing.T, dir string) string {
+type execGroupPIDFile struct {
+	path        string
+	childExited bool
+}
+
+func newExecGroupPIDFile(t *testing.T, dir string) *execGroupPIDFile {
 	t.Helper()
-	path := filepath.Join(dir, "pids")
-	t.Cleanup(func() {
-		_, child, err := loadExecGroupPIDs(path)
-		if err == nil {
-			_ = syscall.Kill(child, syscall.SIGKILL)
+	pids := &execGroupPIDFile{path: filepath.Join(dir, "pids")}
+	t.Cleanup(func() { pids.killChild(syscall.Kill) })
+	return pids
+}
+
+func (pids *execGroupPIDFile) killChild(signal func(int, syscall.Signal) error) {
+	// After exit, the recorded PID may belong to another process.
+	if pids.childExited {
+		return
+	}
+	_, child, err := loadExecGroupPIDs(pids.path)
+	if err == nil {
+		_ = signal(child, syscall.SIGKILL)
+	}
+}
+
+func TestExecGroupPIDFileCleanup(t *testing.T) {
+	t.Run("exited child", func(t *testing.T) {
+		pids, cmd := startExecGroupCleanupChild(t, "exit 0")
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		pids.childExited = true
+		pids.killChild(func(pid int, sig syscall.Signal) error {
+			t.Errorf("cleanup tried to send %v to PID %d after child exit", sig, pid)
+			return nil
+		})
+	})
+
+	t.Run("unfinished child", func(t *testing.T) {
+		pids, cmd := startExecGroupCleanupChild(t, "exec sleep 30")
+		var calls int
+		pids.killChild(func(pid int, sig syscall.Signal) error {
+			calls++
+			if pid != cmd.Process.Pid || sig != syscall.SIGKILL {
+				t.Fatalf("cleanup sent %v to PID %d, want SIGKILL to child PID %d", sig, pid, cmd.Process.Pid)
+			}
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		})
+		if calls != 1 {
+			t.Fatalf("cleanup made %d signal calls, want 1", calls)
+		}
+		err := cmd.Wait()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("child wait returned %v, want a signal exit", err)
+		}
+		status, ok := exitErr.Sys().(syscall.WaitStatus)
+		if !ok || status.Signal() != syscall.SIGKILL {
+			t.Errorf("child status = %v, want SIGKILL", exitErr.ProcessState)
 		}
 	})
-	return path
+}
+
+func startExecGroupCleanupChild(t *testing.T, command string) (*execGroupPIDFile, *exec.Cmd) {
+	t.Helper()
+	pids := &execGroupPIDFile{path: filepath.Join(t.TempDir(), "pids")}
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	data := fmt.Appendf(nil, "%d %d\n", os.Getpid(), cmd.Process.Pid)
+	if err := os.WriteFile(pids.path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return pids, cmd
 }
 
 func readExecGroupPIDs(t *testing.T, path string) (int, int) {
