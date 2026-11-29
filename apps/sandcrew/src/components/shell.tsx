@@ -28,7 +28,10 @@ import {
   RouteId,
   useRouter,
 } from "../router.tsx";
-import { writeSelectedOrganization } from "../storage.ts";
+import {
+  readSelectedOrganization,
+  writeSelectedOrganization,
+} from "../storage.ts";
 import { LanguageSelect } from "./language-select.tsx";
 import {
   ErrorNotice,
@@ -213,30 +216,41 @@ export function OrgShell({
   const { t, rich } = useI18n();
   const queryClient = useQueryClient();
   const orgs = useOrganizations();
-  const organization = orgs.data?.find(
+  const { data: organizations, isSuccess } = orgs;
+  const organization = organizations?.find(
     (o) => o.organizationId === organizationId,
   );
-  const missing = orgs.data !== undefined && organization === undefined;
 
   const leave = useCallback(() => {
-    writeSelectedOrganization(undefined);
     void invalidateServices(queryClient, OrganizationService);
     navigate(`/?${LEFT_ORGANIZATION_PARAM}=1`, { replace: true });
   }, [navigate, queryClient]);
   const leaveOnNotFound = useCallback(
     (error: unknown) => {
       if (error instanceof ConnectError && error.code === Code.NotFound) {
+        if (readSelectedOrganization() === organizationId) {
+          writeSelectedOrganization(undefined);
+        }
         leave();
         return true;
       }
       return false;
     },
-    [leave],
+    [leave, organizationId],
   );
 
   useEffect(() => {
-    if (missing) leave();
-  }, [missing, leave]);
+    if (organizations === undefined || organization !== undefined) return;
+    const selected = readSelectedOrganization();
+    if (
+      isSuccess &&
+      selected !== undefined &&
+      !organizations.some((org) => org.organizationId === selected)
+    ) {
+      writeSelectedOrganization(undefined);
+    }
+    leave();
+  }, [isSuccess, leave, organization, organizations]);
   useEffect(() => {
     if (organization !== undefined) writeSelectedOrganization(organizationId);
   }, [organization, organizationId]);
