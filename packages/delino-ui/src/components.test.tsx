@@ -501,9 +501,8 @@ describe("Textarea", () => {
 });
 
 describe("autoFocus inside Dialog", () => {
-  // The UI SDK dialog picks its initial focus target with a `[autofocus],
-  // [data-autofocus]` query, but React does not render an `autofocus`
-  // attribute for the `autoFocus` prop. The wrappers add `data-autofocus`.
+  // React does not render an `autofocus` attribute for the `autoFocus` prop.
+  // The wrappers add `data-autofocus` so Dialog can pick the opening target.
   function DialogWith({ children }: { children?: React.ReactNode }) {
     return (
       <Dialog>
@@ -580,6 +579,61 @@ describe("autoFocus inside Dialog", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  test("skips an inert autofocus field and selects the first eligible marker", async () => {
+    render(
+      <DialogWith>
+        <div inert>
+          <TextField label="Unavailable" autoFocus />
+        </div>
+        <TextField label="First available" autoFocus />
+        <Textarea label="Second available" autoFocus />
+      </DialogWith>,
+    );
+    await openDialog();
+
+    expect(
+      screen.getByLabelText("Unavailable").hasAttribute("data-autofocus"),
+    ).toBe(true);
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("First available"),
+    );
+  });
+
+  test("uses the first tabbable element when every autofocus marker is ineligible", async () => {
+    render(
+      <DialogWith>
+        <div inert>
+          <TextField label="Unavailable" autoFocus />
+        </div>
+        <input aria-label="Disabled" data-autofocus disabled />
+      </DialogWith>,
+    );
+    await openDialog();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Close" }),
+    );
+  });
+
+  test("focuses the dialog panel when no descendant is tabbable", async () => {
+    render(
+      <Dialog>
+        <DialogTrigger>Open</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Rename</DialogTitle>
+          <div inert>
+            <TextField label="Unavailable" autoFocus />
+          </div>
+        </DialogContent>
+      </Dialog>,
+    );
+    await openDialog();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("dialog", { name: "Rename" }),
+    );
+  });
+
   test("focuses the first tabbable element without an autoFocus input", async () => {
     render(
       <DialogWith>
@@ -626,9 +680,8 @@ describe("autoFocus inside Dialog", () => {
     );
   });
 
-  // A caller `data-autofocus` is spread onto the non-tabbable root element. The
-  // UI SDK dialog takes the first `[data-autofocus]` match in document order and
-  // does not try later matches, so a root match must never exist.
+  // The marker belongs on the control. Other SDK panels check only the first
+  // match, so a marker on the non-tabbable root can obscure the control.
   test("keeps the NumberInput control as the only data-autofocus target with autoFocus and a caller data-autofocus", async () => {
     render(
       <DialogWith>
