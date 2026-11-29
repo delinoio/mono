@@ -30,6 +30,70 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
+func TestCreateDevSessionRunnerProfileID(t *testing.T) {
+	t.Parallel()
+
+	const profileID = "018f0000-0000-7000-8000-00000000000a"
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("profile owner").GetOrganizationId()
+	otherOrg := s.AddOrganization("other organization").GetOrganizationId()
+	s.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	s.mu.Lock()
+	s.profiles[0].RunnerProfileId = profileID
+	s.mu.Unlock()
+
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	create := func(t *testing.T, organizationID, id string) (*connect.Response[sandrunv1.CreateDevSessionResponse], error) {
+		t.Helper()
+		return client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+			OrganizationId: organizationID, RunnerProfileId: id, Label: "profile test",
+		}))
+	}
+	for _, tt := range []struct {
+		name string
+		id   string
+	}{
+		{"lowercase", profileID},
+		{"uppercase", strings.ToUpper(profileID)},
+		{"mixed case", "018F0000-0000-7000-8000-00000000000a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := create(t, org, tt.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Msg.GetDevSession().GetRunnerProfileId(); got != profileID {
+				t.Errorf("runner profile ID = %q, want %q", got, profileID)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name, organizationID, id string
+		code                     connect.Code
+		message                  string
+	}{
+		{"empty", org, "", connect.CodeInvalidArgument, "invalid runner_profile_id: is required"},
+		{"malformed", org, "x", connect.CodeInvalidArgument, "invalid runner_profile_id: must be a UUID v7"},
+		{"wrong version", org, "018f0000-0000-4000-8000-00000000000a", connect.CodeInvalidArgument, "invalid runner_profile_id: must be a UUID v7"},
+		{"unknown", org, "018f0000-0000-7000-8000-00000000000b", connect.CodeNotFound, "runner profile not found"},
+		{"other organization", otherOrg, profileID, connect.CodeNotFound, "runner profile not found"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := len(s.Sessions())
+			_, err := create(t, tt.organizationID, tt.id)
+			var rpcErr *connect.Error
+			if !errors.As(err, &rpcErr) || rpcErr.Code() != tt.code || rpcErr.Message() != tt.message {
+				t.Errorf("CreateDevSession error = %v, want %v: %s", err, tt.code, tt.message)
+			}
+			if got := len(s.Sessions()); got != before {
+				t.Errorf("session count = %d, want %d", got, before)
+			}
+		})
+	}
+}
+
 func TestCreateDevSessionLabelLength(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
