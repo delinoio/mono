@@ -51,8 +51,8 @@ type Timing struct {
 	// GaugeInterval is the interval of the gauge collector.
 	GaugeInterval time.Duration
 	// CreateTimeout bounds one CreateSandbox call (15 seconds when zero). A
-	// call that reaches it is an uncertain result: the runner keeps its key
-	// and its driver repeats the call.
+	// call that reaches it leaves the outcome uncertain. The runner keeps
+	// its key and the driver resolves the create.
 	CreateTimeout time.Duration
 	// DeleteTimeout bounds one DeleteSandbox call for a DELETING runner
 	// (15 seconds when zero). The driver retries after a timeout.

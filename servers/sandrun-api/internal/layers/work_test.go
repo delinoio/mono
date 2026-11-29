@@ -1590,6 +1590,41 @@ func TestDeleteAfterLostCreateResponse(t *testing.T) {
 	}
 }
 
+// After the replay window, teardown must recover and delete the original
+// sandbox by listing it even when CreateSandbox still loses every response.
+func TestDeleteAfterExpiredCreateKey(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateResponseError = connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+	})
+	member := w.env.User(w.org.Member)
+	w.createSession(t, member, profileID)
+	eventually(t, "a sandbox with a lost response", func() bool { return len(w.fake.Sandboxes(w.osOrg)) == 1 })
+	original := w.fake.Sandboxes(w.osOrg)[0]
+	runnerID := original.GetLabels()[ownsandclient.LabelRunnerID]
+	if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+		OrganizationId: w.org.ID, RunnerId: runnerID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET create_time = create_time - interval '25 hours' WHERE runner_id = $1", runnerID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "runner deleted", func() bool {
+		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
+	if r := w.runner(t, runnerID); r.GetOwnsandSandboxId() != original.GetSandboxId() {
+		t.Fatalf("runner did not recover the original sandbox: %v", r)
+	}
+	sandboxes := w.fake.Sandboxes(w.osOrg)
+	if len(sandboxes) != 1 || sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		t.Fatalf("expected only the original sandbox in DELETED: %v", sandboxes)
+	}
+}
+
 func TestDeleteSandboxNow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

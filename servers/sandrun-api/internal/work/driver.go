@@ -235,6 +235,20 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 			e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			return e.timing.SandboxPoll
 		}
+		if !e.canReplayCreate(r) {
+			sb, err := e.findCreatedSandbox(ctx, client, r, req)
+			switch {
+			case err != nil:
+				e.logCreateLookupError(ctx, r, err)
+			case sb == nil:
+				if e.startFailed(ctx, r, createSandboxAbsent) == nil {
+					return 0
+				}
+			case e.applyCreate(ctx, r, sb, nil) == createOK:
+				return 0
+			}
+			return e.timing.SandboxPoll
+		}
 		sb, err := e.createSandbox(ctx, client, req)
 		if e.applyCreate(ctx, r, sb, err) == createOK {
 			return 0
@@ -751,14 +765,10 @@ func confirmSandboxDelete(ctx context.Context, client ownsandclient.Client, sand
 	return nil
 }
 
-// resolveCreate finds the sandbox of a runner that has no stored sandbox ID
-// before its deletion ends: the CreateSandbox response may have been lost,
-// or a call may still be in flight. It repeats CreateSandbox with the
-// stored request and key, which returns the sandbox of the key (OwnSand
-// serializes the calls of one key), or creates it when no call created it;
-// the caller then deletes it. It stores the sandbox ID and returns it, ""
-// when OwnSand created nothing for the key, and ok=false while the result
-// is uncertain (the driver tries again).
+// resolveCreate finds the sandbox of a runner whose ID was never stored.
+// A replay inside the key window can recover an in-flight creation. After
+// the window, only a complete list can establish that no live sandbox remains.
+// The caller retries when ok is false.
 func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client, r *Runner) (sandboxID string, ok bool) {
 	req, err := e.storedCreateRequest(ctx, r.ID)
 	if err != nil {
@@ -768,7 +778,19 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	if err := api.CheckTeardown(ctx); err != nil {
 		return "", false
 	}
-	sb, err := e.createSandbox(ctx, client, req)
+	var sb *ownsandv1.Sandbox
+	if e.canReplayCreate(r) {
+		sb, err = e.createSandbox(ctx, client, req)
+	} else {
+		sb, err = e.findCreatedSandbox(ctx, client, r, req)
+		if err != nil {
+			e.logCreateLookupError(ctx, r, err)
+			return "", false
+		}
+		if sb == nil {
+			return "", true
+		}
+	}
 	switch {
 	case err == nil:
 		if err := api.CheckTeardown(ctx); err != nil {
@@ -829,10 +851,10 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 		if !sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
 			return nil
 		}
+		if (rejectedCreate || cause == createSandboxAbsent) && (cur.State != runCreating || cur.SandboxID != "") {
+			return nil
+		}
 		if rejectedCreate {
-			if cur.State != runCreating || cur.SandboxID != "" {
-				return nil
-			}
 			start, err := e.bindStartTx(ctx, tx, cur, cur.RequestID)
 			if err != nil {
 				return err
