@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/pins"
 	"github.com/delinoio/mono/internal/backoff"
@@ -514,13 +515,16 @@ func randomSuffix() string {
 // lastLine returns the last nonempty line of npm output for the bridge log.
 // npm output names packages and registry errors, not credentials.
 func lastLine(out []byte) string {
+	const maxDiagnosticBytes = 300
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if line := strings.TrimSpace(lines[i]); line != "" {
-			if len(line) > 300 {
-				line = line[:300]
+			line = strings.ToValidUTF8(line, "\uFFFD")
+			end := min(len(line), maxDiagnosticBytes)
+			for end < len(line) && !utf8.RuneStart(line[end]) {
+				end--
 			}
-			return line
+			return line[:end]
 		}
 	}
 	return "no output"
