@@ -102,8 +102,8 @@ type SyncResult struct {
 //     Sync checks the manifest and reads the pending update list under the lock.
 //  7. The changed files go in one tar archive next to the workspace, which
 //     the guest tar extracts into the workspace. Before apply, sync records
-//     regular-file overwrites in the pending list. After confirming the new
-//     manifest, sync removes the list, archive and lock.
+//     overwrites and strict deletions of regular files in the pending list.
+//     After confirming the new manifest, sync removes the list, archive and lock.
 //
 // The deleted files are removed before the archive is extracted, so that a
 // path can change between a file and a directory; the directories that
@@ -373,8 +373,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 
-	// Persist the union before apply can overwrite files whose manifest
-	// entries still describe their previous contents.
+	// Persist the union before apply can overwrite or delete a regular file
+	// that the current manifest still records.
 	previousCount := len(pending)
 	for _, f := range changed {
 		if f.entry.Mode == modeSymlink {
@@ -383,6 +383,12 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		switch cur.Files[f.rel].Mode {
 		case modeFile, modeExecutable:
 			pending[f.rel] = struct{}{}
+		}
+	}
+	for _, rel := range strictDeletes {
+		switch cur.Files[rel].Mode {
+		case modeFile, modeExecutable:
+			pending[rel] = struct{}{}
 		}
 	}
 	if len(pending) > previousCount {

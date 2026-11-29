@@ -79,7 +79,8 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 			git(t, dir, "add", incoming)
 
 			res, err := c.Sync(ctx, params)
-			if aliases && scenario.guestFile {
+			applyFailed := aliases && scenario.guestFile
+			if applyFailed {
 				if connect.CodeOf(err) != connect.CodeInternal || !strings.Contains(err.Error(), "guest apply command") {
 					t.Fatalf("sync = %+v, %v, want guest apply error", res, err)
 				}
@@ -126,7 +127,19 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 			if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("sync lock was not removed: %v", err)
 			}
-			if matches, err := filepath.Glob(ws + ".sandrun-sync-*"); err != nil || len(matches) != 0 {
+			matches, err := filepath.Glob(ws + ".sandrun-sync-*")
+			if err != nil {
+				t.Fatalf("list temporary files after sync: %v", err)
+			}
+			if applyFailed {
+				// A failed apply must retain the pending marker so a later sync
+				// retries files that may have been changed before the failure.
+				checkPendingUpdates(t, ws, old)
+				matches = slices.DeleteFunc(matches, func(name string) bool { return name == ws+pendingUpdatesSuffix })
+			} else {
+				checkPendingUpdates(t, ws)
+			}
+			if len(matches) != 0 {
 				t.Fatalf("temporary files after sync: %v, glob error: %v", matches, err)
 			}
 		})
