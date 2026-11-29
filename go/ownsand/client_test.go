@@ -143,11 +143,34 @@ func TestCredentialRedactedInErrors(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("code %v", connect.CodeOf(err))
 	}
-	// Streams too.
-	s := cp.handle(t, c)
-	_, err = s.Exec(context.Background(), ExecParams{Command: []string{"echo"}})
-	if err == nil || strings.Contains(err.Error(), testAPIKey) {
-		t.Fatalf("exec error: %v", err)
+}
+
+func TestCredentialRedactedInRelayExecStream(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	const code = connect.CodePermissionDenied
+	cp.relayScript = func(method string, _ int) relayAction {
+		if method == "Exec" {
+			return relayAction{err: connect.NewError(code, errors.New("relay rejected credential "+testAPIKey))}
+		}
+		return relayAction{}
+	}
+	s := cp.handle(t, cp.client(t, TransportRelay))
+	_, err := s.Exec(context.Background(), ExecParams{Command: []string{"echo"}})
+	if n := len(cp.authRequests()); n != 1 {
+		t.Fatalf("AuthorizeRelay calls = %d, want 1", n)
+	}
+	if n := cp.relayCount("Exec"); n != 1 {
+		t.Fatalf("relay Exec calls = %d, want 1", n)
+	}
+	if got := connect.CodeOf(err); got != code {
+		t.Fatalf("relay Exec code = %v, want %v", got, code)
+	}
+	if strings.Contains(err.Error(), testAPIKey) {
+		t.Fatal("relay Exec error contains the fixture credential")
+	}
+	if !strings.Contains(err.Error(), "relay rejected credential [REDACTED]") {
+		t.Fatalf("relay Exec error lacks the redacted message: %v", err)
 	}
 }
 
