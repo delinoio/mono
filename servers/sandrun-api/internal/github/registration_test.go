@@ -316,10 +316,93 @@ func TestGitHubRunnerStartAlreadyExited(t *testing.T) {
 	t.Log("SandRun attached with the exited program's exec ID and removed the runner and GitHub registration.")
 }
 
+func TestRateLimitedRegistrationCleanup(t *testing.T) {
+	t.Parallel()
+	const waiting = sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	for _, tc := range []struct {
+		name    string
+		status  int
+		headers http.Header
+		retry   bool
+		giveUp  bool
+	}{
+		{name: "primary limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true},
+		{name: "secondary limit", status: http.StatusForbidden, headers: http.Header{"Retry-After": {"60"}}, retry: true},
+		{name: "429", status: http.StatusTooManyRequests, retry: true},
+		{name: "forbidden", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}, "Retry-After": {"invalid"}}},
+		{name: "not found", status: http.StatusNotFound},
+		{name: "busy", status: http.StatusUnprocessableEntity},
+		{name: "give up", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true, giveUp: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{})
+			w.link(t, 501, "acme")
+			w.createProfile(t, ghProfile("linux", 1))
+			eventually(t, "one waiting runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+			r := w.runnersIn(t, waiting)[0]
+			runnerID, sandboxID := r.GetRunnerId(), r.GetOwnsandSandboxId()
+			runnerName := "sandrun-" + runnerID
+			if tc.status == http.StatusNotFound {
+				reg, ok := w.gh.RunnerByName(runnerName)
+				if !ok {
+					t.Fatal("waiting runner has no GitHub registration")
+				}
+				w.gh.ForgetRunner(reg.ID)
+			}
+			w.gh.Update(func() {
+				w.gh.FailDelete = tc.status
+				w.gh.DeleteErrorHeaders = tc.headers
+			})
+			// Prevent a warm replacement from obscuring sandbox counts.
+			w.os.Update(w.osOrg, func(o *ownsandfake.Org) {
+				o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("fixture has no spare capacity"))
+			})
+			_, err := w.env.User(w.org.Admin).Work.DeleteRunner(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+				OrganizationId: w.org.ID, RunnerId: runnerID,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.retry {
+				eventually(t, "repeated GitHub DELETE", func() bool { return w.gh.Calls("delete_runner") >= 2 })
+				got := w.runner(t, runnerID)
+				_, registered := w.gh.RunnerByName(runnerName)
+				if got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETING || got.GetOwnsandSandboxId() != sandboxID ||
+					!registered || w.os.Active(w.osOrg) != 1 || w.os.Calls("DeleteSandbox") != 0 {
+					t.Fatal("rate limit did not retain the original registration and sandbox in DELETING")
+				}
+				if tc.giveUp {
+					w.env.Clock.Advance(2 * time.Minute)
+				} else {
+					w.gh.Update(func() { w.gh.FailDelete = 0 })
+				}
+			}
+
+			eventually(t, "original runner and sandbox deleted", func() bool {
+				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && w.os.Active(w.osOrg) == 0
+			})
+			_, registered := w.gh.RunnerByName(runnerName)
+			if want := tc.giveUp || !tc.retry && tc.status != http.StatusNotFound; registered != want {
+				t.Fatalf("registration present = %v, want %v", registered, want)
+			}
+			if tc.giveUp && !strings.Contains(w.env.Logs.String(), "github_runner_removal_given_up") {
+				t.Fatal("the cleanup did not log that the deadline elapsed")
+			}
+		})
+	}
+}
+
 func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 	t.Parallel()
-	for _, status := range []int{http.StatusNoContent, http.StatusNotFound} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, tc := range []struct {
+		initialStatus  int
+		recoveryStatus int
+	}{
+		{http.StatusForbidden, http.StatusNoContent},
+		{http.StatusServiceUnavailable, http.StatusNotFound},
+	} {
+		t.Run(http.StatusText(tc.recoveryStatus), func(t *testing.T) {
 			nextRetention := make(chan struct{})
 			w := newGHWorld(t, worldOpts{}, func(o *app.Options) {
 				o.DailyJobInterval = 50 * time.Millisecond
@@ -379,7 +462,8 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 			var deletedIDs []int64
 			w.gh.Update(func() {
 				w.gh.JITGate = nil
-				w.gh.FailDelete = http.StatusServiceUnavailable
+				w.gh.FailDelete = tc.initialStatus
+				w.gh.DeleteErrorHeaders = http.Header{"X-Ratelimit-Remaining": {"0"}}
 				w.gh.DeleteGate = func(id int64) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -397,8 +481,8 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 			})
 			releaseJIT()
 
-			eventually(t, "two GitHub deletion attempts with HTTP 503", func() bool {
-				return strings.Count(w.ghLogs.String(), `"op":"delete_runner","status":503`) >= 2
+			eventually(t, "two failed GitHub deletion attempts", func() bool {
+				return strings.Count(w.ghLogs.String(), fmt.Sprintf(`"op":"delete_runner","status":%d`, tc.initialStatus)) >= 2
 			})
 			readCleanup := func() (id int64, pending, removed bool) {
 				t.Helper()
@@ -426,7 +510,7 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 			if _, pending, removed = readCleanup(); !pending || removed || w.os.Calls("DeleteSandbox") != 0 {
 				t.Fatal("teardown lost the cleanup mark or began sandbox deletion")
 			}
-			t.Logf("GitHub returned HTTP 503 on repeated deletion of the stored registration. SandRun kept the sandbox and cleanup mark. RemoveOwnSandLink returned %s.", connect.CodeOf(err))
+			t.Logf("GitHub returned HTTP %d on repeated deletion of the stored registration. SandRun kept the sandbox and cleanup mark. RemoveOwnSandLink returned %s.", tc.initialStatus, connect.CodeOf(err))
 
 			endedAt := w.runner(t, runnerID).GetEndedAt()
 			if endedAt == nil {
@@ -490,7 +574,7 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 			}
 			t.Log("At 31 days, daily retention deleted the unmarked expired runner and request and kept the marked runner, registration, and all three runner controls.")
 
-			if status == http.StatusNotFound {
+			if tc.recoveryStatus == http.StatusNotFound {
 				w.gh.ForgetRunner(storedID)
 			}
 			w.gh.Update(func() { w.gh.FailDelete = 0 })
@@ -550,7 +634,7 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 				!r.GetEndedAt().AsTime().Equal(endedAt.AsTime()) {
 				t.Fatalf("runner after cleanup = %v, want FAILED with START_FAILED and original end time %v", r, endedAt)
 			}
-			t.Logf("GitHub HTTP %d allowed OwnSand deletion. An OwnSand retry sent no additional GitHub deletion. GetRunner returned FAILED with START_FAILED after the mark cleared.", status)
+			t.Logf("GitHub HTTP %d allowed OwnSand deletion. An OwnSand retry sent no additional GitHub deletion. GetRunner returned FAILED with START_FAILED after the mark cleared.", tc.recoveryStatus)
 			runNextRetention()
 			eventually(t, "expired runner deleted after cleanup", func() bool {
 				return !rowsExist(runnerExists, runnerID)

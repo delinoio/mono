@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strconv"
 	"time"
 
@@ -335,8 +334,8 @@ func (*Adapter) RunnerDeleted(*work.Request, work.DeleteCause) (work.RequestEnd,
 // sandbox is deleted. It gives up (and lets the deletion go on) when the
 // installation is gone or inactive (GitHub gives no token then), when
 // GitHub refuses because the runner runs a job (the job ends with the
-// sandbox), on other runner DELETE 4xx responses except 429, and after
-// RegistrationGiveUp. Token acquisition errors follow the retry path.
+// sandbox), on other permanent runner DELETE 4xx responses, and after
+// RegistrationGiveUp. Rate limits and token acquisition errors follow the retry path.
 // GitHub removes a JIT runner that never connects by itself.
 func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error {
 	l := a.l
@@ -354,7 +353,7 @@ func (a *Adapter) RemoveRegistration(ctx context.Context, r *work.Runner) error 
 	if err == nil {
 		return nil
 	}
-	if status := githubapi.RunnerDeletionStatus(err); status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+	if status := githubapi.RunnerDeletionStatus(err); status >= 400 && status < 500 && !githubapi.IsRateLimited(err) {
 		return nil
 	}
 	if r.State == sandrunv1.RunnerState_RUNNER_STATE_DELETING && l.svc.NowUTC().Sub(r.UpdateTime) > l.timing.RegistrationGiveUp {
