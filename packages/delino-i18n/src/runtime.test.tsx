@@ -116,6 +116,46 @@ describe("Translator", () => {
     );
     expect(korean.plural("items", 1)).toBe("1개");
   });
+
+  it("tries the translated other form before English", () => {
+    const french = new Translator<Key>(
+      "fr",
+      { "items.other": "{count} éléments" },
+      source,
+    );
+    expect(french.plural("items", 0)).toBe("0 éléments");
+  });
+
+  it("uses English plural rules and formats the count in the selected locale", () => {
+    const japanese = new Translator<Key>("ja", {}, source);
+    expect(japanese.plural("items", 1)).toBe("1 item");
+
+    const french = new Translator<Key>("fr", {}, source);
+    expect(french.plural("items", 0)).toBe("0 items");
+    const formatted = new Intl.NumberFormat("fr").format(1200);
+    expect(french.plural("items", 1200)).toBe(`${formatted} items`);
+    expect(french.plural("items", 1, { count: "one" })).toBe("one item");
+  });
+
+  it("falls back to the source other form and reports a missing group", () => {
+    using logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    const sourceWithOther = new Translator<Key>(
+      "ja",
+      {},
+      {
+        "items.other": source["items.other"],
+      },
+    );
+    expect(sourceWithOther.plural("items", 1)).toBe("1 items");
+    expect(logged).not.toHaveBeenCalled();
+
+    const missing = new Translator<Key>("fr", {}, {});
+    expect(missing.plural("items", 0)).toBe("items.other");
+    expect(logged).toHaveBeenCalledExactlyOnceWith("i18n_missing_key", {
+      key: "items.other",
+      lang: "fr",
+    });
+  });
 });
 
 describe("createI18n", () => {
