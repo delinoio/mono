@@ -132,9 +132,24 @@ describe("organizations", () => {
   }) => {
     await browser.addInitScript((ms) => {
       Date.now = () => ms;
+      sessionStorage.setItem("ownsand-e2e-organization-timestamps", "true");
     }, MEMBERSHIP_TEST_TIME);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await expect(
+      screen.getByRole("link", "Members", { exact: true }),
+    ).toBeVisible();
+    expect(
+      await browser.evaluate(
+        (id) =>
+          sessionStorage.getItem(
+            `ownsand-e2e-organization-timestamps-GetOrganization-${id}`,
+          ),
+        ACME,
+      ),
+    ).toBe(String(Date.UTC(2026, 8, 21, 12)));
+    await screen.getByRole("link", "OwnSand", { exact: true }).tap();
     await screen.getByRole("button", "Create organization").tap();
 
     await expect(screen.getByLabel("Organization name")).toBeFocused();
@@ -151,6 +166,19 @@ describe("organizations", () => {
         exact: true,
       }),
     ).toBeVisible();
+    const timestamps = await browser.evaluate(() => {
+      const organizationId = location.pathname.split("/")[2];
+      return ["CreateOrganization", "GetOrganization"].map((method) =>
+        sessionStorage.getItem(
+          `ownsand-e2e-organization-timestamps-${method}-${organizationId}`,
+        ),
+      );
+    });
+    expect(timestamps).toEqual([
+      String(MEMBERSHIP_TEST_TIME),
+      String(MEMBERSHIP_TEST_TIME),
+    ]);
+    await app.screenshot("created-organization-owner-join-time");
   });
 
   test("returns focus to Create organization after Escape closes the dialog", async ({

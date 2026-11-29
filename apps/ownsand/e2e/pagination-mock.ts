@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, toJsonString } from "@bufbuild/protobuf";
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -1285,7 +1286,7 @@ export function createMockTransport(): Transport {
         method.name !== methodName ||
         (!pageDevices && !pageInvitations && pagination === undefined)
       ) {
-        return base.unary(
+        const response = await base.unary(
           method,
           signal,
           timeout,
@@ -1293,6 +1294,22 @@ export function createMockTransport(): Transport {
           input,
           contextValues,
         );
+        const timestampKey = "ownsand-e2e-organization-timestamps";
+        if (
+          (method.name === "CreateOrganization" ||
+            method.name === "GetOrganization") &&
+          sessionStorage.getItem(timestampKey) === "true"
+        ) {
+          const { organization } = response.message as
+            CreateOrganizationResponse | GetOrganizationResponse;
+          if (organization?.createTime !== undefined) {
+            sessionStorage.setItem(
+              `${timestampKey}-${method.name}-${organization.organizationId}`,
+              String(timestampMs(organization.createTime)),
+            );
+          }
+        }
+        return response;
       }
       const request = input as typeof input & { pageToken?: string };
       const token = request.pageToken ?? "";
