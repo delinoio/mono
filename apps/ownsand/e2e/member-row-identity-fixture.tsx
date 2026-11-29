@@ -34,10 +34,10 @@ const collisions = params.has("collisions");
 const transfer = params.has("transfer");
 const holdContinuation = params.has("hold-continuation");
 const holdRoleUpdates = params.has("hold-role-updates");
-const longName = params.has("long-name");
+const longName = params.has("long-name") ? "W".repeat(100) : undefined;
 const mock = createMockTransport({
   userId: callerId,
-  extraMembers: collisions ? 2 : 0,
+  extraMembers: collisions ? (longName ? 3 : 2) : 0,
 });
 // Expose two accounts with the same name while keeping the mock's normal
 // membership and removal behavior.
@@ -154,9 +154,15 @@ const transport: typeof mock = {
         if (alexId !== undefined) {
           return { ...member, userId: alexId, displayName: "Alex Kim" };
         }
-        if (member.userId === "user-member-ada") {
-          if (longName) return { ...member, displayName: "W".repeat(100) };
-          if (collisions) return { ...member, userId: "user-unnamed" };
+        if (
+          longName &&
+          (member.userId === "user-member-ada" ||
+            member.userId === "user-extra-003")
+        ) {
+          return { ...member, displayName: longName };
+        }
+        if (collisions && member.userId === "user-member-ada") {
+          return { ...member, userId: "user-unnamed" };
         }
         return member;
       });
