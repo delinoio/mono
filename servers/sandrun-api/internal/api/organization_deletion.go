@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -55,12 +56,37 @@ func (a *organizationDeletionAttempt) verify(ctx context.Context, q db.Querier) 
 	return err
 }
 
+type deletionIntentCommitStatus uint8
+
+const (
+	deletionIntentCommitted deletionIntentCommitStatus = iota
+	deletionIntentCommitUnconfirmed
+)
+
 // releaseOrganizationDeletion clears only this attempt, even if cancellation
-// closed its session. The attempt calls this after cleanup has stopped.
-func (s *Service) releaseOrganizationDeletion(ctx context.Context, d OrganizationDeletion) {
+// closed its session.
+func (s *Service) releaseOrganizationDeletion(ctx context.Context, d OrganizationDeletion, status deletionIntentCommitStatus) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := s.DB.Pool.Exec(ctx, "UPDATE organizations SET deletion_attempt_id = NULL WHERE organization_id = $1 AND deletion_attempt_id = $2", d.OrganizationID, d.AttemptID); err != nil {
+	const clear = "UPDATE organizations SET deletion_attempt_id = NULL WHERE organization_id = $1 AND deletion_attempt_id = $2"
+	var err error
+	if status == deletionIntentCommitUnconfirmed {
+		err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			// Wait for the initial transaction before testing the attempt ID.
+			// A conditional UPDATE alone can miss an intent that has not committed yet.
+			if err := LockOrganization(ctx, tx, d.OrganizationID); err != nil {
+				if connect.CodeOf(err) == connect.CodeNotFound {
+					return nil
+				}
+				return err
+			}
+			_, err := tx.Exec(ctx, clear, d.OrganizationID, d.AttemptID)
+			return err
+		})
+	} else {
+		_, err = s.DB.Pool.Exec(ctx, clear, d.OrganizationID, d.AttemptID)
+	}
+	if err != nil {
 		s.Logger.WarnContext(ctx, "organization_deletion_intent_release_failed", slog.String("organization_id", d.OrganizationID), slog.Any("error", err))
 	}
 }

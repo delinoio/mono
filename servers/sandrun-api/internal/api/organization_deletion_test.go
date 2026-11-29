@@ -3,17 +3,24 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -126,4 +133,99 @@ func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
 		t.Fatalf("deletion by the new owner: %v", err)
 	}
 	t.Log("Competing deletion and transfer returned failed_precondition without an OwnSand link. After controlled failure, transfer and deletion by the new owner succeeded.")
+}
+
+func TestOrganizationDeletionRecoversLostCommitResponse(t *testing.T) {
+	var prepared, acknowledged atomic.Int32
+	commit, err := (&pgproto3.Query{String: "commit"}).Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := testenv.New(t, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		ordinaryFrontend := cfg.ConnConfig.BuildFrontend
+		cfg.BeforeConnect = func(_ context.Context, conn *pgx.ConnConfig) error {
+			// ConnectSession bypasses the pool hook, so only the dedicated
+			// session receives the response fault.
+			conn.BuildFrontend = ordinaryFrontend
+			return nil
+		}
+		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
+			fault := &organizationDeletionCommitFault{reader: r, writer: w, commit: commit, acknowledged: &acknowledged}
+			return pgproto3.NewFrontend(fault, fault)
+		}
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}, testenv.WithExtension(func(r *app.Registry) error {
+		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+			Name: "cleanup",
+			Prepare: func(_ context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+				prepared.Add(1)
+				return api.OrganizationDeletionSteps{}, nil
+			},
+		})
+		return nil
+	}))
+	org := env.NewOrg("alice")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	client := env.User(org.Owner).Organization
+	_, err = client.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{
+		OrganizationId: strings.ToUpper(org.ID),
+	}))
+	wantCode(t, "deletion with lost commit response", err, connect.CodeInternal)
+	if n := acknowledged.Load(); n != 1 {
+		t.Fatalf("acknowledged commits whose responses were dropped = %d, want 1", n)
+	}
+	if n := prepared.Load(); n != 0 {
+		t.Fatalf("preparation calls = %d, want 0", n)
+	}
+	var attempt *string
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT deletion_attempt_id FROM organizations WHERE organization_id = $1", org.ID).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt != nil {
+		t.Fatalf("deletion intent still set after lost commit response: %s", *attempt)
+	}
+	_, err = client.TransferOwnership(ctx, connect.NewRequest(&sandrunv1.TransferOwnershipRequest{
+		OrganizationId: org.ID, UserId: org.Admin,
+	}))
+	if err != nil {
+		t.Fatalf("ownership transfer after lost commit response: %v", err)
+	}
+	t.Log("Postgres acknowledged the initial commit. The delete RPC returned internal with zero preparation calls, cleared the intent, and allowed ownership transfer.")
+}
+
+// organizationDeletionCommitFault lets Postgres execute COMMIT, but sends EOF
+// to pgx instead of the response. pgx closes the dedicated session on EOF.
+type organizationDeletionCommitFault struct {
+	reader       io.Reader
+	writer       io.Writer
+	commit       []byte
+	acknowledged *atomic.Int32
+	dropResponse bool
+}
+
+func (f *organizationDeletionCommitFault) Write(p []byte) (int, error) {
+	n, err := f.writer.Write(p)
+	f.dropResponse = err == nil && bytes.Equal(p, f.commit)
+	return n, err
+}
+
+func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
+	if !f.dropResponse {
+		return f.reader.Read(p)
+	}
+	msg, err := pgproto3.NewFrontend(f.reader, io.Discard).Receive()
+	if err != nil {
+		return 0, err
+	}
+	if complete, ok := msg.(*pgproto3.CommandComplete); ok && string(complete.CommandTag) == "COMMIT" {
+		f.acknowledged.Add(1)
+	}
+	return 0, io.EOF
 }
