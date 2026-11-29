@@ -436,6 +436,11 @@ h2 {
     flex-wrap: wrap;
   }
 
+  .topbar-links {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
   .org-switcher {
     order: 3;
     width: 100%;
