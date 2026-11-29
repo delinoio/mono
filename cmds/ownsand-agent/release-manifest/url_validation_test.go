@@ -130,20 +130,30 @@ func TestDecodeManifestChecksArtifactURLs(t *testing.T) {
 	}
 }
 
-// `sign` must not emit a signature for a manifest with a hostless artifact
-// URL.
 func TestSignRefusesHostlessArtifactURL(t *testing.T) {
 	f := newFixture(t)
 	manifestPath := filepath.Join(f.dir, "m.json")
-	body := `{"schema":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"https:///a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`
+	body := `{"schema":1,"sequence":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"https:///a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`
 	if err := os.WriteFile(manifestPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sigPath := manifestPath + ".sig"
-	if err := f.run(t, "sign", "--manifest", manifestPath, "--out", sigPath); err == nil {
-		t.Fatal("sign accepted a hostless artifact URL")
+	if err := f.run(t, "sign", "--manifest", manifestPath, "--out", sigPath); err == nil ||
+		!strings.Contains(err.Error(), `artifact URL "https:///a": has no host`) {
+		t.Fatalf("sign with hostless artifact URL = %v, want an artifact URL error", err)
 	}
 	if _, err := os.Stat(sigPath); !os.IsNotExist(err) {
-		t.Fatalf("a rejected manifest got a signature file at %s", sigPath)
+		t.Fatalf("stat signature after rejection = %v, want file to be absent", err)
+	}
+
+	validBody := strings.Replace(body, "https:///a", "https://example.test/a", 1)
+	if err := os.WriteFile(manifestPath, []byte(validBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(t, "sign", "--manifest", manifestPath, "--out", sigPath); err != nil {
+		t.Fatalf("sign with valid artifact URL: %v", err)
+	}
+	if err := f.run(t, "verify", "--manifest", manifestPath, "--signature", sigPath); err != nil {
+		t.Fatalf("verify signature for manifest with valid artifact URL: %v", err)
 	}
 }
