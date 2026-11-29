@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -330,7 +329,7 @@ func TestSnapshotErrorsThatKeepTheSourceState(t *testing.T) {
 func TestSnapshotPausedSourceRecovery(t *testing.T) {
 	for _, fault := range []string{"revision", "record"} {
 		for _, recovery := range []string{"tick", "resume", "exit", "max TTL"} {
-			testRecovery := func(t *testing.T) {
+			t.Run(fault+"/"+recovery, func(t *testing.T) {
 				logs := &lockedBuffer{}
 				e := newEnvWithLogger(t, slog.New(slog.NewJSONHandler(logs, nil)))
 				e.rt.snapshotViaHelper = true
@@ -371,12 +370,16 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 				switch recovery {
 				case "exit":
 					e.stopVM(id)
-					// Let the exit watcher attempt its write while the fault is
-					// active. Windows cannot remove the agent.json fixture
-					// directory while the store has it open for reading.
-					synctest.Wait()
-					if !strings.Contains(logs.String(), "record lost sandbox failed") {
-						t.Fatalf("missing VM exit storage failure in log:\n%s", logs.String())
+					// Wait for the failed write before restoring storage. The
+					// revision read must close agent.json before removal on
+					// Windows. The record write can also sleep between rename
+					// retries, so this test needs a real clock.
+					deadline := time.Now().Add(5 * time.Second)
+					for !strings.Contains(logs.String(), "record lost sandbox failed") {
+						if time.Now().After(deadline) {
+							t.Fatalf("timed out waiting for the VM exit storage failure:\n%s", logs.String())
+						}
+						time.Sleep(5 * time.Millisecond)
 					}
 				case "max TTL":
 					e.clk.Advance(2 * time.Hour)
@@ -422,9 +425,6 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 					}
 				}
 				requireNoSnapshot(t, e, snapID)
-			}
-			t.Run(fault+"/"+recovery, func(t *testing.T) {
-				synctest.Test(t, testRecovery)
 			})
 		}
 	}
