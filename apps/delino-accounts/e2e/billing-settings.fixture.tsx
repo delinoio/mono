@@ -11,6 +11,7 @@ import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
+import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import { ACCOUNT_ID, ADMIN, createFakeApi } from "../src/testing/fake-api.ts";
 import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
 
@@ -116,15 +117,18 @@ declare global {
 window.alertSettingsFixture = fixture;
 window.capUsageFixture = capUsageFixture;
 window.history.replaceState(null, "", `/billing/${ACCOUNT_ID}`);
+const initial = await loadInitialLanguage();
 createRoot(document.getElementById("root")!).render(
-  <AuthContextProvider
-    value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: ADMIN }}
-  >
-    <Accounts
-      config={ACCOUNTS_CONFIG}
-      transport={api.transport}
-      queryClient={queryClient}
-      checkout={undefined}
-    />
-  </AuthContextProvider>,
+  <I18nProvider initial={initial}>
+    <AuthContextProvider
+      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: ADMIN }}
+    >
+      <Accounts
+        config={ACCOUNTS_CONFIG}
+        transport={api.transport}
+        queryClient={queryClient}
+        checkout={undefined}
+      />
+    </AuthContextProvider>
+  </I18nProvider>,
 );

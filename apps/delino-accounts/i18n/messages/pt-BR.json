@@ -41,7 +41,7 @@
   "validation.emailRequired": "Informe um endereço de e-mail.",
   "validation.emailInvalid": "Insira um endereço de e-mail como name@example.com.",
   "validation.amountRequired": "Insira um valor.",
-  "validation.amountInvalid": "Insira um valor em USD, por exemplo, 25,00.",
+  "validation.amountInvalid": "Insira um valor em USD, por exemplo, 25.00.",
   "validation.amountTooPrecise": "Use no máximo 6 casas decimais.",
   "validation.amountNotWholeCents": "Use centavos inteiros (no máximo 2 casas decimais).",
   "validation.amountMin": "Insira pelo menos {amount}.",

@@ -41,7 +41,7 @@
   "validation.emailRequired": "Geben Sie eine E-Mail-Adresse ein.",
   "validation.emailInvalid": "Gib eine E-Mail-Adresse wie name@example.com ein.",
   "validation.amountRequired": "Gib einen Betrag ein.",
-  "validation.amountInvalid": "Gib einen Betrag in USD ein, zum Beispiel 25,00.",
+  "validation.amountInvalid": "Gib einen Betrag in USD ein, zum Beispiel 25.00.",
   "validation.amountTooPrecise": "Verwende höchstens 6 Nachkommastellen.",
   "validation.amountNotWholeCents": "Gib den Betrag in ganzen Cent ein (höchstens 2 Nachkommastellen).",
   "validation.amountMin": "Gib mindestens {amount} ein.",
