@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,12 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -257,6 +260,108 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	}
 	if strings.Contains(w.env.Logs.String(), cursorKey) {
 		t.Fatal("the API key reached the log")
+	}
+}
+
+func TestCursorSandboxLossReleasesWaitingClaim(t *testing.T) {
+	t.Parallel()
+	const (
+		waiting       = sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+		starting      = sandrunv1.RequestState_REQUEST_STATE_STARTING
+		runnerFailed  = sandrunv1.RunnerState_RUNNER_STATE_FAILED
+		requestFailed = sandrunv1.RequestState_REQUEST_STATE_FAILED
+		runnerLost    = sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST
+		vendorID      = "bc-sandbox-lost"
+	)
+	for _, scenario := range []string{"waiting", "vendor_unavailable", "busy", "already_terminal", "rollback"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			timing := fastAgentTiming()
+			timing.PollInterval = time.Hour // Run claim polls only at the steps that need them.
+			w := newCursorWorldTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
+			w.cursor.AddRequest(vendorID, true)
+			requestID := w.requestBySource(t, vendorID).GetRequestId()
+			req := w.waitRequest(t, requestID, starting)
+			runnerID := req.GetRunnerId()
+			runner := w.waitRunner(t, runnerID, waiting)
+
+			checkClaim := func(state agent.ClaimState, failures, releases int) {
+				t.Helper()
+				if c, err := w.l.Agents.Claim(ctx, requestID); err != nil || c.State != state {
+					t.Fatalf("claim = %+v, %v, want state %v", c, err, state)
+				}
+				if f, r := w.cursor.FailAttempts(vendorID), w.cursor.ReleaseAttempts(vendorID); f != failures || r != releases {
+					t.Fatalf("Cursor fail/release attempts = %d/%d, want %d/%d", f, r, failures, releases)
+				}
+			}
+			checkClaim(agent.ClaimHeld, 0, 0)
+			wantRequestReason := runnerLost
+			var restoreCommits func()
+			switch scenario {
+			case "vendor_unavailable":
+				w.cursor.FailClaimCalls(true)
+			case "busy":
+				w.cursor.Connect("sandrun-" + requestID)
+				w.l.Agents.Poll(ctx)
+				w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_BUSY)
+				w.waitRequest(t, requestID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			case "already_terminal":
+				// Model a terminal request with a held claim and an active runner.
+				wantRequestReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED
+				if _, err := w.env.DB.Pool.Exec(ctx, `UPDATE requests SET state = $2, end_reason = $3, end_time = now()
+					WHERE request_id = $1`, requestID, int16(requestFailed), int16(wantRequestReason)); err != nil {
+					t.Fatal(err)
+				}
+			case "rollback":
+				restoreCommits = rejectWorkTransitionCommit(t, w.workWorld, "runners", int16(waiting), int16(runnerFailed))
+			}
+
+			w.fake.EndSandbox(w.osOrg, runner.GetOwnsandSandboxId(), ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE,
+				ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+			if scenario == "rollback" {
+				waitForRejectedWorkCommit(t, w.workWorld)
+				if r := w.runner(t, runnerID); r.GetState() != waiting {
+					t.Fatalf("runner state after rollback = %v, want %v", r.GetState(), waiting)
+				}
+				if r := w.request(t, requestID); r.GetState() != starting {
+					t.Fatalf("request state after rollback = %v, want %v", r.GetState(), starting)
+				}
+				checkClaim(agent.ClaimHeld, 0, 0)
+				restoreCommits()
+			}
+
+			runner = w.waitRunner(t, runnerID, runnerFailed)
+			if runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED || runner.GetOwnsandEndReason() != "LOST_ON_DEVICE" {
+				t.Fatalf("runner end reasons = %v / %q", runner.GetEndReason(), runner.GetOwnsandEndReason())
+			}
+			req = w.waitRequest(t, requestID, requestFailed)
+			if req.GetEndReason() != wantRequestReason {
+				t.Fatalf("request end reason = %v, want %v", req.GetEndReason(), wantRequestReason)
+			}
+			switch scenario {
+			case "vendor_unavailable":
+				eventually(t, "logged immediate release failure", func() bool {
+					return strings.Contains(w.env.Logs.String(), "request_claim_release_failed")
+				})
+				checkClaim(agent.ClaimHeld, 1, 0)
+				w.cursor.FailClaimCalls(false)
+				w.l.Agents.Poll(ctx)
+				checkClaim(agent.ClaimReleased, 2, 0)
+			case "busy", "already_terminal":
+				w.env.Stop() // Drain the sandbox driver before checking that it made no call.
+				checkClaim(agent.ClaimHeld, 0, 0)
+				if scenario == "busy" {
+					w.l.Agents.Poll(ctx)
+					checkClaim(agent.ClaimReleased, 0, 1)
+				}
+			default:
+				eventually(t, "the sandbox check releases the claim without a claim poll", func() bool {
+					c, err := w.l.Agents.Claim(ctx, requestID)
+					return err == nil && c.State == agent.ClaimReleased
+				})
+				checkClaim(agent.ClaimReleased, 1, 0)
+			}
+		})
 	}
 }
 
@@ -624,6 +729,143 @@ func TestCursorIntegrationDeletionKeepsHeldClaims(t *testing.T) {
 	}
 }
 
+func TestEndedRequestRetentionKeepsHeldCursorClaim(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour // Run claim polls explicitly.
+	passes := make(chan chan struct{})
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, fake, func(o *app.Options) {
+		o.DailyJobInterval = 50 * time.Millisecond
+	}, testenv.WithExtension(func(r *app.Registry) error {
+		// This job runs after both retention jobs. Pause here so the test can
+		// inspect each result before the next pass.
+		r.AddDailyJob(jobs.Job{Name: "retention_sentinel", Run: func(ctx context.Context, _ time.Time) (int64, error) {
+			resume := make(chan struct{})
+			select {
+			case passes <- resume:
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+			select {
+			case <-resume:
+				return 0, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}})
+		return nil
+	}))
+	awaitPass := func() chan struct{} {
+		select {
+		case resume := <-passes:
+			return resume
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the retention sentinel")
+			return nil
+		}
+	}
+	resume := awaitPass()
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	const vendorID = "bc-retention"
+	w.cursor.AddRequest(vendorID, true)
+	requestID := w.requestBySource(t, vendorID).GetRequestId()
+	w.cursor.FailClaimCalls(true)
+	if _, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: w.profileID,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	w.waitRequest(t, requestID, sandrunv1.RequestState_REQUEST_STATE_CANCELED)
+
+	pool := w.env.DB.Pool
+	jobTime := w.env.Clock.Now()
+	// Make the aged request and the controls visible to retention in the same transaction.
+	if _, err := pool.Exec(ctx, `WITH aged AS (
+		UPDATE requests SET end_time = $2::timestamptz - interval '31 days'
+		WHERE request_id = $1
+		RETURNING organization_id, runner_profile_id, kind, source, state, priority
+	), controls AS (
+		INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
+			state, priority, queue_time, queue_deadline, end_time, create_time, update_time)
+		SELECT gen_random_uuid(), organization_id, runner_profile_id, kind, source, control.source_key,
+			CASE WHEN age IS NULL THEN $4::smallint ELSE state END, priority, $2, $2, $2 - age, $2, $2
+		FROM aged CROSS JOIN (VALUES
+			('old-unclaimed', interval '31 days'),
+			('old-released', interval '31 days'),
+			('at-cutoff', interval '30 days'),
+			('inside-cutoff', interval '29 days'),
+			('open', NULL)
+		) AS control(source_key, age)
+		RETURNING request_id, organization_id, source_key
+	)
+	INSERT INTO agent_claims (request_id, organization_id, agent_integration_id, vendor,
+		vendor_request_id, worker_id, state, create_time, update_time)
+	SELECT request_id, organization_id, $3, $5, source_key, 'released-worker', $6, $2, $2
+	FROM controls WHERE source_key = 'old-released'`, requestID, jobTime, w.integrationID,
+		sandrunv1.RequestState_REQUEST_STATE_RUNNING, sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, agent.ClaimReleased); err != nil {
+		t.Fatal(err)
+	}
+	assertRequests := func(want ...string) {
+		t.Helper()
+		rows, err := pool.Query(ctx, "SELECT source_key FROM requests WHERE organization_id = $1 ORDER BY source_key", w.org.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || !slices.Equal(keys, want) {
+			t.Fatalf("requests after retention = %v, %v, want %v", keys, err, want)
+		}
+	}
+	close(resume)
+	resume = awaitPass()
+	assertRequests("at-cutoff", vendorID, "inside-cutoff", "open")
+	var claimCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM agent_claims WHERE organization_id = $1", w.org.ID).Scan(&claimCount); err != nil || claimCount != 1 {
+		t.Fatalf("claims after retention = %d, %v, want only the held claim", claimCount, err)
+	}
+	w.assertOrganizationRetainedClaim(t, requestID, vendorID)
+	t.Log("Retention removed the expired unclaimed and released requests and the released claim. It kept the held request and the cutoff controls.")
+
+	attempts := w.cursor.FailAttempts(vendorID)
+	w.l.Agents.Poll(ctx)
+	if got := w.cursor.FailAttempts(vendorID); got != attempts+1 {
+		t.Fatalf("Cursor fail attempts after polling = %d, want %d", got, attempts+1)
+	}
+	if _, err := w.env.User(w.org.Admin).Integration.DeleteAgentIntegration(ctx, connect.NewRequest(&sandrunv1.DeleteAgentIntegrationRequest{
+		OrganizationId: w.org.ID, AgentIntegrationId: w.integrationID,
+	})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("DeleteAgentIntegration with retained claim = %v, want failed precondition", err)
+	}
+	if err := w.deleteOrganization(ctx); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("DeleteOrganization while Cursor returns 503 = %v, want internal", err)
+	}
+	if got := w.cursor.FailAttempts(vendorID); got != attempts+2 {
+		t.Fatalf("Cursor fail attempts after organization deletion = %d, want %d", got, attempts+2)
+	}
+	w.assertOrganizationRetainedClaim(t, requestID, vendorID)
+	t.Log("The poller and organization deletion retried release. Integration deletion remained blocked, and the vendor credential survived.")
+
+	w.cursor.FailClaimCalls(false)
+	w.l.Agents.Poll(ctx)
+	if c, err := w.l.Agents.Claim(ctx, requestID); err != nil || c.State != agent.ClaimReleased {
+		t.Fatalf("claim after polling = %+v, %v, want released", c, err)
+	}
+	if _, held := w.cursor.Claim(vendorID); held {
+		t.Fatal("polling after recovery did not release the vendor claim")
+	}
+	close(resume)
+	awaitPass()
+	assertRequests("at-cutoff", "inside-cutoff", "open")
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM agent_claims WHERE organization_id = $1", w.org.ID).Scan(&claimCount); err != nil || claimCount != 0 {
+		t.Fatalf("claims after release and retention = %d, %v, want none", claimCount, err)
+	}
+	t.Log("After Cursor recovered, the poller released the vendor claim and retention at the same cutoff deleted both rows.")
+}
+
 func TestCursorWatchPaginationRepeats(t *testing.T) {
 	t.Parallel()
 	const (
@@ -907,6 +1149,56 @@ func TestCursorWatchReconnect(t *testing.T) {
 	}
 	if !strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_reconnect","organization_id"`) || !strings.Contains(w.env.Logs.String(), `"cause":"error"`) {
 		t.Fatal("the reconnect was not logged")
+	}
+}
+
+func TestCursorWatchSSEPayloadBoundary(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+
+	payload := func(req cursorfake.Request, extra int) string {
+		prefix := fmt.Sprintf(`{"id":%q,"createdAtMs":%d,"pad":"`, req.ID, req.CreatedAtMs)
+		return prefix + strings.Repeat("x", limit-len(prefix)-2+extra) + `"}`
+	}
+	frame := func(req cursorfake.Request, extra int) string {
+		return "event: created\r\nid: boundary\r\ndata: " + payload(req, extra) + "\r\n\r\n"
+	}
+
+	valid := w.cursor.AddRequest("bc-at-limit", false)
+	if len(payload(valid, 0)) != limit {
+		t.Fatal("valid fixture does not carry exactly 1 MiB")
+	}
+	if sent := w.cursor.SendRawToStreams(frame(valid, 0)); sent != 1 {
+		t.Fatalf("sent the valid frame to %d streams, want 1", sent)
+	}
+	eventually(t, "the 1 MiB event claim", func() bool { return w.cursor.ClaimCount(valid.ID) == 1 })
+	w.requestBySource(t, valid.ID)
+	if got := w.cursor.ClaimCount(valid.ID); got != 1 {
+		t.Fatalf("valid event claims = %d, want exactly 1", got)
+	}
+
+	overLimit := w.cursor.AddRequest("bc-over-limit", false)
+	afterError := w.cursor.AddRequest("bc-after-error", false)
+	w.cursor.ScriptPages(cursorfake.Page{StreamCursor: "cursor-after-boundary-error"})
+	_, _, streamCursors := w.cursor.WatchCalls()
+	reconnectLists := w.cursor.Lists()
+	raw := frame(overLimit, 1) + frame(afterError, 0)
+	if sent := w.cursor.SendRawToStreams(raw); sent != 1 {
+		t.Fatalf("sent the over-limit frames to %d streams, want 1", sent)
+	}
+	eventually(t, "a watcher reconnect after the parser error", func() bool {
+		_, _, cursors := w.cursor.WatchCalls()
+		return w.cursor.Lists() > reconnectLists && len(cursors) > len(streamCursors)
+	})
+	if got := w.cursor.ClaimCount(overLimit.ID); got != 0 {
+		t.Errorf("over-limit event claims = %d, want 0", got)
+	}
+	if got := w.cursor.ClaimCount(afterError.ID); got != 0 {
+		t.Errorf("event after the over-limit frame claims = %d, want 0", got)
+	}
+	if !strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_reconnect"`) || !strings.Contains(w.env.Logs.String(), `"cause":"error"`) {
+		t.Fatal("the parser error did not use the watcher reconnect path")
 	}
 }
 

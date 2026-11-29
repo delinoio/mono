@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
@@ -63,31 +64,38 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 			f := newFixture(t)
 			control, late := f.account(), f.account()
 
-			f.webhook(paddle.EventTransactionCompleted, purchase("txn_control", control, tc.kind, tc.cents))
-			f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_control", "refund", "approved", "txn_control", 400))
+			delivery := 0
+			deliverOK := func(eventType string, data any) {
+				t.Helper()
+				delivery++
+				if code := f.webhook(eventType, data); code != http.StatusOK {
+					t.Fatalf("delivery %d (%s) returned HTTP %d, want HTTP %d", delivery, eventType, code, http.StatusOK)
+				}
+			}
+
+			deliverOK(paddle.EventTransactionCompleted, purchase("txn_control", control, tc.kind, tc.cents))
+			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_control", "refund", "approved", "txn_control", 400))
 
 			// The adjustment arrives first. Its notification is acknowledged,
 			// remembered and has no balance effect yet.
-			if code := f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400)); code != http.StatusOK {
-				t.Fatal(code)
-			}
+			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
 			if f.pendingCount() != 1 || f.refundCount() != 1 {
 				t.Fatalf("pending %d, refunds %d", f.pendingCount(), f.refundCount())
 			}
 			f.wantLedger(late)
 			// Paddle repeats the adjustment, and sends it as updated too.
-			f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
-			f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			deliverOK(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
 			if f.pendingCount() != 1 {
 				t.Fatalf("pending rows = %d, want 1", f.pendingCount())
 			}
 
 			data := purchase("txn_late", late, tc.kind, tc.cents)
 			for range 3 {
-				f.webhook(paddle.EventTransactionCompleted, data)
+				deliverOK(paddle.EventTransactionCompleted, data)
 			}
 			// Adjustments that follow the grant are no-ops.
-			f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			deliverOK(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
 
 			f.wantLedger(control, tc.want...)
 			f.wantLedger(late, tc.want...)
@@ -101,16 +109,16 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 	}
 }
 
-// TestPendingAdjustmentsKeepTheCapAndAccumulate checks that the cap of the
-// purchase applies to pending adjustments in arrival order, with the credit
-// that usage already used turning into debt.
+// TestPendingAdjustmentsKeepTheCapAndAccumulate checks that pending adjustments
+// apply oldest first and together debit at most the purchase credit. The refund
+// arrives first with a higher ID and leaves $4 of the $10 cap for the chargeback.
 func TestPendingAdjustmentsKeepTheCapAndAccumulate(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_a", "refund", "approved", "txn_buy", 600))
-	f.clock.Advance(1)
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_b", "chargeback", "approved", "txn_buy", 1000))
+	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_b", "refund", "approved", "txn_buy", 600))
+	f.clock.Advance(time.Second)
+	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_a", "chargeback", "approved", "txn_buy", 1000))
 	f.webhook(paddle.EventTransactionCompleted, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
 	f.wantLedger(acct,
 		wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd},

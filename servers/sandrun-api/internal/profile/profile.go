@@ -177,6 +177,18 @@ func LockShare(ctx context.Context, tx pgx.Tx, orgID, id string) error {
 	return err
 }
 
+// LockShareRevision locks the profile through the end of the transaction
+// if its revision matches. The caller must lock the organization first.
+func LockShareRevision(ctx context.Context, tx pgx.Tx, orgID, id, revision string) (bool, error) {
+	var locked int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM runner_profiles WHERE organization_id = $1
+		AND runner_profile_id = $2 AND warm_revision = $3 FOR SHARE`, orgID, id, revision).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ListAll returns every profile of the organization.
 func (ps *Profiles) ListAll(ctx context.Context, q db.Querier, orgID string) ([]*Profile, error) {
 	rows, err := q.Query(ctx, "SELECT "+profileColumns+" FROM runner_profiles WHERE organization_id = $1 ORDER BY runner_profile_id", orgID)
@@ -264,6 +276,36 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 		return api.ErrInvalidf("invalid update_mask: unknown path %q", path)
 	}
 	return err
+}
+
+// applyUpdateMask treats the source paths as a set and replaces the source once.
+func applyUpdateMask(p *Profile, in *sandrunv1.RunnerProfile, paths []string) error {
+	var source, baseImage, templateID bool
+	for _, path := range paths {
+		switch path {
+		case "source":
+			source = true
+		case "base_image":
+			baseImage = true
+		case "ownsand_template_id":
+			templateID = true
+		default:
+			if err := applyField(p, in, path); err != nil {
+				return err
+			}
+		}
+	}
+	if baseImage || templateID {
+		_, hasBaseImage := in.GetSource().(*sandrunv1.RunnerProfile_BaseImage)
+		_, hasTemplateID := in.GetSource().(*sandrunv1.RunnerProfile_OwnsandTemplateId)
+		if !(baseImage && hasBaseImage || templateID && hasTemplateID) {
+			return api.ErrInvalidf("invalid update_mask: source must select a named oneof member")
+		}
+	}
+	if source || baseImage || templateID {
+		return applyField(p, in, "source")
+	}
+	return nil
 }
 
 var settablePaths = []string{"name", "workspace_path", "guest_os", "source", "resources", "network_mode", "idle_ttl", "max_ttl", "priority", "max_queue_wait", "warm_count"}
@@ -544,10 +586,8 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 	}
 	snapshot := *p
 	oldTemplate := p.TemplateID
-	for _, path := range paths {
-		if err := applyField(p, in, path); err != nil {
-			return nil, err
-		}
+	if err := applyUpdateMask(p, in, paths); err != nil {
+		return nil, err
 	}
 	vendor, err := ps.vendorOf(ctx, s.DB.Pool, p)
 	if err != nil {

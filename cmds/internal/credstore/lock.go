@@ -3,8 +3,10 @@
 package credstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -20,8 +22,8 @@ const lockTimeout = 30 * time.Second
 // lockPollInterval is the pause between attempts to take a held lock.
 const lockPollInterval = 5 * time.Millisecond
 
-// ErrLockTimeout reports that another process held the credential store lock
-// for longer than the lock timeout.
+// ErrLockTimeout reports that the wait for the credential store lock reached
+// its deadline.
 var ErrLockTimeout = errors.New("credstore: timed out waiting for the credential store lock")
 
 // lock takes the cross-process store lock and returns a function that
@@ -30,28 +32,64 @@ var ErrLockTimeout = errors.New("credstore: timed out waiting for the credential
 // can still be replaced atomically while the lock is held, and the OS
 // releases the lock when the process exits.
 func (s Store) lock() (func(), error) {
+	return s.lockUntil(context.Background(), time.Now().Add(lockTimeout))
+}
+
+func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := openLockFile(filepath.Join(s.Dir, LockFileName))
 	if err != nil {
 		return nil, fmt.Errorf("credstore: open lock file: %w", err)
 	}
-	deadline := time.Now().Add(lockTimeout)
-	for {
-		ok, err := tryLockFile(f)
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("credstore: lock: %w", err)
-		}
-		if ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			_ = f.Close()
-			return nil, ErrLockTimeout
-		}
-		time.Sleep(lockPollInterval)
+	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
+		retryDeadline = limit
 	}
-	return func() {
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFile)
+}
+
+func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, tryLock func(*os.File) (bool, error)) (func(), error) {
+	release := func() {
 		_ = unlockFile(f)
 		_ = f.Close()
-	}, nil
+	}
+	// Allow one immediate attempt, including during a final credential read
+	// at the retry deadline.
+	ok, err := tryLock(f)
+	for err == nil && !ok {
+		if !waitForRetry(ctx, retryDeadline, lockPollInterval) {
+			_ = f.Close()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, ErrLockTimeout
+		}
+		ok, err = tryLock(f)
+		if ok && !time.Now().Before(retryDeadline) {
+			release()
+			return nil, ErrLockTimeout
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("credstore: lock: %w", err)
+	}
+	return release, nil
+}
+
+// waitForRetry reports whether another attempt can start after the delay.
+func waitForRetry(ctx context.Context, deadline time.Time, delay time.Duration) bool {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return false
+	}
+	timer := time.NewTimer(min(remaining, delay))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil && time.Now().Before(deadline)
+	}
 }

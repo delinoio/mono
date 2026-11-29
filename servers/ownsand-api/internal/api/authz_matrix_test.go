@@ -178,15 +178,13 @@ func matrixCases(env *testenv.Env, org *testenv.Org) []rpcCase {
 // matrixBillingAccount is the billing account of the matrix organization.
 const matrixBillingAccount = "01900000-0000-7000-8000-0000000000a1"
 
-// linkMatrixBilling links the organization to matrixBillingAccount through
-// the fake delino-accounts, with the organization owner as billing owner.
+// linkMatrixBilling links the unlinked organization to matrixBillingAccount
+// through the fake delino-accounts, with the organization owner as billing
+// owner.
 func linkMatrixBilling(t *testing.T, fake *accountstest.Server, org *testenv.Org) {
 	t.Helper()
 	ctx := context.Background()
 	fake.AddAccount(matrixBillingAccount, "Matrix", map[string]accountsv1.BillingAccountRole{org.Owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
-	if _, err := org.OwnerClient.Billing.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: org.ID})); err != nil {
-		t.Fatalf("unlink the seeded billing link: %v", err)
-	}
 	if _, err := org.OwnerClient.Billing.LinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: org.ID, BillingAccountId: matrixBillingAccount})); err != nil {
 		t.Fatalf("link billing: %v", err)
 	}
@@ -199,9 +197,14 @@ func TestAuthorizationMatrix(t *testing.T) {
 	t.Parallel()
 	fake := accountstest.New(t, nil)
 	env := testenv.New(t, testenv.WithAccounts(fake))
-	org := env.NewOrg("alice")
+	// Link both organizations through the fake delino-accounts, not with
+	// env.AllowBilling (env.NewOrg). The link presence scan of a control
+	// plane that holds the lease asks delino-accounts for every cached link
+	// and removes a link that it does not know, so a link that exists only
+	// in the database can disappear while the test runs.
+	org := env.NewUnlinkedOrg("alice")
 	linkMatrixBilling(t, fake, org)
-	other := env.NewOrg("mallory")
+	other := linkedOrg(t, env, fake, "mallory", billingAccountB)
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	deviceCred := env.SessionCredential(dev)
 

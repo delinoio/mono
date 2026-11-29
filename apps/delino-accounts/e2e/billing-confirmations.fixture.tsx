@@ -5,6 +5,10 @@ import {
   type BillingAccountRole,
   BillingAccountService,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  CreditService,
+  type Subscription,
+} from "@delino/accounts-protos/v1/credit_pb";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createRoot } from "react-dom/client";
@@ -17,6 +21,7 @@ import {
   ADMIN,
   createFakeApi,
   OWNER,
+  VIEWER,
 } from "../src/testing/fake-api.ts";
 
 const api = createFakeApi();
@@ -26,10 +31,40 @@ const accountQueryKey = createConnectQueryKey({
   input: { billingAccountId: ACCOUNT_ID },
   cardinality: "finite",
 });
+const subscriptionQueryKey = createConnectQueryKey({
+  schema: CreditService.method.getSubscription,
+  input: { billingAccountId: ACCOUNT_ID },
+  cardinality: "finite",
+});
 queryClient.setQueryDefaults(accountQueryKey, { retry: false });
-api.userId = new URLSearchParams(location.search).has("owner") ? OWNER : ADMIN;
+queryClient.setQueryDefaults(subscriptionQueryKey, { retry: false });
+const params = new URLSearchParams(window.location.search);
+api.userId = params.has("owner")
+  ? OWNER
+  : params.has("viewer")
+    ? VIEWER
+    : ADMIN;
+
+const root = createRoot(document.getElementById("root")!);
+function render(userId: string | undefined) {
+  root.render(
+    <AuthContextProvider
+      value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId }}
+    >
+      <Accounts
+        config={ACCOUNTS_CONFIG}
+        transport={api.transport}
+        queryClient={queryClient}
+        checkout={undefined}
+      />
+    </AuthContextProvider>,
+  );
+}
 
 const fixture = {
+  resolveCallerId() {
+    render(api.userId);
+  },
   setRoles(roles: Partial<Record<string, BillingAccountRole>>) {
     for (const member of api.accounts.get(ACCOUNT_ID)!.members) {
       const role = roles[member.userId];
@@ -43,6 +78,17 @@ const fixture = {
       new ConnectError("down", Code.Unavailable),
     );
     return queryClient.refetchQueries({ queryKey: accountQueryKey });
+  },
+  setSubscription(next: Pick<Subscription, "status" | "cancelAtPeriodEnd">) {
+    Object.assign(api.accounts.get(ACCOUNT_ID)!.subscription, next);
+    return queryClient.refetchQueries({ queryKey: subscriptionQueryKey });
+  },
+  failSubscriptionRefresh() {
+    api.failNext.set(
+      "GetSubscription",
+      new ConnectError("down", Code.Unavailable),
+    );
+    return queryClient.refetchQueries({ queryKey: subscriptionQueryKey });
   },
   actionRequests(method: string) {
     return api.calls
@@ -62,15 +108,4 @@ declare global {
 
 window.billingConfirmations = fixture;
 window.history.replaceState(null, "", `/billing/${ACCOUNT_ID}`);
-createRoot(document.getElementById("root")!).render(
-  <AuthContextProvider
-    value={{ ...NOT_CONFIGURED, isAuthenticated: true, userId: api.userId }}
-  >
-    <Accounts
-      config={ACCOUNTS_CONFIG}
-      transport={api.transport}
-      queryClient={queryClient}
-      checkout={undefined}
-    />
-  </AuthContextProvider>,
-);
+render(params.has("defer-identity") ? undefined : api.userId);

@@ -13,11 +13,18 @@ import (
 	"connectrpc.com/connect"
 )
 
-// CredentialError reports a terminal TokenSource failure or an empty token.
-// The SDK wraps it in a *connect.Error with the code unauthenticated.
-type CredentialError struct{ err error }
+// CredentialError reports a terminal TokenSource failure, an empty token,
+// or a credential with characters that are invalid in an HTTP header value.
+// The SDK wraps it in a local *connect.Error with the code unauthenticated.
+type CredentialError struct {
+	err     error
+	message string
+}
 
 func (e *CredentialError) Error() string {
+	if e.message != "" {
+		return "sandrun: " + e.message
+	}
 	if e.err == nil {
 		return "sandrun: token source returned an empty token"
 	}
@@ -34,9 +41,9 @@ type PathSize struct {
 }
 
 // LimitError reports a sync or download that breaks a transfer limit. The
-// SDK returns it before the transfer starts, or during a download as soon as
-// an archive entry breaks a limit. It is wrapped in a *connect.Error with
-// the code failed_precondition, so connect.CodeOf works on it.
+// SDK returns it before a transfer starts or when a download exceeds a limit
+// during reading or extraction. The SDK wraps it in a *connect.Error with the
+// code failed_precondition, so connect.CodeOf works on it.
 type LimitError struct {
 	// Operation is "sync" or "download".
 	Operation string

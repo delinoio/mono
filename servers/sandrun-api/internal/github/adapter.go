@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -198,7 +197,7 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		return nil
 	})
 	if err != nil {
-		if jit != nil && registrationCommitRolledBack(err) {
+		if jit != nil && (pgconn.SafeToRetry(err) || db.CommitRejected(err)) {
 			l.rollbackRegistration(ctx, inst, r.ID, jit.Runner.ID)
 		}
 		return nil, err
@@ -296,17 +295,6 @@ func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, ru
 			slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_installation_id", inst.GitHubID), slog.Int64("github_runner_id", githubRunnerID), slog.Any("error", err))
 	}
-}
-
-func registrationCommitRolledBack(err error) bool {
-	if errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
-		return true
-	}
-	// A PostgreSQL ERROR rejects COMMIT. Connection errors and an explicit
-	// statement_completion_unknown can leave the outcome uncertain.
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
-		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003"
 }
 
 // ProgramExited keeps the request: GitHub ends it with the completed event.

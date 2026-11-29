@@ -6,7 +6,7 @@
  * clients without a backend. It enforces the role table roughly like the
  * server so that tests can also check server-side errors.
  */
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import {
@@ -20,6 +20,7 @@ import {
   type AutoTopUpSettings,
   type CreditGrant,
   CreditService,
+  type GetSubscriptionResponseSchema,
   type Invoice,
   type LedgerEntry,
   LedgerEntryKind,
@@ -48,6 +49,7 @@ export const OUTSIDER = "user-outsider";
 export const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 export const INVITATION_TOKEN = "bai_valid-token";
 const INVITATION_ID = "0193a1b2-0000-7000-8000-0000000000a1";
+const MAX_INT64 = 9_223_372_036_854_775_807n;
 
 const T0 = new Date("2026-11-01T00:00:00Z");
 const ts = (date: Date = T0) => timestampFromDate(date);
@@ -265,8 +267,12 @@ const PAYMENT_ROLES = new Set([
 
 /** Assigns seeded usage to the given UTC month or the current month of each request. */
 export function createFakeApi({
+  subscriptionResponse,
   usageMonth,
-}: { usageMonth?: UtcMonth } = {}): FakeApi {
+}: {
+  subscriptionResponse?: MessageInitShape<typeof GetSubscriptionResponseSchema>;
+  usageMonth?: UtcMonth;
+} = {}): FakeApi {
   const fixedUsageMonth =
     usageMonth === undefined ? undefined : { ...usageMonth };
   const invitationTokens = new Map([
@@ -343,6 +349,12 @@ export function createFakeApi({
     items: T[],
     req: { pageSize: number; pageToken: string },
   ): { page: T[]; nextPageToken: string } => {
+    if (req.pageSize < 0) {
+      throw new ConnectError(
+        "page_size must not be negative",
+        Code.InvalidArgument,
+      );
+    }
     const size = req.pageSize > 0 ? Math.min(req.pageSize, 200) : 50;
     if (!/^(|p\d+)$/.test(req.pageToken)) {
       throw new ConnectError("invalid page token", Code.InvalidArgument);
@@ -467,12 +479,26 @@ export function createFakeApi({
       listInvitations(req) {
         record("ListInvitations", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const { page, nextPageToken } = paginate(
-          account.invitations.filter(
-            (i) => i.state === InvitationState.PENDING,
-          ),
-          req,
+        const pending = account.invitations.filter(
+          (invitation) => invitation.state === InvitationState.PENDING,
         );
+        pending.sort((left, right) => {
+          const leftTime = left.createTime;
+          const rightTime = right.createTime;
+          if (leftTime !== rightTime) {
+            if (leftTime === undefined) return 1;
+            if (rightTime === undefined) return -1;
+            if (leftTime.seconds !== rightTime.seconds) {
+              return leftTime.seconds > rightTime.seconds ? -1 : 1;
+            }
+            if (leftTime.nanos !== rightTime.nanos) {
+              return rightTime.nanos - leftTime.nanos;
+            }
+          }
+          if (left.invitationId === right.invitationId) return 0;
+          return left.invitationId > right.invitationId ? -1 : 1;
+        });
+        const { page, nextPageToken } = paginate(pending, req);
         return { invitations: page, nextPageToken };
       },
       revokeInvitation(req) {
@@ -639,9 +665,8 @@ export function createFakeApi({
       },
       getSubscription(req) {
         record("GetSubscription", req);
-        return {
-          subscription: subscription(load(req.billingAccountId).account),
-        };
+        const { account } = load(req.billingAccountId);
+        return subscriptionResponse ?? { subscription: subscription(account) };
       },
       async startSubscription(req) {
         record("StartSubscription", req);
@@ -744,15 +769,25 @@ export function createFakeApi({
         record("ListUsageSummary", req);
         await api.gates.get("ListUsageSummary");
         const { account } = load(req.billingAccountId);
+        if (req.year < 2000 || req.year > 9999) {
+          throw new ConnectError(
+            "year must be 2000 to 9999",
+            Code.InvalidArgument,
+          );
+        }
+        if (req.month < 1 || req.month > 12) {
+          throw new ConnectError("month must be 1 to 12", Code.InvalidArgument);
+        }
         const { year, month } = fixedUsageMonth ?? utcMonthOf(new Date());
         const rows =
           req.year === year && req.month === month ? account.usage : [];
-        // The server reports the total of the whole month on every page,
-        // so sum all rows before paging them.
-        const totalAmountUsdMicros = rows.reduce(
+        // The server sums the whole month and caps the total to fit int64.
+        const monthlyTotal = rows.reduce(
           (sum, row) => sum + row.amountUsdMicros,
           0n,
         );
+        const totalAmountUsdMicros =
+          monthlyTotal > MAX_INT64 ? MAX_INT64 : monthlyTotal;
         const { page, nextPageToken } = paginate(rows, req);
         return { rows: page, totalAmountUsdMicros, nextPageToken };
       },

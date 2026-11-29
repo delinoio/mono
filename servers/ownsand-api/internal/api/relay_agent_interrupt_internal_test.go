@@ -121,6 +121,68 @@ func (c *stalledConn) Close() error {
 	return c.Conn.Close()
 }
 
+// dataCountingListener accepts connections that count the HTTP/2 DATA payload
+// bytes that the server writes. DATA payload is what consumes the peer's flow
+// control window, so the count shows when the server has used the whole
+// window that a peer which never reads the stream granted.
+type dataCountingListener struct {
+	net.Listener
+	// data is the DATA payload byte count of every accepted connection.
+	data atomic.Int64
+}
+
+func (l *dataCountingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &dataCountingConn{Conn: c, l: l}, nil
+}
+
+// dataCountingConn parses the HTTP/2 frames that the server writes. A server
+// connection writes no connection preface, only frames: a 9-byte header whose
+// first 3 bytes are the payload length and whose fourth byte is the type.
+type dataCountingConn struct {
+	net.Conn
+	l  *dataCountingListener
+	mu sync.Mutex
+	// header holds the bytes of a frame header that is not complete yet.
+	header []byte
+	// skip is the count of payload bytes of the current frame not yet seen.
+	skip int
+}
+
+const (
+	http2FrameHeaderLen = 9
+	http2FrameTypeData  = 0x0
+)
+
+func (c *dataCountingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for written := p[:n]; len(written) > 0; {
+		if c.skip > 0 {
+			k := min(c.skip, len(written))
+			c.skip -= k
+			written = written[k:]
+			continue
+		}
+		k := min(http2FrameHeaderLen-len(c.header), len(written))
+		c.header = append(c.header, written[:k]...)
+		written = written[k:]
+		if len(c.header) < http2FrameHeaderLen {
+			break
+		}
+		length := int(c.header[0])<<16 | int(c.header[1])<<8 | int(c.header[2])
+		if c.header[3] == http2FrameTypeData {
+			c.l.data.Add(int64(length))
+		}
+		c.header, c.skip = c.header[:0], length
+	}
+	return n, err
+}
+
 // sendInFlight reports whether a goroutine is inside the server side of a
 // Connect bidirectional stream's Send. The HTTP/2 server finishes a response
 // when its handler returns, so no Send may still write to it by then.
@@ -152,7 +214,7 @@ func (c *relayInterruptClock) Elapsed() time.Duration {
 // blocked on the agent. The handler must return only after that send ended:
 // returning earlier lets the HTTP/2 server finish the response while the send
 // still writes to it (a data race inside net/http).
-func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) {
+func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
 	// Not parallel: the test reads the stacks of every goroutine in the
 	// process, so goroutines of a parallel test would change its result.
 	for _, tc := range []struct {
@@ -176,9 +238,14 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) {
 				// inFlight is set when a server stream.Send still ran after Run returned.
 				inFlight bool
 				// sendBlocked is set when a relay send was seen blocked, with
-				// no send completing for sendBlockedWindow, before Run returned.
+				// no send completing for sendBlockedWindow, while the HTTP/2
+				// connection had backpressure, before Run returned.
 				sendBlocked bool
 			}
+			// backpressure reports whether the server's HTTP/2 writes can no
+			// longer progress: a socket write is blocked, or the stream's flow
+			// control window is used up. It is set before the server serves.
+			var backpressure func() bool
 			handled := make(chan result, 1)
 			senderDone := make(chan struct{})
 			// sendsStarted and sendsCompleted count the sender's relay sends. A
@@ -212,6 +279,14 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) {
 					// block before the idle timeout closes the relay connection, which
 					// ends the send. Afterwards a blocked send cannot be told from one
 					// that never started.
+					//
+					// A send that makes no progress is not enough: on a busy runner
+					// the writer can spend sendBlockedWindow in its first stream.Send
+					// (encoding, compression, scheduling) before any HTTP/2 write
+					// blocks. The idle close then ends the connection before the
+					// fixture blocks a write. So the watch counts only while the
+					// fixture shows HTTP/2 backpressure, which lasts until the
+					// connection closes.
 					const sendBlockedWindow = 100 * time.Millisecond
 					runDone := make(chan struct{})
 					observed := make(chan bool, 1)
@@ -228,7 +303,7 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) {
 							case <-ticker.C:
 							}
 							completed := sendsCompleted.Load()
-							if completed == 0 || sendsStarted.Load() <= completed {
+							if !backpressure() || completed == 0 || sendsStarted.Load() <= completed {
 								lastCompleted = -1
 								continue
 							}
@@ -267,18 +342,28 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var listener net.Listener = tcpListener
+			// streamWindow is the flow control window that the client grants
+			// for the stream. The client never reads the stream, so it never
+			// grants more.
+			const streamWindow = 1 << 20
+			var listener net.Listener
 			var stalled *stalledListener
 			if tc.stallSocket {
 				stalled = &stalledListener{Listener: tcpListener, limit: 64 << 10}
 				listener = stalled
+				backpressure = func() bool { return stalled.blocked.Load() > 0 }
+			} else {
+				counted := &dataCountingListener{Listener: tcpListener}
+				listener = counted
+				backpressure = func() bool { return counted.data.Load() >= streamWindow }
 			}
 			go func() { _ = srv.Serve(listener) }()
 			t.Cleanup(func() { _ = srv.Close() })
 
 			var clientProtocols http.Protocols
 			clientProtocols.SetUnencryptedHTTP2(true)
-			transport := &http.Transport{Protocols: &clientProtocols}
+			transport := &http.Transport{Protocols: &clientProtocols,
+				HTTP2: &http.HTTP2Config{MaxReceiveBufferPerStream: streamWindow}}
 			t.Cleanup(transport.CloseIdleConnections)
 			client := ownsandv1connect.NewRelayAgentServiceClient(&http.Client{Transport: transport}, "http://"+listener.Addr().String())
 			cs := client.Connect(context.Background())

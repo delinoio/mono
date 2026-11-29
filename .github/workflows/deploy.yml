@@ -1,6 +1,6 @@
 name: Deploy
 # Deploys the packages selected by the pending changesets on `main`, in
-# dependency order: servers (the shared DigitalOcean Droplet) first, then
+# dependency order: servers (the shared VPS) first, then
 # static sites (Cloudflare Pages). After the version commit and tags, it
 # publishes the binary releases (GitHub Releases and the signed agent update
 # manifest on R2). The PlanetScale Postgres database has no migration job yet; see
@@ -37,8 +37,7 @@ jobs:
       servers: ${{ steps.plan.outputs.servers }}
       static_sites: ${{ steps.plan.outputs.static_sites }}
       binaries: ${{ steps.plan.outputs.binaries }}
-      changeset_blobs: ${{ steps.blobs.outputs.changeset_blobs }}
-      consumed_changeset_blobs: ${{ steps.blobs.outputs.consumed_changeset_blobs }}
+      changeset_plan_artifact_id: ${{ steps.changeset-plan.outputs.artifact-id }}
       has_changesets: ${{ steps.plan.outputs.has_changesets }}
       has_servers: ${{ steps.plan.outputs.has_servers }}
       has_static_sites: ${{ steps.plan.outputs.has_static_sites }}
@@ -89,27 +88,37 @@ jobs:
         run: pnpm exec changeset status --output "$RUNNER_TEMP/changeset-status.json"
       - name: Select and order deployables
         id: plan
-        run: node scripts/ci/deploy-plan.mjs "$RUNNER_TEMP/changeset-status.json"
+        run: |
+          node scripts/ci/deploy-plan.mjs "$RUNNER_TEMP/changeset-status.json" "$RUNNER_TEMP/changeset-ids.json"
       - name: Record the planned changeset files
-        id: blobs
+        if: ${{ steps.plan.outputs.has_changesets == 'true' }}
         env:
-          CHANGESETS: ${{ steps.plan.outputs.changesets }}
-          CONSUMED_CHANGESETS: ${{ steps.plan.outputs.consumed_changesets }}
+          SHA: ${{ steps.revision.outputs.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          blobs='{}'
-          while read -r id; do
-            blob="$(git rev-parse "HEAD:.changeset/$id.md")"
-            blobs="$(jq -c --arg id "$id" --arg blob "$blob" '. + {($id): $blob}' <<< "$blobs")"
-          done < <(jq -r '.[]' <<< "$CHANGESETS")
-          consumed_blobs="$(jq -c --argjson ids "$CONSUMED_CHANGESETS" '
-            . as $planned
-            | reduce $ids[] as $id ({};
-                .[$id] = ($planned[$id] // error("No planned blob for changeset " + $id)))
-          ' <<< "$blobs")"
-          echo "changeset_blobs=$blobs" >> "$GITHUB_OUTPUT"
-          echo "consumed_changeset_blobs=$consumed_blobs" >> "$GITHUB_OUTPUT"
+          ids="$RUNNER_TEMP/changeset-ids.json"
+          jq -r '.changesets[]' "$ids" | while IFS= read -r id; do
+            blob="$(git rev-parse "$SHA:.changeset/$id.md")"
+            printf '%s\t%s\n' "$id" "$blob"
+          done | jq -Rn --arg sha "$SHA" --slurpfile ids "$ids" '
+            (reduce inputs as $line ({};
+              ($line | split("\t")) as [$id, $blob] | .[$id] = $blob)) as $blobs
+            | {sha: $sha, blobs: $blobs, consumedBlobs: (
+                reduce $ids[0].consumedChangesets[] as $id ({};
+                  .[$id] = ($blobs[$id] // error("No planned blob for changeset " + $id)))
+              )}
+          ' > "$RUNNER_TEMP/changeset-plan.json"
+      - name: Upload the changeset plan
+        id: changeset-plan
+        if: ${{ steps.plan.outputs.has_changesets == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # A full rerun can produce a new plan. Failed jobs reuse the ID
+          # from their retained plan, including on later attempts.
+          name: changeset-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/changeset-plan.json
+          if-no-files-found: error
 
   build-servers:
     name: Build ${{ matrix.server.name }}
@@ -143,7 +152,7 @@ jobs:
       - name: Build
         env:
           NAME: ${{ matrix.server.name }}
-          # The Droplet runs linux/amd64 containers on a distroless static base.
+          # The VPS runs linux/amd64 containers on a distroless static base.
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: amd64
@@ -205,20 +214,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: servers
+    # Job permissions replace the workflow permissions, so repeat
+    # `actions: read` for the stale-plan check. `packages: write` lets
+    # `GITHUB_TOKEN` push the server images to GitHub Container Registry.
+    # `id-token: write` lets the job request the GitHub OIDC token that signs
+    # it in to Infisical for the server configuration.
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/changeset-plan.sh
             scripts/ci/check-pending-changesets.sh
             scripts/ci/deploy-provider.sh
             scripts/ci/deploy-targets.sh
-            scripts/ci/droplet-deploy.sh
+            scripts/ci/infisical-env.sh
+            scripts/ci/vps-deploy.sh
           sparse-checkout-cone-mode: false
+      - name: Download the changeset plan
+        # An empty ID selects all artifacts. Skip the download in that case
+        # so the guard fails with a missing plan file.
+        if: ${{ needs.plan.outputs.changeset_plan_artifact_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.changeset_plan_artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/changeset-plan
       - name: Check that the plan is still current
         env:
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           SHA: ${{ needs.plan.outputs.sha }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
@@ -231,34 +262,38 @@ jobs:
           merge-multiple: true
       - name: Log in to the registry and configure SSH
         env:
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          DIGITALOCEAN_REGISTRY: ${{ secrets.DIGITALOCEAN_REGISTRY }}
-          DROPLET_HOST: ${{ secrets.DROPLET_HOST }}
-          DROPLET_SSH_PRIVATE_KEY: ${{ secrets.DROPLET_SSH_PRIVATE_KEY }}
-          DROPLET_SSH_KNOWN_HOSTS: ${{ secrets.DROPLET_SSH_KNOWN_HOSTS }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          INFISICAL_API_URL: ${{ secrets.INFISICAL_API_URL }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         shell: bash
         run: |
           set -euo pipefail
-          for secret in DIGITALOCEAN_ACCESS_TOKEN DIGITALOCEAN_REGISTRY DROPLET_HOST DROPLET_SSH_PRIVATE_KEY DROPLET_SSH_KNOWN_HOSTS; do
+          for secret in VPS_HOST VPS_SSH_PRIVATE_KEY VPS_SSH_KNOWN_HOSTS \
+            INFISICAL_API_URL INFISICAL_IDENTITY_ID INFISICAL_PROJECT_ID; do
             if [[ -z "${!secret:-}" ]]; then
               echo "::error::The servers environment has no $secret secret."
               exit 1
             fi
           done
-          # DigitalOcean Container Registry accepts the API token as both the
-          # user name and the password.
-          docker login registry.digitalocean.com --username "$DIGITALOCEAN_ACCESS_TOKEN" \
-            --password-stdin <<< "$DIGITALOCEAN_ACCESS_TOKEN"
+          # GitHub Container Registry accepts `GITHUB_TOKEN` with
+          # `packages: write`. A package that this job pushes first is
+          # private and linked to this repository.
+          docker login ghcr.io --username "$GITHUB_ACTOR" \
+            --password-stdin <<< "$REGISTRY_TOKEN"
           ssh_dir="$RUNNER_TEMP/ssh"
           mkdir -p "$ssh_dir"
           chmod 700 "$ssh_dir"
-          ( umask 077; printf '%s\n' "$DROPLET_SSH_PRIVATE_KEY" > "$ssh_dir/id" )
-          printf '%s\n' "$DROPLET_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ( umask 077; printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$ssh_dir/id" )
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           # Only the pinned host key is accepted, and no prompt can wait for
           # input.
           cat > "$ssh_dir/config" <<EOF
-          Host droplet
-            HostName $DROPLET_HOST
+          Host vps
+            HostName $VPS_HOST
             User deploy
             IdentityFile $ssh_dir/id
             IdentitiesOnly yes
@@ -269,17 +304,24 @@ jobs:
             ServerAliveInterval 15
             ServerAliveCountMax 4
           EOF
-          echo "DROPLET_SSH_CONFIG=$ssh_dir/config" >> "$GITHUB_ENV"
-          echo "DROPLET_REGISTRY=registry.digitalocean.com/$DIGITALOCEAN_REGISTRY" >> "$GITHUB_ENV"
+          echo "VPS_SSH_CONFIG=$ssh_dir/config" >> "$GITHUB_ENV"
+          # Image references must be lowercase, and owner and repository
+          # names can contain capital letters.
+          echo "VPS_REGISTRY=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Deploy in dependency order
         env:
           SERVERS: ${{ needs.plan.outputs.servers }}
           SHA: ${{ needs.plan.outputs.sha }}
           # The stale-plan check runs again right before each upload.
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
           GH_TOKEN: ${{ github.token }}
+          # `infisical-env.sh` reads the server configuration from the
+          # `prod` environment of Infisical.
+          INFISICAL_API_URL: ${{ secrets.INFISICAL_API_URL }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
         shell: bash
         run: |
           scripts/ci/deploy-targets.sh servers
@@ -337,19 +379,29 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_static_sites == 'true' }}
     runs-on: ubuntu-latest
     # The job uploads and waits for each Pages site in sequence. Allow 10
-    # minutes per site (5 sites) plus 15 minutes for setup, plan checks,
+    # minutes per site (6 sites) plus 15 minutes for setup, plan checks,
     # uploads and final reporting. The overhead matches the macOS signing budget.
     # scripts/ci/deploy-pages-budget.test.mjs checks the minimum.
-    timeout-minutes: 65
+    timeout-minutes: 75
     environment: static-sites
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+      - name: Download the changeset plan
+        # An empty ID selects all artifacts. Skip the download in that case
+        # so the guard fails with a missing plan file.
+        if: ${{ needs.plan.outputs.changeset_plan_artifact_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.changeset_plan_artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/changeset-plan
       - name: Check that the plan is still current
         env:
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           SHA: ${{ needs.plan.outputs.sha }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
@@ -396,7 +448,7 @@ jobs:
           SITES_ROOT: ${{ runner.temp }}/site-output
           SHA: ${{ needs.plan.outputs.sha }}
           # The stale-plan check runs again right before each upload.
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
           GH_TOKEN: ${{ github.token }}
@@ -456,6 +508,16 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           token: ${{ steps.release-bot.outputs.token }}
           fetch-depth: 0 # zizmor: ignore[artipacked]
+      - name: Download the changeset plan
+        # An empty ID selects all artifacts. Skip the download in that case
+        # so the guard fails with a missing plan file.
+        if: ${{ needs.plan.outputs.changeset_plan_artifact_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.changeset_plan_artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/changeset-plan
       # A rerun of the failed job: the atomic push of an earlier attempt can
       # have landed although the job failed. The step proves that, without
       # any write, and then the steps below are skipped so that the job
@@ -466,7 +528,7 @@ jobs:
         if: ${{ github.run_attempt > 1 }}
         env:
           RELEASES: ${{ needs.plan.outputs.releases }}
-          CONSUMED_CHANGESET_BLOBS: ${{ needs.plan.outputs.consumed_changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           SHA: ${{ needs.plan.outputs.sha }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
@@ -475,7 +537,7 @@ jobs:
       - name: Check that the plan is still current
         if: ${{ steps.recover.outputs.recovered != 'true' }}
         env:
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           SHA: ${{ needs.plan.outputs.sha }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW: deploy.yml
@@ -494,7 +556,7 @@ jobs:
         if: ${{ steps.recover.outputs.recovered != 'true' }}
         env:
           RELEASES: ${{ needs.plan.outputs.releases }}
-          CHANGESET_BLOBS: ${{ needs.plan.outputs.changeset_blobs }}
+          CHANGESET_PLAN_FILE: ${{ runner.temp }}/changeset-plan/changeset-plan.json
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           git config user.name "delino-release-bot[bot]"

@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
@@ -93,6 +95,61 @@ func TestReadFileFinalSizeMismatch(t *testing.T) {
 	}
 }
 
+func TestFakeReadRejectsChangedPath(t *testing.T) {
+	t.Parallel()
+	agent := newFakeAgent()
+	agent.setFile("/a", []byte("abcde"))
+	agent.setFile("/b", []byte("vwxyz"))
+	salt := randomBytes(t, relaybinding.SaltSize)
+
+	read := func(id, path string, offset int64) ([]*ownsandv1.FileReadEvent, error) {
+		var events []*ownsandv1.FileReadEvent
+		err := agent.serveRead(&ownsandv1.ReadFileRequest{
+			SandboxId:   "sandbox",
+			ReadId:      id,
+			Path:        path,
+			Offset:      offset,
+			BindingSalt: salt,
+		}, func(event *ownsandv1.FileReadEvent) error {
+			events = append(events, event)
+			return nil
+		})
+		return events, err
+	}
+	checkRead := func(id, path string, offset int64, want string) {
+		t.Helper()
+		events, err := read(id, path, offset)
+		if err != nil {
+			t.Fatalf("read %s at offset %d: %v", path, offset, err)
+		}
+		if len(events) != 2 {
+			t.Fatalf("read %s at offset %d: got %d events, want a chunk and an end event", path, offset, len(events))
+		}
+		chunk := events[0].GetChunk()
+		if chunk.GetOffset() != offset || string(chunk.GetData()) != want {
+			t.Errorf("read %s at offset %d: got chunk at offset %d with data %q, want %q", path, offset, chunk.GetOffset(), chunk.GetData(), want)
+		}
+		if size := events[1].GetEnd().GetSizeBytes(); size != 5 {
+			t.Errorf("read %s at offset %d: got end size %d, want 5", path, offset, size)
+		}
+	}
+
+	checkRead("first", "/a", 0, "abcde")
+	events, err := read("first", "/b", 2)
+	var connectErr *connect.Error
+	const wantMessage = "request does not match the recorded operation"
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodePermissionDenied || connectErr.Message() != wantMessage {
+		t.Errorf("changed path: got %v, want permission_denied with message %q", err, wantMessage)
+	}
+	if len(events) != 0 {
+		t.Errorf("changed path: got %d events, want none", len(events))
+	}
+
+	agent.setFile("/a", []byte("12345"))
+	checkRead("first", "/a", 2, "cde")
+	checkRead("second", "/b", 2, "xyz")
+}
+
 func TestReadFileResumesWithSameReadID(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(cp *fakeCP){
@@ -146,27 +203,47 @@ func TestReadFileResumesWithSameReadID(t *testing.T) {
 
 func TestReadFileStreamClosedWithoutAcceptedResumesAtNextOffset(t *testing.T) {
 	t.Parallel()
+	const resumeOffset = 20
+	const readTimeout = 5 * time.Second
 	cp := newFakeCP(t)
 	cp.agent.readChunk = 10
 	want := randomBytes(t, 95)
 	cp.agent.setFile("/f", want)
+	firstChunksReceived := make(chan struct{})
 	cp.relayScript = func(_ string, n int) relayAction {
 		switch n {
 		case 1:
-			return relayAction{abortAfter: 2}
+			return relayAction{abortAfter: 2, readAbortGate: firstChunksReceived}
 		case 2:
 			return relayAction{noAccept: true}
 		}
 		return relayAction{}
 	}
-	s := cp.handle(t, cp.client(t, TransportRelay))
+	c := cp.client(t, TransportRelay)
+	// Let the request deadline fail the read if the abort gate never opens.
+	c.timing.streamStall = 2 * readTimeout
+	s := cp.handle(t, c)
 	var out bytes.Buffer
-	size, err := s.ReadFile(context.Background(), "/f", &out)
+	writer := writerFunc(func(p []byte) (int, error) {
+		before := out.Len()
+		n, err := out.Write(p)
+		if before < resumeOffset && out.Len() >= resumeOffset {
+			close(firstChunksReceived)
+		}
+		return n, err
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), readTimeout)
+	defer cancel()
+	size, err := s.ReadFile(ctx, "/f", writer)
 	if err != nil || size != int64(len(want)) || !bytes.Equal(out.Bytes(), want) {
 		t.Fatalf("read %d bytes: %v", size, err)
 	}
 	if n := cp.relayCount("ReadFile"); n != 3 {
 		t.Fatalf("%d ReadFile calls, want 3", n)
+	}
+	wantOffsets := []int64{0, resumeOffset, resumeOffset}
+	if got := cp.relayReadOffsets(); !slices.Equal(got, wantOffsets) {
+		t.Fatalf("ReadFile offsets = %v, want %v", got, wantOffsets)
 	}
 	cp.agent.mu.Lock()
 	reads := len(cp.agent.reads)
@@ -598,6 +675,98 @@ func TestWriteFileChunkedBothTransports(t *testing.T) {
 	}
 }
 
+func TestWriteFileRejectsAckWithWrongID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			t.Run("empty first acknowledgement", func(t *testing.T) {
+				cp := newFakeCP(t)
+				cp.agent.mutateWriteReply = func(_ int, res *ownsandv1.WriteFileResponse) {
+					res.WriteId = ""
+				}
+				s := cp.handle(t, cp.client(t, tr))
+				var progress []int64
+				n, err := s.WriteFile(context.Background(), "/out", strings.NewReader("hello"), WriteOptions{
+					OnProgress: func(written int64) { progress = append(progress, written) },
+				})
+				reqs := checkWriteAttempts(t, cp, tr, 1)
+				checkWriteAckError(t, err, reqs[0].GetWriteId())
+				if n != 0 || len(progress) != 0 {
+					t.Fatalf("acknowledged %d bytes with progress %v, want no acknowledgement", n, progress)
+				}
+				err = s.WriteFileBytes(context.Background(), "/bytes", []byte("hello"), WriteOptions{})
+				reqs = checkWriteAttempts(t, cp, tr, 2)
+				checkWriteAckError(t, err, reqs[1].GetWriteId())
+			})
+			t.Run("different ID after a valid chunk", func(t *testing.T) {
+				cp := newFakeCP(t)
+				otherID := mustID(t)
+				cp.agent.mutateWriteReply = func(attempt int, res *ownsandv1.WriteFileResponse) {
+					if attempt == 2 {
+						res.WriteId = otherID
+					}
+				}
+				c := cp.client(t, tr)
+				c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
+				s := cp.handle(t, c)
+				var progress []int64
+				data := make([]byte, 2*datapath.MaxFileChunkSize+7)
+				n, err := s.WriteFile(context.Background(), "/out", bytes.NewReader(data), WriteOptions{
+					OnProgress: func(written int64) { progress = append(progress, written) },
+				})
+				reqs := checkWriteAttempts(t, cp, tr, 2)
+				checkWriteAckError(t, err, reqs[1].GetWriteId())
+				if n != datapath.MaxFileChunkSize || !slices.Equal(progress, []int64{datapath.MaxFileChunkSize}) {
+					t.Fatalf("acknowledged %d bytes with progress %v, want one acknowledged chunk", n, progress)
+				}
+			})
+		})
+	}
+}
+
+func TestWriteFileChecksRangeAfterMatchingAckID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.mutateWriteReply = func(_ int, res *ownsandv1.WriteFileResponse) {
+				res.Length++
+			}
+			s := cp.handle(t, cp.client(t, tr))
+			n, err := s.WriteFile(context.Background(), "/out", strings.NewReader("hello"), WriteOptions{})
+			reqs := checkWriteAttempts(t, cp, tr, 1)
+			var dp *DataPathError
+			if n != 0 || !errors.As(err, &dp) || dp.Operation != "write-file" || dp.OperationID != reqs[0].GetWriteId() ||
+				!strings.Contains(dp.Err.Error(), "write result for offset") {
+				t.Fatalf("WriteFile = (%d, %v), want no acknowledged bytes and a range error", n, err)
+			}
+		})
+	}
+}
+
+func checkWriteAckError(t *testing.T, err error, writeID string) {
+	t.Helper()
+	var dp *DataPathError
+	if !errors.As(err, &dp) || dp.Operation != "write-file" || dp.OperationID != writeID {
+		t.Fatalf("error = %v, want a write data path error for %s", err, writeID)
+	}
+}
+
+func checkWriteAttempts(t *testing.T, cp *fakeCP, tr Transport, want int) []*ownsandv1.WriteFileRequest {
+	t.Helper()
+	reqs := cp.agent.writeRequests()
+	wantRelayCalls := 0
+	wantSessions := 1
+	if tr == TransportRelay {
+		wantRelayCalls = want
+		wantSessions = 0
+	}
+	if relayCalls, sessions := cp.relayCount("WriteFile"), cp.openSessionCount(); len(reqs) != want || relayCalls != wantRelayCalls || sessions != wantSessions {
+		t.Fatalf("got %d write requests, %d relay calls and %d peer sessions, want %d/%d/%d", len(reqs), relayCalls, sessions, want, wantRelayCalls, wantSessions)
+	}
+	return reqs
+}
+
 func TestWriteFileFinalSizeMismatch(t *testing.T) {
 	t.Parallel()
 	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
@@ -927,6 +1096,195 @@ func TestWriteEmptyFile(t *testing.T) {
 	}
 }
 
+func TestFakeWriteCompletedFinishReplay(t *testing.T) {
+	t.Parallel()
+	agent := newFakeAgent()
+	agent.writeSizeDelta = 1
+	const path = "/w"
+	first := &ownsandv1.WriteFileRequest{WriteId: mustID(t), Path: path, Data: []byte("a")}
+	grantDigest := relaybinding.WriteFileDigest(first)
+	if _, err := agent.write(first, grantDigest); err != nil {
+		t.Fatal(err)
+	}
+	finish := &ownsandv1.WriteFileRequest{
+		WriteId: first.GetWriteId(),
+		Offset:  1,
+		Data:    []byte("b"),
+		Finish:  &ownsandv1.WriteFileFinish{SizeBytes: 2, Mode: 0o644},
+	}
+	initial, err := agent.write(finish, grantDigest)
+	want := &ownsandv1.WriteFileResponse{
+		WriteId: first.GetWriteId(), Offset: 1, Length: 1, Finished: true, SizeBytes: 3,
+	}
+	if err != nil || !proto.Equal(initial, want) {
+		t.Fatalf("finish = (%v, %v), want (%v, nil)", initial, err, want)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		change func(*ownsandv1.WriteFileRequest)
+	}{
+		{"size", func(req *ownsandv1.WriteFileRequest) { req.Finish.SizeBytes = 3 }},
+		{"mode", func(req *ownsandv1.WriteFileRequest) { req.Finish.Mode = 0o600 }},
+		{"offset", func(req *ownsandv1.WriteFileRequest) { req.Offset = 0 }},
+		{"data", func(req *ownsandv1.WriteFileRequest) { req.Data[0] = 'c' }},
+		{"missing finish", func(req *ownsandv1.WriteFileRequest) { req.Finish = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			retry := proto.CloneOf(finish)
+			tc.change(retry)
+			got, err := agent.write(retry, grantDigest)
+			if got != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Fatalf("changed retry = (%v, %v), want (nil, failed_precondition)", got, err)
+			}
+			if data, _ := agent.file(path); string(data) != "ab" {
+				t.Fatalf("file after changed retry = %q, want ab", data)
+			}
+		})
+	}
+
+	wrongGrant := bytes.Clone(grantDigest)
+	wrongGrant[0] ^= 1
+	noFinish := proto.CloneOf(finish)
+	noFinish.Finish = nil
+	if got, err := agent.write(noFinish, wrongGrant); got != nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("retry with wrong grant = (%v, %v), want (nil, permission_denied)", got, err)
+	}
+
+	agent.setFile(path, []byte("replacement"))
+	replayed, err := agent.write(proto.CloneOf(finish), grantDigest)
+	if err != nil || !proto.Equal(replayed, want) {
+		t.Fatalf("identical retry = (%v, %v), want (%v, nil)", replayed, err, want)
+	}
+	if data, _ := agent.file(path); string(data) != "replacement" {
+		t.Fatalf("file after identical retry = %q, want replacement", data)
+	}
+}
+
+func TestWriteFileRetriesAfterLostFinishReply(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	cp.relayScript = func(method string, n int) relayAction {
+		if method == "WriteFile" && n == 1 {
+			return relayAction{abortAfter: 1}
+		}
+		return relayAction{}
+	}
+	s := cp.handle(t, cp.client(t, TransportRelay))
+	const path = "/w"
+	if err := s.WriteFileBytes(context.Background(), path, []byte("ab"), WriteOptions{Mode: 0o644}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := cp.agent.writeRequests()
+	if len(reqs) != 2 {
+		t.Fatalf("got %d write requests, want 2", len(reqs))
+	}
+	first := reqs[0]
+	if first.GetWriteId() == "" || first.GetOffset() != 0 || string(first.GetData()) != "ab" ||
+		!proto.Equal(first.GetFinish(), &ownsandv1.WriteFileFinish{SizeBytes: 2, Mode: 0o644}) {
+		t.Fatalf("first request = %v, want a single finishing chunk", first)
+	}
+	if !proto.Equal(reqs[1], first) {
+		t.Fatalf("retry = %v, want %v", reqs[1], first)
+	}
+	if data, _ := cp.agent.file(path); string(data) != "ab" {
+		t.Fatalf("written file = %q, want ab", data)
+	}
+}
+
+func TestFakeWriteOverlap(t *testing.T) {
+	t.Parallel()
+	type chunk struct {
+		offset   int64
+		data     string
+		finish   bool
+		conflict bool
+	}
+	for _, tc := range []struct {
+		name   string
+		chunks []chunk
+		want   string
+	}{
+		{
+			name: "exact replay and conflicts",
+			chunks: []chunk{
+				{offset: 0, data: "abc"},
+				{offset: 0, data: "abc"},
+				{offset: 0, data: "aXc", conflict: true},
+				{offset: 1, data: "XY", finish: true, conflict: true},
+			},
+			want: "abc",
+		},
+		{
+			name: "matching partial overlap",
+			chunks: []chunk{
+				{offset: 0, data: "ab"},
+				{offset: 1, data: "bc"},
+			},
+			want: "abc",
+		},
+		{
+			name: "fill a gap",
+			chunks: []chunk{
+				{offset: 2, data: "c"},
+				{offset: 0, data: "ab"},
+			},
+			want: "abc",
+		},
+		{
+			name: "conflict in a later range",
+			chunks: []chunk{
+				{offset: 0, data: "ab"},
+				{offset: 4, data: "e"},
+				{offset: 1, data: "bcdXf", conflict: true},
+				{offset: 2, data: "cd"},
+			},
+			want: "abcde",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := newFakeAgent()
+			writeID := mustID(t)
+			path := "/out"
+			size := int64(len(tc.want))
+			for i, c := range tc.chunks {
+				req := &ownsandv1.WriteFileRequest{WriteId: writeID, Offset: c.offset, Data: []byte(c.data)}
+				if i == 0 {
+					req.Path = path
+				}
+				if c.finish {
+					req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: size}
+				}
+				res, err := agent.write(req, nil)
+				if c.conflict {
+					if connect.CodeOf(err) != connect.CodeFailedPrecondition || res != nil {
+						t.Fatalf("chunk %d: got (%v, %v), want failed_precondition", i, res, err)
+					}
+					if _, ok := agent.file(path); ok {
+						t.Fatalf("chunk %d published the destination", i)
+					}
+					continue
+				}
+				if err != nil || res == nil || res.GetOffset() != c.offset || res.GetLength() != int64(len(c.data)) || res.GetFinished() {
+					t.Fatalf("chunk %d: unexpected acknowledgment (%v, %v)", i, res, err)
+				}
+			}
+			req := &ownsandv1.WriteFileRequest{
+				WriteId: writeID,
+				Offset:  size,
+				Finish:  &ownsandv1.WriteFileFinish{SizeBytes: size},
+			}
+			res, err := agent.write(req, nil)
+			if err != nil || !res.GetFinished() || res.GetSizeBytes() != size {
+				t.Fatalf("finish: unexpected acknowledgment (%v, %v)", res, err)
+			}
+			if data, ok := agent.file(path); !ok || string(data) != tc.want {
+				t.Fatalf("destination = %q, want %q", data, tc.want)
+			}
+		})
+	}
+}
+
 func TestWriteFileRetries(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(n int) relayAction{
@@ -1067,6 +1425,170 @@ func TestWriteFileRetryStartedBeforeDeadlineMayFinishAfterIt(t *testing.T) {
 	}
 	if string(must(cp.agent.file("/w"))) != "data" {
 		t.Fatal("content differs")
+	}
+}
+
+func TestWriteFilePeerRetryRecoveryWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		endSession      bool
+		waitForExpiry   bool
+		holdReplacement bool
+		cancelCaller    bool
+		wantSessions    int
+		wantWrites      int
+	}{
+		{name: "session ends after expiry", endSession: true, waitForExpiry: true, wantSessions: 1, wantWrites: 2},
+		{name: "replacement setup crosses expiry", endSession: true, holdReplacement: true, wantSessions: 2, wantWrites: 2},
+		{name: "replacement sends in time", endSession: true, wantSessions: 2, wantWrites: 3},
+		{name: "timely retry acknowledges after expiry", waitForExpiry: true, wantSessions: 1, wantWrites: 2},
+		{name: "caller cancels after expiry", endSession: true, waitForExpiry: true, cancelCaller: true, wantSessions: 1, wantWrites: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const window = 750 * time.Millisecond
+			cp := newFakeCP(t)
+			c := cp.client(t, TransportPeerToPeer)
+			c.timing.recoveryWindow = window
+			c.timing.writeAttemptDeadline = 2 * time.Second
+			c.timing.p2pOpenTimeout = 5 * time.Second
+			s := cp.handle(t, c)
+			waitCtx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+			defer stop()
+			retryReply := make(chan struct{})
+			lostReply := make(chan struct{})
+			cp.p2pScript = func(n int) p2pAction {
+				switch n {
+				case 1:
+					return p2pAction{writeReplyGate: lostReply}
+				case 2:
+					return p2pAction{
+						writeReplyGate: retryReply,
+						endNow:         tc.endSession,
+						reason:         ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED,
+					}
+				default:
+					return p2pAction{}
+				}
+			}
+			initial, err := s.dp.route(waitCtx)
+			if err != nil || initial == nil {
+				t.Fatalf("initial peer setup: session=%v err=%v", initial, err)
+			}
+
+			if tc.holdReplacement {
+				cp.mu.Lock()
+				cp.openGate = make(chan struct{})
+				cp.mu.Unlock()
+			}
+
+			ctx, cancel := context.WithCancel(waitCtx)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- s.WriteFileBytes(ctx, "/w", []byte("data"), WriteOptions{})
+			}()
+			worker := requireReady(t, waitCtx, "the retry reaching the peer", func() bool {
+				return len(cp.agent.writeRequests()) >= 2
+			}, done)
+			// The first attempt timed out before the retry reached the peer.
+			// Waiting a full window from receipt therefore passes the recovery
+			// deadline while the retry can still accept a response.
+			afterExpiry := time.Now().Add(window)
+			if tc.waitForExpiry {
+				time.Sleep(time.Until(afterExpiry))
+			}
+			if tc.cancelCaller {
+				cancel()
+			}
+			close(retryReply)
+			if tc.holdReplacement {
+				worker = requireReady(t, waitCtx, "the replacement OpenSession reaching its gate", func() bool {
+					return cp.openSessionCount() >= 2
+				}, worker)
+				time.Sleep(time.Until(afterExpiry))
+				close(cp.openGate)
+			}
+
+			err = requireWorker(t, waitCtx, "after the peer reply or session end", worker)
+			reqs := cp.agent.writeRequests()
+			if n := cp.openSessionCount(); n != tc.wantSessions {
+				t.Errorf("opened %d peer sessions, want %d", n, tc.wantSessions)
+			}
+			if len(reqs) != tc.wantWrites {
+				t.Errorf("peer received %d writes, want %d", len(reqs), tc.wantWrites)
+			}
+			for _, req := range reqs[1:] {
+				if !proto.Equal(req, reqs[0]) {
+					t.Error("peer retry changed the write request")
+				}
+			}
+			if tc.holdReplacement {
+				if replacement := s.installedSession(); replacement == nil || replacement == initial || replacement.isDone() {
+					t.Error("the replacement session did not finish setup")
+				}
+			}
+			switch {
+			case tc.cancelCaller:
+				if err != context.Canceled {
+					t.Fatalf("write returned %v, want caller cancellation", err)
+				}
+			case tc.holdReplacement || (tc.endSession && tc.waitForExpiry):
+				var dp *DataPathError
+				if ctx.Err() != nil || !errors.As(err, &dp) || dp.Operation != "write-file" ||
+					dp.OperationID != reqs[0].GetWriteId() || !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, errAttemptDeadline) {
+					t.Fatalf("write returned %v with caller error %v, want a write DataPathError wrapping both deadlines", err, ctx.Err())
+				}
+			default:
+				if err != nil {
+					t.Fatalf("write did not accept the acknowledgement: %v", err)
+				}
+				if file, _ := cp.agent.file("/w"); string(file) != "data" {
+					t.Errorf("destination = %q, want data", file)
+				}
+			}
+			t.Logf("peer sessions=%d, write requests=%d, result=%v", cp.openSessionCount(), len(reqs), err)
+		})
+	}
+}
+
+func TestWriteFilePeerSessionEndsWithInactiveRecoveryWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		ends  int
+		wants int
+	}{
+		{name: "continues after session end", ends: 1, wants: 2},
+		{name: "stops after six session errors", ends: 6, wants: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.p2pScript = func(n int) p2pAction {
+				return p2pAction{endNow: n <= tc.ends, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}
+			}
+			c := cp.client(t, TransportPeerToPeer)
+			c.timing.recoveryWindow = time.Nanosecond
+			s := cp.handle(t, c)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			err := s.WriteFileBytes(ctx, "/w", []byte("data"), WriteOptions{})
+			if tc.ends < tc.wants {
+				if err != nil {
+					t.Fatalf("write did not continue with an inactive window: %v", err)
+				}
+			} else {
+				var ended *errSessionEnded
+				if !errors.As(err, &ended) || errors.Is(err, errRecoveryDeadline) {
+					t.Fatalf("write returned %v, want the sixth session error", err)
+				}
+			}
+			if opens, writes := cp.openSessionCount(), len(cp.agent.writeRequests()); opens != tc.wants || writes != tc.wants {
+				t.Fatalf("opened %d peer sessions and sent %d writes, want %d each", opens, writes, tc.wants)
+			}
+			t.Logf("peer sessions=%d, write requests=%d, result=%v", cp.openSessionCount(), len(cp.agent.writeRequests()), err)
+		})
 	}
 }
 
@@ -1572,6 +2094,163 @@ func TestFileWriteChunksAcrossCalls(t *testing.T) {
 			big, _ := s.OpenFileWrite(FileWriteParams{WriteID: mustID(t), Path: "/big"})
 			if _, err := big.WriteChunk(ctx, 0, make([]byte, datapath.MaxFileChunkSize+1)); !validate.IsValidationError(err) {
 				t.Fatalf("chunk above 1 MiB: %v", err)
+			}
+		})
+	}
+}
+
+func TestFileWritePreservesFirstRequestAfterWrongAckID(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportPeerToPeer, TransportRelay} {
+		t.Run(tr.String(), func(t *testing.T) {
+			for _, method := range []string{"WriteChunk", "Finish"} {
+				t.Run(method, func(t *testing.T) {
+					cp := newFakeCP(t)
+					replyID := mustID(t)
+					if method == "Finish" {
+						replyID = ""
+					}
+					cp.agent.mutateWriteReply = func(attempt int, res *ownsandv1.WriteFileResponse) {
+						if attempt == 1 {
+							res.WriteId = replyID
+						}
+					}
+					s := cp.handle(t, cp.client(t, tr))
+					params := FileWriteParams{WriteID: mustID(t), Path: "/out", BindingSalt: randomBytes(t, relaybinding.SaltSize)}
+					fw, err := s.OpenFileWrite(params)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx := context.Background()
+					data := []byte("hello")
+					send := func() (*ownsandv1.WriteFileResponse, error) {
+						if method == "Finish" {
+							return fw.Finish(ctx, 0, data, int64(len(data)), 0o644)
+						}
+						return fw.WriteChunk(ctx, 0, data)
+					}
+					res, err := send()
+					if res != nil {
+						t.Fatalf("%s returned a response with a rejected write ID: %v", method, res)
+					}
+					checkWriteAckError(t, err, params.WriteID)
+					checkWriteAttempts(t, cp, tr, 1)
+
+					res, err = send()
+					if err != nil || res.GetWriteId() != params.WriteID {
+						t.Fatalf("explicit %s with matching ID = (%v, %v)", method, res, err)
+					}
+					reqs := checkWriteAttempts(t, cp, tr, 2)
+					for i, req := range reqs {
+						if req.GetWriteId() != params.WriteID || req.GetPath() != params.Path || !bytes.Equal(req.GetBindingSalt(), params.BindingSalt) {
+							t.Fatalf("request %d did not carry the original write ID, path and salt", i+1)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestFakeRejectsIncompleteWrite(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		stagedData string
+		offset     int64
+		data       string
+		size       int64
+	}{
+		{name: "leading gap", offset: 2, data: "C", size: 3},
+		{name: "empty chunk adds no coverage", offset: 3, size: 3},
+		{name: "staged bytes beyond size", stagedData: "ABC", offset: 2, size: 2},
+		{name: "finish data beyond size", data: "ABC", size: 2},
+		{name: "nonempty write with zero size", stagedData: "A"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newFakeAgent()
+			id := mustID(t)
+			const path = "/out"
+			if tc.stagedData != "" {
+				if _, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Path: path, Data: []byte(tc.stagedData)}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := a.write(&ownsandv1.WriteFileRequest{
+				WriteId: id,
+				Path:    path,
+				Offset:  tc.offset,
+				Data:    []byte(tc.data),
+				Finish:  &ownsandv1.WriteFileFinish{SizeBytes: tc.size, Mode: 0o600},
+			}, nil)
+			if res != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Fatalf("finish = (%v, %v), want (nil, failed_precondition)", res, err)
+			}
+			if _, ok := a.file(path); ok {
+				t.Fatal("rejected write published a file")
+			}
+			if a.writes[id].done != nil {
+				t.Fatal("rejected write cached a completed result")
+			}
+		})
+	}
+}
+
+func TestFakeResumesIncompleteWrite(t *testing.T) {
+	t.Parallel()
+	a := newFakeAgent()
+	id := mustID(t)
+	const path = "/out"
+	a.setFile(path, []byte("old"))
+	if _, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Path: path, Data: []byte("A")}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	finish := &ownsandv1.WriteFileFinish{SizeBytes: 3, Mode: 0o600}
+	res, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Offset: 2, Data: []byte("C"), Finish: finish}, nil)
+	if res != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("finish with gap = (%v, %v), want (nil, failed_precondition)", res, err)
+	}
+	if got, _ := a.file(path); string(got) != "old" || a.writes[id].done != nil {
+		t.Fatalf("rejected finish left file %q and cached result %v, want old file and no result", got, a.writes[id].done)
+	}
+
+	if _, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Offset: 1, Data: []byte{0}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Retry without resending the last byte to check that the failed finish staged it.
+	res, err = a.write(&ownsandv1.WriteFileRequest{WriteId: id, Offset: 3, Finish: finish}, nil)
+	if err != nil || !res.GetFinished() || res.GetSizeBytes() != 3 {
+		t.Fatalf("finish after filling gap = (%v, %v)", res, err)
+	}
+	if got, _ := a.file(path); !bytes.Equal(got, []byte{'A', 0, 'C'}) {
+		t.Fatalf("file = %q, want A\x00C", got)
+	}
+}
+
+func TestFakeEmptyChunkWrite(t *testing.T) {
+	t.Parallel()
+	for _, data := range []string{"", "ABC"} {
+		t.Run(fmt.Sprintf("size %d", len(data)), func(t *testing.T) {
+			a := newFakeAgent()
+			id := mustID(t)
+			const path = "/out"
+			if _, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Path: path, Offset: 9}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Data: []byte(data)}, nil); err != nil {
+				t.Fatal(err)
+			}
+			res, err := a.write(&ownsandv1.WriteFileRequest{
+				WriteId: id,
+				Offset:  7,
+				Finish:  &ownsandv1.WriteFileFinish{SizeBytes: int64(len(data)), Mode: 0o600},
+			}, nil)
+			if err != nil || !res.GetFinished() || res.GetSizeBytes() != int64(len(data)) {
+				t.Fatalf("finish = (%v, %v), want a completed write of %d bytes", res, err, len(data))
+			}
+			if got, ok := a.file(path); !ok || string(got) != data {
+				t.Fatalf("file = (%q, %t), want (%q, true)", got, ok, data)
 			}
 		})
 	}

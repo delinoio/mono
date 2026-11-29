@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,17 +49,17 @@ const (
 )
 
 // usageFlushTimeout bounds the whole usage finish after the HTTP drain: the
-// wait for the requests that can still record usage (at most
+// wait for the producers that can still record usage (at most
 // usageDrainTimeout of it) and the last usage counter write, which gets the
 // rest.
 const usageFlushTimeout = 10 * time.Second
 
-// usageDrainTimeout bounds the wait for requests that can still record usage
-// after the HTTP drain. A handler that never exits cannot hold the shutdown
-// longer than this; the service then reports an incomplete drain.
+// usageDrainTimeout bounds the wait for producers that can still record usage
+// after the HTTP drain. The service reports an incomplete drain if a producer
+// is still running at the deadline.
 const usageDrainTimeout = 5 * time.Second
 
-// errUsageDrainIncomplete is returned by run when requests that can record
+// errUsageDrainIncomplete is returned by run when producers that can record
 // usage were still running when the usage drain ended, so the final flush
 // may miss their usage.
 var errUsageDrainIncomplete = errors.New("usage drain incomplete")
@@ -72,10 +73,10 @@ type usageFinisher interface {
 
 // finishUsage runs after the HTTP server stopped. RPCs that ended during the
 // HTTP drain recorded usage after the metering worker stopped, so it waits
-// (bounded by drainTimeout) for the requests that can still record usage,
+// (bounded by drainTimeout) for the producers that can still record usage,
 // then writes the counts and closes the recorder within the flush timeout.
 // It returns errUsageDrainIncomplete when the drain ended before those
-// requests finished: their usage may be lost and a count that arrives after
+// producers finished: their usage may be lost and a count that arrives after
 // the flush is logged by the recorder. It also returns the final flush error
 // if the write fails.
 func finishUsage(a usageFinisher, logger *slog.Logger, flushTimeout, drainTimeout time.Duration) error {
@@ -98,12 +99,17 @@ func finishUsage(a usageFinisher, logger *slog.Logger, flushTimeout, drainTimeou
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(); err != nil {
-		logServerExited(slog.Default(), err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run() (runErr error) {
+	logger := slog.Default()
+	var shutdownTelemetry func(context.Context) error
+	// Log the final result after application cleanup, while OTLP can still
+	// accept the record and flush it during shutdown.
+	defer func() { finalizeRun(logger, runErr, shutdownTelemetry) }()
+
 	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
 		return err
@@ -112,16 +118,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// This deferred call runs last, so the OTLP export flushes the records of
-	// the shutdown.
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
-		defer cancel()
-		if err := tel.Shutdown(ctx); err != nil {
-			slog.Error("telemetry_shutdown_failed", slog.Any("error", err))
-		}
-	}()
-	logger := tel.Logger
+	shutdownTelemetry = tel.Shutdown
+	logger = tel.Logger
 	slog.SetDefault(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -177,26 +175,69 @@ func run() error {
 		return err
 	}
 
+	return withStartupSockets(ctx, cfg, net.Listen, net.ListenPacket,
+		func(listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
+			return serveBoundSockets(ctx, stop, cfg, tel, a, listener, udp, metricsListener)
+		})
+}
+
+// withStartupSockets owns each socket until it calls activate. From that
+// point, the serving code owns the sockets and runs the normal shutdown.
+func withStartupSockets(ctx context.Context, cfg config.Config,
+	listen func(string, string) (net.Listener, error), listenPacket func(string, string) (net.PacketConn, error),
+	activate func(net.Listener, net.PacketConn, net.Listener) error) (runErr error) {
+	activated := false
+	closeSocket := func(socket io.Closer, name string) {
+		if !activated {
+			if err := socket.Close(); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("close startup %s socket: %w", name, err))
+			}
+		}
+	}
+
+	if ctx.Err() != nil {
+		return nil
+	}
 	// Only the HTTP and STUN bind errors carry a startup failure reason: they
 	// are the addresses another process can take between the choice of a
 	// free port and the bind, which a supervisor retries on new ports.
-	listener, err := net.Listen("tcp", cfg.Addr)
+	listener, err := listen("tcp", cfg.Addr)
 	if err != nil {
 		return classifyBindError(err)
 	}
-	udp, err := net.ListenPacket("udp", cfg.STUNAddr)
+	defer closeSocket(listener, "public HTTP")
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	udp, err := listenPacket("udp", cfg.STUNAddr)
 	if err != nil {
-		_ = listener.Close()
 		return classifyBindError(err)
 	}
+	defer closeSocket(udp, "STUN")
+
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
-		if metricsListener, err = net.Listen("tcp", cfg.MetricsAddr); err != nil {
-			_ = listener.Close()
-			_ = udp.Close()
+		if ctx.Err() != nil {
+			return nil
+		}
+		metricsListener, err = listen("tcp", cfg.MetricsAddr)
+		if err != nil {
 			return err
 		}
+		defer closeSocket(metricsListener, "metrics")
 	}
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	activated = true
+	return activate(listener, udp, metricsListener)
+}
+
+func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, a *app.App,
+	listener net.Listener, udp net.PacketConn, metricsListener net.Listener) error {
+	logger := tel.Logger
 	stunServer := stun.New(logger, cfg.STUNRateBytesPerSecond, cfg.STUNRateBurstBytes)
 	srv := newServer(a.Handler(), logger)
 
@@ -234,6 +275,20 @@ func run() error {
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, a, metricsSrv, metricsListener)
 }
 
+func finalizeRun(logger *slog.Logger, runErr error, shutdownTelemetry func(context.Context) error) {
+	if runErr != nil {
+		logServerExited(logger, runErr)
+	}
+	if shutdownTelemetry == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+	defer cancel()
+	if err := shutdownTelemetry(ctx); err != nil {
+		logger.Error("telemetry_shutdown_failed", slog.Any("error", err))
+	}
+}
+
 // runServers drains public HTTP and finishes usage before closing metrics.
 // A metrics failure starts the same shutdown as a termination signal.
 func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listener net.Listener, logger *slog.Logger,
@@ -245,9 +300,11 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 	if metricsSrv != nil {
 		metricsDone = make(chan error, 1)
 		go func() {
-			err := metricsSrv.Serve(metricsListener)
+			metrics := &acceptErrorListener{Listener: metricsListener}
+			err := metricsSrv.Serve(metrics)
+			// Close can make Serve hide the listener's pending Accept error.
 			if errors.Is(err, http.ErrServerClosed) {
-				err = nil
+				err = metrics.terminalErr
 			}
 			if err != nil {
 				logger.Error("metrics_server_failed", slog.Any("error", err))
@@ -306,8 +363,17 @@ func newServer(handler http.Handler, logger *slog.Logger) *http.Server {
 // timeout. beforeDrain runs first, so the background workers release the
 // instance lease and close agent connections before the drain.
 func serve(ctx context.Context, stop func(), srv *http.Server, listener net.Listener, logger *slog.Logger, timeout time.Duration, beforeDrain func()) error {
+	public := &acceptErrorListener{Listener: listener}
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(listener) }()
+	go func() {
+		err := srv.Serve(public)
+		// Shutdown can make Serve return ErrServerClosed before it classifies
+		// the listener's pending Accept error.
+		if err == http.ErrServerClosed {
+			err = public.terminalErr
+		}
+		serveDone <- err
+	}()
 	var serveErr error
 	select {
 	case serveErr = <-serveDone:
@@ -327,11 +393,26 @@ func serve(ctx context.Context, stop func(), srv *http.Server, listener net.List
 	if serveDone != nil {
 		serveErr = <-serveDone
 	}
-	if errors.Is(serveErr, http.ErrServerClosed) {
-		serveErr = nil
-	}
 	if drainErr == nil {
 		logger.Info("server_shutdown_completed")
 	}
 	return errors.Join(serveErr, drainErr)
+}
+
+type acceptErrorListener struct {
+	net.Listener
+	// Serve calls Accept serially and stops on the first permanent error.
+	// The serving goroutine reads terminalErr after Serve returns.
+	terminalErr error
+}
+
+func (l *acceptErrorListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		// Match net/http's retry rule for the error returned directly by Accept.
+		if temporary, ok := err.(net.Error); !ok || !temporary.Temporary() {
+			l.terminalErr = err
+		}
+	}
+	return conn, err
 }

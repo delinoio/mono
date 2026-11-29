@@ -838,10 +838,8 @@ func pollHealthy(url string, budget time.Duration) error {
 var errProcessExited = errors.New("the process exited")
 
 // pollHealthyWhile is pollHealthy that also stops with errProcessExited when
-// exited closes, so a server that exited is not waited for. It returns nil at
-// the first 200 answer unless exited is closed at that moment, in which case
-// it returns errProcessExited even though the probe answered 200. A nil
-// exited never closes.
+// exited closes. It returns nil when a 200 answer arrives before the deadline
+// and exited is still open. A nil exited never closes.
 //
 // It does not show that the process behind exited gave the answer: while that
 // process still runs, a 200 from another server on the same address counts.
@@ -860,7 +858,7 @@ var errNotOwned = errors.New("answered 200 before the process reported that it o
 // the caller shows that the probed process itself bound the listener, for
 // example by its "server_started" log record, so a 200 from another server
 // that holds the address does not count even before the probed process has
-// exited.
+// exited. Readiness requires the ownership check to finish before the deadline.
 //
 // Process exit cancels any active probe. The poller checks for exit before
 // starting a probe, after it returns, and before accepting readiness or
@@ -914,7 +912,13 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 			return err
 		}
 		if err == nil && resp.StatusCode == http.StatusOK && (owned == nil || owned()) {
-			return processExit()
+			if err := processExit(); err != nil {
+				return err
+			}
+			if err := pollPhaseContextErr(ctx); err != nil {
+				return fmt.Errorf("not healthy within %s: %w", budget, err)
+			}
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -1091,36 +1095,43 @@ func (s *stack) waitDeviceOnline(c *ownsand.Client, skip map[string]bool) string
 // control plane process for that message.
 func awaitDeviceReconciled(ctx context.Context, interval time.Duration, skip map[string]bool,
 	listOnline func(context.Context) ([]string, error), reconciled func(id string) bool, process string) (string, error) {
-	// pending is the last online device that was not reconciled.
+	// Keep the last eligible online observation even if it disappears from a later list.
 	pending := ""
+	var contextErr error
+poll:
 	for {
+		if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+			break
+		}
 		online, err := listOnline(ctx)
-		switch {
-		case err == nil:
-			pending = ""
-			for _, id := range online {
-				if skip[id] {
-					continue
-				}
-				if reconciled(id) {
-					return id, nil
-				}
-				if pending == "" {
-					pending = id
-				}
-			}
-		case ctx.Err() == nil:
+		if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+			break
+		}
+		if err != nil {
 			return "", fmt.Errorf("ListDevices: %w", err)
+		}
+		for _, id := range online {
+			if skip[id] {
+				continue
+			}
+			pending = id
+			ready := reconciled(id)
+			if contextErr = pollPhaseContextErr(ctx); contextErr != nil {
+				break poll
+			}
+			if ready {
+				return id, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			if pending == "" {
-				return "", errors.New("the device did not come online: no new device is ONLINE")
-			}
-			return "", fmt.Errorf("device %s is ONLINE but agent_state_report was not observed for it in the logs of process %s", pending, process)
 		case <-time.After(interval):
 		}
 	}
+	if pending == "" {
+		return "", fmt.Errorf("the device did not come online: no new device is ONLINE: %w", contextErr)
+	}
+	return "", fmt.Errorf("device %s was observed ONLINE, but the harness could not confirm its agent_state_report within the wait (process %s): %w", pending, process, contextErr)
 }
 
 // cliResult is the result of one CLI run.

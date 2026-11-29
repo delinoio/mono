@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,10 +15,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/lease"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -135,6 +140,7 @@ func TestSurplusLeaseRecovery(t *testing.T) {
 }
 
 func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
+	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 1))
@@ -250,6 +256,7 @@ func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 }
 
 func TestSurplusAcknowledgesBusyRenamedRunner(t *testing.T) {
+	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 1))
@@ -348,12 +355,13 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
 	pool := w.env.DB.Pool
 	barrier, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = barrier.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, barrier)
 	if _, err := barrier.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +370,7 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 		defer close(checked)
 		w.l.GitHub.CheckSurplusOnce(ctx)
 	}()
-	workerPID, query := waitForInstallationTestBlock(t, w, ctx, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
+	workerPID, query := waitForInstallationTestBlock(t, ctx, observer, barrier.Conn().PgConn().PID(), "surplus check at the installation lock")
 	if !strings.Contains(query, "FROM github_installations") || !strings.Contains(query, "FOR SHARE") {
 		t.Errorf("surplus check waited on %q, want the installation share lock", query)
 	}
@@ -375,7 +383,7 @@ func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 			return api.LockOrganization(ctx, tx, w.org.ID)
 		})
 	}()
-	_, query = waitForInstallationTestBlock(t, w, ctx, workerPID, "organization update behind the surplus check")
+	_, query = waitForInstallationTestBlock(t, ctx, observer, workerPID, "organization update behind the surplus check")
 	if !strings.Contains(query, "FROM organizations") || !strings.Contains(query, "FOR UPDATE") {
 		t.Errorf("organization update waited on %q, want the organization update lock", query)
 	}
@@ -432,4 +440,213 @@ func pendingSurplusGeneration(t *testing.T, w *ghWorld) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// surplusPoolGate pauses the worker before it takes the lock shared with
+// matching webhook insertion.
+type surplusPoolGate struct {
+	armed   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *surplusPoolGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "sandrun.github-surplus-pool:") && g.armed.CompareAndSwap(true, false) {
+		close(g.entered)
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*surplusPoolGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestSurplusRetainsCapacityForQueuedDeliveryBeforeClaim(t *testing.T) {
+	t.Parallel()
+	gate := &surplusPoolGate{entered: make(chan struct{}), release: make(chan struct{})}
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = gate
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	runnerID := prepareSurplusRunner(t, w)
+	unblock := sync.OnceFunc(func() { close(gate.release) })
+	defer unblock()
+	gate.armed.Store(true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.GitHub.CheckSurplusOnce(t.Context())
+	}()
+	awaitUnlinkStep(t, "worker before locking queue insertion", gate.entered)
+	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	unblock()
+	awaitUnlinkStep(t, "surplus check", done)
+
+	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("matching request was not queued: %v", req)
+	}
+	assertSurplusRunnerRetained(t, w, runnerID)
+	w.send(t, "workflow_job", job("in_progress", 501, 2, sandRunLinux, "sandrun-"+runnerID))
+	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != runnerID {
+		t.Fatalf("request did not use the retained runner: %v", req)
+	}
+}
+
+func TestSurplusClaimLeavesDispatchAndAssignmentAvailable(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	runnerID := prepareSurplusRunner(t, w)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	w.gh.SetBusy("sandrun-"+runnerID, true)
+	w.gh.Update(func() {
+		w.gh.DeleteGate = func(int64) {
+			close(entered)
+			<-release
+		}
+	})
+	defer unblock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.l.GitHub.CheckSurplusOnce(t.Context())
+	}()
+	awaitUnlinkStep(t, "GitHub removal of the claimed runner", entered)
+	assertSurplusClaim(t, w, runnerID)
+
+	replica := &layers.Layers{}
+	w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os, GitHub: w.githubOptions(w.env.Clock.Now)}, replica))
+	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	// The original provider call is still pending. This pass must see the
+	// claim and start coverage for the new request on its own instance.
+	replica.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "replacement GitHub runner", func() bool { return len(w.runnersIn(t, waiting)) == 2 })
+	replica.GitHub.CheckSurplusOnce(t.Context())
+	assertSurplusClaim(t, w, runnerID)
+	w.send(t, "workflow_job", job("queued", 501, 3, sandRunLinux, ""))
+	w.send(t, "workflow_job", job("in_progress", 501, 2, sandRunLinux, "sandrun-"+runnerID))
+	if req := w.requestOfJob(t, 2); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != runnerID {
+		t.Fatalf("claim hid an assignment to the original runner: %v", req)
+	}
+	unblock()
+	awaitUnlinkStep(t, "GitHub busy refusal", done)
+	if got := w.runner(t, runnerID); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		t.Fatalf("busy runner changed after refusal: %v", got)
+	}
+	if _, ok := w.gh.RunnerByName("sandrun-" + runnerID); !ok || w.os.Calls("DeleteSandbox") != 0 ||
+		w.gh.Calls("delete_runner") != 1 || pendingSurplusGeneration(t, w) != "" {
+		t.Fatal("busy refusal did not retain the original registration and sandbox and clear the claim")
+	}
+}
+
+func TestSurplusReconcilesInterruptedRegistrationRemoval(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		githubRemoved bool
+	}{
+		{name: "interrupted before GitHub received the removal"},
+		{name: "interrupted after GitHub accepted the removal", githubRemoved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			runnerID := prepareSurplusRunner(t, w)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			options := w.githubOptions(w.env.Clock.Now)
+			options.Client = githubapi.New(w.gh.Config(), &http.Client{Transport: surplusDeleteTransport{
+				githubRemoved: tc.githubRemoved, cancel: cancel,
+			}}, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), w.env.Clock.Now)
+			replica := &layers.Layers{}
+			w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{OwnSand: w.os, GitHub: options}, replica))
+			replica.GitHub.CheckSurplusOnce(ctx)
+			if ctx.Err() != context.Canceled {
+				t.Fatal("provider call did not interrupt the worker")
+			}
+			assertSurplusClaim(t, w, runnerID)
+			if got := w.os.Calls("DeleteSandbox"); got != 0 {
+				t.Fatalf("sandbox deletes before recovery = %d", got)
+			}
+			w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+			w.l.GitHub.CheckSurplusOnce(t.Context())
+			if !tc.githubRemoved {
+				assertSurplusRunnerRetained(t, w, runnerID)
+			} else {
+				eventually(t, "sandbox cleanup of the deregistered runner", func() bool {
+					return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+				})
+				if w.gh.Calls("delete_runner") != 1 || w.os.Calls("DeleteSandbox") != 1 {
+					t.Fatal("recovery did not finish sandbox cleanup without repeating deregistration")
+				}
+			}
+			if w.gh.Calls("get_runner") != 1 || pendingSurplusGeneration(t, w) != "" {
+				t.Fatal("recovery did not reconcile the recorded registration and acknowledge the check")
+			}
+		})
+	}
+}
+
+// surplusDeleteTransport interrupts the worker at the provider boundary,
+// either before forwarding the DELETE or after receiving its success.
+type surplusDeleteTransport struct {
+	githubRemoved bool
+	cancel        context.CancelFunc
+}
+
+func (tr surplusDeleteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodDelete {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	if tr.githubRemoved {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil || resp.StatusCode != http.StatusNoContent {
+			return resp, err
+		}
+		_ = resp.Body.Close()
+	}
+	tr.cancel()
+	return nil, context.Canceled
+}
+
+func prepareSurplusRunner(t *testing.T, w *ghWorld) string {
+	t.Helper()
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	runSurplusTestDrivers(t, w)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	eventually(t, "one registered waiting runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	id := w.runnersIn(t, waiting)[0].GetRunnerId()
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	return id
+}
+
+func assertSurplusClaim(t *testing.T, w *ghWorld, runnerID string) {
+	t.Helper()
+	var claim string
+	err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT claimed_runner_id::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&claim)
+	if err != nil || claim != runnerID {
+		t.Fatalf("claimed runner = %q, want %q (error %v)", claim, runnerID, err)
+	}
+}
+
+func assertSurplusRunnerRetained(t *testing.T, w *ghWorld, runnerID string) {
+	t.Helper()
+	if runner := w.runner(t, runnerID); runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+		t.Fatalf("runner was not retained: %v", runner)
+	}
+	if _, ok := w.gh.RunnerByName("sandrun-" + runnerID); !ok || w.gh.Calls("delete_runner") != 0 ||
+		w.os.Calls("DeleteSandbox") != 0 || pendingSurplusGeneration(t, w) != "" {
+		t.Fatal("surplus check did not retain the runner, registration and sandbox")
+	}
 }

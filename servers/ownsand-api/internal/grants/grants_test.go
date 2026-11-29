@@ -28,6 +28,15 @@ func req(auth_ string, p string, op string) Request {
 
 const accepted = ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED
 
+func requireGrantDone(t *testing.T, g *Grant, transition string) {
+	t.Helper()
+	select {
+	case <-g.Done():
+	default:
+		t.Fatalf("%s did not close the grant notification channel", transition)
+	}
+}
+
 func TestIdempotencyAndAdmission(t *testing.T) {
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
@@ -53,7 +62,7 @@ func TestIdempotencyAndAdmission(t *testing.T) {
 		t.Fatalf("added predecessor: %v", err)
 	}
 	r.Ack(g.ID, accepted, "")
-	<-g.Done()
+	requireGrantDone(t, g, "accepted acknowledgement")
 	if r.Admittable(g.ID) == nil {
 		t.Fatal("installed grant not admittable")
 	}
@@ -168,7 +177,7 @@ func TestLimitsReleaseAndRejection(t *testing.T) {
 	r2 := New(c.now)
 	g, _, _ := r2.Reserve(req("r", "u", "op"), newID)
 	r2.Ack(g.ID, ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRANT_LIMIT, "")
-	<-g.Done()
+	requireGrantDone(t, g, "grant limit rejection")
 	if g.Outcome() != OutcomeRejectedLimit || r2.Len() != 0 {
 		t.Fatal("rejected grant kept")
 	}
@@ -177,31 +186,31 @@ func TestLimitsReleaseAndRejection(t *testing.T) {
 	r3 := New(c.now)
 	lost, _, _ := r3.Reserve(req("lost", "u", "op"), newID)
 	r3.RemoveChannel(lost.DeviceID, lost.ChannelGen)
-	<-lost.Done()
+	requireGrantDone(t, lost, "channel loss")
 	if lost.Outcome() != OutcomeRemoved || r3.Len() != 0 {
 		t.Fatalf("channel loss outcome = %v", lost.Outcome())
 	}
 	released, _, _ := r3.Reserve(req("released", "u", "op2"), newID)
 	r3.Release(released.ID, released.DeviceID)
-	<-released.Done()
+	requireGrantDone(t, released, "release")
 	if released.Outcome() != OutcomeRemoved {
 		t.Fatalf("release outcome = %v", released.Outcome())
 	}
 	revoked, _, _ := r3.Reserve(req("revoked", "u", "op3"), newID)
 	r3.RemoveMatching(func(x *Grant) bool { return x.ID == revoked.ID })
-	<-revoked.Done()
+	requireGrantDone(t, revoked, "matching revocation")
 	if revoked.Outcome() != OutcomeRemoved {
 		t.Fatalf("revocation outcome = %v", revoked.Outcome())
 	}
 	odd, _, _ := r3.Reserve(req("odd", "u", "op4"), newID)
 	r3.Ack(odd.ID, ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_UNSPECIFIED, "")
-	<-odd.Done()
+	requireGrantDone(t, odd, "unspecified acknowledgement")
 	if odd.Outcome() != OutcomeRemoved {
 		t.Fatalf("unspecified result outcome = %v", odd.Outcome())
 	}
 	accepted, _, _ := r3.Reserve(req("accepted", "u", "op5"), newID)
 	r3.Ack(accepted.ID, ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED, "")
-	<-accepted.Done()
+	requireGrantDone(t, accepted, "accepted acknowledgement")
 	if accepted.Outcome() != OutcomeAccepted {
 		t.Fatalf("accepted outcome = %v", accepted.Outcome())
 	}
@@ -275,12 +284,23 @@ func TestRemoveUndelivered(t *testing.T) {
 	r := New(c.now)
 	g, _, _ := r.Reserve(req("a", "u", "op"), newID)
 	woken := make(chan Outcome, 1)
-	go func() { <-g.Done(); woken <- g.Outcome() }()
+	go func() {
+		select {
+		case <-g.Done():
+			woken <- g.Outcome()
+		case <-t.Context().Done():
+		}
+	}()
 	if !r.RemoveUndelivered(g.ID) {
 		t.Fatal("pending grant not removed")
 	}
-	if got := <-woken; got != OutcomeDeliveryFailed {
-		t.Fatalf("waiter outcome = %v", got)
+	select {
+	case got := <-woken:
+		if got != OutcomeDeliveryFailed {
+			t.Fatalf("waiter outcome = %v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("RemoveUndelivered did not wake the waiter within one second")
 	}
 	if r.Len() != 0 || r.Get(g.ID) != nil {
 		t.Fatal("removed grant is still registered")
@@ -387,7 +407,7 @@ func TestAckNamingPredecessorRemovesIt(t *testing.T) {
 	r := New(c.now)
 	pred, succ := installedWithReplacement(t, r)
 	r.Ack(succ.ID, accepted, pred.ID)
-	<-succ.Done()
+	requireGrantDone(t, succ, "accepted acknowledgement naming the predecessor")
 	if r.Get(pred.ID) != nil || r.Admittable(succ.ID) == nil || succ.Replaces != "" {
 		t.Fatal("swap not applied")
 	}
@@ -592,7 +612,7 @@ func TestGrantFailedRetryKeepsRequestBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Ack(original.ID, accepted, "")
-	c.t = c.t.Add(Lifetime + AdmissionTolerance)
+	c.t = original.ExpireAt.Add(AdmissionTolerance + time.Nanosecond)
 
 	var last *Grant
 	for i := 1; i < MaxPerPrincipal; i++ {
@@ -601,19 +621,74 @@ func TestGrantFailedRetryKeepsRequestBinding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := r.Reserve(request, newID); !errors.Is(err, ErrLimit) {
-		t.Fatalf("identical retry at the limit: %v", err)
+	before := r.Len()
+	if g, existing, err := r.Reserve(request, newID); g != nil || existing || !errors.Is(err, ErrLimit) {
+		t.Fatalf("identical retry at the limit: grant = %v, existing = %t, error = %v", g, existing, err)
+	}
+	if r.byAuth[request.AuthorizationID] != original || r.Get(original.ID) != original || r.Len() != before {
+		t.Fatal("retry at the limit changed the original registration or grant count")
 	}
 	r.Release(last.ID, request.DeviceID)
 	conflict := request
 	conflict.OperationID = "other"
-	if _, _, err := r.Reserve(conflict, newID); !errors.Is(err, ErrReuse) {
-		t.Fatalf("conflict after a failed retry: %v", err)
+	if g, existing, err := r.Reserve(conflict, newID); g != nil || existing || !errors.Is(err, ErrReuse) {
+		t.Fatalf("conflict after a failed retry: grant = %v, existing = %t, error = %v", g, existing, err)
 	}
-	if r.byAuth[request.AuthorizationID] != original || r.Get(original.ID) != original {
-		t.Fatal("failed retries changed the original registration")
+	if r.byAuth[request.AuthorizationID] != original || r.Get(original.ID) != original || r.Len() != before-1 {
+		t.Fatal("conflicting retry changed the original registration or grant count")
 	}
-	if g, existing, err := r.Reserve(request, newID); err != nil || existing || g == original {
-		t.Fatalf("identical retry with room: grant = %v, existing = %t, error = %v", g, existing, err)
+	requireGrantRetrySurvivesRelease(t, r, request, original)
+}
+
+func TestGrantRetryWithActiveReplacementKeepsRequestBinding(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	r := New(c.now)
+	pred, original := installedWithReplacement(t, r)
+	request := original.Request
+	// An acknowledgement that names no predecessor leaves both grants installed.
+	r.Ack(original.ID, accepted, "")
+	c.t = original.ExpireAt.Add(AdmissionTolerance + time.Nanosecond)
+
+	other := request
+	other.AuthorizationID = "other-replacement"
+	pending, existing, err := r.Reserve(other, newID)
+	if err != nil || existing || pending == nil || pred.Successor != pending.ID {
+		t.Fatalf("reserve competing replacement: grant = %v, existing = %t, error = %v", pending, existing, err)
+	}
+	before := r.Len()
+	if g, existing, err := r.Reserve(request, newID); g != nil || existing || !errors.Is(err, ErrReplaceActive) {
+		t.Fatalf("retry with an active replacement: grant = %v, existing = %t, error = %v", g, existing, err)
+	}
+	if r.byAuth[request.AuthorizationID] != original || r.Get(original.ID) != original || r.Len() != before {
+		t.Fatal("retry with an active replacement changed the original registration or grant count")
+	}
+	if pred.Successor != pending.ID || r.Get(pending.ID) != pending {
+		t.Fatal("failed retry changed the predecessor's pending replacement")
+	}
+	if !r.RemoveUndelivered(pending.ID) {
+		t.Fatal("could not remove the competing replacement")
+	}
+	requireGrantRetrySurvivesRelease(t, r, request, original)
+}
+
+func requireGrantRetrySurvivesRelease(t *testing.T, r *Registry, request Request, original *Grant) {
+	t.Helper()
+	before := r.Len()
+	fresh, existing, err := r.Reserve(request, newID)
+	if err != nil || existing || fresh == nil || fresh.ID == original.ID || fresh.State != Pending {
+		t.Fatalf("retry after clearing the blocker: grant = %v, existing = %t, error = %v", fresh, existing, err)
+	}
+	if r.byAuth[request.AuthorizationID] != fresh || r.Get(fresh.ID) != fresh ||
+		r.Get(original.ID) != original || r.Len() != before+1 {
+		t.Fatal("successful retry did not index the fresh grant alongside the original")
+	}
+
+	r.Release(original.ID, original.DeviceID)
+	if r.byAuth[request.AuthorizationID] != fresh || r.Get(fresh.ID) != fresh ||
+		r.Get(original.ID) != nil || r.Len() != before {
+		t.Fatal("releasing the original grant did not preserve the fresh registration")
+	}
+	if g, existing, err := r.Reserve(request, newID); err != nil || !existing || g != fresh {
+		t.Fatalf("retry after releasing the original: grant = %v, existing = %t, error = %v", g, existing, err)
 	}
 }

@@ -47,8 +47,10 @@ import {
 import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   AgentVendor,
+  GitHubInstallationState,
   GuestOs,
   OwnSandLinkState,
+  RequestEndReason,
   RequestState,
   Role,
   RunnerState,
@@ -60,10 +62,12 @@ import {
   type ListInvitationsRequest,
   type ListMembersRequest,
   MemberService,
+  type RemoveMemberRequest,
   type RevokeInvitationRequest,
 } from "@delino/sandrun-protos/v1/member_pb";
 import {
   GetOrganizationResponseSchema,
+  ListOrganizationsResponseSchema,
   type Organization,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
@@ -87,10 +91,46 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient } from "@tanstack/react-query";
+import { isCancelledError, QueryClient } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
-import { invalidateServices, MAX_PAGE_SIZE, PAGE_SIZE } from "./api.ts";
+import {
+  DEV_SESSION_REFRESH_CASES,
+  devSessionRefreshFixture,
+} from "../e2e/dev-session-refresh-fixture.ts";
+import {
+  integrationOpenings,
+  integrationPermissionFixture,
+} from "../e2e/integration-permission-fixture.ts";
+import {
+  MEMBER_SESSION_LABEL,
+  REMOVED_MEMBER_ID,
+  memberRemovalFixture,
+} from "../e2e/member-removal-fixture.ts";
+import { organizationCreationFixture } from "../e2e/organization-creation-fixture.ts";
+import {
+  ACME_UUID_SPELLINGS,
+  caseInsensitiveAcmeTransport,
+} from "../e2e/organization-switcher-fixture.ts";
+import { pagedProfileIntegrations } from "../e2e/profile-integration-fixture.ts";
+import { requestCancellationFixture } from "../e2e/request-cancellation-fixture.ts";
+import { runnerGroupFixture } from "../e2e/runner-group-transport.ts";
+import {
+  linkedSetupTransport,
+  setupWithGitHubInstallations,
+} from "../e2e/setup-guidance-fixture.ts";
+import {
+  editProfile,
+  ownSessionDelete,
+  workDialogOpenings,
+  workDialogPermissionFixture,
+} from "../e2e/work-dialog-permission-fixture.ts";
+import {
+  createQueryClient,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  PAGE_SIZE,
+} from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -114,6 +154,35 @@ rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
     actualCodexGuestOses.getVerifiedCodexGuestOses,
   ),
 }));
+
+/**
+ * The query clients that the current test created. React Query keeps an
+ * unused query or mutation for its `gcTime` (5 minutes by default) behind a
+ * pending timer. The timer keeps the entry, its cached responses and, through
+ * the query and mutation functions, the transport and its mock state
+ * reachable after the render unmounts. This file runs in less time than that,
+ * so without `clearQueryClients` the worker heap keeps every client of every
+ * test and runs out of memory.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+function clearQueryClients() {
+  for (const queryClient of queryClients) {
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+  queryClients.clear();
+}
 
 const config = {
   apiOrigin: "https://api.test",
@@ -142,12 +211,14 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, staleTime: options.staleTime },
-      mutations: { retry: false },
-    },
-  });
+  const queryClient = trackQueryClient(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: options.staleTime },
+        mutations: { retry: false },
+      },
+    }),
+  );
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -221,6 +292,14 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
   return { transport, calls, mock };
 }
 
+/**
+ * Text query options that skip the UI SDK announcer. A field shows its error
+ * and the announcer repeats it 100ms later in a hidden live region that keeps
+ * the text after the field clears it. Queries for a field error use these
+ * options, so the result does not depend on how long the test takes.
+ */
+const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
+
 /** Every value that the console keeps in browser storage. */
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
@@ -233,6 +312,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearQueryClients();
 });
 
 describe("entry URLs during session restoration", () => {
@@ -247,6 +327,8 @@ describe("entry URLs during session restoration", () => {
   function openEntry(url: string, transport: Transport, isLoading = true) {
     window.history.replaceState(null, "", url);
     const historyLength = window.history.length;
+    // The app's own client defaults, created here so that the test can clear it.
+    const queryClient = trackQueryClient(createQueryClient());
     const tree = (isLoading: boolean, isAuthenticated: boolean) => (
       <StrictMode>
         <AuthContextProvider
@@ -260,7 +342,11 @@ describe("entry URLs during session restoration", () => {
             getAccessToken: async () => "token",
           }}
         >
-          <Console config={config} transport={transport} />
+          <Console
+            config={config}
+            transport={transport}
+            queryClient={queryClient}
+          />
         </AuthContextProvider>
       </StrictMode>
     );
@@ -502,6 +588,40 @@ describe("organizations", () => {
     expect(await screen.findByText("Set up SandRun")).toBeTruthy();
   });
 
+  test("opens the created organization while the list continuation waits", async () => {
+    const fixture = organizationCreationFixture(
+      createMockTransport(),
+      "hold-list",
+    );
+    renderConsole("/", { transport: fixture.transport, staleTime: 10_000 });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    await click(screen.getByRole("button", { name: "Create organization" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create an organization",
+    });
+    await type(
+      within(dialog).getByRole("textbox", { name: "Organization name" }),
+      "New testing org",
+    );
+    await click(within(dialog).getByRole("button", { name: "Create" }));
+
+    try {
+      await waitFor(() => expect(fixture.state.continuationPending).toBe(true));
+      expect(fixture.state.createdId).not.toBe("");
+      expect(window.location.pathname).toBe(`/orgs/${fixture.state.createdId}`);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      await act(async () => fixture.releaseContinuation());
+    }
+
+    const switcher = await screen.findByRole("combobox", {
+      name: "Organization",
+    });
+    await waitFor(() =>
+      expect(switcher.textContent).toContain("New testing org"),
+    );
+  });
+
   test("masks invitations by default and re-masks after invalid submission", async () => {
     renderConsole("/");
     const input = screen.getByLabelText<HTMLInputElement>(
@@ -509,11 +629,6 @@ describe("organizations", () => {
     );
     const toggle = screen.getByRole("button", { name: "Show invitation" });
     const error = "Paste the whole invitation link or the secret.";
-    // The field shows the error and the UI SDK announcer repeats it 100ms
-    // later in a hidden live region that keeps the text after the field
-    // clears it. Check only the field, so the result does not depend on how
-    // long the test takes to type.
-    const visibleText = { ignore: "script, style, [data-ui-sdk-announcer]" };
 
     expect(input.type).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
@@ -584,6 +699,278 @@ describe("organizations", () => {
         .getByRole("link", { name: "OwnSand console" })
         .getAttribute("href"),
     ).toBe("https://ownsand.delino.io");
+  });
+});
+
+describe("leave organization confirmation", () => {
+  const leaveLabel = "Leave organization";
+
+  function renderMembers(organizationId: string, userId: Auth["userId"]) {
+    const path = `/orgs/${organizationId}/members`;
+    window.history.replaceState(null, "", path);
+    // These tests check the Leave action, not roster pagination. The full
+    // Acme roster renders 200 rows with a role select each for the owner,
+    // which took more than 5 seconds on loaded CI runners.
+    const { transport, calls } = gatedTransport(
+      "RemoveMember",
+      createMockTransport({ fillAcmeRoster: false }),
+    );
+    const queryClient = trackQueryClient(
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      }),
+    );
+    const invalidate = rs.spyOn(queryClient, "invalidateQueries");
+    const auth: Auth = {
+      isAuthenticated: true,
+      isLoading: false,
+      userId,
+      signIn: async () => {},
+      signInFailed: false,
+      signOut: async () => {},
+      getAccessToken: async () => "token",
+    };
+    const view = (userId: Auth["userId"]) => (
+      <AuthContextProvider value={{ ...auth, userId }}>
+        <Console
+          config={config}
+          transport={transport}
+          queryClient={queryClient}
+        />
+      </AuthContextProvider>
+    );
+    const { rerender } = render(view(userId));
+    return {
+      calls,
+      invalidate,
+      path,
+      setUserId: (userId: Auth["userId"]) => rerender(view(userId)),
+    };
+  }
+
+  test.each([
+    { role: "admin", organizationId: MOCK_IDS.globex },
+    { role: "member", organizationId: MOCK_IDS.northwind },
+  ])(
+    "keeps the $role roster readable while the caller ID is missing",
+    async ({ organizationId }) => {
+      const { calls, setUserId } = renderMembers(organizationId, undefined);
+      const roster = await screen.findByRole("list", { name: "Members" });
+      expect(within(roster).getByText("Mina Kim")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
+
+      setUserId("");
+      expect(within(roster).getByText("Mina Kim")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
+      expect(calls).toHaveLength(0);
+
+      setUserId(MOCK_USER);
+      await click(screen.getByRole("button", { name: leaveLabel }));
+      const dialog = await screen.findByRole("alertdialog");
+      await click(within(dialog).getByRole("button", { name: leaveLabel }));
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ organizationId, userId: MOCK_USER }),
+      ]);
+      await act(async () => calls[0].settle());
+      await waitFor(() => expect(window.location.pathname).toBe("/"));
+    },
+  );
+
+  test("keeps Leave unavailable to the owner with a resolved caller ID", async () => {
+    const { calls } = renderMembers(MOCK_IDS.acme, MOCK_USER);
+    await screen.findByRole("list", { name: "Members" });
+    expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("dismisses Leave when the caller ID disappears and allows a fresh confirmation", async () => {
+    const organizationId = MOCK_IDS.northwind;
+    const { calls, invalidate, path, setUserId } = renderMembers(
+      organizationId,
+      MOCK_USER,
+    );
+    await click(await screen.findByRole("button", { name: leaveLabel }));
+    const first = await screen.findByRole("alertdialog");
+    const historyLength = window.history.length;
+
+    setUserId(undefined);
+    await click(within(first).getByRole("button", { name: leaveLabel }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls).toHaveLength(0);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(path);
+    expect(window.history.length).toBe(historyLength);
+
+    setUserId(MOCK_USER);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await click(screen.getByRole("button", { name: leaveLabel }));
+    const fresh = await screen.findByRole("alertdialog");
+    const confirm = within(fresh).getByRole<HTMLButtonElement>("button", {
+      name: leaveLabel,
+    });
+    await click(confirm);
+    await act(async () =>
+      calls[0].settle(new ConnectError("Leave failed", Code.Unavailable)),
+    );
+    expect(
+      await within(fresh).findByText(
+        "SandRun is not available right now. Try again in a moment.",
+      ),
+    ).toBeTruthy();
+    expect(confirm.disabled).toBe(false);
+    expect(window.location.pathname).toBe(path);
+
+    await click(confirm);
+    expect(calls.map(({ input }) => input)).toEqual([
+      expect.objectContaining({ organizationId, userId: MOCK_USER }),
+      expect.objectContaining({ organizationId, userId: MOCK_USER }),
+    ]);
+    await act(async () => calls[1].settle());
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+});
+
+describe("member removal confirmation", () => {
+  const organizationId = MOCK_IDS.acme;
+  const target = {
+    organizationId,
+    userId: "fixture-target",
+    displayName: "Target Member",
+    role: Role.MEMBER,
+  };
+
+  async function openRemoval() {
+    const mock = createMockTransport();
+    const organizationApi = createClient(OrganizationService, mock);
+    const fixture = {
+      role: Role.ADMIN,
+      members: [target],
+      nextPageToken: "",
+      memberReads: 0,
+      organizationReads: 0,
+    };
+    const remove = rs.fn(async (request: RemoveMemberRequest) => {
+      fixture.members = fixture.members.filter(
+        (member) => member.userId !== request.userId,
+      );
+      return {};
+    });
+    const fixtureTransport = createRouterTransport((router) => {
+      router.service(MemberService, {
+        async listMembers({ pageToken }) {
+          fixture.memberReads += 1;
+          if (pageToken)
+            throw new ConnectError("Continuation failed", Code.Internal);
+          return {
+            members: fixture.members,
+            nextPageToken: fixture.nextPageToken,
+          };
+        },
+        removeMember: (request) => remove(request),
+      });
+      router.service(OrganizationService, {
+        async getOrganization(request) {
+          fixture.organizationReads += 1;
+          const { organization } =
+            await organizationApi.getOrganization(request);
+          if (!organization) throw new Error("Missing fixture organization");
+          return {
+            organization: { ...organization, callerRole: fixture.role },
+          };
+        },
+      });
+    });
+    const queryClient = renderConsole(`/orgs/${organizationId}/members`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return ["GetOrganization", "ListMembers", "RemoveMember"].includes(
+            method.name,
+          )
+            ? fixtureTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    await click(await screen.findByRole("button", { name: "Remove" }));
+    await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+    return { fixture, queryClient, remove };
+  }
+
+  test.each(["demotion", "absence", "promotion"] as const)(
+    "dismisses the confirmation on %s until the user opens it again",
+    async (change) => {
+      const { fixture, queryClient, remove } = await openRemoval();
+      const oldConfirm = screen.getByRole("button", { name: "Remove member" });
+      switch (change) {
+        case "demotion":
+          fixture.role = Role.MEMBER;
+          break;
+        case "absence":
+          fixture.members = [];
+          break;
+        case "promotion":
+          fixture.members = [{ ...target, role: Role.OWNER }];
+          break;
+      }
+      await refetch(queryClient);
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("button", { name: "Remove", hidden: true }),
+        ).toBeNull();
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+      await click(oldConfirm);
+      expect(remove).not.toHaveBeenCalled();
+
+      fixture.role = Role.ADMIN;
+      fixture.members = [target];
+      await refetch(queryClient);
+      const open = await screen.findByRole("button", { name: "Remove" });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
+      await click(open);
+      await screen.findByRole("alertdialog", { name: "Remove Target Member?" });
+    },
+  );
+
+  test("waits for the selected member after a partial roster and a failed continuation", async () => {
+    const { fixture, queryClient, remove } = await openRemoval();
+    fixture.members = [];
+    fixture.nextPageToken = "next";
+    await refetch(queryClient);
+    await waitFor(() => {
+      expect(fixture.memberReads).toBe(3);
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Remove member" })
+          .disabled,
+      ).toBe(true);
+    });
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
+
+    fixture.members = [{ ...target, displayName: "Renamed Member" }];
+    fixture.nextPageToken = "";
+    await refetch(queryClient);
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove Renamed Member?",
+    });
+    const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Remove member",
+    });
+    expect(confirm.disabled).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    const { memberReads, organizationReads } = fixture;
+    await click(confirm);
+    await waitFor(() => {
+      expect(fixture.memberReads).toBe(memberReads + 1);
+      expect(fixture.organizationReads).toBe(organizationReads + 1);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ organizationId, userId: target.userId }),
+    );
   });
 });
 
@@ -731,7 +1118,10 @@ describe("organization member pagination", () => {
     "loads a 201st member once and refreshes after %s",
     async (mutation) => {
       const { transport, lists, updateRole, remove } = await rosterFixture();
-      renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/members`, {
+        transport,
+      });
+      const reset = rs.spyOn(client, "resetQueries");
       const row = (
         await screen.findByText(laterMemberId, {}, waitForRoster)
       ).closest("li")!;
@@ -757,6 +1147,7 @@ describe("organization member pagination", () => {
         expect(updateRole).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ ...target, role: Role.ADMIN }),
         );
+        expect(reset).not.toHaveBeenCalled();
       } else {
         await click(within(row).getByRole("button", { name: "Remove" }));
         const dialog = await screen.findByRole("alertdialog", {
@@ -992,6 +1383,8 @@ describe("organization member pagination", () => {
   });
 }, 20_000);
 
+// The Members page renders the full Acme roster of more than 200 rows, and the
+// UpdateMemberRole case exceeded the 5-second default in CI.
 describe("direct action failures", () => {
   const membersPath = `/orgs/${MOCK_IDS.acme}/members`;
   const integrationsPath = `/orgs/${MOCK_IDS.acme}/integrations`;
@@ -1150,7 +1543,7 @@ describe("direct action failures", () => {
     expect(screen.queryByText(sessionEnded)).toBeNull();
     expect(screen.queryByRole("button", signInButton)).toBeNull();
   });
-});
+}, 20_000);
 
 describe("failed requests", () => {
   test.each([
@@ -1279,6 +1672,121 @@ describe("OwnSand link", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  test.each([
+    ["Replace API key", "Replace the API key", "Replace key", "SetOwnSandLink"],
+    [
+      "Remove link",
+      "Remove the OwnSand link?",
+      "Remove link",
+      "RemoveOwnSandLink",
+    ],
+  ] as const)(
+    "%s resets only this organization's capacity and discards a late response",
+    async (opener, title, submit, method) => {
+      const transport = createMockTransport();
+      const organizationId = MOCK_IDS.acme;
+      const queryClient = renderConsole(
+        `/orgs/${organizationId}/integrations`,
+        {
+          transport,
+          staleTime: 10_000,
+        },
+      );
+      const capacity = createQueryOptions(
+        WorkService.method.getCapacity,
+        { organizationId },
+        { transport },
+      );
+      const former = await queryClient.fetchQuery(capacity);
+      expect(former.devices.length).toBeGreaterThan(0);
+      const unaffected = [
+        createQueryOptions(
+          WorkService.method.getCapacity,
+          { organizationId: MOCK_IDS.northwind },
+          { transport },
+        ),
+        createQueryOptions(
+          WorkService.method.getCapacity,
+          { organizationId },
+          { transport: createMockTransport() },
+        ),
+      ];
+      for (const { queryKey } of unaffected) {
+        queryClient.setQueryData(queryKey, former);
+      }
+      const runners = createQueryOptions(
+        WorkService.method.listRunners,
+        { organizationId },
+        { transport },
+      );
+      const runnerList = await queryClient.fetchQuery(runners);
+      let releaseFormerCapacity!: () => void;
+      const formerCapacity = new Promise<typeof former>((resolve) => {
+        releaseFormerCapacity = () => resolve(former);
+      });
+      const pending = queryClient
+        .fetchQuery({
+          ...capacity,
+          staleTime: 0,
+          queryFn: () => formerCapacity,
+        })
+        .catch((error: unknown) => error);
+      expect(queryClient.getQueryState(capacity.queryKey)?.fetchStatus).toBe(
+        "fetching",
+      );
+
+      await click(await screen.findByRole("button", { name: opener }));
+      const role = method === "SetOwnSandLink" ? "dialog" : "alertdialog";
+      const dialog = within(await screen.findByRole(role, { name: title }));
+      if (method === "SetOwnSandLink") {
+        await type(dialog.getByLabelText("OwnSand API key"), "osk_fixture");
+      }
+      await click(dialog.getByRole("button", { name: submit }));
+      await waitFor(() =>
+        expect(screen.queryByRole(role, { name: title })).toBeNull(),
+      );
+
+      expect(queryClient.getQueryData(capacity.queryKey)).toBeUndefined();
+      releaseFormerCapacity();
+      expect(isCancelledError(await pending)).toBe(true);
+      expect(queryClient.getQueryData(capacity.queryKey)).toBeUndefined();
+      for (const { queryKey } of unaffected) {
+        expect(queryClient.getQueryData(queryKey)).toBe(former);
+        expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+      }
+      expect(queryClient.getQueryData(runners.queryKey)).toBe(runnerList);
+      expect(queryClient.getQueryState(runners.queryKey)?.isInvalidated).toBe(
+        false,
+      );
+    },
+  );
+
+  test("a rejected key replacement keeps the cached capacity", async () => {
+    const transport = failingTransport("SetOwnSandLink", Code.PermissionDenied);
+    const organizationId = MOCK_IDS.acme;
+    const queryClient = renderConsole(`/orgs/${organizationId}/integrations`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const { queryKey, ...options } = createQueryOptions(
+      WorkService.method.getCapacity,
+      { organizationId },
+      { transport },
+    );
+    const former = await queryClient.fetchQuery({ queryKey, ...options });
+
+    await click(await screen.findByRole("button", { name: "Replace API key" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Replace the API key" }),
+    );
+    await type(dialog.getByLabelText("OwnSand API key"), "osk_bad_fixture");
+    await click(dialog.getByRole("button", { name: "Replace key" }));
+
+    expect(await dialog.findByRole("alert")).toBeTruthy();
+    expect(queryClient.getQueryData(queryKey)).toBe(former);
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+  });
+
   function renderLinkFixture() {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
@@ -1332,6 +1840,107 @@ describe("OwnSand link", () => {
       },
     };
   }
+
+  test("resets only this organization's work list pages after a dismissed removal succeeds", async () => {
+    const mock = createMockTransport();
+    const otherTransport = createMockTransport();
+    let completeRemoval!: () => void;
+    const removal = new Promise<void>((resolve) => {
+      completeRemoval = resolve;
+    });
+    const removed = rs.fn();
+    const link = createClient(OwnSandLinkService, mock);
+    const delayedLink = createRouterTransport((router) => {
+      router.rpc(
+        OwnSandLinkService.method.removeOwnSandLink,
+        async (request) => {
+          removed();
+          await removal;
+          return link.removeOwnSandLink(request);
+        },
+      );
+    });
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        return (
+          method.name === OwnSandLinkService.method.removeOwnSandLink.name
+            ? delayedLink
+            : mock
+        ).unary(method, ...args);
+      },
+    };
+    const client = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+      staleTime: Infinity,
+    });
+
+    const resetKeys = [];
+    const preservedKeys = [];
+    const methods: DescMethodUnary[] = [
+      WorkService.method.listRequests,
+      WorkService.method.listRunners,
+      DevSessionService.method.listDevSessions,
+    ];
+    for (const schema of methods) {
+      for (const includeEnded of [false, true]) {
+        for (const [organizationId, listTransport] of [
+          [MOCK_IDS.acme, transport],
+          [MOCK_IDS.northwind, transport],
+          [MOCK_IDS.acme, otherTransport],
+        ] as const) {
+          const key = createConnectQueryKey({
+            schema,
+            input: { organizationId, includeEnded, pageSize: PAGE_SIZE },
+            transport: listTransport,
+            cardinality: "infinite",
+          });
+          const page = create(schema.output);
+          client.setQueryData(key, {
+            pages: [page, page],
+            pageParams: ["", "next"],
+          });
+          if (organizationId === MOCK_IDS.acme && listTransport === transport) {
+            resetKeys.push(key);
+          } else {
+            preservedKeys.push(key);
+          }
+        }
+      }
+    }
+    const finiteKey = createConnectQueryKey({
+      schema: WorkService.method.listRequests,
+      input: { organizationId: MOCK_IDS.acme },
+      transport,
+      cardinality: "finite",
+    });
+    const finiteData = create(WorkService.method.listRequests.output);
+    client.setQueryData(finiteKey, finiteData);
+
+    await click(await screen.findByRole("button", { name: "Remove link" }));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Remove the OwnSand link?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Remove link" }));
+    expect(removed).toHaveBeenCalledOnce();
+    await act(async () => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    for (const key of resetKeys) {
+      expect(client.getQueryData(key)?.pageParams).toEqual(["", "next"]);
+    }
+
+    completeRemoval();
+    await screen.findByText("OwnSand is not linked");
+    for (const key of resetKeys) {
+      expect(client.getQueryData(key)).toBeUndefined();
+    }
+    for (const key of preservedKeys) {
+      expect(client.getQueryData(key)?.pageParams).toEqual(["", "next"]);
+    }
+    expect(client.getQueryData(finiteKey)).toBe(finiteData);
+  });
 
   async function openReplacement(key: string) {
     await click(await screen.findByRole("button", { name: "Replace API key" }));
@@ -1463,7 +2072,262 @@ describe("OwnSand link", () => {
   });
 });
 
+describe("work management dialogs and organization role refresh", () => {
+  function renderWorkDialog(
+    opening: (typeof workDialogOpenings)[number],
+    base = createMockTransport(),
+  ) {
+    const fixture = workDialogPermissionFixture(base);
+    const path = `/orgs/${MOCK_IDS.acme}/${opening.page}`;
+    const queryClient = renderConsole(path, { transport: fixture.transport });
+    return {
+      ...fixture,
+      path,
+      async refreshRole(role: Role) {
+        const readCount = fixture.organizationReads.length;
+        fixture.setRole(role);
+        await act(() => invalidateServices(queryClient, OrganizationService));
+        expect(fixture.organizationReads.slice(readCount)).toEqual([role]);
+      },
+    };
+  }
+
+  async function controls(opening: (typeof workDialogOpenings)[number]) {
+    const row = await waitFor(() => {
+      const match = screen
+        .getAllByRole(opening.rowRole)
+        .find((element) => element.textContent?.includes(opening.row));
+      expect(match).toBeDefined();
+      return match!;
+    });
+    const opener =
+      opening.opener === "Create runner profile" ? screen : within(row);
+    return {
+      row,
+      opener,
+      async open() {
+        await click(
+          await opener.findByRole("button", {
+            name: opening.opener,
+          }),
+        );
+        return screen.findByRole(opening.role, { name: opening.title });
+      },
+    };
+  }
+
+  test.each(workDialogOpenings)(
+    "dismisses $title when the caller loses permission",
+    async (opening) => {
+      const { mutations, path, refreshRole } = renderWorkDialog(opening);
+      const { row, opener, open } = await controls(opening);
+      const dialog = await open();
+      const form = within(dialog);
+      if (opening.draftDefault !== undefined) {
+        await type(form.getByLabelText("Name"), "unsent-draft");
+      }
+      const submit = form.getByRole("button", { name: opening.action });
+
+      await refreshRole(Role.MEMBER);
+
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(opener.queryByRole("button", { name: opening.opener })).toBeNull();
+      expect(row.isConnected).toBe(true);
+      expect(window.location.pathname).toBe(path);
+      await click(submit);
+      expect(mutations).toEqual([]);
+
+      await refreshRole(Role.ADMIN);
+
+      await opener.findByRole("button", { name: opening.opener });
+      expect(
+        screen.queryByRole(opening.role, { name: opening.title }),
+      ).toBeNull();
+      const reopened = within(await open());
+      if (opening.draftDefault !== undefined) {
+        expect(reopened.getByLabelText("Name")).toHaveProperty(
+          "value",
+          opening.draftDefault,
+        );
+      }
+      expect(mutations).toEqual([]);
+    },
+  );
+
+  test("keeps a profile draft and submits it after an admin refresh", async () => {
+    const { refreshRole, mutations } = renderWorkDialog(editProfile);
+    const { open } = await controls(editProfile);
+    const dialog = await open();
+    const form = within(dialog);
+    const name = form.getByLabelText("Name");
+    await type(name, "linux-build-updated");
+
+    await refreshRole(Role.ADMIN);
+
+    expect(screen.getByRole("dialog", { name: editProfile.title })).toBe(
+      dialog,
+    );
+    expect(name).toHaveProperty("value", "linux-build-updated");
+    await click(form.getByRole("button", { name: editProfile.action }));
+    expect(mutations).toMatchObject([
+      {
+        method: "UpdateRunnerProfile",
+        input: { runnerProfileId: MOCK_IDS.linuxProfile },
+      },
+    ]);
+  });
+
+  test("keeps the caller's dev session confirmation after a downgrade", async () => {
+    const { refreshRole, mutations } = renderWorkDialog(ownSessionDelete);
+    const { open } = await controls(ownSessionDelete);
+    const dialog = await open();
+
+    await refreshRole(Role.MEMBER);
+
+    expect(
+      screen.getByRole("alertdialog", { name: ownSessionDelete.title }),
+    ).toBe(dialog);
+    await click(
+      within(dialog).getByRole("button", { name: ownSessionDelete.action }),
+    );
+    expect(mutations).toMatchObject([
+      {
+        method: "DeleteDevSession",
+        input: { devSessionId: MOCK_IDS.queuedDev },
+      },
+    ]);
+  });
+
+  test("refreshes profiles when a save sent before the downgrade succeeds", async () => {
+    const { transport, calls } = gatedTransport("UpdateRunnerProfile");
+    const { refreshRole } = renderWorkDialog(editProfile, transport);
+    const { open } = await controls(editProfile);
+    const dialog = await open();
+    const form = within(dialog);
+    await type(form.getByLabelText("Name"), "linux-build-updated");
+    await click(form.getByRole("button", { name: editProfile.action }));
+    expect(calls).toHaveLength(1);
+
+    await refreshRole(Role.MEMBER);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    await act(async () => calls[0].settle());
+
+    expect(await screen.findByText(/linux-build-updated ·/)).toBeTruthy();
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe("integrations", () => {
+  function renderIntegrationPermissionFixture(unlinked = false) {
+    const fixture = integrationPermissionFixture(
+      createMockTransport(),
+      unlinked,
+    );
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: fixture.transport,
+    });
+    return {
+      ...fixture,
+      async refreshRole(role: Role) {
+        const readCount = fixture.organizationReads.length;
+        fixture.setRole(role);
+        await act(() => invalidateServices(queryClient, OrganizationService));
+        expect(fixture.organizationReads.slice(readCount)).toEqual([role]);
+      },
+    };
+  }
+
+  async function openIntegrationDialog(
+    opening: (typeof integrationOpenings)[number],
+  ) {
+    const scope = opening.row
+      ? within((await screen.findByText(opening.row)).closest("li")!)
+      : screen;
+    await click(await scope.findByRole("button", { name: opening.opener }));
+    return screen.findByRole(opening.role, { name: opening.title });
+  }
+
+  test.each(integrationOpenings)(
+    "closes $title on loss of integration management access",
+    async (opening) => {
+      const { mutations, refreshRole } = renderIntegrationPermissionFixture(
+        opening.opener === "Link OwnSand",
+      );
+      const dialog = await openIntegrationDialog(opening);
+      const form = within(dialog);
+      if (opening.draftField) {
+        await type(form.getByLabelText(opening.draftField), "unsent-draft");
+      }
+      if (opening.credential) {
+        await type(
+          form.getByLabelText(opening.credential),
+          "synthetic-unsent-key",
+        );
+      }
+      const submit = form.getByRole("button", { name: opening.action });
+      if (opening.opener === "Change runner group") {
+        await form.findByRole("combobox", { name: "Runner group" });
+      }
+
+      await refreshRole(Role.MEMBER);
+      await waitFor(() => expect(screen.queryByRole(opening.role)).toBeNull());
+      expect(dialog.isConnected).toBe(false);
+      expect(
+        screen.getByRole("heading", { name: "Integrations" }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "Connect GitHub" }),
+      ).toBeNull();
+      expect(
+        screen.getByText(
+          opening.opener === "Link OwnSand"
+            ? "OwnSand is not linked"
+            : MOCK_IDS.ownsandAcme,
+        ),
+      ).toBeTruthy();
+      expect(screen.getByText("acme-robotics · Active")).toBeTruthy();
+      expect(screen.getByText("claude-team · Claude Code")).toBeTruthy();
+      await click(submit);
+      expect(mutations).toEqual([]);
+
+      await refreshRole(Role.ADMIN);
+      await screen.findByRole("button", { name: "Connect GitHub" });
+      expect(screen.queryByRole(opening.role)).toBeNull();
+      const reopened = within(await openIntegrationDialog(opening));
+      if (opening.credential) {
+        expect(
+          reopened.getByLabelText<HTMLInputElement>(opening.credential).value,
+        ).toBe("");
+      }
+      if (opening.draftField) {
+        expect(
+          reopened.getByLabelText<HTMLInputElement>(opening.draftField).value,
+        ).toBe("");
+      }
+      expect(mutations).toEqual([]);
+    },
+  );
+
+  test("keeps a valid credential draft across an admin refresh and submits it once", async () => {
+    const { mutations, refreshRole } = renderIntegrationPermissionFixture();
+    const opening = integrationOpenings.find(
+      ({ opener }) => opener === "Replace API key",
+    )!;
+    const dialog = await openIntegrationDialog(opening);
+    const form = within(dialog);
+    const key = form.getByLabelText<HTMLInputElement>("OwnSand API key");
+    await type(key, "osk_synthetic_replacement");
+
+    await refreshRole(Role.ADMIN);
+
+    expect(screen.getByRole("dialog", { name: opening.title })).toBe(dialog);
+    expect(key.value).toBe("osk_synthetic_replacement");
+    expect(mutations).toEqual([]);
+    await click(form.getByRole("button", { name: opening.action }));
+    expect(mutations).toEqual(["SetOwnSandLink"]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   function renderCreateIntegrationFixture({ holdFirstPage = false } = {}) {
     const { transport, calls } = gatedTransport("CreateAgentIntegration");
     const listRequested = rs.fn();
@@ -1628,7 +2492,7 @@ describe("integrations", () => {
     await click(screen.getByRole("combobox", { name: "Organization" }));
     await click(await screen.findByRole("option", { name: /Northwind Labs/ }));
     expect(
-      await screen.findByText("northwind-claude · Claude Code"),
+      await screen.findByText(`${"W".repeat(64)} · Claude Code`),
     ).toBeTruthy();
     expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
     expect(requests).toEqual([
@@ -1808,6 +2672,88 @@ describe("integrations", () => {
     expect(document.body.textContent).not.toContain("env_key_value");
   });
 
+  test.each([
+    {
+      fromVendor: "Cursor",
+      fromLabel: "Cursor self-hosted pool name",
+      toVendor: "Devin",
+      toLabel: "Devin outpost name",
+      vendor: AgentVendor.DEVIN,
+      setting: "fixture-outpost",
+      settings: { case: "devin", value: { outpostName: "fixture-outpost" } },
+      credentialLabels: ["API token", "Outpost token"],
+    },
+    {
+      fromVendor: "Devin",
+      fromLabel: "Devin outpost name",
+      toVendor: "Cursor",
+      toLabel: "Cursor self-hosted pool name",
+      vendor: AgentVendor.CURSOR,
+      setting: "fixture-pool",
+      settings: { case: "cursor", value: { poolName: "fixture-pool" } },
+      credentialLabels: ["Service account API key"],
+    },
+  ])(
+    "requires a new setting after switching from $fromVendor to $toVendor",
+    async ({
+      fromVendor,
+      fromLabel,
+      toVendor,
+      toLabel,
+      vendor,
+      setting,
+      settings,
+      credentialLabels,
+    }) => {
+      const { transport, calls } = gatedTransport("CreateAgentIntegration");
+      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+      await click(
+        await screen.findByRole("button", { name: "Create agent integration" }),
+      );
+      const form = within(
+        await screen.findByRole("dialog", {
+          name: "Create an agent integration",
+        }),
+      );
+      const name = form.getByRole<HTMLInputElement>("textbox", {
+        name: "Name",
+      });
+      const select = form.getByRole("combobox", { name: "Vendor" });
+      const submit = form.getByRole("button", { name: "Create integration" });
+      await type(name, "fixture-integration");
+      await click(select);
+      await click(await screen.findByRole("option", { name: fromVendor }));
+      await type(form.getByLabelText(fromLabel), "fixture-previous-setting");
+      await click(select);
+      await click(await screen.findByRole("option", { name: toVendor }));
+
+      const settingInput = form.getByLabelText<HTMLInputElement>(toLabel);
+      expect(settingInput.value).toBe("");
+      expect(name.value).toBe("fixture-integration");
+      for (const label of credentialLabels) {
+        await type(form.getByLabelText(label), "synthetic-credential");
+      }
+      await click(submit);
+      expect(form.getByText(`Enter the ${toLabel}.`)).toBeTruthy();
+      expect(calls).toHaveLength(0);
+
+      await type(settingInput, setting);
+      await click(submit);
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({
+          organizationId: MOCK_IDS.acme,
+          name: "fixture-integration",
+          vendor,
+          settings,
+        }),
+      ]);
+      await act(async () => calls[0].settle());
+      expect(
+        await screen.findByText(`fixture-integration · ${toVendor}`),
+      ).toBeTruthy();
+    },
+  );
+
   test("creates a Devin integration with two masked credentials", async () => {
     const { transport, calls } = gatedTransport("CreateAgentIntegration");
     const name = "devin-fixture";
@@ -1884,20 +2830,29 @@ describe("integrations", () => {
     }
   });
 
-  test.each([
-    ["leaving Integrations", `/orgs/${MOCK_IDS.acme}/members`],
-    ["switching organizations", `/orgs/${MOCK_IDS.globex}/integrations`],
-    ["leaving and returning", `/orgs/${MOCK_IDS.acme}/integrations`],
+  test.each(
     [
-      "leaving and returning in one render",
-      `/orgs/${MOCK_IDS.acme}/integrations`,
-    ],
-    ["a location change before popstate", `/orgs/${MOCK_IDS.acme}/members`],
-  ])(
-    "Connect GitHub discards the installation URL after %s",
-    async (scenario, path) => {
+      ["leaving Integrations", `/orgs/${MOCK_IDS.acme}/members`],
+      ["switching organizations", `/orgs/${MOCK_IDS.globex}/integrations`],
+      ["leaving and returning", `/orgs/${MOCK_IDS.acme}/integrations`],
+      [
+        "leaving and returning in one render",
+        `/orgs/${MOCK_IDS.acme}/integrations`,
+      ],
+      ["a location change before popstate", `/orgs/${MOCK_IDS.acme}/members`],
+    ].flatMap(([scenario, path]) =>
+      (["success", "error"] as const).map((status) => ({
+        scenario,
+        path,
+        status,
+      })),
+    ),
+  )(
+    "Connect GitHub discards a $status response after $scenario",
+    async ({ scenario, path, status }) => {
       const assigned: string[] = [];
       const original = externalNavigation.assign;
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
       externalNavigation.assign = (url) => assigned.push(url);
       try {
         const { transport, calls } = gatedTransport("CreateGitHubInstallUrl");
@@ -1940,15 +2895,21 @@ describe("integrations", () => {
         }
         expect(window.location.pathname).toBe(path);
 
-        await act(async () => calls[0].settle());
+        const error =
+          status === "error"
+            ? new ConnectError("Request failed", Code.PermissionDenied)
+            : undefined;
+        await act(async () => calls[0].settle(error));
 
         expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-          "success",
+          status,
         );
+        expect(notify).not.toHaveBeenCalled();
         expect(assigned).toHaveLength(0);
         expect(window.location.pathname).toBe(path);
       } finally {
         externalNavigation.assign = original;
+        notify.mockRestore();
       }
     },
   );
@@ -2129,6 +3090,74 @@ describe("GitHub setup callback", () => {
       },
     };
   }
+
+  test("a GitHub organization mismatch requires another explicit choice with the same callback", async () => {
+    const mock = createMockTransport();
+    const github = createClient(GitHubService, mock);
+    const { url } = await github.createGitHubInstallUrl({
+      organizationId: MOCK_IDS.globex,
+    });
+    const state = new URL(url).searchParams.get("state");
+    if (!state) throw new Error("Expected issued state");
+    const linkRequest = rs.fn();
+    let onlyIssuer = false;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === GitHubService.method.linkGitHubInstallation.name) {
+          linkRequest(args[3]);
+        }
+        const response = await mock.unary(method, ...args);
+        if (
+          onlyIssuer &&
+          method.name === OrganizationService.method.listOrganizations.name &&
+          isMessage(response.message, ListOrganizationsResponseSchema)
+        ) {
+          Object.assign(response.message, {
+            organizations: response.message.organizations.filter(
+              (org) => org.organizationId === MOCK_IDS.globex,
+            ),
+          });
+        }
+        return response;
+      },
+    };
+
+    const queryClient = renderConsole(
+      `/github/setup?installation_id=51000001&code=gh_code&state=${encodeURIComponent(state)}`,
+      { transport },
+    );
+    const historyLength = window.history.length;
+    await chooseOrganization("Acme Robotics (owner)");
+    await click(submitButton());
+    expect(
+      await screen.findByText(/Choose the SandRun organization/),
+    ).toBeTruthy();
+    expect(screen.queryByText(restartNotice)).toBeNull();
+    expect(picker().textContent?.trim()).toBe("");
+    expect(submitButton().disabled).toBe(true);
+    expect(window.location.search).toBe("");
+
+    onlyIssuer = true;
+    await refetch(queryClient);
+    expect(linkRequest).toHaveBeenCalledTimes(1);
+    expect(submitButton().disabled).toBe(true);
+
+    await submitToGlobex();
+    expect(await screen.findByText(installationName)).toBeTruthy();
+    expect(window.location.pathname).toBe(integrationsPath);
+    expect(window.history.length).toBe(historyLength);
+    expect(linkRequest.mock.calls).toEqual(
+      [MOCK_IDS.acme, MOCK_IDS.globex].map((organizationId) => [
+        expect.objectContaining({
+          organizationId,
+          githubInstallationId: 51000001n,
+          code: "gh_code",
+          state,
+        }),
+      ]),
+    );
+  });
 
   test("clears a choice that loses eligibility and waits for another choice", async () => {
     const fixture = await setupRefreshFixture();
@@ -2623,6 +3652,74 @@ describe("GitHub setup callback", () => {
 });
 
 describe("runner profiles", () => {
+  test("clears all work list variants only for the organization and transport that deleted the profile", async () => {
+    const transport = createMockTransport();
+    const otherTransport = createMockTransport();
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const methods: readonly DescMethodUnary[] = [
+      WorkService.method.listRequests,
+      WorkService.method.listRunners,
+      DevSessionService.method.listDevSessions,
+    ];
+    const clearedKeys = methods.flatMap((schema) =>
+      [false, true].map((includeEnded) =>
+        createConnectQueryKey({
+          schema,
+          transport,
+          cardinality: "infinite",
+          input: {
+            organizationId: MOCK_IDS.acme,
+            includeEnded,
+            pageSize: PAGE_SIZE,
+            pageToken: "",
+          },
+        }),
+      ),
+    );
+    const retainedKeys = methods.flatMap((schema) => [
+      createConnectQueryKey({
+        schema,
+        transport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.northwind, pageSize: PAGE_SIZE },
+      }),
+      createConnectQueryKey({
+        schema,
+        transport: otherTransport,
+        cardinality: "infinite",
+        input: { organizationId: MOCK_IDS.acme, pageSize: PAGE_SIZE },
+      }),
+    ]);
+    const page = { $typeName: "fixture.Page" };
+    const cached = { pages: [page, page], pageParams: ["", "next-page"] };
+    for (const key of [...clearedKeys, ...retainedKeys]) {
+      queryClient.setQueryData(key, cached);
+    }
+    const profile = (await screen.findByText(/^linux-build · /)).closest("li")!;
+    await click(within(profile).getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^linux-build · /)).toBeNull(),
+    );
+
+    for (const key of clearedKeys) {
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+    for (const key of retainedKeys) {
+      expect(queryClient.getQueryData(key)).toBe(cached);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  });
+
+  const missingIntegration =
+    "You cannot save this profile because its agent integration is missing.";
+
   async function selectProfileOption(
     form: HTMLElement,
     name: string,
@@ -2631,6 +3728,162 @@ describe("runner profiles", () => {
     await click(within(form).getByRole("combobox", { name }));
     await click(await screen.findByRole("option", { name: option }));
   }
+
+  function renderPagedIntegrationProfiles(
+    mode: "codex" | "claude" | "missing",
+  ) {
+    const fixture = pagedProfileIntegrations(
+      createMockTransport({ agentIntegrationPageSize: 1 }),
+      mode,
+    );
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      staleTime: 10_000,
+      transport: fixture.transport,
+    });
+    return fixture;
+  }
+
+  async function editProfile(name: string) {
+    const row = (await screen.findByText(new RegExp(`^${name} · `))).closest(
+      "li",
+    )!;
+    await click(within(row).getByRole("button", { name: "Edit" }));
+    return screen.getByRole("dialog", { name: `Edit ${name}` });
+  }
+
+  async function submitProfileForm(dialog: HTMLElement) {
+    await act(async () => fireEvent.submit(dialog.querySelector("form")!));
+  }
+
+  test("blocks edits until the Codex integration loads, then enforces the queue wait", async () => {
+    await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+      () => [GuestOs.LINUX],
+      async () => {
+        const { updates, pageTokens, continuations } =
+          renderPagedIntegrationProfiles("codex");
+        const dialog = await editProfile("codex-linux");
+        const form = within(dialog);
+        const name = form.getByRole("textbox", { name: "Name" });
+        const wait = form.getByLabelText("Maximum queue wait (minutes)");
+        const save = form.getByRole("button", { name: "Save changes" });
+        await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
+        await type(name, "codex-renamed");
+        await type(wait, "6");
+        expect(save).toHaveProperty("disabled", true);
+        expect(form.queryByText(missingIntegration)).toBeNull();
+        await submitProfileForm(dialog);
+        expect(updates).toHaveLength(0);
+
+        await act(async () => continuations[0]!());
+        await waitFor(() => expect(save).toHaveProperty("disabled", false));
+        expect(name).toHaveProperty("value", "codex-renamed");
+        expect(wait).toHaveProperty("value", "6");
+        await click(save);
+        expect(
+          form.getByText("OpenAI waits at most 5 minutes for an executor."),
+        ).toBeTruthy();
+        expect(updates).toHaveLength(0);
+
+        await type(wait, "5");
+        await click(save);
+        await screen.findByText("codex-renamed · Agent session · Linux");
+        expect(updates).toMatchObject([
+          {
+            runnerProfileId: MOCK_IDS.codexProfile,
+            profile: {
+              name: "codex-renamed",
+              maxQueueWait: durationFromMs(300_000),
+            },
+            updateMask: { paths: ["name"] },
+          },
+        ]);
+      },
+    );
+  });
+
+  test("retains a Claude Code edit through a failed continuation and validates it after retry", async () => {
+    const { updates, pageTokens, continuations } =
+      renderPagedIntegrationProfiles("claude");
+    const dialog = await editProfile("claude-linux");
+    const form = within(dialog);
+    const save = form.getByRole("button", { name: "Save changes" });
+    await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
+    await selectProfileOption(dialog, "Guest OS", "Windows");
+    expect(save).toHaveProperty("disabled", true);
+    await submitProfileForm(dialog);
+    expect(updates).toHaveLength(0);
+
+    await act(async () => continuations[0]!(true));
+    const retry = await form.findByRole("button", { name: "Try again" });
+    expect(save).toHaveProperty("disabled", true);
+    expect(form.queryByText(missingIntegration)).toBeNull();
+    await submitProfileForm(dialog);
+    expect(updates).toHaveLength(0);
+
+    await click(retry);
+    await waitFor(() => expect(pageTokens).toEqual(["", "1", "1"]));
+    expect(save).toHaveProperty("disabled", true);
+    expect(form.queryByText(missingIntegration)).toBeNull();
+    await act(async () => continuations[1]!());
+    await waitFor(() => expect(save).toHaveProperty("disabled", false));
+    expect(
+      form.getByRole("combobox", { name: "Guest OS" }).textContent,
+    ).toContain("Windows");
+    await click(save);
+    expect(
+      form.getByText(
+        "The vendor of this integration does not run on this guest OS.",
+      ),
+    ).toBeTruthy();
+    expect(updates).toHaveLength(0);
+
+    await selectProfileOption(dialog, "Guest OS", "Linux");
+    await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
+    await click(save);
+    await screen.findByText("claude-renamed · Agent session · Linux");
+    expect(updates).toHaveLength(1);
+  });
+
+  test.each(["claude-linux", "linux-build", "windows-dev"])(
+    "saves %s while an unrelated integration page is pending",
+    async (name) => {
+      const { updates, pageTokens, continuations } =
+        renderPagedIntegrationProfiles("codex");
+      const dialog = await editProfile(name);
+      const form = within(dialog);
+      const edited = `${name}-renamed`;
+      await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
+      await type(form.getByRole("textbox", { name: "Name" }), edited);
+      await click(form.getByRole("button", { name: "Save changes" }));
+      await screen.findByText(new RegExp(`^${edited} · `));
+      expect(updates).toHaveLength(1);
+      await act(async () => continuations[0]!());
+    },
+  );
+
+  test("explains a missing saved integration only after a successful final page", async () => {
+    const { updates, pageTokens, continuations } =
+      renderPagedIntegrationProfiles("missing");
+    const dialog = await editProfile("claude-linux");
+    const form = within(dialog);
+    const name = form.getByRole("textbox", { name: "Name" });
+    await type(name, "claude-renamed");
+    await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
+    expect(form.queryByText(missingIntegration)).toBeNull();
+
+    await act(async () => continuations[0]!());
+    expect(await form.findByRole("alert")).toHaveProperty(
+      "textContent",
+      missingIntegration,
+    );
+    expect(name).toHaveProperty("value", "claude-renamed");
+    expect(form.getByRole("button", { name: "Save changes" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await submitProfileForm(dialog);
+    expect(updates).toHaveLength(0);
+  });
 
   test.each(["create", "edit"] as const)(
     "blocks the %s request when no Codex guest OS is verified",
@@ -2976,6 +4229,109 @@ describe("runner profiles", () => {
     },
   );
 
+  test.each([
+    ["create", 10],
+    ["create", 4],
+    ["edit", 0],
+    ["edit", 4],
+  ] as const)(
+    "blocks invalid warm counts on %s and saves the corrected count %i",
+    async (mode, corrected) => {
+      const mock = createMockTransport();
+      const saves: (CreateRunnerProfileRequest | UpdateRunnerProfileRequest)[] =
+        [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            method.name ===
+              RunnerProfileService.method.createRunnerProfile.name ||
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            saves.push(
+              args[3] as
+                CreateRunnerProfileRequest | UpdateRunnerProfileRequest,
+            );
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+      const creating = mode === "create";
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const row = (
+          await screen.findByLabelText("runs-on label of linux-build")
+        ).closest("li")!;
+        await click(within(row).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit linux-build",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await type(form.getByLabelText("Name"), "warm-count-check");
+      }
+      const warmCount = form.getByLabelText<HTMLInputElement>("Warm count");
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+
+      for (const draft of ["1.5", "11", ""]) {
+        await type(warmCount, draft);
+        await act(async () => fireEvent.blur(warmCount));
+        await click(submit);
+
+        expect(warmCount.value).toBe(draft);
+        expect(warmCount.getAttribute("aria-invalid")).toBe("true");
+        expect(form.getByText("Enter a warm count from 0 to 10.")).toBeTruthy();
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        expect(saves).toHaveLength(0);
+      }
+
+      await type(warmCount, String(corrected));
+      await click(submit);
+
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(saves).toHaveLength(1);
+      expect(saves[0]).toMatchObject({
+        profile: { warmCount: corrected },
+        ...(!creating && { updateMask: { paths: ["warm_count"] } }),
+      });
+    },
+  );
+
+  test("shows a subsecond maximum queue wait in the profile row", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) =>
+            profile.runnerProfileId === MOCK_IDS.linuxProfile
+              ? { ...profile, maxQueueWait: durationFromMs(300) }
+              : profile,
+          );
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+    const row = (
+      await screen.findByText("linux-build · GitHub job · Linux")
+    ).closest("li")!;
+    expect(row.textContent).toContain("queue wait at most 300 ms");
+  });
+
   test("follows the token after a full second page to an empty terminal page", async () => {
     const mock = createMockTransport({ runnerProfileCount: 400 });
     const pages: ListRunnerProfilesRequest[] = [];
@@ -3087,6 +4443,147 @@ describe("runner profiles", () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
     const label = await screen.findByLabelText("runs-on label of linux-build");
     expect(label.textContent).toBe("sandrun-linux-build");
+  });
+
+  test.each(["create", "edit"] as const)(
+    "validates the Template ID before %s sends a mutation",
+    async (mode) => {
+      const mock = createMockTransport();
+      const saves: (CreateRunnerProfileRequest | UpdateRunnerProfileRequest)[] =
+        [];
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+        transport: {
+          ...mock,
+          unary(method, ...args) {
+            if (
+              method.name ===
+                RunnerProfileService.method.createRunnerProfile.name ||
+              method.name ===
+                RunnerProfileService.method.updateRunnerProfile.name
+            ) {
+              saves.push(args[3] as (typeof saves)[number]);
+            }
+            return mock.unary(method, ...args);
+          },
+        },
+      });
+
+      const creating = mode === "create";
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const row = (await screen.findByText(/^windows-dev ·/)).closest("li")!;
+        await click(within(row).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit windows-dev",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await type(
+          form.getByRole("textbox", { name: "Name" }),
+          "template-check",
+        );
+        await selectProfileOption(dialog, "Source", "OwnSand template");
+      }
+      const template = form.getByRole("textbox", { name: "Template ID" });
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+      const invalid = "Enter a valid UUID v7 for the template ID.";
+      for (const [value, message] of [
+        ["   ", "Enter the ID of an OwnSand template of this guest OS."],
+        ["not-a-uuid", invalid],
+        ["0193a000-0000-4000-8000-0000000000c9", invalid],
+        ["0193a000-0000-7000-4000-0000000000c9", invalid],
+      ] as const) {
+        await type(template, value);
+        await click(submit);
+        expect(form.getByText(message)).toBeTruthy();
+        expect(template.getAttribute("aria-invalid")).toBe("true");
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        expect(saves).toHaveLength(0);
+      }
+
+      const valid = "0193A000-0000-7000-8000-0000000000C9";
+      await type(template, ` ${valid} `);
+      await click(submit);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(saves).toHaveLength(1);
+      expect(saves[0]?.profile?.source).toEqual({
+        case: "ownsandTemplateId",
+        value: valid,
+      });
+    },
+  );
+
+  test("rejects malformed template sources and stores valid IDs in lowercase", async () => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const organization = { organizationId: MOCK_IDS.acme };
+    const target = { ...organization, runnerProfileId: MOCK_IDS.linuxProfile };
+    const { profile } = await profiles.getRunnerProfile(target);
+    const createProfile = (value: string) =>
+      profiles.createRunnerProfile({
+        ...organization,
+        profile: {
+          ...profile!,
+          name: "template-check",
+          source: { case: "ownsandTemplateId", value },
+        },
+      });
+    const updateProfile = (value: string) =>
+      profiles.updateRunnerProfile({
+        ...target,
+        profile: { source: { case: "ownsandTemplateId", value } },
+        updateMask: { paths: ["source"] },
+      });
+    const list = () => profiles.listRunnerProfiles(organization);
+    const history = () => audit.listAuditEvents(organization);
+    const before = structuredClone(await list());
+    const auditBefore = structuredClone(await history());
+    const valid = "0193A000-0000-7000-8000-0000000000C9";
+
+    for (const save of [createProfile, updateProfile]) {
+      for (const invalid of [
+        "",
+        "not-a-uuid",
+        "0193a000-0000-4000-8000-0000000000c9",
+        "0193a000-0000-7000-4000-0000000000c9",
+        ` ${valid} `,
+      ]) {
+        await expect(save(invalid)).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+          rawMessage: "invalid ownsand_template_id: must be a UUID v7",
+        });
+        expect(await list()).toEqual(before);
+        expect(await history()).toEqual(auditBefore);
+      }
+    }
+
+    const { profile: created } = await createProfile(valid);
+    const { profile: updated } = await updateProfile(valid);
+    const source = { case: "ownsandTemplateId", value: valid.toLowerCase() };
+    expect(created?.source).toEqual(source);
+    expect(updated?.source).toEqual(source);
+    expect((await list()).profiles).toEqual(
+      expect.arrayContaining([created, updated]),
+    );
+    expect((await history()).events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: AuditAction.RUNNER_PROFILE_CREATED,
+          targetId: created?.runnerProfileId,
+        }),
+        expect.objectContaining({
+          action: AuditAction.RUNNER_PROFILE_UPDATED,
+          targetId: target.runnerProfileId,
+        }),
+      ]),
+    );
   });
 
   test("preserves a newer memory and disk save when a stale dialog edits vCPUs", async () => {
@@ -3748,6 +5245,7 @@ describe("overview", () => {
 describe("setup guidance", () => {
   const globexPath = `/orgs/${MOCK_IDS.globex}`;
   const acmePath = `/orgs/${MOCK_IDS.acme}`;
+  const northwindPath = `/orgs/${MOCK_IDS.northwind}`;
 
   async function linkOwnSandAction(route: string) {
     if (route === "") {
@@ -3819,39 +5317,31 @@ describe("setup guidance", () => {
     },
   );
 
-  function linkedSetupTransport(
-    empty: (
-      "ListGitHubInstallations" | "ListAgentIntegrations" | "ListRunnerProfiles"
-    )[],
-    linkState = OwnSandLinkState.ACTIVE,
-  ): Transport {
-    const mock = createMockTransport();
-    const fixture = createRouterTransport((router) => {
-      router.service(OwnSandLinkService, {
-        getOwnSandLink: ({ organizationId }) => ({
-          link: { organizationId, state: linkState },
-        }),
-      });
-      router.service(GitHubService, { listGitHubInstallations: () => ({}) });
-      router.service(AgentIntegrationService, {
-        listAgentIntegrations: () => ({}),
-      });
-      router.service(RunnerProfileService, { listRunnerProfiles: () => ({}) });
-      router.service(WorkService, { listRunners: () => ({}) });
-    });
-    const fixtureMethods = new Set<string>([
-      ...empty,
-      "GetOwnSandLink",
-      "ListRunners",
+  test("asks members to contact an admin when profile creation is next", async () => {
+    const transport = linkedSetupTransport(createMockTransport(), [
+      "ListRunnerProfiles",
     ]);
-    return {
-      ...mock,
-      unary(method, ...args) {
-        const transport = fixtureMethods.has(method.name) ? fixture : mock;
-        return transport.unary(method, ...args);
-      },
-    };
-  }
+    renderConsole(northwindPath, { transport });
+    const checklist = await screen.findByRole("region", {
+      name: "Set up SandRun",
+    });
+    const action = await within(checklist).findByRole("link", {
+      name: "Create a runner profile",
+    });
+
+    await click(action);
+
+    expect(
+      await screen.findByText("Ask an admin to create a runner profile."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Next step: create a runner profile/)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Create a runner profile" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Create runner profile" }),
+    ).toBeNull();
+  });
 
   test.each([
     [
@@ -3871,15 +5361,18 @@ describe("setup guidance", () => {
   ] as const)(
     "shows the next action with link state %s and GitHub connected: %s",
     async (linkState, hasGitHub, actionName, destination) => {
-      const emptyLists: Parameters<typeof linkedSetupTransport>[0] = [
+      const emptyLists: Parameters<typeof linkedSetupTransport>[1] = [
         "ListAgentIntegrations",
         "ListRunnerProfiles",
       ];
       if (!hasGitHub) emptyLists.push("ListGitHubInstallations");
-      const transport = linkedSetupTransport(emptyLists, linkState);
+      const transport = linkedSetupTransport(
+        createMockTransport(),
+        emptyLists,
+        linkState,
+      );
       const client = renderConsole(acmePath, { transport });
       const setupMethods: DescMethodUnary[] = [
-        GitHubService.method.listGitHubInstallations,
         AgentIntegrationService.method.listAgentIntegrations,
         RunnerProfileService.method.listRunnerProfiles,
       ];
@@ -3918,8 +5411,80 @@ describe("setup guidance", () => {
     },
   );
 
+  test.each([
+    { firstState: GitHubInstallationState.SUSPENDED },
+    { firstState: GitHubInstallationState.DELETED, existingProfile: true },
+    { continuation: GitHubInstallationState.DELETED },
+  ])("offers Integrations for inactive installations (%j)", async (options) => {
+    const transport = setupWithGitHubInstallations(
+      createMockTransport(),
+      options,
+    );
+    renderConsole(acmePath, { transport });
+    const actionName = "Connect GitHub or create an agent integration";
+    const checklist = await screen.findByRole("region", {
+      name: "Set up SandRun",
+    });
+    const action = within(checklist).getByRole("link", { name: actionName });
+    expect(action.closest("li")?.getAttribute("data-done")).toBe("false");
+    expect(action.getAttribute("href")).toBe(`${acmePath}/integrations`);
+
+    await click(screen.getByRole("link", { name: "Runners" }));
+    expect(await screen.findByText("No runners match")).toBeTruthy();
+    const emptyAction = await screen.findByRole("link", { name: actionName });
+    expect(emptyAction.getAttribute("href")).toBe(`${acmePath}/integrations`);
+  });
+
+  test("offers a runner profile when an active installation is on a later page", async () => {
+    const transport = setupWithGitHubInstallations(createMockTransport(), {
+      continuation: GitHubInstallationState.ACTIVE,
+    });
+    renderConsole(acmePath, { transport });
+    const action = await screen.findByRole("link", {
+      name: "Create a runner profile",
+    });
+    expect(action.getAttribute("href")).toBe(`${acmePath}/profiles`);
+  });
+
+  test.each([false, true])(
+    "handles a failed GitHub continuation with an agent integration: %s",
+    async (existingAgentIntegration) => {
+      const transport = setupWithGitHubInstallations(createMockTransport(), {
+        continuation: "fail",
+        existingAgentIntegration,
+      });
+      const client = renderConsole(acmePath, { transport });
+      const methodKey = createConnectQueryKey({
+        schema: GitHubService.method.listGitHubInstallations,
+        cardinality: undefined,
+      });
+      await waitFor(() => {
+        const query = client
+          .getQueryCache()
+          .find({ queryKey: methodKey, exact: false });
+        expect(query?.state.status).toBe("error");
+        expect(query?.state.data).toBeUndefined();
+      });
+
+      if (existingAgentIntegration) {
+        const action = await screen.findByRole("link", {
+          name: "Create a runner profile",
+        });
+        expect(action.getAttribute("href")).toBe(`${acmePath}/profiles`);
+      } else {
+        expect(
+          screen.queryByRole("region", { name: "Set up SandRun" }),
+        ).toBeNull();
+        await click(screen.getByRole("link", { name: "Runners" }));
+        expect(
+          await screen.findByText(/Runners start for waiting requests/),
+        ).toBeTruthy();
+      }
+    },
+  );
+
   test("offers a work source when both lists are empty and profiles fail", async () => {
-    const mock = linkedSetupTransport([
+    const mock = linkedSetupTransport(createMockTransport(), [
       "ListGitHubInstallations",
       "ListAgentIntegrations",
     ]);
@@ -3937,7 +5502,9 @@ describe("setup guidance", () => {
   });
 
   test("offers a runner profile when GitHub is connected and agent integrations fail", async () => {
-    const mock = linkedSetupTransport(["ListRunnerProfiles"]);
+    const mock = linkedSetupTransport(createMockTransport(), [
+      "ListRunnerProfiles",
+    ]);
     renderConsole(acmePath, {
       transport: failingTransport(
         "ListAgentIntegrations",
@@ -4440,6 +6007,136 @@ describe("work", () => {
     expect(calls).toHaveLength(1);
   });
 
+  describe("stale request cancellation", () => {
+    const requestPage = `/orgs/${MOCK_IDS.acme}/requests`;
+    const queuedJob = /acme-robotics\/firmware · test \(ubuntu\)/;
+    const rejection = "The request is no longer queued.";
+    const dialog = () =>
+      screen.queryByRole("alertdialog", { name: "Cancel this request?" });
+    const jobRow = () => screen.getByRole("row", { name: queuedJob });
+    const cancelJob = () =>
+      within(jobRow()).queryByRole("button", { name: "Cancel" });
+
+    async function openCancellation(rowName: RegExp) {
+      const row = await screen.findByRole("row", { name: rowName });
+      await click(within(row).getByRole("button", { name: "Cancel" }));
+      return within(
+        await screen.findByRole("alertdialog", {
+          name: "Cancel this request?",
+        }),
+      );
+    }
+
+    async function submitCancellation() {
+      const confirmation = await openCancellation(queuedJob);
+      await click(confirmation.getByRole("button", { name: "Cancel request" }));
+      return confirmation;
+    }
+
+    test.each(["running", "ended", "requeued"] as const)(
+      "retires the rejected queue attempt while refreshing a %s request",
+      async (outcome) => {
+        const fixture = requestCancellationFixture(createMockTransport());
+        renderConsole(requestPage, { transport: fixture.transport });
+
+        await submitCancellation();
+        await act(async () => fixture.completeCancellation(outcome));
+        const message = await screen.findByText(rejection);
+        expect(message.closest('[role="alert"]')).not.toBeNull();
+        await waitFor(() => expect(dialog()).toBeNull());
+        expect(jobRow().textContent).toContain("Queued");
+        expect(cancelJob()).toBeNull();
+        expect(fixture.state.cancellations).toEqual([MOCK_IDS.queuedJob]);
+        await waitFor(() => expect(fixture.state.refreshCalls).toBe(1));
+
+        await act(async () => fixture.completeRefresh());
+        if (outcome === "running") {
+          await waitFor(() =>
+            expect(jobRow().textContent).toContain("Running"),
+          );
+          expect(cancelJob()).toBeNull();
+        } else if (outcome === "ended") {
+          await waitFor(() => {
+            expect(screen.queryByRole("row", { name: queuedJob })).toBeNull();
+          });
+        } else {
+          await waitFor(() => expect(cancelJob()).not.toBeNull());
+        }
+      },
+    );
+
+    test("keeps the stale action hidden when refresh fails, including after returning to Requests", async () => {
+      const fixture = requestCancellationFixture(createMockTransport());
+      renderConsole(requestPage, { transport: fixture.transport });
+      await submitCancellation();
+      await act(async () => {
+        fixture.completeCancellation("running");
+        fixture.completeRefresh(true);
+      });
+
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(retry.hasAttribute("disabled")).toBe(false);
+      expect(cancelJob()).toBeNull();
+      await click(screen.getByRole("link", { name: "Runners" }));
+      await click(screen.getByRole("link", { name: "Requests" }));
+      expect(jobRow().textContent).toContain("Queued");
+      expect(cancelJob()).toBeNull();
+
+      fixture.completeRefresh();
+      await click(await screen.findByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(jobRow().textContent).toContain("Running"));
+      expect(fixture.state.cancellations).toEqual([MOCK_IDS.queuedJob]);
+    });
+
+    test("refreshes after a late rejection and preserves the next confirmation", async () => {
+      const fixture = requestCancellationFixture(createMockTransport());
+      renderConsole(requestPage, { transport: fixture.transport });
+      const first = await submitCancellation();
+      await click(first.getByRole("button", { name: "Cancel" }));
+      const next = await openCancellation(/sess_codex_4711/);
+
+      await act(async () => {
+        fixture.completeCancellation("running");
+        fixture.completeRefresh();
+      });
+      await waitFor(() => expect(jobRow().textContent).toContain("Running"));
+      expect(dialog()).not.toBeNull();
+      expect(screen.queryByText(rejection)).toBeNull();
+
+      await click(next.getByRole("button", { name: "Cancel request" }));
+      expect(fixture.state.cancellations).toEqual([
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedAgent,
+      ]);
+    });
+
+    test("allows a retry after Unavailable and refreshes after success", async () => {
+      const fixture = requestCancellationFixture(createMockTransport());
+      renderConsole(requestPage, { transport: fixture.transport });
+      const confirmation = await submitCancellation();
+      await act(async () => fixture.completeCancellation("unavailable"));
+
+      const retry = confirmation.getByRole("button", {
+        name: "Cancel request",
+      });
+      expect((await confirmation.findByRole("alert")).textContent).toContain(
+        "SandRun is not available right now.",
+      );
+      expect(retry.hasAttribute("disabled")).toBe(false);
+      expect(fixture.state.refreshCalls).toBe(0);
+      await click(retry);
+
+      await waitFor(() => {
+        expect(dialog()).toBeNull();
+        expect(screen.queryByRole("row", { name: queuedJob })).toBeNull();
+      });
+      expect(fixture.state.cancellations).toEqual([
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedJob,
+      ]);
+    });
+  });
+
   describe("request pagination", () => {
     const path = (organizationId: string) => `/orgs/${organizationId}/requests`;
     const request = (number: number, sourceKey = `request-${number}`) => ({
@@ -4523,7 +6220,82 @@ describe("work", () => {
       },
     );
 
-    test("keeps the next token after a duplicate-only page", async () => {
+    test("shows a repeated terminal request at its original position", async () => {
+      const queuedAt = Date.UTC(2026, 0, 1);
+      const { transport, calls } = requestPages((token) =>
+        token === ""
+          ? { requests: firstPage, nextPageToken: "50" }
+          : {
+              requests: [
+                {
+                  ...request(50),
+                  state: RequestState.EXPIRED,
+                  endReason: RequestEndReason.MAX_QUEUE_WAIT,
+                  queuedAt: timestampFromMs(queuedAt),
+                  endedAt: timestampFromMs(queuedAt + 2 * 60_000),
+                },
+              ],
+            },
+      );
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await screen.findByRole("table", { name: "Requests" });
+      await click(
+        screen.getByRole("checkbox", { name: "Show ended requests" }),
+      );
+      await click(await screen.findByRole("button", { name: "Show more" }));
+
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      const boundary = within(
+        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      );
+      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(
+        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+      ).toBeTruthy();
+      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      const queued = within(
+        screen.getByRole("row", { name: /\brequest-49\b/ }),
+      );
+      expect(queued.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+      expect(
+        calls.map(({ pageToken, includeEnded }) => [pageToken, includeEnded]),
+      ).toEqual([
+        ["", false],
+        ["", true],
+        ["50", true],
+      ]);
+    });
+
+    test("passes the opaque continuation to load the last two requests", async () => {
+      const continuation = "cTE6MiwyMDI2LTExLTI4VDAwOjAwOjAwWiw1MA";
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") {
+          return { requests: firstPage, nextPageToken: continuation };
+        }
+        if (token === continuation) {
+          return { requests: [request(51), request(52)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.northwind), { transport });
+
+      const showMore = await screen.findByRole("button", { name: "Show more" });
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+
+      await click(showMore);
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual([
+        "",
+        continuation,
+      ]);
+      expect(sources().slice(-2)).toEqual(["request-51", "request-52"]);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+
+    test("uses the next token after a duplicate-only page to load and retry", async () => {
+      let failContinuation = true;
       const { transport, calls } = requestPages((token) => {
         switch (token) {
           case "":
@@ -4531,6 +6303,13 @@ describe("work", () => {
           case "50":
             return { requests: firstPage, nextPageToken: "100" };
           case "100":
+            if (failContinuation) {
+              failContinuation = false;
+              throw new ConnectError(
+                "Temporarily unavailable",
+                Code.Unavailable,
+              );
+            }
             return { requests: [request(51)] };
           default:
             throw new ConnectError(
@@ -4545,6 +6324,8 @@ describe("work", () => {
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
 
       await click(screen.getByRole("button", { name: "Show more" }));
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      await click(await screen.findByRole("button", { name: "Try again" }));
       expect(sources()).toEqual([
         ...firstPage.map((row) => row.sourceKey),
         "request-51",
@@ -4554,8 +6335,226 @@ describe("work", () => {
         "",
         "50",
         "100",
+        "100",
       ]);
     });
+  });
+
+  test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
+    const { transport, reads, finishRemoval, finishRead } =
+      memberRemovalFixture(createMockTransport, false);
+    const organizationId = MOCK_IDS.acme;
+    const client = renderConsole(`/orgs/${organizationId}/dev-sessions`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const rowName = new RegExp(MEMBER_SESSION_LABEL);
+    const initial = await screen.findByRole("row", { name: rowName });
+    expect(
+      within(initial).getByRole("button", { name: "Delete" }),
+    ).toBeTruthy();
+    expect(reads).toEqual([{ organizationId, includeEnded: false }]);
+
+    const schema = DevSessionService.method.listDevSessions;
+    const input = {
+      organizationId,
+      pageSize: MAX_PAGE_SIZE,
+      includeEnded: true,
+      owner: { case: "ownedByCaller", value: true } as const,
+    };
+    const affected = createConnectQueryKey({
+      schema,
+      input,
+      transport,
+      cardinality: "infinite",
+    });
+    const preserved = [
+      createConnectQueryKey({
+        schema,
+        input: { ...input, organizationId: MOCK_IDS.northwind },
+        transport,
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport: createRouterTransport(() => {}),
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema,
+        input,
+        transport,
+        cardinality: "finite",
+      }),
+      createConnectQueryKey({
+        schema: WorkService.method.listRequests,
+        input: { organizationId },
+        transport,
+        cardinality: "infinite",
+      }),
+    ];
+    const data = {
+      pages: [create(schema.output), create(schema.output)],
+      pageParams: ["", "next"],
+    };
+    client.setQueryData(affected, data);
+    for (const key of preserved) client.setQueryData(key, data);
+
+    await click(screen.getByRole("link", { name: "Members" }));
+    const member = await screen.findByText(REMOVED_MEMBER_ID);
+    const memberRow = within(member.closest("li")!);
+    await click(memberRow.getByRole("button", { name: "Remove" }));
+    const dialog = within(
+      screen.getByRole("alertdialog", {
+        name: `Remove ${REMOVED_MEMBER_ID}?`,
+      }),
+    );
+    await click(dialog.getByRole("button", { name: "Remove member" }));
+    await act(async () => finishRemoval());
+    await waitFor(() =>
+      expect(screen.queryByText(REMOVED_MEMBER_ID)).toBeNull(),
+    );
+
+    expect(client.getQueryData(affected)).toBeUndefined();
+    for (const key of preserved) expect(client.getQueryData(key)).toBe(data);
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    expect(reads).toEqual([
+      { organizationId, includeEnded: false },
+      { organizationId, includeEnded: false },
+    ]);
+    expect(
+      screen.getByRole("status", { name: "Loading dev sessions" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+
+    await act(async () => finishRead(false));
+    await screen.findByRole("row", { name: /msvc build/ });
+    expect(screen.queryByRole("row", { name: rowName })).toBeNull();
+    await click(
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" }),
+    );
+    const ended = within(await screen.findByRole("row", { name: rowName }));
+    expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
+    expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
+    expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  describe("dev session refresh from work", () => {
+    const endedFilter = () =>
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" });
+    const sessionRow = (label: string) =>
+      screen.queryByRole("row", { name: new RegExp(label) });
+    const navigate = (name: string) =>
+      click(screen.getByRole("link", { name }));
+
+    test.each(DEV_SESSION_REFRESH_CASES)(
+      "refreshes both cached session lists after a successful $page action",
+      async (scenario) => {
+        const { transport, reads } = devSessionRefreshFixture(
+          createMockTransport,
+          "success",
+        );
+        // An indefinitely fresh cache can only refetch on return if invalidated.
+        renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, {
+          transport,
+          staleTime: Infinity,
+        });
+        const rowName = new RegExp(scenario.session);
+        const initial = await screen.findByRole("row", { name: rowName });
+        expect(
+          within(initial).getByRole("button", { name: "Delete" }),
+        ).toBeTruthy();
+        await click(endedFilter());
+        await screen.findByRole("row", { name: /compiler check/ });
+        expect(reads).toEqual([false, true]);
+
+        await navigate(scenario.page);
+        const workRow = new RegExp(scenario.workRow);
+        const active = await screen.findByRole("row", { name: workRow });
+        await click(
+          within(active).getByRole("button", { name: scenario.action }),
+        );
+        const dialog = await screen.findByRole("alertdialog", {
+          name: scenario.dialog,
+        });
+        await click(
+          within(dialog).getByRole("button", { name: scenario.confirm }),
+        );
+        await waitFor(() =>
+          expect(screen.queryByRole("row", { name: workRow })).toBeNull(),
+        );
+
+        await navigate("Dev sessions");
+        expect(endedFilter().getAttribute("aria-checked")).toBe("false");
+        await waitFor(() => expect(sessionRow(scenario.session)).toBeNull());
+        expect(reads).toEqual([false, true, false]);
+
+        await click(endedFilter());
+        await waitFor(() => {
+          const ended = within(screen.getByRole("row", { name: rowName }));
+          expect(
+            ended.getByRole("cell", { name: scenario.endedState }),
+          ).toBeTruthy();
+          expect(
+            ended.getByRole("cell", { name: scenario.reason }),
+          ).toBeTruthy();
+          expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
+        });
+        expect(reads).toEqual([false, true, false, true]);
+      },
+    );
+
+    test.each(DEV_SESSION_REFRESH_CASES)(
+      "keeps the error and active session after a rejected $page action",
+      async (scenario) => {
+        const { transport, reads } = devSessionRefreshFixture(
+          createMockTransport,
+          scenario.failureMode,
+        );
+        const queryClient = renderConsole(
+          `/orgs/${MOCK_IDS.acme}/dev-sessions`,
+          {
+            transport,
+            staleTime: Infinity,
+          },
+        );
+        const invalidation = rs.spyOn(queryClient, "invalidateQueries");
+        const rowName = new RegExp(scenario.session);
+        await screen.findByRole("row", { name: rowName });
+
+        await navigate(scenario.page);
+        const active = await screen.findByRole("row", {
+          name: new RegExp(scenario.workRow),
+        });
+        await click(
+          within(active).getByRole("button", { name: scenario.action }),
+        );
+        const dialog = within(
+          await screen.findByRole("alertdialog", { name: scenario.dialog }),
+        );
+        await click(dialog.getByRole("button", { name: scenario.confirm }));
+        expect(await dialog.findByText(scenario.error)).toBeTruthy();
+        expect(
+          dialog
+            .getByRole("button", { name: scenario.confirm })
+            .hasAttribute("disabled"),
+        ).toBe(false);
+        expect(invalidation).not.toHaveBeenCalled();
+
+        await click(dialog.getByRole("button", { name: "Cancel" }));
+        await navigate("Dev sessions");
+        expect(reads).toEqual([false]);
+        await refetch(queryClient);
+        expect(reads).toEqual([false, false]);
+        const session = within(screen.getByRole("row", { name: rowName }));
+        expect(
+          session.getByRole("cell", { name: scenario.activeState }),
+        ).toBeTruthy();
+        expect(session.getByRole("button", { name: "Delete" })).toBeTruthy();
+      },
+    );
   });
 
   test("dev sessions show only metadata and delete actions by role", async () => {
@@ -4601,7 +6600,22 @@ describe("personal API keys", () => {
   });
 });
 
-describe("display name limits", () => {
+describe("display name validation", () => {
+  async function expectControlCharacterError(
+    form: ReturnType<typeof within>,
+    input: HTMLInputElement,
+    submit: HTMLElement,
+  ) {
+    const invalid = "Demo\u0085Team";
+    await type(input, invalid);
+    await click(submit);
+    expect(input.value).toBe(invalid);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      form.getByText("Remove control characters from the name."),
+    ).toBeTruthy();
+  }
+
   const creates = [
     {
       path: `/orgs/${MOCK_IDS.acme}/api-keys`,
@@ -4650,6 +6664,9 @@ describe("display name limits", () => {
             "synthetic-agent-key",
           );
         }
+
+        await expectControlCharacterError(form, input, submit);
+        expect(calls).toHaveLength(0);
 
         const tooLong = ` ${character.repeat(fixture.limit + 1)} `;
         await type(input, tooLong);
@@ -4700,6 +6717,9 @@ describe("display name limits", () => {
         name: "Name",
       });
       const submit = dialog.getByRole("button", { name: "Save changes" });
+
+      await expectControlCharacterError(dialog, input, submit);
+      expect(calls).toHaveLength(0);
 
       const tooLong = ` ${character.repeat(65)} `;
       await type(input, tooLong);
@@ -5031,13 +7051,64 @@ describe("personal API key pages", () => {
   });
 });
 
+describe("organization switcher UUIDs", () => {
+  const members = { name: "Members", level: 1 };
+  const organization = { name: "Organization" };
+
+  function openMembers(organizationId: string) {
+    const path = `/orgs/${organizationId}/members`;
+    renderConsole(path, {
+      transport: caseInsensitiveAcmeTransport(createMockTransport()),
+    });
+    return path;
+  }
+
+  test.each(Object.entries(ACME_UUID_SPELLINGS))(
+    "selects Acme by name from the %s Members URL",
+    async (_spelling, organizationId) => {
+      const path = openMembers(organizationId);
+      await screen.findByRole("heading", members);
+
+      const switcher = await screen.findByRole("combobox", organization);
+      await waitFor(() =>
+        expect(switcher.textContent).toContain("Acme Robotics"),
+      );
+      await click(switcher);
+      const acme = await screen.findByRole("option", {
+        name: "Acme Robotics",
+        selected: true,
+      });
+      expect(acme).toBeTruthy();
+      expect(window.location.pathname).toBe(path);
+    },
+  );
+
+  test("keeps Members active when switching from a mixed-case URL", async () => {
+    openMembers(ACME_UUID_SPELLINGS.mixed);
+    await screen.findByRole("heading", members);
+    await click(await screen.findByRole("combobox", organization));
+    await click(await screen.findByRole("option", { name: "Northwind Labs" }));
+
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.northwind}/members`,
+    );
+    await screen.findByRole("heading", members);
+    expect(
+      (await screen.findByRole("combobox", organization)).textContent,
+    ).toContain("Northwind Labs");
+  });
+});
+
 describe("failed query refreshes", () => {
   const keyPath = `/orgs/${MOCK_IDS.acme}/api-keys`;
   const refreshNotice = /The last refresh failed/;
   const seededKey = /claude-on-laptop/;
 
-  function queryFixture(methodName: string, fixtureNextPage?: string) {
-    const mock = createMockTransport();
+  function queryFixture(
+    methodName: string,
+    fixtureNextPage?: string,
+    mock = createMockTransport(),
+  ) {
     const pageTokens: string[] = [];
     let failure: Error | undefined;
     let failContinuationOnly = false;
@@ -5568,46 +7639,150 @@ describe("failed query refreshes", () => {
     }
   });
 
-  test("keeps the selected runner group after a refresh fails inside the dialog", async () => {
-    const fixture = queryFixture("ListGitHubRunnerGroups");
-    const client = renderConsole(
-      `/orgs/${MOCK_IDS.acme}/integrations`,
-      fixture,
-    );
-    const firstInstallation = within(
-      await screen.findByRole("list", { name: "GitHub installations" }),
-    ).getAllByRole("listitem")[0]!;
-    await click(
-      within(firstInstallation).getByRole("button", {
-        name: "Change runner group",
-      }),
-    );
-    const dialog = screen.getByRole("dialog");
-    const group = await within(dialog).findByRole("combobox", {
-      name: "Runner group",
-    });
+  describe("the runner group picker", () => {
     const selectedGroup = "sandrun-private · selected";
-    expect(group.textContent).toBe("Default (default) · all");
-    await click(group);
-    await click(await screen.findByRole("option", { name: selectedGroup }));
-    expect(group.textContent).toBe(selectedGroup);
+    const defaultGroup = "Default (default) · all";
+    const prompt = "Choose a runner group";
 
-    fixture.fail(new ConnectError("offline", Code.Internal));
-    await refetch(client);
+    async function openGroupDialog(transport: Transport) {
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+        transport,
+      });
+      const installation = within(
+        await screen.findByRole("list", { name: "GitHub installations" }),
+      ).getAllByRole("listitem")[0]!;
+      await click(
+        within(installation).getByRole("button", {
+          name: "Change runner group",
+        }),
+      );
+      const dialog = screen.getByRole("dialog");
+      return {
+        client,
+        dialog,
+        save: within(dialog).getByRole("button", { name: "Save" }),
+        form: dialog.querySelector("form")!,
+        findGroup: () =>
+          within(dialog).findByRole("combobox", { name: "Runner group" }),
+      };
+    }
 
-    await within(dialog).findByText(refreshNotice);
-    expect(within(dialog).getByRole("combobox", { name: "Runner group" })).toBe(
-      group,
-    );
-    expect(group.textContent).toBe(selectedGroup);
-    fixture.fail(undefined);
-    await click(within(dialog).getByRole("button", { name: "Try again" }));
-    expect(screen.getByRole("dialog")).toBe(dialog);
-    expect(within(dialog).queryByText(refreshNotice)).toBeNull();
-    expect(
-      within(dialog).getByRole("combobox", { name: "Runner group" })
-        .textContent,
-    ).toBe(selectedGroup);
+    async function choose(group: HTMLElement, name: string) {
+      await click(group);
+      await click(await screen.findByRole("option", { name }));
+    }
+
+    test("requires a new choice after a successful refresh removes the selected group", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, dialog, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+
+      fixture.setGroups([1n]);
+      await refetch(client);
+
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await click(group);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+
+      fixture.setGroups();
+      await refetch(client);
+      await screen.findByRole("option", { name: selectedGroup });
+      expect(group.textContent).toBe(prompt);
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+
+      await click(screen.getByRole("option", { name: defaultGroup }));
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({
+          organizationId: MOCK_IDS.acme,
+          installationId: MOCK_IDS.installation,
+          githubRunnerGroupId: 1n,
+        }),
+      ]);
+    });
+
+    for (const [scenario, ids] of [
+      ["the saved group is absent", [1n]],
+      ["the list is empty", []],
+    ] as const) {
+      test(`blocks submission when ${scenario} on first load`, async () => {
+        const mock = createMockTransport();
+        await createClient(GitHubService, mock).updateGitHubInstallation({
+          organizationId: MOCK_IDS.acme,
+          installationId: MOCK_IDS.installation,
+          githubRunnerGroupId: 7n,
+        });
+        const fixture = runnerGroupFixture(mock);
+        fixture.setGroups(ids);
+        const { save, form, findGroup } = await openGroupDialog(
+          fixture.transport,
+        );
+
+        expect((await findGroup()).textContent).toBe(prompt);
+        expect((save as HTMLButtonElement).disabled).toBe(true);
+        await act(async () => {
+          fireEvent.submit(form);
+        });
+        expect(fixture.updates).toHaveLength(0);
+      });
+    }
+
+    test("keeps a current selection through a transient failure and a successful retry", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      expect(group.textContent).toBe(defaultGroup);
+      await choose(group, selectedGroup);
+
+      fixture.fail(Code.Internal);
+      await refetch(client);
+
+      await within(dialog).findByText(refreshNotice);
+      expect(await findGroup()).toBe(group);
+      expect(group.textContent).toBe(selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+
+      fixture.fail();
+      await click(within(dialog).getByRole("button", { name: "Try again" }));
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(within(dialog).queryByText(refreshNotice)).toBeNull();
+      expect(group.textContent).toBe(selectedGroup);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+    });
+
+    test("blocks submission when a terminal refresh error hides a cached list", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, dialog, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      await findGroup();
+
+      fixture.fail(Code.PermissionDenied);
+      await refetch(client);
+
+      await within(dialog).findByRole("alert");
+      expect(within(dialog).queryByRole("combobox")).toBeNull();
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      expect(fixture.updates).toHaveLength(0);
+    });
   });
 
   const infiniteLists = [
@@ -5636,7 +7811,16 @@ describe("failed query refreshes", () => {
     });
 
     test(`retries the failed ${route} continuation with its original page token`, async () => {
-      const fixture = queryFixture(method, "50");
+      const mock = createMockTransport();
+      let nextPage = "50";
+      if (route === "audit") {
+        const { events } = await createClient(
+          AuditService,
+          mock,
+        ).listAuditEvents({ organizationId: MOCK_IDS.acme });
+        nextPage = events.at(-1)!.auditEventId;
+      }
+      const fixture = queryFixture(method, nextPage, mock);
       renderConsole(`/orgs/${MOCK_IDS.acme}/${route}`, fixture);
       const list = await screen.findByRole(role, { name });
 
@@ -5653,7 +7837,7 @@ describe("failed query refreshes", () => {
 
       fixture.fail(undefined);
       await click(screen.getByRole("button", { name: "Try again" }));
-      expect(fixture.pageTokens).toEqual(["", "50", "50"]);
+      expect(fixture.pageTokens).toEqual(["", nextPage, nextPage]);
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole(role, { name })).toBe(list);
     });
@@ -5828,10 +8012,11 @@ describe("confirmation dialog requests", () => {
           return transport.unary(method, ...args);
         },
       };
-      renderConsole(path, {
+      const client = renderConsole(path, {
         transport: heldTransport,
         staleTime: Infinity,
       });
+      const reset = rs.spyOn(client, "resetQueries");
       await screen.findByRole("combobox", { name: "Organization" });
       await submitOrganizationAction(label);
 
@@ -5840,6 +8025,7 @@ describe("confirmation dialog requests", () => {
         await act(async () => calls[0].settle());
         await waitFor(() => expect(onListRefresh).toHaveBeenCalled());
         expect(window.location.pathname).toBe("/");
+        if (method === "RemoveMember") expect(reset).not.toHaveBeenCalled();
       } finally {
         await act(async () => releaseList());
       }
@@ -5919,8 +8105,20 @@ describe("confirmation dialog requests", () => {
 });
 
 describe("invitations", () => {
-  function invitationFixture({ failContinuation = false } = {}) {
-    const mock = createMockTransport();
+  function invitationFixture({
+    failContinuation = false,
+    beforeList,
+    revokeError,
+  }: {
+    failContinuation?: boolean;
+    beforeList?: (signal: AbortSignal) => Promise<void> | undefined;
+    revokeError?: ConnectError;
+  } = {}) {
+    // The Members page shows invitations below the roster. These tests page
+    // invitations, not members, and the full Acme roster renders 200 rows
+    // with a role select each, which took more than 5 seconds on loaded CI
+    // runners.
+    const mock = createMockTransport({ fillAcmeRoster: false });
     const client = createClient(MemberService, mock);
     const listRequests: ListInvitationsRequest[] = [];
     const revokeRequests: RevokeInvitationRequest[] = [];
@@ -5928,6 +8126,7 @@ describe("invitations", () => {
       router.service(MemberService, {
         async listInvitations(req, { signal }) {
           listRequests.push(req);
+          await beforeList?.(signal);
           if (failContinuation && req.pageToken !== "") {
             failContinuation = false;
             throw new ConnectError("Continuation failed", Code.Internal);
@@ -5941,6 +8140,7 @@ describe("invitations", () => {
         },
         revokeInvitation(req, { signal }) {
           revokeRequests.push(req);
+          if (revokeError) throw revokeError;
           return client.revokeInvitation(req, { signal });
         },
       });
@@ -6046,6 +8246,110 @@ describe("invitations", () => {
       "",
       "200",
     ]);
+  });
+
+  test("cancels the pending invitation read and refreshes only the exact list after a stale revoke", async () => {
+    let holdNextList = false;
+    let pendingRead: AbortSignal | undefined;
+    const { client, listRequests, revokeRequests, transport } =
+      invitationFixture({
+        beforeList(signal) {
+          if (!holdNextList) return;
+          holdNextList = false;
+          pendingRead = signal;
+          return new Promise<void>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          });
+        },
+      });
+    const organizationId = MOCK_IDS.globex;
+    const { invitation: stale } = await client.createInvitation({
+      organizationId,
+      role: Role.MEMBER,
+    });
+    await client.createInvitation({
+      organizationId,
+      role: Role.ADMIN,
+    });
+    const queryClient = renderConsole(`/orgs/${organizationId}/members`, {
+      transport,
+    });
+    const method = MemberService.method.listInvitations;
+    const input = { organizationId, pageSize: MAX_PAGE_SIZE };
+    const { queryKey } = createQueryOptions(method, input, { transport });
+    const unrelatedKeys = [
+      createQueryOptions(
+        method,
+        { ...input, organizationId: MOCK_IDS.acme },
+        { transport },
+      ).queryKey,
+      createQueryOptions(method, input, { transport: createMockTransport() })
+        .queryKey,
+      createQueryOptions(MemberService.method.listMembers, input, { transport })
+        .queryKey,
+    ];
+    for (const key of unrelatedKeys) queryClient.setQueryData(key, {});
+
+    const list = await screen.findByRole("list", {
+      name: "Pending invitations",
+    });
+    const staleRow = within(list)
+      .getByText(/^Member invitation/)
+      .closest("li")!;
+    await client.revokeInvitation({
+      organizationId,
+      invitationId: stale!.invitationId,
+    });
+    holdNextList = true;
+    void queryClient.refetchQueries({ queryKey, exact: true });
+    await waitFor(() => expect(pendingRead).toBeDefined());
+
+    await click(within(staleRow).getByRole("button", { name: "Revoke" }));
+
+    await waitFor(() => expect(list.contains(staleRow)).toBe(false));
+    expect(pendingRead?.aborted).toBe(true);
+    expect(within(list).getByText(/^Admin invitation/)).toBeTruthy();
+    expect(revokeRequests).toEqual([
+      expect.objectContaining({
+        organizationId,
+        invitationId: stale!.invitationId,
+      }),
+    ]);
+    expect(listRequests).toEqual(
+      Array.from({ length: 3 }, () =>
+        expect.objectContaining({ organizationId, pageToken: "" }),
+      ),
+    );
+    for (const key of unrelatedKeys) {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  });
+
+  test("reports an unavailable revoke without refreshing pending invitations", async () => {
+    const { client, listRequests, revokeRequests, transport } =
+      invitationFixture({
+        revokeError: new ConnectError("Unavailable", Code.Unavailable),
+      });
+    const organizationId = MOCK_IDS.globex;
+    await client.createInvitation({ organizationId, role: Role.MEMBER });
+    renderConsole(`/orgs/${organizationId}/members`, { transport });
+    const list = await screen.findByRole("list", {
+      name: "Pending invitations",
+    });
+    const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+    try {
+      await click(within(list).getByRole("button", { name: "Revoke" }));
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        "SandRun is not available right now. Try again in a moment.",
+      );
+      expect(revokeRequests).toHaveLength(1);
+      expect(listRequests).toHaveLength(1);
+      expect(within(list).getByRole("button", { name: "Revoke" })).toBeTruthy();
+    } finally {
+      notify.mockRestore();
+    }
   });
 
   function holdInvitationAccept(organizationId?: string | null) {
@@ -6221,12 +8525,15 @@ describe("invitations", () => {
     const join = screen.getByRole("button", { name: "Join organization" });
     await click(join);
     expect(
-      screen.getByText("Paste the invitation link or the secret."),
+      screen.getByText("Paste the invitation link or the secret.", visibleText),
     ).toBeTruthy();
 
     await changeInvitationHash("#secret=sri_fixture_a");
     expect(
-      screen.queryByText("Paste the invitation link or the secret."),
+      screen.queryByText(
+        "Paste the invitation link or the secret.",
+        visibleText,
+      ),
     ).toBeNull();
     await click(join);
     expect(await screen.findByText(invalidInvitationNotice)).toBeTruthy();
@@ -6457,6 +8764,8 @@ describe("invitations", () => {
 
 describe("settings", () => {
   const limitPath = "max_dev_sessions_per_user";
+  const limitError =
+    "Enter a whole number of at least 1, or clear the field for no limit.";
 
   async function openLimitForm(initial: number | null) {
     const organizationId = MOCK_IDS.globex;
@@ -6599,6 +8908,49 @@ describe("settings", () => {
     await waitFor(() => expect(save.disabled).toBe(true));
     await act(async () => fireEvent.submit(input.form!));
     expect(calls).toHaveLength(0);
+  });
+
+  test.each([
+    [5, "0"],
+    [5, "1.5"],
+    [1, "0"],
+    [5, "2147483648"],
+  ])("rejects typed %s limit edits of %s", async (stored, invalid) => {
+    const { input, save, calls } = await openLimitForm(stored);
+    await type(input, invalid);
+    expect(save.disabled).toBe(false);
+    await act(async () => fireEvent.blur(input));
+    expect(input.value).toBe(invalid);
+    await act(async () => fireEvent.submit(input.form!));
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(calls).toHaveLength(0);
+
+    await type(input, String(stored));
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    expect(save.disabled).toBe(true);
+    await act(async () => fireEvent.submit(input.form!));
+    expect(calls).toHaveLength(0);
+  });
+
+  test("keeps an invalid draft through a refresh and saves an exact correction", async () => {
+    const { input, save, calls, refetch, settleSave } = await openLimitForm(5);
+    await type(input, "0");
+    await refetch(1);
+    expect(input.value).toBe("0");
+    await act(async () => fireEvent.submit(input.form!));
+    expect(screen.getByText(limitError, visibleText)).toBeTruthy();
+    expect(calls).toHaveLength(0);
+
+    await type(input, "2147483647");
+    expect(screen.queryByText(limitError, visibleText)).toBeNull();
+    await click(save);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].input).toMatchObject({
+      settings: { maxDevSessionsPerUser: 2_147_483_647 },
+      updateMask: { paths: [limitPath] },
+    });
+    await settleSave();
+    expect(save.disabled).toBe(true);
   });
 
   test("saves a draft after a refresh and follows later confirmed limits", async () => {

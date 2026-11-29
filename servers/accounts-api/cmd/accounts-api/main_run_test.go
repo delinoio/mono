@@ -3,36 +3,51 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"strings"
+	"os/exec"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/config"
+	"github.com/delinoio/mono/servers/internal/telemetry"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	collectorpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	"google.golang.org/protobuf/proto"
 )
 
-// setRunEnv sets the configuration that lets run start without external
+const (
+	otelResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
+	otelServiceName        = "OTEL_SERVICE_NAME"
+)
+
+// runEnv returns the configuration that lets run start without external
 // services. The database pool opens lazily and RUN_MIGRATIONS=false skips the
-// migrations, so the unreachable database (port 1 refuses connections) is
-// contacted only by billing work, which these tests must never reach.
-//
-// LOG_LEVEL is set explicitly because run builds its logger from it and the
-// billing_worker_started event is logged at INFO. Without it the test would
-// inherit the parent's LOG_LEVEL, and a warn or error level would drop that
-// event and let the "worker did not start" assertion pass vacuously.
-func setRunEnv(t *testing.T, metricsAddr string) {
-	t.Helper()
-	env := map[string]string{
+// migrations. Empty OpenTelemetry settings keep resource detection and export
+// independent of the test process environment.
+func runEnv(metricsAddr string) map[string]string {
+	return map[string]string{
 		"DATABASE_URL":                 "postgres://accounts@127.0.0.1:1/accounts?connect_timeout=1",
 		"RUN_MIGRATIONS":               "false",
 		"ADDR":                         "127.0.0.1:0",
 		"METRICS_ADDR":                 metricsAddr,
-		config.EnvLogLevel:             "info",
+		config.EnvLogLevel:             "error",
 		"LOGTO_ISSUER":                 "http://127.0.0.1:1/oidc",
 		"LOGTO_MANAGEMENT_ENDPOINT":    "http://127.0.0.1:1",
 		"LOGTO_M2M_CLIENT_ID":          "run-test",
@@ -44,50 +59,56 @@ func setRunEnv(t *testing.T, metricsAddr string) {
 		"PADDLE_WEBHOOK_SECRET":        "pdl_ntfset_run_test",
 		"PADDLE_SUBSCRIPTION_PRICE_ID": "pri_01aaaaaaaaaaaaaaaaaaaaaaaa",
 		"PADDLE_TOP_UP_PRODUCT_ID":     "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
+
+		otelResourceAttributes:           "",
+		otelServiceName:                  "",
+		telemetry.EnvOTLPEndpoint:        "",
+		telemetry.EnvOTLPMetricsEndpoint: "",
+		telemetry.EnvOTLPLogsEndpoint:    "",
 	}
-	for name, value := range env {
+}
+
+func setRunEnv(t *testing.T, metricsAddr string) {
+	t.Helper()
+	for name, value := range runEnv(metricsAddr) {
 		t.Setenv(name, value)
 	}
 }
 
-// captureRunOutput redirects os.Stdout, where run writes its logs, and
-// restores it and the default logger when the test ends. The returned function
-// stops the capture and returns the output.
-func captureRunOutput(t *testing.T) func() string {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	original := os.Stdout
+func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) {
 	originalLogger := slog.Default()
-	os.Stdout = writer
-	var buf bytes.Buffer
-	copied := make(chan struct{})
-	go func() {
-		defer close(copied)
-		_, _ = io.Copy(&buf, reader)
-	}()
-	stopped := false
-	stop := func() string {
-		if !stopped {
-			stopped = true
-			os.Stdout = original
-			slog.SetDefault(originalLogger)
-			_ = writer.Close()
-			<-copied
-			_ = reader.Close()
-		}
-		return buf.String()
+	originalLogWriter, originalLogFlags := log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(originalLogger)
+		log.SetOutput(originalLogWriter)
+		log.SetFlags(originalLogFlags)
+	})
+
+	held := newTestListener(t)
+	setRunEnv(t, held.Addr().String())
+	t.Setenv(otelResourceAttributes, "deployment.environment=qa%ZZ")
+	err := run(func(func() error) <-chan error {
+		t.Fatal("billing worker dispatched with invalid telemetry configuration")
+		return nil
+	})
+	const wantError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
+	if err == nil || err.Error() != wantError {
+		t.Errorf("run error = %v, want %q", err, wantError)
 	}
-	t.Cleanup(func() { stop() })
-	return stop
 }
 
 // TestRunFailsOnMetricsBindErrorBeforeStartingWorker verifies that a metrics
 // listener that cannot be bound fails run before the billing worker starts, so
 // no Paddle call can begin after run has returned.
 func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
+	inheritedResources := map[string]string{
+		otelResourceAttributes: "invalid_fixture_attribute",
+		otelServiceName:        "inherited-accounts-test",
+	}
+	for name, value := range inheritedResources {
+		t.Setenv(name, value)
+	}
+
 	held := newTestListener(t)
 	tests := []struct {
 		name        string
@@ -99,22 +120,276 @@ func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setRunEnv(t, tt.metricsAddr)
-			stopCapture := captureRunOutput(t)
+			assertRunMetricsBindError(t)
+			if got := os.Getenv(otelServiceName); got != "" {
+				t.Errorf("%s = %q inside the fixture; want empty", otelServiceName, got)
+			}
+		})
+		for name, want := range inheritedResources {
+			if got := os.Getenv(name); got != want {
+				t.Errorf("after %s, %s = %q; want %q", tt.name, name, got, want)
+			}
+		}
+	}
+}
 
-			err := run()
-			if err == nil {
-				t.Fatal("run succeeded; want the metrics listen error")
+func TestRunIgnoresInheritedOTLPEndpoints(t *testing.T) {
+	t.Setenv(otelResourceAttributes, "fixture.source=inherited")
+	t.Setenv(otelServiceName, "inherited-accounts-test")
+	held := newTestListener(t)
+	endpoints := []string{
+		telemetry.EnvOTLPEndpoint,
+		telemetry.EnvOTLPMetricsEndpoint,
+		telemetry.EnvOTLPLogsEndpoint,
+	}
+	for _, endpoint := range endpoints {
+		t.Run(endpoint, func(t *testing.T) {
+			var requests atomic.Int64
+			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer collector.Close()
+			for _, name := range endpoints {
+				t.Setenv(name, "")
 			}
-			var opErr *net.OpError
-			if !errors.As(err, &opErr) || opErr.Op != "listen" {
-				t.Fatalf("run error = %v; want a listen error", err)
+			t.Setenv(endpoint, collector.URL)
+
+			t.Run("bind", func(t *testing.T) {
+				setRunEnv(t, held.Addr().String())
+				// Emit the migration-skip log so an enabled log exporter has
+				// a record to flush during shutdown.
+				t.Setenv(config.EnvLogLevel, "info")
+				assertRunMetricsBindError(t)
+			})
+			if got := requests.Load(); got != 0 {
+				t.Errorf("collector received %d requests; want 0", got)
 			}
-			// A worker that was started before the bind logs asynchronously
-			// right after it starts, so give it time to do so.
-			time.Sleep(300 * time.Millisecond)
-			if output := stopCapture(); strings.Contains(output, "billing_worker_started") {
-				t.Fatalf("billing worker started although run failed to bind METRICS_ADDR; output: %s", output)
+			if got := os.Getenv(endpoint); got != collector.URL {
+				t.Errorf("%s = %q after the fixture; want %q", endpoint, got, collector.URL)
 			}
 		})
 	}
+}
+
+func assertRunMetricsBindError(t *testing.T) {
+	t.Helper()
+	originalLogger := slog.Default()
+	originalLogWriter, originalLogFlags := log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(originalLogger)
+		log.SetOutput(originalLogWriter)
+		log.SetFlags(originalLogFlags)
+	})
+
+	dispatches := 0
+	dispatchWorker := func(func() error) <-chan error {
+		dispatches++
+		result := make(chan error, 1)
+		result <- nil
+		return result
+	}
+
+	err := run(dispatchWorker)
+	if err == nil {
+		t.Fatal("run succeeded; want the metrics listen error")
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "listen" {
+		t.Fatalf("run error = %v; want a listen error", err)
+	}
+	if dispatches != 0 {
+		t.Errorf("billing worker dispatches = %d; want 0 after a metrics listen error", dispatches)
+	}
+}
+
+type exitRecord struct {
+	Message string `json:"msg"`
+	Level   string `json:"level"`
+	Error   string `json:"error"`
+}
+
+func TestMainExitLogs(t *testing.T) {
+	const childEnv = "ACCOUNTS_API_TEST_MAIN_EXIT_LOGS"
+	if os.Getenv(childEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
+
+	held := newTestListener(t)
+	addr := held.Addr().String()
+	// Get the native bind error text because it differs between platforms.
+	collision, err := net.Listen("tcp", addr)
+	if err == nil {
+		_ = collision.Close()
+		t.Fatal("second listener bound the occupied address")
+	}
+	bindError := err.Error()
+
+	for _, tc := range []struct {
+		name, addr, level, wantError string
+		configureOTLP, wantExport    bool
+	}{
+		{name: "bind failure", addr: addr, level: "error", wantError: bindError, configureOTLP: true, wantExport: true},
+		{name: "invalid config", addr: addr, level: "bogus", wantError: `LOG_LEVEL must be one of debug, info, warn, error; got "bogus"`, configureOTLP: true},
+		{name: "OTLP disabled", addr: addr, level: "error", wantError: bindError},
+		{name: "clean shutdown", addr: "127.0.0.1:0", level: "info", configureOTLP: true, wantExport: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleanShutdown := tc.wantError == ""
+			if cleanShutdown && runtime.GOOS == "windows" {
+				t.Skip("sending SIGTERM to a subprocess requires POSIX signals")
+			}
+
+			collector := &exitLogCollector{t: t}
+			receiver := httptest.NewServer(collector)
+			defer receiver.Close()
+
+			env := runEnv("")
+			env["ADDR"] = tc.addr
+			env[config.EnvLogLevel] = tc.level
+			if tc.configureOTLP {
+				env[telemetry.EnvOTLPLogsEndpoint] = receiver.URL + "/v1/logs"
+			}
+			env[childEnv] = "1"
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMainExitLogs$")
+			// Use only the fixture environment, so inherited OTEL settings,
+			// proxies, and service credentials cannot affect the subprocess.
+			cmd.Env = make([]string, 0, len(env))
+			for name, value := range env {
+				cmd.Env = append(cmd.Env, name+"="+value)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+
+			var stdoutExits []exitRecord
+			sentSignal := false
+			scanner := bufio.NewScanner(stdout)
+			for scanner.Scan() {
+				var record exitRecord
+				if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+					t.Fatalf("invalid JSON log %q: %v", scanner.Text(), err)
+				}
+				switch record.Message {
+				case "server_exited":
+					stdoutExits = append(stdoutExits, record)
+				case "server_started":
+					if cleanShutdown && !sentSignal {
+						if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+							t.Fatal(err)
+						}
+						sentSignal = true
+					}
+				}
+			}
+			if err := scanner.Err(); err != nil {
+				t.Fatal(err)
+			}
+			err = cmd.Wait()
+			wantStatus := 1
+			var wantExits []exitRecord
+			if cleanShutdown {
+				wantStatus = 0
+				if !sentSignal {
+					t.Error("process did not log server_started before exiting")
+				}
+			} else {
+				wantExits = []exitRecord{{Message: "server_exited", Level: "ERROR", Error: tc.wantError}}
+			}
+			if status := cmd.ProcessState.ExitCode(); status != wantStatus {
+				t.Errorf("exit status = %d, want %d (wait error: %v, stderr: %s)", status, wantStatus, err, &stderr)
+			}
+			if !slices.Equal(stdoutExits, wantExits) {
+				t.Errorf("stdout exit records = %+v, want %+v", stdoutExits, wantExits)
+			}
+
+			collector.mu.Lock()
+			defer collector.mu.Unlock()
+			if tc.wantExport {
+				if !slices.Equal(collector.exits, wantExits) {
+					t.Errorf("OTLP exit records = %+v, want %+v", collector.exits, wantExits)
+				}
+				if cleanShutdown && !collector.sawStartup {
+					t.Error("collector did not receive server_started")
+				}
+			} else if collector.requests != 0 {
+				t.Errorf("OTLP requests = %d, want zero", collector.requests)
+			}
+		})
+	}
+}
+
+type exitLogCollector struct {
+	t *testing.T
+
+	mu         sync.Mutex
+	requests   int
+	exits      []exitRecord
+	sawStartup bool
+}
+
+func (c *exitLogCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requests++
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/logs" {
+		c.t.Errorf("unexpected OTLP request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	body, err := io.ReadAll(r.Body)
+	var req collectorpb.ExportLogsServiceRequest
+	if err == nil {
+		err = proto.Unmarshal(body, &req)
+	}
+	if err != nil {
+		c.t.Errorf("cannot read OTLP request: %v", err)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	for _, resource := range req.GetResourceLogs() {
+		for _, scope := range resource.GetScopeLogs() {
+			for _, record := range scope.GetLogRecords() {
+				switch message := record.GetBody().GetStringValue(); message {
+				case "server_started":
+					c.sawStartup = true
+				case "server_exited":
+					if severity := record.GetSeverityNumber(); severity != logspb.SeverityNumber_SEVERITY_NUMBER_ERROR {
+						c.t.Errorf("OTLP exit severity = %v, want ERROR", severity)
+					}
+					exit := exitRecord{Message: message, Level: record.GetSeverityText()}
+					for _, attr := range record.GetAttributes() {
+						if attr.GetKey() == string(semconv.ExceptionMessageKey) {
+							exit.Error = attr.GetValue().GetStringValue()
+						}
+					}
+					c.exits = append(c.exits, exit)
+				}
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/x-protobuf")
+	w.WriteHeader(http.StatusOK)
 }

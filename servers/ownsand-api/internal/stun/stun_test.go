@@ -5,10 +5,13 @@ package stun
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -74,7 +77,7 @@ func TestLogStatsEmitsNonemptySamples(t *testing.T) {
 }
 
 // A 20-byte STUN header and four bytes per empty attribute fill maxDatagram.
-const maxUnknownRequiredAttributes = (maxDatagram - 20) / 4
+const maxUnknownRequiredAttributes = (maxDatagram - headerSize) / 4
 
 func bindingRequestWithUnknownRequired(count int) *pionstun.Message {
 	setters := []pionstun.Setter{pionstun.TransactionID, pionstun.BindingRequest}
@@ -284,6 +287,57 @@ func (c *fakePacketConn) SetDeadline(time.Time) error      { return nil }
 func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
+func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1024, 4096)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, pc) }()
+		defer func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+
+		plain := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
+		maximum := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: 0x8030, Value: make([]byte, maxDatagram-headerSize-4)})
+		oversized := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: 0x8030, Value: make([]byte, maxDatagram-headerSize)})
+		src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+
+		for i, raw := range [][]byte{
+			plain.Raw[:len(plain.Raw)-1],
+			append(bytes.Clone(plain.Raw), 0),
+			append(bytes.Clone(maximum.Raw), 0),
+			oversized.Raw,
+		} {
+			pc.enqueue(raw, src)
+			synctest.Wait()
+			want := int64(i + 1)
+			requests, responses, limited := s.Stats()
+			if invalid := s.invalid.Load(); requests != want || responses != 0 || limited != 0 || invalid != want {
+				t.Fatalf("%d-byte packet: requests %d, responses %d, limited %d, invalid %d; want %d, 0, 0, %d",
+					len(raw), requests, responses, limited, invalid, want, want)
+			}
+		}
+		if writes := pc.writtenTo(); len(writes) != 0 {
+			t.Fatalf("invalid datagrams produced %d writes", len(writes))
+		}
+
+		pc.enqueue(maximum.Raw, src)
+		pc.enqueue(plain.Raw, src)
+		synctest.Wait()
+		requests, responses, limited := s.Stats()
+		if invalid, writes := s.invalid.Load(), len(pc.writtenTo()); requests != 6 || responses != 2 || limited != 0 || invalid != 4 || writes != 2 {
+			t.Fatalf("requests %d, responses %d, limited %d, invalid %d, writes %d; want 6, 2, 0, 4, 2",
+				requests, responses, limited, invalid, writes)
+		}
+	})
+}
+
 // The byte budget is per source IP: one source that exhausts its budget is
 // dropped, and a different source still gets a response. A single global
 // bucket would drop the second source and fail this test.
@@ -331,15 +385,14 @@ func TestRateLimitPerSource(t *testing.T) {
 	}
 }
 
-// waitForOutcomes polls stats until at least want outcomes (responses plus
-// limited drops) are recorded, or the timeout passes. Request receipt is not a
-// completion signal because the server records the outcome after it counts the
-// request. It returns the last snapshot so callers assert on one consistent sample.
+// waitForOutcomes polls stats until a single sample has at least want requests
+// and at least want outcomes (responses plus limited drops). At the deadline,
+// it returns the last sample so callers can check the exact counts.
 func waitForOutcomes(stats func() (int64, int64, int64), want int64, timeout time.Duration) (req, resp, limited int64) {
 	deadline := time.Now().Add(timeout)
 	for {
 		req, resp, limited = stats()
-		if resp+limited >= want || !time.Now().Before(deadline) {
+		if (req >= want && resp+limited >= want) || !time.Now().Before(deadline) {
 			return req, resp, limited
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -361,10 +414,25 @@ func TestWaitForOutcomes(t *testing.T) {
 	if req != 10 || resp != 6 || limited != 4 || calls != 3 {
 		t.Fatalf("got %d/%d/%d after %d calls", req, resp, limited, calls)
 	}
+
+	samples = [][3]int64{{9, 2, 8}, {10, 2, 8}}
+	calls = 0
+	req, resp, limited = waitForOutcomes(stats, 10, 5*time.Second)
+	if req != 10 || resp != 2 || limited != 8 || calls != 2 {
+		t.Errorf("stale request count: got %d/%d/%d after %d calls, want 10/2/8 after 2 calls", req, resp, limited, calls)
+	}
+
 	// Missing outcomes return the incomplete sample at the deadline.
 	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 10, 5, 4 }, 10, 30*time.Millisecond)
 	if resp+limited != 9 || req != 10 {
 		t.Fatalf("timeout sample %d/%d/%d", req, resp, limited)
+	}
+
+	timeout := 30 * time.Millisecond
+	start := time.Now()
+	req, resp, limited = waitForOutcomes(func() (int64, int64, int64) { return 9, 2, 8 }, 10, timeout)
+	if elapsed := time.Since(start); req != 9 || resp != 2 || limited != 8 || elapsed < timeout {
+		t.Errorf("stale request timeout: got %d/%d/%d after %s, want 9/2/8 after at least %s", req, resp, limited, elapsed, timeout)
 	}
 }
 
@@ -378,9 +446,31 @@ func TestRejectsNonBinding(t *testing.T) {
 	}
 }
 
+func TestRespondRequiresExactDatagramLength(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
+	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
+	for _, tc := range []struct {
+		name    string
+		raw     []byte
+		wantErr bool
+	}{
+		{"exact", req.Raw, false},
+		{"short", req.Raw[:len(req.Raw)-1], true},
+		{"trailing byte", append(bytes.Clone(req.Raw), 0), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := Respond(tc.raw, src)
+			if (err != nil) != tc.wantErr || (resp == nil) != tc.wantErr {
+				t.Fatalf("Respond returned %x, %v, want error: %t", resp, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRejectsReservedHeaderBits(t *testing.T) {
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
-	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
+	// Changing the header would also invalidate a request fingerprint.
+	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest)
 	if resp, err := Respond(req.Raw, src); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
 	} else {
@@ -392,7 +482,7 @@ func TestRejectsReservedHeaderBits(t *testing.T) {
 		}
 	}
 	for _, bits := range []byte{0x40, 0x80, 0xC0} {
-		raw := append([]byte(nil), req.Raw...)
+		raw := bytes.Clone(req.Raw)
 		raw[0] |= bits
 		if resp, err := Respond(raw, src); err == nil || resp != nil {
 			t.Fatalf("bits %#x answered: %v %v", bits, resp, err)
@@ -416,21 +506,110 @@ func TestServeCountsReservedHeaderBitsInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
-	req.Raw[0] |= 0x80
+	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest)
 	if _, err := client.WriteTo(req.Raw, pc.LocalAddr()); err != nil {
 		t.Fatal(err)
 	}
-	_ = client.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if n, _, err := client.ReadFrom(make([]byte, 1500)); err == nil {
-		t.Fatalf("got %d response bytes", n)
+	if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1500)
+	n, _, err := client.ReadFrom(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := &pionstun.Message{Raw: buf[:n]}
+	if err := resp.Decode(); err != nil || resp.Type != pionstun.BindingSuccess || resp.TransactionID != req.TransactionID {
+		t.Fatalf("bad control response %v %v", resp, err)
+	}
+	wantInvalid := s.invalid.Load() + 1
+
+	raw := bytes.Clone(req.Raw)
+	raw[0] |= 0x80
+	if _, err := client.WriteTo(raw, pc.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetReadDeadline(time.Now().Add(300 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := client.ReadFrom(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected read timeout, got %d response bytes, error %v", n, err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for s.invalid.Load() != 1 {
+	for s.invalid.Load() != wantInvalid {
 		if time.Now().After(deadline) {
-			t.Fatalf("invalid = %d, want 1", s.invalid.Load())
+			t.Fatalf("invalid = %d, want %d", s.invalid.Load(), wantInvalid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
+	for name, req := range map[string]*pionstun.Message{
+		"valid fingerprint":   pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint),
+		"omitted fingerprint": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest),
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := Respond(req.Raw, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := &pionstun.Message{Raw: raw}
+			if err := resp.Decode(); err != nil {
+				t.Fatal(err)
+			}
+			var mapped pionstun.XORMappedAddress
+			if err := mapped.GetFrom(resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Type != pionstun.BindingSuccess || resp.TransactionID != req.TransactionID ||
+				!mapped.IP.Equal(src.IP) || mapped.Port != src.Port {
+				t.Fatalf("response %v maps %v, want %v", resp, mapped, src)
+			}
+		})
+	}
+}
+
+func TestRespondRejectsInvalidFingerprints(t *testing.T) {
+	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
+	unknown := pionstun.RawAttribute{Type: 0x0030}
+	mismatched := func(attrs ...pionstun.Setter) []byte {
+		setters := append([]pionstun.Setter{pionstun.TransactionID, pionstun.BindingRequest}, attrs...)
+		req := pionstun.MustBuild(append(setters, pionstun.Fingerprint)...)
+		req.Raw[len(req.Raw)-1] ^= 1
+		return req.Raw
+	}
+
+	// A checksum over the datagram prefix must fail if it differs from
+	// the checksum at the end of the declared STUN message.
+	txID := pionstun.NewTransactionIDSetter([pionstun.TransactionIDSize]byte{1})
+	trailing := pionstun.MustBuild(txID, pionstun.BindingRequest, pionstun.Fingerprint)
+	checksumStart := len(trailing.Raw) - 4
+	binary.BigEndian.PutUint32(trailing.Raw[checksumStart:], pionstun.FingerprintValue(trailing.Raw[:checksumStart]))
+	withTrailingBytes := append(trailing.Raw, make([]byte, 4)...)
+
+	// The checker assumes the fingerprint is last. Use a value that
+	// matches its checksum calculation even though another attribute follows.
+	misplaced := pionstun.MustBuild(txID, pionstun.BindingRequest, pionstun.Fingerprint, unknown)
+	checksumStart = len(misplaced.Raw) - 8
+	binary.BigEndian.PutUint32(misplaced.Raw[checksumStart:], pionstun.FingerprintValue(misplaced.Raw[:checksumStart]))
+
+	for name, raw := range map[string][]byte{
+		"checksum mismatch": mismatched(),
+		"checksum mismatch with unknown required attribute": mismatched(unknown),
+		"malformed": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.RawAttribute{Type: pionstun.AttrFingerprint, Value: []byte{1, 2, 3}}).Raw,
+		"duplicate": pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
+			pionstun.Fingerprint, pionstun.Fingerprint).Raw,
+		"misplaced":                     misplaced.Raw,
+		"checksum using trailing bytes": withTrailingBytes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if raw, err := Respond(raw, src); err == nil || raw != nil {
+				t.Fatalf("Respond returned %d bytes and error %v, want an error and no response", len(raw), err)
+			}
+		})
 	}
 }
 

@@ -157,7 +157,7 @@ type ExecStreamError struct {
 	ExecID       string
 	StdoutOffset int64
 	StderrOffset int64
-	// Started is true when the SDK received the started event.
+	// Started is true when the SDK accepted the started event.
 	Started bool
 	// OutcomeUnknown is true when the server does not know the exec
 	// (AttachDevSessionExec returned not_found) and the SDK cannot tell
@@ -197,6 +197,13 @@ func (e *ExecStreamError) Unwrap() error { return e.Err }
 // A sink that saves a prefix before returning an error can receive that
 // prefix again. To avoid duplicate writes, use atomic chunk writes or track
 // durable bytes by stream and offset.
+//
+// After each successful receive, the SDK checks the caller context before
+// handling the event. If the context has ended, the SDK closes the stream
+// and returns an *ExecStreamError with the last accepted offsets.
+// During recovery, the SDK also discards events received at or after the
+// recovery deadline. An event admitted before the deadline keeps its
+// callback semantics. Command progress clears the deadline for the stream.
 //
 // If the caller context ends while the callback accepts an inferred gap,
 // the stream stops before delivering the chunk that revealed the gap.
@@ -381,19 +388,18 @@ func (o *execOp) receive(ctx context.Context, retryDeadline time.Time) (a execAt
 	streamCtx := ctx
 	var retryTimer *time.Timer
 	if !retryDeadline.IsZero() {
-		remaining := time.Until(retryDeadline)
-		if remaining <= 0 {
+		if !time.Now().Before(retryDeadline) {
 			return execAttempt{expired: true}
 		}
 		var cancel context.CancelFunc
 		streamCtx, cancel = context.WithCancel(ctx)
 		defer cancel()
-		// Stop the timer when the stream makes progress so a recovered
-		// command can remain idle on the same stream.
-		retryTimer = time.AfterFunc(remaining, cancel)
+		retryTimer = time.AfterFunc(time.Until(retryDeadline), cancel)
 		defer func() {
 			retryTimer.Stop()
-			a.expired = !a.progressed && streamCtx.Err() != nil && !connect.IsWireError(a.err)
+			if !a.progressed && streamCtx.Err() != nil && !connect.IsWireError(a.err) {
+				a.expired = true
+			}
 		}()
 	}
 
@@ -406,6 +412,19 @@ func (o *execOp) receive(ctx context.Context, retryDeadline time.Time) (a execAt
 	started, stdout, stderr := o.started, o.stdout, o.stderr
 	var idleSince time.Time
 	for stream.Receive() {
+		if err := ctx.Err(); err != nil {
+			a.eventErr = err
+			return a
+		}
+		if retryTimer != nil && !a.progressed {
+			// A read can succeed after the deadline. Stop the timer before
+			// checking the deadline so it cannot interrupt an admitted event.
+			retryTimer.Stop()
+			if !time.Now().Before(retryDeadline) {
+				a.expired = true
+				return a
+			}
+		}
 		a.received = true
 		ev := stream.event()
 		if !a.progressed && idleSince.IsZero() && (ev.GetKeepalive() != nil || (o.started && ev.GetStarted() != nil)) {
@@ -415,10 +434,10 @@ func (o *execOp) receive(ctx context.Context, retryDeadline time.Time) (a execAt
 		if a.result != nil || a.eventErr != nil {
 			return a
 		}
-		if !a.progressed && (o.started != started || o.stdout > stdout || o.stderr > stderr) {
-			a.progressed = true
-			if retryTimer != nil {
-				retryTimer.Stop()
+		if !a.progressed {
+			a.progressed = o.started != started || o.stdout > stdout || o.stderr > stderr
+			if retryTimer != nil && !a.progressed {
+				retryTimer.Reset(time.Until(retryDeadline))
 			}
 		}
 	}

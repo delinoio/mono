@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -196,6 +197,10 @@ function startLauncher(t, { port, env = {}, pathPrefix } = {}) {
   childEnv.METRICS_ADDR = "";
   delete childEnv.CORS_ORIGINS;
   delete childEnv.WEB_ORIGIN;
+  // Keep the fixture independent of the host's telemetry configuration.
+  for (const name of Object.keys(childEnv)) {
+    if (name.startsWith("OTEL_")) delete childEnv[name];
+  }
   Object.assign(childEnv, env);
   for (const [name, value] of Object.entries(childEnv)) {
     if (value === undefined) delete childEnv[name];
@@ -254,17 +259,33 @@ function fakeGo(t, script) {
   return dir;
 }
 
+// The kernel splits a shebang interpreter path at whitespace. Use sh to pass
+// the Node.js path as one argument, and exec so signal tests keep the child PID.
+function buildNodeFixture(program, nodePath = process.execPath) {
+  const node = `'${nodePath.replaceAll("'", "'\\''")}'`;
+  return `cat > "$out.js" <<'PROGRAM' &&
+${program}PROGRAM
+cat > "$out" <<'LAUNCHER' &&
+#!/bin/sh
+exec ${node} "$0.js" "$@"
+LAUNCHER
+chmod 755 "$out"`;
+}
+
 // A fake `go` whose "build" writes a signal-counting program to the -o path.
 // The program mirrors the server's signal contract: the first SIGINT starts a
-// drain that ends after DrainMs with server_shutdown_completed; a second SIGINT
-// ends it at once without that event. Every SIGINT prints a child_sigint event.
+// drain that ends after DrainMs with server_shutdown_completed in timed mode.
+// Hold mode keeps the drain open until the second SIGINT. In either mode, a
+// second SIGINT ends the drain without a completion event.
 const DrainMs = 1500;
-const countingServer = `#!${process.execPath}
+const countingServer = `
+const mode = process.env.FAKE_MODE;
 let sigints = 0;
 process.on("SIGINT", () => {
   sigints += 1;
   console.log(JSON.stringify({ event: "child_sigint", n: sigints }));
   if (sigints > 1) process.exit(2);
+  if (mode === "hold") return;
   setTimeout(() => {
     console.log(JSON.stringify({ event: "server_shutdown_completed" }));
     process.exit(0);
@@ -279,8 +300,7 @@ function fakeGoBuildingCountingServer(t) {
     t,
     [
       'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      `cat > "$out" <<'PROGRAM'\n${countingServer}PROGRAM`,
-      'chmod 755 "$out"',
+      buildNodeFixture(countingServer),
     ].join("\n"),
   );
 }
@@ -297,6 +317,14 @@ function serverExitError(stdout) {
   assert.ok(record, `missing server_exited record in stdout: ${stdout}`);
   return record.error;
 }
+
+const childSigintCounts = (output) =>
+  output
+    .split("\n")
+    // The fragment after the last newline can still be incomplete.
+    .slice(0, -1)
+    .filter((line) => line.includes('"event":"child_sigint"'))
+    .map((line) => JSON.parse(line).n);
 
 test(
   "skips without DATABASE_URL and starts no build",
@@ -360,21 +388,88 @@ test(
 // A fake `go` whose "build" writes a program that prints the origins it
 // received and exits.
 function fakeGoBuildingEnvPrinter(t) {
-  const program = `#!${process.execPath}
+  const program = `
 console.log(JSON.stringify({ event: "env", cors: process.env.CORS_ORIGINS, web: process.env.WEB_ORIGIN }));
 `;
   return fakeGo(
     t,
     [
       'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      `cat > "$out" <<'PROGRAM'\n${program}PROGRAM`,
-      'chmod 755 "$out"',
+      buildNodeFixture(program),
     ].join("\n"),
   );
 }
 
 const envRecord = (output) =>
   JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
+
+test(
+  "the build and server receive only explicit OpenTelemetry settings",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const inherited = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1",
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://127.0.0.1:1/v1/metrics",
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:1/v1/logs",
+      OTEL_EXPORTER_OTLP_HEADERS: "test=generic",
+      OTEL_EXPORTER_OTLP_METRICS_HEADERS: "test=metrics",
+      OTEL_EXPORTER_OTLP_LOGS_HEADERS: "test=logs",
+      OTEL_RESOURCE_ATTRIBUTES: "invalid_fixture_attribute",
+      OTEL_METRIC_EXPORT_INTERVAL: "100",
+      OTEL_SDK_DISABLED: "true",
+    };
+    const names = Object.keys(inherited);
+    for (const [name, value] of Object.entries(inherited)) {
+      const previous = process.env[name];
+      t.after(() => {
+        if (previous === undefined) delete process.env[name];
+        else process.env[name] = previous;
+      });
+      process.env[name] = value;
+    }
+
+    const probe = `
+const names = ${JSON.stringify(names)};
+const present = Object.fromEntries(names.map((name) => [name, Object.hasOwn(process.env, name)]));
+console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR === "" }));
+`;
+    const pathPrefix = fakeGo(
+      t,
+      [
+        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+        buildNodeFixture(probe),
+        '"$out"',
+      ].join("\n"),
+    );
+    const endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
+    for (const env of [
+      {},
+      {
+        [endpoint]: "http://127.0.0.1:2",
+        OTEL_EXPORTER_OTLP_LOGS_HEADERS: undefined,
+      },
+    ]) {
+      const run = startLauncher(t, { port: await freePort(), env, pathPrefix });
+      assert.equal((await run.exited).code, 0, run.stderr);
+      const expected = {
+        present: Object.fromEntries(
+          names.map((name) => [name, env[name] !== undefined]),
+        ),
+        metricsDisabled: true,
+      };
+      // The fake build runs the probe once and the launcher runs it again.
+      const records = run.stdout
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(records, [expected, expected]);
+    }
+
+    for (const [name, value] of Object.entries(inherited)) {
+      assert.ok(process.env[name] === value, `parent ${name} changed`);
+    }
+  },
+);
 
 test(
   "development origins are the defaults and explicit values win",
@@ -451,6 +546,7 @@ test(
   async (t) => {
     const run = startLauncher(t, {
       port: await freePort(),
+      env: { FAKE_MODE: "timed" },
       pathPrefix: fakeGoBuildingCountingServer(t),
     });
     await waitReady(run);
@@ -475,23 +571,30 @@ test(
   async (t) => {
     const run = startLauncher(t, {
       port: await freePort(),
+      env: { FAKE_MODE: "hold" },
       pathPrefix: fakeGoBuildingCountingServer(t),
     });
     await waitReady(run);
 
-    const started = Date.now();
     process.kill(-run.child.pid, "SIGINT");
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(
+      run,
+      () => {
+        assert.equal(
+          run.child.exitCode ?? run.child.signalCode,
+          null,
+          "launcher exited before the second SIGINT",
+        );
+        return childSigintCounts(run.stdout).includes(1);
+      },
+      "the first child_sigint record",
+    );
     process.kill(-run.child.pid, "SIGINT");
     const { code } = await run.exited;
 
     assert.equal(code, StatusSigint, run.stderr);
-    assert.equal(countEvents(run.stdout, "child_sigint"), 2, run.stdout);
+    assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
     assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
-    assert.ok(
-      Date.now() - started < DrainMs,
-      "the second SIGINT did not end the drain early",
-    );
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
@@ -503,6 +606,11 @@ test(
     const port = await freePort();
     const run = startLauncher(t, { port });
     await waitReady(run);
+    const started = JSON.parse(
+      run.stdout.split("\n").find((line) => line.includes('"server_started"')),
+    );
+    assert.equal(started.otlp_metrics_export, false);
+    assert.equal(started.otlp_logs_export, false);
     const health = await fetch(`http://127.0.0.1:${port}/healthz`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { status: "ok" });
@@ -516,6 +624,22 @@ test(
     assert.match(run.stdout, /"server_shutdown_completed"/);
     await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
+  },
+);
+
+test(
+  "an explicitly set malformed OpenTelemetry resource fails startup",
+  { skip, timeout: Timeout * 2 },
+  async (t) => {
+    const port = await freePort();
+    const run = startLauncher(t, {
+      port,
+      env: { OTEL_RESOURCE_ATTRIBUTES: "invalid_fixture_attribute" },
+    });
+    assert.equal((await run.exited).code, 1, run.stderr);
+    assert.match(serverExitError(run.stdout), /missing value/);
+    assert.doesNotMatch(run.stdout, /"server_started"/);
+    await assertNoListener(port);
   },
 );
 
@@ -630,9 +754,9 @@ test(
   },
 );
 
-// The extensionless build output can run under either Node.js package type.
+// The build output's JavaScript can run under either Node.js package type.
 function executionMarkerProgram(marker) {
-  return `#!${process.execPath}
+  return `
 import("node:fs").then(({ writeFileSync }) => {
   writeFileSync(${JSON.stringify(marker)}, "");
 });
@@ -641,17 +765,21 @@ import("node:fs").then(({ writeFileSync }) => {
 
 for (const type of ["module", "commonjs"]) {
   test(
-    `the fake server writes its execution marker under ${type} scope`,
+    `the build-signal executable writes its marker with a spaced Node.js path under ${type} scope`,
     { skip, timeout: Timeout },
     (t) => {
       const dir = mkdtempSync(join(tmpdir(), "accounts-api-execution-"));
       t.after(() => rmSync(dir, { recursive: true, force: true }));
       const executable = join(dir, "accounts-api");
       const marker = join(dir, "executed");
+      const nodePath = join(dir, "test runner's node");
+      symlinkSync(process.execPath, nodePath);
       writeFileSync(join(dir, "package.json"), JSON.stringify({ type }));
-      writeFileSync(executable, executionMarkerProgram(marker), {
-        mode: 0o755,
-      });
+      const pathPrefix = fakeGo(
+        t,
+        `out="$2"\n${buildNodeFixture(executionMarkerProgram(marker), nodePath)}`,
+      );
+      execFileSync(join(pathPrefix, "go"), ["-o", executable]);
 
       execFileSync(executable);
       assert.ok(existsSync(marker), "the fake server did not write its marker");
@@ -685,8 +813,7 @@ function signalDuringBuildFixture(t, signal) {
     "pid=$!",
     "finish() {",
     "  kill $pid",
-    `  cat > "$out" <<'PROGRAM'\n${program}PROGRAM`,
-    '  chmod 755 "$out" && touch "$BUILD_OK"',
+    `  ${buildNodeFixture(program)} && touch "$BUILD_OK"`,
     "  exit 0",
     "}",
     `trap finish ${signal}`,
@@ -919,19 +1046,20 @@ test(
   },
 );
 
-// The window between the launcher's module-level signal handlers and the start
-// of the build is a few hundred microseconds wide (one `mkdtemp`), so a test
-// cannot hit it by timing. This preload module widens it: it delays `mkdtemp`
-// and announces the delayed call on standard error, which proves the launcher
-// has installed its signal handlers (they are installed before `main` runs).
-const MkdtempDelayMs = 1500;
-const mkdtempDelayPreload = `
+// The launcher installs its signal handlers before calling mkdtemp. Hold that
+// call until the test observes the signal acknowledgement so a delay in the
+// test runner cannot let the build start early.
+const mkdtempHoldPreload = `
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { setTimeout } from "node:timers/promises";
 const mkdtemp = fs.mkdtemp;
 fs.mkdtemp = async (...args) => {
-  console.error(JSON.stringify({ event: "test_mkdtemp_delayed" }));
-  await new Promise((resolve) => setTimeout(resolve, ${MkdtempDelayMs}));
+  console.error(JSON.stringify({ event: "test_mkdtemp_waiting" }));
+  while (!existsSync(process.env.MKDTEMP_RELEASE_FILE)) {
+    await setTimeout(50);
+  }
   return mkdtemp(...args);
 };
 // Propagate the replacement to the named ESM imports of node:fs/promises.
@@ -945,8 +1073,9 @@ test(
     const port = await freePort();
     const supportDir = mkdtempSync(join(tmpdir(), "accounts-api-preload-"));
     t.after(() => rmSync(supportDir, { recursive: true, force: true }));
-    const preload = join(supportDir, "delay-mkdtemp.mjs");
-    writeFileSync(preload, mkdtempDelayPreload);
+    const preload = join(supportDir, "hold-mkdtemp.mjs");
+    const releaseFile = join(supportDir, "release-mkdtemp");
+    writeFileSync(preload, mkdtempHoldPreload);
     const marker = join(supportDir, "go-started");
     // Any invocation of go leaves the marker. It exits non-zero at once so a
     // launcher that wrongly starts the build does not hang the test.
@@ -954,19 +1083,34 @@ test(
       port,
       env: {
         MARKER: marker,
+        MKDTEMP_RELEASE_FILE: releaseFile,
         NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
       },
       pathPrefix: fakeGo(t, ['touch "$MARKER"', "exit 1"].join("\n")),
     });
     await waitFor(
       run,
-      () => countEvents(run.stderr, "test_mkdtemp_delayed") > 0,
-      "the delayed mkdtemp call",
+      () => countEvents(run.stderr, "test_mkdtemp_waiting") > 0,
+      "mkdtemp to wait for release",
     );
 
     // The launcher is waiting for mkdtemp, so there is no child to forward the
     // signal to; the launcher has to act on it before it starts the build.
     process.kill(run.child.pid, "SIGTERM");
+    await waitFor(
+      run,
+      () =>
+        run.stderr
+          .split("\n")
+          .slice(0, -1)
+          .some(
+            (line) =>
+              line.includes('"event":"accounts_api_dev_signal"') &&
+              JSON.parse(line).signal === "SIGTERM",
+          ),
+      "the launcher's SIGTERM acknowledgement",
+    );
+    writeFileSync(releaseFile, "");
     const { code } = await run.exited;
 
     assert.equal(code, StatusSigterm, run.stderr);

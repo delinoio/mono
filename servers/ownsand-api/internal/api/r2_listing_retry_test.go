@@ -50,7 +50,7 @@ func r2RetryControl(t *testing.T, env *testenv.Env, prefix string, pages []r2Lis
 				return
 			}
 			if pageIndex < len(pages) && token == pages[pageIndex].token {
-				_, _ = fmt.Fprint(w, pages[pageIndex].body)
+				_, _ = fmt.Fprint(w, strings.ReplaceAll(pages[pageIndex].body, "{{prefix}}", prefix))
 				return
 			}
 			if pageIndex != len(pages) || token != "" {
@@ -68,7 +68,7 @@ func r2RetryControl(t *testing.T, env *testenv.Env, prefix string, pages []r2Lis
 	t.Cleanup(server.Close)
 	store := &objectstore.R2{Endpoint: server.URL, Bucket: "bucket", AccessKeyID: "fixture", SecretAccessKey: "test", Client: server.Client()}
 	control := api.NewControl(&api.Service{
-		DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, Objects: store,
+		DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, Objects: store, Lease: env.App.Lease,
 		Timing: api.Timing{ExportVerifyPoll: verifyPoll},
 	})
 	return control, func() []string {
@@ -98,6 +98,13 @@ func TestCleanupAndExportVerificationRetryInvalidR2Listings(t *testing.T) {
 				{"next", truncatedPage},
 			},
 		},
+		{
+			name: "missing object size",
+			pages: []r2ListingPage{
+				{"", `<ListBucketResult><Contents><Key>{{prefix}}2</Key><Size>1048576</Size></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`},
+				{"next", `<ListBucketResult><Contents><Key>{{prefix}}1</Key></Contents></ListBucketResult>`},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var failureRequests []string
@@ -105,10 +112,10 @@ func TestCleanupAndExportVerificationRetryInvalidR2Listings(t *testing.T) {
 				failureRequests = append(failureRequests, "list "+page.token)
 			}
 			t.Run("cleanup", func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
 				env := testenv.New(t)
 				org := env.NewOrg("alice")
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
 				if _, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
 					t.Fatal(err)
 				}

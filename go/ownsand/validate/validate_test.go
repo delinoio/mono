@@ -152,7 +152,7 @@ func TestExecIDRequiresLowercase(t *testing.T) {
 	upper := strings.ToUpper(opID)
 	err := ExecID("exec_id", upper)
 	wantInvalid(t, "uppercase", err, "exec_id")
-	if strings.Contains(err.Error(), upper) {
+	if err != nil && strings.Contains(err.Error(), upper) {
 		t.Errorf("error must omit the value: %v", err)
 	}
 	wantInvalid(t, "empty", ExecID("exec_id", ""), "exec_id")
@@ -228,8 +228,9 @@ func TestAttachReadWrite(t *testing.T) {
 }
 
 func TestLabels(t *testing.T) {
+	const acceptedLabelCount = 32
 	labels := map[string]string{}
-	for i := 0; i < MaxLabels; i++ {
+	for i := 0; i < acceptedLabelCount; i++ {
 		labels[strings.Repeat("k", 1+i)] = strings.Repeat("v", MaxLabelValueSize)
 	}
 	labels[strings.Repeat("k", MaxLabelKeySize)] = ""
@@ -408,6 +409,27 @@ func TestDeviceLimitsInput(t *testing.T) {
 	l.VcpuOvercommitPercent = i32(110)
 	_, err = DeviceLimitsInput(l)
 	wantInvalid(t, "overcommit", err, "limits.vcpu_overcommit_percent")
+}
+
+func TestDeviceReplaceLimitsInputPreservingOvercommit(t *testing.T) {
+	t.Parallel()
+	req := &ownsandv1.ReplaceDeviceLimitsRequest{
+		PreserveVcpuOvercommit: true,
+		Limits: &ownsandv1.DeviceLimitsInput{
+			VcpuCount: proto.Int32(0), MemoryMib: proto.Int64(0), DiskGib: proto.Int64(0),
+		},
+	}
+	got, err := ReplaceDeviceLimitsInput(req)
+	if err != nil || !proto.Equal(got, &ownsandv1.DeviceLimits{}) {
+		t.Fatalf("explicit zeros: got %v, %v", got, err)
+	}
+	req.Limits.VcpuOvercommitPercent = proto.Int32(0)
+	_, err = ReplaceDeviceLimitsInput(req)
+	wantInvalid(t, "conflicting percentage", err, "limits.vcpu_overcommit_percent")
+	req.Limits.VcpuOvercommitPercent = nil
+	req.Limits.MemoryMib = proto.Int64(-1)
+	_, err = ReplaceDeviceLimitsInput(req)
+	wantInvalid(t, "negative memory", err, "limits.memory_mib")
 }
 
 func TestDeviceLimits(t *testing.T) {

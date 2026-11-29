@@ -373,8 +373,13 @@ func TestSyncFileSelectionAndIncrementalChanges(t *testing.T) {
 			t.Fatalf("ignored file %s was synced", ignored)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(ds.GetWorkspacePath(), "run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
-		t.Fatalf("executable bit lost: %v %v", info.Mode(), err)
+	runPath := filepath.Join(ds.GetWorkspacePath(), "run.sh")
+	info, err := os.Stat(runPath)
+	if err != nil {
+		t.Fatalf("stat guest script %q: %v", runPath, err)
+	}
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("guest script %q lacks owner execute bit: mode %v", runPath, info.Mode())
 	}
 	if target, err := os.Readlink(filepath.Join(ds.GetWorkspacePath(), "link.go")); err != nil || target != "src/main.go" {
 		t.Fatalf("symbolic link: %q %v", target, err)
@@ -1144,7 +1149,8 @@ func TestSyncManifestLimitGuest(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := c.sync(ctx, SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}, limit)
-			if res != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "guest manifest exceeds the size limit") {
+			if res != nil || connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+				!strings.Contains(err.Error(), "sync guest manifest exceeds the size limit of 200 bytes") {
 				t.Fatalf("oversized guest manifest = %+v, %v", res, err)
 			}
 			if writes, execs := srv.Calls(writeProc), srv.Calls(execProc); writes != 0 || execs != wantExecs {
@@ -1679,6 +1685,9 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			if res != nil || connect.CodeOf(err) != tc.code || !strings.Contains(err.Error(), "pending update") {
 				t.Fatalf("sync with pending update error = %+v, %v", res, err)
 			}
+			if tc.name == "oversized list" && !strings.Contains(err.Error(), "sync pending updates exceed the size limit of 512 bytes") {
+				t.Errorf("oversized guest pending list returned: %v", err)
+			}
 			if got := readGuest(t, ds, "a.txt"); got != "alpha" {
 				t.Fatalf("guest file changed after pending update error: %q", got)
 			}
@@ -1868,7 +1877,7 @@ func TestSyncRetryFileToDirectory(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
 func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
@@ -1878,16 +1887,19 @@ func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}, nil)
 }
 
-func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string)) {
+func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, former, incoming string, makeDirectoryLink func(*testing.T, string, string), configureWorkspace func(*testing.T, string)) {
 	t.Helper()
 	for _, scenario := range []string{"first apply", "manifest write failure", "directory link", "ordinary deletion failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, guestOS)
 			ws := ds.GetWorkspacePath()
+			if configureWorkspace != nil {
+				configureWorkspace(t, ws)
+			}
 			child := incoming + "/nested/new.txt"
 			dir := newRepo(t, map[string]string{former: "old"}, nil, "")
 			p := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
@@ -3125,10 +3137,18 @@ exec "$SANDRUN_TEST_REAL_TAR" "$@"
 	}
 }
 
+// posixGuestOS matches the guest OS to the host tar used by the test server.
+func posixGuestOS() sandrunv1.GuestOs {
+	if runtime.GOOS == "darwin" {
+		return sandrunv1.GuestOs_GUEST_OS_MACOS
+	}
+	return sandrunv1.GuestOs_GUEST_OS_LINUX
+}
+
 func TestDownloadFileAndDirectory(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	ws := ds.GetWorkspacePath()
 	mustWrite := func(p, content string, mode os.FileMode) {
 		t.Helper()
@@ -3227,9 +3247,18 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 
 	// A file over the limit is rejected before it is read.
 	big := filepath.Join(ws, "big.bin")
-	f, _ := os.Create(big)
-	_ = f.Truncate(DownloadFileLimit + 1)
-	f.Close()
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatalf("create oversized download fixture %q: %v", big, err)
+	}
+	truncateErr := f.Truncate(DownloadFileLimit + 1)
+	closeErr := f.Close()
+	if truncateErr != nil {
+		t.Fatalf("truncate oversized download fixture %q: %v", big, truncateErr)
+	}
+	if closeErr != nil {
+		t.Fatalf("close oversized download fixture %q: %v", big, closeErr)
+	}
 	reads := srv.Calls("/delino.sandrun.v1.DevSessionService/ReadDevSessionFile")
 	_, err = c.Download(ctx, DownloadParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "big.bin", LocalPath: filepath.Join(local, "big")})
 	var le *LimitError
@@ -3244,7 +3273,7 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 func TestDownloadHardLinkFallback(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	guest := filepath.Join(ds.GetWorkspacePath(), "out")
 	if err := os.Mkdir(guest, 0o755); err != nil {
 		t.Fatal(err)
@@ -3289,7 +3318,7 @@ func TestDownloadHardLinkFallback(t *testing.T) {
 			download := c.Download
 			if tc.extractor.link != nil {
 				download = func(ctx context.Context, p DownloadParams) (*DownloadResult, error) {
-					return c.download(ctx, p, tc.extractor)
+					return c.download(ctx, p, downloadLimits{file: DownloadFileLimit, total: DownloadTotalLimit}, tc.extractor)
 				}
 			}
 			res, err := download(ctx, params)
@@ -3336,7 +3365,7 @@ func TestDownloadHardLinkFallback(t *testing.T) {
 func TestDownloadBackupCleanup(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	guest := filepath.Join(ds.GetWorkspacePath(), "out")
 	if err := os.Mkdir(guest, 0o755); err != nil {
 		t.Fatal(err)
@@ -3427,7 +3456,7 @@ func TestDownloadBackupCleanup(t *testing.T) {
 func TestDownloadAtFilenameLimit(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, posixGuestOS())
 	ws := ds.GetWorkspacePath()
 	if err := os.Mkdir(filepath.Join(ws, "tree"), 0o755); err != nil {
 		t.Fatal(err)
@@ -3479,15 +3508,15 @@ func TestDownloadAtFilenameLimit(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if res.LocalPath != dest || res.Directory != (tc.guest == "tree") {
+				if res.LocalPath != dest || res.Directory != (tc.guest == "tree") || res.Files != 1 || res.Bytes != 3 {
 					t.Fatalf("download result = %+v", res)
 				}
 				if contents, err := os.ReadFile(filepath.Join(dest, tc.newPath)); err != nil || string(contents) != "new" {
 					t.Fatalf("downloaded content = %q, %v", contents, err)
 				}
-				if tc.oldPath == "old.txt" {
-					if _, err := os.Lstat(filepath.Join(dest, tc.oldPath)); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("old directory entry remains: %v", err)
+				if res.Directory {
+					if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 || entries[0].Name() != tc.newPath {
+						t.Fatalf("destination entries = %v, %v", entries, err)
 					}
 				}
 			}
@@ -3859,7 +3888,7 @@ func TestExtractHardLinkLimits(t *testing.T) {
 	if err := root.WriteFile("source", []byte("too large"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = extractor.copyFile(root, st, "source", "copy")
+	err = extractor.copyFile(t.Context(), root, st, "source", "copy")
 	if !errors.As(err, &limit) || !slices.Equal(limit.Paths, []PathSize{{Path: "copy", Size: 9}}) || st.bytes != 4 {
 		t.Fatalf("fallback per-file limit: error = %v, bytes = %d", err, st.bytes)
 	}

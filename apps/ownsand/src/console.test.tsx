@@ -31,6 +31,7 @@ import {
   BaseImage,
   type DeviceLimitsInput,
   type Resources,
+  Role,
   SandboxState,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
@@ -40,9 +41,14 @@ import {
   type LinkBillingAccountRequest,
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import type { AcceptInvitationRequest } from "@delino/ownsand-protos/v1/member_pb";
+import type {
+  AcceptInvitationRequest,
+  RemoveMemberRequest,
+} from "@delino/ownsand-protos/v1/member_pb";
 import { type Sandbox } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
+  type GetOrganizationResponse,
+  type ListOrganizationsResponse,
   ListOrganizationsResponseSchema,
   OrganizationService,
 } from "@delino/ownsand-protos/v1/organization_pb";
@@ -50,7 +56,11 @@ import {
   ListSnapshotsResponseSchema,
   SnapshotSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { focusManager, QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  type InfiniteData,
+  QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { Console } from "./App.tsx";
 import { createQueryClient, invalidateServices } from "./api.ts";
@@ -96,6 +106,16 @@ import {
 
 /** The seeded Acme invitation, which the mock user cannot accept: already a member. */
 const MOCK_ACME_INVITATION_SECRET = "osi_7f3a_unused";
+
+/**
+ * The timeout of a test that renders a list of more than one page. The
+ * 5-second default is too short for such a list in happy-dom on a busy CI
+ * runner; paged-lists.test.tsx uses the same value.
+ */
+const LONG_LIST_TEST_TIMEOUT_MS = 60_000;
+
+/** Waits for a row of such a list longer than the 1-second findBy default. */
+const LONG_LIST_WAIT = { timeout: 20_000 };
 
 const config = {
   apiOrigin: "https://api.test",
@@ -167,12 +187,16 @@ afterEach(() => {
   cleanup();
   // The toaster and its screen reader announcers are module state outside
   // the rendered tree: a toast or an announcement of one test must not
-  // appear in the document of the next one.
+  // appear in the document of the next one. The UI SDK writes an
+  // announcement 100 ms after the toast, so a test that ends sooner leaves a
+  // pending write. Remove the live regions instead of clearing them: that
+  // write then goes to a detached region, and the next announcement creates
+  // a new one.
   toast.dismiss();
   for (const announcer of document.querySelectorAll(
     "[data-ui-sdk-announcer]",
   )) {
-    announcer.textContent = "";
+    announcer.remove();
   }
 });
 
@@ -1212,7 +1236,10 @@ describe("confirmation dialog requests", () => {
 
   /** Renders the API keys page with the seeded ci-runner key and a newer deploy-bot key. */
   async function renderKeys(transport: Transport, queryClient?: QueryClient) {
-    await createClient(ApiKeyService, transport).createApiKey({
+    const { apiKey } = await createClient(
+      ApiKeyService,
+      transport,
+    ).createApiKey({
       organizationId: MOCK_IDS.acme,
       name: "deploy-bot",
     });
@@ -1221,6 +1248,7 @@ describe("confirmation dialog requests", () => {
       queryClient,
     });
     await screen.findByText(/ci-runner/);
+    return apiKey;
   }
 
   async function openRevokeOf(name: string) {
@@ -1356,18 +1384,55 @@ describe("confirmation dialog requests", () => {
   });
 
   test("Escape and Cancel still dismiss a confirmation that is pending", async () => {
+    const queryClient = createQueryClient();
     const { transport, calls } = gatedRevokeTransport();
-    await renderKeys(transport);
-    const first = await openRevokeOf("ci-runner");
-    await press(confirmButton(first));
-    await pressEscape(first);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    const second = await openRevokeOf("deploy-bot");
-    await press(confirmButton(second));
-    await press(within(second).getByRole("button", { name: "Cancel" }));
-    await settle(60);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(calls.length).toBe(2);
+    const ciRunnerId = await seededApiKeyId(transport);
+    const deployBot = await renderKeys(transport, queryClient);
+    const mutationCache = queryClient.getMutationCache();
+    const statusOf = (apiKeyId: string) =>
+      mutationCache.find({
+        predicate: ({ state }) =>
+          (state.variables as { apiKeyId?: string } | undefined)?.apiKeyId ===
+          apiKeyId,
+      })?.state.status;
+
+    try {
+      const first = await openRevokeOf("ci-runner");
+      await press(confirmButton(first));
+      await waitFor(() => {
+        expect(calls[0]?.apiKeyId).toBe(ciRunnerId);
+        expect(statusOf(calls[0].apiKeyId)).toBe("pending");
+      });
+      await pressEscape(first);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(statusOf(calls[0].apiKeyId)).toBe("pending");
+
+      const second = await openRevokeOf("deploy-bot");
+      await press(confirmButton(second));
+      await waitFor(() => {
+        expect(calls).toHaveLength(2);
+        expect(calls[1].apiKeyId).toBe(deployBot?.apiKeyId);
+        expect(statusOf(calls[1].apiKeyId)).toBe("pending");
+      });
+      await press(within(second).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(statusOf(calls[1].apiKeyId)).toBe("pending");
+    } finally {
+      await act(async () => {
+        for (const call of calls) call.settle();
+      });
+      await waitFor(() => {
+        const mutations = mutationCache.getAll();
+        expect(mutations).toHaveLength(calls.length);
+        for (const mutation of mutations) {
+          expect(mutation.state.status).toBe("success");
+        }
+      });
+    }
+    expect(calls.map(({ apiKeyId }) => apiKeyId)).toEqual([
+      ciRunnerId,
+      deployBot?.apiKeyId,
+    ]);
   });
 });
 
@@ -2963,37 +3028,47 @@ describe("invitations", () => {
     expect(trigger.textContent).toContain("Contoso Research");
   });
 
-  test("lists organizations past the first page of the mock and refreshes them after a membership change", async () => {
-    const mock = createMockTransport();
-    const client = createClient(OrganizationService, mock);
-    // 2 seeded organizations and 200 more fill the first page and leave a
-    // second one.
-    for (let i = 0; i < 200; i++) {
-      await client.createOrganization({ name: `Extra ${i}` });
-    }
-    const { transport, state } = listOrganizationsProbe(mock);
-    renderConsole("/", { transport, queryClient: createQueryClient() });
-    expect(await screen.findByRole("link", { name: /Extra 199/ })).toBeTruthy();
-    expect(state.tokens).toHaveLength(2);
-    expect(state.tokens[0]).toBe("");
-    expect(state.tokens[1]).not.toBe("");
-    // Joining Contoso refreshes the shared list from the first page.
-    await joinContosoFromOrganizations();
-    await settle(100);
-    expect(window.location.pathname).toBe(
-      `/orgs/${MOCK_IDS.contoso}/sandboxes`,
-    );
-    await act(async () => {
-      fireEvent.click(
-        await screen.findByRole("combobox", { name: "Organization" }),
+  test(
+    "lists organizations past the first page of the mock and refreshes them after a membership change",
+    async () => {
+      const mock = createMockTransport();
+      const client = createClient(OrganizationService, mock);
+      // 2 seeded organizations and 200 more fill the first page and leave a
+      // second one.
+      for (let i = 0; i < 200; i++) {
+        await client.createOrganization({ name: `Extra ${i}` });
+      }
+      const { transport, state } = listOrganizationsProbe(mock);
+      renderConsole("/", { transport, queryClient: createQueryClient() });
+      expect(
+        await screen.findByRole("link", { name: /Extra 199/ }, LONG_LIST_WAIT),
+      ).toBeTruthy();
+      expect(state.tokens).toHaveLength(2);
+      expect(state.tokens[0]).toBe("");
+      expect(state.tokens[1]).not.toBe("");
+      // Joining Contoso refreshes the shared list from the first page.
+      await joinContosoFromOrganizations();
+      await settle(100);
+      expect(window.location.pathname).toBe(
+        `/orgs/${MOCK_IDS.contoso}/sandboxes`,
       );
-    });
-    expect(
-      await screen.findByRole("option", { name: "Contoso Research" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Extra 199" })).toBeTruthy();
-    expect(state.tokens.length).toBeGreaterThan(2);
-  });
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("combobox", { name: "Organization" }),
+        );
+      });
+      expect(
+        await screen.findByRole(
+          "option",
+          { name: "Contoso Research" },
+          LONG_LIST_WAIT,
+        ),
+      ).toBeTruthy();
+      expect(screen.getByRole("option", { name: "Extra 199" })).toBeTruthy();
+      expect(state.tokens.length).toBeGreaterThan(2);
+    },
+    LONG_LIST_TEST_TIMEOUT_MS,
+  );
 
   test("refreshes the organizations when an earlier accept succeeds after the user left the page", async () => {
     const { transport, release } = delayedAcceptTransport();
@@ -3564,13 +3639,17 @@ describe("billing settings", () => {
       billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
     };
     const mock = createMockTransport(options);
-    const withoutAcme = createMockTransport({
-      ...options,
-      linkableBillingAccounts: MOCK_BILLING_ACCOUNTS.slice(1),
-    });
     const listMethod = BillingService.method.listLinkableBillingAccounts.name;
     const links: string[] = [];
-    let hideAcme = false;
+    let listTransport = mock;
+    const setAccounts = (
+      linkableBillingAccounts: typeof MOCK_BILLING_ACCOUNTS,
+    ) => {
+      listTransport = createMockTransport({
+        ...options,
+        linkableBillingAccounts,
+      });
+    };
     const { transport, calls } = holdMockTransport([listMethod], undefined, {
       ...mock,
       unary(method, ...rest) {
@@ -3579,8 +3658,7 @@ describe("billing settings", () => {
             (rest[3] as unknown as LinkBillingAccountRequest).billingAccountId,
           );
         }
-        const source =
-          method.name === listMethod && hideAcme ? withoutAcme : mock;
+        const source = method.name === listMethod ? listTransport : mock;
         return source.unary(method, ...rest);
       },
     });
@@ -3590,9 +3668,8 @@ describe("billing settings", () => {
     });
     return {
       links,
-      removeAcme: () => {
-        hideAcme = true;
-      },
+      setAccounts,
+      removeAcme: () => setAccounts(MOCK_BILLING_ACCOUNTS.slice(1)),
       refetch: () => {
         void queryClient.refetchQueries({
           type: "active",
@@ -3618,6 +3695,112 @@ describe("billing settings", () => {
       fireEvent.submit(button.form!);
     });
   }
+
+  test("focuses the first billing account after loading and on cached reopen", async () => {
+    const fixture = renderBillingLink();
+    const dialog = await openLinkDialog();
+    const body = within(dialog);
+    expect(body.queryAllByRole("radio")).toHaveLength(0);
+
+    await fixture.finishListRequest(0);
+    const first = await body.findByRole("radio", {
+      name: /Acme Robotics billing/,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    await act(async () =>
+      fireEvent.click(
+        body.getByRole("radio", { name: /Research lab credits/ }),
+      ),
+    );
+    await act(async () =>
+      fireEvent.click(body.getByRole("button", { name: "Cancel" })),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const reopened = within(await openLinkDialog());
+    expect(document.activeElement).toBe(
+      reopened.getByRole("radio", {
+        name: /Acme Robotics billing/,
+        checked: false,
+      }),
+    );
+  });
+
+  test.each(["Cancel", "Link", "Research lab credits"])(
+    "preserves focus on %s when the billing account name changes",
+    async (name) => {
+      const fixture = renderBillingLink();
+      const body = within(await openLinkDialog());
+      await fixture.finishListRequest(0);
+      const acme = await body.findByRole("radio", {
+        name: /Acme Robotics billing/,
+      });
+      await act(async () => fireEvent.click(acme));
+      const target =
+        name === "Research lab credits"
+          ? body.getByRole("radio", { name: /Research lab credits/ })
+          : body.getByRole("button", { name });
+      await act(async () => target.focus());
+      expect(document.activeElement).toBe(target);
+
+      fixture.setAccounts(
+        MOCK_BILLING_ACCOUNTS.map((account) =>
+          account.billingAccountId === MOCK_IDS.acmeBillingAccount
+            ? { ...account, name: "Renamed billing account" }
+            : account,
+        ),
+      );
+      fixture.refetch();
+      await fixture.finishListRequest(1);
+
+      await body.findByRole("radio", {
+        name: /Renamed billing account/,
+        checked: true,
+      });
+      expect(document.activeElement).toBe(target);
+    },
+  );
+
+  test.each([true, false])(
+    "moves focus when the focused billing account disappears (selection retained: %s)",
+    async (keepSelection) => {
+      const fixture = renderBillingLink();
+      const body = within(await openLinkDialog());
+      await fixture.finishListRequest(0);
+      const acme = await body.findByRole("radio", {
+        name: /Acme Robotics billing/,
+      });
+      const lab = body.getByRole("radio", { name: /Research lab credits/ });
+      await act(async () => {
+        fireEvent.click(keepSelection ? lab : acme);
+        acme.focus();
+      });
+      expect(document.activeElement).toBe(acme);
+
+      fixture.setAccounts([
+        {
+          ...MOCK_BILLING_ACCOUNTS[0]!,
+          billingAccountId: "0193a000-0000-7000-8000-0000000000e0",
+          name: "Replacement account",
+        },
+        MOCK_BILLING_ACCOUNTS[1]!,
+      ]);
+      fixture.refetch();
+      await fixture.finishListRequest(1);
+
+      const first = await body.findByRole("radio", {
+        name: /Replacement account/,
+        checked: false,
+      });
+      expect(
+        body.queryByRole("radio", { name: /Acme Robotics billing/ }),
+      ).toBeNull();
+      expect(lab.getAttribute("aria-checked")).toBe(String(keepSelection));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(keepSelection ? lab : first),
+      );
+    },
+  );
 
   test.each([
     [
@@ -3933,31 +4116,181 @@ describe("leaving and deleting an organization", () => {
     return dialog;
   };
 
-  test("leaving as a member never shows the not-found notice and ends at /", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.northwind}/members`, {
-      transport: slowTransport(),
-      queryClient: createQueryClient(),
-    });
-    const watcher = watchNotice();
-    try {
+  test.each([Role.MEMBER, Role.ADMIN])(
+    "dismisses Leave when the caller with role %s becomes the owner",
+    async (initialRole) => {
+      const organizationId = MOCK_IDS.northwind;
+      const path = `/orgs/${organizationId}/members`;
+      const mock = createMockTransport();
+      const queryClient = createQueryClient();
+      let callerRole = initialRole;
+      const removals: Pick<RemoveMemberRequest, "organizationId" | "userId">[] =
+        [];
+      const refreshPaths: string[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (method.name === "RemoveMember") {
+            const { organizationId, userId } = args[3] as RemoveMemberRequest;
+            removals.push({ organizationId, userId });
+          }
+          if (method.name === "ListOrganizations" && removals.length > 0) {
+            refreshPaths.push(window.location.pathname);
+          }
+          const response = await mock.unary(method, ...args);
+          if (method.name !== "GetOrganization") return response;
+          const { organization } = response.message as GetOrganizationResponse;
+          if (organization?.organizationId !== organizationId) return response;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, callerRole },
+            },
+          };
+        },
+      };
+      const refetchRole = async (role: Role) => {
+        callerRole = role;
+        await act(async () => {
+          await queryClient.refetchQueries({
+            queryKey: createConnectQueryKey({
+              schema: OrganizationService.method.getOrganization,
+              input: { organizationId },
+              cardinality: "finite",
+            }),
+          });
+        });
+      };
+
+      renderConsole(path, { transport, queryClient });
+      const leave = { name: "Leave organization" };
       await act(async () => {
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Leave organization" }),
-        );
+        fireEvent.click(await screen.findByRole("button", leave));
       });
+      await screen.findByRole("alertdialog", {
+        name: "Leave this organization?",
+      });
+
+      await refetchRole(Role.OWNER);
+      await screen.findByText("· Owner");
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("alertdialog", {
+            name: "Leave this organization?",
+          }),
+        ).toBeNull();
+        expect(screen.queryByRole("button", leave)).toBeNull();
+      });
+      expect(
+        screen.getByRole("heading", { name: "Members", level: 1 }),
+      ).toBeTruthy();
+      expect(window.location.pathname).toBe(path);
+      expect(removals).toEqual([]);
+
+      await refetchRole(Role.ADMIN);
+      const opener = await screen.findByRole("button", leave);
+      expect(
+        screen.queryByRole("alertdialog", { name: "Leave this organization?" }),
+      ).toBeNull();
+      await act(async () => fireEvent.click(opener));
       await confirmIn("Leave organization");
-      await settle(400);
-    } finally {
-      watcher.stop();
-    }
-    expect(watcher.seen.notice).toBe(false);
-    expect(window.location.pathname).toBe("/");
-    expect(
-      await screen.findByRole("link", { name: /Acme Robotics/ }),
-    ).toBeTruthy();
-    // The organization list was refetched after the navigation.
-    expect(screen.queryByRole("link", { name: /Northwind Labs/ })).toBeNull();
-  });
+
+      await waitFor(() => expect(refreshPaths).toContain("/"));
+      expect(refreshPaths.every((refreshPath) => refreshPath === "/")).toBe(
+        true,
+      );
+      expect(window.location.pathname).toBe("/");
+      expect(removals).toEqual([{ organizationId, userId: MOCK_USER }]);
+    },
+  );
+
+  test.each([
+    {
+      scenario: "leaving as a member",
+      path: `/orgs/${MOCK_IDS.northwind}/members`,
+      action: "Leave organization",
+      removedLink: { name: /Northwind Labs/ },
+      survivingLink: { name: /Acme Robotics/ },
+    },
+    {
+      scenario: "deleting as the owner",
+      path: `/orgs/${MOCK_IDS.acme}/settings`,
+      action: "Delete organization",
+      removedLink: { name: /Acme Robotics/ },
+      survivingLink: { name: /Northwind Labs/ },
+    },
+  ])(
+    "$scenario never shows the not-found notice and ends at /",
+    async ({ path, action, removedLink, survivingLink }) => {
+      const listMethod = OrganizationService.method.listOrganizations;
+      const queryKey = createConnectQueryKey({
+        schema: listMethod,
+        cardinality: "infinite",
+      });
+      const queryClient = createQueryClient();
+      let holdList = true;
+      const { transport, calls } = holdMockTransport(
+        [listMethod.name],
+        () => holdList,
+      );
+      const releaseList = () =>
+        act(async () => {
+          holdList = false;
+          for (const call of calls.ListOrganizations ?? []) call.settle();
+        });
+      const watcher = watchNotice();
+
+      try {
+        renderConsole(path, { transport, queryClient });
+        await waitFor(() => expect(calls.ListOrganizations).toHaveLength(1));
+        await act(async () => calls.ListOrganizations[0]!.settle());
+        await waitFor(() => {
+          const cachedList = queryClient
+            .getQueryCache()
+            .find<InfiniteData<ListOrganizationsResponse>>({
+              queryKey,
+              exact: false,
+            })?.state.data;
+          expect(
+            cachedList?.pages.flatMap((page) =>
+              page.organizations.map(
+                (organization) => organization.organizationId,
+              ),
+            ),
+          ).toEqual(
+            expect.arrayContaining([MOCK_IDS.acme, MOCK_IDS.northwind]),
+          );
+        });
+
+        const opener = await screen.findByRole("button", { name: action });
+        await act(async () => fireEvent.click(opener));
+        expect(calls.ListOrganizations).toHaveLength(1);
+        await confirmIn(action);
+
+        const listRole = { name: "Your organizations" };
+        // The route change can cancel and restart the refresh. Keep all
+        // follow-up calls held until the destination renders the cached list.
+        await waitFor(() => {
+          expect(calls.ListOrganizations.length).toBeGreaterThan(1);
+          expect(window.location.pathname).toBe("/");
+          const list = within(screen.getByRole("list", listRole));
+          expect(list.getByRole("link", removedLink)).toBeTruthy();
+        });
+        await releaseList();
+
+        await waitFor(() => {
+          const list = within(screen.getByRole("list", listRole));
+          expect(list.getByRole("link", survivingLink)).toBeTruthy();
+          expect(list.queryByRole("link", removedLink)).toBeNull();
+        });
+        expect(watcher.seen.notice).toBe(false);
+      } finally {
+        watcher.stop();
+        await releaseList();
+      }
+    },
+  );
 
   test("leaving as an admin never shows the not-found notice and ends at /", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/members`, {
@@ -3979,31 +4312,6 @@ describe("leaving and deleting an organization", () => {
     }
     expect(watcher.seen.notice).toBe(false);
     expect(window.location.pathname).toBe("/");
-  });
-
-  test("deleting as the owner never shows the not-found notice and ends at /", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
-      transport: slowTransport(),
-      queryClient: createQueryClient(),
-    });
-    const watcher = watchNotice();
-    try {
-      await act(async () => {
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Delete organization" }),
-        );
-      });
-      await confirmIn("Delete organization");
-      await settle(400);
-    } finally {
-      watcher.stop();
-    }
-    expect(watcher.seen.notice).toBe(false);
-    expect(window.location.pathname).toBe("/");
-    expect(
-      await screen.findByRole("link", { name: /Northwind Labs/ }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
   });
 
   test("a failed leave shows the error in the dialog and keeps the path", async () => {

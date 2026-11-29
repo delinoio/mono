@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
 import { getEventListeners } from "node:events";
-import { fileURLToPath } from "node:url";
+import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rstest, test } from "@rstest/core";
@@ -331,20 +330,84 @@ describe("organization", () => {
   });
 });
 
-test("direct relay opening failures are safe before the first read", () => {
-  const fixture = fileURLToPath(
-    new URL("./testing/relay-opening-rejection.ts", import.meta.url),
-  );
-  execFileSync(
-    process.execPath,
-    [
-      "--unhandled-rejections=strict",
-      "--experimental-transform-types",
-      "--test",
-      fixture,
-    ],
-    { timeout: 10_000 },
-  );
+describe("direct relay opening failures are safe before the first read", () => {
+  // Connect starts a relay stream when the method is called and first awaits
+  // it on the first read, so an opening failure must not surface as an
+  // unhandled rejection while no reader exists yet. The body runs with an
+  // unhandledRejection listener; Node reports an unhandled rejection after a
+  // macrotask turn, so wait for one before the listener is removed.
+  async function expectNoUnhandled(body: () => Promise<void>) {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await body();
+      await nextMacrotask();
+      await nextMacrotask();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+  }
+
+  const methods = ["exec", "attachExec", "readFile"] as const;
+
+  for (const method of methods) {
+    test(`${method}: missing organization fails locally on a delayed read`, async () => {
+      await expectNoUnhandled(async () => {
+        const { api, client } = setup({ organizationId: undefined });
+        const request = { sandboxId: SANDBOX };
+        client.relay[method](request);
+        const delayed = client.relay[method](request)[Symbol.asyncIterator]();
+        await nextMacrotask();
+
+        const error = await delayed.next().then(
+          () => undefined,
+          (e) => e,
+        );
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error.code).toBe(Code.InvalidArgument);
+        expect(error.message).toContain("needs an organization");
+        expect(api.fetchedUrls).toHaveLength(0);
+      });
+    });
+
+    test(`${method}: a delayed read gets the same fetch error as an immediate read`, async () => {
+      await expectNoUnhandled(async () => {
+        const cause = new TypeError("fetch failed before response headers");
+        let fetchCalls = 0;
+        const { client } = setup({
+          fetch: async () => {
+            fetchCalls++;
+            throw cause;
+          },
+        });
+        const request = { sandboxId: SANDBOX };
+        const open = () =>
+          client.relay[method](request)[Symbol.asyncIterator]();
+        const immediateError: unknown = await open()
+          .next()
+          .catch((e) => e);
+        expect(immediateError).toBeInstanceOf(ConnectError);
+        const immediate = immediateError as ConnectError;
+        expect(immediate.cause).toBe(cause);
+
+        open();
+        const delayed = open();
+        await nextMacrotask();
+        expect(fetchCalls).toBe(3);
+
+        const error = await delayed.next().then(
+          () => undefined,
+          (e) => e,
+        );
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error.code).toBe(immediate.code);
+        expect(error.rawMessage).toBe(immediate.rawMessage);
+        expect(error.cause).toBe(cause);
+      });
+    });
+  }
 });
 
 describe("credentials", () => {
@@ -535,6 +598,7 @@ describe("credentials", () => {
       expect(error.cause).toBe(reason);
       resolveToken("late-token");
       await h.clock.settle();
+      expect(h.api.fetchedUrls).toHaveLength(0);
       expect(h.api.calls).toHaveLength(0);
       expect(getEventListeners(abort.signal, "abort")).toHaveLength(before);
     });
@@ -915,6 +979,68 @@ describe("credentials", () => {
 });
 
 describe("createSandbox", () => {
+  const snapshotId = "0192f4b6-7c3a-7def-8abc-0123456789ac";
+  const templateId = "0192f4b6-7c3a-7def-8abc-0123456789ad";
+  const baseImage = BaseImage.LINUX;
+
+  // @ts-expect-error A source cannot define both a base image and a snapshot.
+  const literalConflict: CreateSandboxInput["source"] = {
+    baseImage,
+    snapshotId,
+  };
+  const templateSource = { templateId };
+  const snapshotSource = { snapshotId };
+  // @ts-expect-error Spreading two sources still defines two selectors.
+  const spreadConflict: CreateSandboxInput["source"] = {
+    ...templateSource,
+    ...snapshotSource,
+  };
+
+  test.each([
+    ["no source", undefined],
+    ["an empty source", {}],
+    ["only an undefined selector", { baseImage: undefined }],
+    ["a base image and a snapshot", literalConflict],
+    ["a base image and a template", { baseImage, templateId }],
+    ["a snapshot and a template", spreadConflict],
+    ["all three selectors", { baseImage, snapshotId, templateId }],
+  ])("rejects %s before the request", async (_name, source) => {
+    const h = setup();
+    const failure = h.client.createSandbox({ ...validCreate, source } as never);
+    await expect(failure).rejects.toBeInstanceOf(OwnSandValidationError);
+    await expect(failure).rejects.toMatchObject({
+      field: "source",
+      message:
+        "source must define exactly one of baseImage, snapshotId or templateId",
+    });
+    expect(h.api.calls).toHaveLength(0);
+  });
+
+  test.each([
+    [{ baseImage }, { case: "baseImage", value: baseImage }],
+    [{ snapshotId }, { case: "snapshotId", value: snapshotId }],
+    [{ templateId }, { case: "templateId", value: templateId }],
+    [
+      { baseImage: undefined, snapshotId },
+      { case: "snapshotId", value: snapshotId },
+    ],
+  ] as const)(
+    "sends source %j as the matching oneof",
+    async (source, oneof) => {
+      const h = setup();
+      h.api.unary(SandboxService, "CreateSandbox", (request) => {
+        expect(request.source?.source).toEqual(oneof);
+        return {
+          sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+        };
+      });
+      const sandbox = await h.client.createSandbox({ ...validCreate, source });
+      expect(sandbox.sandboxId).toBe(SANDBOX);
+      expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+      sandbox.close();
+    },
+  );
+
   test.each([
     ["a missing idle TTL", { idleTtl: undefined }, "idle_ttl"],
     ["a missing max TTL", { maxTtl: undefined }, "max_ttl"],
@@ -1385,6 +1511,7 @@ describe("createSandbox", () => {
         .catch((e) => e);
       expect(error).toBeInstanceOf(ConnectError);
       expect(error.code).toBe(Code.ResourceExhausted);
+      expect(h.clock.now()).toBe(0);
       expect(times).toEqual([0]);
     });
 

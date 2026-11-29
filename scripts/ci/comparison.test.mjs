@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,21 +95,105 @@ const noChecks = {
   workflows: false,
 };
 
-test("comparison events are the CI.yml triggers", () => {
-  assert.deepEqual(Object.values(ComparisonEvent), [
-    "pull_request",
-    "push",
-    "workflow_dispatch",
-    "schedule",
-  ]);
-  const workflow = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  const triggers = workflow.slice(
-    workflow.indexOf("\non:\n") + 1,
-    workflow.indexOf("\npermissions:"),
+// Read the workflow's block mapping and keep duplicate event keys.
+function assertWorkflowEvents(workflow) {
+  const lines = workflow
+    .split(/\r?\n/u)
+    .filter((line) => !/^\s*(?:#|$)/u.test(line));
+  const onHeader = /^(["']?)on\1:(?=$|[ \t])/u;
+  const headers = lines.filter((line) => onHeader.test(line));
+  assert.equal(headers.length, 1, "Expected one top-level CI on block");
+  const header = headers[0];
+  assert.match(
+    header.replace(onHeader, ""),
+    /^(?:[ \t]+(?:#.*)?)?$/u,
+    "Expected CI on to use a block mapping",
   );
-  for (const event of Object.values(ComparisonEvent)) {
-    assert.match(triggers, new RegExp(`^  ${event}:`, "mu"), event);
+
+  const blockStart = lines.indexOf(header) + 1;
+  const indent = lines[blockStart]?.match(/^ +(?=\S)/u)?.[0].length;
+  assert.ok(indent, "Expected an indented CI event key");
+
+  // The first event sets the indentation of the direct children of on.
+  const events = [];
+  for (const line of lines.slice(blockStart)) {
+    if (!/^\s/u.test(line)) break;
+    const lineIndent = line.match(/^ */u)[0].length;
+    assert.ok(lineIndent >= indent, `Invalid CI on block indentation: ${line}`);
+    if (lineIndent > indent) continue;
+
+    const key = /^(["']?)([\w-]+)\1:(?=$|[ \t])/u.exec(line.slice(indent));
+    assert.ok(key, `Cannot read CI event key: ${line}`);
+    events.push(key[2]);
   }
+  assert.deepEqual(events.sort(), Object.values(ComparisonEvent).sort());
+}
+
+test("comparison events are the CI.yml triggers", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  assertWorkflowEvents(workflow);
+});
+
+test("the trigger check ignores event order, nested settings, and comments", () => {
+  const workflow = `name: CI
+on: # Workflow triggers
+  schedule:
+    - cron: "0 18 * * *"
+
+  # merge_group:
+  workflow_dispatch:
+    inputs:
+      base:
+        type: string
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  merge_group:
+`;
+  assertWorkflowEvents(workflow);
+});
+
+test("the trigger check rejects extra, missing, and repeated events", () => {
+  const workflow = `on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+`;
+  const pullRequest = "  pull_request:\n";
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        workflow.replace(pullRequest, `${pullRequest}  merge_group:\n`),
+      ),
+    { operator: "deepStrictEqual", message: /merge_group/u },
+  );
+  assert.throws(() => assertWorkflowEvents(workflow.replace(pullRequest, "")), {
+    operator: "deepStrictEqual",
+  });
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        workflow.replace(pullRequest, pullRequest.repeat(2)),
+      ),
+    { operator: "deepStrictEqual" },
+  );
+});
+
+test("the trigger check fails when it cannot read the on block", () => {
+  assert.throws(
+    () => assertWorkflowEvents("name: CI\n"),
+    /Expected one top-level CI on block/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on: [pull_request, push]\n"),
+    /Expected CI on to use a block mapping/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on:\n  - pull_request\n"),
+    /Cannot read CI event key/u,
+  );
 });
 
 test("a pull request compares the first parent of its test merge commit", (t) => {
@@ -363,10 +448,12 @@ test("the resolver gives the same comparison from a subdirectory", (t) => {
   );
 });
 
-test("main() publishes the outputs and summary and logs one record", (t) => {
+test("main() appends to both destinations and logs one record", (t) => {
   const f = staleBaseFixture(t);
   const output = join(f.cwd, "output");
   const summary = join(f.cwd, "summary");
+  writeFileSync(output, "prior=kept\n");
+  writeFileSync(summary, "Prior summary\n");
   const result = spawnSync(process.execPath, [script], {
     cwd: f.cwd,
     encoding: "utf8",
@@ -380,11 +467,11 @@ test("main() publishes the outputs and summary and logs one record", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    `base=${f.mainTip}\nhead=${f.merge}\n`,
+    `prior=kept\nbase=${f.mainTip}\nhead=${f.merge}\n`,
   );
   assert.equal(
     readFileSync(summary, "utf8"),
-    `Validation revision: ${f.merge}\nComparison: ${f.mainTip}..${f.merge}\n`,
+    `Prior summary\nValidation revision: ${f.merge}\nComparison: ${f.mainTip}..${f.merge}\n`,
   );
   assert.deepEqual(JSON.parse(result.stdout), {
     event: "ci_comparison",
@@ -395,6 +482,82 @@ test("main() publishes the outputs and summary and logs one record", (t) => {
     baseSource: BaseSource.MergeParent,
   });
   assert.equal(result.stderr, "");
+});
+
+test("an unusable publication destination leaves the other untouched", (t) => {
+  const f = fixture(t);
+  const directory = join(f.cwd, "directory");
+  const existing = join(f.cwd, "existing");
+  const missing = join(f.cwd, "missing");
+  const prior = Buffer.from([0xff, 0x00, 0x0a]);
+  mkdirSync(directory);
+  writeFileSync(existing, prior);
+
+  for (const [output, summary] of [
+    [existing, directory],
+    [missing, directory],
+    [directory, existing],
+  ]) {
+    const result = spawnSync(process.execPath, [script], {
+      cwd: f.cwd,
+      encoding: "utf8",
+      env: cliEnvironment({
+        GITHUB_EVENT_NAME: ComparisonEvent.Schedule,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+      }),
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    const record = JSON.parse(result.stderr);
+    assert.equal(record.event, "ci_comparison_error");
+    assert.ok(record.message.includes(directory));
+    assert.deepEqual(readFileSync(existing), prior);
+    assert.equal(existsSync(missing), false);
+  }
+});
+
+test("a partial summary write restores both publication destinations", (t) => {
+  const f = fixture(t);
+  const output = join(f.cwd, "output");
+  const summary = join(f.cwd, "summary");
+  const priorOutput = Buffer.from([0xff, 0x00, 0x0a]);
+  const priorSummary = Buffer.from("Prior summary\n");
+  const env = {
+    GITHUB_EVENT_NAME: ComparisonEvent.Schedule,
+    GITHUB_OUTPUT: output,
+    GITHUB_STEP_SUMMARY: summary,
+  };
+
+  for (const existing of [false, true]) {
+    if (existing) {
+      writeFileSync(output, priorOutput);
+      writeFileSync(summary, priorSummary);
+    }
+    const append = fs.appendFileSync;
+    const mock = t.mock.method(fs, "appendFileSync", (fd, contents) => {
+      if (!contents.startsWith("Validation revision:")) {
+        append(fd, contents);
+        return;
+      }
+      append(fd, contents.slice(0, 8));
+      throw new Error("Simulated summary write failure");
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => main(env, f.cwd), /Simulated summary write failure/u);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    if (existing) {
+      assert.deepEqual(readFileSync(output), priorOutput);
+      assert.deepEqual(readFileSync(summary), priorSummary);
+    } else {
+      assert.equal(existsSync(output), false);
+      assert.equal(existsSync(summary), false);
+    }
+  }
 });
 
 test("a failed resolution prints one error record and writes nothing", (t) => {

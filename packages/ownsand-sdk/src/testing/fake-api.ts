@@ -142,6 +142,21 @@ function envelope(flags: number, data: Uint8Array): Uint8Array {
   return out;
 }
 
+async function nextStreamStep(
+  steps: AsyncGenerator<StreamStep>,
+  signal: AbortSignal,
+): Promise<IteratorResult<StreamStep>> {
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    // Keep observing next() if the script settles after the abort.
+    return await Promise.race([steps.next(), aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /**
  * An in-memory control plane that speaks the Connect protocol (binary) over
  * a `fetch` function, so the SDK runs its real Connect client stack. Tests
@@ -281,7 +296,7 @@ export class FakeApi {
             bodySignal.throwIfAborted();
             let next: IteratorResult<StreamStep>;
             try {
-              next = await steps.next();
+              next = await nextStreamStep(steps, bodySignal);
             } catch (error) {
               bodySignal.throwIfAborted();
               controller.enqueue(
@@ -310,12 +325,16 @@ export class FakeApi {
               // wait for more data without calling pull again.
               continue;
             }
-            if (step instanceof Disconnect) {
-              controller.error(new TypeError("terminated: other side closed"));
-              return;
-            }
-            if (step instanceof Eof) {
-              controller.close();
+            if (step instanceof Eof || step instanceof Disconnect) {
+              if (step instanceof Eof) {
+                controller.close();
+              } else {
+                controller.error(
+                  new TypeError("terminated: other side closed"),
+                );
+              }
+              // Publish the terminal result before cleanup, which can wait or fail.
+              await steps.return(undefined).catch(() => {});
               return;
             }
             if (step instanceof Hang) {
@@ -349,7 +368,8 @@ export class FakeApi {
           if (readerCancellation.signal.aborted) return;
           if (!signal.aborted) throw error;
           controller.error(signal.reason);
-          await steps.return(undefined);
+          // return() can wait for a pending next() before it runs cleanup.
+          void steps.return(undefined).catch(() => {});
         }
       },
       async cancel(reason) {

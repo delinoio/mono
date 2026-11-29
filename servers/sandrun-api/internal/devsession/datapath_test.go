@@ -14,6 +14,40 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
+func TestExecCompletionExpiresWithoutAnotherClaim(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{timing: Timing{StreamLimit: 2 * time.Second, WriteGracePeriod: time.Second}}
+		key := execCompletionKey{organizationID: "org", sessionID: "session", execID: "exec"}
+		if !h.claimExecCompletion(key) {
+			t.Fatal("first observation did not claim completion")
+		}
+		time.Sleep(10*time.Minute + 3*time.Second - time.Nanosecond)
+		if h.claimExecCompletion(key) {
+			t.Fatal("duplicate observation claimed completion before the replay and relay window ended")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if _, found := h.execCompletions.Load(key); found {
+			t.Fatal("completion claim survived expiry")
+		}
+	})
+}
+
+func TestExecCompletionKeyIncludesOrganizationAndSession(t *testing.T) {
+	t.Parallel()
+	var h Handler
+	for _, key := range []execCompletionKey{
+		{organizationID: "org", sessionID: "session", execID: "exec"},
+		{organizationID: "another org", sessionID: "session", execID: "exec"},
+		{organizationID: "org", sessionID: "another session", execID: "exec"},
+	} {
+		if !h.claimExecCompletion(key) || h.claimExecCompletion(key) {
+			t.Errorf("completion key %+v did not accept exactly one claim", key)
+		}
+	}
+}
+
 const testWriteKey = "sandbox/write"
 
 type testFileWrite struct{ ownsandclient.FileWrite }
@@ -65,6 +99,7 @@ func TestWriteRefreshSurvivesExpiryDuringChunk(t *testing.T) {
 			t.Errorf("continuation = %p, want original entry %p", continuation, e)
 		}
 		time.Sleep(time.Minute)
+		synctest.Wait()
 		checkCachedWrite(t, w, e)
 		w.release(testWriteKey, continuation, false, nil)
 		synctest.Wait()

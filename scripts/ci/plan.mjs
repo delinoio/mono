@@ -39,12 +39,12 @@ const fixtureInputs = new Set([
   "rstack.config.ts",
   "lefthook.yml",
   "scripts/install-git-hooks.mjs",
-  // The Droplet fixtures run provisioning with stubbed host commands.
-  "scripts/droplet/provision.sh",
-  // The Droplet fixtures run this helper against a stubbed `docker`.
-  "scripts/droplet/start-caddy.sh",
-  // The Droplet fixtures run this helper against a stubbed `systemctl`.
-  "scripts/droplet/configure-docker-logs.sh",
+  // The VPS fixtures run provisioning with stubbed host commands.
+  "scripts/vps/provision.sh",
+  // The VPS fixtures run this helper against a stubbed `docker`.
+  "scripts/vps/start-caddy.sh",
+  // The VPS fixtures run this helper against a stubbed `systemctl`.
+  "scripts/vps/configure-docker-logs.sh",
   // `scripts/ci/protos-generate.test.mjs` runs this script against a fake `go`
   // in `test:tooling`. It is also a protobuf input (see `protoInputs`).
   "scripts/protos.sh",
@@ -78,6 +78,7 @@ export const e2eWorkspacePackages = [
   "packages/sandrun-sdk/",
   "protos/delino/accounts/",
   "protos/delino/ownsand/",
+  "protos/delino/sandcrew/",
   "protos/delino/sandrun/",
 ];
 
@@ -215,6 +216,9 @@ const relayDigestVectors =
 // package sources that the `.go` selector would catch).
 const goTestdata = /^(?:go|cmds|internal|servers)\/(?:.+\/)?testdata\//;
 
+// The golangci-lint configuration that the go-vet job runs.
+const golangciConfig = ".golangci.yml";
+
 // The development launcher of ownsand-api. Its test
 // TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase in
 // `servers/ownsand-api/cmd/ownsand-api` runs the launcher against a Go-built
@@ -258,8 +262,14 @@ export function isGoInput(path) {
     goMigrations.some((prefix) => path.startsWith(prefix)) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
+    path === golangciConfig ||
     goTestInputs.has(path) ||
-    goTestdata.test(path)
+    goTestdata.test(path) ||
+    // The Go tests of a task package read its embedded data files (for
+    // example the pinned agent components and npm lockfiles of the SandCrew
+    // guest bridge), and its package tasks do not run Go, so every path
+    // inside it selects the Go checks.
+    taskPackageDirs.some((dir) => path.startsWith(`${dir}/`))
   );
 }
 
@@ -324,7 +334,8 @@ export function plan(cwd, base, head) {
   // planner runs without installed dependencies and cannot evaluate the Rstack
   // exclusions. A formattable path with a non-UTF-8 name or a missing or
   // non-regular working-tree entry selects formatting. The `quality`
-  // job's formatter checks the exclusions and gives the verdict.
+  // job's formatter checks the exclusions and gives the verdict. Both Defer
+  // policies let this selection finish synchronously without an Rstack child.
   const format =
     changedFormatFiles(
       cwd,

@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,14 +17,18 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
@@ -148,6 +153,99 @@ func TestGetIceServersAndOpenSession(t *testing.T) {
 	}
 	if _, err := org.OwnerClient.DataPath.OpenSession(ctx, connect.NewRequest(&ownsandv1.OpenSessionRequest{OrganizationId: org.ID, SandboxId: sandboxID, SdpOffer: "v=0"})); testenv.Code(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("paused sandbox: %v", err)
+	}
+}
+
+// sessionReauthorizationTrace advances the clock on the API key lookup that
+// OpenSession runs after it registers the pending session.
+type sessionReauthorizationTrace func()
+
+func (advance sessionReauthorizationTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(query.SQL, "SELECT true FROM api_keys k JOIN organizations o") {
+		advance()
+	}
+	return ctx
+}
+
+func (sessionReauthorizationTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+}
+
+func TestOpenSessionOfferLifetime(t *testing.T) {
+	t.Parallel()
+	const lifetime = time.Hour
+	for _, tc := range []struct {
+		name   string
+		setup  time.Duration
+		answer time.Duration
+	}{
+		{name: "no elapsed time"},
+		{name: "elapsed setup and signaling", setup: 2 * time.Minute, answer: time.Minute},
+		{name: "at expiry", setup: lifetime},
+		{name: "past expiry", setup: lifetime + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := testenv.NewClock()
+			advance := sync.OnceFunc(func() { clock.Advance(tc.setup) })
+			env := testenv.New(t, func(o *app.Options) {
+				cfg := o.DB.Pool.Config()
+				cfg.ConnConfig.Tracer = sessionReauthorizationTrace(advance)
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				o.DB = &db.DB{Pool: pool}
+				o.Now = clock.Now
+				o.Timing.HeartbeatTimeout = 2 * lifetime
+			})
+			org, agent, sandboxID := runningSandbox(t, env)
+			agent.SetOnOffer(func(offer *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer {
+				clock.Advance(tc.answer)
+				return &ownsandv1.SignalingAnswer{SessionId: offer.GetSessionId(), Sdp: "v=0 answer"}
+			})
+			client := env.Clients(org.APIKey)
+			open := func(sdp string) (*connect.Response[ownsandv1.OpenSessionResponse], error) {
+				return client.DataPath.OpenSession(t.Context(), connect.NewRequest(&ownsandv1.OpenSessionRequest{
+					OrganizationId: org.ID, SandboxId: sandboxID, SdpOffer: sdp,
+				}))
+			}
+			wantExpiry := clock.Now().Add(lifetime)
+			resp, err := open("v=0 test-offer")
+			if tc.setup >= lifetime {
+				if testenv.Code(err) != connect.CodeFailedPrecondition {
+					t.Errorf("expired OpenSession error = %v, want failed_precondition", err)
+				}
+				if got := env.App.Plane.SessionCount(); got != 0 {
+					t.Errorf("session count after expired OpenSession = %d, want 0", got)
+				}
+				// A successful retry drains earlier offers on the same agent channel.
+				if _, err := open("v=0 retry-offer"); err != nil {
+					t.Fatalf("retry OpenSession: %v", err)
+				}
+				for _, envelope := range agent.Received() {
+					if envelope.GetSignaling().GetOffer().GetSdp() == "v=0 test-offer" {
+						t.Error("the expired offer reached the agent")
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			offer := agent.WaitFor("offer", func(e *ownsandv1.AgentEnvelope) bool { return e.GetSignaling().GetOffer() != nil }).GetSignaling().GetOffer()
+			if got := offer.GetExpireTime().AsTime(); !got.Equal(wantExpiry) {
+				t.Errorf("offer expire_time = %v, want %v", got, wantExpiry)
+			}
+			if got := resp.Msg.GetExpireTime().AsTime(); !got.Equal(wantExpiry) {
+				t.Errorf("response expire_time = %v, want %v", got, wantExpiry)
+			}
+			if got, want := offer.GetExpiresIn().AsDuration(), lifetime-tc.setup; got != want {
+				t.Errorf("offer expires_in = %v, want %v", got, want)
+			}
+			if got, want := resp.Msg.GetExpiresIn().AsDuration(), lifetime-tc.setup-tc.answer; got != want {
+				t.Errorf("response expires_in = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -590,6 +688,8 @@ func TestAuthorizeRelayRules(t *testing.T) {
 	// and nothing is reserved for a rejected request, so the same
 	// authorization_id still works with the lowercase spelling.
 	upperReq := newExec(org.ID, sandboxID)
+	// Use a UUID with a hex letter so uppercasing always changes it.
+	upperReq.ExecId = "01991234-5678-7000-8000-00000000000a"
 	upperAuthID, _ := uuidv7.NewString()
 	upperExec := &ownsandv1.AuthorizeRelayRequest{OrganizationId: org.ID, SandboxId: sandboxID, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
 		OperationId: strings.ToUpper(upperReq.GetExecId()), RequestDigest: relaybinding.ExecDigest(upperReq), AuthorizationId: upperAuthID}
@@ -736,6 +836,24 @@ func TestAuthorizeRelayChannelLostWhilePending(t *testing.T) {
 	}
 }
 
+func TestRelayConnectionEcho(t *testing.T) {
+	t.Parallel()
+	limits := relay.DefaultLimits()
+	limits.Keepalive = 100 * time.Millisecond
+	// Keep elapsed time fixed so the periodic writer cannot supply the reply.
+	env := testenv.New(t, func(o *app.Options) {
+		o.RelayClock = testenv.NewClock()
+		o.RelayLimits = &limits
+	})
+	_, agent := setupAgent(t, env, env.NewOrg("alice"), nil)
+	r := agent.ConnectRelay(nil)
+	r.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{EchoRequested: true}))
+	r.WaitFrame("keepalive echo reply", func(f *ownsandv1.DataFrame) bool {
+		return f.GetStreamId() == 0 && f.GetRelayKeepalive() != nil && !f.GetRelayKeepalive().GetEchoRequested()
+	})
+}
+
 func TestRelayConnectionRules(t *testing.T) {
 	t.Parallel()
 	limits := relay.Limits{StreamBuffer: 2 << 20, MaxStreamsPerConn: 64, MaxStreamsPerGrant: 4, Keepalive: 100 * time.Millisecond, IdleTimeout: 400 * time.Millisecond}
@@ -749,10 +867,11 @@ func TestRelayConnectionRules(t *testing.T) {
 		t.Fatalf("api key on Connect: %v", err)
 	}
 	r := agent.ConnectRelay(serveExec)
-	// Echo and keepalives from the server.
-	r.SendFrame(&ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE, Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}}})
-	r.WaitFrame("keepalive", func(f *ownsandv1.DataFrame) bool { return f.GetRelayKeepalive() != nil })
-	// The 90-second idle close (shortened): the agent sends nothing.
+	// The agent sends nothing after its initial frame. The server sends a
+	// periodic keepalive before closing the connection for receive inactivity.
+	r.WaitFrame("periodic keepalive", func(f *ownsandv1.DataFrame) bool {
+		return f.GetStreamId() == 0 && f.GetRelayKeepalive() != nil && !f.GetRelayKeepalive().GetEchoRequested()
+	})
 	select {
 	case <-r.Closed():
 	case <-time.After(5 * time.Second):
@@ -779,27 +898,49 @@ func TestRelayConnectionRules(t *testing.T) {
 	}
 	stop()
 	// A frame beyond the credit window closes the connection.
+	//
+	// The control plane returns the credit of a frame as soon as the handler
+	// has forwarded it to the caller. While the caller reads, an agent that
+	// ignores its credit can stay within the window when each frame is
+	// forwarded before the next frame arrives, which happens on a busy runner.
+	// The caller therefore reads nothing until the connection closes: the
+	// handler blocks once the caller's HTTP/2 stream window is full, and the
+	// control plane returns no more credit. The agent sends until the
+	// connection closes, so its frames go beyond the window. Connect
+	// compresses the responses, so the payload is random to fill the caller's
+	// window. The agent accepts the request first, so the acceptance timeout
+	// does not end the stream before the frames arrive. maxFrames bounds the
+	// agent when the connection stays open.
 	req := newExec(org.ID, sandboxID)
 	grant, err := authorizeExec(t, org.OwnerClient, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	const maxFrames = 64
 	r2.SetOnRequest(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		s.Send(&ownsandv1.RequestAccepted{})
 		big := make([]byte, 1<<20)
-		for i := 0; i < 4; i++ {
-			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: big}}})
+		_, _ = rand.Read(big)
+		for i := 0; i < maxFrames; i++ {
+			select {
+			case <-r2.Closed():
+				return
+			default:
+			}
+			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: int64(i) << 20, Data: big}}})
 		}
 	})
 	es, err := env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Relay.Exec(ctx, connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = collectExec(t, es)
 	select {
 	case <-r2.Closed():
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a connection beyond its window stayed open")
 	}
+	// Reading the response unblocks the handler, which then ends the call.
+	_, _ = collectExec(t, es)
 	// Closing the agent channel closes the relay connection.
 	r3 := agent.ConnectRelay(serveExec)
 	stop3 := keepAlive(r3)
@@ -1580,7 +1721,7 @@ func sweepRevocationsNow(env *testenv.Env) int {
 // expiry of the session, and not before, while the channel stays open.
 func TestUnacknowledgedSessionRevocationExpires(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	env := testenv.NewWithoutPeriodicRevocationSweep(t)
 	ctx := context.Background()
 	org, agent, sandboxID := runningSandbox(t, env)
 	agent.SetAckRevocations(false)

@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -157,7 +158,7 @@ func TestReportUsageValidation(t *testing.T) {
 	env := testenv.New(t)
 	c := env.Service()
 	org := newOrg(t)
-	now := time.Now().UTC()
+	now := env.Clock.Now()
 	good := report(org, meterEgress, window(now).Add(-time.Hour), 10, 5)
 	future := window(now).Add(10 * time.Minute)
 	for name, bad := range map[string]*accountsv1.UsageReport{
@@ -384,6 +385,135 @@ func TestReportUsageReplaySuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	}
 }
 
+func TestReportUsageReplayRechecksSuspensionAfterLockWait(t *testing.T) {
+	t.Parallel()
+	const suspended = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+	for _, tc := range []struct {
+		name     string
+		advance  bool
+		wantCode connect.Code
+		want     [2]accountsv1.BillingStatus
+	}{
+		{name: "second deadline passes", advance: true, want: [2]accountsv1.BillingStatus{suspended, suspended}},
+		{name: "second deadline stays in the future", want: [2]accountsv1.BillingStatus{suspended, blocked}},
+		{name: "cancellation", wantCode: connect.CodeCanceled, want: [2]accountsv1.BillingStatus{blocked, blocked}},
+		{name: "second recomputation fails", advance: true, wantCode: connect.CodeInternal, want: [2]accountsv1.BillingStatus{suspended, blocked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			orgs := [2]string{"org-a", "org-b"}
+			accounts := [2]string{
+				createAccount(t, owner, "Unpaid A").GetBillingAccountId(),
+				createAccount(t, owner, "Unpaid B").GetBillingAccountId(),
+			}
+			statusA := link(t, env, accounts[0], orgs[0], owner.ID, "A").GetStatus()
+			env.Clock.Advance(time.Minute)
+			statusB := link(t, env, accounts[1], orgs[1], owner.ID, "B").GetStatus()
+
+			env.Clock.Advance(15 * time.Minute)
+			w := window(env.Clock.Now()).Add(-billing.WindowLength)
+			// Results follow request order, while statuses follow organization ID order.
+			reportB := report(orgs[1], meterEgress, w, 1, usd)
+			reportA := report(orgs[0], meterEgress, w, 1, usd)
+			first := reportUsage(t, env.Service(), reportB, reportA)
+			if len(first.GetResults()) != 2 || len(first.GetStatuses()) != 2 {
+				t.Fatalf("initial report = %v, want two results and two statuses", first)
+			}
+			for i, res := range first.GetResults() {
+				if res.GetDuplicate() || res.GetUnattributed() || res.GetLedgerEntryId() == "" ||
+					res.GetBillingAccountId() != accounts[1-i] || res.GetOrganizationId() != orgs[1-i] {
+					t.Fatalf("initial result %d = %v, want a new deduction", i, res)
+				}
+			}
+			for i, st := range first.GetStatuses() {
+				if st.GetOrganizationId() != orgs[i] || st.GetStatus() != blocked || st.GetSequence() == 0 {
+					t.Fatalf("initial status %d = %v, want BLOCKED for %s", i, st, orgs[i])
+				}
+			}
+
+			deadlineA, deadlineB := statusA.GetSuspendTime().AsTime(), statusB.GetSuspendTime().AsTime()
+			env.Clock.Advance(deadlineA.Add(15 * time.Second).Sub(env.Clock.Now()))
+			if now := env.Clock.Now(); now.Before(deadlineA) || !now.Before(deadlineB) {
+				t.Fatalf("replay time %v, want between deadlines %v and %v", now, deadlineA, deadlineB)
+			}
+			if tc.wantCode == connect.CodeInternal {
+				if _, err := env.DB.Pool.Exec(ctx(), `ALTER TABLE organization_links ADD CONSTRAINT test_reject_suspension_b
+					CHECK (organization_id <> 'org-b' OR billing_status <> 'suspended')`); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			release := holdAccountRow(t, env, accounts[0])
+			rpcCtx, cancel := context.WithCancel(ctx())
+			defer cancel()
+			done := reportAsyncWithContext(rpcCtx, env, reportB, reportA, reportB)
+			waitRowLockWaiters(t, env, 1)
+			t.Log("PostgreSQL confirmed the replay was waiting for account A")
+			if tc.advance {
+				env.Clock.Advance(deadlineB.Add(time.Second).Sub(env.Clock.Now()))
+			}
+			if tc.wantCode == connect.CodeCanceled {
+				cancel()
+				waitRowLockWaiters(t, env, 0)
+			}
+			release()
+
+			var replay usageOutcome
+			select {
+			case replay = <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("ReportUsage did not finish after the lock wait")
+			}
+			if tc.wantCode != 0 {
+				wantCode(t, replay.Err, tc.wantCode)
+				if tc.wantCode == connect.CodeInternal && !strings.Contains(env.Logs.String(), "test_reject_suspension_b") {
+					t.Fatal("the handler did not log the recomputation failure")
+				}
+			} else {
+				if replay.Err != nil {
+					t.Fatal(replay.Err)
+				}
+				if len(replay.Result.GetResults()) != 3 || len(replay.Result.GetStatuses()) != 2 {
+					t.Fatalf("replay = %v, want three results and two statuses", replay.Result)
+				}
+				for i, dup := range replay.Result.GetResults() {
+					original := first.GetResults()[i%2]
+					if !dup.GetDuplicate() || dup.GetUnattributed() || dup.GetLedgerEntryId() != original.GetLedgerEntryId() ||
+						dup.GetBillingAccountId() != original.GetBillingAccountId() || dup.GetOrganizationId() != original.GetOrganizationId() {
+						t.Fatalf("replayed result %d = %v, want original result %v as duplicate", i, dup, original)
+					}
+				}
+			}
+
+			for i, org := range orgs {
+				stored, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+				if err != nil || !found {
+					t.Fatalf("read stored status for %s: found = %t, error = %v", org, found, err)
+				}
+				previous := first.GetStatuses()[i].GetSequence()
+				if stored.Status.Proto() != tc.want[i] ||
+					(tc.want[i] == suspended && stored.Sequence <= previous) ||
+					(tc.want[i] == blocked && stored.Sequence != previous) {
+					t.Fatalf("stored %s = %s at sequence %d, want %s with the corresponding change from sequence %d",
+						org, stored.Status, stored.Sequence, tc.want[i], previous)
+				}
+				if tc.wantCode == 0 {
+					got := replay.Result.GetStatuses()[i]
+					if got.GetOrganizationId() != org || got.GetStatus() != tc.want[i] || got.GetSequence() != stored.Sequence {
+						t.Fatalf("replayed status %d = %v, want %s for %s at persisted sequence %d",
+							i, got, tc.want[i], org, stored.Sequence)
+					}
+				}
+				if count := usageLedgerEntries(t, env, accounts[i]); count != 1 {
+					t.Fatalf("organization %s has %d usage ledger entries, want one", org, count)
+				}
+				t.Logf("%s: %s at persisted sequence %d (initial sequence %d), one usage deduction", org, stored.Status, stored.Sequence, previous)
+			}
+		})
+	}
+}
+
 func TestReportUsageConcurrentForOneBillingAccount(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -461,6 +591,7 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 	subscribe(t, env, a)
 	subscribe(t, env, b)
 	org := newOrg(t)
+	start := startOfNextWindow(env)
 	t0 := env.Clock.Now()
 	before := window(t0).Add(-2 * billing.WindowLength)
 	link(t, env, a.AccountID, org, a.Owner.ID, "")
@@ -476,13 +607,18 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	unlinkWindowStart := start.Add(time.Hour)
+	if !unlinkedAt.After(unlinkWindowStart) || !unlinkedAt.Before(unlinkWindowStart.Add(billing.WindowLength)) {
+		t.Fatalf("unlink_time = %s, want strictly inside the window starting at %s", unlinkedAt, unlinkWindowStart)
+	}
+
 	cases := []struct {
 		start   time.Time
 		account string
 	}{
 		{before, ""}, // before the first link
 		{window(t0.Add(30 * time.Minute)), a.AccountID}, // while linked to A
-		{window(unlinkedAt), a.AccountID},               // the window of the unlink still overlapped A
+		{unlinkWindowStart, a.AccountID},                // the window of the unlink still overlapped A
 		{window(unlinkedAt.Add(30 * time.Minute)), ""},  // between the links
 		{window(relinkedAt), b.AccountID},               // the window of the relink overlapped B
 		{window(relinkedAt.Add(30 * time.Minute)), b.AccountID},
@@ -538,6 +674,43 @@ func TestReportUsageAttributionThroughLinkHistory(t *testing.T) {
 	}
 	if gotQty != wantQty {
 		t.Fatalf("storage quantity %d, want %d", gotQty, wantQty)
+	}
+}
+
+func TestReportUsageAttributionAtUnlinkBoundary(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	a := newFixture(t, env)
+	subscribe(t, env, a)
+	org := newOrg(t)
+	start := startOfNextWindow(env)
+	link(t, env, a.AccountID, org, a.Owner.ID, "")
+
+	boundary := start.Add(billing.WindowLength)
+	// Now advances the fixture clock by 1 ms. Set the next read to boundary.
+	now := env.Clock.Now()
+	env.Clock.Advance(boundary.Sub(now.Add(time.Millisecond)))
+	unlink(t, env, org)
+	if got := unlinkTime(t, env, org); !got.Equal(boundary) {
+		t.Fatalf("unlink_time = %s, want %s", got, boundary)
+	}
+
+	env.Clock.Advance(billing.WindowLength)
+	results := reportUsage(t, env.Service(),
+		report(org, meterStorage, start, 7, 100_000),
+		report(org, meterStorage, boundary, 7, 100_000),
+	).GetResults()
+	if len(results) != 2 {
+		t.Fatalf("got %d results, want 2", len(results))
+	}
+	if res := results[0]; res.GetUnattributed() || res.GetBillingAccountId() != a.AccountID || res.GetLedgerEntryId() == "" {
+		t.Errorf("window ending at unlink: got %v, want charge to %q with a ledger entry", res, a.AccountID)
+	}
+	if res := results[1]; !res.GetUnattributed() || res.GetBillingAccountId() != "" || res.GetLedgerEntryId() != "" {
+		t.Errorf("window starting at unlink: got %v, want unattributed with empty billing account and ledger entry IDs", res)
+	}
+	if got := usageLedgerEntries(t, env, a.AccountID); got != 1 {
+		t.Errorf("got %d usage ledger entries, want 1", got)
 	}
 }
 
@@ -792,6 +965,104 @@ func TestBillingStatusPollRechecksSuspensionAfterLockWait(t *testing.T) {
 	}
 }
 
+func TestListLinkedOrganizationsRechecksSuspensionAfterLockWait(t *testing.T) {
+	t.Parallel()
+	const suspended = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+	for _, tc := range []struct {
+		name            string
+		crossesDeadline bool
+		pageSize        int32
+	}{
+		{name: "deadline passes", crossesDeadline: true},
+		{name: "deadline stays in the future"},
+		{name: "deadline passes with pagination", crossesDeadline: true, pageSize: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Unpaid account").GetBillingAccountId()
+			orgID := newOrg(t)
+			initial := link(t, env, accountID, orgID, owner.ID, "First").GetStatus()
+			deadline := initial.GetSuspendTime().AsTime()
+			if initial.GetStatus() != blocked || initial.GetSuspendTime() == nil {
+				t.Fatalf("first link must start blocked with a deadline: %v", initial)
+			}
+			var future *accountsv1.OrganizationBillingStatus
+			if tc.pageSize == 1 {
+				env.Clock.Advance(time.Minute)
+				future = link(t, env, accountID, newOrg(t), owner.ID, "Second").GetStatus()
+				if future.GetStatus() != blocked || !future.GetSuspendTime().AsTime().After(deadline) {
+					t.Fatalf("second link must have a later deadline: %v", future)
+				}
+			}
+			env.Clock.Advance(deadline.Add(-15 * time.Second).Sub(env.Clock.Now()))
+
+			client := env.BillingUsage(owner.ID)
+			request := &accountsv1.ListLinkedOrganizationsRequest{BillingAccountId: accountID, PageSize: tc.pageSize}
+			var page *connect.Response[accountsv1.ListLinkedOrganizationsResponse]
+			err := raceLockWait(t, env, "organization links table lock", func(tx pgx.Tx) {
+				execTx(t, tx, `LOCK TABLE organization_links IN ACCESS EXCLUSIVE MODE`)
+			}, func(pgx.Tx) {
+				if tc.crossesDeadline {
+					env.Clock.Advance(deadline.Sub(env.Clock.Now()))
+				}
+			}, func() error {
+				var err error
+				page, err = client.ListLinkedOrganizations(ctx(), connect.NewRequest(request))
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			stored, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", orgID)
+			if err != nil || !found {
+				t.Fatalf("read stored first link: found = %t, error = %v", found, err)
+			}
+			want := blocked
+			if tc.crossesDeadline {
+				want = suspended
+			}
+			links := page.Msg.GetLinkedOrganizations()
+			if len(links) != 1 || links[0].GetOrganizationId() != orgID ||
+				links[0].GetStatus().GetStatus() != want || links[0].GetStatus().GetSequence() != stored.Sequence {
+				t.Fatalf("first page = %v, want %s at stored sequence %d for %s", page.Msg, want, stored.Sequence, orgID)
+			}
+			if stored.Status.Proto() != want ||
+				(tc.crossesDeadline && stored.Sequence <= initial.GetSequence()) ||
+				(!tc.crossesDeadline && stored.Sequence != initial.GetSequence()) {
+				t.Fatalf("stored first link = %s at sequence %d, want %s with the corresponding change from sequence %d",
+					stored.Status, stored.Sequence, want, initial.GetSequence())
+			}
+			t.Logf("confirmed PostgreSQL lock wait and stored first link at sequence %d -> %d (%s)",
+				initial.GetSequence(), stored.Sequence, stored.Status)
+
+			token := page.Msg.GetNextPageToken()
+			if future == nil {
+				if token != "" {
+					t.Fatalf("unexpected token for the only link: %q", token)
+				}
+				return
+			}
+			if token == "" {
+				t.Fatal("first page is missing a token for the second link")
+			}
+			next, err := client.ListLinkedOrganizations(ctx(), connect.NewRequest(&accountsv1.ListLinkedOrganizationsRequest{
+				BillingAccountId: accountID, PageSize: tc.pageSize, PageToken: token,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			links = next.Msg.GetLinkedOrganizations()
+			if len(links) != 1 || links[0].GetOrganizationId() != future.GetOrganizationId() ||
+				links[0].GetStatus().GetStatus() != blocked || links[0].GetStatus().GetSequence() != future.GetSequence() ||
+				next.Msg.GetNextPageToken() != "" {
+				t.Fatalf("second page = %v, want only the second link at its original blocked sequence %d", next.Msg, future.GetSequence())
+			}
+		})
+	}
+}
+
 func TestLinkOrganizationRoles(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -884,6 +1155,7 @@ func organizationLinkLogs(t *testing.T, logs string) []organizationLinkLog {
 }
 
 func TestLinkOrganizationLogsCommittedChanges(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	owner := newPerson(env, "owner")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
@@ -895,8 +1167,12 @@ func TestLinkOrganizationLogsCommittedChanges(t *testing.T) {
 		Message: "billing_organization_linked", Level: "INFO", BillingAccountID: accountID,
 		Service: "ownsand", OrganizationID: org, ActorUserID: owner.ID,
 	}
-	if got := organizationLinkLogs(t, env.Logs.String()[offset:]); len(got) != 1 || got[0] != wantLink {
+	logs := env.Logs.String()[offset:]
+	if got := organizationLinkLogs(t, logs); len(got) != 1 || got[0] != wantLink {
 		t.Errorf("link logs = %+v, want one %+v", got, wantLink)
+	}
+	if got := strings.Count(logs, `"msg":"billing_organization_blocked"`); got != 1 {
+		t.Errorf("blocked status logs = %d, want 1", got)
 	}
 
 	offset = len(env.Logs.String())
@@ -934,6 +1210,7 @@ func TestLinkOrganizationLogsCommittedChanges(t *testing.T) {
 }
 
 func TestLinkOrganizationDoesNotLogRolledBackChanges(t *testing.T) {
+	t.Parallel()
 	const auditTrigger = `CREATE TRIGGER fail_link_change BEFORE INSERT ON billing_audit_events
 		FOR EACH ROW WHEN (NEW.kind = '%s') EXECUTE FUNCTION fail_link_change()`
 	const commitTrigger = `CREATE CONSTRAINT TRIGGER fail_link_change AFTER INSERT ON billing_audit_events
@@ -991,6 +1268,9 @@ func TestLinkOrganizationDoesNotLogRolledBackChanges(t *testing.T) {
 			if got := organizationLinkLogs(t, logs); len(got) != 0 {
 				t.Errorf("rolled-back change logs = %+v, want none", got)
 			}
+			if got := strings.Count(logs, `"msg":"billing_organization_blocked"`); got != 0 {
+				t.Errorf("rolled-back blocked status logs = %d, want 0", got)
+			}
 			if n := auditRecordCount(logs, tc.kind); n != 0 {
 				t.Errorf("audit logs = %d, want 0", n)
 			}
@@ -1010,6 +1290,19 @@ func TestLinkOrganizationDoesNotLogRolledBackChanges(t *testing.T) {
 	}
 }
 
+func checkUsagePageToken(t *testing.T, rpc string, page, pageLimit int, token, nextToken string) {
+	t.Helper()
+	if nextToken == "" {
+		return
+	}
+	if nextToken == token {
+		t.Fatalf("%s page %d returned a repeated continuation token", rpc, page)
+	}
+	if page == pageLimit {
+		t.Fatalf("%s page %d returned a continuation token at the page limit (%d)", rpc, page, pageLimit)
+	}
+}
+
 func TestListManageableBillingAccounts(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -1026,13 +1319,16 @@ func TestListManageableBillingAccounts(t *testing.T) {
 
 	var got []string
 	token, firstToken := "", ""
-	for {
+	const pageLimit = 2 // Four eligible accounts, three per page.
+	for page := 1; page <= pageLimit; page++ {
 		resp, err := env.Service().ListManageableBillingAccounts(ctx(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
 			UserId: user.ID, PageSize: 3, PageToken: token,
 		}))
 		if err != nil {
 			t.Fatal(err)
 		}
+		nextToken := resp.Msg.GetNextPageToken()
+		checkUsagePageToken(t, "ListManageableBillingAccounts", page, pageLimit, token, nextToken)
 		for _, a := range resp.Msg.GetBillingAccounts() {
 			want := roleOwner
 			if a.GetBillingAccountId() == f.AccountID {
@@ -1043,15 +1339,15 @@ func TestListManageableBillingAccounts(t *testing.T) {
 			}
 			got = append(got, a.GetBillingAccountId())
 		}
-		if firstToken == "" {
-			firstToken = resp.Msg.GetNextPageToken()
+		if page == 1 {
+			firstToken = nextToken
 		}
-		if token = resp.Msg.GetNextPageToken(); token == "" {
+		if token = nextToken; token == "" {
 			break
 		}
 	}
 	if strings.Join(got, ",") != strings.Join(ids, ",") {
-		t.Fatalf("accounts = %v, want %v (in ID order, without the viewer account)", got, ids)
+		t.Fatalf("accounts = %v, want %v (in creation order, without the viewer account)", got, ids)
 	}
 
 	// The last page has no continuation token, so the page token checks use
@@ -1161,16 +1457,19 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 	var rows []string
 	var total int64
 	token := ""
-	for {
+	const pageLimit = 2 // Three summary rows, two per page.
+	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
 		page, err := summary(f.Viewer, token, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
+		nextToken := page.GetNextPageToken()
+		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
 		total = page.GetTotalAmountUsdMicros()
 		for _, r := range page.GetRows() {
 			rows = append(rows, fmt.Sprintf("%s/%s/%d", r.GetOrganizationId()[len(r.GetOrganizationId())-4:], r.GetMeter(), r.GetQuantity()))
 		}
-		if token = page.GetNextPageToken(); token == "" {
+		if token = nextToken; token == "" {
 			break
 		}
 	}
@@ -1240,13 +1539,16 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 	}
 	rows = map[string]string{}
 	token := ""
-	for pages := 0; ; pages++ {
+	const pageLimit = 2 // The saturation fixtures have three or four rows, two per page.
+	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
 		page, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
 			BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month()), PageSize: 2, PageToken: token}))
 		if err != nil {
 			t.Fatalf("ListUsageSummary: %v", err)
 		}
-		if pages > 0 && page.Msg.GetTotalAmountUsdMicros() != total {
+		nextToken := page.Msg.GetNextPageToken()
+		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
+		if pageNumber > 1 && page.Msg.GetTotalAmountUsdMicros() != total {
 			t.Fatalf("total changed between pages: %d then %d", total, page.Msg.GetTotalAmountUsdMicros())
 		}
 		total = page.Msg.GetTotalAmountUsdMicros()
@@ -1254,10 +1556,11 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 			id := r.GetOrganizationId()
 			rows[fmt.Sprintf("%s/%s", id[len(id)-4:], r.GetMeter())] = fmt.Sprintf("%d/%d", r.GetQuantity(), r.GetAmountUsdMicros())
 		}
-		if token = page.Msg.GetNextPageToken(); token == "" {
-			return meters, rows, total
+		if token = nextToken; token == "" {
+			break
 		}
 	}
+	return meters, rows, total
 }
 
 func storedSum(t *testing.T, env *testenv.Env, column, org string, meter accountsv1.Meter) string {

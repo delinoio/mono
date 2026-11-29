@@ -46,6 +46,7 @@ export function renderApp(
   options: {
     api?: FakeApi;
     signedIn?: boolean;
+    queryClient?: QueryClient;
     checkout?: Checkout;
     config?: AccountsConfig;
     /** Replaces the access token source of the signed-in user. */
@@ -76,9 +77,14 @@ export function renderApp(
     signOut: async () => {},
     getAccessToken: options.getAccessToken ?? (async () => "token"),
   };
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const queryClient =
+    options.queryClient ??
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
   const app = (
     <AuthContextProvider value={auth}>
       <Accounts

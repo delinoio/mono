@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { DescMethodUnary } from "@bufbuild/protobuf";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
+import { devSessionDeletionFixtures } from "./dev-session-deletion-fixture.ts";
+
+export const OWNSAND_REMOVAL_FIXTURE = "sandrun-e2e-ownsand-removal";
+
+export function ownSandRemovalFixture(
+  createMock: (options?: MockTransportOptions) => Transport,
+  rejectRemoval: boolean,
+  options?: MockTransportOptions,
+) {
+  const mock = createMock({
+    ...options,
+    workFixtures: [
+      ...(options?.workFixtures ?? []),
+      ...(devSessionDeletionFixtures("running") ?? []),
+    ],
+  });
+  const link = createClient(OwnSandLinkService, mock);
+  const work = createClient(WorkService, mock);
+  const sessions = createClient(DevSessionService, mock);
+  const reads: {
+    list: string;
+    organizationId: string;
+    includeEnded: boolean;
+  }[] = [];
+  const pending = new Map<string, (fail: boolean) => void>();
+  let removed = false;
+
+  async function read(
+    list: string,
+    {
+      organizationId,
+      includeEnded,
+    }: { organizationId: string; includeEnded: boolean },
+  ) {
+    reads.push({ list, organizationId, includeEnded });
+    if (removed && organizationId === MOCK_IDS.acme && !includeEnded) {
+      const fail = await new Promise<boolean>((resolve) =>
+        pending.set(list, resolve),
+      );
+      pending.delete(list);
+      if (fail) {
+        throw new ConnectError(
+          "Fixture rejected the work read.",
+          Code.FailedPrecondition,
+        );
+      }
+    }
+  }
+
+  const fixture = createRouterTransport((router) => {
+    router.rpc(OwnSandLinkService.method.removeOwnSandLink, async (request) => {
+      if (rejectRemoval) {
+        throw new ConnectError(
+          "Fixture rejected link removal.",
+          Code.FailedPrecondition,
+        );
+      }
+      const response = await link.removeOwnSandLink(request);
+      removed = true;
+      return response;
+    });
+    router.rpc(WorkService.method.listRequests, async (request) => {
+      await read("Requests", request);
+      return work.listRequests(request);
+    });
+    router.rpc(WorkService.method.listRunners, async (request) => {
+      await read("Runners", request);
+      return work.listRunners(request);
+    });
+    router.rpc(DevSessionService.method.listDevSessions, async (request) => {
+      await read("Dev sessions", request);
+      return sessions.listDevSessions(request);
+    });
+  });
+
+  const methods = new Set<DescMethodUnary>([
+    OwnSandLinkService.method.removeOwnSandLink,
+    WorkService.method.listRequests,
+    WorkService.method.listRunners,
+    DevSessionService.method.listDevSessions,
+  ]);
+  const transport: Transport = {
+    ...mock,
+    unary: (method, ...args) =>
+      (methods.has(method) ? fixture : mock).unary(method, ...args),
+  };
+  return {
+    transport,
+    reads,
+    finishRead(list: string, fail: boolean) {
+      const finish = pending.get(list);
+      if (finish === undefined) throw new Error(`No pending read for ${list}.`);
+      finish(fail);
+    },
+  };
+}

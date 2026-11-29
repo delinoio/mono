@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  clone,
   create,
   type DescEnum,
   type MessageInitShape,
@@ -66,6 +67,7 @@ import {
 import {
   type GitHubInstallation,
   GitHubInstallationSchema,
+  GitHubInstallOrganizationMismatchSchema,
   GitHubService,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
@@ -101,6 +103,7 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
+import { isUuidV7 } from "sandrun-sdk";
 import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
@@ -117,10 +120,12 @@ import {
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
   API_KEY_NAME_LIMIT,
-  isNameLengthValid,
+  DisplayNameError,
   ORGANIZATION_NAME_LIMIT,
+  validateDisplayName,
 } from "../name.ts";
 import { compareQueueOrder } from "../queue.ts";
+import { can, Permission } from "../roles.ts";
 import { uuidV7 } from "../uuid.ts";
 
 /**
@@ -208,7 +213,6 @@ interface OrgState {
   profiles: RunnerProfile[];
   requests: Request[];
   runners: Runner[];
-  devices: DeviceCapacity[];
   devSessions: DevSession[];
   apiKeys: (ApiKey & { userId: string })[];
   audit: AuditEvent[];
@@ -255,7 +259,6 @@ function emptyOrg(organizationId: string, name: string): OrgState {
     profiles: [],
     requests: [],
     runners: [],
-    devices: [],
     devSessions: [],
     apiKeys: [],
     audit: [],
@@ -310,8 +313,10 @@ function seed(
   userId: string,
   runnerProfileCount: number,
   agentIntegrationPageSize: number | undefined,
-): Map<string, OrgState> {
+  fillAcmeRoster: boolean,
+) {
   const orgs = new Map<string, OrgState>();
+  const devicePools = new Map<string, DeviceCapacity[]>();
 
   const acme = emptyOrg(MOCK_IDS.acme, "Acme Robotics");
   acme.organization.settings = {
@@ -324,7 +329,8 @@ function seed(
     member(MOCK_IDS.acme, OTHER_MEMBER, Role.MEMBER, ""),
   );
   // Fill the first page and give the console one more member to load.
-  for (let index = acme.members.length; index < 200; index++) {
+  const filledLength = fillAcmeRoster ? 200 : acme.members.length;
+  for (let index = acme.members.length; index < filledLength; index++) {
     acme.members.push(
       member(
         MOCK_IDS.acme,
@@ -605,7 +611,7 @@ function seed(
       guestOs: GuestOs.LINUX,
     }),
   );
-  acme.devices.push(
+  devicePools.set(MOCK_IDS.ownsandAcme, [
     create(DeviceCapacitySchema, {
       ownsandDeviceId: MOCK_IDS.linuxDevice,
       name: "build-box",
@@ -651,7 +657,7 @@ function seed(
       effectiveVcpuLimit: 8n,
       allocation: { vcpuCount: 0n, memoryMib: 0n, diskGib: 0n },
     }),
-  );
+  ]);
   acme.devSessions.push(
     create(DevSessionSchema, {
       devSessionId: MOCK_IDS.queuedDev,
@@ -752,6 +758,23 @@ function seed(
       source: { case: "baseImage", value: GuestOs.MACOS },
       priority: Priority.HIGH,
     }),
+    profile(MOCK_IDS.northwind, {
+      runnerProfileId: uuidV7(),
+      name: "linux-dev",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: `/home/dev/${"x".repeat(180)}/sentinel`,
+      guestOs: GuestOs.LINUX,
+      source: { case: "baseImage", value: GuestOs.LINUX },
+      priority: Priority.NORMAL,
+    }),
+    profile(MOCK_IDS.northwind, {
+      runnerProfileId: uuidV7(),
+      name: "w".repeat(40),
+      workloadKind: WorkloadKind.GITHUB_JOB,
+      guestOs: GuestOs.LINUX,
+      source: { case: "baseImage", value: GuestOs.LINUX },
+      priority: Priority.HIGH,
+    }),
   );
   northwind.installations.push(
     create(GitHubInstallationSchema, {
@@ -770,7 +793,7 @@ function seed(
       agentIntegrationId: "0193b000-0000-7000-8000-0000000000c3",
       organizationId: MOCK_IDS.northwind,
       vendor: AgentVendor.CLAUDE_CODE,
-      name: "northwind-claude",
+      name: "W".repeat(64),
       settings: { case: "claudeCode", value: {} },
     }),
   );
@@ -803,7 +826,17 @@ function seed(
     member(MOCK_IDS.globex, userId, Role.ADMIN, "Mina Kim"),
   );
   orgs.set(MOCK_IDS.globex, globex);
-  return orgs;
+  return { orgs, devicePools };
+}
+
+function listPageSize(pageSize: number): number {
+  if (pageSize < 0 || pageSize > 200) {
+    throw new ConnectError(
+      "page_size must be at most 200",
+      Code.InvalidArgument,
+    );
+  }
+  return pageSize === 0 ? 50 : pageSize;
 }
 
 /** Serves one page of a list with numeric offsets as page tokens. */
@@ -812,13 +845,7 @@ function page<T>(
   req: { pageSize: number; pageToken: string },
   continueAfterFullPage = false,
 ): { items: T[]; nextPageToken: string } {
-  if (req.pageSize < 0 || req.pageSize > 200) {
-    throw new ConnectError(
-      "page_size must be at most 200",
-      Code.InvalidArgument,
-    );
-  }
-  const size = req.pageSize === 0 ? 50 : req.pageSize;
+  const size = listPageSize(req.pageSize);
   const start = req.pageToken === "" ? 0 : Number(req.pageToken);
   if (!Number.isInteger(start) || start < 0) {
     throw new ConnectError("invalid page_token", Code.InvalidArgument);
@@ -846,6 +873,17 @@ function validateListFilter(
   }
 }
 
+function requireValidDisplayName(name: string, limit: number): void {
+  const error = validateDisplayName(name, limit);
+  if (error === undefined) return;
+  throw new ConnectError(
+    error === DisplayNameError.ControlCharacter
+      ? "invalid name: must not contain control characters"
+      : `name must have 1 to ${limit} characters`,
+    Code.InvalidArgument,
+  );
+}
+
 function hasPath(mask: FieldMask | undefined, path: string): boolean {
   return mask?.paths.includes(path) ?? false;
 }
@@ -857,6 +895,12 @@ export interface MockTransportOptions {
   runnerProfileCount?: number;
   /** Fail the first Acme roster continuation for retry tests. Default: true. */
   failFirstAcmeMemberContinuation?: boolean;
+  /**
+   * Fill the first Acme roster page with generated members, so that Nora Lee
+   * is on a second page. With `false`, the roster has only its four named
+   * members on one page. Default: true.
+   */
+  fillAcmeRoster?: boolean;
   /** Caps integration pages and seeds a profile that uses the second page. */
   agentIntegrationPageSize?: number;
   /** Adds work fixtures to seeded organizations without changing the defaults. */
@@ -883,10 +927,11 @@ export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
   const userId = options.userId ?? MOCK_USER;
-  const orgs = seed(
+  const { orgs, devicePools } = seed(
     userId,
     options.runnerProfileCount ?? 3,
     options.agentIntegrationPageSize,
+    options.fillAcmeRoster ?? true,
   );
   for (const {
     organizationId,
@@ -1011,8 +1056,8 @@ export function createMockTransport(
   };
   const credentialStates = (
     vendor: AgentVendor,
-    previous: AgentIntegration["credentials"],
     req: Pick<CreateAgentIntegrationRequest, "credentials">,
+    previous?: AgentIntegration["credentials"],
   ): AgentIntegration["credentials"] => {
     const c = req.credentials;
     if (c.case === undefined) {
@@ -1052,8 +1097,14 @@ export function createMockTransport(
         );
         break;
     }
+    if (previous !== undefined && supplied.every(([, value]) => value === "")) {
+      throw new ConnectError(
+        "invalid credentials: set at least one credential to replace",
+        Code.InvalidArgument,
+      );
+    }
     return supplied.map(([credential, value]) => {
-      const old = previous.find((p) => p.credential === credential);
+      const old = previous?.find((p) => p.credential === credential);
       if (value !== "") {
         return {
           $typeName: "delino.sandrun.v1.AgentCredentialState",
@@ -1076,11 +1127,7 @@ export function createMockTransport(
     router.service(OrganizationService, {
       createOrganization(req) {
         const name = req.name.trim();
-        if (!isNameLengthValid(name, ORGANIZATION_NAME_LIMIT))
-          throw new ConnectError(
-            "name must have 1 to 100 characters",
-            Code.InvalidArgument,
-          );
+        requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
         org.members.push(member(id, userId, Role.OWNER, "Mina Kim"));
@@ -1491,15 +1538,27 @@ export function createMockTransport(
         // The development server and the e2e suite can use the fixed
         // "mock-state" fixture. Issued states are single-use.
         const issued = issuedStates.get(req.state);
-        if (
-          req.state !== "mock-state" &&
-          (issued?.organizationId !== req.organizationId ||
-            now() >= issued.expiresAtMs)
-        )
-          throw new ConnectError(
-            "the installation state is not valid or has expired",
-            Code.FailedPrecondition,
-          );
+        if (req.state !== "mock-state") {
+          const invalidState =
+            "the installation state is not valid or has expired";
+          if (issued === undefined || now() >= issued.expiresAtMs) {
+            throw new ConnectError(invalidState, Code.FailedPrecondition);
+          }
+          if (issued.organizationId !== req.organizationId) {
+            const issuerRole = orgs
+              .get(issued.organizationId)
+              ?.members.find((member) => member.userId === userId)?.role;
+            if (can(issuerRole, Permission.ManageIntegrations)) {
+              throw new ConnectError(
+                invalidState,
+                Code.InvalidArgument,
+                undefined,
+                [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
+              );
+            }
+            throw new ConnectError(invalidState, Code.FailedPrecondition);
+          }
+        }
         issuedStates.delete(req.state);
         for (const linkedOrg of orgs.values()) {
           if (
@@ -1622,11 +1681,7 @@ export function createMockTransport(
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
         const name = req.name.trim();
-        if (!isNameLengthValid(name, AGENT_INTEGRATION_NAME_LIMIT))
-          throw new ConnectError(
-            "name must have 1 to 64 characters",
-            Code.InvalidArgument,
-          );
+        requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
         if (org.integrations.some((i) => i.name === name))
           throw new ConnectError(
             "an agent integration with this name exists",
@@ -1641,7 +1696,7 @@ export function createMockTransport(
           vendor: req.vendor,
           name,
           settings: req.settings,
-          credentials: credentialStates(req.vendor, [], req),
+          credentials: credentialStates(req.vendor, req),
           webhookUrl:
             req.vendor === AgentVendor.OPENAI_CODEX
               ? `${MOCK_API_ORIGIN}/webhooks/openai/${id}`
@@ -1677,14 +1732,11 @@ export function createMockTransport(
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
         const i = findIntegration(org, req.agentIntegrationId);
+        const updateName = hasPath(req.updateMask, "name");
         let name = i.name;
-        if (hasPath(req.updateMask, "name")) {
+        if (updateName) {
           name = req.name.trim();
-          if (!isNameLengthValid(name, AGENT_INTEGRATION_NAME_LIMIT))
-            throw new ConnectError(
-              "name must have 1 to 64 characters",
-              Code.InvalidArgument,
-            );
+          requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
           if (
             org.integrations.some((other) => other !== i && other.name === name)
           )
@@ -1693,12 +1745,11 @@ export function createMockTransport(
               Code.AlreadyExists,
             );
         }
-        const settings = hasPath(req.updateMask, "settings")
-          ? req.settings
-          : i.settings;
+        const updateSettings = hasPath(req.updateMask, "settings");
+        const settings = updateSettings ? req.settings : i.settings;
         const replaceCredentials = hasPath(req.updateMask, "credentials");
         const credentials = replaceCredentials
-          ? credentialStates(i.vendor, i.credentials, req)
+          ? credentialStates(i.vendor, req, i.credentials)
           : i.credentials;
 
         Object.assign(i, { name, settings, credentials });
@@ -1711,12 +1762,14 @@ export function createMockTransport(
           );
         }
         i.updateTime = ts();
-        audit(
-          org,
-          AuditAction.AGENT_INTEGRATION_UPDATED,
-          AuditTargetKind.AGENT_INTEGRATION,
-          i.agentIntegrationId,
-        );
+        if (updateName || updateSettings) {
+          audit(
+            org,
+            AuditAction.AGENT_INTEGRATION_UPDATED,
+            AuditTargetKind.AGENT_INTEGRATION,
+            i.agentIntegrationId,
+          );
+        }
         return { integration: i };
       },
       deleteAgentIntegration(req) {
@@ -1750,7 +1803,7 @@ export function createMockTransport(
         const input = req.profile;
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
-        validateProfile(input);
+        const source = validateProfile(input);
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
             "a runner profile with this name exists",
@@ -1760,6 +1813,7 @@ export function createMockTransport(
           findIntegration(org, input.agentIntegrationId);
         const p = profile(req.organizationId, {
           ...input,
+          source,
           runnerProfileId: uuidV7(),
           priority:
             input.priority === Priority.UNSPECIFIED
@@ -1802,6 +1856,11 @@ export function createMockTransport(
         const p = findProfile(org, req.runnerProfileId);
         const input = req.profile;
         const paths = req.updateMask?.paths ?? [];
+        if (paths.length === 0)
+          throw new ConnectError(
+            "invalid update_mask: must name at least one path",
+            Code.InvalidArgument,
+          );
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
         if (
@@ -1879,7 +1938,7 @@ export function createMockTransport(
               );
           }
         }
-        validateProfile(next);
+        next.source = validateProfile(next);
         if (
           org.profiles.some(
             (other) =>
@@ -2033,6 +2092,30 @@ export function createMockTransport(
           return { runner: r };
         }
         endRunner(org, r, RunnerEndReason.DELETED_BY_USER);
+        const request =
+          r.requestId === ""
+            ? undefined
+            : org.requests.find((x) => x.requestId === r.requestId);
+        if (
+          request !== undefined &&
+          !TERMINAL_REQUEST_STATES.has(request.state)
+        ) {
+          if (request.kind === WorkloadKind.DEV_SESSION) {
+            endRequest(
+              org,
+              request,
+              RequestState.ENDED,
+              RequestEndReason.SESSION_DELETED,
+            );
+          } else if (request.kind === WorkloadKind.AGENT_SESSION) {
+            endRequest(
+              org,
+              request,
+              RequestState.FAILED,
+              RequestEndReason.RUNNER_LOST,
+            );
+          }
+        }
         audit(
           org,
           AuditAction.RUNNER_DELETED,
@@ -2062,8 +2145,9 @@ export function createMockTransport(
           counts.set(state, (counts.get(state) ?? 0) + 1);
           countsByDevice.set(ownsandDeviceId, counts);
         }
+        const devices = devicePools.get(org.link.ownsandOrganizationId) ?? [];
         return {
-          devices: org.devices.map((device) => ({
+          devices: devices.map((device) => ({
             ...device,
             runners: Array.from(
               countsByDevice.get(device.ownsandDeviceId) ?? [],
@@ -2088,13 +2172,18 @@ export function createMockTransport(
         watchers.set(req.organizationId, set);
         set.add(watcher);
         try {
-          for (const r of org.requests) {
-            if (!TERMINAL_REQUEST_STATES.has(r.state))
-              yield { event: { case: "request", value: r } };
+          // Capture both collections before a yield lets another RPC mutate them.
+          const requests = org.requests
+            .filter((r) => !TERMINAL_REQUEST_STATES.has(r.state))
+            .map((r) => clone(RequestSchema, r));
+          const runners = org.runners
+            .filter((r) => !TERMINAL_RUNNER_STATES.has(r.state))
+            .map((r) => clone(RunnerSchema, r));
+          for (const request of requests) {
+            yield { event: { case: "request", value: request } };
           }
-          for (const r of org.runners) {
-            if (!TERMINAL_RUNNER_STATES.has(r.state))
-              yield { event: { case: "runner", value: r } };
+          for (const runner of runners) {
+            yield { event: { case: "runner", value: runner } };
           }
           yield { event: { case: "snapshotComplete", value: {} } };
           const endAt =
@@ -2131,11 +2220,7 @@ export function createMockTransport(
       createApiKey(req) {
         const { org } = membership(req.organizationId);
         const name = req.name.trim();
-        if (!isNameLengthValid(name, API_KEY_NAME_LIMIT))
-          throw new ConnectError(
-            "name must have 1 to 64 characters",
-            Code.InvalidArgument,
-          );
+        requireValidDisplayName(name, API_KEY_NAME_LIMIT);
         if (
           req.expiresAt !== undefined &&
           compareTimestamps(req.expiresAt, timestampFromMs(now())) <= 0
@@ -2281,6 +2366,16 @@ export function createMockTransport(
           );
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
+        const started =
+          s.state === RequestState.STARTING || s.state === RequestState.RUNNING;
+        const runnerId = s.runnerId || r?.runnerId;
+        const runner =
+          started && runnerId
+            ? org.runners.find(
+                (x) =>
+                  x.runnerId === runnerId && OPEN_RUNNER_STATES.has(x.state),
+              )
+            : undefined;
         const state = queued ? RequestState.CANCELED : RequestState.ENDED;
         const reason = queued
           ? RequestEndReason.CANCELED_BY_USER
@@ -2291,6 +2386,8 @@ export function createMockTransport(
           s.endReason = reason;
           s.endedAt = ts();
         }
+        if (runner !== undefined)
+          endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
         audit(
           org,
           AuditAction.DEV_SESSION_DELETED,
@@ -2330,13 +2427,28 @@ export function createMockTransport(
     router.service(AuditService, {
       listAuditEvents(req) {
         const { org } = membership(req.organizationId);
+        const size = listPageSize(req.pageSize);
         const events = org.audit.toSorted(
           (a, b) =>
             compareTimestamps(b.createTime, a.createTime) ||
             b.auditEventId.localeCompare(a.auditEventId),
         );
-        const p = page(events, req);
-        return { events: p.items, nextPageToken: p.nextPageToken };
+        let start = 0;
+        if (req.pageToken !== "") {
+          const index = events.findIndex(
+            (event) => event.auditEventId === req.pageToken,
+          );
+          if (index === -1) {
+            throw new ConnectError("invalid page_token", Code.InvalidArgument);
+          }
+          start = index + 1;
+        }
+        const end = start + size;
+        return {
+          events: events.slice(start, end),
+          nextPageToken:
+            end < events.length ? events[end - 1].auditEventId : "",
+        };
       },
     });
   });
@@ -2351,7 +2463,7 @@ const VENDOR_CREDENTIAL_CASE: Record<AgentVendor, string | undefined> = {
 };
 
 /** The runner profile rules of the control plane contract. */
-function validateProfile(p: RunnerProfile): void {
+function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   function fail(message: string): never {
     throw new ConnectError(message, Code.InvalidArgument);
   }
@@ -2389,9 +2501,16 @@ function validateProfile(p: RunnerProfile): void {
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
     fail("workspace_path is only for DEV_SESSION");
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
-  if (p.source.case === "baseImage" && p.source.value !== p.guestOs)
+  let source = p.source;
+  if (source.case === "baseImage" && source.value !== p.guestOs)
     fail("the base image must be of guest_os");
-  if (p.source.case === undefined) fail("source is required");
+  if (source.case === undefined) fail("source is required");
+  if (source.case === "ownsandTemplateId") {
+    const value = source.value.toLowerCase();
+    if (!isUuidV7(value))
+      fail("invalid ownsand_template_id: must be a UUID v7");
+    source = { case: "ownsandTemplateId", value };
+  }
   if (p.networkMode !== NetworkMode.OUTBOUND)
     fail("network_mode must be OUTBOUND");
   const r = p.resources;
@@ -2419,4 +2538,5 @@ function validateProfile(p: RunnerProfile): void {
   if (maxQueueWait > BigInt(MAX_QUEUE_WAIT_MS))
     fail("max_queue_wait must be at most 24 hours");
   if (p.warmCount < 0 || p.warmCount > 10) fail("warm_count must be 0 to 10");
+  return source;
 }

@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -20,12 +21,16 @@ const (
 	pauseLinkKey   = 7_000_002
 )
 
+const usageFixtureTimeout = 15 * time.Second
+
 // pauseInsert makes every insert into table wait for the shared advisory
 // lock key in a BEFORE INSERT trigger, so a test pauses the transaction of
 // the insert (which already holds its own locks) by holding key exclusively.
 // With fail set the insert then fails, which rolls its transaction back.
 func pauseInsert(t *testing.T, env *testenv.Env, table string, key int, fail bool) {
 	t.Helper()
+	setupCtx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancel()
 	for _, sql := range []string{
 		`CREATE OR REPLACE FUNCTION test_pause_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -38,8 +43,8 @@ func pauseInsert(t *testing.T, env *testenv.Env, table string, key int, fail boo
 		fmt.Sprintf(`CREATE TRIGGER test_pause_%s BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION test_pause_insert('%d', '%s')`,
 			table, table, key, map[bool]string{true: "fail", false: "pass"}[fail]),
 	} {
-		if _, err := env.DB.Pool.Exec(ctx(), sql); err != nil {
-			t.Fatal(err)
+		if _, err := env.DB.Pool.Exec(setupCtx, sql); err != nil {
+			t.Fatalf("install insert pause for %s: %v", table, err)
 		}
 	}
 }
@@ -48,17 +53,22 @@ func pauseInsert(t *testing.T, env *testenv.Env, table string, key int, fail boo
 // function commits the holder transaction.
 func holdKey(t *testing.T, env *testenv.Env, key int) (release func()) {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(ctx())
+	lockCtx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
+	defer cancel()
+	tx, err := env.DB.Pool.Begin(lockCtx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("begin advisory lock holder: %v", err)
 	}
+	// Cleanup has its own deadline and runs before the test server closes.
 	t.Cleanup(func() { rollbackLockHolder(t, tx) })
-	if _, err := tx.Exec(ctx(), `SELECT pg_advisory_xact_lock($1)`, key); err != nil {
-		t.Fatal(err)
+	if _, err := tx.Exec(lockCtx, `SELECT pg_advisory_xact_lock($1)`, key); err != nil {
+		t.Fatalf("take advisory lock %d: %v", key, err)
 	}
 	return func() {
-		if err := tx.Commit(ctx()); err != nil {
-			t.Fatal(err)
+		releaseCtx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
+		defer cancel()
+		if err := tx.Commit(releaseCtx); err != nil {
+			t.Fatalf("release advisory lock %d: %v", key, err)
 		}
 	}
 }
@@ -92,9 +102,13 @@ type usageOutcome struct {
 }
 
 func reportAsync(env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan usageOutcome {
+	return reportAsyncWithContext(ctx(), env, reports...)
+}
+
+func reportAsyncWithContext(rpcCtx context.Context, env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan usageOutcome {
 	done := make(chan usageOutcome, 1)
 	go func() {
-		resp, err := env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: reports}))
+		resp, err := env.Service().ReportUsage(rpcCtx, connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: reports}))
 		out := usageOutcome{Err: err}
 		if err == nil {
 			out.Result = resp.Msg
@@ -105,9 +119,13 @@ func reportAsync(env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan us
 }
 
 func linkAsync(env *testenv.Env, accountID, org, userID string) <-chan error {
+	return linkAsyncWithContext(ctx(), env, accountID, org, userID)
+}
+
+func linkAsyncWithContext(rpcCtx context.Context, env *testenv.Env, accountID, org, userID string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		_, err := env.Service().LinkOrganization(ctx(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+		_, err := env.Service().LinkOrganization(rpcCtx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
 			Service: ownsand, OrganizationId: org, BillingAccountId: accountID, UserId: userID,
 		}))
 		done <- err
@@ -159,17 +177,39 @@ func usageLedgerEntries(t *testing.T, env *testenv.Env, accountID string) int {
 func TestReportUsageWaitsForConcurrentFirstLink(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
+	// The holder, the paused link, and the waiting report each need a pooled connection.
+	const requiredMaxConns = 3
+	if maxConns := env.DB.Pool.Config().MaxConns; maxConns < requiredMaxConns {
+		t.Fatalf("fixture pool_max_conns=%d, need at least %d pooled connections", maxConns, requiredMaxConns)
+	}
+
 	f := newFixture(t, env)
 	subscribe(t, env, f)
 	org := newOrg(t)
 	start := alignToWindowEnd(env)
+	readBalance := func() int64 {
+		t.Helper()
+		balanceCtx, cancel := context.WithTimeout(t.Context(), usageFixtureTimeout)
+		defer cancel()
+		resp, err := env.Credit(f.Owner.ID).GetBalance(balanceCtx, connect.NewRequest(&accountsv1.GetBalanceRequest{
+			BillingAccountId: f.AccountID,
+		}))
+		if err != nil {
+			t.Fatalf("GetBalance: %v", err)
+		}
+		return resp.Msg.GetBalanceUsdMicros()
+	}
+	before := readBalance()
+
 	pauseInsert(t, env, "organization_links", pauseLinkKey, false)
 	release := holdKey(t, env, pauseLinkKey)
 
-	linked := linkAsync(env, f.AccountID, org, f.Owner.ID)
+	// Allow time for both lock observations and for the holder to commit.
+	rpcCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	linked := linkAsyncWithContext(rpcCtx, env, f.AccountID, org, f.Owner.ID)
 	waitAdvisoryWaiters(t, env, 1) // the link waits in its insert, holding the organization lock
-	before := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros()
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsyncWithContext(rpcCtx, env, report(org, meterEgress, start, 1000, usd))
 	waitAdvisoryWaiters(t, env, 2) // the report waits for the organization lock
 	release()
 
@@ -181,7 +221,7 @@ func TestReportUsageWaitsForConcurrentFirstLink(t *testing.T) {
 	if got := usageLedgerEntries(t, env, f.AccountID); got != 1 {
 		t.Fatalf("%d usage ledger entries, want 1", got)
 	}
-	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != before-usd {
+	if b := readBalance(); b != before-usd {
 		t.Fatalf("balance %d, want %d", b, before-usd)
 	}
 	// A retry returns the stored result and charges nothing again.

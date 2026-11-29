@@ -17,14 +17,16 @@ import (
 // waits in the queue behind a blocked writer is not yet visible to the agent.
 //
 // If acceptance is positive, the writer also starts the stream's acceptance
-// window when the send succeeds.
+// window when the transport send succeeds before the context deadline.
 //
 // The wait for credit, for a place in the queue and for the writer all end
-// when ctx ends (it returns the context error) or the connection closes (it
-// returns ErrConnClosed, also when the writer failed). A frame that is queued
-// when ctx ends may still be written later; the caller then closes the stream.
+// when ctx ends or the connection closes. A ready result records whether the
+// transport finished before the deadline, even if the waiter resumed later.
+// A frame that is queued when ctx ends may still be written later. The caller
+// then closes the stream.
 func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWritten func(n int64), acceptance time.Duration) error {
-	w := &confirmedWrite{stream: s, acceptance: acceptance, done: make(chan error, 1)}
+	deadline, _ := ctx.Deadline()
+	w := &confirmedWrite{stream: s, deadline: deadline, acceptance: acceptance, done: make(chan writeResult, 1)}
 	// Register before the frame can reach the writer. The pointer identifies
 	// the frame, and a caller never queues the same frame twice.
 	s.conn.writeWaiters.Store(f, w)
@@ -32,61 +34,115 @@ func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWr
 	if err := s.SendMetered(ctx, f, onWritten); err != nil {
 		return err
 	}
+	return w.wait(ctx)
+}
+
+type confirmedWrite struct {
+	stream     *Stream
+	deadline   time.Time
+	acceptance time.Duration
+	done       chan writeResult
+}
+
+func (w *confirmedWrite) wait(ctx context.Context) error {
+	conn := w.stream.conn
 	select {
-	case err := <-w.done:
-		return s.confirmResult(err)
+	case result := <-w.done:
+		return result.requestError(w.deadline)
 	case <-ctx.Done():
-	case <-s.conn.Done():
+	case <-conn.Done():
 	}
-	// A result that arrived together with the end of ctx or of the
-	// connection wins, so a completed send is never reported as a failure.
+	// Prefer a ready result. Its completion time determines whether the send
+	// met the deadline when the result and context expiry are both ready.
 	select {
-	case err := <-w.done:
-		return s.confirmResult(err)
+	case result := <-w.done:
+		return result.requestError(w.deadline)
 	default:
 	}
-	if s.conn.ctx.Err() != nil {
+	if conn.ctx.Err() != nil {
 		return ErrConnClosed
 	}
 	return ctx.Err()
 }
 
-// confirmResult maps the result of the writer's send to the error of
-// SendConfirmed. A failed send closes the connection, so it reports the same
-// error as every other send on a closed connection.
-func (s *Stream) confirmResult(err error) error {
-	if err != nil {
+type writeResult struct {
+	transportErr error
+	completedAt  time.Time
+}
+
+func (r writeResult) requestError(deadline time.Time) error {
+	if r.transportErr != nil {
 		return ErrConnClosed
+	}
+	if !deadline.IsZero() && !r.completedAt.Before(deadline) {
+		return context.DeadlineExceeded
 	}
 	return nil
 }
 
-type confirmedWrite struct {
-	stream     *Stream
-	acceptance time.Duration
-	done       chan error
+type execSendProbe struct {
+	streamID uint64
+	execID   string
+	enqueued chan time.Time
+	sent     chan time.Time
 }
 
-// sendMeasured sends the frame and reports metering and confirmed sends. For
-// a confirmed send, it starts the acceptance window as soon as the transport
-// send returns, before reporting the result to the waiting goroutine.
+// WatchExecSendForTest observes the queue insertion and successful transport
+// send of one Exec frame. Install the probe before releasing the request body.
+func (c *Conn) WatchExecSendForTest(streamID uint64, execID string) (enqueued, sent <-chan time.Time) {
+	probe := &execSendProbe{
+		streamID: streamID,
+		execID:   execID,
+		enqueued: make(chan time.Time, 1),
+		sent:     make(chan time.Time, 1),
+	}
+	c.execSend.Store(probe)
+	return probe.enqueued, probe.sent
+}
+
+func (p *execSendProbe) matches(f *ownsandv1.DataFrame) bool {
+	return p != nil && f.GetStreamId() == p.streamID &&
+		f.GetExecRequest() != nil && f.GetExecRequest().GetExecId() == p.execID
+}
+
+func recordExecSendTime(ch chan<- time.Time, at time.Time) {
+	select {
+	case ch <- at:
+	default:
+	}
+}
+
+// sendMeasured reports metering and publishes the result of a confirmed send.
+// Only an on-time send starts the acceptance window.
 func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) error {
-	v, ok := c.writeWaiters.Load(of.frame)
-	if !ok {
+	probe := c.execSend.Load()
+	matchesProbe := probe.matches(of.frame)
+	v, _ := c.writeWaiters.Load(of.frame)
+	if v == nil && !matchesProbe {
 		return c.sendCounted(of, send)
 	}
-	w := v.(*confirmedWrite)
+	w, _ := v.(*confirmedWrite)
+	var result writeResult
 	err := c.sendCounted(of, func(f *ownsandv1.DataFrame) error {
-		err := send(f)
-		if err == nil && w.acceptance > 0 {
+		result.transportErr = send(f)
+		if result.transportErr != nil {
+			return result.transportErr
+		}
+		// Use the same monotonic time domain as context deadlines.
+		result.completedAt = time.Now()
+		if matchesProbe {
+			recordExecSendTime(probe.sent, result.completedAt)
+		}
+		if w != nil && w.acceptance > 0 && result.requestError(w.deadline) == nil {
 			c.mu.Lock()
-			completedAt := c.clk.Elapsed()
 			w.stream.acceptance.window = w.acceptance
-			w.stream.acceptance.deadline = completedAt + w.acceptance
+			w.stream.acceptance.deadline = c.clk.Elapsed() + w.acceptance
 			c.mu.Unlock()
 		}
-		return err
+		return nil
 	})
-	w.done <- err
+	if w != nil {
+		w.done <- result
+	}
 	return err
 }

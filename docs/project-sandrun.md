@@ -24,14 +24,14 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandrun-api/`: Go control plane on the shared DigitalOcean Droplet, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
+- `servers/sandrun-api/`: Go control plane on the shared VPS, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
 - `apps/sandrun/`: Rsbuild React web console (workspace package `sandrun-console`) served at `https://sandrun.delino.io`.
 - `cmds/sandrun/`: Go command-line interface. The same binary serves the `sandrun mcp` MCP server for coding agents. Both use `cmds/sandrun/internal/syncpath` for local sync sources.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).
 - `go/sandrun/`: Go SDK, with the test fake `go/sandrun/sandruntest`. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
 
-The project has one hosted server deployable (the control plane on the shared DigitalOcean Droplet), one static site (the web console) and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
+The project has one hosted server deployable (the control plane on the shared VPS), one static site (the web console) and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
 
 ## Domain Contract Documents
 
@@ -47,7 +47,7 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 | Component ID      | Path                        | Kind                  | Production origin or distribution    |
 | ----------------- | --------------------------- | --------------------- | ------------------------------------ |
-| `sandrun-api`     | `servers/sandrun-api/`      | Droplet server        | `https://sandrun.api.delino.io`      |
+| `sandrun-api`     | `servers/sandrun-api/`      | VPS server            | `https://sandrun.api.delino.io`      |
 | `sandrun-console` | `apps/sandrun/`             | Cloudflare Pages site | `https://sandrun.delino.io`          |
 | `sandrun-cli`     | `cmds/sandrun/`             | CLI binary            | Release artifact                     |
 | `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package    | npm package                          |
@@ -121,7 +121,7 @@ The project has one hosted server deployable (the control plane on the shared Di
 
 - Inbound webhooks from GitHub and OpenAI use plain HTTP endpoints, as described in [Protocol and API](#protocol-and-api).
 - The personal API key and webhook signature exceptions, as described in [Identity and access](#identity-and-access).
-- Dev session file transfers pass through `sandrun-api` on the shared Droplet and then through the OwnSand data path, so they use Droplet bandwidth. This is accepted in this version, because SandRun callers must not get OwnSand credentials. The transfer limits in the [control plane contract](servers-sandrun-api-foundation.md#dev-session-file-transfer) bound one transfer.
+- Dev session file transfers pass through `sandrun-api` on the shared VPS and then through the OwnSand data path, so they use VPS bandwidth. This is accepted in this version, because SandRun callers must not get OwnSand credentials. The transfer limits in the [control plane contract](servers-sandrun-api-foundation.md#dev-session-file-transfer) bound one transfer.
 
 ### Platform and vendor constraints
 
@@ -139,7 +139,7 @@ The owning domain contracts hold the details:
 
 - Metrics: the default retention of the Grafana Cloud plan, one SandRun dashboard committed as Grafana dashboard JSON, and Grafana Cloud alerts to the operators' contact point ([control plane contract](servers-sandrun-api-foundation.md#metrics)).
 - Runner programs: SandRun installs them on the guest OSes that each workload kind and vendor allows (Linux, macOS and Windows; Claude Code and OpenAI Codex on Linux and macOS only). It pins the GitHub Actions runner, `codex` and Node.js, and Renovate updates the pins. It installs `claude`, Cursor `agent` and `devin` at the version of the official installer, with a minimum version only for `claude` ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
-- Storage: ended requests and runners are kept for 30 days and audit events for 90 days, the migration tool is goose, and the backups are the PlanetScale Postgres defaults ([control plane contract](servers-sandrun-api-foundation.md#storage)).
+- Storage: ended requests and runners are kept for at least 30 days. SandRun keeps an ended request longer if its vendor claim is still held, and runner retention waits for pending sandbox cleanup to clear. Audit events are kept for 90 days. SandRun uses goose for migrations and the PlanetScale Postgres defaults for backups ([control plane contract](servers-sandrun-api-foundation.md#storage)).
 - Rate limits: the same values as OwnSand ([control plane contract](servers-sandrun-api-foundation.md#security)).
 - TypeScript SDK package: the workspace package `sandrun-sdk` is private and unpublished, like `ownsand-sdk` ([SDK contract](packages-sandrun-sdk-foundation.md#dependencies-and-integrations)).
 

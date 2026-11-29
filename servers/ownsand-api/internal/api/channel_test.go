@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -484,15 +485,66 @@ func TestCreateRejectedByAgent(t *testing.T) {
 	}
 }
 
-func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
+func TestHeartbeatTimeoutDuringDeviceRowWait(t *testing.T) {
 	t.Parallel()
-	timing := api.Timing{HeartbeatTimeout: 400 * time.Millisecond, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: time.Second}
-	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
+	const heartbeatTimeout = 2 * time.Second
+	env := testenv.New(t, func(o *app.Options) { o.Timing.HeartbeatTimeout = heartbeatTimeout })
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
-	// A second channel of the same device replaces the first; the close of
-	// the old channel does not change the device state.
+	channelHub := env.App.Service.Hub
+	conn := channelHub.Live(dev.ID)
+	if conn == nil {
+		t.Fatal("the reconciled channel is not live")
+	}
+
+	release := holdDeviceLock(t, env, dev.ID)
+	agent.Heartbeat(1)
+	agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 1
+	})
+	waitForLockWaiter(t, env, "UPDATE devices SET last_seen_time", "RETURNING state")
+	t.Log("received the heartbeat acknowledgement and observed its PostgreSQL row-lock wait")
+
+	select {
+	case <-conn.Done():
+	case <-time.After(2 * heartbeatTimeout):
+		t.Fatal("the channel stayed open past the heartbeat deadline while its update waited for the device row lock")
+	}
+	if cause := context.Cause(conn.Context()); cause == nil || cause.Error() != "no heartbeat for the heartbeat timeout" {
+		t.Fatalf("channel close cause = %v, want heartbeat timeout", cause)
+	}
+	if channelHub.Live(dev.ID) != nil {
+		t.Fatal("the expired channel is still live")
+	}
+	t.Log("the channel closed with the heartbeat timeout cause and left live routing while the row was still locked")
+	// The cleanup still needs the row lock. The peer has neither closed the
+	// stream nor sent another envelope.
+	waitForLockWaiter(t, env, "FROM devices WHERE device_id", "FOR UPDATE")
+	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+		t.Fatalf("device state while the row is locked = %v, want ONLINE", state)
+	}
+
+	release()
+	testenv.Eventually(t, "device offline after the lock is released", func() bool {
+		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
+	})
+	select {
+	case <-agent.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent stream stayed open after cleanup")
+	}
+	t.Log("the device reached OFFLINE and the stream ended after the row lock was released")
+}
+
+func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
+	t.Parallel()
+	const heartbeatTimeout = 2 * time.Second
+	env := testenv.New(t, func(o *app.Options) { o.Timing.HeartbeatTimeout = heartbeatTimeout })
+	org := env.NewOrg("alice")
+	dev, agent := setupAgent(t, env, org, nil)
+	old := env.App.Service.Hub.Live(dev.ID)
+
+	// The old channel closes before its own heartbeat deadline.
 	agent2 := env.NewFakeAgent(dev)
 	agent2.Connect()
 	select {
@@ -500,24 +552,61 @@ func TestHeartbeatTimeoutAndReplacement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the replaced channel stayed open")
 	}
-	for i := 0; i < 3; i++ {
-		agent2.Heartbeat(uint64(i))
-		time.Sleep(200 * time.Millisecond)
+	if cause := context.Cause(old.Context()); cause == nil || cause.Error() != "replaced by a newer agent channel" {
+		t.Fatalf("old channel close cause = %v, want replacement", cause)
 	}
-	d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-	if d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
-		t.Fatalf("device after replacement = %v", d.Msg.GetDevice().GetState())
+
+	current := env.App.Service.Hub.Live(dev.ID)
+	agent2.Heartbeat(1)
+	agent2.WaitFor("first heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 1
+	})
+	// The first heartbeat was accepted before its acknowledgement arrived.
+	firstDeadlineUpperBound := time.Now().Add(heartbeatTimeout)
+
+	time.Sleep(heartbeatTimeout / 2)
+	secondSent := time.Now()
+	agent2.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
+		Heartbeat: &ownsandv1.Heartbeat{
+			Sequence:            2,
+			UpdateState:         ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE,
+			UpdateTargetVersion: "1.2.3",
+		},
+	}})
+	agent2.WaitFor("second heartbeat ack on the replacement", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == 2
+	})
+	testenv.Eventually(t, "the second heartbeat state is stored", func() bool {
+		var target string
+		if err := env.DB.Pool.QueryRow(t.Context(), "SELECT update_target_version FROM devices WHERE device_id = $1", dev.ID).Scan(&target); err != nil {
+			t.Fatal(err)
+		}
+		return target == "1.2.3"
+	})
+
+	// The replacement stays live beyond both the old channel's deadline and
+	// the deadline for its own first heartbeat.
+	time.Sleep(time.Until(firstDeadlineUpperBound.Add(25 * time.Millisecond)))
+	if live := env.App.Service.Hub.Live(dev.ID); live != current {
+		t.Fatal("the replacement closed before its refreshed deadline")
 	}
-	// No heartbeat: the server closes the channel and marks the device
-	// offline.
+	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
+		t.Fatalf("device after replacement = %v, want ONLINE", state)
+	}
+
 	select {
-	case <-agent2.Closed():
-	case <-time.After(5 * time.Second):
-		t.Fatal("no heartbeat timeout")
+	case <-current.Done():
+		if time.Since(secondSent) < heartbeatTimeout {
+			t.Fatal("the replacement closed before the second heartbeat's deadline")
+		}
+	case <-time.After(2 * heartbeatTimeout):
+		t.Fatal("the replacement stayed open after the second heartbeat's deadline")
+	}
+	if cause := context.Cause(current.Context()); cause == nil || cause.Error() != "no heartbeat for the heartbeat timeout" {
+		t.Fatalf("replacement close cause = %v, want heartbeat timeout", cause)
 	}
 	testenv.Eventually(t, "device offline", func() bool {
-		d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-		return d.Msg.GetDevice().GetState() == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
+		return deviceState(t, org, dev.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
 	})
 }
 
@@ -657,71 +746,6 @@ func deviceOfflineLogs(t *testing.T, env *testenv.Env, deviceID string) []offlin
 	return out
 }
 
-// TestOfflineSweepWithEmptyRegistry checks that the sweep marks a stale
-// ONLINE device OFFLINE when the lease holder has no channel at all, and
-// leaves a recent device and terminal sandboxes unchanged.
-func TestOfflineSweepWithEmptyRegistry(t *testing.T) {
-	t.Parallel()
-	timing := api.Timing{HeartbeatTimeout: 400 * time.Millisecond, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: time.Second}
-	env := testenv.New(t, func(o *app.Options) { o.Timing = &timing })
-	ctx := context.Background()
-	org := env.NewOrg("alice")
-	stale := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	recent := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	now := env.Clock.Now()
-	// No agent connects, so the channel registry stays empty. Seed the
-	// devices ONLINE directly: one not heard from for longer than the
-	// heartbeat timeout, one heard from just now.
-	for id, seen := range map[string]time.Time{stale.ID: now.Add(-time.Hour), recent.ID: now.Add(time.Hour)} {
-		if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET state = $2, last_seen_time = $3 WHERE device_id = $1",
-			id, int16(ownsandv1.DeviceState_DEVICE_STATE_ONLINE), seen); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seed := func(deviceID string, state ownsandv1.SandboxState, endReason int16) string {
-		id, _ := uuidv7.NewString()
-		var reason *int16
-		if endReason != 0 {
-			reason = &endReason
-		}
-		if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, end_reason, vcpu_count, memory_mib, disk_gib,
-			guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, created_by_kind, created_by_id, create_time)
-			VALUES ($1, $2, $3, $4, $5, 1, 512, 1, 1, 1, 1, 1, 60000, 60000, now() + interval '1 hour', 1, 'alice', now())`,
-			id, org.ID, deviceID, int16(state), reason); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	running := seed(stale.ID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
-	deleted := seed(stale.ID, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, 1)
-	recentRunning := seed(recent.ID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
-	deviceState := func(id string) ownsandv1.DeviceState {
-		d, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: id}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d.Msg.GetDevice().GetState()
-	}
-	testenv.Eventually(t, "stale device offline", func() bool {
-		return deviceState(stale.ID) == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE
-	})
-	// Several more sweeps pass before the other devices are checked.
-	time.Sleep(400 * time.Millisecond)
-	if got := deviceState(recent.ID); got != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
-		t.Fatalf("recent device = %v", got)
-	}
-	sb := getSandbox(t, org.OwnerClient, org.ID, running)
-	if sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE || sb.GetLastKnownState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("sandbox on stale device = %v, last known %v", sb.GetState(), sb.GetLastKnownState())
-	}
-	if sb := getSandbox(t, org.OwnerClient, org.ID, recentRunning); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("sandbox on recent device = %v", sb.GetState())
-	}
-	if sb := getSandbox(t, org.OwnerClient, org.ID, deleted); sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || sb.GetEndReason() != ownsandv1.SandboxEndReason(1) {
-		t.Fatalf("terminal sandbox = %v, end reason %v", sb.GetState(), sb.GetEndReason())
-	}
-}
-
 func TestConcurrentReservation(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -798,7 +822,7 @@ func TestConfigurationPushAndAgentUpdates(t *testing.T) {
 // change back to FOLLOW_DEFAULT sends the target again, a revoked running
 // version still gets the revocation recovery instead of a withdrawal, and an
 // older agent that answers UNIMPLEMENTED only produces a log line.
-func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) {
+func TestHoldWithdrawsQueuedAgentUpdate(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
 	// Not parallel: the test reads the stacks of every goroutine in the
 	// process, so goroutines of a parallel test would change its result.
 	const (
@@ -1307,6 +1331,93 @@ func TestPinEqualToRunningVersionDropsQueuedUpdate(t *testing.T) {
 		settle(t, org, dev, agent)
 		wantUpdates(t, agent)
 	})
+}
+
+func TestRevokedPinRecoversToRunningDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		initialPin string
+	}{
+		{name: "replaces a newer pin", initialPin: "1.1.0"},
+		{name: "replaces an ordinary command for the same target", initialPin: "1.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := context.Background()
+			org := env.NewOrg("alice")
+			if _, err := env.DB.Pool.Exec(ctx, "INSERT INTO agent_releases (version, host_os, arch, is_default, revoked) VALUES ('1.0.0', 1, 1, true, false), ('1.1.0', 1, 1, false, false)"); err != nil {
+				t.Fatal(err)
+			}
+			setPin := func(version string) {
+				t.Helper()
+				if _, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+					OrganizationId: org.ID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN, PinnedVersion: version,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPin(tc.initialPin)
+			dev, agent := setupAgent(t, env, org, nil)
+
+			type update struct {
+				target   string
+				recovery bool
+			}
+			recovery := update{target: "1.0.0", recovery: true}
+			var sequence uint64
+			checkUpdates := func(agent *testenv.FakeAgent, want ...update) {
+				t.Helper()
+				// A heartbeat acknowledgment follows the update evaluations
+				// from earlier capability and state reports on this channel.
+				sequence++
+				agent.Heartbeat(sequence)
+				agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetHeartbeatAck().GetSequence() == sequence
+				})
+				var got []update
+				for _, cmd := range agent.Commands() {
+					if u := cmd.GetUpdateAgent(); u != nil {
+						got = append(got, update{target: u.GetTargetVersion(), recovery: u.GetRevocationRecovery()})
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("update commands = %v, want %v", got, want)
+				}
+			}
+			ordinary := update{target: tc.initialPin}
+			checkUpdates(agent, ordinary)
+
+			func() {
+				if tc.initialPin != "1.1.0" {
+					// Change the stored pin while the release is still valid.
+					// Keep evaluation waiting until the revocation is visible.
+					conn := env.App.Service.Hub.Live(dev.ID)
+					unlock, err := conn.LockUpdates(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+					setPin("1.1.0")
+				}
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE agent_releases SET revoked = true WHERE version = '1.1.0' AND host_os = 1 AND arch = 1"); err != nil {
+					t.Fatal(err)
+				}
+			}()
+
+			agent.SendStateReport()
+			checkUpdates(agent, ordinary, recovery)
+			agent.SendStateReport()
+			checkUpdates(agent, ordinary, recovery)
+
+			agent.Close()
+			again := env.NewFakeAgent(dev)
+			again.Connect()
+			checkUpdates(again, recovery)
+			again.SendStateReport()
+			checkUpdates(again, recovery)
+		})
+	}
 }
 
 func TestDeviceRemovalOverTheChannel(t *testing.T) {
@@ -1826,13 +1937,55 @@ func TestGateLeaseRelease(t *testing.T) {
 	}
 }
 
+// singleAcquisitionLease lets the real worker acquire once. It rejects
+// further attempts before they reach the database so the same worker
+// cannot start another ownership period during the admission checks.
+func singleAcquisitionLease() (testenv.Option, func(*testing.T)) {
+	ticks := make(chan time.Time)
+	blocked := make(chan struct{}, 1)
+	blockedErr := errors.New("fixture blocks lease renewal after acquisition")
+	var acquired bool // Only the lease worker calls the hook.
+	configure := func(o *app.Options) {
+		o.LeaseRenewTicks = ticks
+		o.LeaseRenew = func(ctx context.Context, tryAcquire lease.RenewFunc) (bool, error) {
+			if acquired {
+				select {
+				case blocked <- struct{}{}:
+				default:
+				}
+				return false, blockedErr
+			}
+			held, err := tryAcquire(ctx)
+			acquired = held && err == nil
+			return held, err
+		}
+	}
+	attemptRenewal := func(t *testing.T) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		select {
+		case ticks <- time.Now():
+		case <-ctx.Done():
+			t.Fatal("the lease worker did not receive the renewal tick")
+		}
+		select {
+		case <-blocked:
+		case <-ctx.Done():
+			t.Fatal("the lease worker did not hit the renewal gate")
+		}
+	}
+	return configure, attemptRenewal
+}
+
 // TestChannelRegisteredBeforeLeaseLossCloses checks that a channel that is
 // registered when the real lease is lost closes during the loss transition,
 // and that the device then connects to the successor and gets its
 // configuration and heartbeat acknowledgements.
 func TestChannelRegisteredBeforeLeaseLossCloses(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	configureLease, attemptRenewal := singleAcquisitionLease()
+	env := testenv.New(t, configureLease)
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	env.WaitForLease()
@@ -1845,6 +1998,7 @@ func TestChannelRegisteredBeforeLeaseLossCloses(t *testing.T) {
 
 	// The holder releases the lease, for example when it starts to drain.
 	env.App.Lease.Release()
+	attemptRenewal(t)
 	select {
 	case <-conn.Done():
 	case <-time.After(5 * time.Second):
@@ -1867,6 +2021,8 @@ func TestChannelRegisteredBeforeLeaseLossCloses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stream := successor.channel(ctx, env.SessionCredential(dev))
+	// End the successor's request stream before its test server shuts down.
+	defer func() { _ = stream.CloseRequest() }()
 	// The client request starts with its first message.
 	if err := stream.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}}); err != nil {
 		t.Fatal(err)
@@ -2079,12 +2235,13 @@ func (c *offsetClock) Advance(d time.Duration) { c.offset.Add(int64(d)) }
 // TestChannelClosesAtLeaseExpiry checks that a holder that cannot confirm a
 // renewal stops serving at the confirmed expiry: the connected agent channel
 // closes, the instance no longer holds the lease and a new admission is
-// refused. The test moves the local lease deadline clock past the TTL; the
-// next scheduled renewal is 10 seconds away, so nothing renews in between.
+// refused. The test moves the local lease deadline clock past the TTL and
+// waits for the watcher to close the channel before it triggers a renewal.
 func TestChannelClosesAtLeaseExpiry(t *testing.T) {
 	t.Parallel()
 	clock := &offsetClock{}
-	env := testenv.New(t, func(o *app.Options) { o.LeaseDeadlineNow = clock.Now })
+	configureLease, attemptRenewal := singleAcquisitionLease()
+	env := testenv.New(t, configureLease, func(o *app.Options) { o.LeaseDeadlineNow = clock.Now })
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	agent := env.NewFakeAgent(dev)
@@ -2108,6 +2265,7 @@ func TestChannelClosesAtLeaseExpiry(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the agent did not see the channel close")
 	}
+	attemptRenewal(t)
 	late := env.Clients(env.SessionCredential(dev)).Agent.Channel(context.Background())
 	_ = late.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}})
 	if _, err := late.Receive(); testenv.Code(err) != connect.CodeUnavailable {

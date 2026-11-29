@@ -7,15 +7,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
@@ -196,9 +199,11 @@ func TestIssuedPersonalAPIKey(t *testing.T) {
 	if err := list(unexpired, org); err != nil {
 		t.Fatalf("list with unexpired key: %v", err)
 	}
-	expired, _ := issue(timestamppb.New(now.Add(-time.Hour)))
-	if err := list(expired, org); connect.CodeOf(err) != connect.CodeUnauthenticated {
-		t.Fatalf("list with expired key: %v, want unauthenticated", err)
+	_, err = admin.APIKeys().CreateApiKey(ctx, connect.NewRequest(&sandrunv1.CreateApiKeyRequest{
+		OrganizationId: org, Name: "dev session", ExpiresAt: timestamppb.New(now.Add(-time.Hour)),
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("create key with past expiry: %v, want invalid_argument", err)
 	}
 
 	unknown, err := New(Options{BaseURL: srv.URL, APIKey: "sandrun_secret-unknown"})
@@ -533,6 +538,100 @@ func TestWatchQueueReconnects(t *testing.T) {
 	})
 }
 
+func TestWatchQueueContextAtGapDispatch(t *testing.T) {
+	t.Parallel()
+
+	handlerErr := errors.New("stop at gap")
+	for _, tc := range []struct {
+		name      string
+		reconnect func(context.Context, context.CancelFunc)
+		wantErr   error
+		wantKinds []QueueEventKind
+	}{
+		{
+			name:      "canceled_in_logger",
+			reconnect: func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			wantErr:   context.Canceled,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
+		},
+		{
+			name:      "deadline_in_logger",
+			reconnect: func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			wantErr:   context.DeadlineExceeded,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
+		},
+		{
+			name:      "canceled_in_callback",
+			reconnect: func(context.Context, context.CancelFunc) {},
+			wantErr:   handlerErr,
+			wantKinds: []QueueEventKind{QueueEventSnapshotComplete, QueueEventGap},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := sandruntest.New()
+			t.Cleanup(srv.Close)
+			org := srv.AddOrganization("test").GetOrganizationId()
+			srv.WatchEventLimit = 1 // The empty snapshot has only its completion marker.
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			var reconnectLogs int
+			logger := slog.New(watchReconnectLogHandler{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				onReconnect: func(logCtx context.Context) {
+					reconnectLogs++
+					if err := logCtx.Err(); err != nil {
+						t.Errorf("context at reconnect log entry = %v, want active", err)
+					}
+					tc.reconnect(logCtx, cancel)
+				},
+			})
+			client, err := New(Options{BaseURL: srv.URL, APIKey: srv.AccessToken, Logger: logger})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var kinds []QueueEventKind
+			err = client.WatchQueue(ctx, org, func(event QueueEvent) error {
+				kinds = append(kinds, event.Kind)
+				if event.Kind != QueueEventGap {
+					return nil
+				}
+				if err := ctx.Err(); err != nil {
+					t.Errorf("context at gap callback entry = %v, want active", err)
+				}
+				const initial = time.Second
+				if event.Err != nil || event.RetryIn < initial-initial/5 || event.RetryIn > initial {
+					t.Errorf("gap = {Err: %v, RetryIn: %v}, want a clean end and the initial backoff with jitter", event.Err, event.RetryIn)
+				}
+				cancel()
+				return handlerErr
+			})
+			if err != tc.wantErr {
+				t.Errorf("WatchQueue = %v, want exact error %v", err, tc.wantErr)
+			}
+			if !slices.Equal(kinds, tc.wantKinds) {
+				t.Errorf("events = %v, want %v", kinds, tc.wantKinds)
+			}
+			if calls := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure); calls != 1 || reconnectLogs != 1 {
+				t.Errorf("watch RPCs = %d, reconnect logs = %d, want one each", calls, reconnectLogs)
+			}
+		})
+	}
+}
+
+type watchReconnectLogHandler struct {
+	slog.Handler
+	onReconnect func(context.Context)
+}
+
+func (h watchReconnectLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "sandrun watch queue reconnects" {
+		h.onReconnect(ctx)
+	}
+	return nil
+}
+
 func TestBackoffBounds(t *testing.T) {
 	const initial = time.Second
 	const capped = 30 * time.Second
@@ -576,17 +675,13 @@ func TestWaitDevSession(t *testing.T) {
 		t.Fatalf("wait = %v %v", ds.GetState(), err)
 	}
 
-	srv.PromoteAfterGets = 0
-	res, _ = c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId()}))
-	id = res.Msg.GetDevSession().GetDevSessionId()
-	wctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	ds, err = c.WaitDevSession(wctx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id})
-	if !errors.Is(err, context.DeadlineExceeded) || ds.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
-		t.Fatalf("wait past deadline = %v %v", ds.GetState(), err)
-	}
-
 	// A terminal session ends the wait.
+	srv.PromoteAfterGets = 0
+	res, err = c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = res.Msg.GetDevSession().GetDevSessionId()
 	srv.SetSessionState(id, sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
 	ds, err = c.WaitDevSession(ctx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id})
 	if err != nil || ds.GetState() != sandrunv1.RequestState_REQUEST_STATE_EXPIRED {
@@ -594,5 +689,61 @@ func TestWaitDevSession(t *testing.T) {
 	}
 	if !IsTerminalState(sandrunv1.RequestState_REQUEST_STATE_FAILED) || IsTerminalState(sandrunv1.RequestState_REQUEST_STATE_RUNNING) {
 		t.Fatal("IsTerminalState")
+	}
+}
+
+type waitDevSessionClientStub struct {
+	sandrunv1connect.DevSessionServiceClient
+	get func(context.Context) (*connect.Response[sandrunv1.GetDevSessionResponse], error)
+}
+
+func (s waitDevSessionClientStub) GetDevSession(ctx context.Context, _ *connect.Request[sandrunv1.GetDevSessionRequest]) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
+	return s.get(ctx)
+}
+
+func TestWaitDevSessionDeadline(t *testing.T) {
+	const (
+		sessionID = "session"
+		queued    = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	)
+	for _, tt := range []struct {
+		name        string
+		wantSession *sandrunv1.DevSession
+	}{
+		{"after successful poll", &sandrunv1.DevSession{DevSessionId: sessionID, State: queued}},
+		{"during first poll", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+
+				polls := 0
+				c := &Client{devSessions: waitDevSessionClientStub{
+					get: func(ctx context.Context) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
+						polls++
+						if polls > 1 {
+							t.Fatalf("unexpected poll %d", polls)
+						}
+						if tt.wantSession == nil {
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						return connect.NewResponse(&sandrunv1.GetDevSessionResponse{
+							DevSession: &sandrunv1.DevSession{DevSessionId: sessionID, State: queued},
+						}), nil
+					},
+				}}
+				session, err := c.WaitDevSession(ctx, WaitDevSessionParams{
+					OrganizationID: "org",
+					DevSessionID:   sessionID,
+					Interval:       2 * time.Second,
+				})
+				if !errors.Is(err, context.DeadlineExceeded) || !proto.Equal(session, tt.wantSession) || polls != 1 {
+					t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after one poll",
+						session, err, polls, tt.wantSession, context.DeadlineExceeded)
+				}
+			})
+		})
 	}
 }

@@ -3,6 +3,8 @@
 package billing
 
 import (
+	"context"
+	"maps"
 	"testing"
 	"time"
 )
@@ -24,7 +26,7 @@ func (f *fixture) expiryNoticeState(grantID string) (notices int, marked bool) {
 
 // TestQueueExpiryNoticesSkipsGrantThatExpiresWhileWaitingForLocks checks that
 // a notice job that selected a grant before its expiry and waits for the
-// billing account lock queues no "expires in 7 days" notice when the grant
+// billing account lock queues no expiry notice when the grant
 // expires during the wait, and does not mark the grant as noticed.
 func TestQueueExpiryNoticesSkipsGrantThatExpiresWhileWaitingForLocks(t *testing.T) {
 	t.Parallel()
@@ -82,10 +84,103 @@ func TestQueueExpiryNoticesQueuesOneNoticeForFutureExpiry(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
+	if notices, marked := f.expiryNoticeState(grantID); notices != 1 || !marked {
+		t.Fatalf("after the lock-waiting run: got %d notices and marked=%v, want 1 notice and marked=true", notices, marked)
+	}
+
 	if err := f.s.QueueExpiryNotices(ctx()); err != nil {
 		t.Fatal(err)
 	}
 	if notices, marked := f.expiryNoticeState(grantID); notices != 1 || !marked {
-		t.Fatalf("future grant: %d notices, marked %v; want 1 and marked", notices, marked)
+		t.Fatalf("after the second run: got %d notices and marked=%v, want 1 notice and marked=true", notices, marked)
+	}
+}
+
+// TestExpireGrantsUsesPostLockTime checks the expiry cutoff and the stored
+// organization status when the account lock delays an expiry pass.
+func TestExpireGrantsUsesPostLockTime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		offset         time.Duration
+		secondGrantDue bool
+	}{
+		{name: "before second expiry", offset: -time.Second},
+		{name: "at second expiry", secondGrantDue: true},
+		{name: "after second expiry", offset: time.Second, secondGrantDue: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			f.activate(acct)
+			firstExpiry := GrantExpireTime(f.clock.Now())
+			first := f.grant(acct, LedgerSubscriptionCredit, 5*usd)
+			f.clock.Advance(2 * time.Second)
+			secondExpiry := GrantExpireTime(f.clock.Now())
+			second := f.grant(acct, LedgerManualTopUp, 10*usd)
+			org := f.link(acct, "Expiry lock wait")
+			allowed := f.wantStatus(org, StatusAllowed, ReasonNone)
+
+			// Only the first grant is due when the worker selects the account.
+			f.clock.Set(firstExpiry.Add(time.Second))
+			release := f.holdAccountLock(acct)
+			workerCtx, cancel := context.WithTimeout(ctx(), 30*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- f.s.ExpireGrants(workerCtx) }()
+			f.waitForAccountLockWait()
+			postLockTime := secondExpiry.Add(tc.offset)
+			f.clock.Set(postLockTime)
+			release()
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+
+			wantBalance := int64(10 * usd)
+			wantStatus, wantReason, wantSequence := StatusAllowed, ReasonNone, allowed.Sequence
+			wantDebits := map[string]int64{first: -5 * usd}
+			if tc.secondGrantDue {
+				wantBalance = 0
+				wantStatus, wantReason, wantSequence = StatusBlocked, ReasonNonPositiveBalance, allowed.Sequence+1
+				wantDebits[second] = -10 * usd
+			}
+
+			// The helpers read stored rows without recomputing standing.
+			for _, phase := range []string{"first pass", "replay"} {
+				if phase == "replay" {
+					if err := f.s.ExpireGrants(workerCtx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if a, b, balance := f.remaining(first), f.remaining(second), f.balance(acct); a != 0 || b != wantBalance || balance != wantBalance {
+					t.Errorf("%s: remaining grants = (%d, %d), balance = %d; want (0, %d), balance %d", phase, a, b, balance, wantBalance, wantBalance)
+				}
+				debits := make(map[string]int64)
+				expiryEntries := 0
+				for _, e := range f.ledger(acct) {
+					if e.Kind != LedgerExpiry {
+						continue
+					}
+					expiryEntries++
+					if e.CreditGrantID == nil || !e.CreateTime.Equal(postLockTime) {
+						t.Errorf("%s: expiry entry = %+v, want grant ID and create time %v", phase, e, postLockTime)
+					}
+					if e.CreditGrantID != nil {
+						debits[*e.CreditGrantID] += e.Amount
+					}
+				}
+				if expiryEntries != len(wantDebits) || !maps.Equal(debits, wantDebits) {
+					t.Errorf("%s: %d expiry entries with debits %v, want %d with %v", phase, expiryEntries, debits, len(wantDebits), wantDebits)
+				}
+
+				st := f.wantStatus(org, wantStatus, wantReason)
+				if st.Sequence != wantSequence {
+					t.Errorf("%s: status sequence = %d, want %d", phase, st.Sequence, wantSequence)
+				}
+				if tc.secondGrantDue && (st.BlockedSince == nil || !st.BlockedSince.Equal(postLockTime)) {
+					t.Errorf("%s: blocked_since = %v, want %v", phase, st.BlockedSince, postLockTime)
+				}
+			}
+		})
 	}
 }

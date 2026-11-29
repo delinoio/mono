@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -29,18 +30,133 @@ func pendingFinals(c *Conn) int {
 	return c.pendingFinals
 }
 
+const (
+	closeAssertionTimeout     = time.Second
+	relayWorkerCleanupTimeout = 2 * time.Second
+)
+
+func waitForRelayTestWorker(done <-chan struct{}, timeout time.Duration) bool {
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+	}
+	// The timer and the completion signal can both be ready.
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
 // closeReturnsPromptly runs s.Close and fails when it blocks.
 func closeReturnsPromptly(t *testing.T, s *Stream, sendClose bool) {
 	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		s.Close(sendClose)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
+	if !runCloseTestWorker(func() { s.Close(sendClose) }, t.Cleanup, func() {
+		t.Error("Stream.Close worker was still running at the cleanup deadline")
+	}) {
 		t.Fatal("Stream.Close blocked while the outbound queue was full")
+	}
+}
+
+func runCloseTestWorker(closeStream func(), registerCleanup func(func()), reportStuck func()) bool {
+	deadline := time.Now().Add(closeAssertionTimeout)
+	done := make(chan struct{})
+	registerCleanup(func() {
+		if !waitForRelayTestWorker(done, relayWorkerCleanupTimeout) {
+			reportStuck()
+		}
+	})
+
+	var returnedPromptly bool
+	go func() {
+		defer close(done)
+		// Check the deadline here too in case this worker starts after
+		// the assertion times out.
+		if time.Now().Before(deadline) {
+			closeStream()
+			returnedPromptly = time.Now().Before(deadline)
+		}
+	}()
+	return waitForRelayTestWorker(done, time.Until(deadline)) && returnedPromptly
+}
+
+func TestCloseWorkerSkipsExpiredInvocation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		called := make(chan struct{})
+		var cleanup func()
+		if runCloseTestWorker(func() { close(called) }, func(fn func()) {
+			cleanup = fn
+			time.Sleep(closeAssertionTimeout)
+		}, func() {
+			t.Error("cleanup timed out waiting for the pending close worker")
+		}) {
+			t.Error("close reported success after its deadline")
+		}
+		cleanup()
+		select {
+		case <-called:
+			t.Error("close callback started after its deadline")
+		default:
+		}
+	})
+}
+
+func TestCloseWorkerCleanupAfterTimeout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		wantStuck bool
+	}{
+		{name: "released during cleanup"},
+		{name: "blocked past cleanup deadline", wantStuck: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				finished := make(chan struct{})
+				releaseClose := sync.OnceFunc(func() { close(release) })
+				defer releaseClose()
+
+				var cleanup func()
+				stuck := false
+				if runCloseTestWorker(func() {
+					close(entered)
+					<-release
+					close(finished)
+				}, func(fn func()) { cleanup = fn }, func() { stuck = true }) {
+					t.Error("close reported success while its callback was blocked")
+				}
+				select {
+				case <-entered:
+				default:
+					t.Fatal("close callback did not start")
+				}
+				if !tc.wantStuck {
+					go func() {
+						time.Sleep(relayWorkerCleanupTimeout / 2)
+						releaseClose()
+					}()
+				}
+
+				cleanup()
+				if stuck != tc.wantStuck {
+					t.Errorf("cleanup reported a stuck worker = %t, want %t", stuck, tc.wantStuck)
+				}
+				if !tc.wantStuck {
+					select {
+					case <-finished:
+					default:
+						t.Error("cleanup returned before the close callback finished")
+					}
+				}
+				releaseClose()
+				<-finished
+			})
+		})
 	}
 }
 
@@ -165,7 +281,9 @@ func TestPendingClosesCountAgainstAdmission(t *testing.T) {
 	}
 	// Both connection slots are held by pending closes, so no stream is admitted
 	// (also not for a grant without streams).
-	if _, err := c.Open(context.Background(), "grant-c", "sandbox"); !errors.Is(err, ErrTooManyStreams) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := c.Open(ctx, "grant-c", "sandbox"); !errors.Is(err, ErrTooManyStreams) {
 		t.Fatalf("Open while two closes are pending = %v, want ErrTooManyStreams", err)
 	}
 	if got := perGrantCount(c, "grant-a"); got != 1 {
@@ -175,7 +293,10 @@ func TestPendingClosesCountAgainstAdmission(t *testing.T) {
 	// Drain the queue like the writer: the open frames, the fillers, then the
 	// two close frames; each close releases its slots.
 	for i := 0; i < 2+filler; i++ {
-		f := takeOut(c)
+		f, ok := tryTakeOut(c)
+		if !ok {
+			t.Fatalf("missing queued frame %d before the close frames", i)
+		}
 		if f.GetRelayStreamClose() != nil {
 			t.Fatalf("stream close frame at %d, before the queued frames", i)
 		}
@@ -185,7 +306,10 @@ func TestPendingClosesCountAgainstAdmission(t *testing.T) {
 	}
 	closed := map[uint64]bool{}
 	for i := 0; i < 2; i++ {
-		f := takeOut(c)
+		f, ok := tryTakeOut(c)
+		if !ok {
+			t.Fatalf("missing close frame %d after the queued frames", i)
+		}
 		if f.GetRelayStreamClose() == nil {
 			t.Fatalf("frame %d after the queued frames = %v, want a stream close", i, datapath.PayloadKind(f))
 		}
@@ -214,8 +338,89 @@ func TestPendingCloseCountsAgainstGrantLimit(t *testing.T) {
 	}
 	fillOutbound(c)
 	closeReturnsPromptly(t, s, true)
-	if _, err := c.Open(context.Background(), "grant-a", "sandbox"); !errors.Is(err, ErrTooManyStreams) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := c.Open(ctx, "grant-a", "sandbox"); !errors.Is(err, ErrTooManyStreams) {
 		t.Fatalf("Open on a grant with a pending close = %v, want ErrTooManyStreams", err)
+	}
+}
+
+func TestFinalFrameHoldsAdmissionSlotsUntilSendCompletes(t *testing.T) {
+	t.Parallel()
+	const (
+		closingGrant = "grant-a"
+		wait         = 5 * time.Second
+	)
+	for _, tc := range []struct {
+		name              string
+		maxStreamsPerConn int
+		retryGrant        string
+	}{
+		{name: "connection limit", maxStreamsPerConn: 1, retryGrant: "grant-b"},
+		{name: "grant limit", maxStreamsPerConn: 2, retryGrant: closingGrant},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := closeTestLimits
+			limits.MaxStreamsPerConn = tc.maxStreamsPerConn
+			c := NewConn(context.Background(), "device", 1, limits)
+			open := func(grant string) (*Stream, error) {
+				ctx, cancel := context.WithTimeout(t.Context(), wait)
+				defer cancel()
+				return c.Open(ctx, grant, "sandbox")
+			}
+			s, err := open(closingGrant)
+			if err != nil {
+				t.Fatalf("Open stream to close: %v", err)
+			}
+			closeReturnsPromptly(t, s, true)
+
+			closeEntered := make(chan struct{})
+			closeReleased := make(chan struct{})
+			kindsEntered := make(chan struct{})
+			releaseClose := sync.OnceFunc(func() { close(closeReleased) })
+			var done <-chan error
+			t.Cleanup(func() {
+				releaseClose()
+				c.Close(ErrConnClosed)
+				waitRun(t, done, wait)
+			})
+			done = runConn(c, blockingRecv(c), func(f *ownsandv1.DataFrame) error {
+				switch {
+				case f.GetStreamId() == s.ID && f.GetRelayStreamClose() != nil:
+					close(closeEntered)
+					<-closeReleased
+				case f.GetSupportedFrameKinds() != nil:
+					close(kindsEntered)
+				}
+				return nil
+			})
+
+			select {
+			case <-closeEntered:
+			case <-time.After(wait):
+				t.Fatal("writer did not enter the close send")
+			}
+			select {
+			case <-kindsEntered:
+				t.Fatal("writer sent supported frame kinds before the close frame")
+			default:
+			}
+			if _, err := open(tc.retryGrant); !errors.Is(err, ErrTooManyStreams) {
+				t.Fatalf("Open during the close send = %v, want ErrTooManyStreams", err)
+			}
+
+			releaseClose()
+			// Run queues supported frame kinds behind the close. The writer
+			// accounts for the close before it starts the next send.
+			select {
+			case <-kindsEntered:
+			case <-time.After(wait):
+				t.Fatal("writer did not enter the supported frame kinds send")
+			}
+			if _, err := open(tc.retryGrant); err != nil {
+				t.Fatalf("Open after the close send completed: %v", err)
+			}
+		})
 	}
 }
 
@@ -268,7 +473,7 @@ func TestCloseWithWritableQueueSendsOneClose(t *testing.T) {
 }
 
 // TestCloseAfterConnectionClosedQueuesNothing checks that closing a stream of
-// a closed connection leaks no reservation.
+// a closed connection releases its reservation and adds no frame.
 func TestCloseAfterConnectionClosedQueuesNothing(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
@@ -279,5 +484,8 @@ func TestCloseAfterConnectionClosedQueuesNothing(t *testing.T) {
 	s.Close(true)
 	if got := pendingFinals(c); got != 0 {
 		t.Fatalf("pending finals = %d, want 0", got)
+	}
+	if got := len(c.out); got != 0 {
+		t.Fatalf("queued frames = %d, want 0", got)
 	}
 }

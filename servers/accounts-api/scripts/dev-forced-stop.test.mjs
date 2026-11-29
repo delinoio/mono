@@ -14,7 +14,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
 // Process lifecycle of the accounts-api development launcher with a fake `go`
@@ -84,7 +84,7 @@ function parentOf(pid) {
 //   child       like drain, and the server runs a descendant that also lives
 //               until it is killed and reports its pid.
 // SIGQUIT ends the server at once like the Go runtime does.
-const fakeServer = `#!${process.execPath}
+const fakeServer = `
 // getBuiltinModule works whether the file is treated as CommonJS or as an ES
 // module, which depends on the package.json above the temporary directory.
 const net = process.getBuiltinModule("node:net");
@@ -144,14 +144,36 @@ if (process.argv[2] === "descendant") {
 setInterval(() => {}, 1000);
 `;
 
+// In the resistant forced-stop tests, the supervisor's first timeout arms
+// escalation. Record its delay and hold the callback while the test checks
+// SIGTERM receipt and liveness.
+const holdGracePreload = `
+import { existsSync, writeFileSync } from "node:fs";
+
+if (process.argv[1] === ${JSON.stringify(launcher)} && process.argv[2] === "--supervise") {
+  const setTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    globalThis.setTimeout = setTimeout;
+    const timer = setInterval(() => {
+      if (!existsSync(process.env.FIXTURE_RELEASE_GRACE)) return;
+      clearInterval(timer);
+      callback(...args);
+    }, 25);
+    writeFileSync(1, JSON.stringify({ event: "grace_timer", delay, pid: process.pid }) + "\\n");
+    return timer;
+  };
+}
+`;
+
 // The fake go: records its pid, then either builds the fake server (mode
-// "server") or stays in a build that runs a descendant (mode "build"). With
-// FAKE_STUBBORN the build ignores SIGTERM, as does its descendant, so only
-// SIGKILL ends it.
+// "server") or stays in a build that runs a descendant (mode "build").
+// The "cancel-build" fixture records SIGTERM. With FAKE_STUBBORN, both the
+// build and its descendant stay alive after recording the signal.
 function fakeGo(t) {
   const dir = mkdtempSync(join(tmpdir(), "accounts-api-fake-go-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "go");
+  const node = `'${process.execPath.replaceAll("'", "'\\''")}'`;
   writeFileSync(join(dir, "cancel-build.cjs"), cancelBuild);
   writeFileSync(
     file,
@@ -164,18 +186,25 @@ if [ "$FAKE_PHASE" = fd ]; then
 fi
 if [ "$FAKE_PHASE" = build ]; then
   [ -n "$FAKE_STUBBORN" ] && trap '' TERM
-  echo "$$" > "$MARKER_DIR/go.pid"
+  echo "$$" > "$MARKER_DIR/go.pid.tmp" &&
+    mv "$MARKER_DIR/go.pid.tmp" "$MARKER_DIR/go.pid" || exit 1
   sleep 300 &
-  echo "$!" > "$MARKER_DIR/descendant.pid"
+  echo "$!" > "$MARKER_DIR/descendant.pid.tmp" &&
+    mv "$MARKER_DIR/descendant.pid.tmp" "$MARKER_DIR/descendant.pid" || exit 1
   wait
   exit 0
 fi
 while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done
-cat > "$out" <<'PROGRAM'
+cat > "$out.js" <<'PROGRAM' &&
 ${fakeServer}PROGRAM
-chmod 755 "$out"
+cat > "$out" <<'LAUNCHER' &&
+#!/bin/sh
+# Keep the server PID when starting Node.js.
+exec ${node} "$0.js" "$@"
+LAUNCHER
+chmod 755 "$out" || exit
 if [ "$FAKE_PHASE" = cancel-build ]; then
-  exec "${process.execPath}" "$(dirname "$0")/cancel-build.cjs"
+  exec ${node} "$(dirname "$0")/cancel-build.cjs"
 fi
 `,
   );
@@ -185,7 +214,7 @@ fi
 
 // Starts the launcher as the leader of a process group of its own, as a task
 // runner does, so a test can signal the group.
-async function startLauncher(t, { env = {} } = {}) {
+async function startLauncher(t, { env = {}, holdGrace = false } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
@@ -202,6 +231,18 @@ async function startLauncher(t, { env = {} } = {}) {
     ...env,
   };
   delete childEnv.LOG_LEVEL;
+  const releaseGrace = join(markerDir, "release-grace");
+  if (holdGrace) {
+    const preload = join(tmp, "hold-grace.mjs");
+    writeFileSync(preload, holdGracePreload);
+    childEnv.FIXTURE_RELEASE_GRACE = releaseGrace;
+    childEnv.NODE_OPTIONS = [
+      childEnv.NODE_OPTIONS,
+      `--import=${pathToFileURL(preload)}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const child = spawn(process.execPath, [launcher], {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
@@ -212,6 +253,7 @@ async function startLauncher(t, { env = {} } = {}) {
     port,
     markerDir,
     buildTmp,
+    releaseGrace,
     stdout: "",
     stderr: "",
     pids: new Set(),
@@ -219,14 +261,14 @@ async function startLauncher(t, { env = {} } = {}) {
   };
   child.stdout.on("data", (chunk) => (run.stdout += chunk));
   child.stderr.on("data", (chunk) => (run.stderr += chunk));
-  // "exit", not "close": a survivor that holds the output pipes open would
-  // delay "close" until it ends.
+  // Record process exit even if a descendant still holds the output pipes.
   run.exited = new Promise((resolve) =>
     child.once("exit", (code, signal) => {
       run.exit = { code, signal };
       resolve(run.exit);
     }),
   );
+  run.closed = new Promise((resolve) => child.once("close", resolve));
   t.after(() => {
     stopAll(run);
     rmSync(tmp, { recursive: true, force: true });
@@ -257,15 +299,35 @@ function stopAll(run) {
   }
 }
 
-async function waitFor(run, predicate, what) {
-  const deadline = Date.now() + WaitTimeout;
-  while (Date.now() < deadline) {
+async function waitFor(run, predicate, what, timeout = WaitTimeout) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     if (predicate()) return;
     await pause(25);
   }
   assert.fail(
     `timed out waiting for ${what}\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
   );
+}
+
+async function waitForClose(run) {
+  let timer;
+  try {
+    await Promise.race([
+      run.closed,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              `timed out waiting for launcher output to close\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
+            ),
+          );
+        }, WaitTimeout);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const events = (output, event) =>
@@ -451,23 +513,75 @@ for (const [phase, label] of [
     { skip, timeout: Timeout },
     async (t) => {
       const run = await startLauncher(t, {
+        holdGrace: true,
         env:
           phase === "server"
             ? { FAKE_MODE: "ignore-term" }
-            : { FAKE_PHASE: "build", FAKE_STUBBORN: "1" },
+            : { FAKE_PHASE: "cancel-build", FAKE_STUBBORN: "1" },
       });
-      let all;
+      let phasePid;
+      let receivedTerm;
       if (phase === "server") {
         const server = await waitServer(run);
-        all = [server.pid, run.supervisor];
+        phasePid = server.pid;
+        assert.equal(
+          await portInUse(run.port),
+          true,
+          "the server is not listening",
+        );
+        receivedTerm = () =>
+          events(run.stdout, "fake_signal").some(
+            ({ signal }) => signal === "SIGTERM",
+          );
       } else {
         const build = await waitBuild(run);
-        all = [build.go, build.descendant, run.supervisor];
+        phasePid = build.go;
+        const markers = ["go.signals", "descendant.signals"].map((name) =>
+          join(run.markerDir, name),
+        );
+        receivedTerm = () =>
+          markers.every(
+            (file) =>
+              existsSync(file) && readFileSync(file, "utf8") === "TERM\n",
+          );
       }
+      assertSupervised(run, phasePid);
+      const all = [...run.pids];
+      assert.ok(all.every(isRunning), "a recorded process is not running");
 
       process.kill(-run.child.pid, "SIGKILL");
-      await run.exited;
+      assert.deepEqual(await run.exited, { code: null, signal: "SIGKILL" });
 
+      const graceTimers = () =>
+        events(run.stdout, "grace_timer").filter(
+          ({ pid }) => pid === run.supervisor,
+        );
+      await waitFor(
+        run,
+        () => graceTimers().length > 0 || !isRunning(phasePid),
+        `the ${phase} supervisor to arm the escalation timer`,
+      );
+      assert.deepEqual(
+        graceTimers().map(({ delay }) => delay),
+        [5_000],
+        `the ${phase} supervisor must arm a five-second escalation timer`,
+      );
+      await waitFor(
+        run,
+        () => receivedTerm() || !isRunning(phasePid),
+        `SIGTERM receipt in the resistant ${phase} phase`,
+        10_000,
+      );
+      assert.ok(
+        receivedTerm(),
+        `the resistant ${phase} exited before SIGTERM was recorded`,
+      );
+      assert.ok(
+        all.every(isRunning),
+        `a ${phase} process exited before escalation`,
+      );
+
+      writeFileSync(run.releaseGrace, "");
       await waitGone(run, all, "the phase to be killed");
       assert.equal(await portInUse(run.port), false, "a listener survived");
     },
@@ -514,6 +628,7 @@ test(
     await waitServer(run);
 
     process.kill(-run.child.pid, "SIGINT");
+    await waitForClose(run);
     const { code } = await run.exited;
 
     assert.equal(code, 130, run.stderr);
@@ -549,6 +664,7 @@ test(
     // running until the second signal arrives.
     assert.equal(run.exit, null);
     process.kill(-run.child.pid, "SIGINT");
+    await waitForClose(run);
     const { code } = await run.exited;
 
     assert.equal(code, 130, run.stderr);
@@ -576,6 +692,7 @@ test(
     await waitServer(run);
 
     process.kill(run.child.pid, "SIGTERM");
+    await waitForClose(run);
     const { code } = await run.exited;
 
     assert.equal(code, 143, run.stderr);
@@ -601,6 +718,7 @@ test(
     const server = await waitServer(run);
 
     process.kill(-run.child.pid, "SIGQUIT");
+    await waitForClose(run);
     const { code } = await run.exited;
 
     assert.equal(code, 131, run.stderr);

@@ -11,6 +11,9 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// SandboxPointLookupForTest is the unlocked statement that loadSandbox uses.
+const SandboxPointLookupForTest = sandboxPointLookup
+
 // ReconcileStateReportForTest applies a full state report of the device
 // without an agent channel, so a test controls when the transaction runs.
 // It reports whether the device was already removed when the report took
@@ -27,6 +30,12 @@ func (s *Service) ReconcileStateReportForTest(ctx context.Context, deviceID stri
 // watch registry and which testenv (importing api) prevents an internal test
 // from using.
 func (s *Service) WatcherCount() int { return s.watch.count() }
+
+// WatchSandboxForTest subscribes directly so a test can observe a wakeup
+// without creating a delete intent.
+func (s *Service) WatchSandboxForTest(id string) (<-chan struct{}, func()) {
+	return s.watch.watch(id)
+}
 
 // SetAfterConfigLimitsReadForTest sets a hook that runs after a configuration
 // send read the device limits and before it queues the message; nil removes
@@ -88,10 +97,25 @@ func (c *Control) PollEventsForTest(ctx context.Context) {
 	c.processEvents(ctx)
 }
 
+// PassWithTargetsForTest reports the selected sandbox IDs for this pass
+// after both queries succeed and before any command dispatch.
+func (e *BillingEnforcer) PassWithTargetsForTest(ctx context.Context, observe func(pause, resume []string)) error {
+	sandboxIDs := func(targets []billingTarget) []string {
+		ids := make([]string, len(targets))
+		for i, target := range targets {
+			ids[i] = target.sandboxID
+		}
+		return ids
+	}
+	return e.pass(ctx, func(pause, resume []billingTarget) {
+		observe(sandboxIDs(pause), sandboxIDs(resume))
+	})
+}
+
 // SetAfterWriteResponseDequeuedForTest sets a hook that WriteFile runs with
-// the call context after dequeuing a result or terminal frame and before
-// checking the deadline. A nil hook removes it.
-func (p *DataPlane) SetAfterWriteResponseDequeuedForTest(fn func(cctx context.Context)) {
+// the caller and call contexts after dequeuing a result or terminal frame
+// and before checking cancellation. A nil hook removes it.
+func (p *DataPlane) SetAfterWriteResponseDequeuedForTest(fn func(caller, call context.Context)) {
 	if fn == nil {
 		p.afterWriteResponseDequeued.Store(nil)
 		return

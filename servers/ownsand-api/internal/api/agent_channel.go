@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -305,27 +306,63 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	if err := h.sendConfiguration(conn.Context(), conn); err != nil {
 		return nil
 	}
-	timer := time.NewTimer(h.Timing.HeartbeatTimeout)
-	defer timer.Stop()
+	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
 	for {
 		select {
 		case env := <-inbound:
-			if env.GetHeartbeat() != nil {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(h.Timing.HeartbeatTimeout)
+			if env.GetHeartbeat() != nil && !refreshHeartbeat() {
+				<-conn.Done()
+				return channelReadLimitError(context.Cause(conn.Context()))
 			}
 			h.handleEnvelope(conn.Context(), conn, env)
-		case <-timer.C:
-			log.InfoContext(ctx, "agent_channel_heartbeat_timeout")
-			conn.Close(errors.New("no heartbeat for the heartbeat timeout"))
 		case <-conn.Done():
 			return channelReadLimitError(context.Cause(conn.Context()))
 		}
+	}
+}
+
+var errHeartbeatTimeout = errors.New("no heartbeat for the heartbeat timeout")
+
+// startHeartbeatWatchdog closes conn even while the dispatch loop is blocked
+// processing an envelope. The returned function refreshes the deadline only
+// if the dispatch loop accepts a heartbeat before it expires.
+func startHeartbeatWatchdog(conn *hub.Conn, log *slog.Logger, timeout time.Duration) func() bool {
+	var mu sync.Mutex
+	deadline := time.Now().Add(timeout)
+	timer := time.NewTimer(time.Until(deadline))
+	go func() {
+		defer timer.Stop()
+		for {
+			select {
+			case <-conn.Done():
+				return
+			case <-timer.C:
+			}
+			mu.Lock()
+			if remaining := time.Until(deadline); remaining > 0 {
+				// A heartbeat moved the deadline after the timer was armed.
+				timer.Reset(remaining)
+				mu.Unlock()
+				continue
+			}
+			mu.Unlock()
+			// Once the deadline passes, refresh cannot extend it.
+			conn.Close(errHeartbeatTimeout)
+			if context.Cause(conn.Context()) == errHeartbeatTimeout {
+				log.InfoContext(conn.Context(), "agent_channel_heartbeat_timeout")
+			}
+			return
+		}
+	}()
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if !now.Before(deadline) || conn.Context().Err() != nil {
+			return false
+		}
+		deadline = now.Add(timeout)
+		return true
 	}
 }
 
@@ -909,12 +946,11 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	return updateDecision{target: def}, nil
 }
 
-// evaluateUpdate sends an update command when the target version differs
-// from the last target sent on the channel and, except for a pinned target,
-// from the running version. A pin that equals the running version is sent
-// once per channel and decision, because the agent may hold a queued newer
-// update that the command for its running version drops. The evaluation
-// also sends the withdrawal of a queued update when the policy is HOLD and no
+// evaluateUpdate sends an update command when the combination of target and
+// recovery mark differs from the last decision sent on the channel. A pin
+// or recovery targeting the running version can clear a queued update, so
+// the server sends it even when the agent already runs that version.
+// The evaluation also withdraws queued updates when the policy is HOLD and no
 // revocation recovery applies, once per channel and policy state: also after
 // reconciliation on a new channel, because the agent may still hold an
 // update that an earlier channel queued, and again after a target was sent in
@@ -966,10 +1002,10 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
 	if err != nil {
 		return err
 	}
-	// A revocation recovery is sent even when the same target was sent
-	// before without it, because only a recovery allows a downgrade.
+	// Include the recovery mark so an ordinary command for the same
+	// target does not suppress revocation recovery.
 	sent := fmt.Sprintf("%s/%t", d.target, d.recovery)
-	if d.target == "" || (d.target == running && !d.pinned) || lastDecision == sent {
+	if d.target == "" || (d.target == running && !d.pinned && !d.recovery) || lastDecision == sent {
 		// A completed decision can end the HOLD period even without a
 		// target. The next HOLD then sends its own withdrawal.
 		if lastDecision == withdrawKey {

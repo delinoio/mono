@@ -14,8 +14,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +45,58 @@ func (l acceptErrorOnCloseListener) Accept() (net.Conn, error) {
 		return nil, l.err
 	}
 	return conn, err
+}
+
+type closeNotifyingListener struct {
+	net.Listener
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *closeNotifyingListener) Close() error {
+	err := l.Listener.Close()
+	if err == nil {
+		l.closeOnce.Do(func() { close(l.closed) })
+	}
+	return err
+}
+
+// readLimitedListener caps reads and records their sizes for tests that open
+// one client connection.
+type readLimitedListener struct {
+	net.Listener
+	maxReadSize int
+	mu          sync.Mutex
+	sizes       []int
+}
+
+func (l *readLimitedListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &readLimitedConn{Conn: conn, listener: l}, nil
+}
+
+func (l *readLimitedListener) readSizes() []int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.sizes)
+}
+
+type readLimitedConn struct {
+	net.Conn
+	listener *readLimitedListener
+}
+
+func (c *readLimitedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p[:min(len(p), c.listener.maxReadSize)])
+	if n > 0 {
+		c.listener.mu.Lock()
+		c.listener.sizes = append(c.listener.sizes, n)
+		c.listener.mu.Unlock()
+	}
+	return n, err
 }
 
 // noStop stands in for the signal-registration stop function in tests that
@@ -318,10 +373,13 @@ func TestAwaitHandlerStartedReportsFailedRequestToClosedListener(t *testing.T) {
 }
 
 func TestServeDrainsInFlightRequestWithoutCancellingItsContext(t *testing.T) {
+	const waitTimeout = 5 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	listener := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
 	started := make(chan struct{})
+	checkContext := make(chan struct{})
 	release := make(chan struct{})
 	var startOnce, releaseOnce sync.Once
 	// Release the handler on every exit path, including an early Fatalf, so it
@@ -329,40 +387,75 @@ func TestServeDrainsInFlightRequestWithoutCancellingItsContext(t *testing.T) {
 	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseHandler)
 	handlerCtxErr := make(chan error, 1)
-	srv, addr, done := startServe(ctx, t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		startOnce.Do(func() { close(started) })
+		select {
+		case <-checkContext:
+			handlerCtxErr <- r.Context().Err()
+		case <-release:
+			return
+		}
 		<-release
-		handlerCtxErr <- r.Context().Err()
 		_, _ = io.WriteString(w, "completed")
-	}), 5*time.Second)
+	})}
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, noStop, srv, listener, newTestLogger(), 5*time.Second)
+	}()
 
-	responded, requestErr := getWithEarlyError(addr)
+	responded, requestErr := getWithEarlyError(listener.Addr().String())
 
 	if err := awaitHandlerStarted(started, requestErr, done, handlerStartTimeout); err != nil {
 		t.Fatal(err)
 	}
 	cancel() // the shutdown trigger
 
-	// Shutdown must wait for the in-flight request instead of returning.
 	select {
+	case <-listener.closed:
+	case err := <-requestErr:
+		t.Fatalf("request failed while waiting for the public listener to close: %v", err)
 	case err := <-done:
-		t.Fatalf("serve returned %v while a request was in flight", err)
-	case <-time.After(200 * time.Millisecond):
+		t.Fatalf("serve returned %v while waiting for the public listener to close", err)
+	case <-time.After(waitTimeout):
+		t.Fatal("public listener did not close after the shutdown trigger")
+	}
+
+	close(checkContext)
+	select {
+	case err := <-handlerCtxErr:
+		if err != nil {
+			t.Fatalf("request context error during drain = %v, want nil", err)
+		}
+	case err := <-requestErr:
+		t.Fatalf("request failed while waiting for its context error: %v", err)
+	case err := <-done:
+		t.Fatalf("serve returned %v before the handler reported its context error", err)
+	case <-time.After(waitTimeout):
+		t.Fatal("handler did not report its context error during drain")
+	}
+	select {
+	case err := <-requestErr:
+		t.Fatalf("request failed before handler release: %v", err)
+	case err := <-done:
+		t.Fatalf("serve returned %v before handler release", err)
+	default:
 	}
 
 	releaseHandler()
-	if err := <-handlerCtxErr; err != nil {
-		t.Fatalf("request context error during drain = %v, want nil", err)
-	}
-	if got := <-responded; got.err != nil || got.status != http.StatusOK || got.body != "completed" {
-		t.Fatalf("response = %+v, want 200 completed", got)
+	select {
+	case got := <-responded:
+		if got.err != nil || got.status != http.StatusOK || got.body != "completed" {
+			t.Fatalf("response = %+v, want 200 completed", got)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("request did not complete after handler release")
 	}
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("serve error = %v, want nil", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitTimeout):
 		t.Fatal("serve did not return after the request completed")
 	}
 
@@ -545,66 +638,243 @@ func expectClosedWithin(t *testing.T, conn net.Conn, limit time.Duration) (time.
 	return elapsed, string(received)
 }
 
-func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
-	const timeout = 300 * time.Millisecond
-	addr, _ := startShortTimeoutServer(t, timeout)
+// readDeadlineListener observes one loopback connection. Its buffers let the
+// server finish before the test reads any events or drains the client socket.
+type readDeadlineListener struct {
+	net.Listener
+	deadlines chan readDeadlineEvent
+	timedOut  chan time.Time
+	closed    chan struct{}
+}
 
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
+type readDeadlineEvent struct {
+	installedAt time.Time
+	deadline    time.Time
+}
+
+func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Duration) (string, *syncBuffer, *readDeadlineListener) {
+	t.Helper()
+	observed := &readDeadlineListener{
+		deadlines: make(chan readDeadlineEvent, 2),
+		timedOut:  make(chan time.Time, 1),
+		closed:    make(chan struct{}, 1),
 	}
-	defer conn.Close()
+	addr, logs, _, _ := startRejectLogServerWithShutdown(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
+		srv.ReadTimeout = requestTimeout
+		observed.Listener = listener
+		return observed
+	})
+	return addr, logs, observed
+}
+
+func (l *readDeadlineListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	// The fixture uses a TCP listener. Embedding TCPConn also preserves CloseWrite.
+	return &readDeadlineConn{TCPConn: conn.(*net.TCPConn), listener: l}, nil
+}
+
+type readDeadlineConn struct {
+	*net.TCPConn
+	listener *readDeadlineListener
+}
+
+func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
+	err := c.TCPConn.SetReadDeadline(deadline)
+	if now := time.Now(); err == nil && deadline.After(now) {
+		select {
+		case c.listener.deadlines <- readDeadlineEvent{installedAt: now, deadline: deadline}:
+		default:
+		}
+	}
+	return err
+}
+
+func (c *readDeadlineConn) Read(p []byte) (int, error) {
+	n, err := c.TCPConn.Read(p)
+	at := time.Now()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		select {
+		case c.listener.timedOut <- at:
+		default:
+		}
+	}
+	return n, err
+}
+
+func (c *readDeadlineConn) Close() error {
+	err := c.TCPConn.Close()
+	if err == nil {
+		c.listener.closed <- struct{}{}
+	}
+	return err
+}
+
+var errClosedWithoutReadTimeout = errors.New("server closed the connection without a read timeout")
+
+func (l *readDeadlineListener) readTimeoutAfterClose(limit time.Duration) (time.Time, error) {
+	select {
+	case <-l.closed:
+	case <-time.After(limit):
+		return time.Time{}, fmt.Errorf("server did not close the connection within %v", limit)
+	}
+	// Read publishes its timeout before returning control to the server.
+	select {
+	case at := <-l.timedOut:
+		return at, nil
+	default:
+		return time.Time{}, errClosedWithoutReadTimeout
+	}
+}
+
+func (l *readDeadlineListener) nextDeadline(t *testing.T, phase string) readDeadlineEvent {
+	t.Helper()
+	select {
+	case event := <-l.deadlines:
+		return event
+	default:
+		t.Fatalf("server did not install a future %s read deadline", phase)
+		return readDeadlineEvent{}
+	}
+}
+
+func (l *readDeadlineListener) assertReadTimeout(t *testing.T, limit, minimum time.Duration) (readDeadlineEvent, time.Time) {
+	t.Helper()
+	timedOutAt, err := l.readTimeoutAfterClose(limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := l.nextDeadline(t, "header")
+	if elapsed := timedOutAt.Sub(initial.installedAt); elapsed < minimum {
+		t.Errorf("server read timed out after %v, want at least %v after it armed the header deadline", elapsed, minimum)
+	}
+	return initial, timedOutAt
+}
+
+func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
+	const headerTimeout = 200 * time.Millisecond
+	const requestTimeout = 300 * time.Millisecond
+	const waitLimit = 10 * requestTimeout
+	addr, _, observed := startReadDeadlineServer(t, headerTimeout, requestTimeout)
+
+	conn := dialRaw(t, addr)
 	// Full headers with a declared body, then no body bytes.
 	if _, err := io.WriteString(conn, "POST /healthz HTTP/1.1\r\nHost: test\r\nContent-Length: 100\r\n\r\n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 
-	elapsed, _ := expectClosedWithin(t, conn, 10*timeout)
-	if elapsed < timeout/2 {
-		t.Errorf("connection closed after %v, want it held until about ReadTimeout %v", elapsed, timeout)
+	initial, timedOutAt := observed.assertReadTimeout(t, waitLimit, requestTimeout/2)
+	body := observed.nextDeadline(t, "whole-request")
+	// The whole-request deadline follows header parsing. net/http can anchor
+	// the header deadline earlier, when it sets up the connection.
+	const minimumShift = (requestTimeout - headerTimeout) / 2
+	if shift := body.deadline.Sub(initial.deadline); shift < minimumShift {
+		t.Errorf("whole-request deadline shifted by %v, want at least %v", shift, minimumShift)
 	}
+	if timedOutAt.Before(body.deadline) {
+		t.Error("server read timed out before the whole-request deadline")
+	}
+	expectClosedWithin(t, conn, waitLimit)
+}
+
+func TestReadDeadlineListenerDetectsEarlyClose(t *testing.T) {
+	t.Parallel()
+	const waitLimit = 5 * time.Second
+	addr, _, observed := startReadDeadlineServer(t, time.Minute, 2*time.Minute)
+	conn := dialRaw(t, addr)
+	// EOF at the start of the request makes the server close its socket while
+	// the header deadline is still in the future.
+	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatalf("close client write side: %v", err)
+	}
+	if _, err := observed.readTimeoutAfterClose(waitLimit); !errors.Is(err, errClosedWithoutReadTimeout) {
+		t.Fatalf("wait for server timeout and close: got %v, want %v", err, errClosedWithoutReadTimeout)
+	}
+	observed.nextDeadline(t, "header")
+	expectClosedWithin(t, conn, waitLimit)
 }
 
 func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 	const timeout = 300 * time.Millisecond
-	addr, logs := startShortTimeoutServer(t, timeout)
+	const waitLimit = 10 * timeout
+	for _, tc := range []struct {
+		name                   string
+		waitForCloseBeforeRead bool
+	}{
+		{"prompt client read", false},
+		{"client read after server close", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Each subtest serves just one connection on its own listener.
+			var idleAt, closedAt time.Time
+			closed := make(chan struct{})
+			addr, logs, _, _ := startRejectLogServerWithShutdown(t, readHeaderTimeout, timeout, func(srv *http.Server, listener net.Listener) net.Listener {
+				srv.ReadTimeout = timeout
+				productionConnState := srv.ConnState
+				srv.ConnState = func(conn net.Conn, state http.ConnState) {
+					at := time.Now()
+					productionConnState(conn, state)
+					switch state {
+					case http.StateIdle:
+						idleAt = at
+					case http.StateClosed:
+						closedAt = at
+						close(closed)
+					}
+				}
+				return listener
+			})
 
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-	reader := bufio.NewReader(conn)
-	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	resp, err := http.ReadResponse(reader, nil)
-	if err != nil {
-		t.Fatalf("read response: %v", err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != `{"status":"ok"}` {
-		t.Fatalf("healthz = %d %q, want 200 {\"status\":\"ok\"}", resp.StatusCode, body)
-	}
+			conn, err := net.DialTimeout("tcp", addr, waitLimit)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer conn.Close()
+			if err := conn.SetWriteDeadline(time.Now().Add(waitLimit)); err != nil {
+				t.Fatalf("set write deadline: %v", err)
+			}
+			reader := bufio.NewReader(conn)
+			if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			status, body := readResponse(t, conn, reader)
+			if status != http.StatusOK || strings.TrimSpace(body) != `{"status":"ok"}` {
+				t.Fatalf("healthz = %d %q, want 200 {\"status\":\"ok\"}", status, body)
+			}
 
-	// The connection stays open for another request, then the server closes it.
-	elapsed, _ := expectClosedWithin(t, conn, 10*timeout)
-	if elapsed < timeout/2 {
-		t.Errorf("idle connection closed after %v, want it held until about IdleTimeout %v", elapsed, timeout)
-	}
-
-	var requestLogs int
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if strings.Contains(line, `"msg":"http_request"`) {
-			requestLogs++
-		}
-	}
-	if requestLogs != 1 {
-		t.Errorf("http_request records = %d, want 1; logs: %s", requestLogs, logs.String())
+			deadline := time.Now().Add(waitLimit)
+			if err := conn.SetReadDeadline(deadline); err != nil {
+				t.Fatalf("set read deadline: %v", err)
+			}
+			awaitServerClose := func() {
+				select {
+				case <-closed:
+				case <-time.After(time.Until(deadline)):
+					t.Fatalf("server did not report StateClosed within %v", waitLimit)
+				}
+			}
+			if tc.waitForCloseBeforeRead {
+				awaitServerClose()
+			}
+			if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+				t.Fatalf("read after health response: %v, want EOF or connection reset", err)
+			}
+			if !tc.waitForCloseBeforeRead {
+				// The client can see EOF before the server runs ConnState.
+				awaitServerClose()
+			}
+			if idleAt.IsZero() {
+				t.Fatal("server did not report StateIdle before StateClosed")
+			}
+			if elapsed := closedAt.Sub(idleAt); elapsed < timeout/2 {
+				t.Errorf("server closed the idle connection after %v, want at least %v", elapsed, timeout/2)
+			}
+			if records := requestRecords(t, logs); len(records) != 1 {
+				t.Errorf("http_request records = %d, want 1; logs: %s", len(records), logs.String())
+			}
+		})
 	}
 }
 
@@ -687,6 +957,11 @@ func startRequestLogServer(t *testing.T) (string, *syncBuffer) {
 // client disconnect waits on it instead of sleeping.
 func startRequestLogServerWithClosed(t *testing.T) (string, *syncBuffer, <-chan struct{}) {
 	t.Helper()
+	return startRequestLogServerOnListener(t, newTestListener(t))
+}
+
+func startRequestLogServerOnListener(t *testing.T, listener net.Listener) (string, *syncBuffer, <-chan struct{}) {
+	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	srv := newServer(server.NewHandler(logger), logger)
@@ -703,7 +978,6 @@ func startRequestLogServerWithClosed(t *testing.T) (string, *syncBuffer, <-chan 
 		}
 	}
 
-	listener := newTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
@@ -826,7 +1100,7 @@ func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
 		defer conn.Close()
 		reader := bufio.NewReader(conn)
 		for range 2 {
-			request := "OPTIONS * HTTP/1.1\r\nHost: test\r\nContent-Length: 4096\r\n\r\n" + strings.Repeat("x", bodyLimit)
+			request := fmt.Sprintf("OPTIONS * HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\n\r\n", bodyLimit) + strings.Repeat("x", bodyLimit)
 			if _, err := io.WriteString(conn, request); err != nil {
 				t.Fatalf("write: %v", err)
 			}
@@ -856,7 +1130,8 @@ func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
 		}
 		defer conn.Close()
 		// No Connection: close, so only the body limit can end the connection.
-		request := "OPTIONS * HTTP/1.1\r\nHost: test\r\nContent-Length: 6000\r\n\r\n" + strings.Repeat("x", 6000)
+		bodySize := bodyLimit + 1
+		request := fmt.Sprintf("OPTIONS * HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\n\r\n", bodySize) + strings.Repeat("x", bodySize)
 		if _, err := io.WriteString(conn, request); err != nil {
 			t.Fatalf("write: %v", err)
 		}

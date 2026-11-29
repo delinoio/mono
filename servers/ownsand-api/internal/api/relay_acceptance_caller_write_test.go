@@ -49,6 +49,7 @@ func (w *stalledCallerWriter) Unwrap() http.ResponseWriter { return w.ResponseWr
 // replies over a separate HTTP/2 connection. In every case the handler
 // resumes after the acceptance window from send completion has expired.
 func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
+	t.Parallel()
 	const acceptance = time.Second
 	accepted := []proto.Message{
 		&ownsandv1.RequestAccepted{},
@@ -134,17 +135,34 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			plane := env.App.Plane
+			g := plane.Grants.Get(grant.GetGrantId())
+			if g == nil {
+				t.Fatal("the grant is gone")
+			}
+			conn := plane.Relays.Get(g.DeviceID, g.ChannelGen)
+			if conn == nil {
+				t.Fatal("the relay connection is gone")
+			}
+			// flush waits until the relay writer sent every frame queued
+			// on the connection before the call. It opens a stream, whose
+			// open frame enters the same FIFO queue, and waits for that
+			// frame. An echo cannot serve as this barrier: the writer serves
+			// echo requests before queued frames, so an echo reply can
+			// overtake a stream close that is already queued.
+			flush := func() {
+				t.Helper()
+				barrier, err := conn.Open(ctx, "barrier-grant", sandboxID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				receive(func(f *ownsandv1.DataFrame) bool {
+					return f.GetRelayStreamOpen() != nil && f.GetStreamId() == barrier.ID
+				})
+				barrier.Close(false)
+			}
 			var fillerID uint64
 			if tc.extend {
-				plane := env.App.Plane
-				g := plane.Grants.Get(grant.GetGrantId())
-				if g == nil {
-					t.Fatal("the grant is gone")
-				}
-				conn := plane.Relays.Get(g.DeviceID, g.ChannelGen)
-				if conn == nil {
-					t.Fatal("the relay connection is gone")
-				}
 				filler, err := conn.Open(ctx, "filler-grant", sandboxID)
 				if err != nil {
 					t.Fatal(err)
@@ -212,7 +230,7 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 					t.Errorf("Exec = %v, want the acceptance timeout diagnostic", result.err)
 				}
 			}
-			echo() // Any close was queued before the caller received the RPC status.
+			flush() // Any close was queued before the caller received the RPC status.
 			if closes != tc.wantCloses {
 				t.Errorf("agent received %d close frames, want %d", closes, tc.wantCloses)
 			}

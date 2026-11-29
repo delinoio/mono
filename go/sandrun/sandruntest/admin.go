@@ -3,10 +3,13 @@
 package sandruntest
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	"connectrpc.com/connect"
@@ -79,7 +82,8 @@ func (s *Server) AddDevSessionProfile(orgID, name string, os sandrunv1.GuestOs, 
 	return proto.CloneOf(p)
 }
 
-// AddRequest and AddRunner seed the work lists and the queue snapshot.
+// AddRequest seeds a work request. A dev session with the same organization
+// and ID takes precedence.
 func (s *Server) AddRequest(r *sandrunv1.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,11 +104,16 @@ func (s *Server) AddDevice(d *sandrunv1.DeviceCapacity) {
 	s.devices = append(s.devices, proto.CloneOf(d))
 }
 
-const queueBufferSize = 64
+// watchQueue is protected by Server.mu. A closed ready channel signals that
+// events are available for watches to compete for under that lock.
+type watchQueue struct {
+	events []*sandrunv1.WatchQueueResponse
+	ready  chan struct{}
+}
 
 // SendQueueEvent queues a request or runner update for one WatchQueue stream
 // of the event's organization. Updates with no organization ID are ignored.
-// Other event types can go to any one WatchQueue stream.
+// Other event types are queued for any one WatchQueue stream.
 func (s *Server) SendQueueEvent(ev *sandrunv1.WatchQueueResponse) {
 	var orgID string
 	switch event := ev.GetEvent().(type) {
@@ -117,23 +126,66 @@ func (s *Server) SendQueueEvent(ev *sandrunv1.WatchQueueResponse) {
 			orgID = event.Runner.GetOrganizationId()
 		}
 	default:
-		s.unscopedQueue <- ev
+		s.enqueueWatchEvent("", ev)
 		return
 	}
 	if orgID != "" {
-		s.queueForOrganization(orgID) <- proto.CloneOf(ev)
+		s.enqueueWatchEvent(orgID, ev)
 	}
 }
 
-func (s *Server) queueForOrganization(orgID string) chan *sandrunv1.WatchQueueResponse {
+func (s *Server) enqueueWatchEvent(orgID string, ev *sandrunv1.WatchQueueResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.queueByOrg == nil {
+		return // The server has shut down.
+	}
+	queue := s.watchQueueLocked(orgID)
+	queue.events = append(queue.events, proto.CloneOf(ev))
+	if len(queue.events) == 1 {
+		close(queue.ready)
+	}
+}
+
+func (s *Server) watchQueueLocked(orgID string) *watchQueue {
+	if orgID == "" {
+		return &s.unscopedQueue
+	}
 	queue := s.queueByOrg[orgID]
 	if queue == nil {
-		queue = make(chan *sandrunv1.WatchQueueResponse, queueBufferSize)
+		queue = &watchQueue{ready: make(chan struct{})}
 		s.queueByOrg[orgID] = queue
 	}
 	return queue
+}
+
+func (s *Server) watchQueuesReady(orgID string) (scoped, unscoped <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.queueByOrg == nil {
+		return nil, nil
+	}
+	return s.watchQueueLocked(orgID).ready, s.unscopedQueue.ready
+}
+
+func (s *Server) dequeueWatchEvent(ctx context.Context, orgID string) (*sandrunv1.WatchQueueResponse, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil || s.queueByOrg == nil {
+		return nil, false
+	}
+	queue := s.watchQueueLocked(orgID)
+	if len(queue.events) == 0 {
+		return nil, false
+	}
+	event := queue.events[0]
+	queue.events[0] = nil
+	queue.events = queue.events[1:]
+	if len(queue.events) == 0 {
+		queue.events = nil
+		queue.ready = make(chan struct{})
+	}
+	return event, true
 }
 
 // OwnSandLink returns the stored link of an organization and the API key
@@ -186,26 +238,65 @@ func (o *orgService) GetOrganization(_ context.Context, req *connect.Request[san
 }
 
 func (o *orgService) ListOrganizations(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	items, next, err := page(o.s.orgs, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	size, err := listPageSize(req.Msg.GetPageSize())
 	if err != nil {
 		return nil, err
 	}
-	res := &sandrunv1.ListOrganizationsResponse{NextPageToken: next}
-	for _, it := range items {
-		res.Organizations = append(res.Organizations, proto.CloneOf(it))
+	after := ""
+	if token := req.Msg.GetPageToken(); token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		id, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = id.String()
+	}
+
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+	orgs := slices.Clone(o.s.orgs)
+	slices.SortFunc(orgs, func(a, b *sandrunv1.Organization) int {
+		return cmp.Compare(a.GetOrganizationId(), b.GetOrganizationId())
+	})
+	start := sort.Search(len(orgs), func(i int) bool {
+		return orgs[i].GetOrganizationId() > after
+	})
+	end := min(start+size, len(orgs))
+	res := &sandrunv1.ListOrganizationsResponse{}
+	for _, org := range orgs[start:end] {
+		res.Organizations = append(res.Organizations, proto.CloneOf(org))
+	}
+	if end < len(orgs) {
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(orgs[end-1].GetOrganizationId()))
 	}
 	return connect.NewResponse(res), nil
 }
 
 func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[sandrunv1.DeleteOrganizationRequest]) (*connect.Response[sandrunv1.DeleteOrganizationResponse], error) {
-	o.s.mu.Lock()
-	defer o.s.mu.Unlock()
-	if _, err := o.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+	s := o.s
+	orgID := req.Msg.GetOrganizationId()
+	s.mu.Lock()
+	if _, err := s.requireOrg(orgID); err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
-	o.s.orgs = slices.DeleteFunc(o.s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == req.Msg.GetOrganizationId() })
+	s.orgs = slices.DeleteFunc(s.orgs, func(x *sandrunv1.Organization) bool { return x.GetOrganizationId() == orgID })
+	execScopes := make(map[string]*sessionExecs)
+	s.sessions = slices.DeleteFunc(s.sessions, func(record *devSessionRecord) bool {
+		if record.session.GetOrganizationId() != orgID {
+			return false
+		}
+		id := record.session.GetDevSessionId()
+		delete(s.sessionGets, id)
+		if execs := s.sessionExecs[id]; execs != nil {
+			execs.cancel()
+			execScopes[id] = execs
+		}
+		return true
+	})
+	s.mu.Unlock()
+
+	s.waitSessionExecs(execScopes)
 	return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
 }
 
@@ -462,6 +553,54 @@ type workService struct {
 	s *Server
 }
 
+// workRequestLocked projects the session as a work request. The timestamps
+// still belong to the session, so callers clone the result before releasing mu.
+func (record *devSessionRecord) workRequestLocked() *sandrunv1.Request {
+	ds := record.session
+	return &sandrunv1.Request{
+		RequestId:       ds.GetDevSessionId(),
+		OrganizationId:  ds.GetOrganizationId(),
+		RunnerProfileId: ds.GetRunnerProfileId(),
+		OwnerUserId:     ds.GetOwnerUserId(),
+		Kind:            sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION,
+		Priority:        record.priority,
+		State:           ds.GetState(),
+		EndReason:       ds.GetEndReason(),
+		QueuedAt:        ds.GetQueuedAt(),
+		StartedAt:       ds.GetStartedAt(),
+		EndedAt:         ds.GetEndedAt(),
+		RunnerId:        ds.GetRunnerId(),
+	}
+}
+
+// organizationRequestsLocked combines session and seeded requests before callers filter them.
+func (s *Server) organizationRequestsLocked(orgID string) []*sandrunv1.Request {
+	var sessionRequests []*sandrunv1.Request
+	sessionIDs := make(map[string]struct{})
+	for _, record := range s.sessions {
+		if ds := record.session; ds.GetOrganizationId() == orgID {
+			sessionIDs[ds.GetDevSessionId()] = struct{}{}
+			sessionRequests = append(sessionRequests, record.workRequestLocked())
+		}
+	}
+	var requests []*sandrunv1.Request
+	for _, r := range s.requests {
+		if _, shadowed := sessionIDs[r.GetRequestId()]; r.GetOrganizationId() == orgID && !shadowed {
+			requests = append(requests, r)
+		}
+	}
+	return append(requests, sessionRequests...)
+}
+
+func (s *Server) findSeededRequestLocked(orgID, id string) *sandrunv1.Request {
+	for _, r := range s.requests {
+		if r.GetOrganizationId() == orgID && r.GetRequestId() == id {
+			return r
+		}
+	}
+	return nil
+}
+
 func terminalRunner(st sandrunv1.RunnerState) bool {
 	return st == sandrunv1.RunnerState_RUNNER_STATE_DELETED || st == sandrunv1.RunnerState_RUNNER_STATE_FAILED
 }
@@ -525,6 +664,61 @@ func normalizeListProfileID(value string) (string, error) {
 	return id.String(), nil
 }
 
+type requestSortGroup uint8
+
+const (
+	requestSortOpen requestSortGroup = iota
+	requestSortUnknown
+	requestSortTerminal
+)
+
+func listRequestGroup(state sandrunv1.RequestState) requestSortGroup {
+	if slices.Contains(openRequestStates, state) {
+		return requestSortOpen
+	}
+	if terminalRequest(state) {
+		return requestSortTerminal
+	}
+	return requestSortUnknown
+}
+
+// compareRequestTimes orders timestamps ascending with missing values last.
+func compareRequestTimes(a, b *timestamppb.Timestamp) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return 1
+	case b == nil:
+		return -1
+	default:
+		return a.AsTime().Compare(b.AsTime())
+	}
+}
+
+// compareListRequests follows the production WorkService query order.
+func compareListRequests(a, b *sandrunv1.Request) int {
+	group := listRequestGroup(a.GetState())
+	if order := cmp.Compare(group, listRequestGroup(b.GetState())); order != 0 {
+		return order
+	}
+	switch group {
+	case requestSortOpen:
+		if order := cmp.Compare(a.GetPriority(), b.GetPriority()); order != 0 {
+			return order
+		}
+		if order := compareRequestTimes(a.GetQueuedAt(), b.GetQueuedAt()); order != 0 {
+			return order
+		}
+	case requestSortTerminal:
+		// Descending end time puts missing values first.
+		if order := compareRequestTimes(b.GetEndedAt(), a.GetEndedAt()); order != 0 {
+			return order
+		}
+	}
+	return cmp.Compare(a.GetRequestId(), b.GetRequestId())
+}
+
 func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandrunv1.ListRequestsRequest]) (*connect.Response[sandrunv1.ListRequestsResponse], error) {
 	m := req.Msg
 	w.s.mu.Lock()
@@ -545,8 +739,8 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 		return nil, err
 	}
 	var mine []*sandrunv1.Request
-	for _, r := range w.s.requests {
-		if r.GetOrganizationId() != m.GetOrganizationId() || (profileID != "" && r.GetRunnerProfileId() != profileID) {
+	for _, r := range w.s.organizationRequestsLocked(m.GetOrganizationId()) {
+		if profileID != "" && r.GetRunnerProfileId() != profileID {
 			continue
 		}
 		if kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED && r.GetKind() != kind {
@@ -557,6 +751,7 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 		}
 		mine = append(mine, r)
 	}
+	slices.SortStableFunc(mine, compareListRequests)
 	items, next, err := page(mine, m.GetPageSize(), m.GetPageToken())
 	if err != nil {
 		return nil, err
@@ -571,29 +766,43 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 func (w *workService) GetRequest(_ context.Context, req *connect.Request[sandrunv1.GetRequestRequest]) (*connect.Response[sandrunv1.GetRequestResponse], error) {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
-	for _, r := range w.s.requests {
-		if r.GetOrganizationId() == req.Msg.GetOrganizationId() && r.GetRequestId() == req.Msg.GetRequestId() {
-			return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: proto.CloneOf(r)}), nil
-		}
+	orgID, id := req.Msg.GetOrganizationId(), req.Msg.GetRequestId()
+	if ds := w.s.findSessionLocked(orgID, id); ds != nil {
+		return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: proto.CloneOf(ds.workRequestLocked())}), nil
 	}
-	return nil, notFound("request")
+	r := w.s.findSeededRequestLocked(orgID, id)
+	if r == nil {
+		return nil, notFound("request")
+	}
+	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: proto.CloneOf(r)}), nil
 }
 
 func (w *workService) CancelRequest(_ context.Context, req *connect.Request[sandrunv1.CancelRequestRequest]) (*connect.Response[sandrunv1.CancelRequestResponse], error) {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
-	for _, r := range w.s.requests {
-		if r.GetOrganizationId() == req.Msg.GetOrganizationId() && r.GetRequestId() == req.Msg.GetRequestId() {
-			if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
-				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request is not queued"))
-			}
-			r.State = sandrunv1.RequestState_REQUEST_STATE_CANCELED
-			r.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
-			r.EndedAt = timestamppb.Now()
-			return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: proto.CloneOf(r)}), nil
-		}
+	orgID, id := req.Msg.GetOrganizationId(), req.Msg.GetRequestId()
+	ds := w.s.findSessionLocked(orgID, id)
+	var r *sandrunv1.Request
+	if ds != nil {
+		r = ds.workRequestLocked()
+	} else {
+		r = w.s.findSeededRequestLocked(orgID, id)
 	}
-	return nil, notFound("request")
+	if r == nil {
+		return nil, notFound("request")
+	}
+	if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request is not queued"))
+	}
+	if ds != nil {
+		cancelQueuedSessionLocked(ds.session)
+		r = ds.workRequestLocked()
+	} else {
+		r.State = sandrunv1.RequestState_REQUEST_STATE_CANCELED
+		r.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
+		r.EndedAt = timestamppb.Now()
+	}
+	return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: proto.CloneOf(r)}), nil
 }
 
 func (w *workService) ListRunners(_ context.Context, req *connect.Request[sandrunv1.ListRunnersRequest]) (*connect.Response[sandrunv1.ListRunnersResponse], error) {
@@ -664,8 +873,8 @@ func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandr
 		return err
 	}
 	var snap []*sandrunv1.WatchQueueResponse
-	for _, r := range w.s.requests {
-		if r.GetOrganizationId() == orgID && !terminalRequest(r.GetState()) {
+	for _, r := range w.s.organizationRequestsLocked(orgID) {
+		if !terminalRequest(r.GetState()) {
 			snap = append(snap, &sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Request{Request: proto.CloneOf(r)}})
 		}
 	}
@@ -690,14 +899,24 @@ func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandr
 			return err
 		}
 	}
-	queue := w.s.queueForOrganization(orgID)
 	for {
-		var m *sandrunv1.WatchQueueResponse
+		scopedReady, unscopedReady := w.s.watchQueuesReady(orgID)
+		if scopedReady == nil {
+			return nil
+		}
+		var queueOrgID string
 		select {
 		case <-ctx.Done():
 			return nil
-		case m = <-queue:
-		case m = <-w.s.unscopedQueue:
+		case <-w.s.watchDone:
+			return nil
+		case <-scopedReady:
+			queueOrgID = orgID
+		case <-unscopedReady:
+		}
+		m, ok := w.s.dequeueWatchEvent(ctx, queueOrgID)
+		if !ok {
+			continue
 		}
 		if done, err := send(m); done || err != nil {
 			return err
@@ -719,10 +938,20 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 	if n := len(req.Msg.GetName()); n == 0 || n > 64 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name must have 1 to 64 characters"))
 	}
+	now := time.Now()
+	expiresAt := req.Msg.GetExpiresAt()
+	if expiresAt != nil {
+		if err := expiresAt.CheckValid(); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid expires_at: %w", err))
+		}
+		if !expiresAt.AsTime().After(now) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid expires_at: must be in the future"))
+		}
+	}
 	k := &sandrunv1.ApiKey{
 		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: req.Msg.GetName(),
 		DisplayPrefix: "sandrun_abcd", State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
-		CreatedAt: timestamppb.Now(), ExpiresAt: req.Msg.GetExpiresAt(),
+		CreatedAt: timestamppb.New(now), ExpiresAt: expiresAt,
 	}
 	a.s.apiKeys = append(a.s.apiKeys, k)
 	return connect.NewResponse(&sandrunv1.CreateApiKeyResponse{ApiKey: proto.CloneOf(k), Secret: issuedAPIKeyPrefix + k.GetApiKeyId()}), nil

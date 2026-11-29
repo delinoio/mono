@@ -11,26 +11,28 @@ tags: server, io, performance, next.js, route-handlers, og-image
 
 When loading static assets (fonts, logos, images, config files) in route handlers or server functions, hoist the I/O operation to module level. Cache the loaded data in module scope so it is read once per module instance, not on every request. Start asynchronous loads lazily on the first request and cache the promise: a promise created at import time has no rejection handler until a request awaits it, so a load that fails before the first request becomes an unhandled rejection. This eliminates redundant file system reads or network fetches that would otherwise run on every invocation.
 
-**Incorrect (reads font file on every request):**
+For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` and the logo at `public/images/logo.png` under the Next.js project root. The routes use the Node.js runtime.
+
+**Incorrect (reads both files on every request):**
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 export async function GET(request: Request) {
-  // Runs on EVERY request - expensive!
-  const fontData = await fetch(
-    new URL('./fonts/Inter.ttf', import.meta.url)
-  ).then(res => res.arrayBuffer())
-
-  const logoData = await fetch(
-    new URL('./images/logo.png', import.meta.url)
-  ).then(res => res.arrayBuffer())
+  // Both reads run on every request.
+  const [fontData, logoData] = await Promise.all([
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ])
+  const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -42,22 +44,20 @@ export async function GET(request: Request) {
 
 ```typescript
 // app/api/og/route.tsx
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 
 // Module-level cache: the first request starts the load, later and
 // concurrent requests reuse the same promise. Importing this module
 // starts no I/O.
-let assets: Promise<{ font: ArrayBuffer; logo: ArrayBuffer }> | undefined
+let assets: Promise<{ font: Buffer; logo: ArrayBuffer }> | undefined
 
 function loadAssets() {
   return (assets ??= Promise.all([
-    fetch(new URL('./fonts/Inter.ttf', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-    fetch(new URL('./images/logo.png', import.meta.url)).then(res =>
-      res.arrayBuffer()
-    ),
-  ]).then(([font, logo]) => ({ font, logo })))
+    readFile(join(process.cwd(), 'public/fonts/Inter.ttf')),
+    readFile(join(process.cwd(), 'public/images/logo.png')),
+  ]).then(([font, logo]) => ({ font, logo: Uint8Array.from(logo).buffer })))
 }
 
 export async function GET(request: Request) {
@@ -66,8 +66,8 @@ export async function GET(request: Request) {
   const { font, logo } = await loadAssets()
 
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
       <img src={logo} />
       Hello World
     </div>,
@@ -92,12 +92,38 @@ const fontData = readFileSync(
 const logoData = readFileSync(
   join(process.cwd(), 'public/images/logo.png')
 )
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
 
 export async function GET(request: Request) {
   return new ImageResponse(
-    <div style={{ fontFamily: 'Inter' }}>
-      {/* @ts-expect-error Satori accepts ArrayBuffer/typed arrays for <img src> at runtime */}
-      <img src={logoData} />
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
+      Hello World
+    </div>,
+    { fonts: [{ name: 'Inter', data: fontData }] }
+  )
+}
+```
+
+**Alternative (synchronous fs at module level):**
+
+```typescript
+// app/api/og/route.tsx
+import { ImageResponse } from 'next/og'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// Synchronous reads block only during module initialization.
+const fontData = readFileSync(join(process.cwd(), 'public/fonts/Inter.ttf'))
+const logoData = readFileSync(join(process.cwd(), 'public/images/logo.png'))
+const logoArrayBuffer = Uint8Array.from(logoData).buffer
+
+export async function GET(request: Request) {
+  return new ImageResponse(
+    <div style={{ display: 'flex', fontFamily: 'Inter' }}>
+      {/* @ts-expect-error Satori accepts an ArrayBuffer for <img src> at runtime */}
+      <img src={logoArrayBuffer} />
       Hello World
     </div>,
     { fonts: [{ name: 'Inter', data: fontData }] }
@@ -146,7 +172,20 @@ export async function processRequest(data: Data) {
 }
 ```
 
-The cached promise lives as long as the module instance. If a load fails (a missing file, malformed JSON, a failed fetch), the rejected promise stays cached and every later request rejects with the same error until the module is reloaded. To retry after a failure, clear the cache variable (for example `staticFiles = undefined`) in a `catch` around the awaited call.
+The cached promise lives as long as the module instance. If a load fails (a missing file, malformed JSON, a failed fetch), the rejected promise stays cached and every later request rejects with the same error until the module is reloaded.
+
+**Optional (retry on the next call after a failed load):**
+
+Replace `loadStaticFiles` with the version below. It attaches one rejection handler when it starts a load and caches the promise returned by `.catch()`. On failure, the handler clears the cache before rethrowing the original error. Callers continue to await `loadStaticFiles()`. All callers waiting on the failed attempt receive the same error, and the next call starts a retry that concurrent callers share. A successful promise stays cached for the lifetime of the module instance.
+
+```typescript
+function loadStaticFiles() {
+  return (staticFiles ??= readStaticFiles().catch(error => {
+    staticFiles = undefined
+    throw error
+  }))
+}
+```
 
 When to use this pattern:
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -150,33 +151,45 @@ var txnSeq atomic.Int64
 func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string {
 	f.t.Helper()
 	var id string
-	f.tx(func(tx pgx.Tx) error {
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		acct, err := lockAccount(ctx(), tx, accountID)
 		if err != nil {
 			return err
 		}
 		now := f.s.timestamp()
-		id, _, err = f.s.addGrant(ctx(), tx, acct, grantInput{
+		id, _, err = f.s.addGrant(ctx(), tx, observations, acct, grantInput{
 			Kind: kind, Amount: amount, PaddleTransactionID: fmt.Sprintf("txn_test_%d", txnSeq.Add(1)),
 			ExpireTime: GrantExpireTime(now),
 		}, now)
 		return err
 	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	return id
 }
 
 func (f *fixture) deduct(accountID string, amount int64) DeductionResult {
 	f.t.Helper()
+	res, err := f.deductWithError(accountID, amount)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return res
+}
+
+func (f *fixture) deductWithError(accountID string, amount int64) (DeductionResult, error) {
+	f.t.Helper()
 	var res DeductionResult
-	f.tx(func(tx pgx.Tx) error {
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		var err error
-		res, err = f.s.Deduct(ctx(), tx, Deduction{
+		res, err = f.s.Deduct(ctx(), tx, observations, Deduction{
 			BillingAccountID: accountID, AmountUSDMicros: amount, Service: "ownsand", OrganizationID: "org",
 			Meter: "ownsand.relay_egress", WindowStart: f.clock.Now().Truncate(5 * time.Minute), Quantity: 1,
 		})
 		return err
 	})
-	return res
+	return res, err
 }
 
 func (f *fixture) balance(accountID string) int64 {
@@ -340,8 +353,8 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- f.db.InTx(ctx(), func(tx pgx.Tx) error {
-				_, err := f.s.Deduct(ctx(), tx, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
+			errs <- f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+				_, err := f.s.Deduct(ctx(), tx, observations, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
 				return err
 			})
 		}()
@@ -368,7 +381,7 @@ func TestLedgerExpiry(t *testing.T) {
 	young := f.grant(acct, LedgerManualTopUp, 25*usd)
 	f.deduct(acct, 4*usd)
 
-	// 7 days before the expiry the owners and admins get one email.
+	// Six days before expiry, the owner and admin each get one email.
 	f.clock.Set(GrantExpireTime(f.clock.Now().Add(-30 * 24 * time.Hour)).Add(-6 * 24 * time.Hour))
 	for range 2 {
 		if err := f.s.QueueExpiryNotices(ctx()); err != nil {
@@ -379,13 +392,14 @@ func TestLedgerExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := f.email.Messages()
-	if len(msgs) != 2 || msgs[0].Kind != email.KindCreditExpiry {
+	if len(msgs) != 2 {
 		t.Fatalf("expiry notices = %+v", msgs)
 	}
 	for _, m := range msgs {
-		if m.To == "" || m.To[:6] == "viewer" {
+		if m.To == "" || strings.HasPrefix(m.To, "viewer-") {
 			t.Fatalf("expiry notice to %q", m.To)
 		}
+		assertCreditExpiryMessage(t, m, "$6.00 of credit expires on May 10, 2027 12:00 UTC.")
 	}
 
 	// At the expiry the rest leaves the balance as an EXPIRY entry.
@@ -608,6 +622,39 @@ func TestBalanceOrdersEqualExpiryByID(t *testing.T) {
 	}
 }
 
+func TestRefundPrefersPurchasedGrant(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	earlier := f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.clock.Advance(time.Hour)
+	refunded := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
+
+	f.tx(func(tx pgx.Tx) error {
+		a, err := lockAccount(ctx(), tx, acct)
+		if err != nil {
+			return err
+		}
+		_, err = f.s.removeCredit(ctx(), tx, a, refunded, "txn_refund", 4*usd, f.s.timestamp())
+		return err
+	})
+
+	if got := f.remaining(earlier); got != 25*usd {
+		t.Errorf("earlier grant remainder = %d, want %d", got, 25*usd)
+	}
+	if got := f.remaining(refunded); got != 6*usd {
+		t.Errorf("refunded grant remainder = %d, want %d", got, 6*usd)
+	}
+	if got := f.balance(acct); got != 31*usd {
+		t.Errorf("account balance = %d, want %d", got, 31*usd)
+	}
+	f.wantLedger(acct,
+		wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd},
+		wantEntry{LedgerSubscriptionCredit, 10 * usd, 35 * usd},
+		wantEntry{LedgerRefund, -4 * usd, 31 * usd},
+	)
+}
+
 func TestRefundMakesBalanceNegative(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -616,8 +663,7 @@ func TestRefundMakesBalanceNegative(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	second := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
 	f.deduct(acct, 20*usd)
-	// The refunded grant gives its rest first, then the other grants, then
-	// the balance goes negative.
+	// The refund exhausts both grants and leaves a negative balance.
 	f.tx(func(tx pgx.Tx) error {
 		a, err := lockAccount(ctx(), tx, acct)
 		if err != nil {
@@ -978,7 +1024,7 @@ func TestAutoTopUpShutoffAfterTwoFailures(t *testing.T) {
 	if kinds[email.KindPaymentFailed] != 4 || kinds[email.KindAutoTopUpDisabled] != 2 || kinds[email.KindLowBalance] != 2 {
 		t.Fatalf("emails = %v", kinds)
 	}
-	// Enabling again resets the count; a success resets it too.
+	// Re-enabling automatic top-ups clears the failure count.
 	f.paddle.FailCharges(nil)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
 	st, _ = loadSettings(ctx(), f.db.Pool, acct)
@@ -1018,15 +1064,25 @@ func TestAutoTopUpPastDueAndTimeout(t *testing.T) {
 	if got := f.topUpStatuses(acct); got[0] != "failed:subscription_past_due" || got[1] != "failed:timed_out" {
 		t.Fatalf("top-ups = %v", got)
 	}
-	st, _ := loadSettings(ctx(), f.db.Pool, acct)
-	if st.AutoEnabled {
-		t.Fatalf("still enabled after two failures: %+v", st)
+	st, err := loadSettings(ctx(), f.db.Pool, acct)
+	if err != nil {
+		t.Fatalf("load settings after timeout: %v", err)
+	}
+	if st.AutoEnabled || st.ConsecutiveFailures != 2 {
+		t.Fatalf("after timeout: AutoEnabled = %t, ConsecutiveFailures = %d, want false and 2", st.AutoEnabled, st.ConsecutiveFailures)
 	}
 	// A late webhook still adds the credit and completes the top-up.
 	charges := f.paddle.Charges()
 	f.completeCharge(charges[len(charges)-1], 2500)
 	if got := f.topUpStatuses(acct); got[1] != "completed" || f.balance(acct) != 23*usd {
 		t.Fatalf("after the late webhook: %v, balance %d", got, f.balance(acct))
+	}
+	st, err = loadSettings(ctx(), f.db.Pool, acct)
+	if err != nil {
+		t.Fatalf("load settings after the late webhook: %v", err)
+	}
+	if st.AutoEnabled || st.ConsecutiveFailures != 0 {
+		t.Fatalf("after the late webhook: AutoEnabled = %t, ConsecutiveFailures = %d, want false and 0", st.AutoEnabled, st.ConsecutiveFailures)
 	}
 }
 

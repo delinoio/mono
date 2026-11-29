@@ -9,8 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
+	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
@@ -222,22 +224,11 @@ func (p *launcherProc) killTree() {
 	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 }
 
-func freeLoopbackPort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a loopback port: %v", err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 // startLauncher runs the real Node launcher in the package directory. The
 // environment carries the generated database URL as DATABASE_URL and never
 // the administration URL, so the launched server cannot reach the
-// administration database. It sets LOG_LEVEL to info explicitly instead of
-// inheriting the parent's value.
-func startLauncher(t *testing.T, databaseURL string, port int) *launcherProc {
+// administration database.
+func startLauncher(t *testing.T, databaseURL string) *launcherProc {
 	t.Helper()
 	packageDir, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -245,16 +236,24 @@ func startLauncher(t *testing.T, databaseURL string, port int) *launcherProc {
 	}
 	cmd := exec.Command("node", filepath.Join("scripts", "dev.mjs"))
 	cmd.Dir = packageDir
+	cmd.Env = launcherEnv(os.Environ(), databaseURL)
+	return newLauncherProc(t, cmd)
+}
+
+func launcherEnv(parent []string, databaseURL string) []string {
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range parent {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == "DATABASE_URL" || name == dbtest.EnvTestDatabaseURL || name == "LOG_LEVEL" {
+		// The metrics listener and OTLP exporters have separate settings.
+		// Keep the fixture's telemetry local even when the parent exports it.
+		if name == "ADDR" || name == "DATABASE_URL" || name == dbtest.EnvTestDatabaseURL || name == "LOG_LEVEL" ||
+			strings.HasPrefix(name, "OTEL_") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	cmd.Env = append(env,
-		"ADDR="+net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+	return append(env,
+		"ADDR=127.0.0.1:0",
 		"DATABASE_URL="+databaseURL,
 		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
 		"STUN_ADDR=127.0.0.1:0",
@@ -266,35 +265,181 @@ func startLauncher(t *testing.T, databaseURL string, port int) *launcherProc {
 		// must not inherit a LOG_LEVEL of warn or error from the parent.
 		"LOG_LEVEL=info",
 	)
-	return newLauncherProc(t, cmd)
 }
 
-// waitHealthy polls /healthz until the server reports ok, the launcher exits
-// or the timeout passes.
-func (p *launcherProc) waitHealthy(t *testing.T, port int) {
-	t.Helper()
-	client := &http.Client{Timeout: 2 * time.Second}
-	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
-	deadline := time.Now().Add(launcherHealthTimeout)
-	for time.Now().Before(deadline) {
+func TestLauncherEnv(t *testing.T) {
+	t.Parallel()
+	parent := []string{
+		"PATH=/fixture/bin",
+		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
+		"ADDR=127.0.0.1:8080",
+		"DATABASE_URL=postgres://localhost/parent",
+		dbtest.EnvTestDatabaseURL + "=postgres://localhost/admin",
+		"LOG_LEVEL=warn",
+		"OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:0",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:0",
+		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://127.0.0.1:0",
+		"OTEL_EXPORTER_OTLP_HEADERS=key=synthetic",
+		"OTEL_RESOURCE_ATTRIBUTES=service.name=fixture",
+	}
+	original := slices.Clone(parent)
+	want := []string{
+		"PATH=/fixture/bin",
+		"FIXTURE_VALUE=OTEL_RESOURCE_ATTRIBUTES=unchanged",
+		"ADDR=127.0.0.1:0",
+		"DATABASE_URL=postgres://localhost/generated",
+		"LOGTO_ISSUER=http://127.0.0.1:9/oidc",
+		"STUN_ADDR=127.0.0.1:0",
+		"METRICS_ADDR=",
+		"LOG_LEVEL=info",
+	}
+	if got := launcherEnv(parent, "postgres://localhost/generated"); !slices.Equal(got, want) {
+		t.Errorf("launcher environment = %q, want %q", got, want)
+	}
+	if !slices.Equal(parent, original) {
+		t.Errorf("parent environment = %q, want %q", parent, original)
+	}
+}
+
+// launcherStartedAddress reads complete log lines from the captured output.
+func launcherStartedAddress(output string) string {
+	lastNewline := strings.LastIndexByte(output, '\n')
+	if lastNewline < 0 {
+		return ""
+	}
+	for line := range strings.SplitSeq(output[:lastNewline], "\n") {
+		var record struct {
+			Message string `json:"msg"`
+			Address string `json:"addr"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil || record.Message != "server_started" {
+			continue
+		}
+		addr, err := netip.ParseAddrPort(record.Address)
+		if err == nil && addr.Addr().Is4() && addr.Addr().IsLoopback() && addr.Port() != 0 {
+			return addr.String()
+		}
+	}
+	return ""
+}
+
+// waitHealthy waits for the bound address and an ok response from /healthz
+// within one startup deadline.
+func (p *launcherProc) waitHealthy(timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	var url string
+	for {
 		select {
 		case <-p.done:
-			t.Fatalf("the launcher exited before the server became healthy (status %d):\n%s", p.cmd.ProcessState.ExitCode(), p.output)
-		default:
+			return fmt.Errorf("the launcher exited before the server became healthy (status %d):\n%s", p.cmd.ProcessState.ExitCode(), p.output)
+		case <-ctx.Done():
+			return fmt.Errorf("the server did not become healthy within %s:\n%s", timeout, p.output)
+		case <-ticker.C:
 		}
-		if resp, err := client.Get(url); err == nil {
+		if url == "" {
+			addr := launcherStartedAddress(p.output.String())
+			if addr == "" {
+				continue
+			}
+			url = "http://" + addr + "/healthz"
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		if resp, err := client.Do(req); err == nil {
 			var body struct {
 				Status string `json:"status"`
 			}
 			decodeErr := json.NewDecoder(resp.Body).Decode(&body)
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && decodeErr == nil && body.Status == "ok" {
-				return
+				return nil
 			}
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("the server did not become healthy within %s:\n%s", launcherHealthTimeout, p.output)
+}
+
+func TestLauncherStartedAddress(t *testing.T) {
+	var output lockedBuffer
+	_, _ = output.Write([]byte(`build noise
+{"msg":"go_build_completed","addr":"127.0.0.1:8080"}
+{"msg":"server_started","addr":"127.0.0.1:0"}
+{"msg":"server_started","addr":"127.0.0.1:65536"}
+{"msg":"server_started","addr":"192.0.2.1:8080"}
+{"msg":"server_started","addr":"localhost:8080"}
+{"msg":"server_started","addr":"[::1]:8080"}
+{"msg":"server_started","addr":"[::ffff:127.0.0.1]:8080"}
+{"msg":"server_started","addr":"127.0.0.1:8080"
+{"msg":"server_started","addr":"127.0.0.`))
+	if addr := launcherStartedAddress(output.String()); addr != "" {
+		t.Fatalf("address before the rest of the record = %q, want empty", addr)
+	}
+	_, _ = output.Write([]byte(`2:43210"}`))
+	if addr := launcherStartedAddress(output.String()); addr != "" {
+		t.Fatalf("address before the newline = %q, want empty", addr)
+	}
+	_, _ = output.Write([]byte("\n"))
+	if addr := launcherStartedAddress(output.String()); addr != "127.0.0.2:43210" {
+		t.Fatalf("address after the complete record = %q, want 127.0.0.2:43210", addr)
+	}
+}
+
+func TestLauncherWaitHealthyFailure(t *testing.T) {
+	t.Run("launcher exits", func(t *testing.T) {
+		p := newLauncherProc(t, exec.Command("sh", "-c", "echo 'build failed'; exit 17"))
+		t.Cleanup(p.stop)
+
+		err := p.waitHealthy(launcherHealthTimeout)
+		want := "the launcher exited before the server became healthy (status 17):\nbuild failed"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("readiness error = %v, want %q", err, want)
+		}
+	})
+
+	t.Run("startup deadline", func(t *testing.T) {
+		p := &launcherProc{output: &lockedBuffer{}, done: make(chan struct{})}
+		_, _ = p.output.Write([]byte("still building\n"))
+
+		err := p.waitHealthy(20 * time.Millisecond)
+		want := "the server did not become healthy within 20ms:\nstill building"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("readiness error = %v, want %q", err, want)
+		}
+	})
+}
+
+func assertLauncherTelemetryDisabled(t *testing.T, output string) {
+	t.Helper()
+	for line := range strings.SplitSeq(output, "\n") {
+		var record struct {
+			Message       string  `json:"msg"`
+			LogsExport    *bool   `json:"otlp_logs_export"`
+			MetricsExport *bool   `json:"otlp_metrics_export"`
+			MetricsAddr   *string `json:"metrics_addr"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil || record.Message != "server_started" {
+			continue
+		}
+		if record.LogsExport == nil || *record.LogsExport ||
+			record.MetricsExport == nil || *record.MetricsExport ||
+			record.MetricsAddr == nil || *record.MetricsAddr != "" {
+			t.Fatalf("expected both OTLP exports and the metrics listener to be disabled: %s", line)
+		}
+		t.Logf("server_started: otlp_logs_export=%t otlp_metrics_export=%t metrics_addr=%q",
+			*record.LogsExport, *record.MetricsExport, *record.MetricsAddr)
+		return
+	}
+	t.Fatalf("the output has no server_started JSON record:\n%s", output)
 }
 
 // adminSnapshot lists the user tables of the administration database and the
@@ -308,7 +453,11 @@ func takeAdminSnapshot(t *testing.T, admin string) adminSnapshot {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, admin)
+	config, err := pgxpool.ParseConfig(admin)
+	if err != nil {
+		t.Fatalf("parse %s: invalid database configuration", dbtest.EnvTestDatabaseURL)
+	}
+	conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
 	if err != nil {
 		// pgx connect errors name the host and user but never the password
 		// or the URL.
@@ -358,16 +507,22 @@ func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
 			t.Skipf("%s is not on the path; skipping the launcher test", tool)
 		}
 	}
+	const syntheticEndpoint = "http://127.0.0.1:0"
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", syntheticEndpoint)
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", syntheticEndpoint)
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", syntheticEndpoint)
+	t.Setenv("METRICS_ADDR", "127.0.0.1:0")
 	before := takeAdminSnapshot(t, admin)
 
 	// The fixture registers its database drop first, so the launcher cleanup
 	// below (registered later) runs before the drop.
 	databaseURL := dbtest.NewURL(t)
-	port := freeLoopbackPort(t)
-	launcher := startLauncher(t, databaseURL, port)
+	launcher := startLauncher(t, databaseURL)
 	t.Cleanup(launcher.stop)
 
-	launcher.waitHealthy(t, port)
+	if err := launcher.waitHealthy(launcherHealthTimeout); err != nil {
+		t.Fatal(err)
+	}
 	if err := launcher.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM to the launcher: %v", err)
 	}
@@ -388,6 +543,7 @@ func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
 		t.Fatalf("the administration database changed: tables %v -> %v, goose_db_version rows %d -> %d",
 			before.tables, after.tables, before.migrationsRows, after.migrationsRows)
 	}
+	assertLauncherTelemetryDisabled(t, launcher.output.String())
 }
 
 // processAlive reports whether pid is a live process. A zombie that nobody has
@@ -409,7 +565,7 @@ func readPIDFile(t *testing.T, path string) int {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(path); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
 				return pid
 			}
 		}
@@ -417,6 +573,29 @@ func readPIDFile(t *testing.T, path string) int {
 	}
 	t.Fatalf("the fixture script did not write %s", path)
 	return 0
+}
+
+func waitForTrackedDescendant(t *testing.T, p *launcherProc, pid, pgid int) {
+	t.Helper()
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		p.mu.Lock()
+		_, sawPID := p.seenPIDs[pid]
+		_, sawPGID := p.seenPGIDs[pgid]
+		p.mu.Unlock()
+		if sawPID && sawPGID {
+			return
+		}
+		select {
+		case <-timeout.C:
+			t.Fatalf("the tracker did not record the detached descendant within 10s: PID %d seen=%t, PGID %d seen=%t",
+				pid, sawPID, pgid, sawPGID)
+		case <-ticker.C:
+		}
+	}
 }
 
 // TestLauncherTeardownBoundedWhenLeaderExitedAndDescendantHoldsPipe checks
@@ -435,7 +614,7 @@ func TestLauncherTeardownBoundedWhenLeaderExitedAndDescendantHoldsPipe(t *testin
 
 	tests := []struct {
 		name string
-		// script starts the descendant, writes its pid to $1 and exits.
+		// script starts the descendant and publishes its PID to $1.
 		script string
 		// needsSetsid marks the cases that detach the descendant into its own
 		// session and process group.
@@ -447,11 +626,17 @@ func TestLauncherTeardownBoundedWhenLeaderExitedAndDescendantHoldsPipe(t *testin
 			script: `sleep 300 & echo $! > "$1"; exit 0`,
 		},
 		{
-			// The descendant is detached, like the build and the server that
-			// the launcher starts. The leader lingers long enough for the
-			// tracker to record the descendant, then exits.
-			name:        "own process group, leader exits after the tracker saw the descendant",
-			script:      `setsid sleep 300 & echo $! > "$1"; sleep 1; exit 0`,
+			// The detached shell publishes its own PID after setsid. Exec
+			// keeps that PID. The leader reaps the child on EOF if setup fails.
+			name: "own process group, leader exits after the tracker saw the descendant",
+			script: `
+setsid sh -c 'echo "$$" > "$1" && exec sleep 300' sh "$1" &
+child=$!
+if ! IFS= read -r release; then
+	kill "$child" 2>/dev/null
+	wait "$child" 2>/dev/null
+fi
+exit 0`,
 			needsSetsid: true,
 		},
 	}
@@ -462,10 +647,54 @@ func TestLauncherTeardownBoundedWhenLeaderExitedAndDescendantHoldsPipe(t *testin
 			}
 			pidFile := filepath.Join(t.TempDir(), "descendant.pid")
 			cmd := exec.Command("sh", "-c", tt.script, "sh", pidFile)
+			var release io.WriteCloser
+			if tt.needsSetsid {
+				var err error
+				release, err = cmd.StdinPipe()
+				if err != nil {
+					t.Fatalf("create the fixture release pipe: %v", err)
+				}
+			}
 			p := newLauncherProc(t, cmd)
-			descendant := readPIDFile(t, pidFile)
-			// Never leak the descendant if the assertions below fail.
-			t.Cleanup(func() { _ = syscall.Kill(descendant, syscall.SIGKILL) })
+			var descendant int
+			t.Cleanup(func() {
+				if release != nil {
+					_ = release.Close()
+				} else {
+					// The child can still hold the pipe if PID publication fails.
+					_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+				}
+				if descendant > 1 {
+					_ = syscall.Kill(descendant, syscall.SIGKILL)
+				}
+				select {
+				case <-p.done:
+					return
+				case <-time.After(launcherKillTimeout):
+					p.killTree()
+				}
+				select {
+				case <-p.done:
+				case <-time.After(launcherKillTimeout):
+					t.Error("fixture cleanup could not reap the leader after SIGKILL")
+				}
+			})
+			descendant = readPIDFile(t, pidFile)
+			if release != nil {
+				pgid, err := syscall.Getpgid(descendant)
+				if err != nil {
+					t.Fatalf("get the process group for descendant %d: %v", descendant, err)
+				}
+				if pgid != descendant {
+					t.Fatalf("descendant %d has process group %d, want its own process group", descendant, pgid)
+				}
+				// Keep the leader connected to the descendant until both IDs
+				// are recorded. Stop cannot discover it after reparenting.
+				waitForTrackedDescendant(t, p, descendant, pgid)
+				if _, err := fmt.Fprintln(release, "exit"); err != nil {
+					t.Fatalf("release the fixture leader: %v", err)
+				}
+			}
 
 			// Wait until the leader has exited, so the descendant is orphaned
 			// from the leader. cmd.ProcessState is not read here: cmd.Wait

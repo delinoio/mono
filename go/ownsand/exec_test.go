@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,204 @@ func runExec(t *testing.T, s *Sandbox) (*ExecResult, *recorder) {
 		t.Fatalf("exec: %v", err)
 	}
 	return res, r
+}
+
+type authorizeLogGate struct {
+	slog.Handler
+	entered chan struct{}
+	release chan struct{}
+	callCtx chan context.Context
+	once    *sync.Once
+}
+
+func (h *authorizeLogGate) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "ownsand rpc" {
+		var procedure string
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Key == "rpc" {
+				procedure = attr.Value.String()
+			}
+			return true
+		})
+		if strings.Contains(procedure, "AuthorizeRelay") {
+			h.once.Do(func() {
+				close(h.entered)
+				if h.callCtx != nil {
+					h.callCtx <- ctx
+				}
+			})
+			<-h.release
+		}
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+func (h *authorizeLogGate) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &authorizeLogGate{Handler: h.Handler.WithAttrs(attrs), entered: h.entered, release: h.release, callCtx: h.callCtx, once: h.once}
+}
+
+func (h *authorizeLogGate) WithGroup(name string) slog.Handler {
+	return &authorizeLogGate{Handler: h.Handler.WithGroup(name), entered: h.entered, release: h.release, callCtx: h.callCtx, once: h.once}
+}
+
+func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		cancelCaller bool
+	}{
+		{name: "authorization deadline"},
+		{name: "caller cancellation", cancelCaller: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			gate := &authorizeLogGate{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+				entered: make(chan struct{}),
+				release: make(chan struct{}),
+				once:    new(sync.Once),
+			}
+			c, err := New(Options{
+				BaseURL: cp.srv.URL, APIKey: testAPIKey, OrganizationID: cp.orgID,
+				Transport: TransportRelay, LookupEnv: func(string) (string, bool) { return "", false },
+				Logger: slog.New(gate),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.timing = testTiming()
+			c.timing.recoveryWindow = time.Second
+			c.p2p.settingEngine = loopbackSettingEngine
+			s := cp.handle(t, c)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, execErr := s.Exec(ctx, ExecParams{Command: []string{"run"}})
+				done <- execErr
+			}()
+			select {
+			case <-gate.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("AuthorizeRelay success was not logged")
+			}
+			if tc.cancelCaller {
+				cancel()
+			} else {
+				time.Sleep(c.timing.recoveryWindow + 20*time.Millisecond)
+			}
+			close(gate.release)
+			select {
+			case execErr := <-done:
+				if tc.cancelCaller {
+					if !errors.Is(execErr, context.Canceled) {
+						t.Fatalf("error = %v, want caller cancellation", execErr)
+					}
+				} else {
+					var dataPathErr *DataPathError
+					if !errors.As(execErr, &dataPathErr) || !errors.Is(execErr, errAuthorizeDeadline) || dataPathErr.OutcomeUnknown {
+						t.Fatalf("error = %v, want known non-start authorization deadline", execErr)
+					}
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Exec did not return after releasing the successful response")
+			}
+			if auths := cp.authRequests(); len(auths) != 1 {
+				t.Fatalf("AuthorizeRelay calls = %d, want 1", len(auths))
+			}
+			if n := cp.relayCount("Exec"); n != 0 {
+				t.Fatalf("relay Exec calls = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	c := cp.client(t, TransportRelay)
+	c.timing.recoveryWindow = time.Second
+	gate := &authorizeLogGate{
+		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		callCtx: make(chan context.Context, 1),
+		once:    new(sync.Once),
+	}
+	c.logger = slog.New(gate)
+	s := cp.handle(t, c)
+	grant := newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, mustID(t), nil)
+	grant.grantID = "previous-grant"
+	grant.expiresAt = time.Now().Add(time.Hour)
+	grant.idleSince = time.Now().Add(-time.Minute)
+	grant.stale = true
+	previousExpiry, previousIdle := grant.expiresAt, grant.idleSince
+	priorErr := errors.New("previous retryable failure")
+	rec := newRecovery(c.timing.recoveryWindow)
+	rec.fail(priorErr)
+	done := make(chan error, 1)
+	go func() { done <- grant.authorize(context.Background(), rec) }()
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("AuthorizeRelay success was not logged")
+	}
+	callCtx := <-gate.callCtx
+	rec.mu.Lock()
+	rec.paused = true
+	rec.used = rec.window
+	rec.mu.Unlock()
+	select {
+	case <-callCtx.Done():
+		t.Fatal("attempt timer canceled before the recovery window reached zero")
+	default:
+	}
+	close(gate.release)
+	if err := <-done; err != priorErr {
+		t.Fatalf("authorize error = %v, want prior failure %v", err, priorErr)
+	}
+	if grant.grantID != "previous-grant" || grant.expiresAt != previousExpiry || grant.idleSince != previousIdle || !grant.stale {
+		t.Fatalf("late success changed previous grant: ID=%q expiry=%v idle=%v stale=%v", grant.grantID, grant.expiresAt, grant.idleSince, grant.stale)
+	}
+	if auths := cp.authRequests(); len(auths) != 1 || auths[0].GetReplacesGrantId() != "previous-grant" {
+		t.Fatalf("renewal requests = %v, want one replacing the previous grant", auths)
+	}
+}
+
+func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	cp.agent.run = lineRun(1, 0)
+	gate := &authorizeLogGate{
+		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		once:    new(sync.Once),
+	}
+	c := cp.client(t, TransportRelay)
+	c.timing.recoveryWindow = 5 * time.Second
+	c.logger = slog.New(gate)
+	s := cp.handle(t, c)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
+		done <- err
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("AuthorizeRelay success was not logged")
+	}
+	close(gate.release)
+	if err := <-done; err != nil {
+		t.Fatalf("timely Exec failed: %v", err)
+	}
+	if auths := cp.authRequests(); len(auths) != 1 {
+		t.Fatalf("AuthorizeRelay calls = %d, want 1", len(auths))
+	}
+	if n := cp.relayCount("Exec"); n != 1 {
+		t.Fatalf("relay Exec calls = %d, want 1", n)
+	}
 }
 
 func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
@@ -279,6 +478,8 @@ func TestExecQuietSessionExpiriesDoNotHitFailureCap(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
 	cp.agent.run = func(_ []string, e *fakeExec) {
 		<-gate
 		e.write(0, []byte("line 0\n"))
@@ -290,7 +491,7 @@ func TestExecQuietSessionExpiriesDoNotHitFailureCap(t *testing.T) {
 			return p2pAction{endAfterStarted: true, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}
 		}
 		if n == quietRotations+1 {
-			close(gate)
+			releaseGate()
 		}
 		return p2pAction{}
 	}
@@ -549,10 +750,13 @@ func TestRelayRecoveryWhileUnreachable(t *testing.T) {
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(3, 0)
 	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
-	go func() {
-		time.Sleep(400 * time.Millisecond)
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	}()
+	cp.authScript = func(n int, _ *ownsandv1.AuthorizeRelayRequest) authAction {
+		if n == 1 {
+			// The handler already captured UNREACHABLE for this request.
+			cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		}
+		return authAction{}
+	}
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 3)
@@ -656,8 +860,11 @@ func TestAuthorizeRelayResourceExhaustedWaitsRetryDelay(t *testing.T) {
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 1)
-	if len(times) != 2 || times[1].Sub(times[0]) < 300*time.Millisecond {
-		t.Fatalf("retry after %v, want at least the retry delay", times[1].Sub(times[0]))
+	if len(times) != 2 {
+		t.Fatalf("recorded %d authorization timestamps, want 2", len(times))
+	}
+	if elapsed := times[1].Sub(times[0]); elapsed < 300*time.Millisecond {
+		t.Fatalf("retry after %v, want at least 300ms", elapsed)
 	}
 }
 
@@ -814,73 +1021,148 @@ func TestAcceptedSilentContinuationsKeepClockPaused(t *testing.T) {
 	}
 }
 
-func TestExecPausedWaitsForResume(t *testing.T) {
-	t.Parallel()
+// runPausedRelayExec interrupts an already running exec and waits for the SDK
+// to poll the paused sandbox before changing its state.
+func runPausedRelayExec(t *testing.T, firstOutput string, resume bool) (*ExecResult, string) {
+	t.Helper()
 	cp := newFakeCP(t)
-	gate := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	stdoutReceived := make(chan struct{})
+	pausedSent := make(chan struct{})
+	pausedPolled := make(chan struct{})
+	resumed := make(chan struct{})
 	cp.agent.run = func(_ []string, e *fakeExec) {
-		e.write(0, []byte("before\n"))
-		<-gate
+		e.write(0, []byte(firstOutput))
+		select {
+		case <-ctx.Done():
+			return
+		case <-resumed:
+		}
 		e.write(0, []byte("after\n"))
 		e.finish(exitedEvent(0))
 	}
 	cp.relayScript = func(method string, n int) relayAction {
-		if method == "Exec" {
-			return relayAction{abortAfter: 1}
+		switch {
+		case method == "Exec":
+			return relayAction{abortAfter: 1, execAbortGate: stdoutReceived}
+		case method == "AttachExec" && n == 1:
+			select {
+			case <-stdoutReceived:
+				return relayAction{afterPaused: func() { close(pausedSent) }}
+			default:
+				return relayAction{err: connect.NewError(connect.CodeInternal, errors.New("AttachExec arrived before the first stdout callback"))}
+			}
+		default:
+			return relayAction{}
 		}
-		return relayAction{}
 	}
+	markPausedPoll := sync.OnceFunc(func() { close(pausedPolled) })
+	cp.onGetSandbox = func(sb *ownsandv1.Sandbox) {
+		select {
+		case <-pausedSent:
+			if isPaused(sb) {
+				markPausedPoll()
+			}
+		default:
+		}
+	}
+
 	c := cp.client(t, TransportRelay)
 	s := cp.handle(t, c)
-	// Pause right after the first chunk; resume later than the window.
-	go func() {
-		for cp.relayCount("Exec") == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
-		time.Sleep(c.timing.recoveryWindow + 300*time.Millisecond)
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-		close(gate)
-	}()
 	r := &recorder{}
-	res, err := s.Exec(context.Background(), ExecParams{Command: []string{"x"}, OnEvent: r.on})
-	if err != nil {
-		t.Fatal(err)
+	pauseAfterStdout := sync.OnceFunc(func() {
+		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		close(stdoutReceived)
+	})
+	result := make(chan execResult, 1)
+	go func() {
+		res, err := s.Exec(ctx, ExecParams{
+			Command: []string{"x"},
+			OnEvent: func(ev ExecEvent) error {
+				if err := r.on(ev); err != nil {
+					return err
+				}
+				if ev.Kind == ExecEventStdout {
+					pauseAfterStdout()
+				}
+				return nil
+			},
+		})
+		result <- execResult{res: res, err: err}
+	}()
+	waitFor := func(stage string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v", stage, ctx.Err())
+		case got := <-result:
+			t.Fatalf("exec ended while waiting for %s: result %+v, error %v", stage, got.res, got.err)
+		}
 	}
-	if res.ExitCode == nil || r.stdout.String() != "before\nafter\n" {
-		t.Fatalf("result %+v %q", res, r.stdout.String())
+	waitFor("first stdout callback", stdoutReceived)
+	waitFor("Paused send on first AttachExec", pausedSent)
+	waitFor("GetSandbox poll while paused", pausedPolled)
+
+	wantCalls := []string{"Exec", "AttachExec"}
+	if resume {
+		if err := sleep(ctx, c.timing.recoveryWindow+300*time.Millisecond); err != nil {
+			t.Fatalf("holding the sandbox paused past the recovery window: %v", err)
+		}
+		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		close(resumed)
+		wantCalls = append(wantCalls, "AttachExec")
+	} else {
+		cp.mu.Lock()
+		cp.endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
+		cp.mu.Unlock()
+		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	}
+
+	var got execResult
+	select {
+	case got = <-result:
+	case <-ctx.Done():
+		t.Fatalf("waiting for exec result: %v", ctx.Err())
+	}
+	if got.err != nil {
+		t.Fatalf("exec: %v", got.err)
+	}
+	if n := cp.agent.totalRuns(); n != 1 {
+		t.Fatalf("command ran %d times, want 1", n)
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if !slices.Equal(cp.relayLog, wantCalls) {
+		t.Fatalf("relay calls %v, want %v", cp.relayLog, wantCalls)
+	}
+	if len(cp.relayExecs) != 1 || len(cp.relayAttaches) != len(wantCalls)-1 {
+		t.Fatalf("recorded %d Exec and %d AttachExec requests, want 1 and %d", len(cp.relayExecs), len(cp.relayAttaches), len(wantCalls)-1)
+	}
+	execID := cp.relayExecs[0].GetExecId()
+	for i, req := range cp.relayAttaches {
+		if req.GetExecId() != execID || req.GetStdoutOffset() != int64(len(firstOutput)) || req.GetStderrOffset() != 0 {
+			t.Fatalf("AttachExec %d: exec ID %q and offsets (%d, %d), want %q and (%d, 0)", i+1, req.GetExecId(), req.GetStdoutOffset(), req.GetStderrOffset(), execID, len(firstOutput))
+		}
+	}
+	return got.res, r.stdout.String()
+}
+
+func TestExecPausedWaitsForResume(t *testing.T) {
+	t.Parallel()
+	res, stdout := runPausedRelayExec(t, "before\n", true)
+	if res == nil || res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 0 || stdout != "before\nafter\n" {
+		t.Fatalf("result %+v, stdout %q", res, stdout)
 	}
 }
 
 func TestExecPausedSandboxEnds(t *testing.T) {
 	t.Parallel()
-	cp := newFakeCP(t)
-	cp.agent.run = func(_ []string, e *fakeExec) { e.write(0, []byte("x\n")) }
-	cp.relayScript = func(method string, n int) relayAction {
-		if method == "Exec" {
-			return relayAction{abortAfter: 1}
-		}
-		return relayAction{}
-	}
-	c := cp.client(t, TransportRelay)
-	s := cp.handle(t, c)
-	go func() {
-		for cp.relayCount("Exec") == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
-		time.Sleep(200 * time.Millisecond)
-		cp.mu.Lock()
-		cp.endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
-		cp.mu.Unlock()
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	}()
-	res, err := s.Exec(context.Background(), ExecParams{Command: []string{"x"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Kind != ExecResultSandboxEnded || res.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("result %+v", res)
+	res, stdout := runPausedRelayExec(t, "x\n", false)
+	if res == nil || res.Kind != ExecResultSandboxEnded || res.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED || stdout != "x\n" {
+		t.Fatalf("result %+v, stdout %q", res, stdout)
 	}
 }
 
@@ -1074,8 +1356,15 @@ func testTruncation(t *testing.T, tr Transport) {
 	}
 }
 
-func TestOutputTruncatedRelay(t *testing.T)      { testTruncation(t, TransportRelay) }
-func TestOutputTruncatedPeerToPeer(t *testing.T) { testTruncation(t, TransportPeerToPeer) }
+func TestOutputTruncatedRelay(t *testing.T) {
+	t.Parallel()
+	testTruncation(t, TransportRelay)
+}
+
+func TestOutputTruncatedPeerToPeer(t *testing.T) {
+	t.Parallel()
+	testTruncation(t, TransportPeerToPeer)
+}
 
 func TestExecOutputGap(t *testing.T) {
 	t.Parallel()
@@ -1320,7 +1609,16 @@ func TestLostRenewalResponseReturnsInstalledGrant(t *testing.T) {
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 3)
 	auths := cp.authRequests()
-	if auths[1].GetAuthorizationId() != auths[2].GetAuthorizationId() || auths[2].ReplacesGrantId == nil || *auths[1].ReplacesGrantId != *auths[2].ReplacesGrantId {
+	if len(auths) < 3 {
+		t.Fatalf("recorded %d authorization requests, want at least 3 for the renewal and its retry", len(auths))
+	}
+	if auths[1].ReplacesGrantId == nil {
+		t.Fatal("authorization request 2 (renewal) is missing replaces_grant_id")
+	}
+	if auths[2].ReplacesGrantId == nil {
+		t.Fatal("authorization request 3 (renewal retry) is missing replaces_grant_id")
+	}
+	if auths[1].GetAuthorizationId() != auths[2].GetAuthorizationId() || *auths[1].ReplacesGrantId != *auths[2].ReplacesGrantId {
 		t.Fatal("the retry of a lost renewal must keep its authorization_id and replaces_grant_id")
 	}
 }
@@ -1380,6 +1678,116 @@ func TestInvalidFrameFailsItsStream(t *testing.T) {
 			_, err = s.ReadFileBytes(ctx, "/f")
 			if !errors.As(err, &dp) || !errors.As(err, &invalid) {
 				t.Fatalf("read: want a DataPathError with an invalid frame, got %v", err)
+			}
+		})
+	}
+}
+
+func TestExecPeerSessionEndWithQueuedReplies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		invalid bool
+		cancel  bool
+	}{
+		{name: "invalid frame", invalid: true},
+		{name: "ordinary end"},
+		{name: "canceled caller", invalid: true, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const lines = 3
+			cp := newFakeCP(t)
+			cp.agent.execChunk = len("line 0\n")
+			cp.agent.run = lineRun(lines, 0)
+			cp.p2pScript = func(n int) p2pAction {
+				if n != 1 {
+					return p2pAction{}
+				}
+				act := p2pAction{
+					endAfter: lines, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE,
+					omitKeepalives: true,
+				}
+				if tc.invalid {
+					act.frameBeforeEnd = func(id uint64, sb string) *ownsandv1.DataFrame {
+						return &ownsandv1.DataFrame{StreamId: id, SandboxId: sb, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT}
+					}
+				}
+				return act
+			}
+			s := cp.handle(t, cp.client(t, TransportAuto))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			r := &recorder{}
+			var streamErr error
+			res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: func(ev ExecEvent) error {
+				if err := r.on(ev); err != nil {
+					return err
+				}
+				if ev.Kind != ExecEventStdout || ev.Offset != 0 {
+					return nil
+				}
+				// Hold delivery of later replies until the loopback peer ends the session.
+				sess := s.installedSession()
+				if sess == nil {
+					t.Fatal("no installed peer session while handling stdout")
+				}
+				select {
+				case <-sess.done:
+				case <-ctx.Done():
+					return fmt.Errorf("waiting for peer session end: %w", ctx.Err())
+				}
+				var ended *errSessionEnded
+				if !errors.As(sess.endErr, &ended) {
+					t.Fatalf("session error = %v, want ordinary session end", sess.endErr)
+				}
+				sess.mu.Lock()
+				st := sess.streams[1]
+				sess.mu.Unlock()
+				if st == nil {
+					t.Fatal("peer stream is missing while handling stdout")
+				}
+				if got := len(st.ch); got != lines-1 {
+					t.Fatalf("queued frames = %d, want %d", got, lines-1)
+				}
+				if tc.invalid {
+					select {
+					case <-st.failed:
+						streamErr = st.failErr
+					default:
+						t.Fatal("stream validation error was not latched before session end")
+					}
+				}
+				if tc.cancel {
+					cancel()
+				}
+				return nil
+			}})
+			wantSessions := 1
+			switch {
+			case tc.cancel:
+				if res != nil || !errors.Is(err, context.Canceled) || r.stdout.String() != expectedLines(1) {
+					t.Fatalf("Exec = (%+v, %v), stdout = %q, want only the first line and context.Canceled", res, err, r.stdout.String())
+				}
+			case tc.invalid:
+				var dp *DataPathError
+				if res != nil || !errors.As(err, &dp) || !errors.Is(err, streamErr) || !errors.Is(err, datapath.ErrMalformedFrame) {
+					t.Fatalf("Exec = (%+v, %v), want DataPathError wrapping the latched stream error %v", res, err, streamErr)
+				}
+				if got := r.stdout.String(); got != expectedLines(lines) {
+					t.Fatalf("stdout = %q, want %q in FIFO order", got, expectedLines(lines))
+				}
+			default:
+				if err != nil {
+					t.Fatalf("Exec after ordinary session end: %v", err)
+				}
+				checkLines(t, res, r, lines)
+				wantSessions = 2
+			}
+			cp.mu.Lock()
+			peerCalls := cp.p2pRequests
+			cp.mu.Unlock()
+			if opens, grants := cp.openSessionCount(), len(cp.authRequests()); opens != wantSessions || peerCalls != wantSessions || grants != 0 {
+				t.Fatalf("OpenSession calls = %d, peer requests = %d, AuthorizeRelay calls = %d, want (%d, %d, 0)", opens, peerCalls, grants, wantSessions, wantSessions)
 			}
 		})
 	}
@@ -1892,6 +2300,8 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
 	cp.agent.run = func(_ []string, e *fakeExec) {
 		<-gate
 		e.write(0, []byte("line 0\n"))
@@ -1905,7 +2315,7 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 			return p2pAction{afterStarted: retire}
 		}
 		if n == quietRotations+1 {
-			close(gate)
+			releaseGate()
 		}
 		return p2pAction{}
 	}

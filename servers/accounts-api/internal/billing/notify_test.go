@@ -83,6 +83,172 @@ func (f *fixture) noticeState(id string) noticeState {
 	return st
 }
 
+func TestNotificationRechecksEligibilityAfterProfileLookup(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"demotion", "removal", "account deletion"} {
+		t.Run(change, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			admin, owner := f.resendRecipients(acct)
+			id, key := f.queueNotice(acct)
+			const target, noEmail = "middle-admin", "no-email-admin"
+			f.execResendSQL(`INSERT INTO billing_account_members (billing_account_id, user_id, role, create_time)
+				VALUES ($1, $2, 'admin', $4), ($1, $3, 'admin', $4)`, acct, target, noEmail, f.clock.Now())
+			if change != "removal" {
+				f.dir.Set(target, directory.User{PrimaryEmail: target + "@example.com"})
+			}
+			f.dir.Set(noEmail, directory.User{})
+
+			lookupStarted, releaseLookup := make(chan struct{}), make(chan struct{})
+			f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+				if userID == target {
+					close(lookupStarted)
+					select {
+					case <-releaseLookup:
+					case <-ctx.Done():
+						return directory.User{}, ctx.Err()
+					}
+				}
+				return f.dir.User(ctx, userID)
+			})
+			passCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			result, stopped := make(chan error, 1), make(chan struct{})
+			go func() {
+				defer close(stopped)
+				result <- f.s.DeliverNotifications(passCtx)
+			}()
+			defer func() {
+				cancel()
+				<-stopped
+			}()
+			select {
+			case <-lookupStarted:
+			case err := <-result:
+				t.Fatalf("worker stopped before the target lookup: %v", err)
+			case <-passCtx.Done():
+				t.Fatal("worker did not reach the target lookup")
+			}
+			if st := f.noticeState(id); !slices.Equal(st.Recipients, []string{admin}) {
+				t.Fatalf("receipts before the change = %v, want [%s]", st.Recipients, admin)
+			}
+			switch change {
+			case "demotion":
+				f.execResendSQL(`UPDATE billing_account_members SET role = 'viewer' WHERE billing_account_id = $1 AND user_id = $2`, acct, target)
+			case "removal":
+				f.execResendSQL(`DELETE FROM billing_account_members WHERE billing_account_id = $1 AND user_id = $2`, acct, target)
+			case "account deletion":
+				f.tx(func(tx pgx.Tx) error {
+					if _, err := tx.Exec(passCtx, `UPDATE billing_accounts SET delete_time = $2 WHERE billing_account_id = $1`, acct, f.clock.Now()); err != nil {
+						return err
+					}
+					_, err := tx.Exec(passCtx, `DELETE FROM billing_account_members WHERE billing_account_id = $1`, acct)
+					return err
+				})
+			}
+			close(releaseLookup)
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+
+			st, msgs := f.noticeState(id), f.email.Messages()
+			if change == "account deletion" {
+				if !st.Abandoned || st.Sent || st.Attempts != 0 ||
+					!slices.Equal(st.Recipients, []string{admin}) || len(msgs) != 1 {
+					t.Fatalf("state after deletion = %+v, sends = %d", st, len(msgs))
+				}
+				return
+			}
+			if !st.Sent || st.Abandoned || st.Attempts != 1 || !slices.Equal(st.Recipients, []string{admin, noEmail, owner}) {
+				t.Fatalf("state after %s = %+v", change, st)
+			}
+			if len(msgs) != 2 || msgs[0].IdempotencyKey != key+"/"+admin || msgs[1].IdempotencyKey != key+"/"+owner {
+				t.Fatalf("expected sends to the current admin and owner with their original keys, got %v", msgs)
+			}
+		})
+	}
+}
+
+func TestNotificationEligibilityReadFailure(t *testing.T) {
+	t.Parallel()
+	for _, canceled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("canceled=%t", canceled), func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			admin, owner := f.resendRecipients(acct)
+			const key = "low_balance/test"
+			f.tx(func(tx pgx.Tx) error {
+				return f.s.enqueue(t.Context(), tx, acct, NotifyLowBalance, key, nil, f.clock.Now())
+			})
+			var id string
+			if err := f.db.Pool.QueryRow(t.Context(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`, key).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			const target = "middle-admin"
+			f.execResendSQL(`INSERT INTO billing_account_members (billing_account_id, user_id, role, create_time)
+				VALUES ($1, $2, 'admin', $3)`, acct, target, f.clock.Now())
+			f.dir.Set(target, directory.User{PrimaryEmail: target + "@example.com"})
+			passCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+				// The pass has collected candidates. Hide the membership table
+				// for the target's final read and restore it for the next recipient.
+				switch {
+				case userID == target && canceled:
+					cancel()
+				case userID == target:
+					f.execResendSQL(`ALTER TABLE billing_account_members RENAME TO hidden_members`)
+				case userID == owner:
+					f.execResendSQL(`ALTER TABLE hidden_members RENAME TO billing_account_members`)
+				}
+				return f.dir.User(ctx, userID)
+			})
+
+			err := f.s.DeliverNotifications(passCtx)
+			var wantErr error
+			wantAttempts, wait, wantReceipts := 1, time.Minute, []string{admin, owner}
+			if canceled {
+				wantErr, wantAttempts, wait, wantReceipts = context.Canceled, 0, notificationDeferDelay, []string{admin}
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("delivery error = %v, want %v", err, wantErr)
+			}
+			st, msgs := f.noticeState(id), f.email.Messages()
+			if st.Sent || st.Abandoned || st.Attempts != wantAttempts || !st.Next.Equal(f.clock.Now().Add(wait)) ||
+				!slices.Equal(st.Recipients, wantReceipts) || len(msgs) != len(wantReceipts) {
+				t.Fatalf("state after interrupted read = %+v, sends = %d", st, len(msgs))
+			}
+
+			f.s.directory = f.dir
+			f.clock.Advance(wait)
+			if err := f.s.DeliverNotifications(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			st, msgs = f.noticeState(id), f.email.Messages()
+			if !st.Sent || st.Abandoned || st.Attempts != wantAttempts+1 || !slices.Equal(st.Recipients, []string{admin, target, owner}) ||
+				len(msgs) != 3 || msgs[len(wantReceipts)].IdempotencyKey != key+"/"+target {
+				t.Fatalf("expected retry to preserve receipts and keys, got state %+v, sends = %v", st, msgs)
+			}
+		})
+	}
+}
+
+// manualDeadlineContext expires when the test closes done.
+type manualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // An expired pass deadline keeps the recipient that already received the
 // email, defers the notification without counting an attempt, lets a newer
 // due notification run first and resumes with the unfinished recipient only.
@@ -92,20 +258,26 @@ func TestNotificationDeadlineKeepsDeliveryProgress(t *testing.T) {
 	acct := f.account()
 	interrupted, key := f.queueNotice(acct)
 
-	passCtx, cancel := context.WithTimeout(ctx(), 300*time.Millisecond)
-	defer cancel()
+	passCtx := &manualDeadlineContext{Context: ctx(), done: make(chan struct{})}
 	sends := 0
 	f.s.email = &hookSender{next: f.email, before: func(ctx context.Context, _ email.Message) error {
 		sends++
 		if sends == 2 {
-			// The second send hangs until the pass deadline expires.
-			<-ctx.Done()
+			first := f.email.Messages()
+			st := f.noticeState(interrupted)
+			if len(first) != 1 || len(st.Recipients) != 1 || first[0].To != st.Recipients[0]+"@example.com" {
+				t.Fatalf("expected the first email and its receipt before the second send, got %d emails and receipts %v", len(first), st.Recipients)
+			}
+			close(passCtx.done)
 			return ctx.Err()
 		}
 		return nil
 	}}
-	if err := f.s.DeliverNotifications(passCtx); err == nil {
-		t.Fatal("an expired pass reported no error")
+	if err := f.s.DeliverNotifications(passCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("delivery error: %v, want %v", err, context.DeadlineExceeded)
+	}
+	if sends != 2 {
+		t.Fatalf("send hook calls: %d, want 2", sends)
 	}
 	first := f.email.Messages()
 	if len(first) != 1 {
@@ -166,6 +338,7 @@ func TestNotificationDeadlineKeepsDeliveryProgress(t *testing.T) {
 }
 
 func TestNotificationDeadlineResumesAfterLastStartedRecipient(t *testing.T) {
+	t.Parallel()
 	for _, boundary := range []string{"pending", "removed", "recorded"} {
 		t.Run(boundary, func(t *testing.T) {
 			f := newFixture(t)
@@ -336,6 +509,178 @@ func TestNotificationCanceledPassDefers(t *testing.T) {
 	}
 }
 
+func TestNotificationFinalDeliverySettlement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		failFirst     bool
+		cancelPass    bool
+		wantErr       error
+		wantAbandoned bool
+	}{
+		{name: "canceled with a failure", failFirst: true, cancelPass: true, wantErr: context.Canceled},
+		{name: "expired with a failure", failFirst: true, wantErr: context.DeadlineExceeded},
+		{name: "live with a failure", failFirst: true, wantAbandoned: true},
+		{name: "canceled after all sends succeeded", cancelPass: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			acct := f.account()
+			id, key := f.queueNotice(acct)
+			first := fmt.Sprintf("admin-%d", f.lastAccountSeq)
+			last := fmt.Sprintf("owner-%d", f.lastAccountSeq)
+			if _, err := f.db.Pool.Exec(t.Context(), `UPDATE billing_notifications SET attempts = 9 WHERE notification_id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+			if tc.failFirst {
+				f.email.SetErrFor(first+"@example.com", errSendTest)
+			}
+			var attemptedKeys []string
+			f.s.email = &hookSender{next: f.email, before: func(_ context.Context, msg email.Message) error {
+				attemptedKeys = append(attemptedKeys, msg.IdempotencyKey)
+				return nil
+			}}
+
+			passErr := f.deliverWithFinalReceiptBlocked(last+"@example.com", tc.cancelPass, tc.wantErr == context.DeadlineExceeded)
+			st := f.noticeState(id)
+			t.Logf("blocked final receipt settled with pass error %v and notice state %+v", passErr, st)
+			if !errors.Is(passErr, tc.wantErr) {
+				t.Fatalf("pass error: %v, want %v", passErr, tc.wantErr)
+			}
+			if !slices.Equal(attemptedKeys, []string{key + "/" + first, key + "/" + last}) {
+				t.Fatalf("pass attempted keys %v, want one send attempt per recipient in order", attemptedKeys)
+			}
+			if tc.wantErr == nil {
+				wantRecipients := []string{last}
+				if !tc.failFirst {
+					wantRecipients = []string{first, last}
+				}
+				if st.Attempts != 10 || st.Sent == tc.failFirst || st.Abandoned != tc.wantAbandoned || !slices.Equal(st.Recipients, wantRecipients) {
+					t.Fatalf("finalized pass: %+v, want attempt ten and receipts %v", st, wantRecipients)
+				}
+				return
+			}
+
+			if st.Attempts != 9 || st.Sent || st.Abandoned || !slices.Equal(st.Recipients, []string{last}) {
+				t.Fatalf("deferred pass: %+v, want nine attempts and only the last receipt", st)
+			}
+			if want := f.clock.Now().Add(time.Minute); !st.Next.Equal(want) {
+				t.Fatalf("effective due time: %v, want %v", st.Next, want)
+			}
+
+			f.email.SetErrFor(first+"@example.com", nil)
+			attemptedKeys = nil
+			if err := f.s.DeliverNotifications(t.Context()); err != nil || len(attemptedKeys) != 0 {
+				t.Fatalf("pass before the deferred time: %v, attempted keys %v", err, attemptedKeys)
+			}
+			f.clock.Advance(time.Minute)
+			if err := f.s.DeliverNotifications(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(attemptedKeys, []string{key + "/" + first}) {
+				t.Fatalf("retry attempted keys %v, want only the original key for the first recipient", attemptedKeys)
+			}
+			if st := f.noticeState(id); !st.Sent || st.Abandoned || st.Attempts != 10 || !slices.Equal(st.Recipients, []string{first, last}) {
+				t.Fatalf("completed retry: %+v, want attempt ten and both receipts", st)
+			}
+		})
+	}
+}
+
+func (f *fixture) deliverWithFinalReceiptBlocked(lastAddress string, cancelPass, expirePass bool) error {
+	t := f.t
+	t.Helper()
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stopWaiting()
+	n, ok, err := f.s.claimNotification(waitCtx)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	tx, err := f.db.Pool.Begin(waitCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	// Take a SHARE lock just before the last send succeeds. It permits reads
+	// and blocks the INSERT that records this delivery.
+	lockErr := make(chan error, 1)
+	f.email.SetOnSend(func(msg email.Message) {
+		if msg.To == lastAddress {
+			_, err := tx.Exec(waitCtx, `LOCK TABLE billing_notification_deliveries IN SHARE MODE`)
+			lockErr <- err
+		}
+	})
+	defer f.email.SetOnSend(nil)
+	newPass := context.WithCancel
+	if expirePass {
+		newPass = func(parent context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(parent, 2*time.Second)
+		}
+	}
+	passCtx, cancel := newPass(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.s.deliver(passCtx, n) }()
+	select {
+	case err := <-lockErr:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case err := <-done:
+		t.Fatalf("pass finished before the final send: %v", err)
+	case <-waitCtx.Done():
+		t.Fatal("final send did not start")
+	}
+	f.waitForFinalReceiptLock(waitCtx, done)
+	if passCtx.Err() != nil {
+		t.Fatalf("pass ended before observing the blocked receipt: %v", passCtx.Err())
+	}
+	if cancelPass {
+		cancel()
+	}
+	if expirePass {
+		<-passCtx.Done()
+	}
+	if err := tx.Commit(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-waitCtx.Done():
+		t.Fatal("pass did not finish after releasing the receipt lock")
+		return nil
+	}
+}
+
+func (f *fixture) waitForFinalReceiptLock(ctx context.Context, done <-chan error) {
+	t := f.t
+	t.Helper()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var blocked bool
+		if err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks
+			WHERE relation = 'billing_notification_deliveries'::regclass
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND mode = 'RowExclusiveLock' AND NOT granted)`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("pass finished before the final receipt waited: %v", err)
+		case <-ctx.Done():
+			t.Fatal("final receipt did not wait on the lock")
+		case <-poll.C:
+		}
+	}
+}
+
 // Two workers never process one notification at the same time: while the
 // first worker is in a send, the second finds nothing due.
 func TestNotificationConcurrentWorkersSkipLeased(t *testing.T) {
@@ -473,26 +818,69 @@ func TestNotificationConcurrentWorkersSkipLeased(t *testing.T) {
 	}
 }
 
-// A worker that died after the claim releases the notification when the lease
-// ends, and the retry skips the recipients that are recorded.
+// When a worker stops after recording one delivery, the next worker waits for
+// the lease to expire and sends only to the unfinished recipient.
 func TestNotificationLeaseExpiryRetries(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	id, _ := f.queueNotice(acct)
-	if _, ok, err := f.s.claimNotification(ctx()); err != nil || !ok {
-		t.Fatalf("claim: %v %v", ok, err)
+	id, key := f.queueNotice(acct)
+	recorded := fmt.Sprintf("admin-%d", f.lastAccountSeq)
+	unfinished := fmt.Sprintf("owner-%d", f.lastAccountSeq)
+
+	claimed, ok, err := f.s.claimNotification(t.Context())
+	if err != nil || !ok || claimed.ID != id {
+		t.Fatalf("claim: ID %q, want %q, found %t, error %v", claimed.ID, id, ok, err)
 	}
-	if err := f.s.DeliverNotifications(ctx()); err != nil || len(f.email.Messages()) != 0 {
-		t.Fatalf("delivered a leased notification: %v", err)
-	}
-	f.clock.Advance(notificationLease)
-	if err := f.s.DeliverNotifications(ctx()); err != nil {
+
+	sentAt := f.clock.Now()
+	leaseExpiry := sentAt.Add(notificationLease)
+	if _, err := f.db.Pool.Exec(t.Context(), `INSERT INTO billing_notification_deliveries (notification_id, user_id, send_time)
+		VALUES ($1, $2, $3)`, id, recorded, sentAt); err != nil {
 		t.Fatal(err)
 	}
-	if st := f.noticeState(id); !st.Sent || len(f.email.Messages()) != 2 {
-		t.Fatalf("state after the lease: %+v, emails %d", st, len(f.email.Messages()))
+	checkRecordedSendTime := func() {
+		t.Helper()
+		var got time.Time
+		if err := f.db.Pool.QueryRow(t.Context(), `SELECT send_time FROM billing_notification_deliveries
+			WHERE notification_id = $1 AND user_id = $2`, id, recorded).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(sentAt) {
+			t.Fatalf("recorded delivery time: %v, want %v", got, sentAt)
+		}
 	}
+
+	f.clock.Set(leaseExpiry.Add(-time.Microsecond))
+	if err := f.s.DeliverNotifications(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(f.email.Messages()); got != 0 {
+		t.Fatalf("emails before lease expiry: %d, want 0", got)
+	}
+	if st := f.noticeState(id); st.Sent || st.Abandoned || st.Attempts != 0 ||
+		!st.Next.Equal(leaseExpiry) || !slices.Equal(st.Recipients, []string{recorded}) {
+		t.Fatalf("state before lease expiry: %+v, want pending with zero attempts, lease %v and recipient %q", st, leaseExpiry, recorded)
+	}
+	checkRecordedSendTime()
+
+	f.clock.Set(leaseExpiry)
+	if err := f.s.DeliverNotifications(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	msgs := f.email.Messages()
+	if len(msgs) != 1 {
+		t.Fatalf("emails at lease expiry: %d, want 1", len(msgs))
+	}
+	wantTo, wantKey := unfinished+"@example.com", key+"/"+unfinished
+	if got := msgs[0]; got.To != wantTo || got.IdempotencyKey != wantKey {
+		t.Fatalf("resumed email: destination %q and key %q, want %q and %q", got.To, got.IdempotencyKey, wantTo, wantKey)
+	}
+	if st := f.noticeState(id); !st.Sent || st.Abandoned || st.Attempts != 1 ||
+		!slices.Equal(st.Recipients, []string{recorded, unfinished}) {
+		t.Fatalf("state after lease expiry: %+v, want sent with one attempt and recipients %q and %q", st, recorded, unfinished)
+	}
+	checkRecordedSendTime()
 }
 
 // An ordinary failure of the first recipient keeps the retry backoff and

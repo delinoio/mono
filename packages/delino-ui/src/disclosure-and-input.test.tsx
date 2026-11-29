@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
+import { createRef } from "react";
 import type * as React from "react";
 import {
   Accordion,
@@ -40,7 +41,11 @@ import {
   MenuTrigger,
 } from "./menu.tsx";
 import { Meter } from "./meter.tsx";
-import { NumberInput } from "./number-input.tsx";
+import {
+  NumberInput,
+  type NumberInputDraft,
+  type NumberInputIntegerBoundsDraft,
+} from "./number-input.tsx";
 import { Pagination } from "./pagination.tsx";
 import { PasswordInput } from "./password-input.tsx";
 import {
@@ -57,12 +62,25 @@ import {
 } from "./segmented-control.tsx";
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
-import { block, css, findRuleBlock } from "./stylesheet-source.ts";
+import {
+  block,
+  css,
+  findAtRuleBlock,
+  findRuleBlock,
+} from "./stylesheet-source.ts";
 import { Toggle, ToggleGroup } from "./toggle.tsx";
 
 afterEach(() => {
   cleanup();
 });
+
+const forcedColorsMedia = "@media (forced-colors: active)";
+
+function forcedColorsStyles(): string {
+  const body = findAtRuleBlock(css, forcedColorsMedia);
+  expect(body).not.toBeNull();
+  return body ?? "";
+}
 
 const EMPTY_DESCRIPTIONS: [string, React.ReactNode][] = [
   ["undefined", undefined],
@@ -691,6 +709,53 @@ describe("Slider", () => {
     });
   });
 
+  test("rejects a controller update that adds values to a single thumb", async () => {
+    const controller = createSliderController();
+    const changes: (number | number[])[] = [];
+    render(
+      <form>
+        <Slider
+          label="Price"
+          name="price"
+          defaultValue={[20]}
+          controller={controller}
+          onValueChange={(value) => changes.push(value)}
+          showValue
+          locale="en-US"
+        />
+      </form>,
+    );
+    const thumb = screen.getByRole<HTMLInputElement>("slider", {
+      name: "Price",
+    });
+    const form = thumb.form!;
+    thumb.focus();
+
+    await act(async () => {
+      expect(controller.setValue([25, 75])).toBe(false);
+    });
+
+    expect(changes).toEqual([]);
+    expect(controller.getValue()).toEqual([20]);
+    expect(screen.getAllByRole("slider")).toEqual([thumb]);
+    expect(document.activeElement).toBe(thumb);
+    expect(thumb.value).toBe("20");
+    expect(screen.getByText("20")).toBeTruthy();
+    expect(new FormData(form).get("price")).toBe("20");
+
+    await act(async () => {
+      expect(controller.setValue([30])).toBe(true);
+    });
+
+    expect(changes).toEqual([[30]]);
+    expect(controller.getValue()).toEqual([30]);
+    expect(screen.getAllByRole("slider")).toEqual([thumb]);
+    expect(document.activeElement).toBe(thumb);
+    expect(thumb.value).toBe("30");
+    expect(screen.getByText("30")).toBeTruthy();
+    expect(new FormData(form).get("price")).toBe("30");
+  });
+
   describe("when a controller changes the range values", () => {
     const thumbs = () =>
       screen.getAllByRole("slider") as unknown as HTMLInputElement[];
@@ -1207,6 +1272,63 @@ describe("Slider", () => {
     });
   });
 
+  test.each([
+    {
+      scenario: "a lower space",
+      thumbLabels: [" ", " Maximum price "],
+      fallbackName: "Price 1 of 2",
+      explicitName: "Maximum price",
+    },
+    {
+      scenario: "an upper tab and newline",
+      thumbLabels: [" Minimum price ", "\t\n"],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an empty upper label",
+      thumbLabels: [" Minimum price ", ""],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+    {
+      scenario: "an omitted upper label",
+      thumbLabels: [" Minimum price "],
+      fallbackName: "Price 2 of 2",
+      explicitName: "Minimum price",
+    },
+  ])(
+    "names a range thumb with the positional fallback for $scenario",
+    ({ thumbLabels, fallbackName, explicitName }) => {
+      const { container } = render(
+        <Slider
+          label={<span>Price</span>}
+          defaultValue={[20, 80]}
+          thumbLabels={thumbLabels}
+        />,
+      );
+
+      const group = screen.getByRole("group", { name: "Price" });
+      const fallback = screen.getByRole("slider", { name: fallbackName });
+      expect(fallback.hasAttribute("aria-label")).toBe(false);
+      expect(
+        fallback
+          .getAttribute("aria-labelledby")
+          ?.split(" ")
+          .map((id) => document.getElementById(id)),
+      ).toEqual([
+        container.querySelector("label"),
+        screen.getByText(fallbackName.slice("Price ".length)),
+      ]);
+
+      const explicit = screen.getByRole("slider", { name: explicitName });
+      expect(explicit.getAttribute("aria-label")).toBe(` ${explicitName} `);
+      expect(explicit.hasAttribute("aria-labelledby")).toBe(false);
+      expect(group.contains(fallback)).toBe(true);
+      expect(group.contains(explicit)).toBe(true);
+    },
+  );
+
   test("keeps naming each thumb of a range by thumbLabels", () => {
     render(
       <Slider
@@ -1317,6 +1439,170 @@ describe("NumberInput", () => {
         .getAttribute("aria-invalid"),
     ).toBe("true");
   });
+
+  test.each([
+    { lang: "x-project", browser: "en-US", locale: undefined, value: "1.5" },
+    { lang: "i-default", browser: "en-US", locale: undefined, value: "1.5" },
+    { lang: "x-project", browser: "de-DE", locale: undefined, value: "1,5" },
+    {
+      lang: "i-default",
+      browser: "i-default",
+      locale: undefined,
+      value: "1.5",
+    },
+    { lang: "de-DE", browser: "en-US", locale: undefined, value: "1,5" },
+    { lang: "en-US", browser: "de-DE", locale: undefined, value: "1.5" },
+    { lang: "x-project", browser: "en-US", locale: "de-DE", value: "1,5" },
+    { lang: "en-US", browser: "en-US", locale: "de-DE", value: "1,5" },
+  ])(
+    "preserves $value through Enter and blur with lang=$lang, browser=$browser and locale=$locale",
+    async ({ lang, browser, locale, value }) => {
+      using languages = rs.spyOn(navigator, "languages", "get");
+      languages.mockReturnValue([browser]);
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <div lang={lang}>
+          <NumberInput
+            label="Amount"
+            defaultValue={4}
+            locale={locale}
+            draftRef={draftRef}
+            onValueCommit={onValueCommit}
+          />
+        </div>,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      const windowError = rs.fn();
+      window.addEventListener("error", windowError);
+      try {
+        await act(async () => fireEvent.input(input, { target: { value } }));
+        expect(draftRef.current?.hasFraction()).toBe(true);
+
+        await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+        expect(input.value).toBe(value);
+
+        await act(async () => fireEvent.blur(input));
+        expect(input.value).toBe(value);
+        expect(onValueCommit).not.toHaveBeenCalled();
+        expect(windowError).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener("error", windowError);
+      }
+    },
+  );
+
+  test.each([
+    { action: "Enter", value: "2", committed: 2 },
+    { action: "blur", value: "2", committed: 2 },
+    { action: "Enter", value: "", committed: null },
+    { action: "blur", value: "", committed: null },
+  ])(
+    "commits $value as $committed on $action under an unusable language tag",
+    async ({ action, value, committed }) => {
+      using languages = rs.spyOn(navigator, "languages", "get");
+      languages.mockReturnValue(["en-US"]);
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <div lang="i-default">
+          <NumberInput
+            label="Amount"
+            defaultValue={4}
+            draftRef={draftRef}
+            onValueCommit={onValueCommit}
+          />
+        </div>,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(false);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+
+      expect(input.value).toBe(value);
+      expect(onValueCommit).toHaveBeenCalledExactlyOnceWith(
+        committed,
+        expect.anything(),
+      );
+    },
+  );
+
+  test("preserves drafts outside the bounds only when bounds validation is enabled", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const { rerender } = render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={5}
+        min={1}
+        draftRef={draftRef}
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () => fireEvent.input(input, { target: { value: "0" } }));
+    expect(draftRef.current?.isInvalid()).toBe(false);
+    await act(async () => fireEvent.blur(input));
+    expect(input.value).toBe("1");
+
+    rerender(
+      <NumberInput
+        label="Tickets"
+        defaultValue={5}
+        min={1}
+        draftRef={draftRef}
+        validateDraftBounds
+      />,
+    );
+    await act(async () => fireEvent.input(input, { target: { value: "0" } }));
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+    await act(async () => fireEvent.blur(input));
+    expect(input.value).toBe("0");
+    await act(async () => fireEvent.input(input, { target: { value: "" } }));
+    expect(draftRef.current?.isInvalid()).toBe(false);
+  });
+
+  test.each([
+    { text: "0", outside: 0, displayed: "0" },
+    { text: "169", outside: 169, displayed: "169" },
+    { text: "168.5", outside: null, displayed: "168" },
+  ])(
+    "reads $text as $outside and displays $displayed after Enter and blur",
+    async ({ text, outside, displayed }) => {
+      const boundsDraft = createRef<NumberInputIntegerBoundsDraft>();
+      render(
+        <NumberInput
+          label="Hours"
+          defaultValue={24}
+          min={1}
+          max={168}
+          integerBoundsDraftRef={boundsDraft}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Hours",
+      });
+      await act(async () =>
+        fireEvent.input(input, { target: { value: text } }),
+      );
+      expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      await act(async () => fireEvent.blur(input));
+      expect(input.value).toBe(displayed);
+    },
+  );
 
   test.each(["help", "a b"])(
     "puts a caller aria-describedby %j before the description id on the input",
@@ -1598,9 +1884,7 @@ describe("SegmentedControl", () => {
   // The forced-colors rules come after the default ones, so extract the media
   // block and search inside it.
   test("keeps the checked item visible in forced colors", () => {
-    const start = css.indexOf("@media (forced-colors: active)");
-    expect(start).toBeGreaterThan(-1);
-    const forced = css.slice(start);
+    const forced = forcedColorsStyles();
     const indicator = findRuleBlock(forced, ".dui-segmented-control-indicator");
     expect(indicator).toContain("border: 2px solid Highlight;");
     expect(indicator).toContain("background: Canvas;");
@@ -1620,17 +1904,15 @@ describe("SegmentedControl", () => {
 // stylesheet text of the single forced-colors block. The block comes after
 // the component rules, because it has the same specificity and wins by order.
 describe("Forced colors", () => {
-  const marker = "@media (forced-colors: active)";
-  const forced = css.slice(css.indexOf(marker));
-
   test("keeps one forced-colors block after the component rules", () => {
-    expect(css.split(marker)).toHaveLength(2);
-    expect(css.indexOf(marker)).toBeGreaterThan(
+    expect(css.split(forcedColorsMedia)).toHaveLength(2);
+    expect(css.indexOf(forcedColorsMedia)).toBeGreaterThan(
       css.indexOf(".dui-pagination-link[data-current] {"),
     );
   });
 
   test("draws the selected tab with Highlight and hides the idle ones", () => {
+    const forced = forcedColorsStyles();
     expect(findRuleBlock(forced, ".dui-tabs-tab")).toContain(
       "border-bottom-color: Canvas;",
     );
@@ -1654,6 +1936,7 @@ describe("Forced colors", () => {
   });
 
   test("outlines the Progress, Meter and Slider tracks and fills them", () => {
+    const forced = forcedColorsStyles();
     const track = findRuleBlock(
       forced,
       ".dui-progress-track, .dui-slider-track",
@@ -1672,6 +1955,7 @@ describe("Forced colors", () => {
   });
 
   test("tells the on Switch from the off Switch", () => {
+    const forced = forcedColorsStyles();
     const track = findRuleBlock(forced, ".dui-switch");
     expect(track).toContain("border: 2px solid CanvasText;");
     // The 2px border plus 1px padding keeps the 3px inset of the default.
@@ -1686,6 +1970,7 @@ describe("Forced colors", () => {
   });
 
   test("fills the pressed Toggle and the current page without a border", () => {
+    const forced = forcedColorsStyles();
     const filled = findRuleBlock(
       forced,
       ".dui-toggle[data-pressed], .dui-pagination-link[data-current]",

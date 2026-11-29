@@ -690,6 +690,79 @@ describe("terminal full refresh errors", () => {
   );
 });
 
+describe("ownership transfer roster refresh", () => {
+  refreshTest(
+    "requires a new confirmation when the selected member leaves the roster",
+    async ({ app, browser, refresh, screen }) => {
+      await refresh.open("settings", "ListMembers", "TransferOwnership");
+      const picker = screen.getByRole("combobox", "New owner");
+      const transfer = screen.getByRole("button", "Transfer", { exact: true });
+      const dialog = screen.getByRole("alertdialog");
+      const refreshRoster = (excludeJun: boolean) =>
+        browser.evaluate(async (exclude) => {
+          if (exclude) {
+            sessionStorage.setItem(
+              "ownsand-e2e-excluded-member",
+              "user-admin-jun",
+            );
+          } else {
+            sessionStorage.removeItem("ownsand-e2e-excluded-member");
+          }
+          // Advance staleness for the same-route refetch.
+          const now = Date.now;
+          Date.now = () => now() + 11_000;
+          try {
+            window.dispatchEvent(new Event("visibilitychange"));
+            await Promise.resolve();
+          } finally {
+            Date.now = now;
+          }
+          return true;
+        }, excludeJun);
+      const requests = () =>
+        browser.evaluate(() =>
+          JSON.parse(
+            sessionStorage.getItem("ownsand-e2e-mutation-calls") ?? "[]",
+          ),
+        );
+
+      await picker.tap();
+      await screen.getByRole("option", "Jun Park").tap();
+      await transfer.tap();
+      await expect(dialog).toHaveText(/Make Jun Park the owner\?/);
+
+      await refreshRoster(true);
+      await expect(dialog).toBeHidden();
+      await expect(picker).toHaveText("Choose a member");
+      await expect(transfer).toBeDisabled();
+      expect(await requests()).toEqual([]);
+      await app.screenshot("ownership-transfer-target-removed");
+
+      await refreshRoster(false);
+      await expect(dialog).toBeHidden();
+      await expect(picker).toHaveText("Choose a member");
+      await expect(transfer).toBeDisabled();
+      await picker.tap();
+      await expect(screen.getByRole("option", "Jun Park")).toBeVisible();
+      await screen.getByRole("option", "user-member-ada").tap();
+      await transfer.tap();
+      await expect(dialog).toHaveText(/Make user-member-ada the owner\?/);
+      await dialog.getByRole("button", "Transfer ownership").tap();
+      await expect.poll(requests).toEqual(["TransferOwnership"]);
+      expect(
+        await browser.evaluate(() =>
+          (
+            JSON.parse(
+              sessionStorage.getItem("ownsand-e2e-resource-mutation-inputs") ??
+                "[]",
+            ) as string[]
+          ).map((request) => JSON.parse(request)),
+        ),
+      ).toEqual([{ organizationId: ACME, userId: "user-member-ada" }]);
+    },
+  );
+});
+
 describe("device inventory pagination", () => {
   paginationTest(
     "opens, places on and filters by a device beyond the first page",
@@ -802,4 +875,88 @@ describe("device inventory pagination", () => {
       expect(organizationTokens.every((token) => token === "")).toBe(true);
     },
   );
+});
+
+describe("member removal roster refresh", () => {
+  for (const reason of ["missing", "owner"] as const) {
+    refreshTest(
+      `dismisses confirmation when the target is ${reason}`,
+      async ({ app, browser, refresh, screen }) => {
+        await refresh.open("members", "ListMembers", "RemoveMember");
+        const dialog = screen.getByRole("alertdialog");
+        const remove = screen.getByRole("button", "Remove Jun Park", {
+          exact: true,
+        });
+        const jun = screen
+          .getByRole("listitem")
+          .filter({ hasText: "Jun Park" });
+        const requests = () =>
+          browser.evaluate(() =>
+            (
+              JSON.parse(
+                sessionStorage.getItem(
+                  "ownsand-e2e-resource-mutation-inputs",
+                ) ?? "[]",
+              ) as string[]
+            ).map((request) => JSON.parse(request)),
+          );
+        const changeRoster = (
+          change: "missing" | "owner" | "paginate" | "restore",
+        ) =>
+          browser.evaluate(async (mode) => {
+            const userId = "user-admin-jun";
+            if (mode === "paginate")
+              sessionStorage.setItem("ownsand-e2e-deferred-member", userId);
+            if (mode === "missing")
+              sessionStorage.setItem("ownsand-e2e-excluded-member", userId);
+            if (mode === "owner")
+              sessionStorage.setItem("ownsand-e2e-roster-owner", userId);
+            if (mode === "restore") {
+              sessionStorage.removeItem("ownsand-e2e-excluded-member");
+              sessionStorage.removeItem("ownsand-e2e-roster-owner");
+            }
+            const now = Date.now;
+            Date.now = () => now() + 11_000;
+            try {
+              window.dispatchEvent(new Event("visibilitychange"));
+              await Promise.resolve();
+            } finally {
+              Date.now = now;
+            }
+            return true;
+          }, change);
+
+        if (reason === "missing") {
+          await changeRoster("paginate");
+          await expect(
+            screen.getByRole("list", "Members").getByRole("listitem").last(),
+          ).toHaveText(/Jun Park/);
+        }
+        await remove.tap();
+        await expect(dialog).toHaveText(/Remove Jun Park\?/);
+        await app.screenshot(`member-removal-${reason}-before`);
+
+        await changeRoster(reason);
+        await expect(dialog).toBeHidden();
+        if (reason === "owner") {
+          await expect(jun.getByText("Owner")).toBeVisible();
+        } else {
+          await expect(jun).toHaveCount(0);
+        }
+        expect(await requests()).toEqual([]);
+        await app.screenshot(`member-removal-${reason}-dismissed`);
+
+        await changeRoster("restore");
+        await expect(remove).toBeVisible();
+        await expect(dialog).toBeHidden();
+        await remove.tap();
+        await dialog.getByRole("button", "Remove member").tap();
+        await expect(jun).toHaveCount(0);
+        await expect(dialog).toBeHidden();
+        expect(await requests()).toEqual([
+          { organizationId: ACME, userId: "user-admin-jun" },
+        ]);
+      },
+    );
+  }
 });

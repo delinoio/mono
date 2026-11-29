@@ -306,11 +306,16 @@ func TestRelayEgressMetering(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := r.WaitFrame("write request", func(f *ownsandv1.DataFrame) bool { return f.GetFileWriteChunk().GetWriteId() == writeID })
-	// The frame leaves the Droplet in one Connect message: its encoding plus
+	// The frame leaves the VPS in one Connect message: its encoding plus
 	// the 5-byte envelope prefix, less when the agent accepts compression.
 	upper := int64(proto.Size(&ownsandv1.ConnectResponse{Frame: frame})) + 5 + 64
-	egress := usageOf(t, env, org.ID)[meterRelay] - received
-	if egress <= 0 || egress > upper {
+	// The agent can respond before the relay writer records the request bytes.
+	var egress int64
+	testenv.Eventually(t, "WriteFile egress counted", func() bool {
+		egress = usageOf(t, env, org.ID)[meterRelay] - received
+		return egress > 0
+	})
+	if egress > upper {
 		t.Fatalf("WriteFile egress = %d, want 1..%d", egress, upper)
 	}
 }

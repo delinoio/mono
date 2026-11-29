@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -68,9 +70,8 @@ func (f *rotationFixture) save(session, refresh, access string, lifetime time.Du
 	})
 }
 
-func (f *rotationFixture) source(logs io.Writer) sandrun.TokenSource {
-	f.t.Helper()
-	a := &app{
+func (f *rotationFixture) app(logs io.Writer) *app {
+	return &app{
 		env: Env{LookupEnv: func(k string) (string, bool) {
 			if k == EnvConfigDir {
 				return f.store.Dir, true
@@ -79,7 +80,11 @@ func (f *rotationFixture) source(logs io.Writer) sandrun.TokenSource {
 		}},
 		logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
-	source, err := a.tokenSource()
+}
+
+func (f *rotationFixture) source(logs io.Writer) sandrun.TokenSource {
+	f.t.Helper()
+	source, err := f.app(logs).tokenSource()
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -115,6 +120,46 @@ func assertAccessToken(t *testing.T, source sandrun.TokenSource, want string) {
 	t.Helper()
 	if got, err := source(t.Context()); err != nil || got != want {
 		t.Fatalf("access token = %q, error = %v, want %q", got, err, want)
+	}
+}
+
+func TestTokenSourceRejectsInvalidTokenLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source func(*app) (sandrun.TokenSource, error)
+	}{
+		{"CLI", (*app).tokenSource},
+		{"MCP", (*app).mcpTokenSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRotationFixture(t, func(_ *rotationFixture, _ string, attempt int) string {
+				if attempt == 1 {
+					return `{"access_token":"bad-access","refresh_token":"bad-rotation","expires_in":9223372037}`
+				}
+				return tokenResponse("jwt-1", "rt-1", 3600)
+			})
+			before, err := os.ReadFile(f.store.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := tc.source(f.app(io.Discard))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const want = "refresh the Logto token (run 'sandrun login' again if it was revoked): " +
+				"logto: invalid token response: expires_in must be an integer in the supported duration range"
+			if got, err := source(t.Context()); got != "" || err == nil || err.Error() != want {
+				t.Errorf("source() = %q, %v, want an empty token and %q", got, err, want)
+			}
+			after, err := os.ReadFile(f.store.Path())
+			if err != nil || !bytes.Equal(after, before) {
+				t.Errorf("refresh changed the existing credential file: %v", err)
+			}
+			f.assertCalls("rt-0")
+			assertAccessToken(t, source, "jwt-1")
+			f.assertCalls("rt-0", "rt-0")
+			f.assertStored("rt-1", "jwt-1")
+		})
 	}
 }
 
@@ -243,11 +288,13 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 		polls := 0
 		go func() {
 			defer close(done)
-			rotated, err := awaitRefreshRotation(ctx, func() (bool, error) {
+			rotated, err := awaitRefreshRotation(ctx, func(context.Context, time.Time) (*credstore.Credentials, error) {
 				polls++
 				if polls == 1 {
 					close(firstPoll)
 				}
+				return nil, nil
+			}, func(*credstore.Credentials, error) (bool, error) {
 				return false, nil
 			})
 			done <- rotationResult{rotated: rotated, err: err}
@@ -292,6 +339,92 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			t.Fatalf("waiter polled %d times, want 1", polls)
 		}
 	})
+}
+
+func TestAwaitRefreshRotationFinalRead(t *testing.T) {
+	sharingErr := errors.New("credential file sharing violation")
+	for _, finalErr := range []error{nil, sharingErr} {
+		name := "rotation"
+		if finalErr != nil {
+			name = "sharing violation"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				deadline := time.Now().Add(refreshAdoptWait)
+				finalReads := 0
+				rotated, err := awaitRefreshRotation(t.Context(),
+					func(_ context.Context, retryDeadline time.Time) (*credstore.Credentials, error) {
+						if !time.Now().Before(deadline) {
+							if !retryDeadline.IsZero() {
+								t.Fatalf("final read can retry until %v", retryDeadline)
+							}
+							finalReads++
+							return &credstore.Credentials{RefreshToken: "new"}, finalErr
+						}
+						if !retryDeadline.Equal(deadline) {
+							t.Fatalf("polling retry deadline = %v, want %v", retryDeadline, deadline)
+						}
+						return &credstore.Credentials{RefreshToken: "old"}, nil
+					},
+					func(stored *credstore.Credentials, err error) (bool, error) {
+						return err == nil && stored.RefreshToken == "new", err
+					},
+				)
+				if rotated != (finalErr == nil) || err != finalErr || finalReads != 1 {
+					t.Fatalf("rotation = %v, error = %v, final reads = %d", rotated, err, finalReads)
+				}
+			})
+		})
+	}
+}
+
+func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
+	sharingErr := errors.New("credential file sharing violation")
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		readErr error
+		wantErr error
+	}{
+		{"caller deadline", 2 * refreshAdoptPoll, sharingErr, context.DeadlineExceeded},
+		{"adoption deadline", 0, nil, nil},
+		{"sharing violation at adoption deadline", 0, sharingErr, sharingErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.timeout != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.timeout)
+					defer cancel()
+				}
+				reads := 0
+				rotated, err := awaitRefreshRotation(ctx,
+					func(ctx context.Context, retryDeadline time.Time) (*credstore.Credentials, error) {
+						reads++
+						if reads != 1 || retryDeadline.IsZero() {
+							t.Fatal("expected one polling read")
+						}
+						if tc.timeout != 0 {
+							<-ctx.Done()
+						} else {
+							time.Sleep(time.Until(retryDeadline))
+						}
+						return &credstore.Credentials{RefreshToken: "new"}, tc.readErr
+					},
+					func(_ *credstore.Credentials, err error) (bool, error) {
+						if err == nil || tc.wantErr != sharingErr {
+							t.Fatal("applied a result after the deadline")
+						}
+						return false, err
+					},
+				)
+				if rotated || !errors.Is(err, tc.wantErr) || reads != 1 {
+					t.Fatalf("rotation = %v, error = %v, reads = %d", rotated, err, reads)
+				}
+			})
+		})
+	}
 }
 
 func TestTokenSourceRejectsChangedSession(t *testing.T) {
@@ -340,16 +473,23 @@ func TestTokenSourceLimitsRefreshAttempts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRotationFixture(t, func(f *rotationFixture, _ string, attempt int) string {
+				if attempt > 3 {
+					t.Errorf("unexpected issuer refresh request %d (limit is 3)", attempt)
+					// A response with no access token ends the refresh loop.
+					return `{}`
+				}
 				if err := f.save("session", fmt.Sprintf("rt-%d", attempt), "expired", -time.Hour); err != nil {
 					t.Error(err)
 				}
 				return tc.body
 			})
-			if _, err := f.source(io.Discard)(t.Context()); err == nil {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if _, err := f.source(io.Discard)(ctx); err == nil {
 				t.Fatal("refresh succeeded despite every result being superseded")
 			}
-			f.assertCalls("rt-0", "rt-1", "rt-2")
 			f.assertStored("rt-3", "expired")
+			f.assertCalls("rt-0", "rt-1", "rt-2")
 		})
 	}
 }

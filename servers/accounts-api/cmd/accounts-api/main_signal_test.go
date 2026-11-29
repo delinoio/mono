@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
@@ -33,10 +35,17 @@ const (
 	signalHelperHealthy        = "healthy"
 	signalHelperMetricsFailure = "metrics-failure"
 	signalHelperPublicFailure  = "public-failure"
+	signalHelperSignalFailure  = "signal-public-failure"
+	signalHelperSignalDeadline = "signal-public-failure-deadline"
+	signalHelperWrappedClose   = "wrapped-close"
+	signalHelperTemporaryError = "temporary-accept-error"
 	// helperDrainTimeout is the drain timeout of the helper. It is far above
 	// every limit the parent test waits for, so an exit that waits for the drain
 	// to time out is distinguishable from a prompt one.
 	helperDrainTimeout = 30 * time.Second
+	// publicListenerClosedLine is the helper line printed after its public
+	// listener closed.
+	publicListenerClosedLine = "public_listener_closed"
 )
 
 var errPublicAccept = errors.New("public accept failed permanently")
@@ -45,21 +54,34 @@ var errPublicAccept = errors.New("public accept failed permanently")
 // binary into it. It serves /ping, /slow?ms=<n> (a handler that blocks for n
 // milliseconds) and /hold (a handler that blocks until the parent releases it
 // over the helper's stdin), prints "listening <addr>", "slow_started" and
-// "hold_started" lines, and exits with runServers' result. In either listener
-// failure mode, the first byte fails Accept and the third lets the worker finish.
+// "hold_started" lines, and exits with runServers' result. The failure-first
+// modes use the first control byte to fail Accept and the third to finish the
+// worker. The other modes use one byte to release the held request.
 func TestSignalHelperProcess(t *testing.T) {
 	mode := os.Getenv(signalHelperEnv)
-	if mode != signalHelperHealthy && mode != signalHelperMetricsFailure && mode != signalHelperPublicFailure {
+	switch mode {
+	case signalHelperHealthy, signalHelperMetricsFailure, signalHelperPublicFailure,
+		signalHelperSignalFailure, signalHelperSignalDeadline, signalHelperWrappedClose, signalHelperTemporaryError:
+	default:
 		t.Skip("helper process for the signal tests")
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	listener := newTestListener(t)
+	// The innermost public listener reports its closure, so the parent probes
+	// the port only after the close and never races it (see
+	// waitForListenerClosure). The other wrappers close through it.
+	closing := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
+	go func() {
+		<-closing.closed
+		fmt.Println(publicListenerClosedLine)
+	}()
+	var listener net.Listener = closing
 	metricsListener := newTestListener(t)
 	releaseRequest := make(chan struct{})
 	worker := func(ctx context.Context) { <-ctx.Done() }
 	timeout := helperDrainTimeout
-	if mode != signalHelperHealthy {
+	switch mode {
+	case signalHelperMetricsFailure, signalHelperPublicFailure:
 		failListener := make(chan struct{})
 		finishWorker := make(chan struct{})
 		if mode == signalHelperMetricsFailure {
@@ -80,7 +102,19 @@ func TestSignalHelperProcess(t *testing.T) {
 			logger.Info("worker_finished")
 		}
 		go releaseOnControlInput(failListener, releaseRequest, finishWorker)
-	} else {
+	default:
+		switch mode {
+		case signalHelperSignalFailure, signalHelperSignalDeadline:
+			listener = newSignalAcceptListener(listener, errPublicAccept, func() { fmt.Println("public_accept_failed") })
+		case signalHelperWrappedClose:
+			err := fmt.Errorf("public listener closed: %w", net.ErrClosed)
+			listener = acceptErrorOnCloseListener{Listener: listener, err: err}
+		case signalHelperTemporaryError:
+			listener = &temporaryAcceptListener{Listener: listener}
+		}
+		if mode == signalHelperSignalDeadline {
+			timeout = time.Second
+		}
 		go releaseOnControlInput(releaseRequest)
 	}
 
@@ -110,7 +144,7 @@ func TestSignalHelperProcess(t *testing.T) {
 	}
 	ctx, stop := shutdownContext()
 	fmt.Println("listening", listener.Addr().String())
-	err := runServers(ctx, stop, newServer(mux, logger), listener, logger, timeout, nil, worker, serveMetrics)
+	err := runServers(ctx, stop, newServer(mux, logger), listener, logger, timeout, nil, worker, runAsync, serveMetrics)
 	stop()
 	if err != nil {
 		logger.Error("server_exited", slog.Any("error", err))
@@ -132,6 +166,51 @@ func releaseOnControlInput(gates ...chan struct{}) {
 type gatedMetricsListener struct {
 	net.Listener
 	fail <-chan struct{}
+}
+
+// signalAcceptListener selects the injected error on the second Accept and
+// holds it until Shutdown closes the loopback listener.
+type signalAcceptListener struct {
+	net.Listener
+	err      error
+	onFailed func()
+	closed   chan struct{}
+	accepted bool
+}
+
+func newSignalAcceptListener(listener net.Listener, err error, onFailed func()) *signalAcceptListener {
+	return &signalAcceptListener{Listener: listener, err: err, onFailed: onFailed, closed: make(chan struct{})}
+}
+
+func (l *signalAcceptListener) Accept() (net.Conn, error) {
+	if !l.accepted {
+		conn, err := l.Listener.Accept()
+		l.accepted = err == nil
+		return conn, err
+	}
+	err := l.err
+	l.onFailed()
+	<-l.closed
+	return nil, err
+}
+
+func (l *signalAcceptListener) Close() error {
+	err := l.Listener.Close()
+	close(l.closed)
+	return err
+}
+
+type temporaryAcceptListener struct {
+	net.Listener
+	failed bool
+}
+
+func (l *temporaryAcceptListener) Accept() (net.Conn, error) {
+	if !l.failed {
+		l.failed = true
+		return nil, &net.DNSError{Err: "temporary accept failure", IsTemporary: true}
+	}
+	return l.Listener.Accept()
 }
 
 func (l gatedMetricsListener) Accept() (net.Conn, error) {
@@ -187,30 +266,91 @@ func startHelperProcess(t *testing.T, mode string) *helperProcess {
 	return h
 }
 
-// waitForLine returns the first output line that contains substr.
+// findCompleteLine returns the first newline-terminated line that contains substr.
+func findCompleteLine(output, substr string) (string, bool) {
+	for {
+		line, rest, complete := strings.Cut(output, "\n")
+		if !complete {
+			return "", false
+		}
+		if strings.Contains(line, substr) {
+			return line, true
+		}
+		output = rest
+	}
+}
+
+// waitForLine returns the first complete output line that contains substr.
 func (h *helperProcess) waitForLine(substr string) string {
 	h.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		for _, line := range strings.Split(h.out.String(), "\n") {
-			if strings.Contains(line, substr) {
-				return line
-			}
+		if line, ok := findCompleteLine(h.out.String(), substr); ok {
+			return line
 		}
 		select {
 		case <-h.exited:
-			// The output is complete once the process has exited.
-			for _, line := range strings.Split(h.out.String(), "\n") {
-				if strings.Contains(line, substr) {
-					return line
-				}
+			// cmd.Wait has finished copying the child's output.
+			output := h.out.String()
+			if line, ok := findCompleteLine(output, substr); ok {
+				return line
 			}
-			h.t.Fatalf("helper exited before printing a line containing %q; output:\n%s", substr, h.out.String())
+			h.t.Fatalf("helper exited before printing a line containing %q; output:\n%s", substr, output)
 		case <-time.After(10 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			h.t.Fatalf("timed out waiting for a line containing %q; output so far:\n%s", substr, h.out.String())
 		}
+	}
+}
+
+func TestFindCompleteLineWaitsForNewline(t *testing.T) {
+	t.Parallel()
+	var out syncBuffer
+	for _, fragment := range []string{"listening 127.0.0.1:345", "67"} {
+		_, _ = out.Write([]byte(fragment))
+		if line, ok := findCompleteLine(out.String(), "listening "); ok {
+			t.Fatalf("matched unterminated readiness line %q", line)
+		}
+	}
+	_, _ = out.Write([]byte("\n"))
+	if line, ok := findCompleteLine(out.String(), "listening "); !ok || line != "listening 127.0.0.1:34567" {
+		t.Fatalf("readiness match = %q, %t, want the complete listener address", line, ok)
+	}
+}
+
+func TestFindCompleteLineSnapshots(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		output string
+		marker string
+		want   string
+	}{
+		{
+			name:   "first readiness line before unfinished output",
+			output: "listening 127.0.0.1:34567\nlistening 127.0.0.1:45678\nunfinished",
+			marker: "listening ",
+			want:   "listening 127.0.0.1:34567",
+		},
+		{
+			name:   "complete exit marker in final output",
+			output: "listening 127.0.0.1:34567\n{\"msg\":\"server_exited\"}\n",
+			marker: `"msg":"server_exited"`,
+			want:   `{"msg":"server_exited"}`,
+		},
+		{
+			name:   "unterminated readiness line in final output",
+			output: "listening 127.0.0.1:345",
+			marker: "listening ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line, ok := findCompleteLine(tc.output, tc.marker)
+			if line != tc.want || ok != (tc.want != "") {
+				t.Fatalf("match = %q, %t, want %q, %t", line, ok, tc.want, tc.want != "")
+			}
+		})
 	}
 }
 
@@ -252,21 +392,22 @@ func (h *helperProcess) finished() bool {
 	}
 }
 
+// waitForListenerClosure waits until the helper closed its public listener and
+// checks that the port then refuses connections. Shutdown logs
+// server_shutdown_started before it closes the listeners. A probe that polled
+// the port in that window could complete its handshake into the accept queue
+// of the listener just before the close, and the close then resets that
+// connection, so the probe dials only after the helper reported the close.
 func (h *helperProcess) waitForListenerClosure() {
 	h.t.Helper()
-	// server_shutdown_started is logged just before the server closes its
-	// listeners. A failed dial proves that the public listener is closed.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		conn, err := net.DialTimeout("tcp", h.addr, time.Second)
-		if err != nil {
-			return
-		}
-		_ = conn.Close()
-		if time.Now().After(deadline) {
-			h.t.Fatalf("helper listener still accepts connections after shutdown started; output:\n%s", h.out.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	h.waitForLine(publicListenerClosedLine)
+	dialer := net.Dialer{Timeout: listenerProbeTimeout}
+	refused, err := probeTCPRefusal(h.addr, dialer.Dial)
+	if err != nil {
+		h.t.Fatalf("%v; helper output:\n%s", err, h.out.String())
+	}
+	if !refused {
+		h.t.Fatalf("helper listener at %s still accepts connections after it closed; output:\n%s", h.addr, h.out.String())
 	}
 }
 
@@ -298,6 +439,11 @@ func getAsyncContext(ctx context.Context, url string) <-chan int {
 func TestSecondTerminationSignalTerminatesProcessDuringDrain(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(sig.String(), func(t *testing.T) {
+			// The helper restores the inherited SIGINT disposition when it
+			// releases its signal registration at the start of the drain.
+			if sig == syscall.SIGINT && signal.Ignored(os.Interrupt) {
+				t.Skip("parent process inherited an ignored SIGINT disposition")
+			}
 			h := startHelperProcess(t, signalHelperHealthy)
 			// The request outlives the whole test, so only the second signal can
 			// end the process before helperDrainTimeout.
@@ -367,13 +513,12 @@ func TestSingleTerminationSignalDrainsInFlightRequestAndExitsZero(t *testing.T) 
 func TestSingleTerminationSignalWithoutTrafficExitsZero(t *testing.T) {
 	h := startHelperProcess(t, signalHelperHealthy)
 
-	resp, err := http.Get("http://" + h.addr + "/ping")
+	status, err := requestSignalHelperPing(t.Context(), "http://"+h.addr, 5*time.Second)
 	if err != nil {
-		t.Fatalf("GET /ping before any signal: %v", err)
+		t.Fatalf("GET /ping before any signal: %v; output:\n%s", err, h.out.String())
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("GET /ping status = %d, want %d", resp.StatusCode, http.StatusOK)
+	if status != http.StatusOK {
+		t.Errorf("GET /ping status = %d, want %d", status, http.StatusOK)
 	}
 
 	h.signal(syscall.SIGTERM)
@@ -381,6 +526,58 @@ func TestSingleTerminationSignalWithoutTrafficExitsZero(t *testing.T) {
 	ws := h.wait(5 * time.Second)
 	if !ws.Exited() || ws.ExitStatus() != 0 {
 		t.Errorf("wait status = %v, want exit status 0", ws)
+	}
+}
+
+func requestSignalHelperPing(ctx context.Context, baseURL string, timeout time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/ping", nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+func TestSignalHelperPingTimesOutWaitingForHeaders(t *testing.T) {
+	t.Parallel()
+
+	received := make(chan struct{})
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
+		close(received)
+		<-release
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := requestSignalHelperPing(t.Context(), server.URL, 500*time.Millisecond)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("GET /ping error = %v, want context deadline exceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("GET /ping did not return before the test deadline")
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("server did not receive GET /ping before the request deadline")
 	}
 }
 
@@ -462,8 +659,75 @@ func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
 			}
 			h.waitForLine(`"msg":"worker_finished"`)
 			exitLog := h.waitForLine(`"msg":"server_exited"`)
-			if !strings.Contains(exitLog, errPublicAccept.Error()) {
-				t.Fatalf("exit log lacks the original public listener error: %s", exitLog)
+			if strings.Count(exitLog, errPublicAccept.Error()) != 1 {
+				t.Fatalf("exit log must contain the original public listener error once: %s", exitLog)
+			}
+		})
+	}
+}
+
+func TestServePublicListenerDuringSignalDrain(t *testing.T) {
+	for _, tc := range []struct {
+		mode     string
+		wantExit int
+	}{
+		{mode: signalHelperSignalFailure, wantExit: 1},
+		{mode: signalHelperHealthy},
+		{mode: signalHelperWrappedClose},
+		{mode: signalHelperTemporaryError},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			h := startHelperProcess(t, tc.mode)
+			request := runAsync(func() error {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+h.addr+"/hold", nil)
+				if err != nil {
+					return err
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return err
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					return err
+				}
+				if resp.StatusCode != http.StatusOK || string(body) != "completed" {
+					return fmt.Errorf("GET /hold = %d %q, want 200 completed", resp.StatusCode, body)
+				}
+				return nil
+			})
+			h.waitForLine("hold_started")
+			if tc.mode == signalHelperSignalFailure {
+				h.waitForLine("public_accept_failed")
+			}
+
+			h.signal(syscall.SIGTERM)
+			h.waitForLine("server_shutdown_started")
+			h.waitForListenerClosure()
+			h.release()
+			select {
+			case err := <-request:
+				if err != nil {
+					t.Fatalf("in-flight request failed: %v; output:\n%s", err, h.out.String())
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("held request did not finish after release; output:\n%s", h.out.String())
+			}
+
+			ws := h.wait(5 * time.Second)
+			if !ws.Exited() || ws.ExitStatus() != tc.wantExit {
+				t.Fatalf("wait status = %v, want exit status %d; output:\n%s", ws, tc.wantExit, h.out.String())
+			}
+			if tc.wantExit == 0 {
+				if strings.Contains(h.out.String(), `"msg":"server_exited"`) {
+					t.Fatalf("clean shutdown logged server_exited; output:\n%s", h.out.String())
+				}
+				return
+			}
+			exitLog := h.waitForLine(`"msg":"server_exited"`)
+			if strings.Count(exitLog, errPublicAccept.Error()) != 1 {
+				t.Fatalf("exit log must contain the original public listener error once: %s", exitLog)
 			}
 		})
 	}

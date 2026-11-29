@@ -12,8 +12,10 @@ export default mergeRsbuildConfig(consoleConfig, {
     entry: {
       index: "./src/index.tsx",
       "enrollment-token": "./e2e/enrollment-token-fixture.ts",
+      "invitation-sign-in": "./e2e/invitation-sign-in-fixture.tsx",
       "member-row-identity": "./e2e/member-row-identity-fixture.tsx",
       "sandbox-idempotency": "./e2e/sandbox-idempotency-fixture.ts",
+      "sandbox-offline": "./e2e/sandbox-offline-fixture.ts",
     },
   },
   resolve: {

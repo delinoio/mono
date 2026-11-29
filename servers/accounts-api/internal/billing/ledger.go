@@ -229,6 +229,16 @@ type grantTelemetry struct {
 	Balance  int64
 }
 
+// hasSubscriptionCreditGrant reports whether this payment granted credit,
+// even if the account has since spent the credit.
+func hasSubscriptionCreditGrant(ctx context.Context, q db.Querier, accountID, transactionID string) (bool, error) {
+	var found bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
+		WHERE paddle_transaction_id = $1 AND billing_account_id = $2 AND source = $3)`,
+		transactionID, accountID, LedgerSubscriptionCredit).Scan(&found)
+	return found, err
+}
+
 // addGrant creates the credit grant of a verified purchase and its ledger
 // entry, then applies the pending adjustments of the purchase. It returns
 // telemetry only for a new grant. A purchase that already has a grant still
@@ -237,7 +247,7 @@ type grantTelemetry struct {
 // reconciles an existing grant and skips creation.
 // A webhook caller holds the purchase lock (lockPurchase) before the lock of
 // acct.
-func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, acct *accountState, in grantInput, processTime time.Time) (grantID string, telemetry *grantTelemetry, err error) {
+func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, in grantInput, processTime time.Time) (grantID string, telemetry *grantTelemetry, err error) {
 	if in.Amount < 0 {
 		return "", nil, fmt.Errorf("credit grant amount %d is negative", in.Amount)
 	}
@@ -251,7 +261,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, acct *accountState, i
 		// The pending rows are applied under the lock of the account of the
 		// grant, which is acct for every grant that a webhook resolves.
 		if grantAccountID == acct.ID {
-			if err := s.applyPendingAdjustments(ctx, tx, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+			if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
 				return "", nil, err
 			}
 		}
@@ -303,7 +313,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, acct *accountState, i
 	}
 	// Approved refunds and chargebacks of this purchase that arrived before
 	// its payment now reduce the new grant, as if they had arrived after it.
-	if err := s.applyPendingAdjustments(ctx, tx, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+	if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
 		return "", nil, err
 	}
 	return grantID, &grantTelemetry{
@@ -357,6 +367,7 @@ type DeductionResult struct {
 	// AutoTopUpQueued reports that the deduction queued an automatic
 	// top-up. The caller calls Wake after its transaction commits.
 	AutoTopUpQueued bool
+	queuedTopUp     *queuedAutoTopUp
 }
 
 // Deduct deducts a usage amount from the billing account in tx: it consumes
@@ -364,8 +375,9 @@ type DeductionResult struct {
 // entry, queues an automatic top-up when the balance falls below its
 // threshold, queues the low-balance email when automatic top-up is off and
 // recomputes the billing statuses of the linked organizations. The caller
-// owns tx; Deduct locks the billing account row in it.
-func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, d Deduction) (DeductionResult, error) {
+// owns tx and flushes observations after commit. Deduct locks the billing
+// account row in tx.
+func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObservations, d Deduction) (DeductionResult, error) {
 	if d.AmountUSDMicros < 0 {
 		return DeductionResult{}, fmt.Errorf("usage amount %d is negative", d.AmountUSDMicros)
 	}
@@ -394,10 +406,12 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, d Deduction) (Deduction
 	if err != nil {
 		return DeductionResult{}, err
 	}
-	if err := s.syncStatuses(ctx, tx, acct.ID, now); err != nil {
+	if err := s.syncStatuses(ctx, tx, observations, acct.ID, now); err != nil {
 		return DeductionResult{}, err
 	}
-	return DeductionResult{LedgerEntryID: id, BalanceAfterUSDMicros: acct.Balance, AutoTopUpQueued: queued}, nil
+	return DeductionResult{
+		LedgerEntryID: id, BalanceAfterUSDMicros: acct.Balance, AutoTopUpQueued: queued != nil, queuedTopUp: queued,
+	}, nil
 }
 
 // afterIncrease re-arms the low-balance alert once the balance reaches the
@@ -414,37 +428,37 @@ func (s *Service) afterIncrease(ctx context.Context, tx pgx.Tx, acct *accountSta
 // the balance below the threshold queues an automatic top-up; with it off,
 // the first decrease below the alert threshold queues one low-balance email
 // until the balance reaches the threshold again.
-func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountState, before int64, now time.Time, usage bool) (bool, error) {
+func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, acct *accountState, before int64, now time.Time, usage bool) (*queuedAutoTopUp, error) {
 	if acct.Deleted || acct.Balance >= before {
-		return false, nil
+		return nil, nil
 	}
 	settings, err := loadSettings(ctx, tx, acct.ID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if settings.AutoEnabled {
 		if !usage || acct.Balance >= settings.AutoThreshold {
-			return false, nil
+			return nil, nil
 		}
 		return s.queueAutoTopUp(ctx, tx, acct, settings, now)
 	}
 	if settings.LowBalanceAlerted || acct.Balance >= settings.LowBalanceThreshold {
-		return false, nil
+		return nil, nil
 	}
 	if err := ensureSettings(ctx, tx, acct.ID, now); err != nil {
-		return false, err
+		return nil, err
 	}
 	var count int64
 	if err := tx.QueryRow(ctx, `UPDATE credit_settings SET low_balance_alerted = true,
 			low_balance_alert_count = low_balance_alert_count + 1, update_time = $2
 		WHERE billing_account_id = $1 RETURNING low_balance_alert_count`, acct.ID, now).Scan(&count); err != nil {
-		return false, err
+		return nil, err
 	}
 	s.logger.InfoContext(ctx, "billing_low_balance",
 		slog.String("billing_account_id", acct.ID),
 		slog.Int64("balance_usd_micros", acct.Balance),
 		slog.Int64("threshold_usd_micros", settings.LowBalanceThreshold))
-	return false, s.enqueue(ctx, tx, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
+	return nil, s.enqueue(ctx, tx, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
 		map[string]string{
 			notifyDetailBalance:   fmt.Sprint(acct.Balance),
 			notifyDetailThreshold: fmt.Sprint(settings.LowBalanceThreshold),

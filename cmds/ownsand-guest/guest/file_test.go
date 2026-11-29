@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,89 @@ func TestReadCopyDetectsChange(t *testing.T) {
 	}
 }
 
+func TestReadSnapshotCloseFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		changeSource bool
+		code         ownsandv1.ErrorCode
+		message      string
+	}{
+		{"close-error", false, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "read snapshot: file system error"},
+		{"earlier-error", true, ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "source")
+			if err := os.WriteFile(path, []byte("0123456789"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h := newHarness(t, nil)
+			h.srv.reads.forceCopy = true
+			if tc.changeSource {
+				h.srv.reads.copyHook = func() {
+					if err := os.Truncate(path, 5); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			var closeCalls atomic.Int32
+			h.srv.reads.closeSnapshot = func(out *os.File) error {
+				if err := out.Close(); err != nil {
+					t.Errorf("close snapshot output: %v", err)
+					return err
+				}
+				if closeCalls.Add(1) == 1 {
+					return syscall.EIO
+				}
+				return nil
+			}
+
+			req := readReq(t, path)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s := h.open(ctx)
+			s.send(1, req)
+			if err := s.s.CloseRequest(); err != nil {
+				t.Fatal(err)
+			}
+			frame := s.recv()
+			if detail := frame.GetError(); detail.GetCode() != tc.code || detail.GetMessage() != tc.message {
+				t.Fatalf("first frame = %v, want %v (%q)", frame, tc.code, tc.message)
+			}
+			// Half-closing the request lets Serve finish after the read handler ends.
+			if extra, err := s.s.Receive(); !errors.Is(err, io.EOF) {
+				t.Fatalf("after the error frame: received %v, err %v, want EOF", extra, err)
+			}
+			if got := closeCalls.Load(); got != 1 {
+				t.Fatalf("snapshot output closed %d times, want 1", got)
+			}
+			if _, err := os.Stat(filepath.Join(h.srv.reads.dir, req.GetReadId())); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stat of failed snapshot: %v, want not-exist", err)
+			}
+
+			if tc.changeSource {
+				return
+			}
+			const content = "replacement"
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if data, size, errd := h.readAll(req); errd != nil || string(data) != content || size != int64(len(content)) {
+				t.Fatalf("retry: data %q, size %d, error %v", data, size, errd)
+			}
+			if err := os.WriteFile(path, []byte("changed again"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			const offset = 4
+			req.Offset = offset
+			if data, size, errd := h.readAll(req); errd != nil || string(data) != content[offset:] || size != int64(len(content)) {
+				t.Fatalf("resume: data %q, size %d, error %v", data, size, errd)
+			}
+		})
+	}
+}
+
 func TestReadKeepaliveWhilePreparing(t *testing.T) {
 	t.Parallel()
 	// Cleanup releases the gate before stopping the harness, then removes
@@ -209,9 +293,39 @@ type gatedSnapshot struct {
 	reads       atomic.Int32
 	started     chan struct{}
 	release     chan struct{}
-	closed      chan struct{}
-	closeOnce   sync.Once
 	releaseOnce sync.Once
+
+	openMu   sync.Mutex
+	openDone chan struct{}
+	stopping bool
+
+	closed    chan struct{}
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func newGatedSnapshot() *gatedSnapshot {
+	return &gatedSnapshot{started: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+}
+
+// openFile admits one worker and records its attempt before opening the file.
+func (g *gatedSnapshot) openFile(path string) (snapshotFile, error) {
+	g.openMu.Lock()
+	if g.stopping || g.openDone != nil {
+		g.openMu.Unlock()
+		return nil, fs.ErrClosed
+	}
+	done := make(chan struct{})
+	g.openDone = done
+	g.openMu.Unlock()
+
+	defer close(done)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	g.snapshotFile = f
+	return g, nil
 }
 
 // open lets the stalled read return. It is safe to call more than once.
@@ -228,25 +342,50 @@ func (g *gatedSnapshot) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (g *gatedSnapshot) Close() error {
-	g.closeOnce.Do(func() { close(g.closed) })
-	return g.snapshotFile.Close()
+	g.closeOnce.Do(func() {
+		g.closeErr = g.snapshotFile.Close()
+		close(g.closed)
+	})
+	return g.closeErr
 }
 
-// gateSnapshots makes the read manager of h open gated snapshot files and
-// returns the gate of the first one. The gate opens when the test ends, on
-// any exit path, so the worker returns and closes the snapshot handle.
-func gateSnapshots(h *harness) *gatedSnapshot {
-	g := &gatedSnapshot{started: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
-	h.srv.reads.openSnapshot = func(path string) (snapshotFile, error) {
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		g.snapshotFile = f
-		return g, nil
+// finish stops new opens and waits for any admitted worker to close its file.
+// The owner calls it after gate cleanup and before removing the state directory.
+func (g *gatedSnapshot) finish(t *testing.T) {
+	t.Helper()
+	g.openMu.Lock()
+	g.stopping = true
+	openDone := g.openDone
+	g.openMu.Unlock()
+	if openDone == nil {
+		return
 	}
+
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-openDone:
+	case <-timer.C:
+		t.Error("timed out waiting for the snapshot open to finish")
+		return
+	}
+	if g.snapshotFile == nil {
+		return
+	}
+	select {
+	case <-g.closed:
+		if g.closeErr != nil {
+			t.Errorf("close snapshot: %v", g.closeErr)
+		}
+	case <-timer.C:
+		t.Error("timed out waiting for the snapshot close to finish")
+	}
+}
+
+// gateSnapshots installs the gate and releases it when the harness test ends.
+func gateSnapshots(h *harness, g *gatedSnapshot) {
+	h.srv.reads.openSnapshot = g.openFile
 	h.t.Cleanup(g.open)
-	return g
 }
 
 // A test that ends without opening the gate must not leave the stalled
@@ -254,11 +393,19 @@ func gateSnapshots(h *harness) *gatedSnapshot {
 // closes its snapshot handle.
 func TestGateSnapshotsOpensOnCleanup(t *testing.T) {
 	t.Parallel()
-	var g *gatedSnapshot
+	// The chunk worker can outlive the harness. Keep both directories alive
+	// until the parent cleanup finishes waiting for its file to close.
+	stateDir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "f")
+	g := newGatedSnapshot()
+	t.Cleanup(func() {
+		g.finish(t)
+		// An explicit open after the subtest cleanup does not panic.
+		g.open()
+	})
 	t.Run("stalled", func(t *testing.T) {
-		h := newHarness(t, nil)
-		g = gateSnapshots(h)
-		path := filepath.Join(t.TempDir(), "f")
+		h := newHarness(t, func(c *Config) { c.StateDir = stateDir })
+		gateSnapshots(h, g)
 		if err := os.WriteFile(path, randomBytes(t, 2<<20+100), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -274,9 +421,69 @@ func TestGateSnapshotsOpensOnCleanup(t *testing.T) {
 		}
 		// The subtest returns without opening the gate.
 	})
+}
+
+type snapshotCloseFunc struct {
+	snapshotFile
+	close func() error
+}
+
+func (f snapshotCloseFunc) Close() error {
+	return f.close()
+}
+
+func TestGatedSnapshotCloseCompletion(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	wantErr := errors.New("backing close failed")
+	g := newGatedSnapshot()
+	g.snapshotFile = snapshotCloseFunc{close: func() error {
+		close(entered)
+		<-released
+		return wantErr
+	}}
+	result := make(chan error, 1)
+	go func() { result <- g.Close() }()
+	waitStarted(t, entered)
+	select {
+	case <-g.closed:
+		t.Fatal("snapshot signaled close before the backing close finished")
+	default:
+	}
+	release()
 	waitClosed(t, g.closed)
-	// An explicit open after the cleanup does not panic.
-	g.open()
+	if !errors.Is(g.closeErr, wantErr) {
+		t.Fatalf("recorded close error = %v, want %v", g.closeErr, wantErr)
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Close returned %v, want %v", err, wantErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for Close to return")
+	}
+}
+
+func TestGatedSnapshotOpenCleanup(t *testing.T) {
+	t.Parallel()
+	t.Run("failed-open", func(t *testing.T) {
+		g := newGatedSnapshot()
+		if _, err := g.openFile(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("open error = %v, want %v", err, fs.ErrNotExist)
+		}
+		g.finish(t)
+	})
+	t.Run("late-open", func(t *testing.T) {
+		g := newGatedSnapshot()
+		g.finish(t)
+		if _, err := g.openFile(t.TempDir()); !errors.Is(err, fs.ErrClosed) {
+			t.Fatalf("late open error = %v, want %v", err, fs.ErrClosed)
+		}
+	})
 }
 
 // readEntryOpen returns the number of open calls of a read_id.
@@ -310,9 +517,15 @@ func (h *harness) waitReadCallsEnded(readID string) {
 // continues with the right offset after the read returns.
 func TestReadKeepaliveWhileChunkPending(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(c *Config) { c.KeepaliveInterval = 20 * time.Millisecond })
-	g := gateSnapshots(h)
 	path := filepath.Join(t.TempDir(), "f")
+	stateDir := t.TempDir()
+	g := newGatedSnapshot()
+	t.Cleanup(func() { g.finish(t) })
+	h := newHarness(t, func(c *Config) {
+		c.StateDir = stateDir
+		c.KeepaliveInterval = 20 * time.Millisecond
+	})
+	gateSnapshots(h, g)
 	content := randomBytes(t, 2<<20+100)
 	if err := os.WriteFile(path, content, 0o644); err != nil {
 		t.Fatal(err)
@@ -371,9 +584,15 @@ func TestReadKeepaliveWhileChunkPending(t *testing.T) {
 // worker closes its handle when the read returns.
 func TestReadCancelWhileChunkPending(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(c *Config) { c.KeepaliveInterval = 20 * time.Millisecond })
-	g := gateSnapshots(h)
 	path := filepath.Join(t.TempDir(), "f")
+	stateDir := t.TempDir()
+	g := newGatedSnapshot()
+	t.Cleanup(func() { g.finish(t) })
+	h := newHarness(t, func(c *Config) {
+		c.StateDir = stateDir
+		c.KeepaliveInterval = 20 * time.Millisecond
+	})
+	gateSnapshots(h, g)
 	if err := os.WriteFile(path, randomBytes(t, 2<<20+100), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -414,14 +633,21 @@ func TestReadRetention(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	path := filepath.Join(t.TempDir(), "f")
-	os.WriteFile(path, []byte("x"), 0o644)
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	req := readReq(t, path)
-	h.readAll(req)
+	if data, size, errd := h.readAll(req); errd != nil || string(data) != "x" || size != 1 {
+		t.Fatalf("initial read: data %q, size %d, error %v", data, size, errd)
+	}
 	h.waitReadCallsEnded(req.GetReadId())
+	if err := os.WriteFile(path, []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	h.clock.Advance(14 * time.Minute)
 	h.srv.Sweep()
-	if data, _, errd := h.readAll(req); errd != nil || string(data) != "x" {
-		t.Fatalf("read within 15 minutes: %v", errd)
+	if data, size, errd := h.readAll(req); errd != nil || string(data) != "x" || size != 1 {
+		t.Fatalf("read within 15 minutes: data %q, size %d, error %v", data, size, errd)
 	}
 	h.waitReadCallsEnded(req.GetReadId())
 	h.clock.Advance(15 * time.Minute)
@@ -429,9 +655,8 @@ func TestReadRetention(t *testing.T) {
 	if _, _, errd := h.readAll(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("read after expiry: %v", errd)
 	}
-	entries, _ := os.ReadDir(h.srv.reads.dir)
-	if len(entries) != 0 {
-		t.Fatalf("snapshot files left: %d", len(entries))
+	if names := snapshotFiles(t, h.srv.reads); len(names) != 0 {
+		t.Fatalf("snapshot files left: %v", names)
 	}
 }
 

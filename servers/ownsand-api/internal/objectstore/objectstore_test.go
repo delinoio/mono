@@ -91,6 +91,76 @@ func TestPresignExpiryMatchesSignedValues(t *testing.T) {
 	}
 }
 
+func TestPresignLifetimeBounds(t *testing.T) {
+	t.Parallel()
+
+	const invalidLifetime = "objectstore: invalid signed URL lifetime"
+	signedAt := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	r := &R2{
+		Endpoint:        "https://acct.r2.cloudflarestorage.com",
+		Bucket:          "snapshots",
+		AccessKeyID:     "k",
+		SecretAccessKey: "s",
+		Now:             func() time.Time { return signedAt.Add(900 * time.Millisecond) },
+	}
+	for _, method := range []struct {
+		name string
+		sign func(key string, ttl time.Duration) (string, time.Time, error)
+	}{
+		{"put", r.PresignPut},
+		{"get", r.PresignGet},
+	} {
+		t.Run(method.name, func(t *testing.T) {
+			for _, ttl := range []time.Duration{
+				-time.Second,
+				-time.Nanosecond,
+				0,
+				time.Nanosecond,
+				500 * time.Millisecond,
+				time.Second - time.Nanosecond,
+				7*24*time.Hour + time.Nanosecond,
+				8 * 24 * time.Hour,
+			} {
+				t.Run(ttl.String(), func(t *testing.T) {
+					signed, expiry, err := method.sign("k", ttl)
+					if err == nil || err.Error() != invalidLifetime || signed != "" || !expiry.IsZero() {
+						t.Fatalf("presign = (%q, %v, %v), want empty URL, zero expiry, and error %q", signed, expiry, err, invalidLifetime)
+					}
+				})
+			}
+			for _, tc := range []struct {
+				ttl         time.Duration
+				wantSeconds int64
+			}{
+				{time.Second, 1},
+				{time.Second + 999*time.Millisecond, 1},
+				{7 * 24 * time.Hour, 604800},
+			} {
+				t.Run(tc.ttl.String(), func(t *testing.T) {
+					signed, expiry, err := method.sign("k", tc.ttl)
+					if err != nil {
+						t.Fatal(err)
+					}
+					u, err := url.Parse(signed)
+					if err != nil {
+						t.Fatal(err)
+					}
+					q := u.Query()
+					if got := q.Get("X-Amz-Date"); got != "20260102T120000Z" {
+						t.Errorf("X-Amz-Date = %q, want 20260102T120000Z", got)
+					}
+					if got, want := q.Get("X-Amz-Expires"), strconv.FormatInt(tc.wantSeconds, 10); got != want {
+						t.Errorf("X-Amz-Expires = %q, want %q", got, want)
+					}
+					if want := signedAt.Add(time.Duration(tc.wantSeconds) * time.Second); !expiry.Equal(want) {
+						t.Errorf("expiry = %v, want %v", expiry, want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestPathStyleKey(t *testing.T) {
 	r := &R2{Endpoint: "https://acct.r2.cloudflarestorage.com", Bucket: "snapshots", AccessKeyID: "k", SecretAccessKey: "s", Now: func() time.Time { return time.Unix(0, 0) }}
 	signed, _, err := r.PresignPut("organizations/o/snapshots/s/parts/1", 15*time.Minute)
@@ -160,7 +230,7 @@ func TestDeletePrefix(t *testing.T) {
 			}
 			var b strings.Builder
 			b.WriteString("<ListBucketResult>")
-			fmt.Fprintf(&b, "<Contents><Key>%s</Key></Contents>", p.key)
+			fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>1</Size></Contents>", p.key)
 			if p.next != "" {
 				fmt.Fprintf(&b, "<IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken>", p.next)
 			} else {
@@ -235,13 +305,13 @@ func TestListPrefixFollowsContinuationTokens(t *testing.T) {
 			`<IsTruncated>true</IsTruncated><NextContinuationToken>page-2</NextContinuationToken></ListBucketResult>`},
 		"page-2": {body: `<ListBucketResult><Contents><Key>` + prefix + `2</Key><Size>17</Size></Contents>` +
 			`<IsTruncated>true</IsTruncated><NextContinuationToken>page-3</NextContinuationToken></ListBucketResult>`},
-		"page-3": {body: `<ListBucketResult><Contents><Key>` + prefix + `3</Key><Size>3</Size></Contents></ListBucketResult>`},
+		"page-3": {body: `<ListBucketResult><Contents><Key>` + prefix + `3</Key><Size>0</Size></Contents></ListBucketResult>`},
 	})
 	got, err := r.ListPrefix(context.Background(), prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Object{{Key: prefix + "1", Size: 5 << 20}, {Key: prefix + "2", Size: 17}, {Key: prefix + "3", Size: 3}}
+	want := []Object{{Key: prefix + "1", Size: 5 << 20}, {Key: prefix + "2", Size: 17}, {Key: prefix + "3", Size: 0}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("objects = %v, want %v", got, want)
 	}
@@ -321,6 +391,14 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 			wantTokens: []string{"", "next"}, wantError: "expected element type <ListBucketResult> but have <Error>",
 		},
 		{
+			name: "missing object size on later page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object missing Size",
+		},
+		{
 			name: "immediate repeat", pages: map[string]listPage{"": {body: pageWithToken("page-2")}, "page-2": {body: pageWithToken("page-2")}},
 			wantTokens: []string{"", "page-2"}, wantError: "objectstore: repeated list continuation token",
 		},
@@ -393,7 +471,7 @@ func TestMemoryListPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.SetListFail(nil)
-	if got, _ := m.ListPrefix(context.Background(), "a/"); len(got) != 0 {
-		t.Fatalf("after DeletePrefix = %v", got)
+	if got, err := m.ListPrefix(context.Background(), "a/"); err != nil || len(got) != 0 {
+		t.Fatalf("ListPrefix after DeletePrefix = (%v, %v), want (empty, nil)", got, err)
 	}
 }

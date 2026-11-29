@@ -6,7 +6,7 @@ import {
   timestampFromMs,
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
-import { Code, createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentCredential,
   AgentIntegrationService,
@@ -29,7 +29,10 @@ import {
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
+import {
+  GitHubInstallOrganizationMismatchSchema,
+  GitHubService,
+} from "@delino/sandrun-protos/v1/github_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
@@ -46,6 +49,121 @@ import {
   MOCK_INVITATION_SECRET,
   MOCK_USER,
 } from "./mock-api.ts";
+
+test("resumes mock audit pagination after the prior event when a new event arrives", async () => {
+  const transport = createMockTransport();
+  const audit = createClient(AuditService, transport);
+  const work = createClient(WorkService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const request = { organizationId, pageSize: 1 };
+  const { events: originalEvents } = await audit.listAuditEvents({
+    organizationId,
+  });
+  const first = await audit.listAuditEvents(request);
+  expect(first.events).toEqual(originalEvents.slice(0, 1));
+
+  await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+
+  const second = await audit.listAuditEvents({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.events).toEqual(originalEvents.slice(1, 2));
+  expect(first.nextPageToken).toBe(originalEvents[0].auditEventId);
+  expect(second.nextPageToken).toBe(originalEvents[1].auditEventId);
+
+  const last = await audit.listAuditEvents({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(last.events).toEqual(originalEvents.slice(2));
+  expect(last.nextPageToken).toBe("");
+
+  const fresh = await audit.listAuditEvents(request);
+  expect(fresh.events).toEqual([
+    expect.objectContaining({
+      action: AuditAction.REQUEST_CANCELED,
+      targetId: MOCK_IDS.queuedJob,
+    }),
+  ]);
+});
+
+test("continues after the exact event ID when mock audit timestamps tie", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const audit = createClient(AuditService, transport);
+    const work = createClient(WorkService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const request = { organizationId, pageSize: 1 };
+    await work.cancelRequest({ organizationId, requestId: MOCK_IDS.queuedJob });
+    await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+
+    const first = await audit.listAuditEvents(request);
+    const second = await audit.listAuditEvents({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(first.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(second.events[0].action).toBe(AuditAction.REQUEST_CANCELED);
+    expect(first.events[0].createTime).toEqual(second.events[0].createTime);
+    expect(first.events[0].auditEventId > second.events[0].auditEventId).toBe(
+      true,
+    );
+    expect(second.nextPageToken).toBe(second.events[0].auditEventId);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("rejects unknown and foreign mock audit event IDs as page tokens", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const { events } = await audit.listAuditEvents({
+    organizationId: MOCK_IDS.acme,
+  });
+  await expect(
+    audit.listAuditEvents({ organizationId: MOCK_IDS.globex }),
+  ).resolves.toMatchObject({ events: [], nextPageToken: "" });
+
+  for (const request of [
+    { organizationId: MOCK_IDS.acme, pageToken: "1" },
+    { organizationId: MOCK_IDS.globex, pageToken: events[0].auditEventId },
+  ]) {
+    await expect(audit.listAuditEvents(request)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid page_token",
+    });
+  }
+});
+
+test.each([
+  { fillAcmeRoster: true, firstPage: 200, nextPageToken: "200" },
+  { fillAcmeRoster: false, firstPage: 4, nextPageToken: "" },
+])(
+  "seeds the Acme roster with fillAcmeRoster: $fillAcmeRoster",
+  async ({ fillAcmeRoster, firstPage, nextPageToken }) => {
+    const members = createClient(
+      MemberService,
+      createMockTransport({ fillAcmeRoster }),
+    );
+    const page = await members.listMembers({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 200,
+    });
+    expect(page.members).toHaveLength(firstPage);
+    expect(page.nextPageToken).toBe(nextPageToken);
+    if (fillAcmeRoster) return;
+    expect(page.members.map(({ userId, role }) => ({ userId, role }))).toEqual([
+      { userId: MOCK_USER, role: Role.OWNER },
+      { userId: "mock-user-ada", role: Role.ADMIN },
+      { userId: "mock-user-lin", role: Role.MEMBER },
+      { userId: "mock-user-nora", role: Role.MEMBER },
+    ]);
+  },
+);
 
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = createMockTransport();
@@ -139,6 +257,7 @@ test("ends the departing member's queued dev session and publishes one update", 
 const invalidInstallationState = {
   code: Code.FailedPrecondition,
   rawMessage: "the installation state is not valid or has expired",
+  details: [],
 };
 
 test("rejects undefined kind filters on runner profiles and requests", async () => {
@@ -879,6 +998,74 @@ const linuxProfile = {
   organizationId: MOCK_IDS.acme,
   runnerProfileId: MOCK_IDS.linuxProfile,
 };
+test.each([
+  { label: "an omitted update mask", mask: {} },
+  {
+    label: "an update mask with zero paths",
+    mask: { updateMask: { paths: [] } },
+  },
+])(
+  "rejects $label without changing the profile or its audit history",
+  async ({ mask }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const audit = createClient(AuditService, transport);
+    const auditRequest = { organizationId: linuxProfile.organizationId };
+    const before = structuredClone(
+      await profiles.getRunnerProfile(linuxProfile),
+    );
+    const auditsBefore = structuredClone(
+      await audit.listAuditEvents(auditRequest),
+    );
+
+    await expect(
+      profiles.updateRunnerProfile({
+        ...linuxProfile,
+        profile: { name: "linux-build-new" },
+        ...mask,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid update_mask: must name at least one path",
+    });
+
+    expect(await profiles.getRunnerProfile(linuxProfile)).toEqual(before);
+    expect(await audit.listAuditEvents(auditRequest)).toEqual(auditsBefore);
+  },
+);
+
+test("updates the runner profile name and label and adds one audit event", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const audit = createClient(AuditService, transport);
+  const auditRequest = { organizationId: linuxProfile.organizationId };
+  const auditsBefore = structuredClone(
+    await audit.listAuditEvents(auditRequest),
+  );
+
+  const updated = await profiles.updateRunnerProfile({
+    ...linuxProfile,
+    profile: { name: "linux-build-new" },
+    updateMask: { paths: ["name"] },
+  });
+
+  expect(updated.profile).toMatchObject({
+    name: "linux-build-new",
+    githubLabel: "sandrun-linux-build-new",
+  });
+  expect((await profiles.getRunnerProfile(linuxProfile)).profile).toEqual(
+    updated.profile,
+  );
+  const auditAfter = await audit.listAuditEvents(auditRequest);
+  const [event, ...events] = auditAfter.events;
+  expect(event).toMatchObject({
+    action: AuditAction.RUNNER_PROFILE_UPDATED,
+    targetKind: AuditTargetKind.RUNNER_PROFILE,
+    targetId: linuxProfile.runnerProfileId,
+  });
+  expect({ ...auditAfter, events }).toEqual(auditsBefore);
+});
+
 const seededResources = { vcpuCount: 4, memoryMib: 8192n, diskGib: 64n };
 
 test.each([
@@ -1122,6 +1309,56 @@ test("capacity groups only open runners assigned to devices in the organization"
     expect.objectContaining({ state: RunnerState.BUSY, count: 1 }),
     expect.objectContaining({ state: RunnerState.DELETING, count: 1 }),
   ]);
+});
+
+test("capacity follows the OwnSand organization after relinking", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const links = createClient(OwnSandLinkService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const ownsandOrganizationId = "0193a000-0000-7000-8000-00000000f036";
+
+  const { devices } = await work.getCapacity(organization);
+  expect(devices.map(({ name }) => name)).toEqual([
+    "build-box",
+    "studio-mac",
+    "win-desk",
+  ]);
+
+  await links.removeOwnSandLink(organization);
+  await expect(work.getCapacity(organization)).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+  });
+
+  await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId,
+    ownsandApiKey: "osk_fixture",
+  });
+  const { link } = await links.getOwnSandLink(organization);
+  expect(link?.ownsandOrganizationId).toBe(ownsandOrganizationId);
+  expect((await work.getCapacity(organization)).devices).toEqual([]);
+});
+
+test("capacity retains the device pool after a key replacement", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const links = createClient(OwnSandLinkService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const before = await work.getCapacity(organization);
+  expect(before.devices.map(({ name }) => name)).toEqual([
+    "build-box",
+    "studio-mac",
+    "win-desk",
+  ]);
+
+  await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_fixture_replacement",
+  });
+
+  expect(await work.getCapacity(organization)).toEqual(before);
 });
 
 test.each([
@@ -1454,12 +1691,16 @@ test("GitHub installation state is scoped to its organization and can be used on
       code: "fixture-code",
       state,
     };
-    await expect(
-      github.linkGitHubInstallation({
-        ...callback,
-        organizationId: MOCK_IDS.acme,
-      }),
-    ).rejects.toMatchObject(invalidInstallationState);
+    const mismatch = await github
+      .linkGitHubInstallation({ ...callback, organizationId: MOCK_IDS.acme })
+      .catch(ConnectError.from);
+    expect(mismatch).toBeInstanceOf(ConnectError);
+    if (!(mismatch instanceof ConnectError))
+      throw new Error("Expected a mismatch");
+    expect(mismatch.code).toBe(Code.InvalidArgument);
+    expect(
+      mismatch.findDetails(GitHubInstallOrganizationMismatchSchema),
+    ).toEqual([create(GitHubInstallOrganizationMismatchSchema)]);
     await expect(
       github.linkGitHubInstallation({ ...callback, state: "unknown-state" }),
     ).rejects.toMatchObject(invalidInstallationState);
@@ -1480,6 +1721,30 @@ test("GitHub installation state is scoped to its organization and can be used on
   } finally {
     clock.mockRestore();
   }
+});
+
+test("GitHub installation state gives no mismatch detail after the caller leaves its issuing organization", async () => {
+  const transport = createMockTransport();
+  const github = createClient(GitHubService, transport);
+  const members = createClient(MemberService, transport);
+  const { url } = await github.createGitHubInstallUrl({
+    organizationId: MOCK_IDS.globex,
+  });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+
+  await members.removeMember({
+    organizationId: MOCK_IDS.globex,
+    userId: MOCK_USER,
+  });
+  await expect(
+    github.linkGitHubInstallation({
+      organizationId: MOCK_IDS.acme,
+      githubInstallationId: 51_000_002n,
+      code: "fixture-code",
+      state,
+    }),
+  ).rejects.toMatchObject(invalidInstallationState);
 });
 
 test.each([0, 1])(
@@ -1704,6 +1969,137 @@ async function readSnapshotRunnerIds(
   }
 }
 
+test.each([
+  { state: RequestState.STARTING, runnerState: RunnerState.PREPARING },
+  { state: RequestState.RUNNING, runnerState: RunnerState.BUSY },
+])(
+  "deleting a started dev session ends its paired runner ($runnerState)",
+  async ({ state, runnerState }) => {
+    const organizationId = MOCK_IDS.acme;
+    const devSessionId = "active-dev";
+    const runnerId = "dev-runner";
+    const ownsandDeviceId = MOCK_IDS.macDevice;
+    const transport = createMockTransport({
+      workFixtures: [
+        {
+          organizationId,
+          devSessions: [
+            {
+              devSessionId,
+              ownerUserId: MOCK_USER,
+              state,
+              runnerId: state === RequestState.RUNNING ? runnerId : "",
+            },
+          ],
+          requests: [
+            {
+              requestId: devSessionId,
+              kind: WorkloadKind.DEV_SESSION,
+              state,
+              runnerId: state === RequestState.STARTING ? runnerId : "",
+            },
+          ],
+          runners: [
+            {
+              runnerId,
+              requestId: devSessionId,
+              kind: WorkloadKind.DEV_SESSION,
+              state: runnerState,
+              ownsandDeviceId,
+            },
+          ],
+        },
+      ],
+    });
+    const work = createClient(WorkService, transport);
+    const sessions = createClient(DevSessionService, transport);
+    const org = { organizationId };
+    const capacity = async () =>
+      (await work.getCapacity(org)).devices.find(
+        (device) => device.ownsandDeviceId === ownsandDeviceId,
+      )?.runners;
+    expect(await capacity()).toMatchObject([{ state: runnerState, count: 1 }]);
+    expect((await work.listRunners(org)).runners).toContainEqual(
+      expect.objectContaining({ runnerId, state: runnerState }),
+    );
+
+    const stream = work
+      .watchQueue(org, { timeoutMs: 2000 })
+      [Symbol.asyncIterator]();
+    try {
+      expect(await readSnapshotRunnerIds(stream)).toContain(runnerId);
+      const { devSession } = await sessions.deleteDevSession({
+        ...org,
+        devSessionId,
+      });
+      const { request } = await work.getRequest({
+        ...org,
+        requestId: devSessionId,
+      });
+      const terminal = {
+        state: RequestState.ENDED,
+        endReason: RequestEndReason.SESSION_DELETED,
+        endedAt: expect.any(Object),
+      };
+      expect(devSession).toMatchObject(terminal);
+      expect(request).toMatchObject(terminal);
+      expect(devSession?.endedAt).toEqual(request?.endedAt);
+
+      const { runner } = await work.getRunner({ ...org, runnerId });
+      expect(runner).toMatchObject({
+        state: RunnerState.DELETED,
+        endReason: RunnerEndReason.DELETED_BY_USER,
+        endedAt: expect.any(Object),
+      });
+      expect(
+        (await work.listRunners(org)).runners.map((r) => r.runnerId),
+      ).not.toContain(runnerId);
+      expect(
+        (await work.listRunners({ ...org, includeEnded: true })).runners,
+      ).toContainEqual(runner);
+      expect(await capacity()).toEqual([]);
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "request", value: request } },
+      });
+      await expect(stream.next()).resolves.toMatchObject({
+        done: false,
+        value: { event: { case: "runner", value: runner } },
+      });
+    } finally {
+      await stream.return?.();
+    }
+  },
+);
+
+test("deleting a queued dev session cancels its request and leaves runners alone", async () => {
+  const transport = createMockTransport();
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  const org = { organizationId: MOCK_IDS.acme };
+  const runnerList = { ...org, includeEnded: true };
+  const runnersBefore = await work.listRunners(runnerList);
+  const capacityBefore = await work.getCapacity(org);
+
+  const { devSession } = await sessions.deleteDevSession({
+    ...org,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  const { request } = await work.getRequest({
+    ...org,
+    requestId: MOCK_IDS.queuedDev,
+  });
+  const canceled = {
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.CANCELED_BY_USER,
+    endedAt: expect.any(Object),
+  };
+  expect(devSession).toMatchObject(canceled);
+  expect(request).toMatchObject(canceled);
+  expect(await work.listRunners(runnerList)).toEqual(runnersBefore);
+  expect(await work.getCapacity(org)).toEqual(capacityBefore);
+});
+
 test("GitHub unlink sends a terminal runner event and omits the runner from fresh queue snapshots", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
@@ -1748,6 +2144,63 @@ test("GitHub unlink sends a terminal runner event and omits the runner from fres
     await fresh.return?.();
   }
 });
+
+test.each([0x1f, 0x7f, 0x85, 0x9f])(
+  "mock display name writes reject control code point %i without changing records or audit history",
+  async (control) => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const keys = createClient(ApiKeyService, transport);
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organization = { organizationId: MOCK_IDS.acme };
+    const integration = {
+      ...organization,
+      agentIntegrationId: MOCK_IDS.claudeIntegration,
+    };
+    const snapshot = async () =>
+      structuredClone({
+        organizations: await organizations.listOrganizations({}),
+        keys: await keys.listApiKeys(organization),
+        integrations: await integrations.listAgentIntegrations(organization),
+        integration: await integrations.getAgentIntegration(integration),
+        audit: await audit.listAuditEvents(organization),
+      });
+    const before = await snapshot();
+    const name = ` Demo${String.fromCodePoint(control)}Team `;
+    const invalid = {
+      code: Code.InvalidArgument,
+      rawMessage: "invalid name: must not contain control characters",
+    };
+
+    await expect(
+      organizations.createOrganization({ name }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      keys.createApiKey({ ...organization, name }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      integrations.createAgentIntegration({
+        ...organization,
+        name,
+        vendor: AgentVendor.CLAUDE_CODE,
+        credentials: {
+          case: "claudeCodeCredentials",
+          value: { environmentKey: "synthetic-agent-key" },
+        },
+      }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      integrations.updateAgentIntegration({
+        ...integration,
+        name,
+        updateMask: { paths: ["name"] },
+      }),
+    ).rejects.toMatchObject(invalid);
+
+    expect(await snapshot()).toEqual(before);
+  },
+);
 
 test("an agent integration name conflict preserves the integration list and audit history", async () => {
   const transport = createMockTransport();
@@ -1822,15 +2275,18 @@ test("creating an integration without credentials preserves the integration list
 test.each(["claude-team", "claude-renamed"])(
   "an integration can update its name to %s",
   async (name) => {
-    const integrations = createClient(
-      AgentIntegrationService,
-      createMockTransport(),
-    );
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
     const id = {
-      organizationId: MOCK_IDS.acme,
+      organizationId,
       agentIntegrationId: MOCK_IDS.claudeIntegration,
     };
     const before = structuredClone(await integrations.getAgentIntegration(id));
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
     const { integration } = await integrations.updateAgentIntegration({
       ...id,
       name,
@@ -1844,6 +2300,14 @@ test.each(["claude-team", "claude-renamed"])(
     expect((await integrations.getAgentIntegration(id)).integration).toEqual(
       integration,
     );
+    const {
+      events: [updated, ...previousEvents],
+    } = await audit.listAuditEvents({ organizationId });
+    expect(updated).toMatchObject({
+      action: AuditAction.AGENT_INTEGRATION_UPDATED,
+      targetId: id.agentIntegrationId,
+    });
+    expect(previousEvents).toEqual(auditBefore.events);
   },
 );
 
@@ -1911,6 +2375,26 @@ test("a rejected combined update preserves the integration and its audit history
       auditBefore,
     );
 
+    for (const edit of [
+      update,
+      { ...id, updateMask: { paths: ["credentials"] } },
+    ]) {
+      await expect(
+        integrations.updateAgentIntegration({
+          ...edit,
+          credentials: { case: "cursorCredentials", value: {} },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage:
+          "invalid credentials: set at least one credential to replace",
+      });
+      expect(await integrations.getAgentIntegration(id)).toEqual(before);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    }
+
     const saved = await integrations.updateAgentIntegration({
       ...update,
       credentials: {
@@ -1950,6 +2434,163 @@ test("a rejected combined update preserves the integration and its audit history
       action: AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
     });
     expect(previousEvents).toEqual(auditBefore.events);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("credential-only and settings-only edits add one audit event each", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const { integration: created } = await integrations.createAgentIntegration({
+      organizationId,
+      vendor: AgentVendor.CURSOR,
+      name: "cursor-team",
+      settings: { case: "cursor", value: { poolName: "pool-before" } },
+      credentials: {
+        case: "cursorCredentials",
+        value: { serviceAccountApiKey: "synthetic-cursor-before" },
+      },
+    });
+    if (created === undefined) throw new Error("Expected an integration");
+    const id = {
+      organizationId,
+      agentIntegrationId: created.agentIntegrationId,
+    };
+    const before = structuredClone(created);
+    const { events: priorEvents } = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+
+    const replacementAt = Date.UTC(2026, 0, 2);
+    const replacementTime = timestampFromMs(replacementAt);
+    clock.mockReturnValue(replacementAt);
+    const { integration: replaced } = await integrations.updateAgentIntegration(
+      {
+        ...id,
+        name: "Ignored\u0085name",
+        updateMask: { paths: ["credentials"] },
+        credentials: {
+          case: "cursorCredentials",
+          value: { serviceAccountApiKey: "synthetic-cursor-after" },
+        },
+      },
+    );
+    const afterReplacement = {
+      ...before,
+      updateTime: replacementTime,
+      credentials: before.credentials.map((state) => ({
+        ...state,
+        credentialSetAt: replacementTime,
+      })),
+    };
+    expect(replaced).toEqual(afterReplacement);
+    expect((await integrations.getAgentIntegration(id)).integration).toEqual(
+      afterReplacement,
+    );
+
+    const { events: replacementEvents } = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+    const target = {
+      targetKind: AuditTargetKind.AGENT_INTEGRATION,
+      targetId: id.agentIntegrationId,
+    };
+    expect(replacementEvents).toEqual([
+      expect.objectContaining({
+        ...target,
+        action: AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
+        createTime: replacementTime,
+      }),
+      ...priorEvents,
+    ]);
+
+    const settingsAt = Date.UTC(2026, 0, 3);
+    const settingsTime = timestampFromMs(settingsAt);
+    clock.mockReturnValue(settingsAt);
+    const settings = {
+      case: "cursor" as const,
+      value: { poolName: "pool-after" },
+    };
+    const { integration: updated } = await integrations.updateAgentIntegration({
+      ...id,
+      updateMask: { paths: ["settings"] },
+      settings,
+    });
+    expect(updated).toMatchObject({
+      ...afterReplacement,
+      settings,
+      updateTime: settingsTime,
+    });
+    expect((await audit.listAuditEvents({ organizationId })).events).toEqual([
+      expect.objectContaining({
+        ...target,
+        action: AuditAction.AGENT_INTEGRATION_UPDATED,
+        createTime: settingsTime,
+      }),
+      ...replacementEvents,
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a partial credential replacement preserves omitted credential metadata", async () => {
+  const createdAt = Date.UTC(2026, 0, 1);
+  const replacementAt = Date.UTC(2026, 0, 2, 0, 0, 0, 123);
+  const clock = rs.spyOn(Date, "now").mockReturnValue(createdAt);
+  try {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const id = {
+      organizationId,
+      agentIntegrationId: MOCK_IDS.codexIntegration,
+    };
+    const { integration: before } = structuredClone(
+      await integrations.getAgentIntegration(id),
+    );
+    if (before === undefined) throw new Error("Expected an integration");
+
+    clock.mockReturnValue(replacementAt);
+    const { integration } = await integrations.updateAgentIntegration({
+      ...id,
+      credentials: {
+        case: "openaiCodexCredentials",
+        value: { apiKey: "synthetic-codex-replacement" },
+      },
+      updateMask: { paths: ["credentials"] },
+    });
+
+    const replacementTime = timestampFromMs(replacementAt);
+    expect(integration).toEqual({
+      ...before,
+      updateTime: replacementTime,
+      credentials: before.credentials.map((state) =>
+        state.credential === AgentCredential.API_KEY
+          ? { ...state, credentialSetAt: replacementTime }
+          : state,
+      ),
+    });
+    expect((await integrations.getAgentIntegration(id)).integration).toEqual(
+      integration,
+    );
+    const { events } = await audit.listAuditEvents({ organizationId });
+    const replacements = events.filter(
+      (event) =>
+        event.action === AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
+    );
+    expect(replacements).toEqual([
+      expect.objectContaining({
+        targetId: id.agentIntegrationId,
+        createTime: replacementTime,
+      }),
+    ]);
   } finally {
     clock.mockRestore();
   }

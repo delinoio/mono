@@ -68,12 +68,17 @@ type Options struct {
 	SnapshotPartSizeBytes int64
 	// Timing overrides the contract durations (tests).
 	Timing *api.Timing
+	// ExportVerifyTicks overrides the verifier ticker for tests.
+	ExportVerifyTicks <-chan time.Time
 	// InstanceID names this instance in the lease; empty selects a new
 	// UUID v7.
 	InstanceID string
 	// LeaseDeadlineNow is the clock of the local lease ownership deadline;
 	// nil selects the real clock (tests).
 	LeaseDeadlineNow func() time.Time
+	// LeaseRenew and LeaseRenewTicks override lease renewal in tests.
+	LeaseRenew      lease.RenewHook
+	LeaseRenewTicks <-chan time.Time
 
 	// RelayLimits and RelayTiming override the relay limits and durations
 	// (tests).
@@ -168,8 +173,10 @@ func New(opts Options) (*App, error) {
 		Timing:                timing,
 	}
 	control := api.NewControl(svc)
+	control.ExportVerifyTicks = opts.ExportVerifyTicks
 	l := &lease.Lease{DB: opts.DB, InstanceID: opts.InstanceID, Logger: opts.Logger,
-		DeadlineNow: opts.LeaseDeadlineNow, OnLose: control.LeaseLost}
+		DeadlineNow: opts.LeaseDeadlineNow, OnLose: control.LeaseLost,
+		Renew: opts.LeaseRenew, RenewTicks: opts.LeaseRenewTicks}
 	svc.Lease = l
 	statuses := billing.NewStatuses(billing.StatusOptions{
 		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, WhileHeld: l.WhileHeld, Client: opts.UsageClient,
@@ -288,8 +295,8 @@ func (a *App) Run(ctx context.Context) {
 // the counts of RPCs that ended during the HTTP drain after Run returned.
 func (a *App) FlushUsage(ctx context.Context) error { return a.Metering.Flush(ctx) }
 
-// DrainUsage waits until the requests that can record usage have recorded it
-// and ended, or ctx ends; see api.Service.DrainUsage. Call it after the HTTP
+// DrainUsage waits for usage producers to finish or ctx to end.
+// See api.Service.DrainUsage. Call it after the HTTP
 // server stopped and before FlushUsageFinal.
 func (a *App) DrainUsage(ctx context.Context) error { return a.Service.DrainUsage(ctx) }
 

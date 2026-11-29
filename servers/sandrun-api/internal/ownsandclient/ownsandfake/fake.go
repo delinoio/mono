@@ -529,7 +529,11 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 			return off, err
 		}
 		end := min(off+readChunk, size)
-		if _, err := w.Write(snap.data[off:end]); err != nil {
+		chunk := snap.data[off:end]
+		if n, err := w.Write(chunk); err != nil {
+			if n > 0 {
+				off += int64(min(n, len(chunk)))
+			}
 			return off, err
 		}
 		off = end
@@ -599,6 +603,12 @@ func (w *fileWrite) send(offset int64, data []byte, finish *ownsandv1.WriteFileF
 			return nil, connect.NewWireError(connect.CodeFailedPrecondition, errors.New("write already finished with other finish fields"))
 		}
 		return proto.CloneOf(completed.result), nil
+	} else if w.p.Path != fw.path {
+		return nil, &ownsand.DataPathError{
+			Operation:   "write-file",
+			OperationID: w.p.WriteID,
+			Err:         connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation")),
+		}
 	}
 	if err := fw.stage(offset, data); err != nil {
 		return nil, err

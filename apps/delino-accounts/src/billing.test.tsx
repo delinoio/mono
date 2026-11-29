@@ -22,6 +22,7 @@ import {
   InvitationState,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import { createQueryClient } from "./api.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { afterSignInPath } from "./pages/callback.tsx";
 import {
@@ -41,6 +42,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
@@ -641,6 +643,40 @@ describe("billing confirmations after a role refresh", () => {
 });
 
 describe("subscription", () => {
+  test.each([
+    {
+      scenario: "the default active subscription",
+      price: "$10.00",
+    },
+    {
+      scenario: "a different API plan price",
+      subscriptionResponse: {
+        subscription: {
+          status: SubscriptionStatus.ACTIVE,
+          priceUsdMicros: 12_000_000n,
+        },
+      },
+      price: "$12.00",
+    },
+    {
+      scenario: "no subscription",
+      subscriptionResponse: {},
+      price: "$10.00",
+    },
+  ])(
+    "explains the credit cap with $scenario",
+    async ({ price, subscriptionResponse }) => {
+      const api = createFakeApi({ subscriptionResponse });
+      await renderAccount(undefined, { api });
+      const card = await screen.findByRole("region", { name: "Subscription" });
+      expect(
+        await within(card).findByText(
+          `${price} per month. Each payment adds up to $10.00 in credit, based on the amount paid after discounts and before tax. Services need an active subscription.`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   test("starts the Paddle checkout with the transaction from StartSubscription and shows the pending state", async () => {
     const api = createFakeApi();
     api.accounts.get(ACCOUNT_ID)!.subscription = {
@@ -843,7 +879,7 @@ describe("pending subscription polling", () => {
     }
   });
 
-  test("a confirmation before the checkout closes does not poll or refresh twice", async () => {
+  test("a paid checkout refreshes on close and activation, then stops polling", async () => {
     const checkout = fakeCheckout();
     const api = await renderPending(SubscriptionStatus.NONE, { checkout });
     await act(async () => {
@@ -854,31 +890,72 @@ describe("pending subscription polling", () => {
     await advance(SETTLE_MS);
     await advance(SETTLE_MS);
     expect(checkout.opened).toEqual(["txn_checkout1"]);
+    expect(screen.getByText("Waiting for payment")).toBeTruthy();
+    const closeOffset = api.calls.length;
     // The webhook arrives before the poll runs and before the close callback.
     confirm(api);
     await act(async () => checkout.close());
     await advance(SETTLE_MS);
     await advance(SETTLE_MS);
+    const closeCalls = api.calls.slice(closeOffset);
+    expect(
+      closeCalls
+        .filter((call) => call.method === "GetBalance")
+        .map((call) => call.request.billingAccountId),
+    ).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
+    expect(
+      closeCalls
+        .filter((call) => call.method === "GetSubscription")
+        .map((call) => call.request.billingAccountId),
+    ).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
-    api.calls.length = 0;
+    expect(balanceNow()).toBe("$22.35");
+    const settledOffset = api.calls.length;
     await advance(POLL_MS * 5);
-    expect(api.calls).toEqual([]);
+    expect(api.calls.slice(settledOffset)).toEqual([]);
   });
 
   test("an unpaid closed checkout stays pending with reads only", async () => {
     const checkout = fakeCheckout();
-    const api = await renderPending(SubscriptionStatus.PENDING, { checkout });
+    const api = await renderPending(SubscriptionStatus.NONE, { checkout });
+    const startingBalance = balanceNow();
+    expect(startingBalance).toBe("$12.35");
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Start subscription" }),
+      );
+    });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(calls(api, "StartSubscription")).toEqual([
+      expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
+    ]);
+    expect(checkout.opened).toEqual(["txn_checkout1"]);
+
+    // Check the close refresh before the first poll is due.
     api.calls.length = 0;
-    await advance(POLL_MS * 5);
+    await act(async () => checkout.close());
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(calls(api, "GetSubscription")).toContainEqual(
+      expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
+    );
+
+    api.calls.length = 0;
+    for (let interval = 0; interval < 5; interval++) {
+      await advance(POLL_MS);
+      expect(api.calls).toHaveLength(interval + 1);
+      expect(api.calls[interval]).toEqual({
+        method: "GetSubscription",
+        request: expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
+      });
+    }
     expect(screen.getByText("Waiting for payment")).toBeTruthy();
     expect(topUpDisabled()).toBe(true);
-    const methods = new Set(api.calls.map((c) => c.method));
-    expect(methods).toEqual(new Set(["GetSubscription"]));
-    expect(calls(api, "GetSubscription")).toHaveLength(5);
-    expect(calls(api, "StartSubscription")).toHaveLength(0);
-    expect(calls(api, "CreateTopUp")).toHaveLength(0);
-    expect(checkout.opened).toEqual([]);
+    expect(balanceNow()).toBe(startingBalance);
+    expect(checkout.opened).toEqual(["txn_checkout1"]);
   });
 
   test("unmounting stops the polling", async () => {
@@ -1028,6 +1105,33 @@ describe("organizations", () => {
 });
 
 describe("invoices", () => {
+  function invoiceButtonName(transactionId: string) {
+    const date = new Date("2026-11-01T00:00:00Z").toLocaleDateString("en", {
+      dateStyle: "medium",
+    });
+    return `Open invoice dated ${date} for $25.00 (transaction ${transactionId})`;
+  }
+
+  /** Stands in for the blank tab that the click reserves. */
+  function fakeTab() {
+    const tab = {
+      opener: "app" as unknown,
+      closed: false,
+      replaced: [] as string[],
+      closeCalls: 0,
+      location: {
+        replace(url: string) {
+          tab.replaced.push(url);
+        },
+      },
+      close() {
+        tab.closeCalls += 1;
+        tab.closed = true;
+      },
+    };
+    return tab;
+  }
+
   test("a viewer has no invoices tab", async () => {
     await renderAccount(VIEWER);
     expect(screen.queryByRole("tab", { name: "Invoices" })).toBeNull();
@@ -1089,43 +1193,26 @@ describe("invoices", () => {
   });
 
   test("opens the invoice link that GetInvoiceUrl returns without storing it", async () => {
-    const opened: { replaced?: string; opener: unknown; closed: boolean } = {
-      opener: "app",
-      closed: false,
-    };
+    const opened = fakeTab();
     const originalOpen = window.open;
-    window.open = (() => ({
-      get opener() {
-        return opened.opener;
-      },
-      set opener(value: unknown) {
-        opened.opener = value;
-      },
-      closed: false,
-      location: {
-        replace(url: string) {
-          opened.replaced = url;
-        },
-      },
-      close() {
-        opened.closed = true;
-      },
-    })) as unknown as typeof window.open;
+    window.open = (() => opened) as unknown as typeof window.open;
     try {
       const { api } = await renderAccount(ADMIN);
       await openTab("Invoices");
       const list = await screen.findByRole("list", { name: "Invoices" });
       expect(list.textContent).toContain("Top-up · $25.00");
-      await click(
-        within(list).getByRole("button", { name: /Open the invoice/ }),
-      );
+      const button = within(list).getByRole("button", {
+        name: invoiceButtonName("txn_top1"),
+      });
+      expect(button.textContent).toBe("Open invoice");
+      await click(button);
       await settle(60);
       expect(calls(api, "GetInvoiceUrl")).toEqual([
         expect.objectContaining({ paddleTransactionId: "txn_top1" }),
       ]);
-      expect(opened.replaced).toBe(
+      expect(opened.replaced).toEqual([
         "https://sandbox-invoice.paddle.test/txn_top1.pdf",
-      );
+      ]);
       expect(opened.opener).toBeNull();
       const stored = JSON.stringify({
         ...window.sessionStorage,
@@ -1137,31 +1224,55 @@ describe("invoices", () => {
     }
   });
 
+  test("names and opens each invoice when dates and amounts match", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const [topUp] = account.invoices;
+    const transactionIds = ["txn_fixture_a", "txn_fixture_b"];
+    account.invoices = transactionIds.map((paddleTransactionId) => ({
+      ...topUp!,
+      paddleTransactionId,
+    }));
+
+    const tabs: ReturnType<typeof fakeTab>[] = [];
+    const originalOpen = window.open;
+    window.open = (() => {
+      const tab = fakeTab();
+      tabs.push(tab);
+      return tab;
+    }) as unknown as typeof window.open;
+    try {
+      await renderAccount(ADMIN, { api });
+      await openTab("Invoices");
+      const list = await screen.findByRole("list", { name: "Invoices" });
+
+      for (const id of transactionIds) {
+        const buttons = within(list).getAllByRole("button", {
+          name: invoiceButtonName(id),
+        });
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0]!.textContent).toBe("Open invoice");
+        await click(buttons[0]!);
+      }
+      expect(calls(api, "GetInvoiceUrl")).toEqual(
+        transactionIds.map((paddleTransactionId) =>
+          expect.objectContaining({ paddleTransactionId }),
+        ),
+      );
+      await waitFor(() =>
+        expect(tabs.map((tab) => tab.replaced)).toEqual(
+          transactionIds.map((id) => [
+            `https://sandbox-invoice.paddle.test/${id}.pdf`,
+          ]),
+        ),
+      );
+    } finally {
+      window.open = originalOpen;
+    }
+  });
+
   describe("while the link is in flight", () => {
     const INVOICE_URL = "https://sandbox-invoice.paddle.test/txn_top1.pdf";
-
-    /**
-     * Stands in for the blank tab that the click reserves. `closed` flips
-     * when the test plays the user closing the tab.
-     */
-    function fakeTab() {
-      const tab = {
-        opener: "app" as unknown,
-        closed: false,
-        replaced: [] as string[],
-        closeCalls: 0,
-        location: {
-          replace(url: string) {
-            tab.replaced.push(url);
-          },
-        },
-        close() {
-          tab.closeCalls += 1;
-          tab.closed = true;
-        },
-      };
-      return tab;
-    }
 
     /**
      * Opens the invoice with the given `window.open` result and holds the
@@ -1188,19 +1299,26 @@ describe("invoices", () => {
         assigned.push(String(url));
       };
       try {
-        if (failure !== undefined) api.failNext.set("GetInvoiceUrl", failure);
         let respond!: () => void;
         api.gates.set(
           "GetInvoiceUrl",
-          new Promise<void>((resolve) => {
-            respond = resolve;
+          new Promise<void>((resolve, reject) => {
+            respond = () => {
+              if (failure === undefined) {
+                resolve();
+              } else {
+                reject(failure);
+              }
+            };
           }),
         );
         await renderAccount(ADMIN, { api });
         await openTab("Invoices");
         const list = await screen.findByRole("list", { name: "Invoices" });
         await click(
-          within(list).getByRole("button", { name: /Open the invoice/ }),
+          within(list).getByRole("button", {
+            name: invoiceButtonName("txn_top1"),
+          }),
         );
         await settle(60);
         expect(calls(api, "GetInvoiceUrl")).toHaveLength(1);
@@ -1392,21 +1510,26 @@ describe("invoices", () => {
       }
     });
 
-    test("a failed request closes the open tab and shows the error toast", async () => {
+    test("the reserved tab stays open until the request fails", async () => {
+      const unavailableMessage =
+        "Delino Accounts is not available right now. Try again in a moment.";
       const tab = fakeTab();
       const harness = await openInvoiceWith(
         tab,
         new ConnectError("unavailable", Code.Unavailable),
       );
       try {
+        expect(tab.closed).toBe(false);
+        expect(tab.closeCalls).toBe(0);
+        expect(screen.queryByText(unavailableMessage)).toBeNull();
+
+        await harness.respond();
+
+        expect(tab.closed).toBe(true);
         expect(tab.closeCalls).toBe(1);
         expect(tab.replaced).toEqual([]);
         expect(harness.assigned).toEqual([]);
-        expect(
-          await screen.findByText(
-            "Delino Accounts is not available right now. Try again in a moment.",
-          ),
-        ).toBeTruthy();
+        expect(await screen.findByText(unavailableMessage)).toBeTruthy();
         const stored = JSON.stringify({
           ...window.sessionStorage,
           ...window.localStorage,
@@ -2024,6 +2147,53 @@ describe("invitation acceptance", () => {
         expect(window.history.length).toBe(historyLength);
       } finally {
         held.resolve();
+      }
+    },
+  );
+
+  test.each([INVITATION_TOKEN, "bai_missing"])(
+    "replaces the pending first billing list read only if acceptance succeeds (%s)",
+    async (token) => {
+      const api = createFakeApi();
+      api.userId = OUTSIDER;
+      const firstRead = holdFirstBillingAccountRead(api);
+      const held = holdAcceptance();
+      api.gates.set(`AcceptInvitation:${token}`, held.promise);
+      const queryClient = createQueryClient();
+      renderApp(`${INVITATION_PATH}#token=${token}`, { api, queryClient });
+
+      try {
+        await click(screen.getByRole("button", { name: "Accept invitation" }));
+        expect(queryClient.isMutating()).toBe(1);
+        await click(screen.getByRole("link", { name: "Not now" }));
+        await firstRead.captured;
+        expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+        const historyLength = window.history.length;
+        const joined = { name: /Acme Robotics.*Viewer/ };
+
+        held.resolve();
+        await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+        if (token === INVITATION_TOKEN) {
+          await screen.findByRole("link", joined);
+        }
+        firstRead.release();
+        await settle();
+
+        if (token === INVITATION_TOKEN) {
+          expect(screen.getByRole("link", joined)).toBeTruthy();
+          expect(calls(api, "ListBillingAccounts")).toHaveLength(2);
+        } else {
+          await screen.findByText("No billing accounts yet");
+          expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
+        }
+        expect(calls(api, "AcceptInvitation")).toEqual([
+          expect.objectContaining({ invitationToken: token }),
+        ]);
+        expect(window.location.pathname).toBe("/billing");
+        expect(window.history.length).toBe(historyLength);
+      } finally {
+        held.resolve();
+        firstRead.release();
       }
     },
   );
@@ -2799,10 +2969,13 @@ describe("paged lists", () => {
         name: "Pending invitations",
       });
       await settle(100);
-      const titles = rowTitles(list);
-      expect(titles).toHaveLength(201);
-      expect(titles[0]).toBe("pending@example.com");
-      expect(titles[200]).toBe(`invitee-${numbered(200)}@example.com`);
+      expect(rowTitles(list)).toEqual([
+        ...Array.from(
+          { length: 200 },
+          (_, index) => `invitee-${numbered(200 - index)}@example.com`,
+        ),
+        "pending@example.com",
+      ]);
       expect(
         within(list).getAllByRole("button", { name: "Revoke" }),
       ).toHaveLength(201);
@@ -2822,7 +2995,7 @@ describe("paged lists", () => {
       expect(calls(api, "RevokeInvitation")).toEqual([
         expect.objectContaining({
           billingAccountId: ACCOUNT_ID,
-          invitationId: `0193a1b2-0002-7000-8000-${"200".padStart(12, "0")}`,
+          invitationId: "0193a1b2-0000-7000-8000-0000000000a1",
         }),
       ]);
     });

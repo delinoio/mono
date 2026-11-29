@@ -466,6 +466,53 @@ describe("runCleanup", () => {
     ]);
   });
 
+  test.each([
+    { finishAt: 999, outcome: "success" },
+    { finishAt: 1_000, outcome: "success" },
+    { finishAt: 1_001, outcome: "success" },
+    { finishAt: 999, outcome: "failure" },
+    { finishAt: 1_000, outcome: "failure" },
+  ])(
+    "checks a step's $outcome at $finishAt ms before the timeout callback",
+    async ({ finishAt, outcome }) => {
+      const clock = new VirtualClock();
+      const sleep = clock.sleep.bind(clock);
+      rs.spyOn(clock, "sleep").mockImplementationOnce((ms, signal) =>
+        sleep(ms + 2, signal),
+      );
+      const stepError = new Error("delete failed");
+      const first = rs.fn(async (signal: AbortSignal) => {
+        await sleep(finishAt, signal);
+        if (outcome === "failure") throw stepError;
+      });
+      const next = rs.fn(async (signal: AbortSignal) => {
+        expect(clock.now()).toBe(finishAt);
+        expect(signal.aborted).toBe(false);
+        await sleep(999, signal);
+      });
+
+      const errors = await clock.run(
+        runCleanup([first, next], { stepTimeoutMs: 1_000, clock }),
+      );
+
+      const firstSignal = first.mock.calls[0]?.[0];
+      if (finishAt >= 1_000) {
+        expect(errors).toEqual([
+          new Error("cleanup step timed out after 1000 ms"),
+        ]);
+        expect(firstSignal?.reason).toBe(errors[0]);
+      } else if (outcome === "failure") {
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toBe(stepError);
+      } else {
+        expect(errors).toEqual([]);
+      }
+      expect(next).toHaveBeenCalledOnce();
+      expect(next.mock.calls[0]?.[0]).not.toBe(firstSignal);
+      expect(clock.now()).toBe(finishAt + 999);
+    },
+  );
+
   test("abandons a step that hangs and goes on", async () => {
     const clock = new VirtualClock();
     const ran: string[] = [];
@@ -529,6 +576,43 @@ describe("withCleanup", () => {
     await expect(clock.run(wait)).rejects.toBe(original);
     expect(ran).toEqual(["deleteSnapshot", "deleteSandbox", "close"]);
     expect(reported).toHaveLength(2);
+  });
+
+  test("preserves the body failure and reports later cleanup errors when reporting throws", async () => {
+    const clock = new VirtualClock();
+    const ran: string[] = [];
+    const reported: unknown[] = [];
+    const bodyError = new Error("body failed");
+    const snapshotError = new Error("snapshot delete failed");
+    const sandboxError = new Error("sandbox delete failed");
+    const wait = withCleanup(
+      async () => {
+        throw bodyError;
+      },
+      [
+        () => {
+          ran.push("deleteSnapshot");
+          throw snapshotError;
+        },
+        () => {
+          ran.push("deleteSandbox");
+          throw sandboxError;
+        },
+        () => void ran.push("close"),
+      ],
+      {
+        stepTimeoutMs: 1_000,
+        clock,
+        onCleanupError(error) {
+          reported.push(error);
+          if (error === snapshotError) throw new Error("report failed");
+        },
+      },
+    );
+
+    await expect(clock.run(wait)).rejects.toBe(bodyError);
+    expect(ran).toEqual(["deleteSnapshot", "deleteSandbox", "close"]);
+    expect(reported).toEqual([snapshotError, sandboxError]);
   });
 
   test("throws the cleanup error when the body passes", async () => {

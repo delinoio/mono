@@ -190,7 +190,7 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 	signature := paddle.SignatureHeaderValue(whSecret, startedAt, body)
 	response := make(chan int, 1)
 	wantSequence := blocked.Sequence + 1
-	f.tx(func(tx pgx.Tx) error {
+	if err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		if err := LockAccount(ctx(), tx, accountID); err != nil {
 			return err
 		}
@@ -202,7 +202,7 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 		if workerSuspends {
 			// Use the holding transaction to record the suspension before
 			// the waiting webhook can acquire the account lock.
-			if err := f.s.SyncStatuses(ctx(), tx, accountID); err != nil {
+			if err := f.s.SyncStatuses(ctx(), tx, observations, accountID); err != nil {
 				return err
 			}
 			suspended, ok, err := CurrentStatus(ctx(), tx, "ownsand", org)
@@ -211,7 +211,9 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if code := <-response; code != http.StatusOK {
 		t.Fatalf("waiting subscription webhook: status %d", code)
 	}
@@ -531,7 +533,9 @@ func TestCloseAccountCancelsSubscription(t *testing.T) {
 	acct := f.account()
 	subID := f.activate(acct)
 	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.tx(func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, acct) })
+	if err := f.closeAccount(acct); err != nil {
+		t.Fatal(err)
+	}
 	sub, _ := f.paddle.Subscription(subID)
 	if sub.Status != paddle.SubscriptionStatusCanceled {
 		t.Fatalf("Paddle subscription %s", sub.Status)
@@ -549,7 +553,7 @@ func TestCloseAccountCancelsSubscription(t *testing.T) {
 	other := f.account()
 	otherSub := f.activate(other)
 	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
-	err := f.db.InTx(ctx(), func(tx pgx.Tx) error { return f.s.CloseAccount(ctx(), tx, other) })
+	err := f.closeAccount(other)
 	if err == nil {
 		t.Fatal("CloseAccount succeeded while Paddle is unavailable")
 	}
@@ -1030,11 +1034,13 @@ func TestCustomDataPaymentOnlyAddsCredit(t *testing.T) {
 		t.Fatal("StartSubscription returned no checkout")
 	}
 
-	// A failed renewal that matches only through custom data sends no email.
-	f.webhook(paddle.EventTransactionPaymentFailed, paddletest.Transaction(paddletest.TransactionData{
+	// A failed renewal that matches only through custom data is ignored and sends no email.
+	if got := f.webhookResult(paddle.EventTransactionPaymentFailed, paddletest.Transaction(paddletest.TransactionData{
 		ID: "txn_forged_renew", SubscriptionID: f.paddle.NewID("sub"), Origin: paddle.OriginSubscriptionRecurring,
 		BillingAccountID: acct, PriceID: priceID, SubtotalCents: 1000, Status: "past_due",
-	}))
+	})); got != webhookIgnored {
+		t.Fatalf("unbound failed renewal result = %q, want %q", got, webhookIgnored)
+	}
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
@@ -64,6 +67,12 @@ type link struct {
 	status     *accountsv1.OrganizationBillingStatus
 }
 
+func (l *link) suspensionDue(now time.Time) bool {
+	deadline := l.status.GetSuspendTime()
+	return l.status.GetStatus() == accountsv1.BillingStatus_BILLING_STATUS_BLOCKED &&
+		deadline != nil && !now.Before(deadline.AsTime())
+}
+
 // usageKey identifies the usage of one organization and meter in one UTC
 // calendar month. The accounts API counts a report in the month in which its
 // window starts, so the month is part of the key.
@@ -72,6 +81,8 @@ type usageKey struct {
 	meter accountsv1.Meter
 	month time.Time // first instant of the UTC month of the window start
 }
+
+const usageReportWindow = 5 * time.Minute
 
 type usageReportKey struct {
 	service     accountsv1.ServiceId
@@ -271,6 +282,23 @@ func (f *Server) refreshLocked(org string) {
 	l.status = st
 }
 
+// suspendDueLinksLocked updates due links of a, or of every account if a is nil.
+func (f *Server) suspendDueLinksLocked(a *account, now time.Time) {
+	var orgs []string
+	for org, l := range f.links {
+		if (a == nil || l.account == a.id) && l.suspensionDue(now) {
+			orgs = append(orgs, org)
+		}
+	}
+	slices.Sort(orgs)
+	for _, org := range orgs {
+		f.seq++
+		status := f.links[org].status
+		status.Status = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED
+		status.Sequence = f.seq
+	}
+}
+
 // Fail makes every later call of method fail with err; nil clears it.
 func (f *Server) Fail(method string, err error) {
 	f.mu.Lock()
@@ -359,7 +387,7 @@ type handler struct{ f *Server }
 
 // usageLinkLocked returns the latest nonempty link that overlaps the usage window.
 func (f *Server) usageLinkLocked(org string, windowStart time.Time) *link {
-	windowEnd := windowStart.Add(5 * time.Minute)
+	windowEnd := windowStart.Add(usageReportWindow)
 	var latest *link
 	for _, l := range f.linkHistory[org] {
 		if !l.since.Before(windowEnd) {
@@ -375,16 +403,79 @@ func (f *Server) usageLinkLocked(org string, windowStart time.Time) *link {
 	return latest
 }
 
+// addMonthlyUsage caps the sum at the largest int64, as the Accounts API does.
+func addMonthlyUsage(total, increment int64) int64 {
+	if increment > 0 && total > math.MaxInt64-increment {
+		return math.MaxInt64
+	}
+	return total + increment
+}
+
+func validateUsageReport(r *accountsv1.UsageReport, now time.Time) error {
+	if r == nil {
+		return errors.New("is missing")
+	}
+	service := r.GetService()
+	if _, known := accountsv1.ServiceId_name[int32(service)]; !known || service == accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED {
+		return errors.New("service must be a known service")
+	}
+	org := r.GetOrganizationId()
+	if len(org) < 1 || len(org) > 128 {
+		return errors.New("organization_id must have 1 to 128 bytes of printable ASCII")
+	}
+	for i := range len(org) {
+		if org[i] < 0x20 || org[i] > 0x7e {
+			return errors.New("organization_id must have 1 to 128 bytes of printable ASCII")
+		}
+	}
+	switch r.GetMeter() {
+	case accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS, accountsv1.Meter_METER_OWNSAND_R2_STORAGE,
+		accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC, accountsv1.Meter_METER_OWNSAND_CLASS_B_RPC:
+		if service != accountsv1.ServiceId_SERVICE_ID_OWNSAND {
+			return errors.New("meter must belong to the service")
+		}
+	default:
+		return errors.New("meter must be a known meter")
+	}
+	window := r.GetWindowStart()
+	if window.CheckValid() != nil {
+		return errors.New("window_start is required")
+	}
+	if window.GetNanos() != 0 || window.GetSeconds()%int64(usageReportWindow/time.Second) != 0 {
+		return errors.New("window_start must be aligned to 5 minutes")
+	}
+	if window.AsTime().Add(usageReportWindow).After(now.Add(time.Minute)) {
+		return errors.New("the window must not end more than 1 minute after the server time")
+	}
+	if r.GetQuantity() < 0 {
+		return errors.New("quantity must not be negative")
+	}
+	if r.GetAmountUsdMicros() < 0 {
+		return errors.New("amount_usd_micros must not be negative")
+	}
+	return nil
+}
+
 func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.ReportUsageRequest]) (*connect.Response[accountsv1.ReportUsageResponse], error) {
 	f := h.f
 	if err := f.begin(MethodReportUsage); err != nil {
 		return nil, err
 	}
+	reports := req.Msg.GetReports()
+	if len(reports) == 0 || len(reports) > 500 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("reports must hold 1 to 500 reports"))
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	now := f.now().UTC()
+	for i, r := range reports {
+		if err := validateUsageReport(r, now); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("reports[%d]: %w", i, err))
+		}
+	}
 	resp := &accountsv1.ReportUsageResponse{}
 	named := map[string]bool{}
-	for _, r := range req.Msg.GetReports() {
+	for _, r := range reports {
 		org := r.GetOrganizationId()
 		windowStart := r.GetWindowStart().AsTime()
 		key := usageReportKey{service: r.GetService(), org: org, meter: r.GetMeter(), windowStart: windowStart}
@@ -392,14 +483,17 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 		if !duplicate {
 			k := usageKey{org: org, meter: key.meter, month: utcMonth(windowStart)}
 			u := f.usage[k]
-			f.usage[k] = [2]int64{u[0] + r.GetQuantity(), u[1] + r.GetAmountUsdMicros()}
+			f.usage[k] = [2]int64{
+				addMonthlyUsage(u[0], r.GetQuantity()),
+				addMonthlyUsage(u[1], r.GetAmountUsdMicros()),
+			}
 			if l := f.usageLinkLocked(org, windowStart); l != nil {
 				attribution.billingAccountID = l.account
 				a := f.accounts[l.account]
 				previousBalance := a.balance
 				a.balance -= r.GetAmountUsdMicros()
 				if a.status == accountsv1.BillingStatus_BILLING_STATUS_ALLOWED && previousBalance > 0 && a.balance <= 0 {
-					f.setAccountStatusLocked(a, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, f.now().UTC())
+					f.setAccountStatusLocked(a, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, now)
 				}
 			} else {
 				attribution.unattributed = true
@@ -434,12 +528,16 @@ func (h handler) ListBillingStatusChanges(_ context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("negative after_sequence"))
 	}
 	size := int(req.Msg.GetPageSize())
-	if size <= 0 {
+	if size < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("page_size must not be negative"))
+	}
+	if size == 0 {
 		size = 50
 	}
 	size = min(size, 200)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.suspendDueLinksLocked(nil, f.now())
 	var out []*accountsv1.OrganizationBillingStatus
 	for _, l := range f.links {
 		if l.status.GetSequence() > req.Msg.GetAfterSequence() {
@@ -567,10 +665,11 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 	if err := f.begin(MethodListManageableBillingAccounts); err != nil {
 		return nil, err
 	}
-	size := int(req.Msg.GetPageSize())
-	if size <= 0 {
-		size = 50
+	pageSize, err := validate.PageSize(req.Msg.GetPageSize())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("page_size must not be negative"))
 	}
+	size := int(pageSize)
 	userID := req.Msg.GetUserId()
 	after, err := decodeManageablePageToken(userID, req.Msg.GetPageToken())
 	if err != nil {
@@ -615,12 +714,16 @@ func (h handler) GetOrganizationBilling(_ context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("the organization has no link"))
 	}
 	a := f.accounts[l.account]
-	now := f.now().UTC()
+	now := f.now()
+	if l.suspensionDue(now) {
+		f.suspendDueLinksLocked(a, now)
+	}
+	month := utcMonth(now)
 	resp := &accountsv1.GetOrganizationBillingResponse{BillingAccountId: a.id, BillingAccountName: a.name, BalanceUsdMicros: a.balance,
-		Status: proto.Clone(l.status).(*accountsv1.OrganizationBillingStatus), MonthStart: timestamppb.New(utcMonth(now))}
+		Status: proto.Clone(l.status).(*accountsv1.OrganizationBillingStatus), MonthStart: timestamppb.New(month)}
 	for _, m := range []accountsv1.Meter{accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS, accountsv1.Meter_METER_OWNSAND_R2_STORAGE,
 		accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC, accountsv1.Meter_METER_OWNSAND_CLASS_B_RPC} {
-		u := f.usage[usageKey{org: org, meter: m, month: utcMonth(now)}]
+		u := f.usage[usageKey{org: org, meter: m, month: month}]
 		resp.MeterUsages = append(resp.MeterUsages, &accountsv1.MeterUsage{Meter: m, Quantity: u[0], AmountUsdMicros: u[1]})
 	}
 	return connect.NewResponse(resp), nil

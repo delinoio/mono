@@ -5,6 +5,7 @@ package github_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
@@ -140,12 +142,13 @@ func TestInstallationWebhookConcurrentOrganizationDeletion(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
+			observer := newGitHubLockObserver(t, ctx, w)
 			pool := w.env.DB.Pool
 			barrier, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = barrier.Rollback(context.Background()) }()
+			defer rollbackGitHubTestBarrier(t, barrier)
 			barrierPID := barrier.Conn().PgConn().PID()
 			deleted := make(chan error, 1)
 			deleteOrg := func() {
@@ -180,9 +183,9 @@ func TestInstallationWebhookConcurrentOrganizationDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 				go deleteOrg()
-				deletionPID, _ := waitForInstallationTestBlock(t, w, ctx, barrierPID, "deletion at the cascade barrier")
+				deletionPID, _ := waitForInstallationTestBlock(t, ctx, observer, barrierPID, "deletion at the cascade barrier")
 				go deliver()
-				_, query := waitForInstallationTestBlock(t, w, ctx, deletionPID, "webhook behind deletion")
+				_, query := waitForInstallationTestBlock(t, ctx, observer, deletionPID, "webhook behind deletion")
 				if !strings.Contains(query, "FROM organizations") || !strings.Contains(query, "FOR KEY SHARE") {
 					t.Errorf("webhook waited on %q, want the organization key-share lock", query)
 				}
@@ -192,9 +195,9 @@ func TestInstallationWebhookConcurrentOrganizationDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 				go deliver()
-				webhookPID, _ := waitForInstallationTestBlock(t, w, ctx, barrierPID, "webhook at the request lock")
+				webhookPID, _ := waitForInstallationTestBlock(t, ctx, observer, barrierPID, "webhook at the request lock")
 				go deleteOrg()
-				_, query := waitForInstallationTestBlock(t, w, ctx, webhookPID, "deletion behind the webhook")
+				_, query := waitForInstallationTestBlock(t, ctx, observer, webhookPID, "deletion behind the webhook")
 				if !strings.Contains(query, "FROM organizations") || !strings.Contains(query, "FOR UPDATE") {
 					t.Errorf("deletion waited on %q, want the organization update lock", query)
 				}
@@ -251,13 +254,15 @@ func TestInstallationWebhookRechecksLockedLink(t *testing.T) {
 			if name == "reassigned" {
 				owner = w.env.NewOrg("bob").ID
 			}
-			ctx := t.Context()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			observer := newGitHubLockObserver(t, ctx, w)
 			pool := w.env.DB.Pool
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = tx.Rollback(context.Background()) }()
+			defer rollbackGitHubTestBarrier(t, tx)
 			if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -271,7 +276,7 @@ func TestInstallationWebhookRechecksLockedLink(t *testing.T) {
 				_, status := w.gh.Send("installation", installationEvent("suspend", 501, login))
 				delivered <- status
 			}()
-			waitForInstallationTestBlock(t, w, ctx, tx.Conn().PgConn().PID(), "webhook at the organization lock")
+			waitForInstallationTestBlock(t, ctx, observer, tx.Conn().PgConn().PID(), "webhook at the organization lock")
 
 			wantState := active
 			switch name {
@@ -289,8 +294,13 @@ func TestInstallationWebhookRechecksLockedLink(t *testing.T) {
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if status := <-delivered; status != http.StatusNoContent {
-				t.Fatalf("webhook status %d, want 204", status)
+			select {
+			case status := <-delivered:
+				if status != http.StatusNoContent {
+					t.Fatalf("webhook status %d, want 204", status)
+				}
+			case <-ctx.Done():
+				t.Fatal("webhook did not finish after releasing the organization lock")
 			}
 			if got := w.webhookCounts(t)[string(webhook.ResultIgnored)]; got != 1 {
 				t.Errorf("ignored deliveries %d, want 1", got)
@@ -320,13 +330,15 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	w.gh.SetSuspended(501, true)
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	observer := newGitHubLockObserver(t, ctx, w)
 	pool := w.env.DB.Pool
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer rollbackGitHubTestBarrier(t, tx)
 	if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -336,13 +348,21 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 		_, status := w.gh.Send("installation", installationEvent("suspend", 501, "acme"))
 		delivered <- status
 	}()
-	pid, _ := waitForInstallationTestBlock(t, w, ctx, tx.Conn().PgConn().PID(), "webhook at the organization lock")
+	pid, _ := waitForInstallationTestBlock(t, ctx, observer, tx.Conn().PgConn().PID(), "webhook at the organization lock")
+	cancelCtx, cancelQuery := context.WithTimeout(ctx, 5*time.Second)
 	var canceled bool
-	if err := pool.QueryRow(ctx, "SELECT pg_cancel_backend($1)", pid).Scan(&canceled); err != nil || !canceled {
+	err = observer.QueryRow(cancelCtx, "SELECT pg_cancel_backend($1)", pid).Scan(&canceled)
+	cancelQuery()
+	if err != nil || !canceled {
 		t.Fatalf("cancel database wait: canceled %v, error %v", canceled, err)
 	}
-	if status := <-delivered; status != http.StatusInternalServerError {
-		t.Fatalf("webhook status %d, want 500", status)
+	select {
+	case status := <-delivered:
+		if status != http.StatusInternalServerError {
+			t.Fatalf("webhook status %d, want 500", status)
+		}
+	case <-ctx.Done():
+		t.Fatal("webhook did not finish after canceling the database wait")
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -358,22 +378,103 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 	})
 }
 
-func waitForInstallationTestBlock(t *testing.T, w *ghWorld, ctx context.Context, blocker uint32, what string) (uint32, string) {
+func TestInstallationLockObserverDeadline(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	setupCtx, cancelSetup := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelSetup()
+	observer := newGitHubLockObserver(t, setupCtx, w)
+	barrier, err := w.env.DB.Pool.Begin(setupCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackGitHubTestBarrier(t, barrier)
+	if _, err := barrier.Exec(setupCtx, "SELECT pg_advisory_xact_lock(501)"); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, _, err = queryGitHubTestLock(ctx, observer, installationTestBlockSQL, barrier.Conn().PgConn().PID())
+	if elapsed := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || elapsed > 3*time.Second {
+		t.Fatalf("lock observation with no waiter returned %v after %s, want the caller's deadline", err, elapsed)
+	}
+}
+
+func newGitHubLockObserver(t *testing.T, ctx context.Context, w *ghWorld) *pgx.Conn {
 	t.Helper()
+	// The barrier and application waiters can occupy every pool connection.
+	// Use a separate connection to the same child database to observe them.
+	connectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(connectCtx, w.env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect GitHub lock observer: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close GitHub lock observer: %v", err)
+		}
+		// pgx can close a canceled query's connection asynchronously.
+		// Wait for that cleanup before the fixture drops the database.
+		select {
+		case <-conn.PgConn().CleanupDone():
+		case <-closeCtx.Done():
+			t.Errorf("wait for GitHub lock observer to close: %v", closeCtx.Err())
+		}
+	})
+	return conn
+}
+
+func rollbackGitHubTestBarrier(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("roll back GitHub test barrier: %v", err)
+	}
+}
+
+// A backend can move to its next statement between the pg_stat_activity
+// snapshot and pg_blocking_pids. Check the wait event from the same snapshot
+// as the query text so the observation identifies the statement that waits.
+const installationTestBlockSQL = `
+	SELECT pid, query FROM pg_stat_activity
+	WHERE datname = current_database() AND wait_event_type = 'Lock'
+		AND $1 = ANY(pg_blocking_pids(pid))
+`
+
+func waitForInstallationTestBlock(t *testing.T, ctx context.Context, observer *pgx.Conn, blocker uint32, what string) (uint32, string) {
+	t.Helper()
+	pid, query, err := queryGitHubTestLock(ctx, observer, installationTestBlockSQL, blocker)
+	if err != nil {
+		t.Fatalf("observe %s: %v", what, err)
+	}
+	return pid, query
+}
+
+func queryGitHubTestLock(ctx context.Context, conn db.Querier, statement string, args ...any) (uint32, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
 	var pid uint32
 	var query string
-	eventually(t, what, func() bool {
-		err := w.env.DB.Pool.QueryRow(ctx, `
-			SELECT pid, query FROM pg_stat_activity
-			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
-		`, blocker).Scan(&pid, &query)
-		if err == pgx.ErrNoRows {
-			return false
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, "", err
 		}
-		if err != nil {
-			t.Fatal(err)
+		err := conn.QueryRow(ctx, statement, args...).Scan(&pid, &query)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return pid, query, err
 		}
-		return true
-	})
-	return pid, query
+		select {
+		case <-ctx.Done():
+			return 0, "", ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }

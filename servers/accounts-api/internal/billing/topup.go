@@ -83,20 +83,29 @@ func ValidateTopUpAmount(amount int64) error {
 	return nil
 }
 
+// queuedAutoTopUp contains the queue-time fields of the inserted top-up.
+type queuedAutoTopUp struct {
+	accountID   string
+	id          string
+	amount      int64
+	balance     int64
+	monthToDate int64
+}
+
 // queueAutoTopUp queues an automatic top-up after a usage deduction left the
 // balance below the threshold, unless one is in flight, the subscription
 // cannot be charged or the monthly cap does not allow it.
-func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountState, st Settings, now time.Time) (bool, error) {
-	skip := func(reason string) (bool, error) {
+func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountState, st Settings, now time.Time) (*queuedAutoTopUp, error) {
+	skip := func(reason string) (*queuedAutoTopUp, error) {
 		s.logger.InfoContext(ctx, "billing_auto_top_up_skipped",
 			slog.String("billing_account_id", acct.ID),
 			slog.String("reason", reason),
 			slog.Int64("balance_usd_micros", acct.Balance))
-		return false, nil
+		return nil, nil
 	}
 	sub, err := LoadSubscription(ctx, tx, acct.ID, false)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if sub.PaddleSubscriptionID == "" || !sub.Manageable() {
 		return skip("no_subscription")
@@ -104,35 +113,31 @@ func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountSt
 	var inFlight bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM top_ups WHERE billing_account_id = $1 AND kind = 'auto'
 		AND status IN ('pending', 'charging', 'charged', 'unknown'))`, acct.ID).Scan(&inFlight); err != nil {
-		return false, err
+		return nil, err
 	}
 	if inFlight {
 		return skip("in_flight")
 	}
 	mtd, err := MonthToDate(ctx, tx, acct.ID, now)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !capAllows(mtd, st.AutoAmount, st.AutoCap) {
 		return skip("monthly_cap")
 	}
 	id, err := newID()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	// cap_time starts at the queue time; the claim moves it to the claim time.
 	if _, err := tx.Exec(ctx, `INSERT INTO top_ups (top_up_id, billing_account_id, kind, amount_usd_micros, status,
 			paddle_subscription_id, create_time, update_time, cap_time)
 		VALUES ($1, $2, 'auto', $3, 'pending', $4, $5, $5, $5)`, id, acct.ID, st.AutoAmount, sub.PaddleSubscriptionID, now); err != nil {
-		return false, err
+		return nil, err
 	}
-	s.logger.InfoContext(ctx, "billing_auto_top_up_queued",
-		slog.String("billing_account_id", acct.ID),
-		slog.String("top_up_id", id),
-		slog.Int64("amount_usd_micros", st.AutoAmount),
-		slog.Int64("balance_usd_micros", acct.Balance),
-		slog.Int64("month_to_date_usd_micros", mtd))
-	return true, nil
+	return &queuedAutoTopUp{
+		accountID: acct.ID, id: id, amount: st.AutoAmount, balance: acct.Balance, monthToDate: mtd,
+	}, nil
 }
 
 // CreateTopUp runs a manual top-up. authorize runs first in the transaction
@@ -319,7 +324,7 @@ func (s *Service) charge(ctx context.Context, t topUp) (paddle.Outcome, error) {
 	// that used its whole budget leaves the full outcome time.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.outcomeTimeout)
 	defer cancel()
-	err := s.inTopUpTx(ctx, func(tx pgx.Tx, observations *topUpObservations) error {
+	err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 		now := s.timestamp()
 		acct, err := lockAccount(ctx, tx, t.BillingAccountID)
 		if err != nil {
@@ -350,20 +355,6 @@ func (s *Service) charge(ctx context.Context, t topUp) (paddle.Outcome, error) {
 	return outcome, err
 }
 
-// topUpObservations holds the transition telemetry for one transaction.
-type topUpObservations []func()
-
-func (s *Service) inTopUpTx(ctx context.Context, run func(pgx.Tx, *topUpObservations) error) error {
-	var observations topUpObservations
-	if err := s.db.InTx(ctx, func(tx pgx.Tx) error { return run(tx, &observations) }); err != nil {
-		return err
-	}
-	for _, observe := range observations {
-		observe()
-	}
-	return nil
-}
-
 // failTopUp marks an open top-up failed in tx, which holds the billing
 // account lock. A top-up that already finished stays unchanged, so the
 // synchronous result of the charge and a payment webhook never count one
@@ -372,7 +363,7 @@ func (s *Service) inTopUpTx(ctx context.Context, run func(pgx.Tx, *topUpObservat
 // top-up off after the second failure in a row. A manual top-up that fails
 // after Paddle accepted it (a failed payment webhook or a timeout) also
 // emails them; a rejection in the response reaches the caller instead.
-func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *topUpObservations, acct *accountState, topUpID string, reason FailureReason, now time.Time) error {
+func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, topUpID string, reason FailureReason, now time.Time) error {
 	row := tx.QueryRow(ctx, `SELECT `+topUpColumns+` FROM top_ups WHERE top_up_id = $1 FOR UPDATE`, topUpID)
 	t, err := scanTopUp(row)
 	if err != nil {
@@ -393,7 +384,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *topUpO
 	if reason == FailureTimedOut {
 		result = "timed_out"
 	}
-	*observations = append(*observations, func() {
+	observations.pending = append(observations.pending, func() {
 		s.metrics.TopUpResult(string(t.Kind), result)
 		s.logger.WarnContext(ctx, "billing_top_up_failed",
 			slog.String("billing_account_id", acct.ID),
@@ -445,7 +436,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *topUpO
 	if !turnOff {
 		return nil
 	}
-	*observations = append(*observations, func() {
+	observations.pending = append(observations.pending, func() {
 		s.metrics.AutoTopUpDisabled()
 		s.logger.WarnContext(ctx, "billing_auto_top_up_disabled",
 			slog.String("billing_account_id", acct.ID),
@@ -460,7 +451,7 @@ func (s *Service) failTopUp(ctx context.Context, tx pgx.Tx, observations *topUpO
 // completeTopUp marks a top-up completed after its verified payment webhook
 // added the credit. A successful automatic top-up resets the failure count,
 // also when it had failed by timeout before the webhook arrived.
-func (s *Service) completeTopUp(ctx context.Context, tx pgx.Tx, observations *topUpObservations, t topUp, transactionID string, now time.Time) error {
+func (s *Service) completeTopUp(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, transactionID string, now time.Time) error {
 	if t.Status == TopUpCompleted {
 		return nil
 	}
@@ -474,7 +465,7 @@ func (s *Service) completeTopUp(ctx context.Context, tx pgx.Tx, observations *to
 			return err
 		}
 	}
-	*observations = append(*observations, func() {
+	observations.pending = append(observations.pending, func() {
 		s.metrics.TopUpResult(string(t.Kind), "completed")
 		s.logger.InfoContext(ctx, "billing_top_up_completed",
 			slog.String("billing_account_id", t.BillingAccountID),
@@ -565,7 +556,7 @@ func (s *Service) claimAutoTopUp(ctx context.Context) (claimed *topUp, err error
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var observations topUpObservations
+	var observations TxObservations
 	claimed, err = s.claimPendingAutoTopUp(ctx, tx, &observations, candidate)
 	if err != nil {
 		return nil, err
@@ -578,13 +569,11 @@ func (s *Service) claimAutoTopUp(ctx context.Context) (claimed *topUp, err error
 		return nil, fmt.Errorf("commit automatic top-up claim: %w", err)
 	}
 	// Report the transitions only after the claim commits.
-	for _, observe := range observations {
-		observe()
-	}
+	observations.Flush()
 	return claimed, nil
 }
 
-func (s *Service) claimPendingAutoTopUp(ctx context.Context, tx pgx.Tx, observations *topUpObservations, candidate topUp) (*topUp, error) {
+func (s *Service) claimPendingAutoTopUp(ctx context.Context, tx pgx.Tx, observations *TxObservations, candidate topUp) (*topUp, error) {
 	acct, err := lockAccount(ctx, tx, candidate.BillingAccountID)
 	if err != nil {
 		return nil, err
@@ -615,7 +604,7 @@ func (s *Service) claimPendingAutoTopUp(ctx context.Context, tx pgx.Tx, observat
 	if reason, err := s.obsoleteReason(ctx, tx, acct.ID, claimed, now); err != nil {
 		return nil, err
 	} else if reason != "" {
-		*observations = append(*observations, func() {
+		observations.pending = append(observations.pending, func() {
 			s.logger.InfoContext(ctx, "billing_auto_top_up_obsolete",
 				slog.String("billing_account_id", acct.ID),
 				slog.String("top_up_id", claimed.ID),
@@ -678,7 +667,7 @@ func (s *Service) TimeOutTopUps(ctx context.Context) error {
 		return err
 	}
 	for _, r := range refs {
-		err := s.inTopUpTx(ctx, func(tx pgx.Tx, observations *topUpObservations) error {
+		err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 			now := s.timestamp()
 			acct, err := lockAccount(ctx, tx, r.AccountID)
 			if err != nil {

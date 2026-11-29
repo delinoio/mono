@@ -94,6 +94,10 @@ export function BillingSection() {
     BillingService.method.getBillingUsage,
     linked === true ? { organizationId } : skipToken,
   );
+  const usageAccountMismatch =
+    Boolean(billingAccountId) &&
+    usage.data !== undefined &&
+    usage.data.billingAccountId !== billingAccountId;
   const unlink = useMutation(BillingService.method.unlinkBillingAccount, {
     onSuccess: () => invalidateServices(queryClient, BillingService),
     onError: (error) => {
@@ -109,6 +113,9 @@ export function BillingSection() {
     name: string | undefined;
   }>();
   const owner = can(role, Permission.ManageBillingLink);
+
+  // End the opening so a later unlink cannot reopen the dialog.
+  if (linking && linked === true) setLinking(false);
 
   let body;
   if (status.isPending) {
@@ -134,9 +141,13 @@ export function BillingSection() {
     // Linked: the usage portion depends on `GetBillingUsage`, but the owner's
     // unlink action must not, so a loading or failed usage request keeps it.
     let usageBody;
-    if (usage.isPending) {
+    if (usage.isPending || (usageAccountMismatch && usage.isFetching)) {
       usageBody = <Loading label={t("billing.loadingUsage")} />;
-    } else if (usage.data === undefined || showsFullError(usage)) {
+    } else if (
+      usageAccountMismatch ||
+      usage.data === undefined ||
+      showsFullError(usage)
+    ) {
       usageBody = (
         <ErrorNotice error={usage.error} onRetry={() => void usage.refetch()} />
       );
@@ -219,15 +230,19 @@ export function BillingSection() {
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
-      {[status, usage].map((query, i) =>
-        query.error && !showsFullError(query) ? (
-          <RefreshFailedNotice key={i} query={query} />
-        ) : null,
-      )}
+      {status.error && !showsFullError(status) ? (
+        <RefreshFailedNotice query={status} />
+      ) : null}
+      {usage.error && !usageAccountMismatch && !showsFullError(usage) ? (
+        <RefreshFailedNotice query={usage} />
+      ) : null}
       {body}
       {owner ? (
         <>
-          <LinkBillingDialog open={linking} onOpenChange={setLinking} />
+          <LinkBillingDialog
+            open={linking && linked !== true}
+            onOpenChange={setLinking}
+          />
           <ConfirmDialog
             open={unlinkTarget !== undefined}
             onOpenChange={(open) => {
@@ -288,6 +303,8 @@ function LinkBillingDialog({
   const [selected, setSelected] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string>();
   const listRef = useRef<HTMLDivElement>(null);
+  const didFocusFirst = useRef(false);
+  const focusedRadio = useRef<HTMLElement | null>(null);
   const fullError = showsFullError(accounts);
   const list =
     accounts.isPending || fullError
@@ -296,30 +313,45 @@ function LinkBillingDialog({
   const selectedId = list?.find(
     (account) => account.billingAccountId === selected,
   )?.billingAccountId;
-  // Keep the choice while the list is hidden. Clear it when the current list omits it.
-  if (list !== undefined && selected !== null && selectedId === undefined) {
+  // Clear the choice on dismissal or when the current list omits it.
+  if (
+    selected !== null &&
+    (!open || (list !== undefined && selectedId === undefined))
+  ) {
     setSelected(null);
   }
+  if (!open && selectionError !== undefined) setSelectionError(undefined);
 
-  // The account choice is the only input, so it gets the focus. The list
-  // can arrive after the dialog opened, when the dialog's own initial focus
-  // has already run, so focus the checked or first option once it renders.
   useEffect(() => {
-    if (!open || list === undefined || list.length === 0) return;
-    const radio =
-      listRef.current?.querySelector<HTMLElement>(
-        '[role="radio"][aria-checked="true"]',
-      ) ?? listRef.current?.querySelector<HTMLElement>('[role="radio"]');
-    radio?.focus();
-  }, [open, list]);
-
-  const close = (next: boolean) => {
-    onOpenChange(next);
-    if (!next) {
-      setSelected(null);
-      setSelectionError(undefined);
+    if (!open) didFocusFirst.current = false;
+    const options = listRef.current;
+    if (!open || !list?.length || options === null) {
+      focusedRadio.current = null;
+      return;
     }
-  };
+
+    // The first response can arrive after the dialog has set its initial focus.
+    if (!didFocusFirst.current) {
+      const first = options.querySelector<HTMLElement>('[role="radio"]');
+      if (first) {
+        didFocusFirst.current = true;
+        first.focus();
+      }
+      return;
+    }
+
+    const previous = focusedRadio.current;
+    if (previous === null || previous.isConnected) return;
+    focusedRadio.current = null;
+    const { activeElement, body } = options.ownerDocument;
+    if (activeElement === body) {
+      const fallback =
+        options.querySelector<HTMLElement>(
+          '[role="radio"][aria-checked="true"]',
+        ) ?? options.querySelector<HTMLElement>('[role="radio"]');
+      fallback?.focus();
+    }
+  }, [open, list]);
 
   let content;
   if (accounts.isPending) {
@@ -339,7 +371,31 @@ function LinkBillingDialog({
     );
   } else {
     content = (
-      <div ref={listRef}>
+      <div
+        ref={listRef}
+        onFocus={(event) => {
+          focusedRadio.current =
+            event.target.closest<HTMLElement>('[role="radio"]');
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget !== null) {
+            focusedRadio.current = null;
+            return;
+          }
+          const radio = focusedRadio.current;
+          if (radio === null) return;
+          // A blur without a new target can occur while React removes the option.
+          queueMicrotask(() => {
+            if (
+              focusedRadio.current === radio &&
+              radio.isConnected &&
+              radio.ownerDocument.activeElement !== radio
+            ) {
+              focusedRadio.current = null;
+            }
+          });
+        }}
+      >
         <RadioGroup
           label={t("billing.account")}
           value={selectedId ?? null}
@@ -371,11 +427,11 @@ function LinkBillingDialog({
   return (
     <FormDialog
       open={open}
-      onOpenChange={close}
+      onOpenChange={onOpenChange}
       title={t("billingBanner.linkAccount")}
       description={t("billing.linkDialog.description", { name })}
       submitLabel={t("billing.linkDialog.submit")}
-      submitDisabled={list === undefined || list.length === 0}
+      submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
         if (selectedId === undefined) {
           setSelectionError(t("billing.linkDialog.chooseAccount"));
@@ -387,7 +443,7 @@ function LinkBillingDialog({
         });
         // The success is real for a dismissed opening too, so its toast
         // stays; only the close of a later opening is guarded.
-        if (opening.isCurrent()) close(false);
+        if (opening.isCurrent()) onOpenChange(false);
         toast.success(
           t("billing.linkDialog.linked", { name: res.billingAccountName }),
         );

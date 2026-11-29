@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
@@ -41,23 +43,19 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 }
 
 func (e *Engine) passAll(ctx context.Context) {
-	rows, err := e.svc.DB.Pool.Query(ctx, `SELECT organization_id::text FROM requests WHERE state = $1
+	rows, err := e.queryWorkIDs(ctx, `SELECT organization_id::text FROM requests WHERE state = $1
 		UNION SELECT organization_id::text FROM runner_profiles WHERE warm_count > 0
 		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm))
+	var orgs []string
+	if err == nil {
+		orgs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "dispatcher_list_failed", slog.Any("error", err))
 		}
 		return
 	}
-	var orgs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			orgs = append(orgs, id)
-		}
-	}
-	rows.Close()
 	for _, org := range orgs {
 		if ctx.Err() != nil {
 			return
@@ -118,19 +116,24 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 		}
 		if a.BindsAtDispatch() {
 			if warm := oldestWarm(runners, p.ID); warm != nil {
-				expired, err := e.assignWarm(ctx, req, warm)
+				outcome, err := e.assignWarm(ctx, req, warm)
 				if err != nil {
 					e.svc.Logger.WarnContext(ctx, "dispatch_assign_failed", slog.String("request_id", req.ID), slog.Any("error", err))
 				}
-				if !expired {
+				switch outcome {
+				case warmLinkIneligible:
+					return nil
+				case warmBound:
 					warm.RequestID = req.ID
+				case warmUnavailable:
+					runners = slices.DeleteFunc(runners, func(r *Runner) bool { return r == warm })
 				}
 				continue
 			}
 		}
 		res := e.createRunner(ctx, client, p, req, req.PoolKey, activeLink.CredentialRevision)
-		if res == createLinkChanged {
-			// The next pass loads the current client and queue.
+		if res == createLinkChanged || res == createProfileChanged {
+			// The next pass reloads the link, profiles and queue.
 			return nil
 		}
 		if res == createUnavailable && !reclaimed {
@@ -172,7 +175,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 			if res == createStalled {
 				return nil
 			}
-			if res != createOK {
+			if res != createOK && res != createStoreFailed {
 				break
 			}
 		}
@@ -184,8 +187,9 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 // BindsAtDispatch in each runner pool that its WarmPooler lists. Every
 // request is covered when it runs, so a pool's runners in CREATING,
 // PREPARING or WAITING_FOR_WORK without a request beyond its QUEUED
-// requests are its warm runners. The first unsuccessful create ends fill
-// for this profile and returns its result to the dispatcher.
+// requests are its warm runners. A runner with a failed sandbox ID write
+// still counts toward the warm total. Other failures end fill for this
+// profile and return their result to the dispatcher.
 func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, a Adapter, p *profile.Profile, linkRevision string, queued []*Request, runners []*Runner) createResult {
 	wp, ok := a.(WarmPooler)
 	if !ok {
@@ -199,7 +203,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 	for _, pool := range pools {
 		idle := 0
 		for _, r := range runners {
-			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
+			if r.ProfileID == p.ID && r.PoolKey == pool && r.RequestID == "" && !r.surplusRemovalPending && (r.State == runCreating || r.State == runPrep || r.State == runWaiting) {
 				idle++
 			}
 		}
@@ -210,7 +214,7 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 		}
 		for ; idle < int(p.WarmCount); idle++ {
 			res := e.createRunner(ctx, client, p, nil, pool, linkRevision)
-			if res != createOK {
+			if res != createOK && res != createStoreFailed {
 				return res
 			}
 		}
@@ -220,19 +224,15 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 
 // expire ends the QUEUED requests whose maximum queue wait ended.
 func (e *Engine) expire(ctx context.Context, orgID string) error {
-	rows, err := e.svc.DB.Pool.Query(ctx, "SELECT request_id::text FROM requests WHERE organization_id = $1 AND state = $2 AND queue_deadline <= $3",
+	rows, err := e.queryWorkIDs(ctx, "SELECT request_id::text FROM requests WHERE organization_id = $1 AND state = $2 AND queue_deadline <= $3",
 		orgID, int16(reqQueued), e.svc.NowUTC())
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
 	}
-	rows.Close()
 	for _, id := range ids {
 		var ended *Request
 		err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -310,7 +310,7 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	pools := map[string]int{}
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if a == nil || a.BindsAtDispatch() || r.RequestID != "" {
+		if a == nil || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
 			continue
 		}
 		if r.State == runCreating || r.State == runPrep || r.State == runWaiting {
@@ -355,20 +355,47 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 
 func oldestWarm(runners []*Runner, profileID string) *Runner {
 	for _, r := range runners {
-		if r.ProfileID == profileID && r.State == runWarm && r.RequestID == "" {
+		if idleWarmForProfile(r, profileID) {
 			return r
 		}
 	}
 	return nil
 }
 
-// assignWarm binds a warm runner to a request and wakes its driver.
-// It reports whether queue expiry left the runner available.
-func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (bool, error) {
-	var expired *Request
-	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+func idleWarmForProfile(r *Runner, profileID string) bool {
+	return r.ProfileID == profileID && r.State == runWarm && r.RequestID == ""
+}
+
+type warmAssignment int
+
+const (
+	warmUnavailable warmAssignment = iota
+	warmAvailable
+	warmBound
+	warmLinkIneligible
+)
+
+// assignWarm reports whether the pass can continue and use the runner.
+func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (warmAssignment, error) {
+	var start bindingResult
+	var commitAttempted bool
+	outcome := warmUnavailable
+	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) (err error) {
+		defer func() { commitAttempted = err == nil }()
 		if err := api.LockOrganizationShare(ctx, tx, req.OrganizationID); err != nil {
 			return err
+		}
+		// Hold the link lock through binding so teardown either prevents
+		// the binding or sees it when it starts runner cleanup.
+		var state int16
+		var removing bool
+		err = tx.QueryRow(ctx, "SELECT state, removing FROM ownsand_links WHERE organization_id = $1 FOR SHARE", req.OrganizationID).Scan(&state, &removing)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, pgx.ErrNoRows) || removing || sandrunv1.OwnSandLinkState(state) != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
+			outcome = warmLinkIneligible
+			return nil
 		}
 		if err := profile.LockShare(ctx, tx, req.OrganizationID, warm.ProfileID); err != nil {
 			if isCode(err, connect.CodeNotFound) {
@@ -377,32 +404,53 @@ func (e *Engine) assignWarm(ctx context.Context, req *Request, warm *Runner) (bo
 			return err
 		}
 		r, err := e.lockRunner(ctx, tx, warm.ID)
-		if err != nil || r.State != runWarm || r.RequestID != "" {
+		if err != nil || !idleWarmForProfile(r, warm.ProfileID) {
 			return err
 		}
-		expired, err = e.bindStartTx(ctx, tx, r, req.ID)
+		start, err = e.bindStartTx(ctx, tx, r, req.ID)
+		outcome = warmAvailable
 		return err
 	})
 	if err != nil {
-		return false, err
+		// pgx can return a retryable "conn closed" error after losing
+		// the COMMIT reply. Only a server rejection settles the outcome.
+		if commitAttempted && !db.CommitRejected(err) {
+			return warmUnavailable, err
+		}
+		// This transaction could not bind the runner. Check whether the
+		// runner is still eligible before another request tries to lock it.
+		r, readErr := e.GetRunner(ctx, e.svc.DB.Pool, req.OrganizationID, warm.ID)
+		if readErr != nil {
+			return warmUnavailable, errors.Join(err, readErr)
+		}
+		if idleWarmForProfile(r, warm.ProfileID) {
+			return warmAvailable, err
+		}
+		return warmUnavailable, err
 	}
-	if expired != nil {
-		e.releaseClaim(ctx, expired)
-		return true, nil
+	if start.expired != nil {
+		e.releaseClaim(ctx, start.expired)
 	}
-	e.kickRunner(warm.ID)
-	return false, nil
+	if start.bound {
+		e.kickRunner(warm.ID)
+		return warmBound, nil
+	}
+	return outcome, nil
 }
 
 type createResult int
 
 const (
 	createOK createResult = iota
+	// OwnSand returned a sandbox, but its ID could not be stored. The
+	// reservation remains and its driver retries on the normal poll.
+	createStoreFailed
 	createUnavailable
 	createFailed
 	createSkipped
 	createWarmDeferred
 	createLinkChanged
+	createProfileChanged
 	// createStalled: the call reached CreateTimeout (an uncertain result).
 	createStalled
 )
@@ -496,28 +544,33 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			if err := e.allowWarmCreate(ctx, tx, r); err != nil {
 				return err
 			}
-		} else if !bind {
-			// Pool runners remain unbound even when queued work prompts
-			// their creation. Deletion must see their reservations too.
-			if err := profile.LockShare(ctx, tx, p.OrganizationID, p.ID); err != nil {
-				if isCode(err, connect.CodeNotFound) {
-					return errSkip
-				}
+		} else {
+			// Hold the profile lock through reservation so updates and
+			// deletion serialize with both binding and pool demand.
+			current, err := profile.LockShareRevision(ctx, tx, p.OrganizationID, p.ID, p.WarmRevision)
+			if err != nil {
 				return err
 			}
+			if !current {
+				return errDispatchProfileChanged
+			}
 		}
-		if bind {
-			// The request stays QUEUED until OwnSand created the sandbox, so
-			// a request that finds no capacity does not change state; the
-			// bound runner keeps the next pass from dispatching it again.
+		if req != nil {
 			cur, err := e.LockRequest(ctx, tx, req.ID)
 			if err != nil {
+				if !bind && isCode(err, connect.CodeNotFound) {
+					return errSkip
+				}
 				return err
 			}
 			if cur.State != reqQueued {
 				return errSkip
 			}
-			r.RequestID = req.ID
+			if bind {
+				// The request stays QUEUED until OwnSand creates the sandbox.
+				// The bound runner keeps the next pass from dispatching it again.
+				r.RequestID = req.ID
+			}
 		}
 		now := e.svc.NowUTC()
 		created, err := scanRunner(tx.QueryRow(ctx, `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state, request_id, pool_key,
@@ -537,6 +590,9 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 	}
 	if errors.Is(err, errLinkChanged) {
 		return createLinkChanged
+	}
+	if errors.Is(err, errDispatchProfileChanged) {
+		return createProfileChanged
 	}
 	if errors.Is(err, errWarmDeferred) {
 		return createWarmDeferred
@@ -569,13 +625,14 @@ func (e *Engine) storedCreateRequest(ctx context.Context, runnerID string) (*own
 }
 
 var (
-	errSkip        = errors.New("skip")
-	errLinkChanged = errors.New("OwnSand link credential revision changed")
+	errSkip                   = errors.New("skip")
+	errLinkChanged            = errors.New("OwnSand link credential revision changed")
+	errDispatchProfileChanged = errors.New("runner profile revision changed")
 )
 
 // applyCreate applies a CreateSandbox result to a stored CREATING runner.
 func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandbox, err error) createResult {
-	var expired *Request
+	var start bindingResult
 	switch {
 	case err == nil:
 		uerr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -599,15 +656,17 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 				// the sandbox, and starts nothing.
 				return nil
 			}
-			expired, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
+			start, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)
 			return err
 		})
 		if uerr != nil {
 			// The driver repeats CreateSandbox with the same key and gets
 			// the same sandbox.
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_store_failed", slog.String("runner_id", r.ID), slog.Any("error", uerr))
-		} else if expired != nil {
-			e.releaseClaim(ctx, expired)
+			return createStoreFailed
+		}
+		if start.expired != nil {
+			e.releaseClaim(ctx, start.expired)
 		}
 		e.ensureDriver(r.ID)
 		e.kickRunner(r.ID)
@@ -626,13 +685,13 @@ func (e *Engine) applyCreate(ctx context.Context, r *Runner, sb *ownsandv1.Sandb
 		// a start failure that counts as an attempt.
 		berr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			var err error
-			expired, err = e.bindStartTx(ctx, tx, r, r.RequestID)
+			start, err = e.bindStartTx(ctx, tx, r, r.RequestID)
 			return err
 		})
 		if berr != nil {
 			e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", berr))
-		} else if expired != nil {
-			e.releaseClaim(ctx, expired)
+		} else if start.expired != nil {
+			e.releaseClaim(ctx, start.expired)
 		}
 		e.startFailed(ctx, r, createSandboxRejected)
 		return createFailed
@@ -728,30 +787,38 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 	}
 }
 
+type bindingResult struct {
+	bound   bool
+	expired *Request
+}
+
 // bindStartTx checks the locked request's deadline before binding a runner
 // or counting a start attempt. The caller releases an expired request's
 // claim after commit.
-func (e *Engine) bindStartTx(ctx context.Context, tx pgx.Tx, r *Runner, requestID string) (*Request, error) {
+func (e *Engine) bindStartTx(ctx context.Context, tx pgx.Tx, r *Runner, requestID string) (bindingResult, error) {
 	if requestID == "" {
-		return nil, nil
+		return bindingResult{}, nil
 	}
 	req, err := e.LockRequest(ctx, tx, requestID)
 	if err != nil || req.State != reqQueued {
-		return nil, err
+		return bindingResult{}, err
 	}
 	expired, err := e.expireQueuedTx(ctx, tx, req)
 	if err != nil || expired != nil {
-		return expired, err
+		return bindingResult{expired: expired}, err
 	}
 	if r.State == runWarm {
 		if _, err := tx.Exec(ctx, "UPDATE runners SET request_id = $2, update_time = $3 WHERE runner_id = $1", r.ID, req.ID, e.svc.NowUTC()); err != nil {
-			return nil, err
+			return bindingResult{}, err
 		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE requests SET start_attempts = start_attempts + 1 WHERE request_id = $1", req.ID); err != nil {
-		return nil, err
+		return bindingResult{}, err
 	}
-	return nil, e.startRequestTx(ctx, tx, req.ID, r.ID, []sandrunv1.RequestState{reqQueued}, reqStarting)
+	if err := e.startRequestTx(ctx, tx, req.ID, r.ID, []sandrunv1.RequestState{reqQueued}, reqStarting); err != nil {
+		return bindingResult{}, err
+	}
+	return bindingResult{bound: true}, nil
 }
 
 // requeueTx returns a STARTING request to QUEUED with its original queue
@@ -850,7 +917,7 @@ func (e *Engine) warmPoolRunners(queued []*Request, runners []*Runner) []*Runner
 	var keys []string
 	for _, r := range runners {
 		a := e.adapters[r.Kind]
-		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" {
+		if _, ok := a.(WarmReclaimer); !ok || a.BindsAtDispatch() || r.RequestID != "" || r.surplusRemovalPending {
 			continue
 		}
 		if r.State != runCreating && r.State != runPrep && r.State != runWaiting {

@@ -5,6 +5,7 @@ import { RequestState, RunnerState } from "@delino/sandrun-protos/v1/common_pb";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   WorkService,
+  type WatchQueueResponse,
   WatchQueueResponseSchema,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { MAX_BACKOFF_MS } from "./backoff.ts";
@@ -205,46 +206,52 @@ describe("watchQueue", () => {
     ]);
   });
 
-  test("redacts an echoed normalized token from a terminal stream status", async () => {
-    const server = fakeServer((router) => {
-      router.service(WorkService, {
-        async *watchQueue(_req, ctx) {
-          yield { event: { case: "snapshotComplete", value: {} } };
-          const auth = ctx.requestHeader.get("authorization");
-          throw new ConnectError(
-            `no access with ${auth}`,
-            Code.PermissionDenied,
-            {
-              "x-sandrun-test": "rejected",
-            },
-          );
-        },
+  test.each(["no access", "protocol error: missing EndStreamResponse"])(
+    "stops on a terminal wire status with diagnostic %s",
+    async (diagnostic) => {
+      const server = fakeServer((router) => {
+        router.service(WorkService, {
+          async *watchQueue(_req, ctx) {
+            yield { event: { case: "snapshotComplete", value: {} } };
+            const auth = ctx.requestHeader.get("authorization");
+            throw new ConnectError(
+              `${diagnostic} with ${auth}`,
+              Code.PermissionDenied,
+              {
+                "x-sandrun-test": "rejected",
+              },
+            );
+          },
+        });
       });
-    });
-    const client = new SandRunClient({
-      origin: FAKE_ORIGIN,
-      fetch: server.fetch,
-      token: "secret-access-token\r\n",
-      clock: new RecordingClock(),
-    });
-    const stream = client.watchQueue({ organizationId: ORG });
-    expect((await stream.next()).value).toEqual({
-      kind: WatchQueueEventKind.SnapshotComplete,
-    });
-    const error = (await stream
-      .next()
-      .catch((e: unknown) => e)) as ConnectError;
-    expect(server.calls[0]?.headers.get("authorization")).toBe(
-      "Bearer secret-access-token",
-    );
-    expect(error).toBeInstanceOf(ConnectError);
-    expect(error.code).toBe(Code.PermissionDenied);
-    expect(error.metadata.get("x-sandrun-test")).toBe("rejected");
-    expect(error.message).toBe(
-      "[permission_denied] no access with Bearer [redacted]",
-    );
-    expect(error.rawMessage).toBe("no access with Bearer [redacted]");
-  });
+      const clock = new RecordingClock();
+      const client = new SandRunClient({
+        origin: FAKE_ORIGIN,
+        fetch: server.fetch,
+        token: "secret-access-token\r\n",
+        clock,
+      });
+      const stream = client.watchQueue({ organizationId: ORG });
+      expect((await stream.next()).value).toEqual({
+        kind: WatchQueueEventKind.SnapshotComplete,
+      });
+      const error = (await stream
+        .next()
+        .catch((e: unknown) => e)) as ConnectError;
+      expect(server.calls[0]?.headers.get("authorization")).toBe(
+        "Bearer secret-access-token",
+      );
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(error.metadata.get("x-sandrun-test")).toBe("rejected");
+      expect(error.message).toBe(
+        `[permission_denied] ${diagnostic} with Bearer [redacted]`,
+      );
+      expect(error.rawMessage).toBe(`${diagnostic} with Bearer [redacted]`);
+      expect(server.callsOf("WatchQueue")).toHaveLength(1);
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
 
   test("redacts the retained cause of a stream body read error", async () => {
     const client = new SandRunClient({
@@ -390,58 +397,202 @@ describe("watchQueue", () => {
   const bufferedRequest = create(WatchQueueResponseSchema, {
     event: { case: "request", value: { requestId: "buffered" } },
   });
-  const bufferedSnapshot = create(WatchQueueResponseSchema, {
+  const firstRunner = create(WatchQueueResponseSchema, {
+    event: { case: "runner", value: { runnerId: "first" } },
+  });
+  const firstSnapshot = create(WatchQueueResponseSchema, {
     event: { case: "snapshotComplete", value: {} },
   });
 
-  test.each([
-    ["request", bufferedRequest, "request buffered UNSPECIFIED"],
-    ["snapshot completion", bufferedSnapshot, "snapshot complete"],
-  ] as const)(
-    "closes the stream when a buffered %s arrives after abort",
-    async (_name, bufferedResponse, expected) => {
-      const clock = new RecordingClock();
-      let streams = 0;
-      let closed = 0;
-      const caller: WatchQueueCaller = {
-        async *watchQueue() {
-          streams++;
-          try {
-            yield firstRequest;
-            yield bufferedResponse;
-          } finally {
-            closed++;
-          }
-        },
-      };
+  function recordingCaller(
+    first: WatchQueueResponse,
+    second: () => WatchQueueResponse | Promise<WatchQueueResponse>,
+    onClose?: () => void,
+  ) {
+    const counts = { reads: 0, closes: 0, streams: 0 };
+    const caller: WatchQueueCaller = {
+      watchQueue() {
+        counts.streams++;
+        let reads = 0;
+        return {
+          [Symbol.asyncIterator](): AsyncIterator<WatchQueueResponse> {
+            return {
+              async next() {
+                counts.reads++;
+                switch (reads++) {
+                  case 0:
+                    return { done: false, value: first };
+                  case 1:
+                    return { done: false, value: await second() };
+                  default:
+                    return { done: true, value: undefined };
+                }
+              },
+              async return() {
+                counts.closes++;
+                onClose?.();
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        };
+      },
+    };
+    return { caller, counts };
+  }
 
+  test.each([
+    ["request", firstRequest, "request first UNSPECIFIED"],
+    ["runner", firstRunner, "runner first UNSPECIFIED"],
+    ["snapshot completion", firstSnapshot, "snapshot complete"],
+  ] as const)(
+    "closes the stream without another read when aborted after a %s",
+    async (_name, response, expected) => {
+      const clock = new RecordingClock();
       const abort = new AbortController();
+      const { caller, counts } = recordingCaller(
+        response,
+        () => bufferedRequest,
+      );
       const events = watchQueue(caller, {
         organizationId: ORG,
         signal: abort.signal,
         clock,
       });
-      expect(summarize((await events.next()).value!)).toBe(
-        "request first UNSPECIFIED",
-      );
+      expect(summarize((await events.next()).value!)).toBe(expected);
       abort.abort(new Error("stop the watch"));
       expect(await events.next()).toEqual({ done: true, value: undefined });
-      expect(closed).toBe(1);
-      expect(streams).toBe(1);
+      expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
       expect(clock.sleeps).toEqual([]);
-
-      const live = watchQueue(caller, {
-        organizationId: ORG,
-        signal: new AbortController().signal,
-        clock,
-      });
-      expect(summarize((await live.next()).value!)).toBe(
-        "request first UNSPECIFIED",
-      );
-      expect(summarize((await live.next()).value!)).toBe(expected);
-      await live.return();
     },
   );
+
+  test.each(
+    [
+      { response: firstRequest, kind: WatchQueueEventKind.Request },
+      { response: firstRunner, kind: WatchQueueEventKind.Runner },
+      { response: firstSnapshot, kind: WatchQueueEventKind.SnapshotComplete },
+    ].flatMap((event) => [
+      { ...event, error: new Error("consumer failed"), errorType: "Error" },
+      {
+        ...event,
+        error: new ConnectError("consumer failed", Code.Unavailable),
+        errorType: "ConnectError",
+      },
+    ]),
+  )(
+    "propagates a consumer $errorType at $kind without reconnecting",
+    async ({ response, kind, error }) => {
+      const clock = new RecordingClock();
+      const { caller, counts } = recordingCaller(
+        response,
+        () => bufferedRequest,
+      );
+      const events = watchQueue(caller, { organizationId: ORG, clock });
+
+      expect((await events.next()).value).toMatchObject({ kind });
+      await expect(events.throw(error)).rejects.toBe(error);
+      expect(await events.next()).toEqual({ done: true, value: undefined });
+      expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
+
+  test("rejects with an injected undefined when abort and close failure also occur", async () => {
+    const clock = new RecordingClock();
+    const abort = new AbortController();
+    const { caller, counts } = recordingCaller(
+      firstRequest,
+      () => bufferedRequest,
+      () => {
+        abort.abort();
+        throw new Error("close failed");
+      },
+    );
+    const events = watchQueue(caller, {
+      organizationId: ORG,
+      signal: abort.signal,
+      clock,
+    });
+
+    expect((await events.next()).value).toMatchObject({
+      kind: WatchQueueEventKind.Request,
+    });
+    await expect(events.throw(undefined)).rejects.toBe(undefined);
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(counts).toEqual({ reads: 1, closes: 1, streams: 1 });
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  test("reconnects and reports the upstream error when a read fails", async () => {
+    const clock = new RecordingClock();
+    const error = new ConnectError("upstream unavailable", Code.Unavailable);
+    const { caller, counts } = recordingCaller(firstRequest, () => {
+      throw error;
+    });
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    expect((await events.next()).value).toMatchObject({
+      kind: WatchQueueEventKind.Request,
+    });
+    const gap = (await events.next()).value;
+    expect(gap).toMatchObject({
+      kind: WatchQueueEventKind.Gap,
+      failures: 1,
+      delayMs: 1000,
+    });
+    expect(gap?.kind === WatchQueueEventKind.Gap && gap.cause).toBe(error);
+    expect(clock.sleeps).toEqual([1000]);
+    expect(counts.streams).toBe(1);
+    expect((await events.next()).value).toMatchObject({
+      kind: WatchQueueEventKind.Request,
+    });
+    expect(counts.streams).toBe(2);
+    await events.return();
+  });
+
+  test("reads both responses in order when the signal stays active", async () => {
+    const { caller } = recordingCaller(firstRequest, () => bufferedRequest);
+    const events = watchQueue(caller, {
+      organizationId: ORG,
+      signal: new AbortController().signal,
+      clock: new RecordingClock(),
+    });
+    expect(summarize((await events.next()).value!)).toBe(
+      "request first UNSPECIFIED",
+    );
+    expect(summarize((await events.next()).value!)).toBe(
+      "request buffered UNSPECIFIED",
+    );
+    await events.return();
+  });
+
+  test("discards a response from a read that was pending at abort", async () => {
+    const clock = new RecordingClock();
+    const abort = new AbortController();
+    const readStarted = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<WatchQueueResponse>();
+    const { caller, counts } = recordingCaller(firstRequest, () => {
+      readStarted.resolve();
+      return response.promise;
+    });
+    const events = watchQueue(caller, {
+      organizationId: ORG,
+      signal: abort.signal,
+      clock,
+    });
+    expect(summarize((await events.next()).value!)).toBe(
+      "request first UNSPECIFIED",
+    );
+    const pending = events.next();
+    await readStarted.promise;
+    abort.abort();
+    response.resolve(bufferedRequest);
+
+    expect(await pending).toEqual({ done: true, value: undefined });
+    expect(counts).toEqual({ reads: 2, closes: 1, streams: 1 });
+    expect(clock.sleeps).toEqual([]);
+  });
 
   test("ends without a gap if the signal aborts as the backoff ends", async () => {
     const abort = new AbortController();

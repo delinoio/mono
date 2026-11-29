@@ -8,11 +8,14 @@ package ownsand
 // the tests inspect.
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -109,6 +112,13 @@ type relayAction struct {
 	// abortAfterKeepalives aborts the connection after the accepted
 	// keepalives, without any data.
 	abortAfterKeepalives bool
+	// readAbortGate delays a scripted read abort until the client receives
+	// the sent chunks or the request context ends.
+	readAbortGate <-chan struct{}
+	// execAbortGate delays abortAfter until the SDK receives the output.
+	execAbortGate <-chan struct{}
+	// afterPaused runs after the relay successfully sends a Paused event.
+	afterPaused func()
 }
 
 // p2pAction scripts one data channel request.
@@ -116,8 +126,10 @@ type p2pAction struct {
 	endAfter  int // send a session-end frame after N output events
 	reason    ownsandv1.SessionEndReason
 	failAfter int // close the data channel without a session-end frame
-	// endNow answers an exec request with a session-end frame before any
-	// frame, so the session ends before the agent accepted the request.
+	// frameBeforeEnd adds a frame immediately before endAfter sends the session end.
+	frameBeforeEnd func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
+	// endNow answers an exec or write request with a session-end frame
+	// instead of an operation response.
 	endNow bool
 	// failNow closes the data channel at an exec request without any frame
 	// and without a session-end frame.
@@ -144,6 +156,9 @@ type p2pAction struct {
 	// after the agent served it and before any chunk arrives. The request
 	// gets no further frame.
 	afterReadKeepalive func()
+	// writeReplyGate holds a received write's reply until the gate or the
+	// data channel closes.
+	writeReplyGate <-chan struct{}
 	// raw, when set, answers the request with this frame only.
 	raw func(streamID uint64, sandboxID string) *ownsandv1.DataFrame
 }
@@ -170,6 +185,8 @@ type fakeCP struct {
 
 	beforeGetSandbox func(context.Context) error
 	onExecRequest    func(*ownsandv1.ExecRequest)
+	// onGetSandbox observes the sandbox snapshot with cp.mu held.
+	onGetSandbox func(*ownsandv1.Sandbox)
 
 	mu          sync.Mutex
 	orgID       string
@@ -199,6 +216,9 @@ type fakeCP struct {
 	relayCalls  map[string]int
 	relayLog    []string
 	relayExecs  []*ownsandv1.ExecRequest
+	readOffsets []int64
+
+	relayAttaches []*ownsandv1.AttachExecRequest
 	// heldEnded records when a held (holdOpen or keepalivesOnly) relay
 	// stream ended because the caller cancelled it, and when it began.
 	heldStarts  []time.Time
@@ -209,7 +229,7 @@ type fakeCP struct {
 	iceFail      bool
 	// iceGate and openGate hold every GetIceServers or OpenSession request
 	// until the gate closes or the request context ends. The channel is
-	// created by the test before the first request and never replaced.
+	// configured by the test under cp.mu if requests have already started.
 	iceGate  chan struct{}
 	openGate chan struct{}
 	// gateErr, when set, is the error that a held request returns right
@@ -336,6 +356,12 @@ func (cp *fakeCP) relayCount(method string) int {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	return cp.relayCalls[method]
+}
+
+func (cp *fakeCP) relayReadOffsets() []int64 {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return append([]int64(nil), cp.readOffsets...)
 }
 
 func (cp *fakeCP) authRequests() []*ownsandv1.AuthorizeRelayRequest {
@@ -472,18 +498,17 @@ func (f *fakeSandboxes) CreateSandbox(ctx context.Context, req *connect.Request[
 		panic(http.ErrAbortHandler)
 	}
 	cp.mu.Lock()
-	stall := cp.stallCreates > 0
-	if stall {
+	if cp.stallCreates > 0 {
 		cp.stallCreates--
-	}
-	cp.mu.Unlock()
-	if stall {
+		cp.mu.Unlock()
 		// The response never comes; the request ends when the caller
 		// closes the connection.
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
+	snapshot := proto.CloneOf(sb)
+	cp.mu.Unlock()
+	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: snapshot}), nil
 }
 
 func (f *fakeSandboxes) GetSandbox(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
@@ -498,13 +523,17 @@ func (f *fakeSandboxes) GetSandbox(ctx context.Context, req *connect.Request[own
 	for _, sb := range cp.created {
 		if sb.GetSandboxId() == canonicalFakeID(req.Msg.GetSandboxId()) {
 			sb.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-			return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
+			return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: proto.CloneOf(sb)}), nil
 		}
 	}
 	if canonicalFakeID(req.Msg.GetSandboxId()) != cp.sandboxID {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: f.record()}), nil
+	sb := f.record()
+	if cp.onGetSandbox != nil {
+		cp.onGetSandbox(sb)
+	}
+	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
 }
 
 func (f *fakeSandboxes) PauseSandbox(_ context.Context, _ *connect.Request[ownsandv1.PauseSandboxRequest]) (*connect.Response[ownsandv1.PauseSandboxResponse], error) {
@@ -795,9 +824,20 @@ func (r *relaySender) sendEvent(ev *ownsandv1.ExecEvent) error {
 		return errRotate
 	}
 	switch ev.GetEvent().(type) {
+	case *ownsandv1.ExecEvent_Paused:
+		if r.act.afterPaused != nil {
+			r.act.afterPaused()
+		}
 	case *ownsandv1.ExecEvent_Stdout, *ownsandv1.ExecEvent_Stderr, *ownsandv1.ExecEvent_OutputTruncated:
 		r.outputs++
 		if r.act.abortAfter > 0 && r.outputs >= r.act.abortAfter {
+			if r.act.execAbortGate != nil {
+				select {
+				case <-r.act.execAbortGate:
+				case <-r.ctx.Done():
+					return r.ctx.Err()
+				}
+			}
 			panic(http.ErrAbortHandler)
 		}
 		if r.act.endAfter > 0 && r.outputs >= r.act.endAfter {
@@ -950,6 +990,10 @@ func (f *fakeRelay) Exec(ctx context.Context, req *connect.Request[ownsandv1.Exe
 }
 
 func (f *fakeRelay) AttachExec(ctx context.Context, req *connect.Request[ownsandv1.AttachExecRequest], stream *connect.ServerStream[ownsandv1.AttachExecResponse]) error {
+	cp := f.cp
+	cp.mu.Lock()
+	cp.relayAttaches = append(cp.relayAttaches, proto.Clone(req.Msg).(*ownsandv1.AttachExecRequest))
+	cp.mu.Unlock()
 	req.Msg.SandboxId = canonicalFakeID(req.Msg.GetSandboxId())
 	return f.execLike(ctx, "AttachExec", req.Header(), req.Msg, nil, func(ev *ownsandv1.ExecEvent) error {
 		return stream.Send(&ownsandv1.AttachExecResponse{Event: ev})
@@ -957,6 +1001,11 @@ func (f *fakeRelay) AttachExec(ctx context.Context, req *connect.Request[ownsand
 }
 
 func (f *fakeRelay) ReadFile(ctx context.Context, req *connect.Request[ownsandv1.ReadFileRequest], stream *connect.ServerStream[ownsandv1.ReadFileResponse]) error {
+	cp := f.cp
+	cp.mu.Lock()
+	cp.readOffsets = append(cp.readOffsets, req.Msg.GetOffset())
+	cp.mu.Unlock()
+
 	req.Msg.SandboxId = canonicalFakeID(req.Msg.GetSandboxId())
 	req.Msg.ReadId = canonicalFakeID(req.Msg.GetReadId())
 	g, act, err := f.begin("ReadFile", req.Header(), ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE)
@@ -991,13 +1040,20 @@ func (f *fakeRelay) ReadFile(ctx context.Context, req *connect.Request[ownsandv1
 		}
 	}
 	chunks := 0
-	err = f.cp.agent.serveRead(req.Msg, func(ev *ownsandv1.FileReadEvent) error {
+	err = cp.agent.serveRead(req.Msg, func(ev *ownsandv1.FileReadEvent) error {
 		if err := stream.Send(&ownsandv1.ReadFileResponse{Event: ev}); err != nil {
 			return err
 		}
 		if ev.GetChunk() != nil {
 			chunks++
 			if act.abortAfter > 0 && chunks >= act.abortAfter {
+				if act.readAbortGate != nil {
+					select {
+					case <-act.readAbortGate:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
 				panic(http.ErrAbortHandler)
 			}
 			if act.endAfter > 0 && chunks >= act.endAfter {
@@ -1085,7 +1141,7 @@ type fakeAgent struct {
 	startTime *timestamppb.Timestamp
 	execChunk int
 	files     map[string][]byte
-	reads     map[string][]byte
+	reads     map[string]fakeReadSnapshot
 	writes    map[string]*fakeWrite
 	readChunk int
 
@@ -1099,24 +1155,73 @@ type fakeAgent struct {
 
 	// writeSizeDelta shifts the size in a completed write acknowledgement.
 	writeSizeDelta int64
-	watchers       []chan struct{}
-	writeReqs      []*ownsandv1.WriteFileRequest
-	readReqs       []*ownsandv1.ReadFileRequest
-	execReqs       []*ownsandv1.ExecRequest
+
+	// mutateWriteReply changes the wire reply without changing the stored outcome.
+	mutateWriteReply func(attempt int, res *ownsandv1.WriteFileResponse)
+
+	watchers  []chan struct{}
+	writeReqs []*ownsandv1.WriteFileRequest
+	readReqs  []*ownsandv1.ReadFileRequest
+	execReqs  []*ownsandv1.ExecRequest
+}
+
+type fakeReadSnapshot struct {
+	path string
+	data []byte
 }
 
 type fakeWrite struct {
 	path   string
 	digest []byte
 	data   []byte
-	done   *ownsandv1.WriteFileResponse
+	ranges []ByteRange // Sorted, disjoint ranges of staged bytes.
+	done   *fakeCompletedWrite
+}
+
+type fakeCompletedWrite struct {
+	sizeBytes   int64
+	mode        uint32
+	chunkOffset int64
+	chunkDigest [sha256.Size]byte
+	response    *ownsandv1.WriteFileResponse
+}
+
+func (w *fakeWrite) stageChunk(offset int64, data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	end := offset + int64(len(data))
+	for _, r := range w.ranges {
+		lo, hi := max(offset, r.From), min(end, r.To)
+		if lo < hi && !bytes.Equal(w.data[lo:hi], data[lo-offset:hi-offset]) {
+			return false
+		}
+	}
+	if int64(len(w.data)) < end {
+		w.data = append(w.data, make([]byte, end-int64(len(w.data)))...)
+	}
+	copy(w.data[offset:end], data)
+
+	ranges := append(w.ranges, ByteRange{From: offset, To: end})
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].From < ranges[j].From })
+	merged := ranges[:1]
+	for _, r := range ranges[1:] {
+		last := &merged[len(merged)-1]
+		if r.From <= last.To {
+			last.To = max(last.To, r.To)
+			continue
+		}
+		merged = append(merged, r)
+	}
+	w.ranges = merged
+	return true
 }
 
 func newFakeAgent() *fakeAgent {
 	return &fakeAgent{
 		execs:     map[string]*fakeExec{},
 		files:     map[string][]byte{},
-		reads:     map[string][]byte{},
+		reads:     map[string]fakeReadSnapshot{},
 		writes:    map[string]*fakeWrite{},
 		execChunk: datapath.MaxExecOutputChunkSize,
 		readChunk: datapath.MaxFileChunkSize,
@@ -1249,34 +1354,49 @@ func (a *fakeAgent) readRequests() []*ownsandv1.ReadFileRequest {
 
 func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsandv1.FileReadEvent) error) error {
 	a.recordRead(req)
+	readID, path := req.GetReadId(), req.GetPath()
 	a.mu.Lock()
-	snap, ok := a.reads[req.GetReadId()]
+	snap, ok := a.reads[readID]
 	if !ok {
-		src, exists := a.files[req.GetPath()]
+		src, exists := a.files[path]
 		if !exists {
 			a.mu.Unlock()
 			return connect.NewError(connect.CodeNotFound, errors.New("no such file"))
 		}
-		snap = append([]byte(nil), src...)
-		a.reads[req.GetReadId()] = snap
+		snap = fakeReadSnapshot{path: path, data: append([]byte(nil), src...)}
+		a.reads[readID] = snap
+	} else if path != snap.path {
+		a.mu.Unlock()
+		return connect.NewError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
 	}
 	chunk := a.readChunk
 	endSizeDelta := a.endSizeDelta
 	a.mu.Unlock()
-	for off := req.GetOffset(); off < int64(len(snap)); {
-		end := min(off+int64(chunk), int64(len(snap)))
-		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: off, Data: snap[off:end]}}}); err != nil {
+	data := snap.data
+	for off := req.GetOffset(); off < int64(len(data)); {
+		end := min(off+int64(chunk), int64(len(data)))
+		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: off, Data: data[off:end]}}}); err != nil {
 			return err
 		}
 		off = end
 	}
-	return send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_End{End: &ownsandv1.FileReadEnd{SizeBytes: int64(len(snap)) + endSizeDelta}}})
+	return send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_End{End: &ownsandv1.FileReadEnd{SizeBytes: int64(len(data)) + endSizeDelta}}})
 }
 
 func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.writeReqs = append(a.writeReqs, proto.Clone(req).(*ownsandv1.WriteFileRequest))
+	res, err := a.applyWrite(req, grantDigest)
+	if err == nil && a.mutateWriteReply != nil {
+		res = proto.CloneOf(res)
+		a.mutateWriteReply(len(a.writeReqs), res)
+	}
+	return res, err
+}
+
+// applyWrite updates an operation under a.mu.
+func (a *fakeAgent) applyWrite(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
 	w := a.writes[req.GetWriteId()]
 	if w == nil {
 		if req.GetPath() == "" {
@@ -1288,22 +1408,34 @@ func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (
 	if grantDigest != nil && !relaybinding.Equal(grantDigest, w.digest) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("digest mismatch"))
 	}
-	if w.done != nil {
-		return w.done, nil
+	finish := req.GetFinish()
+	if done := w.done; done != nil {
+		if finish == nil || finish.GetSizeBytes() != done.sizeBytes || finish.GetMode() != done.mode ||
+			req.GetOffset() != done.chunkOffset || sha256.Sum256(req.GetData()) != done.chunkDigest {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("write already finished with different finish fields"))
+		}
+		return done.response, nil
 	}
-	end := req.GetOffset() + int64(len(req.GetData()))
-	if int64(len(w.data)) < end {
-		w.data = append(w.data, make([]byte, end-int64(len(w.data)))...)
+	if !w.stageChunk(req.GetOffset(), req.GetData()) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("chunk overlaps written bytes with different content"))
 	}
-	copy(w.data[req.GetOffset():], req.GetData())
 	res := &ownsandv1.WriteFileResponse{WriteId: req.GetWriteId(), Offset: req.GetOffset(), Length: int64(len(req.GetData()))}
-	if fin := req.GetFinish(); fin != nil {
-		if fin.GetSizeBytes() != int64(len(w.data)) {
+	if finish != nil {
+		size := finish.GetSizeBytes()
+		covered := (size == 0 && len(w.ranges) == 0) ||
+			(len(w.ranges) == 1 && w.ranges[0] == (ByteRange{From: 0, To: size}))
+		if !covered {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("ranges do not cover the size"))
 		}
 		a.files[w.path] = append([]byte(nil), w.data...)
-		res.Finished, res.SizeBytes = true, fin.GetSizeBytes()+a.writeSizeDelta
-		w.done = res
+		res.Finished, res.SizeBytes = true, finish.GetSizeBytes()+a.writeSizeDelta
+		w.done = &fakeCompletedWrite{
+			sizeBytes:   finish.GetSizeBytes(),
+			mode:        finish.GetMode(),
+			chunkOffset: req.GetOffset(),
+			chunkDigest: sha256.Sum256(req.GetData()),
+			response:    res,
+		}
 	}
 	return res, nil
 }
@@ -1410,6 +1542,11 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		case *ownsandv1.ExecEvent_Stdout, *ownsandv1.ExecEvent_Stderr:
 			outputs++
 			if act.endAfter > 0 && outputs >= act.endAfter {
+				if act.frameBeforeEnd != nil {
+					if err := s.send(act.frameBeforeEnd(id, s.sandboxID)); err != nil {
+						return err
+					}
+				}
 				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 				time.Sleep(20 * time.Millisecond)
 				_ = s.pc.Close()
@@ -1500,6 +1637,17 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		res, err := cp.agent.write(f.GetFileWriteChunk(), nil)
 		if err != nil {
 			errFrame(err)
+			return
+		}
+		if act.writeReplyGate != nil {
+			select {
+			case <-act.writeReplyGate:
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		if act.endNow {
+			_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 			return
 		}
 		_ = s.send(frame(res))

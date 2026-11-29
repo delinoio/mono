@@ -270,7 +270,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 	var status billing.OrganizationStatus
 	var created bool
 	audit := &auditLog{}
-	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
+	err = h.billing.InObservedTx(ctx, func(tx pgx.Tx, observations *billing.TxObservations) error {
 		account, err = loadAccess(ctx, tx, accountID, userID, lockAccount)
 		if err != nil {
 			return err
@@ -284,7 +284,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 		}
 		// The status of a new link, or a suspension of an existing link
 		// that became due, is recorded before the response reads it.
-		if err := h.billing.SyncStatuses(ctx, tx, accountID); err != nil {
+		if err := h.billing.SyncStatuses(ctx, tx, observations, accountID); err != nil {
 			return err
 		}
 		st, ok, err := billing.CurrentStatus(ctx, tx, service, orgID)
@@ -438,7 +438,7 @@ func (h *UsageHandler) UnlinkOrganization(ctx context.Context, req *connect.Requ
 }
 
 // ListManageableBillingAccounts lists the billing accounts in which the user
-// is owner or admin, by billing account ID.
+// is owner or admin, by creation time and then billing account ID.
 func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *connect.Request[accountsv1.ListManageableBillingAccountsRequest]) (*connect.Response[accountsv1.ListManageableBillingAccountsResponse], error) {
 	const rpc = "ListManageableBillingAccounts"
 	userID, err := userIDField(req.Msg.GetUserId())
@@ -453,21 +453,33 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	if err != nil {
 		return nil, err
 	}
-	after := "00000000-0000-0000-0000-000000000000"
 	if tok.After != "" {
-		if after, err = normalizeID("page_token", tok.After); err != nil {
+		if tok.After, err = normalizeID("page_token", tok.After); err != nil {
 			return nil, invalidArgument("page_token is not valid for this request")
 		}
 	}
 	if _, err := h.usageClient(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := h.db.Pool.Query(ctx, `SELECT a.billing_account_id::text, a.name, a.create_time, a.balance_usd_micros, m.role
+	const manageableAccounts = `SELECT a.billing_account_id::text, a.name, a.create_time, a.balance_usd_micros, m.role
 		FROM billing_account_members m
 		JOIN billing_accounts a ON a.billing_account_id = m.billing_account_id
-		WHERE m.user_id = $1 AND m.role IN ('owner', 'admin') AND a.delete_time IS NULL AND a.billing_account_id > $2
-		ORDER BY a.billing_account_id
-		LIMIT $3`, userID, after, size+1)
+		WHERE m.user_id = $1 AND m.role IN ('owner', 'admin') AND a.delete_time IS NULL`
+	const timeOrder = ` ORDER BY a.create_time, a.billing_account_id LIMIT $2`
+	legacy := tok.After != "" && tok.AfterTime == 0
+	var rows pgx.Rows
+	switch {
+	case tok.After == "":
+		rows, err = h.db.Pool.Query(ctx, manageableAccounts+timeOrder, userID, size+1)
+	case legacy:
+		// An ID-only token resumes the order used by the previous release.
+		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
+			AND a.billing_account_id > $3 ORDER BY a.billing_account_id LIMIT $2`, userID, size+1, tok.After)
+	default:
+		rows, err = h.db.Pool.Query(ctx, manageableAccounts+`
+			AND (a.create_time, a.billing_account_id) > ($3, $4::uuid)`+timeOrder,
+			userID, size+1, time.UnixMicro(tok.AfterTime).UTC(), tok.After)
+	}
 	if err != nil {
 		return nil, h.internal(ctx, "list_manageable_billing_accounts", err)
 	}
@@ -484,7 +496,12 @@ func (h *UsageHandler) ListManageableBillingAccounts(ctx context.Context, req *c
 	resp := &accountsv1.ListManageableBillingAccountsResponse{}
 	if len(accounts) > size {
 		accounts = accounts[:size]
-		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: userID, After: accounts[size-1].ID})
+		last := accounts[size-1]
+		next := pageToken{RPC: rpc, Scope: userID, After: last.ID}
+		if !legacy {
+			next.AfterTime = last.CreateTime.UnixMicro()
+		}
+		resp.NextPageToken = encodePageToken(next)
 	}
 	for _, a := range accounts {
 		resp.BillingAccounts = append(resp.BillingAccounts, a.proto())
@@ -585,10 +602,7 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}
-	if err := h.billing.SuspendDue(ctx, billing.SuspendFilter{BillingAccountIDs: []string{accountID}}); err != nil {
-		return nil, h.internal(ctx, "list_linked_organizations", err)
-	}
-	statuses, err := billing.LinkedOrganizations(ctx, h.db.Pool, accountID, afterTime, afterID, tok.After != "", size+1)
+	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1)
 	if err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}

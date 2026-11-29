@@ -61,6 +61,7 @@ const (
 	algorithm     = "AWS4-HMAC-SHA256"
 	unsignedBody  = "UNSIGNED-PAYLOAD"
 	amzDateFormat = "20060102T150405Z"
+	minPresignTTL = time.Second
 	maxPresignTTL = 7 * 24 * time.Hour
 )
 
@@ -152,7 +153,7 @@ func (r *R2) objectURL(key string) (*url.URL, error) {
 // X-Amz-Date and X-Amz-Expires values, so it matches what the storage service
 // enforces even when the clock has a fractional second.
 func (r *R2) presign(method, key string, ttl time.Duration, now time.Time) (string, time.Time, error) {
-	if ttl <= 0 || ttl > maxPresignTTL {
+	if ttl < minPresignTTL || ttl > maxPresignTTL {
 		return "", time.Time{}, errors.New("objectstore: invalid signed URL lifetime")
 	}
 	u, err := r.objectURL(key)
@@ -223,7 +224,7 @@ type listResult struct {
 	XMLName  xml.Name `xml:"ListBucketResult"`
 	Contents []struct {
 		Key  string `xml:"Key"`
-		Size int64  `xml:"Size"`
+		Size *int64 `xml:"Size"`
 	} `xml:"Contents"`
 	IsTruncated           bool   `xml:"IsTruncated"`
 	NextContinuationToken string `xml:"NextContinuationToken"`
@@ -263,7 +264,10 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 			return nil, err
 		}
 		for _, obj := range list.Contents {
-			objects = append(objects, Object{Key: obj.Key, Size: obj.Size})
+			if obj.Size == nil {
+				return nil, errors.New("objectstore: listed object missing Size")
+			}
+			objects = append(objects, Object{Key: obj.Key, Size: *obj.Size})
 		}
 		if !list.IsTruncated {
 			return objects, nil

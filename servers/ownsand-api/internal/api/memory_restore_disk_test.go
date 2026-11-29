@@ -12,12 +12,10 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// TestMemoryRestoreNeedsSnapshotDiskSize checks that the persisted disk size
-// of a snapshot reaches placement for a snapshot source and a template
-// source: a create with the same vCPUs, memory, network mode and disk size
-// may restore the memory state, a create with a larger disk may not (the agent
-// boots such a sandbox cold), and a create with a smaller disk stays an
-// invalid argument.
+// TestMemoryRestoreNeedsSnapshotDiskSize checks memory-restore permission for
+// snapshot and template sources. Equal resources permit an attempt, a larger
+// disk denies permission, and a smaller disk is invalid. The default fake
+// agent reports a cold boot for both accepted disk sizes.
 func TestMemoryRestoreNeedsSnapshotDiskSize(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -47,29 +45,30 @@ func TestMemoryRestoreNeedsSnapshotDiskSize(t *testing.T) {
 		"snapshot": {Source: &ownsandv1.SandboxSource_SnapshotId{SnapshotId: snapID}},
 		"template": {Source: &ownsandv1.SandboxSource_TemplateId{TemplateId: tmpl.Msg.GetTemplate().GetTemplateId()}},
 	}
-	// createFrom returns whether the create command allows a memory restore.
-	createFrom := func(source *ownsandv1.SandboxSource, diskGiB int64) bool {
+	checkCreate := func(name string, source *ownsandv1.SandboxSource, diskGiB int64, wantMemoryRestore bool) {
 		t.Helper()
 		req := createReq(org.ID)
 		req.Source = source
 		req.Resources.DiskGib = diskGiB
 		resp, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 		if err != nil {
-			t.Fatalf("create with disk %d: %v", diskGiB, err)
+			t.Fatalf("%s: create with disk %d GiB: %v", name, diskGiB, err)
 		}
 		id := resp.Msg.GetSandbox().GetSandboxId()
 		cmd := agent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
 			return e.GetCommand().GetCreateSandbox().GetSandboxId() == id
 		}).GetCommand().GetCreateSandbox()
-		return cmd.GetMemoryRestoreAllowed()
+		if got := cmd.GetMemoryRestoreAllowed(); got != wantMemoryRestore {
+			t.Errorf("%s: memory restore allowed with disk %d GiB = %t, want %t", name, diskGiB, got, wantMemoryRestore)
+		}
+		sb := waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		if got, want := sb.GetRestorePath(), ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT; got != want {
+			t.Errorf("%s: restore path with disk %d GiB = %v, want %v", name, diskGiB, got, want)
+		}
 	}
 	for name, source := range sources {
-		if !createFrom(source, 10) {
-			t.Fatalf("%s: equal resources did not allow the memory restore", name)
-		}
-		if createFrom(source, 20) {
-			t.Fatalf("%s: a larger disk allowed the memory restore", name)
-		}
+		checkCreate(name, source, 10, true)
+		checkCreate(name, source, 20, false)
 		req := createReq(org.ID)
 		req.Source = source
 		req.Resources.DiskGib = 5

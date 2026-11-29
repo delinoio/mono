@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
+import { Code } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { ActivityRegistry } from "../connection.ts";
 import { VirtualClock } from "../testing/virtual-clock.ts";
-import type { OperationContext } from "./context.ts";
+import { type OperationContext, Timing } from "./context.ts";
+import { RecoveryWindow } from "./recovery.ts";
 import {
+  AcceptanceDeadlineError,
   AttemptDeadlineError,
   ConsumerHold,
   relayCallWithDeadline,
@@ -24,6 +27,64 @@ const count = (signal: AbortSignal) =>
   getEventListeners(signal, "abort").length;
 
 describe("relayCallWithDeadline caller signal listeners", () => {
+  test.each([
+    { elapsed: 329_999, canceled: false },
+    { elapsed: 330_000, canceled: false },
+    { elapsed: 330_001, canceled: false },
+    { elapsed: 330_000, canceled: true },
+  ])(
+    "handles a fulfilled call at $elapsed ms (canceled: $canceled)",
+    async ({ elapsed, canceled }) => {
+      const { clock, ctx: baseContext } = setup();
+      const caller = new AbortController();
+      const reason = new Error("caller stop");
+      const reply = Promise.withResolvers<string>();
+      let now = 0;
+      // Move the monotonic clock independently of the pending timer.
+      let timerSignal: AbortSignal | undefined;
+      const ctx: OperationContext = {
+        ...baseContext,
+        clock: {
+          now: () => now,
+          wallNow: () => clock.wallNow(),
+          sleep(ms, signal) {
+            timerSignal = signal;
+            return clock.sleep(ms, signal);
+          },
+        },
+      };
+      let attemptSignal: AbortSignal | undefined;
+      const result = relayCallWithDeadline(
+        ctx,
+        "g",
+        caller.signal,
+        Timing.writeAttemptDeadlineMs,
+        ({ signal }) => {
+          attemptSignal = signal;
+          return reply.promise;
+        },
+      );
+      now = elapsed;
+      if (canceled) caller.abort(reason);
+      expect(timerSignal?.aborted).toBe(false);
+      reply.resolve("acknowledged");
+
+      if (canceled) {
+        await expect(result).rejects.toBe(reason);
+        expect(attemptSignal?.reason).toBe(reason);
+      } else if (elapsed >= Timing.writeAttemptDeadlineMs) {
+        await expect(result).rejects.toBeInstanceOf(AttemptDeadlineError);
+        expect(attemptSignal?.reason).toBeInstanceOf(AttemptDeadlineError);
+      } else {
+        await expect(result).resolves.toBe("acknowledged");
+        expect(attemptSignal?.aborted).toBe(false);
+      }
+      expect(timerSignal?.aborted).toBe(true);
+      expect(count(timerSignal!)).toBe(0);
+      expect(count(caller.signal)).toBe(0);
+    },
+  );
+
   test("leaves no listener after 12 sequential calls", async () => {
     const { ctx } = setup();
     const caller = new AbortController();
@@ -104,6 +165,73 @@ describe("relayCallWithDeadline caller signal listeners", () => {
     await relayCallWithDeadline(ctx, "g", caller.signal, 1000, async () => 1);
     expect(() => caller.abort(new Error("late"))).not.toThrow();
   });
+});
+
+describe("watchedRelayStream acceptance deadline", () => {
+  test.each([
+    { elapsed: 59_999, canceled: false },
+    { elapsed: 60_000, canceled: false },
+    { elapsed: 60_001, canceled: false },
+    { elapsed: 60_000, canceled: true },
+  ])(
+    "handles acceptance at $elapsed ms before timer dispatch (canceled: $canceled)",
+    async ({ elapsed, canceled }) => {
+      const { clock, ctx } = setup();
+      let now = 0;
+      const clockWithoutTimerDispatch = {
+        now: () => now,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms: number, signal?: AbortSignal) => clock.sleep(ms, signal),
+      };
+      const window = new RecoveryWindow(clockWithoutTimerDispatch);
+      window.fail();
+      const caller = new AbortController();
+      const reason = new Error("caller stop");
+      const reply = Promise.withResolvers<string>();
+      let callSignal: AbortSignal | undefined;
+      let acceptedChecks = 0;
+      const stream = watchedRelayStream(
+        { ...ctx, clock: clockWithoutTimerDispatch },
+        "g",
+        caller.signal,
+        async function* ({ signal }) {
+          callSignal = signal;
+          yield await reply.promise;
+          yield "data";
+        },
+        {
+          window,
+          isAccepted(value) {
+            acceptedChecks++;
+            return value === "accepted";
+          },
+        },
+      );
+      const first = stream.next();
+      now = elapsed;
+      if (canceled) caller.abort(reason);
+      expect(clock.now()).toBe(0);
+      reply.resolve("accepted");
+
+      if (canceled) {
+        await expect(first).rejects.toBe(reason);
+        expect(callSignal?.reason).toBe(reason);
+      } else if (elapsed >= Timing.recoveryWindowMs) {
+        const error = await first.catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(AcceptanceDeadlineError);
+        expect(error).toMatchObject({ code: Code.Unavailable });
+        expect(callSignal?.reason).toBe(error);
+      } else {
+        await expect(first).resolves.toMatchObject({ value: "accepted" });
+        now = Timing.recoveryWindowMs + 1;
+        await expect(stream.next()).resolves.toMatchObject({ value: "data" });
+        expect(callSignal?.aborted).toBe(false);
+      }
+      await expect(stream.next()).resolves.toMatchObject({ done: true });
+      expect(acceptedChecks).toBe(1);
+      expect(count(caller.signal)).toBe(0);
+    },
+  );
 });
 
 describe("watchedRelayStream caller signal listeners", () => {

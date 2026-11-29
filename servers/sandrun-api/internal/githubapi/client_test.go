@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,6 +83,47 @@ func TestInstallationSuspendedUsesAppJWT(t *testing.T) {
 	}
 	if got := f.Calls("create_installation_token"); got != 0 {
 		t.Fatalf("installation token requests = %d, want 0", got)
+	}
+}
+
+func TestInstallationSuspensionInAppAndUserResponses(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.FixedZone("UTC+09", 9*60*60))
+	clock := func() time.Time { return now }
+	f := githubfake.New(clock)
+	t.Cleanup(f.Server.Close)
+	c := githubapi.New(f.Config(), f.Server.Client(), slog.New(slog.DiscardHandler), clock)
+
+	f.AddInstallation(501, "acme", "Organization", "octo")
+	f.AddInstallation(502, "private", "Organization", "someone")
+	f.SetSuspended(502, true)
+	f.AddCode("suspension-test-code", "octo")
+	token, err := c.ExchangeCode(t.Context(), "suspension-test-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, suspended := range []bool{false, true, false} {
+		f.SetSuspended(501, suspended)
+		got, err := c.InstallationSuspended(t.Context(), 501)
+		if err != nil || got != suspended {
+			t.Fatalf("app lookup suspended = %v, error = %v, want %v", got, err, suspended)
+		}
+		list, err := c.UserInstallations(t.Context(), token)
+		if err != nil || len(list) != 1 || list[0].ID != 501 {
+			t.Fatalf("user installations = %v, error = %v, want only installation 501", list, err)
+		}
+		stamp := list[0].SuspendedAt
+		if suspended {
+			if stamp == nil {
+				t.Fatal("suspended user installation has no suspended_at timestamp")
+			}
+			if want := now.UTC().Format(time.RFC3339); *stamp != want {
+				t.Fatalf("user installation suspended_at = %q, want %q", *stamp, want)
+			}
+		} else if stamp != nil {
+			t.Fatalf("active user installation suspended_at = %q, want nil", *stamp)
+		}
 	}
 }
 
@@ -228,8 +270,8 @@ func TestRunners(t *testing.T) {
 	if err != nil || found == nil || found.ID != jit.Runner.ID {
 		t.Fatalf("find = %v, %v", found, err)
 	}
-	if found, _ := c.FindRunner(ctx, 1, "acme", "sandrun-r2"); found != nil {
-		t.Fatal("found a missing runner")
+	if found, err := c.FindRunner(ctx, 1, "acme", "sandrun-r2"); err != nil || found != nil {
+		t.Fatalf("find sandrun-r2: runner = %v, error = %v, want both nil", found, err)
 	}
 	f.SetBusy("sandrun-r1", true)
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerRefused) {
@@ -247,6 +289,107 @@ func TestRunners(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"status":409`) || !strings.Contains(logs.String(), `"status":422`) {
 		t.Fatalf("errors not logged with their status: %s", logs.String())
+	}
+}
+
+func TestFakeJITRunnerNamesAreScopedToOrganization(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const alphaID, betaID, name = 10, 20, "named-runner"
+	f.AddInstallation(alphaID, "alpha", "Organization")
+	f.AddInstallation(betaID, "beta", "Organization")
+	ctx := t.Context()
+	labels := []string{"fixture-label"}
+
+	register := func(installationID int64, org string) int64 {
+		t.Helper()
+		jit, err := c.GenerateJITConfig(ctx, installationID, org, name, 1, labels)
+		if err != nil {
+			t.Fatalf("register %q in %s: %v", name, org, err)
+		}
+		return jit.Runner.ID
+	}
+	checkRunner := func(installationID int64, org string, wantID int64) {
+		t.Helper()
+		runner, err := c.FindRunner(ctx, installationID, org, name)
+		if err != nil {
+			t.Fatalf("find %q in %s: %v", name, org, err)
+		}
+		if wantID == 0 {
+			if runner != nil {
+				t.Fatalf("find %q in %s: got runner ID %d, want no runner", name, org, runner.ID)
+			}
+			return
+		}
+		if runner == nil || runner.ID != wantID {
+			t.Fatalf("find %q in %s: got %v, want runner ID %d", name, org, runner, wantID)
+		}
+	}
+
+	alphaRunnerID := register(alphaID, "alpha")
+	checkRunner(betaID, "beta", 0)
+	betaRunnerID := register(betaID, "beta")
+	if alphaRunnerID == 0 || betaRunnerID == 0 || alphaRunnerID == betaRunnerID {
+		t.Fatalf("alpha runner ID = %d, beta runner ID = %d, want distinct nonzero IDs", alphaRunnerID, betaRunnerID)
+	}
+	checkRunner(alphaID, "alpha", alphaRunnerID)
+	checkRunner(betaID, "beta", betaRunnerID)
+
+	if _, err := c.GenerateJITConfig(ctx, betaID, "BETA", name, 7, labels); !errors.Is(err, githubapi.ErrRunnerNameTaken) {
+		t.Fatalf("register duplicate name in BETA group 7: got %v, want ErrRunnerNameTaken", err)
+	}
+	if err := c.DeleteRunner(ctx, alphaID, "alpha", alphaRunnerID); err != nil {
+		t.Fatalf("delete alpha runner: %v", err)
+	}
+	checkRunner(alphaID, "alpha", 0)
+	checkRunner(betaID, "beta", betaRunnerID)
+}
+
+func TestFakeRunnerSnapshotsIsolateLabels(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+
+	const name = "snapshot-runner"
+	wantLabels := []string{"self-hosted", "fixture-label"}
+	first, err := c.GenerateJITConfig(t.Context(), 1, "acme", name, 1, wantLabels[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.GenerateJITConfig(t.Context(), 1, "acme", "snapshot-runner-second", 1, wantLabels[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkLabels := func(source string, labels []string) {
+		t.Helper()
+		if !slices.Equal(labels, wantLabels) {
+			t.Errorf("%s labels = %q, want %q", source, labels, wantLabels)
+		}
+	}
+	firstList, secondList := f.Runners(), f.Runners()
+	if len(firstList) != 2 || len(secondList) != 2 {
+		t.Fatalf("Runners returned %d and %d runners, want 2 each", len(firstList), len(secondList))
+	}
+	if firstList[0].ID != first.Runner.ID || firstList[1].ID != second.Runner.ID {
+		t.Fatalf("Runners IDs = [%d %d], want [%d %d]", firstList[0].ID, firstList[1].ID, first.Runner.ID, second.Runner.ID)
+	}
+	if !slices.Equal(firstList[0].Labels, wantLabels) {
+		t.Fatalf("initial labels = %q, want %q", firstList[0].Labels, wantLabels)
+	}
+	firstList[0].Labels[1] = "edited-list-result"
+	checkLabels("second list", secondList[0].Labels)
+	named, ok := f.RunnerByName(name)
+	if !ok || len(named.Labels) != len(wantLabels) {
+		t.Fatalf("lookup %q found = %t, labels = %q, want a runner with %d labels", name, ok, named.Labels, len(wantLabels))
+	}
+	checkLabels("name lookup", named.Labels)
+
+	named.Labels[1] = "edited-name-result"
+	checkLabels("second list after editing name lookup", secondList[0].Labels)
+	checkLabels("fresh list", f.Runners()[0].Labels)
+	if _, ok := f.RunnerByName("missing-runner"); ok {
+		t.Error("RunnerByName found an unregistered runner")
 	}
 }
 

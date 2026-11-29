@@ -57,6 +57,7 @@ import {
   SandboxEndReason,
   SandboxRestorePath,
   SandboxState,
+  SandboxStateSchema,
   SnapshotExportState,
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
@@ -85,6 +86,7 @@ import {
   type CreateSandboxRequest,
   type Sandbox,
   CreateSandboxRequestSchema,
+  type Placement,
   SandboxSchema,
   type SandboxSource,
   SandboxService,
@@ -201,9 +203,11 @@ const DEFAULT_BILLING: Readonly<Record<string, MockBillingState>> = {
 };
 
 const HOUR = 3600;
+const SEEDED_MEMBERSHIP_AGE_SECONDS = 30 * 24 * HOUR;
 const NANOS_PER_SECOND = 1_000_000_000n;
 const MAX_ENROLLMENT_TTL_NANOS = BigInt(24 * HOUR) * NANOS_PER_SECOND;
 const MAX_TTL_NANOS = BigInt(MAX_TTL_SECONDS) * NANOS_PER_SECOND;
+const MAX_PINNED_VERSION_BYTES = 64;
 const DAY_MS = 24 * HOUR * 1000;
 /** A non-paying organization becomes suspended 3 days after its block. */
 const SUSPEND_AFTER_MS = 3 * DAY_MS;
@@ -348,6 +352,7 @@ function newMembership(
   userId: string,
   role: Role,
   displayName: string,
+  joinTime: Timestamp,
 ): Membership {
   return {
     membershipId: newMockId(),
@@ -356,7 +361,7 @@ function newMembership(
       userId,
       role,
       displayName,
-      joinTime: ts(-30 * 24 * HOUR),
+      joinTime,
     }),
   };
 }
@@ -394,9 +399,27 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
   const orgs = new Map<string, OrgState>();
   const acme = emptyOrg(MOCK_IDS.acme, "Acme Robotics");
   acme.members.push(
-    newMembership(MOCK_IDS.acme, MOCK_USER, Role.OWNER, "Mina Kim"),
-    newMembership(MOCK_IDS.acme, "user-admin-jun", Role.ADMIN, "Jun Park"),
-    newMembership(MOCK_IDS.acme, "user-member-ada", Role.MEMBER, ""),
+    newMembership(
+      MOCK_IDS.acme,
+      MOCK_USER,
+      Role.OWNER,
+      "Mina Kim",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
+    newMembership(
+      MOCK_IDS.acme,
+      "user-admin-jun",
+      Role.ADMIN,
+      "Jun Park",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
+    newMembership(
+      MOCK_IDS.acme,
+      "user-member-ada",
+      Role.MEMBER,
+      "",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   acme.invitations.push({
     invitation: create(InvitationSchema, {
@@ -583,8 +606,15 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       "user-owner-lee",
       Role.OWNER,
       "Seo-yeon Lee",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
     ),
-    newMembership(MOCK_IDS.northwind, MOCK_USER, Role.MEMBER, "Mina Kim"),
+    newMembership(
+      MOCK_IDS.northwind,
+      MOCK_USER,
+      Role.MEMBER,
+      "Mina Kim",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   if (northwindReadySnapshot) {
     northwind.snapshots.push(
@@ -599,7 +629,13 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
 
   const contoso = emptyOrg(MOCK_IDS.contoso, "Contoso Research");
   contoso.members.push(
-    newMembership(MOCK_IDS.contoso, "user-owner-ray", Role.OWNER, "Ray Choi"),
+    newMembership(
+      MOCK_IDS.contoso,
+      "user-owner-ray",
+      Role.OWNER,
+      "Ray Choi",
+      ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
+    ),
   );
   contoso.invitations.push({
     invitation: create(InvitationSchema, {
@@ -701,8 +737,20 @@ type ResolvedSandboxSource = {
 
 function placementMismatch(
   device: Device,
+  placement: Placement | undefined,
   source: ResolvedSandboxSource,
 ): string | undefined {
+  const { hostOs, arch } = placement ?? {};
+  if (
+    hostOs !== undefined &&
+    hostOs !== HostOs.UNSPECIFIED &&
+    device.hostOs !== hostOs
+  ) {
+    return "host OS does not match";
+  }
+  if (arch !== undefined && arch !== Arch.UNSPECIFIED && device.arch !== arch) {
+    return "architecture does not match";
+  }
   const caps = device.capabilities;
   const { guestOs, baseImage, snapshot } = source;
   if (
@@ -750,17 +798,39 @@ function canonicalizeCreateSandbox(
   });
 }
 
-/** An explicit device is exclusive and its permanent rules precede availability. */
+/**
+ * An explicit device is exclusive and its permanent rules precede availability.
+ * Automatic placement uses the first compatible online device in fixture order.
+ * A compatible offline device makes a failed automatic placement retryable.
+ */
 function placeSandbox(
   devices: Device[],
-  deviceId: string | undefined,
+  placement: Placement | undefined,
   source: ResolvedSandboxSource,
-): Device | undefined {
+): Device {
+  const deviceId = placement?.deviceId;
   if (deviceId === undefined || deviceId === "") {
-    return devices.find(
+    const online = devices.find(
       (d) =>
         d.state === DeviceState.ONLINE &&
-        placementMismatch(d, source) === undefined,
+        placementMismatch(d, placement, source) === undefined,
+    );
+    if (online !== undefined) return online;
+    if (
+      devices.some(
+        (d) =>
+          d.state === DeviceState.OFFLINE &&
+          placementMismatch(d, placement, source) === undefined,
+      )
+    ) {
+      throw new ConnectError(
+        "a compatible device is offline",
+        Code.Unavailable,
+      );
+    }
+    throw new ConnectError(
+      "no device can run this sandbox",
+      Code.FailedPrecondition,
     );
   }
   const device = devices.find(
@@ -769,7 +839,7 @@ function placeSandbox(
   if (device === undefined) {
     throw new ConnectError("device not found", Code.NotFound);
   }
-  const mismatch = placementMismatch(device, source);
+  const mismatch = placementMismatch(device, placement, source);
   if (mismatch !== undefined) {
     throw new ConnectError(mismatch, Code.FailedPrecondition);
   }
@@ -905,6 +975,7 @@ export function createMockTransport(
           `user-extra-${number}`,
           Role.MEMBER,
           `Fixture member ${number}`,
+          ts(-SEEDED_MEMBERSHIP_AGE_SECONDS),
         ),
       );
     }
@@ -1196,7 +1267,9 @@ export function createMockTransport(
           throw new ConnectError("name is required", Code.InvalidArgument);
         const id = newMockId();
         const org = emptyOrg(id, name);
-        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
+        org.members.push(
+          newMembership(id, userId, Role.OWNER, "Mina Kim", ts()),
+        );
         orgs.set(id, org);
         return { organization: withRole(org.organization, Role.OWNER) };
       },
@@ -1318,8 +1391,9 @@ export function createMockTransport(
           // Like the control plane, an invitation at or after its expiry is
           // indistinguishable from an unknown secret, and the check runs
           // before the membership check.
+          const acceptedAt = now();
           const { expireTime } = entry.invitation;
-          if (expireTime !== undefined && now() >= timestampMs(expireTime))
+          if (expireTime !== undefined && acceptedAt >= timestampMs(expireTime))
             continue;
           if (org.members.some(({ member }) => member.userId === userId)) {
             throw new ConnectError(
@@ -1333,6 +1407,7 @@ export function createMockTransport(
             userId,
             entry.invitation.role,
             "Mina Kim",
+            timestampFromMs(acceptedAt),
           );
           org.members.push(row);
           return {
@@ -1578,6 +1653,7 @@ export function createMockTransport(
             s.state !== SandboxState.DELETED
           ) {
             s.state = SandboxState.DELETED;
+            delete s.lastKnownState;
             s.endReason = SandboxEndReason.DEVICE_REMOVED;
             s.endTime = endTime;
           }
@@ -1612,7 +1688,9 @@ export function createMockTransport(
         if (
           req.mode === AgentVersionPolicyMode.PIN &&
           (req.pinnedVersion.trim() === "" ||
-            /[ \t\r\n]/.test(req.pinnedVersion))
+            /[ \t\r\n]/.test(req.pinnedVersion) ||
+            new TextEncoder().encode(req.pinnedVersion).byteLength >
+              MAX_PINNED_VERSION_BYTES)
         ) {
           throw new ConnectError(
             "invalid pinned_version: a version is required for PIN",
@@ -1735,17 +1813,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        const device = placeSandbox(
-          org.devices,
-          req.placement?.deviceId,
-          source,
-        );
-        if (device === undefined) {
-          throw new ConnectError(
-            "no device can run this sandbox",
-            Code.FailedPrecondition,
-          );
-        }
+        const device = placeSandbox(org.devices, req.placement, source);
         const createTime = timestampFromMs(nowMs);
         const sandbox = create(SandboxSchema, {
           sandboxId: newMockId(),
@@ -1781,13 +1849,22 @@ export function createMockTransport(
       },
       listSandboxes(req) {
         const { org } = membership(req.organizationId);
+        const { state } = req;
+        if (
+          state !== undefined &&
+          (state === SandboxState.UNSPECIFIED ||
+            !SandboxStateSchema.values.some((value) => value.number === state))
+        ) {
+          throw new ConnectError(
+            "invalid state: must be a sandbox state",
+            Code.InvalidArgument,
+          );
+        }
         const ended = (s: Sandbox) =>
           s.state === SandboxState.DELETED || s.state === SandboxState.FAILED;
         const filtered = org.sandboxes
-          .filter(
-            (s) => req.includeEnded || req.state !== undefined || !ended(s),
-          )
-          .filter((s) => req.state === undefined || s.state === req.state)
+          .filter((s) => req.includeEnded || state !== undefined || !ended(s))
+          .filter((s) => state === undefined || s.state === state)
           .filter(
             (s) => req.deviceId === undefined || s.deviceId === req.deviceId,
           );
@@ -1814,6 +1891,12 @@ export function createMockTransport(
       pauseSandbox(req) {
         const { org } = membership(req.organizationId);
         const s = findSandbox(org, req.sandboxId);
+        if (s.state === SandboxState.UNREACHABLE) {
+          throw new ConnectError(
+            "the sandbox's device is offline",
+            Code.Unavailable,
+          );
+        }
         if (
           s.state !== SandboxState.RUNNING &&
           s.state !== SandboxState.PAUSED
@@ -1830,6 +1913,12 @@ export function createMockTransport(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         const s = findSandbox(org, req.sandboxId);
+        if (s.state === SandboxState.UNREACHABLE) {
+          throw new ConnectError(
+            "the sandbox's device is offline",
+            Code.Unavailable,
+          );
+        }
         if (
           s.state !== SandboxState.RUNNING &&
           s.state !== SandboxState.PAUSED

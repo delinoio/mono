@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import { create, fromBinary, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
 import { ExecFailureReason } from "@delino/sandrun-protos/v1/common_pb";
 import {
   type AttachDevSessionExecRequest,
+  type AttachDevSessionExecResponse,
   AttachDevSessionExecResponseSchema,
   type DevSessionExecEvent,
   type DevSessionExecEventSchema,
   DevSessionService,
   type ExecDevSessionRequest,
+  type ExecDevSessionResponse,
   ExecDevSessionResponseSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { SandRunClient } from "./client.ts";
@@ -57,6 +59,9 @@ const exited = (code: number): EventInit => ({
   value: { status: { case: "exitCode", value: BigInt(code) } },
 });
 
+// Response field 1 wraps an exec event with unknown inner field 9.
+const futureEvent = Uint8Array.of(0x0a, 0x02, 0x4a, 0x00);
+
 const execInput = {
   organizationId: ORG,
   devSessionId: SESSION,
@@ -65,6 +70,31 @@ const execInput = {
 
 function response(event: EventInit) {
   return create(ExecDevSessionResponseSchema, { event: { event } });
+}
+
+function scriptedExecCaller(
+  exec: (ExecDevSessionResponse | ConnectError)[],
+  attaches: (AttachDevSessionExecResponse | ConnectError)[][],
+) {
+  async function* play<T>(script: (T | ConnectError)[]) {
+    for (const step of script) {
+      if (step instanceof ConnectError) {
+        throw step;
+      }
+      yield step;
+    }
+  }
+
+  let attachIndex = 0;
+  return {
+    execDevSession: rs.fn(
+      (_request: Parameters<ExecCaller["execDevSession"]>[0]) => play(exec),
+    ),
+    attachDevSessionExec: rs.fn(
+      (_request: Parameters<ExecCaller["attachDevSessionExec"]>[0]) =>
+        play(attaches[attachIndex++]!),
+    ),
+  } satisfies ExecCaller;
 }
 
 function execCaller(execDevSession: ExecCaller["execDevSession"]): ExecCaller {
@@ -77,11 +107,10 @@ function execCaller(execDevSession: ExecCaller["execDevSession"]): ExecCaller {
 }
 
 /**
- * A dev session server: ExecDevSession runs `exec`, and the n-th
- * AttachDevSessionExec runs `attaches[n]`. A script entry that is a
- * ConnectError ends the stream with it; a script that runs out ends the
- * stream with an OK status and no final event, as the server does before
- * 14 minutes.
+ * A dev session server that plays `exec` and consumes one script per attach.
+ * An attach without a script fails with Code.Internal. Each script ends the
+ * stream with its ConnectError or, when exhausted, an OK status with no final
+ * event, as the server does before 14 minutes.
  */
 function execServer(exec: Script, attaches: Script[]) {
   const execs: ExecDevSessionRequest[] = [];
@@ -102,7 +131,15 @@ function execServer(exec: Script, attaches: Script[]) {
       },
       attachDevSessionExec(req) {
         attachRequests.push(req);
-        return play(attaches[attachRequests.length - 1] ?? []);
+        const attachNumber = attachRequests.length;
+        const script = attaches[attachNumber - 1];
+        if (script === undefined) {
+          throw new ConnectError(
+            `No script for attach request ${attachNumber} (${attaches.length} scripts supplied)`,
+            Code.Internal,
+          );
+        }
+        return play(script);
       },
     });
   });
@@ -326,6 +363,60 @@ describe("exec helper", () => {
     expect(clock.sleeps).toEqual([]);
   });
 
+  test("stops at the first attach request without a script", async () => {
+    const { server, execs, attachRequests } = execServer([started], []);
+    const clock = new RecordingClock();
+    const stream = client(server.fetch, clock).execDevSession({
+      ...execInput,
+      execId: EXEC,
+    });
+
+    expect((await stream.next()).value).toMatchObject({
+      kind: ExecEventKind.Started,
+    });
+    expect((await stream.next()).value).toMatchObject({
+      kind: ExecEventKind.Reattached,
+    });
+    await expect(stream.next()).rejects.toMatchObject({
+      code: Code.Internal,
+      rawMessage: "No script for attach request 1 (0 scripts supplied)",
+      cause: undefined,
+    });
+    expect(await stream.next()).toEqual({ done: true, value: undefined });
+    expect(execs).toHaveLength(1);
+    expect(attachRequests).toHaveLength(1);
+    expect(attachRequests[0]).toMatchObject({
+      execId: EXEC,
+      stdoutOffset: 0n,
+      stderrOffset: 0n,
+    });
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  test("continues after an explicitly empty attach script", async () => {
+    const { server, execs, attachRequests } = execServer(
+      [started],
+      [[], [exited(0)]],
+    );
+    const clock = new RecordingClock();
+    const events: string[] = [];
+    for await (const event of client(server.fetch, clock).execDevSession(
+      execInput,
+    )) {
+      events.push(describeEvent(event));
+    }
+
+    expect(events).toEqual([
+      "started",
+      "reattach 0 0",
+      "reattach 0 0",
+      "exited 0",
+    ]);
+    expect(execs).toHaveLength(1);
+    expect(attachRequests).toHaveLength(2);
+    expect(clock.sleeps).toEqual([]);
+  });
+
   test("continues with AttachDevSessionExec after each stream end and reports lost output", async () => {
     const { server, execs, attachRequests } = execServer(
       [started, out(0, "hel"), keepalive],
@@ -476,23 +567,144 @@ describe("exec helper", () => {
     },
   );
 
-  test("propagates an error thrown by the consumer after a terminal event", async () => {
-    const consumerError = new ConnectError(
-      "consumer failed",
-      Code.PermissionDenied,
-    );
-    const caller = execCaller(async function* () {
-      try {
-        yield response(exited(0));
-      } finally {
-        throw new ConnectError("cleanup failed", Code.Unavailable);
-      }
-    });
-    const events = execDevSession(caller, execInput);
-    expect((await events.next()).value).toMatchObject({
+  test.each<{
+    source: "initial" | "attach";
+    event: EventInit;
+    kind: ExecEventKind;
+    consumerError: unknown;
+    cleanupRejects?: boolean;
+    abortOnClose?: boolean;
+  }>([
+    {
+      source: "initial",
+      event: started,
+      kind: ExecEventKind.Started,
+      consumerError: new Error("consumer failed"),
+    },
+    {
+      source: "initial",
+      event: out(0, "x"),
+      kind: ExecEventKind.Stdout,
+      consumerError: undefined,
+      cleanupRejects: true,
+    },
+    {
+      source: "attach",
+      event: err(0, "x"),
+      kind: ExecEventKind.Stderr,
+      consumerError: { message: "consumer failed" },
+    },
+    {
+      source: "attach",
+      event: truncated(1n, 1n),
+      kind: ExecEventKind.OutputLost,
+      consumerError: Symbol("consumer failed"),
+    },
+    {
+      source: "initial",
+      event: exited(0),
       kind: ExecEventKind.Exited,
+      consumerError: new ConnectError("consumer failed", Code.Unavailable),
+    },
+    {
+      source: "attach",
+      event: exited(0),
+      kind: ExecEventKind.Exited,
+      consumerError: new ConnectError("consumer failed", Code.Unavailable),
+      cleanupRejects: true,
+    },
+    {
+      source: "initial",
+      event: {
+        case: "failed",
+        value: {
+          reason: ExecFailureReason.PROGRAM_NOT_FOUND,
+          message: "no such program",
+        },
+      },
+      kind: ExecEventKind.Failed,
+      consumerError: new Error("consumer failed"),
+      abortOnClose: true,
+    },
+    {
+      source: "attach",
+      event: { case: "sandboxEnded", value: { reason: "MAX_TTL" } },
+      kind: ExecEventKind.SandboxEnded,
+      consumerError: "consumer failed",
+    },
+  ])(
+    "propagates a consumer throw at $kind from the $source stream",
+    async ({
+      source,
+      event,
+      kind,
+      consumerError,
+      cleanupRejects,
+      abortOnClose,
+    }) => {
+      const abort = new AbortController();
+      const clock = new RecordingClock();
+      let closes = 0;
+      async function* activeStream<T>(wrap: (event: EventInit) => T) {
+        try {
+          yield wrap(event);
+        } finally {
+          closes++;
+          if (abortOnClose) {
+            abort.abort(new Error("stop following"));
+          }
+          if (cleanupRejects) {
+            throw new ConnectError("cleanup failed", Code.Unavailable);
+          }
+        }
+      }
+      const attach = rs.fn(() =>
+        activeStream((event) =>
+          create(AttachDevSessionExecResponseSchema, { event: { event } }),
+        ),
+      );
+      const caller: ExecCaller = {
+        async *execDevSession() {
+          if (source === "initial") {
+            yield* activeStream(response);
+          }
+        },
+        attachDevSessionExec: attach,
+      };
+      const events = execDevSession(
+        caller,
+        { ...execInput, signal: abort.signal },
+        { clock },
+      );
+      if (source === "attach") {
+        expect((await events.next()).value).toMatchObject({
+          kind: ExecEventKind.Reattached,
+          cause: undefined,
+        });
+      }
+      expect((await events.next()).value).toMatchObject({ kind });
+      await expect(events.throw(consumerError)).rejects.toBe(consumerError);
+      expect(await events.next()).toEqual({ done: true, value: undefined });
+      expect(closes).toBe(1);
+      expect(attach).toHaveBeenCalledTimes(source === "attach" ? 1 : 0);
+      expect(clock.sleeps).toEqual([]);
+    },
+  );
+
+  test("propagates a consumer throw at Reattached before starting the attach", async () => {
+    const upstreamError = new ConnectError("stream failed", Code.Unavailable);
+    const consumerError = new Error("consumer failed");
+    const caller = scriptedExecCaller([upstreamError], []);
+    const clock = new RecordingClock();
+    const events = execDevSession(caller, execInput, { clock });
+    expect((await events.next()).value).toMatchObject({
+      kind: ExecEventKind.Reattached,
+      cause: upstreamError,
     });
     await expect(events.throw(consumerError)).rejects.toBe(consumerError);
+    expect(await events.next()).toEqual({ done: true, value: undefined });
+    expect(caller.attachDevSessionExec).not.toHaveBeenCalled();
+    expect(clock.sleeps).toEqual([1000]);
   });
 
   test.each<{ event: EventInit; outcome: ExecOutcome }>([
@@ -585,6 +797,62 @@ describe("exec helper", () => {
     });
   });
 
+  test.each([
+    {
+      phase: "initial",
+      initial: [],
+      diagnostic: "protocol error: missing EndStreamResponse",
+      expectedMessage: "protocol error: missing EndStreamResponse",
+      backoff: [],
+    },
+    {
+      phase: "attach",
+      initial: [
+        started,
+        out(0, "abc"),
+        err(0, "de"),
+        new ConnectError("relay restarting", Code.Unavailable),
+      ],
+      diagnostic:
+        "protocol error: missing EndStreamResponse for sandrun_personal_key",
+      expectedMessage:
+        "protocol error: missing EndStreamResponse for [redacted]",
+      backoff: [1_000],
+    },
+  ])(
+    "stops on a terminal wire status in the $phase stream",
+    async ({ phase, initial, diagnostic, expectedMessage, backoff }) => {
+      const terminal = new ConnectError(diagnostic, Code.FailedPrecondition);
+      const { server, execs, attachRequests } =
+        phase === "initial"
+          ? execServer([terminal], [])
+          : execServer(initial, [[terminal]]);
+      const clock = new RecordingClock();
+      const error = await client(server.fetch, clock)
+        .runDevSessionExec({ ...execInput, execId: EXEC })
+        .catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error).toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: expectedMessage,
+      });
+      expect(execs).toHaveLength(1);
+      expect(attachRequests).toEqual(
+        phase === "initial"
+          ? []
+          : [
+              expect.objectContaining({
+                execId: EXEC,
+                stdoutOffset: 3n,
+                stderrOffset: 2n,
+              }),
+            ],
+      );
+      expect(clock.sleeps).toEqual(backoff);
+    },
+  );
+
   test("never sends ExecDevSession twice and ends with its error when the command never started", async () => {
     const { server, execs, attachRequests } = execServer(
       [new ConnectError("overloaded", Code.Unavailable)],
@@ -635,6 +903,113 @@ describe("exec helper", () => {
       });
     },
   );
+
+  test.each(["exec", "attach", "attach after Started"] as const)(
+    "reports the expected error after an unknown event on %s",
+    async (placement) => {
+      const startupError = new ConnectError(
+        "startup failure",
+        Code.Unavailable,
+      );
+      const attachError = new ConnectError("attach missing", Code.NotFound);
+      const unknownExec = fromBinary(ExecDevSessionResponseSchema, futureEvent);
+      const unknownAttach = fromBinary(
+        AttachDevSessionExecResponseSchema,
+        futureEvent,
+      );
+      const startedBeforeAttach = placement === "attach after Started";
+      const execEvents = {
+        exec: [unknownExec],
+        attach: [],
+        "attach after Started": [response(started)],
+      }[placement];
+      const attachEvents = placement === "exec" ? [] : [unknownAttach];
+      const makeCaller = () =>
+        scriptedExecCaller(
+          [...execEvents, startupError],
+          [[...attachEvents, attachError]],
+        );
+      const caller = makeCaller();
+      const clock = new RecordingClock();
+      const stream = execDevSession(caller, execInput, { clock });
+      if (startedBeforeAttach) {
+        expect((await stream.next()).value).toMatchObject({
+          kind: ExecEventKind.Started,
+        });
+      }
+      expect(await stream.next()).toEqual({
+        done: false,
+        value: {
+          kind: ExecEventKind.Reattached,
+          stdoutOffset: 0n,
+          stderrOffset: 0n,
+          cause: startupError,
+        },
+      });
+      await expect(stream.next()).rejects.toBe(
+        startedBeforeAttach ? attachError : startupError,
+      );
+      expect(caller.execDevSession).toHaveBeenCalledTimes(1);
+      expect(caller.attachDevSessionExec).toHaveBeenCalledTimes(1);
+      expect(caller.attachDevSessionExec.mock.calls[0]![0]).toMatchObject({
+        execId: caller.execDevSession.mock.calls[0]![0].execId,
+        stdoutOffset: 0n,
+        stderrOffset: 0n,
+      });
+      expect(clock.sleeps).toEqual([1_000]);
+
+      if (placement === "attach") {
+        await expect(
+          runDevSessionExec(makeCaller(), execInput, {
+            clock: new RecordingClock(),
+          }),
+        ).rejects.toBe(startupError);
+      }
+    },
+  );
+
+  test("backs off to the cap after unknown events and resets after the first Started", async () => {
+    const unavailable = new ConnectError("relay restarting", Code.Unavailable);
+    const unknownAttach = fromBinary(
+      AttachDevSessionExecResponseSchema,
+      futureEvent,
+    );
+    const attachResponse = (event: EventInit) =>
+      create(AttachDevSessionExecResponseSchema, { event: { event } });
+    const caller = scriptedExecCaller(
+      [unavailable],
+      [
+        ...Array.from({ length: 6 }, () => [unknownAttach, unavailable]),
+        [attachResponse(started), unavailable],
+        [attachResponse(exited(0))],
+      ],
+    );
+    const clock = new RecordingClock();
+    const events: string[] = [];
+    for await (const event of execDevSession(caller, execInput, { clock })) {
+      events.push(describeEvent(event));
+    }
+
+    expect(clock.sleeps).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 1_000,
+    ]);
+    expect(events).toEqual([
+      ...Array.from({ length: 7 }, () => "reattach 0 0"),
+      "started",
+      "reattach 0 0",
+      "exited 0",
+    ]);
+    expect(caller.execDevSession).toHaveBeenCalledTimes(1);
+    expect(caller.attachDevSessionExec).toHaveBeenCalledTimes(8);
+    const execId = caller.execDevSession.mock.calls[0]![0].execId;
+    for (const [request] of caller.attachDevSessionExec.mock.calls) {
+      expect(request).toMatchObject({
+        execId,
+        stdoutOffset: 0n,
+        stderrOffset: 0n,
+      });
+    }
+  });
 
   test("surfaces attach NotFound after a command starts", async () => {
     const { server, execs, attachRequests } = execServer(

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 
@@ -40,6 +41,8 @@ func TestAppendGuestStderr(t *testing.T) {
 func TestRunGuestStderr(t *testing.T) {
 	const message = "sandrun: the guest probe command exited with code 1"
 	const marker = "FINAL-TRANSFER-ERROR"
+	exactLimit := "é" + strings.Repeat("a", 1998)
+	splitCapture := "éTAIL" + strings.Repeat(" ", 65_531)
 	for _, tc := range []struct {
 		name   string
 		chunks []string
@@ -58,7 +61,43 @@ func TestRunGuestStderr(t *testing.T) {
 			chunks: []string{" \t short diagnostic \n"},
 			want:   message + ": short diagnostic",
 		},
+		{
+			name:   "short UTF-8",
+			chunks: []string{"\u3000café\n"},
+			want:   message + ": café",
+		},
+		{
+			name:   "split excerpt boundary",
+			chunks: []string{"é" + strings.Repeat("a", 1999)},
+			want:   message + ": ..." + strings.Repeat("a", 1999),
+		},
+		{
+			name:   "split capture boundary in one event",
+			chunks: []string{splitCapture},
+			want:   message + ": ...TAIL",
+		},
+		{
+			name:   "split capture boundary across events",
+			chunks: []string{splitCapture[:1], splitCapture[1:4], splitCapture[4:]},
+			want:   message + ": ...TAIL",
+		},
+		{
+			name:   "exact excerpt limit",
+			chunks: []string{exactLimit},
+			want:   message + ": " + exactLimit,
+		},
+		{
+			name:   "excerpt boundary at character start",
+			chunks: []string{"x" + exactLimit},
+			want:   message + ": ..." + exactLimit,
+		},
 		{name: "empty", want: message},
+		{name: "whitespace only", chunks: []string{" \t\u3000\n"}, want: message},
+		{
+			name:   "whitespace only with split capture",
+			chunks: []string{"\u3000" + strings.Repeat(" ", 65_534)},
+			want:   message,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := newExecRetryFixture(t, func(_ context.Context, _ int, send func(*sandrunv1.DevSessionExecEvent) error) error {
@@ -89,8 +128,11 @@ func TestRunGuestStderr(t *testing.T) {
 				t.Errorf("captured %d stderr bytes, want the last %d bytes in stream order", len(r.stderr), len(want))
 			}
 			var failure *connect.Error
-			if err := r.failure(opProbe); !errors.As(err, &failure) || failure.Code() != connect.CodeInternal || failure.Message() != tc.want {
-				t.Errorf("unexpected probe failure: %v", err)
+			if err := r.failure(opProbe); !errors.As(err, &failure) || failure.Code() != connect.CodeInternal {
+				t.Fatalf("expected an internal Connect error, got %v", err)
+			}
+			if got := failure.Message(); !utf8.ValidString(got) || got != tc.want {
+				t.Errorf("probe failure = %q, want valid UTF-8 %q", got, tc.want)
 			}
 		})
 	}
