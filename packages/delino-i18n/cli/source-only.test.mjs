@@ -194,6 +194,47 @@ test("link localization keeps English-only destinations, suffixes and literal co
   );
 });
 
+test("source-only routing checks both inline document forms and preserves shared images", async (t) => {
+  const { root } = await fixture(t);
+  const path = join(root, "docs/en/services/perfine/extra.md");
+  const source = [
+    "# Route and asset examples",
+    "",
+    '![Logo](/logo.svg "Shared image")',
+    '[![Logo](</logo.svg?theme=light>)](</guide_(notes)?q=1#intro> "Guide")',
+    "[Plain](/guide_(notes)?q=1#intro)",
+    "[English](/services/perfine/) [Angle English](</services/perfine/>)",
+    "[Relative](guide.md) [External](<https://example.test/guide>)",
+    "[CDN](<//example.test/guide>)",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/guide_(notes).md"), "# Guide\n");
+  const sharedPath = join(root, "docs/en/examples.md");
+  await writeFile(sharedPath, source);
+
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const targetPath = join(root, "docs/ko/examples.md");
+  const localized = await readFile(targetPath, "utf8");
+  assert.equal(
+    localized.trim(),
+    source.replaceAll("/guide_(notes)?q=", "/ko/guide_(notes)?q="),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  for (const destination of ["/missing?q=1#intro", "</missing?q=1#intro>"]) {
+    await writeFile(targetPath, `# Missing\n\n[Missing](${destination})\n`);
+    assert.match(
+      (await inspect(await loadProject(root))).issues.join("\n"),
+      /Unknown document route in ko\/examples\.md: \/missing\?q=1#intro/u,
+    );
+    await writeFile(path, `# Missing\n\n[Missing](${destination})\n`);
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in services\/perfine\/extra\.md: \/missing\?q=1#intro/u,
+    );
+    await rm(path);
+  }
+});
+
 test("formatted source-only sections preserve hashes and literal marker examples", async (t) => {
   const { root, english } = await fixture(t);
   await writeFile(

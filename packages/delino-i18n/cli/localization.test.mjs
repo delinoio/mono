@@ -418,6 +418,8 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
     String.raw`[Guide](https://example.test/guide\)/original "A title with ())")`,
     "[Guide](<https://example.test/guide_(notes)/original> 'Title')",
     "[Guide](/original)",
+    "![Guide](/original)",
+    "[![Guide](</original>)](/guide)",
     "[Guide][ref]\n\n[ref]: https://example.test/original",
     "[Guide] <https://example.test/original>",
   ]) {
