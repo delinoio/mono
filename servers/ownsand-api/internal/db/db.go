@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -88,6 +89,26 @@ type Querier interface {
 // returns nil.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{}, fn)
+}
+
+// IsCommitOutcomeUnknown reports whether a COMMIT error can hide a successful
+// commit. Call it only when the transaction callback already succeeded.
+func IsCommitOutcomeUnknown(err error) bool {
+	if err == nil || errors.Is(err, pgx.ErrTxCommitRollback) {
+		return false
+	}
+	// pgx can turn an EOF while reading the COMMIT reply into a "conn
+	// closed" error that SafeToRetry classifies as before-send. A context
+	// error with that classification still means the context ended before
+	// pgx sent COMMIT.
+	if pgconn.SafeToRetry(err) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	// A server statement error rejects COMMIT. Connection errors and
+	// statement_completion_unknown can hide its outcome.
+	var pgErr *pgconn.PgError
+	return !errors.As(err, &pgErr) || pgErr.SeverityUnlocalized != "ERROR" ||
+		strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "40003"
 }
 
 // Migrations returns the embedded migration files, rooted at the migrations
