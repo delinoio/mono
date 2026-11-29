@@ -548,6 +548,8 @@ func TestAskModeForwardsPermissionRequests(t *testing.T) {
 			PermissionRequestId: requestID, OptionId: optionID,
 		}}})
 	}
+	h.waitRejected(waiting, answer("", "once"), sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+	h.waitRejected(waiting, answer(requestID, ""), sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
 	h.waitRejected(waiting, answer("0190f3c4-0000-7000-8000-00000000dead", "once"), sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNKNOWN_PERMISSION_REQUEST)
 	h.waitRejected(waiting, answer(requestID, "missing"), sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNKNOWN_OPTION)
 	accepted := h.waitAccepted(waiting, answer(requestID, "reject"))
