@@ -192,7 +192,11 @@ export function ErrorNotice({
       {unauthenticated ? (
         <SignInButton onSignIn={onSignIn} />
       ) : onRetry && !billing && !retryFutile ? (
-        <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+        <Button
+          variant={ButtonVariant.Secondary}
+          pendingAnnouncement={i18n.t("common.loading")}
+          onClick={onRetry}
+        >
           {i18n.t("common.tryAgain")}
         </Button>
       ) : null}
@@ -520,7 +524,11 @@ export function SecretDialog({
           <DialogClose>{t("common.done")}</DialogClose>
           {/* `data-autofocus` makes the SDK focus Copy on open; Done stays
               first in the DOM and visual order. */}
-          <Button onClick={copy} data-autofocus="">
+          <Button
+            pendingAnnouncement={t("common.loading")}
+            onClick={copy}
+            data-autofocus=""
+          >
             {t("secret.copy")}
           </Button>
         </DialogActions>
@@ -648,6 +656,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
             {confirmLabel}

@@ -47,13 +47,13 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "99fd842aed69f2bd8d84671ccd477dcb66fca04e9cd47214fc30ac334d93070a",
+        "AGENTS.md": "516b1545ebadbde7b94c173151ea998395031727010d28f5674f5e1c75fccb9f",
         "NOTICE": "695327eeb9dddf8e0a618a8e7d359d376f0393dfcfef1d55c38599f891267446",
         "README.md": "24435818be3ea2ec57a565ea4de58171f3e58293a7908b1bb42a53f7960ef954",
         "SKILL.md": "e38e0eaa609316b10423a9a138ed95e35099accd3f735585295c8a8f165c28a3",
         "rules/_sections.md": "a174213b87e6911e2b766995a2cbaf8d1534057076e82fb79fe3f0ecb38047df",
         "rules/_template.md": "587f7d16b0660eb61fee4a4d3d7df2b3077d6835de170602c7d6e60bee559131",
-        "rules/architecture-avoid-boolean-props.md": "007555ebb020f4d552582a2c4db194db71a1fd33094012e5187bcfa4f8c392d5",
+        "rules/architecture-avoid-boolean-props.md": "8f89d24be5712f29bcc2016e00f46675d6d590bdac45192e253b477dbe52f2d7",
         "rules/architecture-compound-components.md": "286d6c6ea67670a4f870c74673ea6c462afc4813cdf56d5ea5847fabdb1861c3",
         "rules/patterns-children-over-render-props.md": "7c45a0d21b3c4126a32cba916ee31adeae195386ad1dbbe6634aedb7457aa0ad",
         "rules/patterns-explicit-variants.md": "8c19e596e61807549d01ce8c6954c6358199f97a8511c0c02c625ec0efda8c0e",
