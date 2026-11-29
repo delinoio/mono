@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "../src/index.css";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   type ListMembersRequest,
   type ListMembersResponse,
   MemberService,
   type RemoveMemberRequest,
+  type UpdateMemberRoleRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
 import {
   OrganizationService,
@@ -31,6 +33,7 @@ const callerId = params.has("owner")
 const collisions = params.has("collisions");
 const transfer = params.has("transfer");
 const holdContinuation = params.has("hold-continuation");
+const holdRoleUpdates = params.has("hold-role-updates");
 const mock = createMockTransport({
   userId: callerId,
   extraMembers: collisions ? 2 : 0,
@@ -59,6 +62,8 @@ const leaveRequestsKey = "ownsand-e2e-leave-requests";
 const transferRequestKey = "ownsand-e2e-transfer-request";
 const leaveRefreshPathKey = "ownsand-e2e-leave-refresh-path";
 sessionStorage.setItem(mutationLogKey, "[]");
+sessionStorage.removeItem("ownsand-e2e-role-updates");
+sessionStorage.removeItem("ownsand-e2e-role-refreshes");
 sessionStorage.setItem(leaveRequestsKey, "[]");
 sessionStorage.removeItem(leaveRefreshPathKey);
 if (transfer) sessionStorage.removeItem(transferRequestKey);
@@ -73,10 +78,60 @@ const organizationRefresh = new Promise<void>((resolve) => {
     },
   );
 });
+const roleUpdates: UpdateMemberRoleRequest[] = [];
+let roleRefreshCount = 0;
+let refreshAfterRoleUpdate = false;
+const roleRefresh = new Promise<void>((resolve) => {
+  window.addEventListener("ownsand-e2e-release-role-refresh", () => resolve(), {
+    once: true,
+  });
+});
+
+function waitForRoleUpdate(userId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const release = (event: Event) => {
+      const result = (event as CustomEvent<{ userId: string; fail: boolean }>)
+        .detail;
+      if (result.userId !== userId) return;
+      window.removeEventListener("ownsand-e2e-release-role-update", release);
+      resolve(result.fail);
+    };
+    window.addEventListener("ownsand-e2e-release-role-update", release);
+  });
+}
+
 const transport: typeof mock = {
   ...mock,
   async unary(method, signal, timeout, header, input, contextValues) {
     const isMemberMethod = method.parent.typeName === MemberService.typeName;
+    if (holdRoleUpdates && isMemberMethod) {
+      if (method.name === MemberService.method.updateMemberRole.name) {
+        const request = input as UpdateMemberRoleRequest;
+        roleUpdates.push(request);
+        sessionStorage.setItem(
+          "ownsand-e2e-role-updates",
+          JSON.stringify(roleUpdates),
+        );
+        if (await waitForRoleUpdate(request.userId)) {
+          throw new ConnectError(
+            "The fixture rejected the role change.",
+            Code.Unavailable,
+          );
+        }
+        refreshAfterRoleUpdate = true;
+      }
+      if (
+        method.name === MemberService.method.listMembers.name &&
+        refreshAfterRoleUpdate
+      ) {
+        roleRefreshCount += 1;
+        sessionStorage.setItem(
+          "ownsand-e2e-role-refreshes",
+          String(roleRefreshCount),
+        );
+        await roleRefresh;
+      }
+    }
     if (
       collisions &&
       isMemberMethod &&

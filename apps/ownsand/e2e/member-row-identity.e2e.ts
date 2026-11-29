@@ -259,3 +259,158 @@ describe("member removal identity", () => {
     },
   );
 });
+
+const ADA = "user-member-ada";
+const JUN = "user-admin-jun";
+const roleUpdateTest = test.extend<{
+  roleUpdateTargets(): Promise<string[]>;
+  roleRefreshCount(): Promise<number>;
+  releaseRoleUpdate(userId: string, fail?: boolean): Promise<void>;
+  releaseRoleRefresh(): Promise<void>;
+}>({
+  roleUpdateTargets: async ({ browser }, use) => {
+    await use(() =>
+      browser.evaluate(() =>
+        JSON.parse(
+          sessionStorage.getItem("ownsand-e2e-role-updates") ?? "[]",
+        ).map(({ userId }: { userId: string }) => userId),
+      ),
+    );
+  },
+  roleRefreshCount: async ({ browser }, use) => {
+    await use(() =>
+      browser.evaluate(() =>
+        Number(sessionStorage.getItem("ownsand-e2e-role-refreshes")),
+      ),
+    );
+  },
+  releaseRoleUpdate: async ({ browser }, use) => {
+    await use(async (userId, fail = false) => {
+      await browser.evaluate(
+        (detail) => {
+          window.dispatchEvent(
+            new CustomEvent("ownsand-e2e-release-role-update", { detail }),
+          );
+          return null;
+        },
+        { userId, fail },
+      );
+    });
+  },
+  releaseRoleRefresh: async ({ browser }, use) => {
+    await use(async () => {
+      await browser.evaluate(() => {
+        window.dispatchEvent(new Event("ownsand-e2e-release-role-refresh"));
+        return null;
+      });
+    });
+  },
+});
+
+describe("member role submissions", () => {
+  roleUpdateTest(
+    "guards one selector through overlapping roster refreshes",
+    async ({
+      app,
+      browser,
+      screen,
+      roleUpdateTargets,
+      roleRefreshCount,
+      releaseRoleUpdate,
+      releaseRoleRefresh,
+    }) => {
+      await app.open("/member-row-identity.html?owner&hold-role-updates");
+      const ada = screen.getByRole("combobox", `Role of ${ADA}`);
+      const jun = screen.getByRole("combobox", "Role of Jun Park");
+      const success = screen.getByText("The role is changed.", { exact: true });
+      await expect(ada).toHaveText("Member");
+      await expect(jun).toHaveText("Admin");
+
+      await ada.tap();
+      await expect(screen.getByRole("option", "Admin")).toBeVisible();
+      await browser.evaluate(() => {
+        const admin = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="option"]'),
+        ).find((option) => option.textContent?.trim() === "Admin")!;
+        admin.click();
+        admin.click();
+        return null;
+      });
+      await expect(ada).toBeDisabled();
+      await expect.poll(roleUpdateTargets).toEqual([ADA]);
+      await expect(jun).toBeEnabled();
+
+      await releaseRoleUpdate(ADA);
+      await expect.poll(roleRefreshCount).toBe(1);
+      await expect(ada).toBeDisabled();
+      await expect(success).toHaveCount(0);
+      await app.screenshot("member-role-awaiting-roster-refresh");
+
+      await jun.tap();
+      await screen.getByRole("option", "Member").tap();
+      await expect.poll(roleUpdateTargets).toEqual([ADA, JUN]);
+      await releaseRoleUpdate(JUN);
+      await expect.poll(roleRefreshCount).toBe(2);
+      await expect(jun).toBeDisabled();
+      await expect(ada).toBeDisabled();
+      await expect(success).toHaveCount(0);
+
+      await releaseRoleRefresh();
+      await expect(ada).toBeEnabled();
+      await expect(ada).toHaveText("Admin");
+      await expect(jun).toBeEnabled();
+      await expect(jun).toHaveText("Member");
+      await expect(success).toHaveCount(2);
+      expect(await roleUpdateTargets()).toEqual([ADA, JUN]);
+      await app.screenshot("member-roles-refreshed");
+    },
+  );
+
+  roleUpdateTest(
+    "allows a retry after a failed update and shows one success on retry",
+    async ({
+      app,
+      screen,
+      roleUpdateTargets,
+      roleRefreshCount,
+      releaseRoleUpdate,
+      releaseRoleRefresh,
+    }) => {
+      await app.open("/member-row-identity.html?owner&hold-role-updates");
+      const ada = screen.getByRole("combobox", `Role of ${ADA}`);
+      const admin = screen.getByRole("option", "Admin");
+      const success = screen.getByText("The role is changed.", { exact: true });
+
+      await ada.tap();
+      await admin.tap();
+      await expect.poll(roleUpdateTargets).toEqual([ADA]);
+      await expect(ada).toBeDisabled();
+      await releaseRoleUpdate(ADA, true);
+      await expect(
+        screen.getByText(
+          "OwnSand is not available right now. Try again in a moment.",
+          {
+            exact: true,
+          },
+        ),
+      ).toBeVisible();
+      await expect(ada).toBeEnabled();
+      await expect(ada).toHaveText("Member");
+      await expect(success).toHaveCount(0);
+      expect(await roleRefreshCount()).toBe(0);
+      await app.screenshot("member-role-failed-and-reenabled");
+
+      await ada.tap();
+      await admin.tap();
+      await expect.poll(roleUpdateTargets).toEqual([ADA, ADA]);
+      await releaseRoleUpdate(ADA);
+      await expect.poll(roleRefreshCount).toBe(1);
+      await expect(ada).toBeDisabled();
+      await releaseRoleRefresh();
+      await expect(ada).toBeEnabled();
+      await expect(ada).toHaveText("Admin");
+      await expect(success).toHaveCount(1);
+      expect(await roleUpdateTargets()).toEqual([ADA, ADA]);
+    },
+  );
+});

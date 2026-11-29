@@ -4,7 +4,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
@@ -13,9 +17,10 @@ import {
   type Invitation,
   type Member,
   MemberService,
+  type UpdateMemberRoleRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -59,8 +64,16 @@ export function MembersPage() {
   const { t, lang } = i18n;
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
-  const refresh = () =>
-    invalidateServices(queryClient, MemberService, OrganizationService);
+  const latestRefresh = useRef<Promise<void> | undefined>(undefined);
+  const refresh = () => {
+    const started = invalidateServices(
+      queryClient,
+      MemberService,
+      OrganizationService,
+    );
+    latestRefresh.current = started;
+    return started;
+  };
   // Read every page: a member that sorts after the first 200 would otherwise
   // be missing from the list and could not get a role change or a removal.
   const members = useMembers(organizationId);
@@ -74,8 +87,26 @@ export function MembersPage() {
     showUserId(member)
       ? `${member.displayName} (${member.userId})`
       : displayName(member);
+  const pendingRoleUpdates = {
+    mutationKey: [MemberService.method.updateMemberRole.name, organizationId],
+    exact: true,
+    status: "pending",
+  } as const;
+  const pendingRoleUserIds = useMutationState({
+    filters: pendingRoleUpdates,
+    select: ({ state }) => (state.variables as UpdateMemberRoleRequest).userId,
+  });
   const updateRole = useMutation(MemberService.method.updateMemberRole, {
-    onSuccess: refresh,
+    mutationKey: pendingRoleUpdates.mutationKey,
+    onSuccess: async () => {
+      let current = refresh();
+      await current;
+      // Another roster refresh can cancel this one. Wait for its replacement.
+      while (latestRefresh.current && latestRefresh.current !== current) {
+        current = latestRefresh.current;
+        await current;
+      }
+    },
   });
   const removeMember = useMutation(MemberService.method.removeMember, {
     onSuccess: refresh,
@@ -161,8 +192,19 @@ export function MembersPage() {
                         <Select
                           label={t("members.roleOf", { name: displayName(m) })}
                           value={String(m.role)}
+                          disabled={pendingRoleUserIds.includes(m.userId)}
                           onValueChange={async (v) => {
                             if (v === null || Number(v) === m.role) return;
+                            // Check the cache before React can render the disabled selector.
+                            if (
+                              queryClient.isMutating({
+                                ...pendingRoleUpdates,
+                                predicate: ({ state }) =>
+                                  (state.variables as UpdateMemberRoleRequest)
+                                    .userId === m.userId,
+                              })
+                            )
+                              return;
                             try {
                               await updateRole.mutateAsync({
                                 organizationId,
