@@ -30,8 +30,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
 

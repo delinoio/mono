@@ -13,9 +13,9 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 

@@ -11,6 +11,7 @@ import (
 )
 
 func TestLimiter(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(0, 0)
 	l := New(1, 2, func() time.Time { return now })
 	for i := 0; i < 2; i++ {
@@ -149,9 +150,31 @@ func TestReserveRefundAfterEviction(t *testing.T) {
 	}
 }
 
+func TestReserveRefundAfterPartialRefill(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	l := New(1, 2, func() time.Time { return now })
+	ok, _, refund := l.Reserve("k")
+	if !ok {
+		t.Fatal("reservation rejected")
+	}
+	now = now.Add(250 * time.Millisecond)
+	if ok, _ := l.Allow("k", 1); !ok {
+		t.Fatal("intervening charge rejected")
+	}
+	now = now.Add(250 * time.Millisecond)
+	refund()
+	if ok, _ := l.Allow("k", 1); !ok {
+		t.Fatal("refund did not restore a token after the reservation time")
+	}
+	if ok, retry := l.Peek("k"); ok || retry != 500*time.Millisecond {
+		t.Fatalf("after refund and charge: ok=%v, retry=%v", ok, retry)
+	}
+}
+
 // fillLimiter charges keys distinct keys, one per millisecond, so that key
-// i has a strictly older last-charge time than key i+1.
-func fillLimiter(l *Limiter, now *time.Time, keys int, cost float64) {
+// i has a strictly older last-attempt time than key i+1.
+func fillLimiter(l *Limiter, now *time.Time, keys int, cost int) {
 	for i := 0; i < keys; i++ {
 		if ok, _ := l.Allow(fmt.Sprintf("k%d", i), cost); !ok {
 			panic("fill request rejected")
@@ -161,6 +184,7 @@ func fillLimiter(l *Limiter, now *time.Time, keys int, cost float64) {
 }
 
 func TestEvictDropsOldestHalf(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(0, 0)
 	l := New(0.001, 2, func() time.Time { return now })
 	fillLimiter(l, &now, maxKeys, 2)
@@ -186,6 +210,7 @@ func TestEvictDropsOldestHalf(t *testing.T) {
 }
 
 func TestEvictDropsFullAgainBucketsFirst(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(0, 0)
 	l := New(0.001, 2, func() time.Time { return now })
 	// The lightly charged key refills (1000s) before the others (2000s).
@@ -205,5 +230,91 @@ func TestEvictDropsFullAgainBucketsFirst(t *testing.T) {
 	}
 	if ok, _ := l.Allow("k0", 2); ok {
 		t.Fatal("oldest charged bucket was evicted although a refilled one was reclaimed")
+	}
+}
+
+func TestRecordedRequestRate(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	l := New(10.0/60, 10, func() time.Time { return now })
+	for i := range 10 {
+		if ok, _ := l.Allow("k", 1); !ok {
+			t.Fatalf("request %d rejected", i+1)
+		}
+	}
+	if ok, retry := l.Allow("k", 1); ok || retry != 6*time.Second {
+		t.Fatalf("eleventh request: %v %v", ok, retry)
+	}
+	now = now.Add(6 * time.Second)
+	if ok, _ := l.Allow("k", 1); !ok {
+		t.Fatal("refilled token was unavailable")
+	}
+	if ok, _ := l.Allow("k", 1); ok {
+		t.Fatal("more than one token refilled")
+	}
+}
+
+func TestRetryRoundsUpToMillisecond(t *testing.T) {
+	t.Parallel()
+	l := New(3, 1, func() time.Time { return time.Unix(0, 0) })
+	l.Allow("k", 1)
+	if ok, retry := l.Allow("k", 1); ok || retry != 334*time.Millisecond {
+		t.Fatalf("denied request: %v %v", ok, retry)
+	}
+}
+
+func TestDenialAndPeekDoNotConsumeTokens(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	l := New(1, 1, func() time.Time { return now })
+	if ok, _ := l.Allow("k", 1); !ok {
+		t.Fatal("initial request rejected")
+	}
+	for range 5 {
+		if ok, _ := l.Allow("k", 1); ok {
+			t.Fatal("request with empty bucket allowed")
+		}
+	}
+	now = now.Add(time.Second)
+	for range 10 {
+		if ok, retry := l.Peek("k"); !ok || retry != 0 {
+			t.Fatalf("peek on refilled bucket: %v %v", ok, retry)
+		}
+	}
+	if ok, _ := l.Allow("k", 1); !ok {
+		t.Fatal("denials or peeks consumed the refilled token")
+	}
+	if ok, _ := l.Allow("k", 1); ok {
+		t.Fatal("more than one token refilled")
+	}
+}
+
+func TestByteCosts(t *testing.T) {
+	t.Parallel()
+	l := New(1024, 4096, func() time.Time { return time.Unix(0, 0) })
+	if ok, retry := l.Allow("oversize", 4097); ok || retry != time.Millisecond {
+		t.Fatalf("over-burst charge: %v %v", ok, retry)
+	}
+	if ok, _ := l.Allow("oversize", 4096); !ok {
+		t.Fatal("over-burst charge consumed tokens")
+	}
+	if ok, _ := l.Allow("ip", 4000); !ok {
+		t.Fatal("charge within the byte budget rejected")
+	}
+	if ok, retry := l.Allow("ip", 200); ok || retry != 102*time.Millisecond {
+		t.Fatalf("charge beyond the remaining byte budget: %v %v", ok, retry)
+	}
+}
+
+func TestClockMovingBackwardsDoesNotRemoveTokens(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	l := New(1, 2, func() time.Time { return now })
+	if ok, _ := l.Allow("k", 2); !ok {
+		t.Fatal("initial request rejected")
+	}
+	now = now.Add(-9 * time.Second)
+	if ok, retry := l.Peek("k"); ok || retry != time.Second {
+		t.Fatalf("peek after clock moved backwards: %v %v", ok, retry)
 	}
 }

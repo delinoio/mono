@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package ratelimit holds in-memory token bucket limiters keyed by string.
-// The control plane runs as one replica (see the Runtime and Language
-// section of docs/servers-sandrun-api-foundation.md), so in-memory state is
-// the limit of the whole service.
+// Each server that uses this package runs as one replica, so the in-memory
+// limits apply to the whole service.
 package ratelimit
 
 import (
@@ -11,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // maxKeys bounds the number of tracked keys. When it is reached, buckets
@@ -21,7 +22,7 @@ const maxKeys = 100_000
 // Limiter is a token bucket per key: rate tokens per second up to burst.
 type Limiter struct {
 	rate  float64
-	burst float64
+	burst int
 	now   func() time.Time
 
 	mu      sync.Mutex
@@ -29,25 +30,25 @@ type Limiter struct {
 }
 
 type bucket struct {
-	tokens float64
-	last   time.Time
+	lim  *rate.Limiter
+	last time.Time
 }
 
-// New returns a limiter that allows burst requests at once and rate
-// requests per second on average for each key.
-func New(rate float64, burst int, now func() time.Time) *Limiter {
+// New returns a limiter with a burst of burst tokens and a refill rate of
+// r tokens per second for each key.
+func New(r float64, burst int, now func() time.Time) *Limiter {
 	if now == nil {
 		now = time.Now
 	}
-	return &Limiter{rate: rate, burst: float64(burst), now: now, buckets: map[string]*bucket{}}
+	return &Limiter{rate: r, burst: burst, now: now, buckets: map[string]*bucket{}}
 }
 
-// Allow takes cost tokens from key's bucket. It reports whether the request
-// is allowed and, when it is not, how long until it would be.
-func (l *Limiter) Allow(key string, cost float64) (bool, time.Duration) {
+// Allow takes n tokens from the bucket for key. A denial reports the delay
+// needed to refill the missing tokens, rounded up to whole milliseconds.
+func (l *Limiter) Allow(key string, n int) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, ok, retry := l.takeLocked(key, cost)
+	_, ok, retry := l.takeLocked(key, n)
 	return ok, retry
 }
 
@@ -69,33 +70,30 @@ func (l *Limiter) Reserve(key string) (ok bool, retry time.Duration, refund func
 			return
 		}
 		refunded = true
-		l.refillLocked(b, l.now())
-		b.tokens = math.Min(l.burst, b.tokens+1)
+		now := l.now()
+		// x/time/rate has no refund method for a charge that has already
+		// taken effect. A negative charge credits one token. Reapplying the
+		// burst clamps the balance after the credit.
+		b.lim.AllowN(now, -1)
+		b.lim.SetBurstAt(now, l.burst)
 	}
 }
 
-func (l *Limiter) takeLocked(key string, cost float64) (*bucket, bool, time.Duration) {
+func (l *Limiter) takeLocked(key string, n int) (*bucket, bool, time.Duration) {
 	now := l.now()
 	b, ok := l.buckets[key]
 	if !ok {
 		if len(l.buckets) >= maxKeys {
 			l.evictLocked(now)
 		}
-		b = &bucket{tokens: l.burst, last: now}
+		b = &bucket{lim: rate.NewLimiter(rate.Limit(l.rate), l.burst)}
 		l.buckets[key] = b
 	}
-	l.refillLocked(b, now)
-	if b.tokens >= cost {
-		b.tokens -= cost
+	b.last = now
+	if b.lim.AllowN(now, n) {
 		return b, true, 0
 	}
-	missing := cost - b.tokens
-	return b, false, time.Duration(math.Ceil(missing/l.rate*1000)) * time.Millisecond
-}
-
-func (l *Limiter) refillLocked(b *bucket, now time.Time) {
-	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
-	b.last = now
+	return b, false, l.retryDelay(float64(n) - b.lim.TokensAt(now))
 }
 
 // Peek reports whether key has at least one token, without taking it. It
@@ -108,23 +106,27 @@ func (l *Limiter) Peek(key string) (bool, time.Duration) {
 	if !ok {
 		return true, 0
 	}
-	tokens := math.Min(l.burst, b.tokens+l.now().Sub(b.last).Seconds()*l.rate)
+	tokens := b.lim.TokensAt(l.now())
 	if tokens >= 1 {
 		return true, 0
 	}
-	return false, time.Duration(math.Ceil((1-tokens)/l.rate*1000)) * time.Millisecond
+	return false, l.retryDelay(1 - tokens)
+}
+
+func (l *Limiter) retryDelay(missing float64) time.Duration {
+	return time.Duration(math.Ceil(missing/l.rate*1000)) * time.Millisecond
 }
 
 func (l *Limiter) evictLocked(now time.Time) {
 	for key, b := range l.buckets {
-		if b.tokens+now.Sub(b.last).Seconds()*l.rate >= l.burst {
+		if b.lim.TokensAt(now) >= float64(l.burst) {
 			delete(l.buckets, key)
 		}
 	}
 	if len(l.buckets) < maxKeys {
 		return
 	}
-	// Drop the buckets with the oldest last-charge time. Sorting is O(n log n)
+	// Drop the buckets with the oldest last-attempt time. Sorting is O(n log n)
 	// but runs only when the cap is hit with no refilled bucket to reclaim.
 	type entry struct {
 		key  string

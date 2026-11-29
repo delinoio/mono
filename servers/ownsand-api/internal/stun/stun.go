@@ -21,7 +21,7 @@ import (
 
 	pionstun "github.com/pion/stun/v3"
 
-	"github.com/delinoio/mono/servers/ownsand-api/internal/ratelimit"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 )
 
 // headerSize is the size of a STUN message header in bytes (RFC 8489 section 5).
@@ -216,7 +216,7 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 			s.invalid.Add(1)
 			continue
 		}
-		if ok, _ := s.Limiter.Allow(src.IP.String(), float64(len(resp))); !ok {
+		if ok, _ := s.Limiter.Allow(src.IP.String(), len(resp)); !ok {
 			s.limited.Add(1)
 			continue
 		}
