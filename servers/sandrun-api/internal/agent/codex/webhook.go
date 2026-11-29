@@ -40,22 +40,6 @@ var errSignature = errors.New("invalid webhook signature")
 
 var errRunnerBindingChanged = errors.New("request runner binding changed during Codex failure delivery")
 
-// SecretKey returns the HMAC key of a webhook secret, as the Standard
-// Webhooks specification and the OpenAI SDKs define it: the base64
-// (standard alphabet) decoding of the part after `whsec_`, or, for a
-// secret without the prefix, the secret's bytes.
-func SecretKey(secret string) ([]byte, error) {
-	rest, ok := strings.CutPrefix(secret, "whsec_")
-	if !ok {
-		return []byte(secret), nil
-	}
-	key, err := base64.StdEncoding.Strict().DecodeString(rest)
-	if err != nil || len(key) == 0 {
-		return nil, errors.New("the webhook secret is not whsec_ followed by base64")
-	}
-	return key, nil
-}
-
 // Sign returns the v1 signature of a delivery: base64 of HMAC-SHA256 over
 // `<webhook-id>.<webhook-timestamp>.<body>`.
 func Sign(key []byte, id, timestamp string, body []byte) string {
@@ -206,7 +190,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)
 		return
 	}
-	key, err := SecretKey(secret)
+	key, err := webhook.StandardWebhookKey(secret)
 	if err != nil {
 		o.detail = "webhook secret format"
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)

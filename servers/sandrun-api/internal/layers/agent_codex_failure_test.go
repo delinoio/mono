@@ -97,7 +97,7 @@ func TestCodexSessionFailedReleasesComputeAfterAcknowledgment(t *testing.T) {
 			t.Cleanup(client.CloseIdleConnections)
 			w.openai.Update(sessionID, func(s *codexfake.Session) { s.Status, s.NeedsConnection = "failed", false })
 			body := codexfake.Event("agent.session.failed", sessionID)
-			key, err := codex.SecretKey(codexWebhookSecret)
+			key, err := webhook.StandardWebhookKey(codexWebhookSecret)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -13,12 +13,13 @@ import (
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
 // TestSignatureVector checks the test vector of the Standard Webhooks
 // reference libraries.
 func TestSignatureVector(t *testing.T) {
-	key, err := SecretKey("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
+	key, err := webhook.StandardWebhookKey("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +61,11 @@ func TestSignatureVector(t *testing.T) {
 }
 
 func TestSecretKey(t *testing.T) {
-	if k, err := SecretKey("plain-secret"); err != nil || string(k) != "plain-secret" {
+	if k, err := webhook.StandardWebhookKey("plain-secret"); err != nil || string(k) != "plain-secret" {
 		t.Fatalf("without prefix: %q %v", k, err)
 	}
 	for _, bad := range []string{"whsec_", "whsec_not base64!", "whsec_YQ"} {
-		if _, err := SecretKey(bad); err == nil {
+		if _, err := webhook.StandardWebhookKey(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
