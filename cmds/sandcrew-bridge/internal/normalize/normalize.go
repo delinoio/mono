@@ -361,6 +361,9 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return nil, fmt.Errorf("normalize: plan: %w", err)
 	}
+	if plan.Entries == nil {
+		return nil, errors.New("normalize: plan requires an entries array")
+	}
 	out := &sandcrewv1.Plan{}
 	for _, entry := range plan.Entries {
 		out.Entries = append(out.Entries, &sandcrewv1.PlanEntry{
