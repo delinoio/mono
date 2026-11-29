@@ -221,6 +221,8 @@ function validateDocumentLinks(text, routes, path) {
 export async function loadProject(root) {
   const registry = await json(join(root, "i18n/locales.json"));
   const { sourceLang, locales, context } = registry;
+  if (sourceLang !== "en")
+    throw new Error("Registry source language must be en.");
   if (context !== undefined && (typeof context !== "string" || !context.trim()))
     throw new Error("Registry context must be a nonempty string.");
   if (
@@ -287,8 +289,6 @@ export async function loadProject(root) {
     )
   )
     throw new Error("Invalid source-only registry.");
-  if (registry.sourceOnly && sourceLang !== "en")
-    throw new Error("Source-only content requires English source language.");
   for (const [kind, markdown] of [
     ["pages", true],
     ["messages", false],

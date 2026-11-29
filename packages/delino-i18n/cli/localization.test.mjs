@@ -101,6 +101,32 @@ test("missing, invalid and obsolete translations fail offline validation", async
   );
 });
 
+test("registries require English before reading the source catalog", async (t) => {
+  const { root } = await project(t);
+  const path = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(path, "utf8"));
+  const englishOnlyKey = "englishOnly";
+  const englishCatalog = {
+    greeting: "Hello {name}",
+    [englishOnlyKey]: "English-only text",
+  };
+  await writeJson(join(root, "i18n/messages/en.json"), englishCatalog);
+  await writeJson(path, {
+    ...registry,
+    sourceOnly: { messages: [englishOnlyKey] },
+  });
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  await rm(join(root, "i18n/messages/ko.json"));
+  for (const settings of [{}, { sourceOnly: { messages: [englishOnlyKey] } }]) {
+    await writeJson(path, { ...registry, ...settings, sourceLang: "ko" });
+    await assert.rejects(
+      loadProject(root),
+      /Registry source language must be en/u,
+    );
+  }
+});
+
 test("new locales use registry entries and reject traversal or duplicate languages", async (t) => {
   const data = await project(t);
   const path = join(data.root, "i18n/locales.json");
