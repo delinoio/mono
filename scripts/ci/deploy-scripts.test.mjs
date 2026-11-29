@@ -10,7 +10,12 @@
 // `systemctl`), and `deploy-release.sh` and `release-recovery.sh`
 // (against a local bare remote).
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  ChildProcess,
+  execFileSync,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -4862,7 +4867,7 @@ test(
               ),
           launching ? "replacement launch" : "the replacement health check",
         );
-        run.child.kill(signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(
           join(setup.dir, launching ? "release-docker" : "release"),
           "",
@@ -4936,7 +4941,7 @@ test(
         );
         const replacement = readFileSync(created, "utf8").trim();
         assert.match(replacement, /^api-/);
-        process.kill(run.child.pid, signal);
+        assert.equal(await run.child.kill(signal), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
 
         const result = await run.done;
@@ -4993,7 +4998,7 @@ test(
         () => setup.calls().some((call) => call.startsWith("curl")),
         `${signal}: the health check of the replacement`,
       );
-      run.child.kill(signal);
+      assert.equal(await run.child.kill(signal), true);
       writeFileSync(join(setup.dir, "release"), "");
       const result = await run.done;
       assert.equal(result.status, status, `${signal}: ${result.stderr}`);
@@ -5032,7 +5037,7 @@ test(
       () => setup.calls().some((call) => call.startsWith("curl")),
       "the health check of the replacement",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release"), "");
     const result = await run.done;
     assert.equal(result.status, 143, result.stderr);
@@ -5047,29 +5052,69 @@ test(
   "vps deploy keeps the replacement when a signal arrives during the route switch",
   { skip: skipVps },
   async (t) => {
-    const route = "# old route\n";
-    const setup = setupVps(t, udpArgs, {
-      old: ["old1"],
-      route,
-      state: `${olderImage}\n`,
-    });
-    const run = startVps(t, setup, udpArgs, {
-      STUB_BLOCK_ON: "exec -i *",
-    });
-    await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
-    writeFileSync(join(setup.dir, "release-docker"), "");
-    const result = await run.done;
-    assert.equal(result.status, 143, result.stderr);
-    assert.match(result.stderr, /received SIGTERM during the route switch/);
-    const calls = setup.calls();
-    // The route names the replacement, which stays; the previous containers
-    // stay stopped and the state files name the replacement.
-    assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
-    assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
-    assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
-    assert.ok(!calls.some((call) => call.startsWith("docker rm --force")));
-    assert.ok(!calls.some((call) => call === "docker start old1"));
+    for (const delaySignal of [false, true]) {
+      await t.test(
+        delaySignal ? "delayed signal IPC" : "normal signal IPC",
+        async (t) => {
+          const route = "# old route\n";
+          const setup = setupVps(t, udpArgs, {
+            old: ["old1"],
+            route,
+            state: `${olderImage}\n`,
+          });
+          const release = join(setup.dir, "release-docker");
+          let releasedBeforeDispatch;
+          if (delaySignal) {
+            const spawnChild = ChildProcess.prototype.spawn;
+            t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+              const result = spawnChild.call(this, options);
+              if (this.send) {
+                const send = this.send;
+                t.mock.method(this, "send", function (message, callback) {
+                  if (message.type !== "signalCommand")
+                    return send.call(this, message, callback);
+                  // Simulate a queued IPC write before the owner can process it.
+                  // The barrier must still be closed when we forward the request.
+                  callback(null);
+                  setImmediate(() => {
+                    releasedBeforeDispatch = existsSync(release);
+                    send.call(this, message, () => {});
+                  });
+                  return true;
+                });
+              }
+              return result;
+            });
+          }
+          const run = startVps(t, setup, udpArgs, {
+            STUB_BLOCK_ON: "exec -i *",
+          });
+          await waitFor(
+            () => setup.calls().some(isProxyLoad),
+            "the proxy reload",
+          );
+          assert.equal(await run.child.kill("SIGTERM"), true);
+          writeFileSync(release, "");
+          const result = await run.done;
+          assert.equal(result.status, 143, result.stderr);
+          if (delaySignal) assert.equal(releasedBeforeDispatch, false);
+          assert.match(
+            result.stderr,
+            /received SIGTERM during the route switch/,
+          );
+          const calls = setup.calls();
+          // The route names the replacement, which stays; the previous containers
+          // stay stopped and the state files name the replacement.
+          assert.notEqual(setup.read("caddy/sites/api.caddy"), route);
+          assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+          assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
+          assert.ok(
+            !calls.some((call) => call.startsWith("docker rm --force")),
+          );
+          assert.ok(!calls.some((call) => call === "docker start old1"));
+        },
+      );
+    }
   },
 );
 
@@ -5088,7 +5133,7 @@ test(
       STUB_RELOAD: "1",
     });
     await waitFor(() => setup.calls().some(isProxyLoad), "the proxy reload");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     writeFileSync(join(setup.dir, "release-docker"), "");
     const result = await run.done;
     assert.equal(result.status, 1, result.stderr);
@@ -5142,7 +5187,7 @@ exec /bin/mv "$@"`,
             phase,
           );
           assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           writeFileSync(
             join(setup.dir, duringReload ? "release-docker" : "release-state"),
             "",
@@ -5194,7 +5239,7 @@ test(
           () => setup.calls().some(isProxyLoad),
           "the proxy reload",
         );
-        run.child.kill("SIGTERM");
+        assert.equal(await run.child.kill("SIGTERM"), true);
         writeFileSync(join(setup.dir, "release-docker"), "");
         const result = await run.done;
         assert.equal(result.status, 1, result.stderr);
@@ -5225,7 +5270,7 @@ test(
       () => setup.calls().some((call) => call === "docker rm old1"),
       "the cleanup of the previous container",
     );
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     // Without a trap the signal ends the script at once, but the blocked stub
     // keeps the output pipes open, so the stub is released shortly after the
     // signal. A script that ignored the signal would then finish normally and
@@ -9171,7 +9216,7 @@ test(
     ]);
     await waitFor(() => existsSync(ready), "the proxy lock to be held");
     const run = await startContendingVps(t, setup, httpArgs, ".proxy.lock");
-    run.child.kill("SIGTERM");
+    assert.equal(await run.child.kill("SIGTERM"), true);
     lock.child.stdin.end("release\n");
     assert.equal((await lock.done).status, 0);
 
@@ -9264,7 +9309,7 @@ cat "$response"`,
             () => existsSync(join(setup.dir, "probe-blocked")),
             "the fresh probe to block",
           );
-          run.child.kill(signal);
+          assert.equal(await run.child.kill(signal), true);
           rmSync(holdProbe);
         }
         if (!blockStatus && code !== "204") {
