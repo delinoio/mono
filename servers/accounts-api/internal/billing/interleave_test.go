@@ -6,12 +6,14 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 )
 
 // interleavingQuerier is a test-only db.Querier that forces the interleaving
@@ -123,6 +125,9 @@ func (b *bufferedRows) Next() bool {
 func (b *bufferedRows) RawValues() [][]byte { return b.raw[b.next-1] }
 
 func (b *bufferedRows) Scan(dest ...any) error {
+	if len(b.fields) != len(dest) {
+		return fmt.Errorf("number of field descriptions must equal number of destinations, got %d and %d", len(b.fields), len(dest))
+	}
 	row := b.raw[b.next-1]
 	for i, d := range dest {
 		f := b.fields[i]
@@ -154,3 +159,53 @@ func (b *bufferedRows) Values() ([]any, error) {
 }
 
 func (b *bufferedRows) TypeMap() *pgtype.Map { return b.typeMap }
+
+func TestBufferedRowsScanDestinationCount(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.New(t).Pool
+	const sql = "SELECT 42::int4, 'fixture'::text"
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{name: "one", count: 1},
+		{name: "two", count: 2},
+		{name: "three", count: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rows, err := pool.Query(ctx, sql)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buffered, err := bufferRows(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !buffered.Next() {
+				t.Fatal("expected one buffered row")
+			}
+
+			var pgxNumber, bufferedNumber int32
+			var pgxText, bufferedText, extra string
+			pgxDest := []any{&pgxNumber, &pgxText, &extra}
+			bufferedDest := []any{&bufferedNumber, &bufferedText, &extra}
+			pgxErr := pool.QueryRow(ctx, sql).Scan(pgxDest[:tc.count]...)
+			bufferedErr := buffered.Scan(bufferedDest[:tc.count]...)
+
+			if tc.count != 2 {
+				if pgxErr == nil || bufferedErr == nil || bufferedErr.Error() != pgxErr.Error() {
+					t.Fatalf("scan error = %v, want pgx count error %v", bufferedErr, pgxErr)
+				}
+				return
+			}
+			if pgxErr != nil || bufferedErr != nil {
+				t.Fatalf("scan errors: pgx = %v, buffered = %v", pgxErr, bufferedErr)
+			}
+			if pgxNumber != 42 || pgxText != "fixture" || bufferedNumber != pgxNumber || bufferedText != pgxText {
+				t.Errorf("scan = (%d, %q), pgx = (%d, %q), want (42, %q)", bufferedNumber, bufferedText, pgxNumber, pgxText, "fixture")
+			}
+		})
+	}
+}
