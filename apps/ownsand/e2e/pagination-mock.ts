@@ -12,6 +12,7 @@ import {
   BillingMeter,
   BillingPhase,
   BillingService,
+  type GetBillingStatusRequest,
   type GetBillingUsageResponse,
   type LinkBillingAccountRequest,
   type ListLinkableBillingAccountsResponse,
@@ -146,6 +147,69 @@ function holdTemplateRequest(request: "first-page" | "create") {
   });
 }
 
+function billingLinkRefreshTransport(): Transport {
+  const organizationId = MOCK_IDS.acme;
+  const base = createBaseMock({
+    billing: { [organizationId]: MockBillingState.BlockedUnlinked },
+  });
+  const otherClient = createClient(BillingService, base);
+  const statusAction = "ownsand-e2e-link-status-action";
+  const linkResponse = "ownsand-e2e-link-response";
+  let statusReads = 0;
+  return {
+    ...base,
+    async unary(method, ...args) {
+      if (
+        method.name === "GetBillingStatus" &&
+        (args[3] as GetBillingStatusRequest).organizationId === organizationId
+      ) {
+        const action = sessionStorage.getItem(statusAction);
+        if (action === "fail") {
+          throw new ConnectError(
+            "Synthetic billing status refresh failure",
+            Code.Internal,
+          );
+        }
+        if (action === "link" || action === "unlink") {
+          sessionStorage.removeItem(statusAction);
+          if (action === "link") {
+            await otherClient.linkBillingAccount({
+              organizationId,
+              billingAccountId: MOCK_IDS.labBillingAccount,
+            });
+          } else {
+            await otherClient.unlinkBillingAccount({ organizationId });
+          }
+        }
+        const response = await base.unary(method, ...args);
+        sessionStorage.setItem(
+          "ownsand-e2e-link-status-reads",
+          String(++statusReads),
+        );
+        return response;
+      }
+      if (method.name !== "LinkBillingAccount")
+        return base.unary(method, ...args);
+
+      recordToken(
+        "ownsand-e2e-link-requests",
+        (args[3] as LinkBillingAccountRequest).billingAccountId,
+      );
+      const response = await base.unary(method, ...args);
+      if (sessionStorage.getItem(linkResponse) === "hold") {
+        // The service has applied the link, but the console has not received it.
+        await new Promise<void>((resolve) => {
+          window.addEventListener(`${linkResponse}-release`, () => resolve(), {
+            once: true,
+          });
+          sessionStorage.setItem(linkResponse, "held");
+        });
+      }
+      return response;
+    },
+  };
+}
+
 function billingUsageRefreshTransport(userId?: string): Transport {
   const base = createBaseMock({ userId });
   const client = createClient(BillingService, base);
@@ -241,6 +305,9 @@ function deviceRemovalRoleTransport(): Transport {
 }
 
 export function createMockTransport(): Transport {
+  if (sessionStorage.getItem("ownsand-e2e-link-status-fixture") === "true") {
+    return billingLinkRefreshTransport();
+  }
   if (sessionStorage.getItem("ownsand-e2e-device-removal-role") !== null) {
     return deviceRemovalRoleTransport();
   }

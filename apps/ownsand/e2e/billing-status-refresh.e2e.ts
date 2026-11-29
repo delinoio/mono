@@ -111,6 +111,152 @@ describe("billing banner refresh", () => {
   }
 });
 
+async function refreshBillingLinkStatus(
+  action: "fail" | "read" | "link" | "unlink",
+) {
+  sessionStorage.setItem("ownsand-e2e-link-status-action", action);
+  const now = Date.now;
+  // Make the cached status stale for the normal tab-visibility refresh.
+  Date.now = () => now() + 11_000;
+  try {
+    window.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+  } finally {
+    Date.now = now;
+  }
+  return true;
+}
+
+function enableBillingLinkFixture() {
+  sessionStorage.setItem("ownsand-e2e-link-status-fixture", "true");
+  return true;
+}
+
+function readLinkRequests() {
+  return JSON.parse(
+    sessionStorage.getItem("ownsand-e2e-link-requests") ?? "[]",
+  ) as string[];
+}
+
+function countStatusReads() {
+  return Number(sessionStorage.getItem("ownsand-e2e-link-status-reads"));
+}
+
+describe("billing Link dialog status refresh", () => {
+  test("closes on an external link and starts a fresh form after unlink", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(enableBillingLinkFixture);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    const billing = screen.getByRole("region", "Billing", { exact: true });
+    const opener = billing.getByRole("button", settingsLink);
+    const opening = screen.getByRole("dialog", settingsLink);
+    const acme = opening.getByRole("radio", "Acme Robotics billing · Owner");
+    const lab = opening.getByRole("radio", "Research lab credits · Admin");
+    const unlink = billing.getByRole("button", "Unlink billing account");
+    const chooseAccount = opening.getByText("Choose a billing account.");
+
+    await opener.tap();
+    await acme.tap();
+    await expect(acme).toHaveAttribute("aria-checked", "true");
+    await app.screenshot("billing-link-before-external-link");
+    await browser.evaluate(refreshBillingLinkStatus, "link");
+    await expect(opening).toBeHidden();
+    await expect(billing.getByText("Research lab credits")).toBeVisible();
+    await expect(unlink).toBeVisible();
+    await expect(opening.getByRole("button", "Link")).toBeHidden();
+    await expect(unlink).toBeFocused();
+    expect(await browser.evaluate(readLinkRequests)).toEqual([]);
+    await app.screenshot("billing-link-after-external-link");
+
+    await browser.evaluate(refreshBillingLinkStatus, "unlink");
+    await expect(opener).toBeVisible();
+    await expect(opening).toBeHidden();
+    await opener.tap();
+    await expect(acme).toHaveAttribute("aria-checked", "false");
+    await expect(lab).toHaveAttribute("aria-checked", "false");
+
+    await opening.getByRole("button", "Link").tap();
+    await expect(chooseAccount).toBeVisible();
+    await browser.evaluate(refreshBillingLinkStatus, "link");
+    await expect(opening).toBeHidden();
+    await browser.evaluate(refreshBillingLinkStatus, "unlink");
+    await opener.tap();
+    await expect(acme).toBeVisible();
+    await expect(chooseAccount).toBeHidden();
+    expect(await browser.evaluate(readLinkRequests)).toEqual([]);
+    await app.screenshot("billing-link-after-unlink-reopen");
+  });
+
+  test("preserves the opening through unlinked reads and completes a submitted link", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(enableBillingLinkFixture);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    const billing = screen.getByRole("region", "Billing", { exact: true });
+    await billing.getByRole("button", settingsLink).tap();
+    const opening = screen.getByRole("dialog", settingsLink);
+    const acme = opening.getByRole("radio", "Acme Robotics billing · Owner");
+    const refreshFailure = billing.getByText("The last refresh failed", {
+      exact: false,
+    });
+    await acme.tap();
+    await browser.evaluate(refreshBillingLinkStatus, "fail");
+    await expect(refreshFailure).toBeVisible({ timeout: 10_000 });
+    await expect(acme).toHaveAttribute("aria-checked", "true");
+    await app.screenshot("billing-link-during-status-refresh-failure");
+
+    await browser.evaluate(refreshBillingLinkStatus, "read");
+    await expect(refreshFailure).toBeHidden();
+    await expect(acme).toHaveAttribute("aria-checked", "true");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-link-response", "hold");
+      return true;
+    });
+    const link = opening.getByRole("button", "Link");
+    await link.tap();
+    await expect
+      .poll(() =>
+        browser.evaluate(() =>
+          sessionStorage.getItem("ownsand-e2e-link-response"),
+        ),
+      )
+      .toEqual("held");
+    await expect(link).toHaveAttribute("disabled", "");
+    expect(await browser.evaluate(readLinkRequests)).toEqual([
+      MOCK_IDS.acmeBillingAccount,
+    ]);
+
+    await browser.evaluate(refreshBillingLinkStatus, "read");
+    await expect(
+      billing.getByRole("button", "Unlink billing account"),
+    ).toBeVisible();
+    await expect(opening).toBeHidden();
+    const readsBeforeRelease = await browser.evaluate(countStatusReads);
+    const success = screen.getByText("Acme Robotics billing is linked.");
+    await expect(success).toBeHidden();
+    await browser.evaluate(() =>
+      window.dispatchEvent(new Event("ownsand-e2e-link-response-release")),
+    );
+    await expect(success).toBeVisible();
+    await expect
+      .poll(() => browser.evaluate(countStatusReads))
+      .toBeGreaterThan(readsBeforeRelease);
+    expect(await browser.evaluate(readLinkRequests)).toEqual([
+      MOCK_IDS.acmeBillingAccount,
+    ]);
+    await app.screenshot("billing-link-after-held-success");
+  });
+});
+
 async function relinkAndRefreshBillingUsage() {
   sessionStorage.setItem("ownsand-e2e-billing-relink", "true");
   sessionStorage.setItem("ownsand-e2e-billing-usage-result", "hold");

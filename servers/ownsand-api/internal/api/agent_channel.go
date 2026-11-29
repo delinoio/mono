@@ -946,12 +946,11 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	return updateDecision{target: def}, nil
 }
 
-// evaluateUpdate sends an update command when the target version differs
-// from the last target sent on the channel and, except for a pinned target,
-// from the running version. A pin that equals the running version is sent
-// once per channel and decision, because the agent may hold a queued newer
-// update that the command for its running version drops. The evaluation
-// also sends the withdrawal of a queued update when the policy is HOLD and no
+// evaluateUpdate sends an update command when the combination of target and
+// recovery mark differs from the last decision sent on the channel. A pin
+// or recovery targeting the running version can clear a queued update, so
+// the server sends it even when the agent already runs that version.
+// The evaluation also withdraws queued updates when the policy is HOLD and no
 // revocation recovery applies, once per channel and policy state: also after
 // reconciliation on a new channel, because the agent may still hold an
 // update that an earlier channel queued, and again after a target was sent in
@@ -1003,10 +1002,10 @@ func (s *Service) evaluateUpdate(ctx context.Context, conn *hub.Conn) error {
 	if err != nil {
 		return err
 	}
-	// A revocation recovery is sent even when the same target was sent
-	// before without it, because only a recovery allows a downgrade.
+	// Include the recovery mark so an ordinary command for the same
+	// target does not suppress revocation recovery.
 	sent := fmt.Sprintf("%s/%t", d.target, d.recovery)
-	if d.target == "" || (d.target == running && !d.pinned) || lastDecision == sent {
+	if d.target == "" || (d.target == running && !d.pinned && !d.recovery) || lastDecision == sent {
 		// A completed decision can end the HOLD period even without a
 		// target. The next HOLD then sends its own withdrawal.
 		if lastDecision == withdrawKey {

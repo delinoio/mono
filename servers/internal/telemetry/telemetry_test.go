@@ -22,6 +22,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
@@ -52,6 +53,92 @@ func scrape(t *testing.T, tel *Telemetry) string {
 		t.Fatalf("GET /metrics = %d", resp.StatusCode)
 	}
 	return string(body)
+}
+
+func TestNewRejectsInvalidResourceValueEscapes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{name: "invalid", value: "qa%ZZ"},
+		{name: "incomplete", value: "qa%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearResourceEnv(t)
+			t.Setenv(envResourceAttributes, "deployment.environment="+tc.value)
+			tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
+			if tel != nil {
+				_ = tel.Shutdown(t.Context())
+				t.Error("New returned telemetry for an invalid resource value")
+			}
+			const wantError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
+			if err == nil || err.Error() != wantError {
+				t.Errorf("New error = %v, want %q", err, wantError)
+			}
+		})
+	}
+}
+
+func TestNewPreservesPartialResourceErrorForMissingAssignment(t *testing.T) {
+	clearResourceEnv(t)
+	t.Setenv(envResourceAttributes, "deployment.environment=invalid_fixture,broken")
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
+	if tel != nil {
+		_ = tel.Shutdown(t.Context())
+		t.Error("New returned telemetry for a partial resource")
+	}
+	if !errors.Is(err, resource.ErrPartialResource) {
+		t.Errorf("New error = %v, want %v", err, resource.ErrPartialResource)
+	}
+}
+
+func TestPrometheusResourceAttributes(t *testing.T) {
+	const encoded = "service.name=resource-name,deployment.environment= qa%2Cblue%3D1%25+canary "
+	for _, tc := range []struct {
+		name, attributes, serviceOverride string
+		wantLabels                        []string
+	}{
+		{name: "default", wantLabels: []string{`service_name="test-api"`}},
+		{
+			name:       "resource service name",
+			attributes: encoded,
+			wantLabels: []string{`service_name="resource-name"`, `deployment_environment="qa,blue=1%+canary"`},
+		},
+		{
+			name:            "explicit service name",
+			attributes:      encoded,
+			serviceOverride: "override-name",
+			wantLabels:      []string{`service_name="override-name"`, `deployment_environment="qa,blue=1%+canary"`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envResourceAttributes, tc.attributes)
+			t.Setenv("OTEL_SERVICE_NAME", tc.serviceOverride)
+			ctx := t.Context()
+			tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tel.Shutdown(ctx)
+			counter, err := tel.MeterProvider.Meter("test").Int64Counter("test_events")
+			if err != nil {
+				t.Fatal(err)
+			}
+			counter.Add(ctx, 1)
+			for line := range strings.Lines(scrape(t, tel)) {
+				if !strings.HasPrefix(line, "target_info{") {
+					continue
+				}
+				for _, want := range tc.wantLabels {
+					if !strings.Contains(line, want) {
+						t.Errorf("target_info = %s, want label %s", line, want)
+					}
+				}
+				return
+			}
+			t.Error("metrics lack target_info")
+		})
+	}
 }
 
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a
