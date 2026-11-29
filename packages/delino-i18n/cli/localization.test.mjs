@@ -166,6 +166,31 @@ test("removed locales require explicit cleanup of translation state", async (t) 
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
 
+test("source plural forms require an other fallback", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "i18n/messages/en.json");
+  for (const category of ["zero", "one", "two", "few", "many"]) {
+    await writeJson(sourcePath, {
+      [`billing.calls.${category}`]: "{count} call",
+    });
+    await assert.rejects(
+      loadProject(root),
+      /Source plural group "billing\.calls" requires "billing\.calls\.other"\./u,
+    );
+  }
+
+  const messages = {
+    "billing.calls.one": "{count} call",
+    "billing.calls.other": "{count} calls",
+    "billing.requests.other": "{count} requests",
+    "billing.status.other": "Other",
+    "billing.title": "Billing",
+  };
+  await writeJson(sourcePath, messages);
+  const data = await loadProject(root);
+  assert.equal(data.units.length, Object.keys(messages).length);
+});
+
 test("new locales use registry entries and reject traversal or duplicate languages", async (t) => {
   const data = await project(t);
   const path = join(data.root, "i18n/locales.json");

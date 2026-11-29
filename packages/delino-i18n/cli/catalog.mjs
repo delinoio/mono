@@ -266,6 +266,14 @@ export async function loadProject(root) {
       );
     return { id: `messages/${key}`, key, text, markdown: false };
   });
+  for (const { key } of units) {
+    const pluralForm = /^(.+)\.(?:zero|one|two|few|many)$/u.exec(key);
+    if (!pluralForm) continue;
+    const [, base] = pluralForm;
+    const fallback = `${base}.other`;
+    if (!Object.hasOwn(messages, fallback))
+      throw new Error(`Source plural group "${base}" requires "${fallback}".`);
+  }
   for (const path of await files(join(root, "docs", sourceLang))) {
     if (path.endsWith(".mdx"))
       throw new Error(
