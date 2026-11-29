@@ -67,9 +67,8 @@ type DisplayNameSource interface {
 type Limits struct {
 	// PerPrefix limits AcceptInvitation per invitation display prefix and
 	// personal API key failures per key display prefix (10 per minute,
-	// burst 10). After a failed key validation, authentication charges the
-	// client bucket when present, then checks this bucket. Keys use the
-	// "invitation:" and "apikey:" namespaces.
+	// burst 10). Authentication checks this bucket after a failed key
+	// validation. Keys use the "invitation:" and "apikey:" namespaces.
 	PerPrefix *ratelimit.Limiter
 	// PerUser limits AcceptInvitation per user and the OwnSand link
 	// validation of SetOwnSandLink per user (10 per minute, burst 10). Keys
@@ -77,7 +76,8 @@ type Limits struct {
 	PerUser *ratelimit.Limiter
 	// PerClient is the one bucket per client address (120 per minute, burst
 	// 60) that the limits above share when the request has a client
-	// address.
+	// address. API key validation reserves a token and returns it after a
+	// valid key or a storage error.
 	PerClient *ratelimit.Limiter
 }
 

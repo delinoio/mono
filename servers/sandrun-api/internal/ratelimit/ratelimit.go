@@ -47,6 +47,34 @@ func New(rate float64, burst int, now func() time.Time) *Limiter {
 func (l *Limiter) Allow(key string, cost float64) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	_, ok, retry := l.takeLocked(key, cost)
+	return ok, retry
+}
+
+// Reserve takes one token from key's bucket. If no token is available, it
+// returns a retry delay and a no-op refund. The refund returns the token at
+// most once, and only to the bucket that supplied it.
+func (l *Limiter) Reserve(key string) (ok bool, retry time.Duration, refund func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok, retry := l.takeLocked(key, 1)
+	if !ok {
+		return false, retry, func() {}
+	}
+	refunded := false
+	return true, 0, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if refunded || l.buckets[key] != b {
+			return
+		}
+		refunded = true
+		l.refillLocked(b, l.now())
+		b.tokens = math.Min(l.burst, b.tokens+1)
+	}
+}
+
+func (l *Limiter) takeLocked(key string, cost float64) (*bucket, bool, time.Duration) {
 	now := l.now()
 	b, ok := l.buckets[key]
 	if !ok {
@@ -56,14 +84,18 @@ func (l *Limiter) Allow(key string, cost float64) (bool, time.Duration) {
 		b = &bucket{tokens: l.burst, last: now}
 		l.buckets[key] = b
 	}
-	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
-	b.last = now
+	l.refillLocked(b, now)
 	if b.tokens >= cost {
 		b.tokens -= cost
-		return true, 0
+		return b, true, 0
 	}
 	missing := cost - b.tokens
-	return false, time.Duration(math.Ceil(missing/l.rate*1000)) * time.Millisecond
+	return b, false, time.Duration(math.Ceil(missing/l.rate*1000)) * time.Millisecond
+}
+
+func (l *Limiter) refillLocked(b *bucket, now time.Time) {
+	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
+	b.last = now
 }
 
 // Peek reports whether key has at least one token, without taking it. It
