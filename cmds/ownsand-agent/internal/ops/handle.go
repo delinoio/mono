@@ -403,7 +403,6 @@ func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrO
 // attempt an attach. An attach to an exec that the helper does not know ends
 // the exec with a failure and never starts the command.
 func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1.ExecRequest) {
-	defer d.sb.Touch(op.sandboxID)
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
 	startMaybeSent := false
 	for attempt := 0; ; attempt++ {
@@ -480,23 +479,30 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 			return false, err
 		}
 		f := resp.GetFrame()
+		var final *ownsandv1.ExecEvent
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_ExecEvent:
-			if p.ExecEvent.GetKeepalive() != nil {
+			if !execlog.IsFinal(p.ExecEvent) {
+				if p.ExecEvent.GetKeepalive() == nil {
+					op.log.Apply(p.ExecEvent, d.now())
+				}
 				continue
 			}
-			op.log.Apply(p.ExecEvent, d.now())
-			if execlog.IsFinal(p.ExecEvent) {
-				return true, nil
-			}
+			final = p.ExecEvent
 		case *ownsandv1.DataFrame_Error:
 			// The guest rejected the request or no longer knows the exec.
-			op.log.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
+			final = &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
 				Reason:  ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER,
 				Message: "guest helper: " + p.Error.GetMessage(),
-			}}}, d.now())
-			return true, nil
+			}}}
+		default:
+			continue
 		}
+		// Tick uses the exec log to decide whether idle expiry can proceed.
+		// Renew the deadline before making the final event visible.
+		d.sb.Touch(op.sandboxID)
+		op.log.Finish(final, d.now())
+		return true, nil
 	}
 }
 
