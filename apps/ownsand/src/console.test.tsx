@@ -45,7 +45,10 @@ import type {
   AcceptInvitationRequest,
   RemoveMemberRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
-import { type Sandbox } from "@delino/ownsand-protos/v1/sandbox_pb";
+import type {
+  CreateSandboxRequest,
+  Sandbox,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
   type GetOrganizationResponse,
   type ListOrganizationsResponse,
@@ -2552,13 +2555,18 @@ describe("sandbox create form resources", () => {
     ).toBeNull();
   });
 
-  test("labels ready snapshots of the same period with distinct ids and their creation time", async () => {
-    const createdAt = new Date("2024-12-07T07:24:00.384Z");
+  test.each([
+    "0194993a-5800-7000-8000-00000000abcd",
+    "0194993a-5800-7001-8000-00000000abcd",
+  ])("shows distinct labels and submits snapshot %s", async (selectedId) => {
+    const createdAt = new Date("2025-01-24T16:52:05.248Z");
     const createTime = timestampFromDate(createdAt);
-    const snapshots = [
-      "0193a001-0000-7000-8000-000000001234",
-      "0193a001-0000-7000-8000-000000005678",
-    ].map((snapshotId) =>
+    const snapshotIds = [
+      "0194993a-5800-7000-8000-00000000abcd",
+      "0194993a-5800-7001-8000-00000000abcd",
+      "0194993a-5800-7002-8000-000000005678",
+    ];
+    const snapshots = snapshotIds.map((snapshotId) =>
       createMessage(SnapshotSchema, {
         snapshotId,
         organizationId: MOCK_IDS.acme,
@@ -2567,9 +2575,13 @@ describe("sandbox create form resources", () => {
       }),
     );
     const mock = createMockTransport();
+    const sources: unknown[] = [];
     const transport: Transport = {
       ...mock,
       async unary(method, ...rest) {
+        if (method.name === "CreateSandbox") {
+          sources.push((rest[3] as CreateSandboxRequest).source?.source);
+        }
         const response = await mock.unary(method, ...rest);
         if (
           method.name === "ListSnapshots" &&
@@ -2585,23 +2597,23 @@ describe("sandbox create form resources", () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("combobox", { name: "Source" }));
     });
-
     const time = createdAt.toLocaleString("en", {
       dateStyle: "medium",
       timeStyle: "short",
     });
-    await screen.findByRole("option", {
-      name: `Snapshot 0193a001…1234 · ${time}`,
+    const snapshotLabel = (id: string) => `Snapshot ${id} · ${time}`;
+    for (const id of [...snapshotIds.slice(0, 2), "0194993a…5678"]) {
+      const name = snapshotLabel(id);
+      const option = await screen.findByRole("option", { name });
+      expect(option.textContent).toBe(name);
+    }
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: snapshotLabel(selectedId) }),
+      );
     });
-    await screen.findByRole("option", {
-      name: `Snapshot 0193a001…5678 · ${time}`,
-    });
-    expect(
-      screen.getByRole("option", { name: /^Snapshot 0193a000…00b1 · / }),
-    ).toBeTruthy();
-    expect(screen.getAllByRole("option", { name: /^Snapshot / })).toHaveLength(
-      3,
-    );
+    await create(dialog);
+    expect(sources).toEqual([{ case: "snapshotId", value: selectedId }]);
   });
 
   test("creates a sandbox from the chosen snapshot option", async () => {
