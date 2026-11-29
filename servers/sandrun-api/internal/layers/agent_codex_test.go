@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,7 +89,11 @@ func newCodexWebhookWorld(t *testing.T) *codexWorld {
 
 func (w *codexWorld) expectDelivery(t *testing.T, id string, body []byte, wantCode int, wantResult webhook.Result) {
 	t.Helper()
-	code := w.deliver(t, id, body)
+	w.assertDelivery(t, id, w.deliver(t, id, body), wantCode, wantResult)
+}
+
+func (w *codexWorld) assertDelivery(t *testing.T, id string, code, wantCode int, wantResult webhook.Result) {
+	t.Helper()
 	seen, err := webhook.Seen(t.Context(), w.env.DB.Pool, webhook.SenderOpenAI, id)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +108,114 @@ func (w *codexWorld) expectDelivery(t *testing.T, id string, body []byte, wantCo
 	t.Logf("delivery %s: HTTP %d, recorded=%t, expected result %s", id, code, seen, wantResult)
 	if code != wantCode || seen != wantSeen || !strings.Contains(deliveryLog, `"result":"`+string(wantResult)+`"`) {
 		t.Fatalf("want HTTP %d, recorded=%t, result %s. Delivery log: %s", wantCode, wantSeen, wantResult, deliveryLog)
+	}
+}
+
+func TestCodexAdmissionDuringOwnSandUnlink(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"removing", "removed", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			w := newCodexWebhookWorld(t)
+			w.env.StopBackground()
+			const sessionID, environmentID = "sess_unlink", "ccarenv_unlink"
+			const deliveryID = "wh_unlink"
+			w.openai.AddSession(sessionID, environmentID)
+			body := codexfake.ActionRequired(sessionID)
+
+			var deliveries sync.WaitGroup
+			t.Cleanup(deliveries.Wait)
+			// The webhook takes this advisory lock after reading the link and
+			// before it locks the organization or creates demand.
+			holder := holdTxOn(t, directAdmissionSession(t, w.env.DB).Begin, `SELECT pg_advisory_xact_lock(
+				hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
+				w.org.ID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX), sessionID)
+			sender := *w.sender
+			client := *sender.Client
+			client.Timeout = 3 * lockWaitTimeout
+			sender.Client = &client
+			done := make(chan int, 1)
+			deliveries.Go(func() {
+				defer close(done)
+				done <- sender.Send(t, codexfake.Delivery{ID: deliveryID, Body: body})
+			})
+			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("})
+
+			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+			defer cancel()
+			if change == "removing" {
+				claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID)
+				if err != nil || !claim.HasLink() {
+					t.Fatalf("claim removal: has link = %t, error = %v", claim.HasLink(), err)
+				}
+				defer w.l.Links.ReleaseRemoval(context.WithoutCancel(ctx), claim)
+			} else {
+				client := w.env.User(w.org.Admin).OwnSandLink
+				if _, err := client.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if change == "replaced" {
+				if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holder.commit()
+			w.assertDelivery(t, deliveryID, directAdmissionResult(t, done, "paused Codex delivery"), http.StatusOK, webhook.ResultIgnored)
+			w.assertNoRequestsOrClaims(t)
+
+			if change == "replaced" {
+				reads := w.openai.Reads()
+				w.expectDelivery(t, deliveryID, body, http.StatusOK, webhook.ResultDuplicate)
+				if got := w.openai.Reads(); got != reads {
+					t.Fatalf("session reads after replay = %d, want %d", got, reads)
+				}
+				w.assertNoRequestsOrClaims(t)
+				w.expectDelivery(t, "wh_active_link", body, http.StatusOK, webhook.ResultProcessed)
+				requireDirectAdmissionRows(t, directAdmissionSession(t, w.env.DB), w.agentWorld, 1, 0)
+			}
+		})
+	}
+}
+
+func TestOwnSandUnlinkWaitsForCodexAdmission(t *testing.T) {
+	t.Parallel()
+	w := newCodexWebhookWorld(t)
+	w.env.StopBackground()
+	const environmentID = "ccarenv_unlink"
+	w.openai.AddSession(concurrentDemandID, environmentID)
+
+	var deliveries sync.WaitGroup
+	t.Cleanup(deliveries.Wait)
+	barrier := holdDirectAdmission(t, w.env.DB)
+	sender := *w.sender
+	client := *sender.Client
+	client.Timeout = 3 * lockWaitTimeout
+	sender.Client = &client
+	delivery := make(chan int, 1)
+	deliveries.Go(func() {
+		defer close(delivery)
+		delivery <- sender.Send(t, codexfake.Delivery{ID: "wh_before_unlink", Body: codexfake.ActionRequired(concurrentDemandID)})
+	})
+	admissionPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: barrier.pid, query: "commit"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*lockWaitTimeout)
+	defer cancel()
+	unlink := make(chan error, 1)
+	go func() {
+		_, err := w.env.User(w.org.Admin).OwnSandLink.RemoveOwnSandLink(ctx,
+			connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: w.org.ID}))
+		unlink <- err
+	}()
+	waitForLockWaiter(t, w.env, lockWait{blockerPID: admissionPID, query: "FROM ownsand_links WHERE organization_id = $1 FOR UPDATE"})
+	barrier.commit()
+
+	w.assertDelivery(t, "wh_before_unlink", directAdmissionResult(t, delivery, "Codex admission"), http.StatusOK, webhook.ResultProcessed)
+	if err := directAdmissionResult(t, unlink, "OwnSand unlink"); err != nil {
+		t.Fatal(err)
+	}
+	req := w.requestBySource(t, concurrentDemandID+":"+environmentID)
+	if got := req.GetState(); got != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("request state after unlink = %v, want CANCELED", got)
 	}
 }
 

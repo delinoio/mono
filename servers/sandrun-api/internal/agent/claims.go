@@ -236,14 +236,23 @@ func demandProfileID(ctx context.Context, q db.Querier, in integration.Integrati
 	return id, err
 }
 
-// lockDemandProfile locks the organization and profile in that order, then
-// checks that the selected profile still serves this integration.
-func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.Integration, id string) (*profile.Profile, error) {
+// lockDemandProfile locks the organization, the required link (if any), then
+// the profile. It checks that the selected profile still serves the integration.
+func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.Integration, id, requiredLinkID string) (*profile.Profile, error) {
 	if err := api.LockOrganizationShare(ctx, tx, in.OrganizationID); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return nil, ErrNoProfile
 		}
 		return nil, err
+	}
+	if requiredLinkID != "" {
+		ok, err := h.engine.Links().LockDispatchable(ctx, tx, in.OrganizationID, requiredLinkID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrNoActiveLink
+		}
 	}
 	if err := profile.LockShare(ctx, tx, in.OrganizationID, id); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
@@ -357,7 +366,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 		DemandMarker: d.Marker, WorkerID: workerID, Scope: d.Scope, State: ClaimHeld}
 	var transactionID string
 	err = h.inTx(ctx, func(tx pgx.Tx) error {
-		p, err := h.lockDemandProfile(ctx, tx, in, profileID)
+		p, err := h.lockDemandProfile(ctx, tx, in, profileID, "")
 		if errors.Is(err, ErrNoProfile) {
 			h.log.LogAttrs(ctx, slog.LevelDebug, "agent_demand_ignored", append(logAttrs, slog.String("cause", "profile_deleted"))...)
 			return nil

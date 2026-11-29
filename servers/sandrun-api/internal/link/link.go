@@ -143,6 +143,21 @@ func (l *Links) Get(ctx context.Context, q db.Querier, orgID string) (Link, bool
 	return lk, true, nil
 }
 
+// LockDispatchable checks that the specified link can still dispatch and holds a
+// share lock until the transaction ends. Call it after locking the organization
+// and before locking the profile. Unlink must wait for this lock before marking
+// the link for removal.
+func (l *Links) LockDispatchable(ctx context.Context, tx pgx.Tx, orgID, linkID string) (bool, error) {
+	var row int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM ownsand_links
+		WHERE organization_id = $1 AND ownsand_link_id = $2 AND state = $3 AND NOT removing FOR SHARE`,
+		orgID, linkID, int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)).Scan(&row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func associatedData(orgID string) []byte { return secrets.AssociatedData("ownsand_link", orgID) }
 
 // Client returns the OwnSand client of an organization with an ACTIVE link.

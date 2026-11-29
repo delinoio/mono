@@ -47,6 +47,9 @@ type (
 // integration, so SandRun cannot queue its demand.
 var ErrNoProfile = errors.New("no runner profile names the agent integration")
 
+// ErrNoActiveLink reports that the required OwnSand link cannot dispatch.
+var ErrNoActiveLink = errors.New("no active OwnSand link")
+
 // DirectDemand is demand that a vendor pushed to sandrun: a Claude Code spawn
 // request or an OpenAI environment connection. SandRun claims nothing at the
 // vendor; the claim row only records the vendor identity of the request,
@@ -69,6 +72,9 @@ type DirectDemand struct {
 	// Repeat, any earlier request of the vendor request makes the demand a
 	// duplicate.
 	Repeat bool
+	// RequiredLinkID is the OwnSand link that must remain dispatchable
+	// through the creation of new demand. Empty skips this check.
+	RequiredLinkID string
 	// MaxQueueWait caps the profile's maximum queue wait (zero: no cap).
 	MaxQueueWait time.Duration
 	// Store runs in the transaction right after the request was created,
@@ -81,7 +87,8 @@ type DirectDemand struct {
 // an open request of the vendor request exists, or, without Repeat, when
 // any request of it exists: a repeated delivery never creates a second
 // request. It fails with ErrNoProfile when no profile names the
-// integration. The caller calls Service.WorkChanged after the commit.
+// integration, or with ErrNoActiveLink when the required link cannot
+// dispatch. The caller calls Service.WorkChanged after the commit.
 func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integration.Integration, d DirectDemand) (*work.Request, bool, error) {
 	// Serialize the claim lookup and source-key selection for one demand.
 	// The lock ends with the caller's transaction, after any Store callback.
@@ -104,7 +111,7 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 	if profileID == "" {
 		return nil, false, ErrNoProfile
 	}
-	p, err := h.lockDemandProfile(ctx, tx, in, profileID)
+	p, err := h.lockDemandProfile(ctx, tx, in, profileID, d.RequiredLinkID)
 	if err != nil {
 		return nil, false, err
 	}
