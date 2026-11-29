@@ -1684,6 +1684,39 @@ describe("peer-to-peer data path", () => {
       expect(error.cause.rawMessage).toBe(message);
       expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
+
+    test("rejects a mismatched write ID on the data channel without retrying or falling back", async () => {
+      const writes: bigint[] = [];
+      const { h } = p2pSetup((frame, peer) => {
+        if (frame.payload.case !== "fileWriteChunk") return;
+        const req = frame.payload.value;
+        writes.push(req.offset);
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_WRITE_RESULT,
+          payload: {
+            case: "fileWriteResult",
+            value: {
+              writeId: "",
+              offset: req.offset,
+              length: BigInt(req.data.length),
+              finished: req.finish !== undefined,
+              sizeBytes: req.finish?.sizeBytes ?? 0n,
+            },
+          },
+        });
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      const failure = await h.clock
+        .run(sandbox.writeFile("/bad-id", "hello"))
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(DataPathError);
+      expect(failure).toMatchObject({ code: Code.Internal });
+      expect(writes).toEqual([0n]);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
   }
 
   describe("invalid frames", () => {

@@ -6,6 +6,7 @@ import {
   FIXTURE_INVITATION,
   FIXTURE_KEY,
 } from "./credential-fixture-values.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const KEY_NAME = "deploy-bot";
 const apiKey = {
@@ -166,6 +167,7 @@ describe("credential creation with a pending list", () => {
       await expect(value).toHaveText(expected);
       await result.getByRole("button", "Done").tap();
       await expect(result).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("button", "Try again").tap();
       await expect(
         screen.getByText(feature.row, { exact: false }),
@@ -218,6 +220,7 @@ describe("credential creation with a pending list", () => {
       await waitUntilHeld(browser, "create");
       await browser.keyboard.press("Escape");
       await expect(form).toBeHidden();
+      await waitForDialogExit(browser);
       await openForm(fixtures, feature, "retained-draft");
       await release(browser, "create");
 

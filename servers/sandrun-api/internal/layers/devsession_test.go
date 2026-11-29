@@ -281,9 +281,13 @@ func TestDevSessionEnds(t *testing.T) {
 	}
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 
-	// Start failures: the workspace cannot be created. Each failure deletes
-	// the sandbox and returns the session to the queue; the third one fails
-	// it.
+	// Workspace preparation fails on a Windows runner. Each failure deletes
+	// the sandbox and returns the session to the queue; the third one fails it.
+	windowsProfile := devProfileProto("windows-dev", 0, 0)
+	windowsProfile.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	windowsProfile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windowsProfile.GuestOs}
+	windowsProfile.WorkspacePath = `C:\work`
+	windowsProfileID := w.createProfile(t, windowsProfile)
 	w.fake.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 		code := int64(1)
 		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
@@ -292,17 +296,22 @@ func TestDevSessionEnds(t *testing.T) {
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
 		before[sb.GetSandboxId()] = struct{}{}
 	}
-	s = w.createSession(t, member, profileID)
+	s = w.createSession(t, member, windowsProfileID)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
 	req, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: s.GetDevSessionId()}))
 	if err != nil || s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED || req.Msg.GetRequest().GetStartAttempts() != 3 ||
-		!req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
+		s.GetStartedAt() != nil || req.Msg.GetRequest().GetStartedAt() != nil || !req.Msg.GetRequest().GetQueuedAt().AsTime().Equal(s.GetQueuedAt().AsTime()) {
 		t.Fatalf("start failures %v %v %v", s, req, err)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
 		if _, exists := before[sb.GetSandboxId()]; !exists {
 			pending[sb.GetSandboxId()] = sb.GetState()
+			runner := w.runner(t, sb.GetLabels()["sandrun.runner-id"])
+			if runner.GetRequestId() != s.GetDevSessionId() || runner.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS ||
+				runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_FAILED || runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
+				t.Fatalf("Windows preparation failure runner: %v", runner)
+			}
 		}
 	}
 	if len(pending) != 3 {
@@ -328,6 +337,9 @@ func TestDevSessionEnds(t *testing.T) {
 		}
 		return len(pending) == 0
 	})
+	if got := strings.Count(w.env.Logs.String(), `"cause":"prepare_failed"`); got != 3 {
+		t.Fatalf("logged %d preparation failures, want 3", got)
+	}
 	w.fake.SetExec(nil, nil)
 
 	// The maximum queue wait ends a session that never got capacity.

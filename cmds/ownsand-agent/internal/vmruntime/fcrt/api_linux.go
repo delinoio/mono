@@ -34,6 +34,10 @@ type apiFault struct {
 
 // call sends one request; body is encoded as JSON when not nil.
 func (c *apiClient) call(ctx context.Context, method, path string, body any) error {
+	return c.request(ctx, method, path, body, nil)
+}
+
+func (c *apiClient) request(ctx context.Context, method, path string, body, result any) error {
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -53,14 +57,44 @@ func (c *apiClient) call(ctx context.Context, method, path string, body any) err
 		return fmt.Errorf("fcrt: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode/100 != 2 {
 		var f apiFault
 		_ = json.Unmarshal(data, &f)
 		return fmt.Errorf("fcrt: %s %s: HTTP %d: %s", method, path, resp.StatusCode, f.FaultMessage)
 	}
+	if result != nil {
+		if readErr != nil {
+			return fmt.Errorf("fcrt: %s %s: read response: %w", method, path, readErr)
+		}
+		if err := json.Unmarshal(data, result); err != nil {
+			return fmt.Errorf("fcrt: %s %s: decode response: %w", method, path, err)
+		}
+	}
 	return nil
 }
+
+// state reads the live state of a previously started microVM.
+func (c *apiClient) state(ctx context.Context) (vmAPIState, error) {
+	var info vmState
+	if err := c.request(ctx, http.MethodGet, "/", nil, &info); err != nil {
+		return "", err
+	}
+	switch info.State {
+	case vmStateRunning, vmStatePaused:
+		return info.State, nil
+	default:
+		return "", fmt.Errorf("fcrt: unexpected live VM state %q", info.State)
+	}
+}
+
+type vmAPIState string
+
+const (
+	vmStateRunning vmAPIState = "Running"
+	vmStatePaused  vmAPIState = "Paused"
+	vmStateResumed vmAPIState = "Resumed"
+)
 
 // waitReady polls the API until it answers.
 func (c *apiClient) waitReady(ctx context.Context, exited <-chan struct{}) error {
@@ -107,7 +141,7 @@ type (
 		ActionType string `json:"action_type"`
 	}
 	vmState struct {
-		State string `json:"state"`
+		State vmAPIState `json:"state"`
 	}
 	snapshotCreate struct {
 		SnapshotType string `json:"snapshot_type"`
