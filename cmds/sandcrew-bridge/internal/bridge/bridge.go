@@ -156,11 +156,13 @@ func (c *Config) defaults() error {
 		c.Pins = p
 	}
 	if c.Install == nil {
+		environ := c.Environ
 		installer := &install.Installer{
 			AgentsDir: filepath.Join(c.StateDir, AgentsDirName),
 			Target:    c.Target,
 			Pins:      c.Pins,
 			Logger:    c.Logger,
+			Environ:   func() []string { return vendor.FilterEnv(environ) },
 		}
 		c.Install = installer.Install
 	}

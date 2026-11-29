@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -340,6 +341,74 @@ func TestRunMissingStateDir(t *testing.T) {
 			t.Fatalf("log output = %q, want one missing state directory error", got)
 		}
 	})
+}
+
+func TestDefaultInstallerFiltersSubprocessEnvironment(t *testing.T) { //nolint:paralleltest // The runtime lookup uses the process PATH.
+	// Not parallel: The default runtime lookup reads the process PATH.
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Node executable is a POSIX shell script")
+	}
+
+	h := newHarness(t)
+	runtimeDir := t.TempDir()
+	node := filepath.Join(runtimeDir, "bin", "node")
+	npm := filepath.Join(runtimeDir, "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	for _, path := range []string{node, npm} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(npm, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(runtimeDir, "probe")
+	install := filepath.Join(runtimeDir, "install")
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then
+  printf '%s\n' '` + h.cfg.Pins.Runtimes[pins.RuntimeNode].ReportedVersion + `'
+  report=$FIXTURE_DIR/probe
+elif [ "$2" = ci ]; then
+  report=$FIXTURE_DIR/install
+else
+  exit 1
+fi
+if [ "${SANDCREW_VENDOR_CREDENTIAL+x}${sAnDcReW_private+x}${AnThRoPiC_ApI_KeY+x}${codex_home+x}" ]; then
+  printf 'reserved name present\n' > "$report"
+elif [ "$ORDINARY_SENTINEL" != kept ] || ! command -v node >/dev/null; then
+  printf 'ordinary environment missing\n' > "$report"
+else
+  printf 'filtered\n' > "$report"
+fi
+`
+	if err := os.WriteFile(node, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(node))
+	t.Setenv("FIXTURE_DIR", runtimeDir)
+	t.Setenv("SANDCREW_VENDOR_CREDENTIAL", testCredential)
+	t.Setenv("sAnDcReW_private", "stand-in")
+	t.Setenv("AnThRoPiC_ApI_KeY", "stand-in")
+	t.Setenv("codex_home", "stand-in")
+	h.cfg.Environ = append(h.cfg.Environ[1:],
+		"PATH="+filepath.Dir(node),
+		"FIXTURE_DIR="+runtimeDir,
+		"ORDINARY_SENTINEL=kept",
+		"sAnDcReW_private=stand-in",
+		"AnThRoPiC_ApI_KeY=stand-in",
+		"codex_home=stand-in",
+	)
+	h.cfg.Install = nil
+	h.run()
+	h.waitIdle()
+	for _, report := range []string{probe, install} {
+		data, err := os.ReadFile(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "filtered\n" {
+			t.Errorf("%s: %s", filepath.Base(report), data)
+		}
+	}
 }
 
 func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
