@@ -4260,19 +4260,28 @@ func TestIdleReportSkipsAcknowledgedTerminalRecord(t *testing.T) {
 	e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: e.out.lastEntry(id).GetRevision()})
 	e.m.Touch(id)
 
-	e.m.beforeIdleReports = func() {
+	var updatesAfterAck int
+	e.m.beforeIdleReports = func(reports []idleReport) {
 		e.m.beforeIdleReports = nil
+		if !slices.ContainsFunc(reports, func(report idleReport) bool {
+			return report.sb.rec.SandboxID == id
+		}) {
+			t.Fatalf("Tick did not collect an idle report for sandbox %q", id)
+		}
 		del, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
 		if err != nil {
-			t.Error(err)
-			return
+			t.Fatal(err)
 		}
 		e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: del.GetRevision()})
+		updatesAfterAck = e.out.count()
 	}
 	e.m.Tick(context.Background(), false)
 
 	if e.m.beforeIdleReports != nil {
-		t.Fatal("the tick did not collect an idle report")
+		t.Fatal("Tick did not run the hook before publishing idle reports")
+	}
+	if got := e.out.count(); got != updatesAfterAck {
+		t.Fatalf("outbox has %d updates after Tick, want %d", got, updatesAfterAck)
 	}
 	if _, ok := e.m.State(id); ok {
 		t.Fatal("acknowledged terminal record kept")

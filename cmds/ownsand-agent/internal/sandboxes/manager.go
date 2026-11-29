@@ -193,7 +193,7 @@ type Manager struct {
 	onRunningCommitFailed func(attempt int, willRetry bool)
 	// beforeIdleReports is a test hook that Tick calls after it collected the
 	// pending idle reports and released mu, before it publishes them.
-	beforeIdleReports func()
+	beforeIdleReports func([]idleReport)
 	// beforeSnapshotCapture is a test hook called before the manager marks
 	// a capture as started, while the source sandbox command lock is held.
 	beforeSnapshotCapture func()
@@ -1294,6 +1294,13 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 	return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
 }
 
+// idleReport holds a pending idle-deadline report and the previous throttle
+// timestamp. If publication fails, the manager can restore both.
+type idleReport struct {
+	sb       *sandbox
+	previous time.Time
+}
+
 // Tick enforces the TTLs, retries failed creates, cleanup of exited VMs and
 // unsaved pause or resume records, and removes acknowledged terminal records
 // from disk. It reports moved idle deadlines at most once per minute and
@@ -1307,13 +1314,6 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		retry bool
 	}
 	var expired []expiry
-	// idleReport is one pending idle-deadline report. previous is the
-	// lastIdleReport value before the report consumed the pending flag, so a
-	// failed report can put both back.
-	type idleReport struct {
-		sb       *sandbox
-		previous time.Time
-	}
 	var reports []idleReport
 	var failedCreates, unacked []*ownsandv1.SandboxStateEntry
 	m.mu.Lock()
@@ -1420,7 +1420,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		}(e)
 	}
 	if m.beforeIdleReports != nil {
-		m.beforeIdleReports()
+		m.beforeIdleReports(reports)
 	}
 	for _, r := range reports {
 		m.reportIdle(r.sb, r.previous)
