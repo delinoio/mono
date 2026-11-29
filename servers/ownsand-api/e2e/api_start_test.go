@@ -61,10 +61,16 @@ func shouldRetryAPIStart(err error, attempt int, logs *logSink, name string) boo
 // reports, in the same text form as the address that freeTCPPort returns. A
 // record of another process name or another address does not match.
 func (l *logSink) hasServerStarted(name, addr string) bool {
+	_, ok := l.serverStartedLog(name, addr, 0)
+	return ok
+}
+
+// serverStartedLog returns the matching JSON payload from position onward.
+func (l *logSink) serverStartedLog(name, addr string, position int) (string, bool) {
 	prefix := name + ": "
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, line := range l.lines {
+	for _, line := range l.lines[position:] {
 		text, ok := strings.CutPrefix(line, prefix)
 		if !ok {
 			continue
@@ -78,10 +84,10 @@ func (l *logSink) hasServerStarted(name, addr string) bool {
 			continue
 		}
 		if event.Msg == "server_started" && event.Addr == addr {
-			return true
+			return text, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // requireAPILogMessages is requireLogMessages for the control plane that runs
