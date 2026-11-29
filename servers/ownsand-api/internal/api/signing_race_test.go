@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-const signerRaceMinPoolConns = 3 // signer, deletion, and observer
+const signerRaceMinPoolConns = 2 // signer and deletion
 
 func requireRacePoolCapacity(t *testing.T, pool *pgxpool.Pool, want int32) {
 	t.Helper()
@@ -99,7 +100,6 @@ func signingRaceEnv(t *testing.T) (*testenv.Env, *gateStore) {
 		gate.Memory = objectstore.NewMemory(o.Now)
 		o.Objects = gate
 	})
-	t.Cleanup(gate.open) // never leave a signer blocked when a test fails
 	return env, gate
 }
 
@@ -194,10 +194,20 @@ WHERE signer.datname = current_database()
   AND signer.pid = ANY(pg_blocking_pids(blocked.pid))`
 
 // describeBackends gives the optional diagnostics their own time budget.
-func describeBackends(parent context.Context, env *testenv.Env) string {
-	ctx, cancel := context.WithTimeout(parent, time.Second)
+func describeBackends(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	rows, err := env.DB.Pool.Query(ctx, `
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
+	if err != nil {
+		// Connection errors can contain credentials.
+		if ctx.Err() != nil {
+			return "connect diagnostic observer: " + ctx.Err().Error()
+		}
+		return "connect diagnostic observer failed"
+	}
+	defer closeFixtureLockConn(t, conn)
+	rows, err := conn.Query(ctx, `
 SELECT pid, state, COALESCE(wait_event_type, ''), pg_blocking_pids(pid)::text, query
 FROM pg_stat_activity
 WHERE datname = current_database() AND pid <> pg_backend_pid()
@@ -240,33 +250,32 @@ func waitDeletionBlocked(t *testing.T, env *testenv.Env, what string, done <-cha
 	for i, s := range statements {
 		patterns[i] = "%" + s + "%"
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		rows, err := env.DB.Pool.Query(ctx, blockedOnSignerQuery, patterns)
-		var blocked []int32
-		if err == nil {
-			blocked, err = pgx.CollectRows(rows, pgx.RowTo[int32])
-		}
-		if ctx.Err() != nil {
-			break
-		}
+	var deletionFinished bool
+	var deletionErr error
+	err := pollFixtureLockWait(ctx, t, env.DB.Pool, what+" to block on the signer", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+		rows, err := conn.Query(ctx, blockedOnSignerQuery, patterns)
 		if err != nil {
-			t.Fatalf("%s: observe the lock wait: %v", what, err)
+			return false, err
 		}
-		if len(blocked) > 0 {
-			return
+		blocked, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+		if len(blocked) > 0 || err != nil {
+			return len(blocked) > 0, err
 		}
 		select {
-		case err := <-done:
-			t.Fatalf("%s finished while a signer held the snapshot row (err = %v); backends:%s", what, err, describeBackends(t.Context(), env))
-		case <-ctx.Done():
-		case <-tick.C:
+		case deletionErr = <-done:
+			deletionFinished = true
+		default:
 		}
+		return deletionFinished, nil
+	})
+	if deletionFinished {
+		t.Fatalf("%s finished while a signer held the snapshot row (err = %v); backends:%s", what, deletionErr, describeBackends(t, env.DB.Pool))
 	}
-	t.Fatalf("timed out waiting for %s to block on the signer: %v; backends:%s", what, ctx.Err(), describeBackends(t.Context(), env))
+	if err != nil {
+		t.Fatalf("%v; backends:%s", err, describeBackends(t, env.DB.Pool))
+	}
 }
 
 // cleanupJobs returns the final sweep deadline of every clean-up job.
@@ -355,6 +364,7 @@ func TestSnapshotDeletionWaitsForSigner(t *testing.T) {
 	prefix := "organizations/" + org.ID + "/snapshots/" + snapID + "/"
 
 	gate.arm()
+	defer gate.open() // release the signer before fixture cleanup on failure
 	requestUploadURLs(agent, snapID, "sign-first")
 	gate.waitEntered(t)
 	done := make(chan error, 1)
@@ -378,37 +388,39 @@ func TestSnapshotDeletionWaitsForSigner(t *testing.T) {
 	assertCleanupKeepsJobUntil(t, env, gate, prefix)
 }
 
-// forShareLockWaitersQuery counts the backends of the current database that
-// wait for a lock in a FOR SHARE statement. pg_stat_activity is server-wide, so
-// the database scope keeps a backend of another database on the same server
-// (for example a parallel test) from matching.
+// forShareLockWaitersQuery matches a statement in the fixture database.
+// The blocker PID ties the wait to the transaction that holds the row lock.
 const forShareLockWaitersQuery = `
 SELECT count(*) FROM pg_stat_activity
-WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'`
+WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1
+  AND ($2::int IS NULL OR $2 = ANY(pg_blocking_pids(pid)))`
 
-const forShareLockWaitersTimeout = 10 * time.Second
-
-// queryForShareLockWaiters bounds both the pool checkout and the activity query.
-func queryForShareLockWaiters(ctx context.Context, pool *pgxpool.Pool) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, forShareLockWaitersTimeout)
-	defer cancel()
-	var n int
-	if err := pool.QueryRow(ctx, forShareLockWaitersQuery).Scan(&n); err != nil {
-		return 0, err
-	}
-	return n, nil
+func waitForShareLockWaiter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, statement string, holderPID int32) error {
+	t.Helper()
+	return pollFixtureLockWait(ctx, t, pool, "FOR SHARE waiter blocked by the fixture transaction", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+		var n int
+		err := conn.QueryRow(ctx, forShareLockWaitersQuery, statement, holderPID).Scan(&n)
+		return n == 1, err
+	})
 }
 
-// forShareLockWaiters returns the number of signer statements that wait for a
-// row lock in the fixture database. A failing activity query fails the test at
-// once instead of leaving the barrier that polls it to time out.
-func forShareLockWaiters(t testing.TB, env *testenv.Env) int {
+func waitSnapshotSignerBlocked(t *testing.T, pool *pgxpool.Pool, holder pgx.Tx) {
 	t.Helper()
-	n, err := queryForShareLockWaiters(context.Background(), env.DB.Pool)
-	if err != nil {
-		t.Fatalf("count FOR SHARE lock waiters: %v", err)
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	const statement = "%FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR SHARE%"
+	if err := waitForShareLockWaiter(ctx, t, pool, statement, int32(holder.Conn().PgConn().PID())); err != nil {
+		t.Fatalf("%v; backends:%s", err, describeBackends(t, pool))
 	}
-	return n
+}
+
+func rollbackSigningRaceTx(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureLockCleanupTimeout)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("roll back signing race transaction: %v", err)
+	}
 }
 
 // TestSnapshotDeletionBeforeSigner: deletion wins the race. A signer that
@@ -417,6 +429,7 @@ func forShareLockWaiters(t testing.TB, env *testenv.Env) int {
 func TestSnapshotDeletionBeforeSigner(t *testing.T) {
 	t.Parallel()
 	env, gate := signingRaceEnv(t)
+	requireRacePoolCapacity(t, env.DB.Pool, signerRaceMinPoolConns)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, agent := exportingSnapshot(t, env, org)
@@ -427,14 +440,12 @@ func TestSnapshotDeletionBeforeSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackSigningRaceTx(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID); err != nil {
 		t.Fatal(err)
 	}
 	requestUploadURLs(agent, snapID, "sign-second")
-	testenv.Eventually(t, "the signer waits for the row lock", func() bool {
-		return forShareLockWaiters(t, env) == 1
-	})
+	waitSnapshotSignerBlocked(t, env.DB.Pool, tx)
 	if _, err := tx.Exec(ctx, "DELETE FROM snapshots WHERE snapshot_id = $1", snapID); err != nil {
 		t.Fatal(err)
 	}
@@ -484,6 +495,7 @@ func TestOrganizationDeletionWaitsForSigner(t *testing.T) {
 	orgPrefix := "organizations/" + org.ID + "/"
 
 	gate.arm()
+	defer gate.open() // release the signer before fixture cleanup on failure
 	requestUploadURLs(agent, snapID, "sign-org")
 	gate.waitEntered(t)
 	done := make(chan error, 1)
@@ -513,6 +525,7 @@ func TestOrganizationDeletionWaitsForSigner(t *testing.T) {
 func TestOrganizationDeletionBeforeSigner(t *testing.T) {
 	t.Parallel()
 	env, gate := signingRaceEnv(t)
+	requireRacePoolCapacity(t, env.DB.Pool, signerRaceMinPoolConns)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, agent := exportingSnapshot(t, env, org)
@@ -521,14 +534,12 @@ func TestOrganizationDeletionBeforeSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer rollbackSigningRaceTx(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapID); err != nil {
 		t.Fatal(err)
 	}
 	requestUploadURLs(agent, snapID, "sign-org-late")
-	testenv.Eventually(t, "the signer waits for the row lock", func() bool {
-		return forShareLockWaiters(t, env) == 1
-	})
+	waitSnapshotSignerBlocked(t, env.DB.Pool, tx)
 	// The cascade of the organization deletes the snapshot row.
 	if _, err := tx.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org.ID); err != nil {
 		t.Fatal(err)
