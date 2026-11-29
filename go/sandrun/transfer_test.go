@@ -474,45 +474,49 @@ func TestTransferReadDeadline(t *testing.T) {
 		{name: "oversized backoff", backoff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls, emptyChunks atomic.Int32
-			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-				calls.Add(1)
-				if tc.backoff {
-					return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
-				}
-				if tc.partial {
-					if err := transferTestChunk(stream, 0, "a"); err != nil {
-						return err
+			// The budget must cover only the stall or backoff of the handler.
+			// Fake time keeps connection setup and scheduling out of it.
+			synctest.Test(t, func(t *testing.T) {
+				var calls, emptyChunks atomic.Int32
+				c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+					calls.Add(1)
+					if tc.backoff {
+						return connect.NewError(connect.CodeUnavailable, errors.New("temporarily unavailable"))
 					}
-				}
-				if tc.empty {
-					for sleep(ctx, 40*time.Millisecond) == nil {
-						if err := transferTestChunk(stream, 1, ""); err != nil {
+					if tc.partial {
+						if err := transferTestChunk(stream, 0, "a"); err != nil {
 							return err
 						}
-						emptyChunks.Add(1)
 					}
+					if tc.empty {
+						for sleep(ctx, 40*time.Millisecond) == nil {
+							if err := transferTestChunk(stream, 1, ""); err != nil {
+								return err
+							}
+							emptyChunks.Add(1)
+						}
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}})
+				c.timing.retryBudget = 250 * time.Millisecond
+				if tc.backoff {
+					c.timing.backoffMin = 5 * time.Second
+					c.timing.backoffMax = 5 * time.Second
 				}
-				<-ctx.Done()
-				return ctx.Err()
-			}})
-			c.timing.retryBudget = 250 * time.Millisecond
-			if tc.backoff {
-				c.timing.backoffMin = 5 * time.Second
-				c.timing.backoffMax = 5 * time.Second
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-			defer cancel()
-			var out bytes.Buffer
-			n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
-			requireTransferDeadline(t, ctx, err)
-			want := ""
-			if tc.partial {
-				want = "a"
-			}
-			if n != int64(len(want)) || out.String() != want || calls.Load() != 1 || tc.empty && emptyChunks.Load() == 0 {
-				t.Errorf("read %q (%d bytes), calls = %d, empty chunks sent = %d", out.String(), n, calls.Load(), emptyChunks.Load())
-			}
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				defer cancel()
+				var out bytes.Buffer
+				n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
+				requireTransferDeadline(t, ctx, err)
+				want := ""
+				if tc.partial {
+					want = "a"
+				}
+				if n != int64(len(want)) || out.String() != want || calls.Load() != 1 || tc.empty && emptyChunks.Load() == 0 {
+					t.Errorf("read %q (%d bytes), calls = %d, empty chunks sent = %d", out.String(), n, calls.Load(), emptyChunks.Load())
+				}
+			})
 		})
 	}
 }
