@@ -3,11 +3,15 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/fcrt"
 )
 
 // cleanupHost is the host network clean-up of reset; tests replace it so
@@ -24,4 +28,17 @@ func resetHost(cfg config.Config) error {
 		return nil
 	}
 	return cleanupHost(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+}
+
+func resetState(cfg config.Config) error {
+	if cfg.Runtime != config.RuntimeKindFirecracker {
+		return store.ResetDir(cfg.StateDir)
+	}
+	return store.ResetDirBeforeWipe(cfg.StateDir, func() error {
+		logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		if err := fcrt.StopForReset(filepath.Join(cfg.StateDir, store.VMsDir), logger); err != nil {
+			return fmt.Errorf("reset Firecracker VMs: %w. Local data kept. Resolve the failure and run reset again", err)
+		}
+		return nil
+	})
 }

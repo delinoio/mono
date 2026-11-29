@@ -899,16 +899,28 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 func (r *Runtime) killOwned(procs []*ownedProcess) error {
 	var errs []error
 	for _, p := range procs {
-		if err := p.handle.kill(); err != nil && !errors.Is(err, errProcessGone) {
-			r.logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", err)
+		if err := stopOwnedProcess(p, r.stopTimeout, r.logger); err != nil {
+			errs = append(errs, err)
 		}
-		if !p.handle.waitExit(r.stopTimeout) {
-			r.logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
-			errs = append(errs, fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, r.stopTimeout))
-		}
-		p.handle.close()
 	}
 	return errors.Join(errs...)
+}
+
+func stopOwnedProcess(p *ownedProcess, timeout time.Duration, logger *slog.Logger) error {
+	defer p.handle.close()
+	signalErr := p.handle.kill()
+	if signalErr != nil && !errors.Is(signalErr, errProcessGone) {
+		logger.Error("signal firecracker of an earlier agent process failed", "sandbox_id", p.sandboxID, "pid", p.pid, "error", signalErr)
+	}
+	if p.handle.waitExit(timeout) {
+		return nil
+	}
+	logger.Error("firecracker of an earlier agent process did not stop", "sandbox_id", p.sandboxID, "pid", p.pid)
+	err := fmt.Errorf("fcrt: firecracker process %d of sandbox %s did not stop within %s", p.pid, p.sandboxID, timeout)
+	if errors.Is(signalErr, errProcessGone) {
+		return err
+	}
+	return errors.Join(err, signalErr)
 }
 
 // ownedProcesses returns the live firecracker processes that this agent
