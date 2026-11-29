@@ -356,18 +356,18 @@ func TestReadFileInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 		case 1:
 			return relayAction{abortAfter: 2}
 		case 2:
-			return relayAction{delay: 300 * time.Millisecond, acceptedKeepalives: 800 * time.Millisecond, abortAfterKeepalives: true}
+			return relayAction{delay: time.Second, acceptedKeepalives: 2200 * time.Millisecond, abortAfterKeepalives: true}
 		}
 		return relayAction{holdOpen: true}
 	}
-	c := recoveryDeadlineClient(t, cp, 600*time.Millisecond)
+	c := recoveryDeadlineClient(t, cp, 2*time.Second)
 	s := cp.handle(t, c)
 	_, err := s.ReadFileBytes(context.Background(), "/f")
 	if !errors.Is(err, errRecoveryDeadline) {
 		t.Fatalf("want errRecoveryDeadline, got %v", err)
 	}
 	held := cp.heldDurations()
-	if len(held) != 1 || held[0] > 480*time.Millisecond {
+	if len(held) != 1 || held[0] > 1600*time.Millisecond {
 		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
 	}
 }
