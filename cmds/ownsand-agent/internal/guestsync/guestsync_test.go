@@ -4,26 +4,34 @@ package guestsync
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
-// fakeGuest answers every exec with a fixed exited event.
+// fakeGuest returns an early status or answers each exec with a fixed exit event.
 type fakeGuest struct {
 	ownsandv1connect.UnimplementedGuestServiceHandler
 	exited *ownsandv1.ExecExited
+	err    error
 }
 
 func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
+	if g.exited == nil {
+		return g.err
+	}
 	for {
 		req, err := s.Receive()
 		if err != nil {
@@ -54,18 +62,7 @@ func TestSyncExitStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mux := http.NewServeMux()
-			mux.Handle(ownsandv1connect.NewGuestServiceHandler(&fakeGuest{exited: tc.exited}))
-			var protocols http.Protocols
-			protocols.SetUnencryptedHTTP2(true)
-			srv := httptest.NewUnstartedServer(mux)
-			srv.Config.Protocols = &protocols
-			srv.Start()
-			t.Cleanup(srv.Close)
-			dial := func(ctx context.Context) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
-			}
+			dial := startGuest(t, &fakeGuest{exited: tc.exited})
 			err := Sync(context.Background(), "sandbox", dial)
 			if tc.wantErr == "" {
 				if err != nil {
@@ -77,5 +74,66 @@ func TestSyncExitStatus(t *testing.T) {
 				t.Fatalf("Sync() = %v, want error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestRunDialFailure(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("guest dial failed")
+	dial := func(context.Context) (net.Conn, error) { return nil, cause }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := Run(ctx, "sandbox", dial, []string{"sync"})
+	var dialErr *guestclient.DialError
+	if !errors.As(err, &dialErr) || !errors.Is(err, cause) {
+		t.Fatalf("Run() error = %v, want a DialError that wraps %v", err, cause)
+	}
+}
+
+func TestRunEarlyGuestStatus(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RPC error", func(t *testing.T) {
+		t.Parallel()
+
+		const message = "guest command denied"
+		dial := startGuest(t, &fakeGuest{err: connect.NewError(connect.CodePermissionDenied, errors.New(message))})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		_, err := Run(ctx, "sandbox", dial, []string{"sync"})
+		var status *connect.Error
+		if !errors.As(err, &status) || status.Code() != connect.CodePermissionDenied || status.Message() != message {
+			t.Fatalf("Run() error = %v, want permission_denied with message %q", err, message)
+		}
+	})
+	t.Run("empty response", func(t *testing.T) {
+		t.Parallel()
+
+		dial := startGuest(t, &fakeGuest{})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if _, err := Run(ctx, "sandbox", dial, []string{"sync"}); !errors.Is(err, io.EOF) {
+			t.Fatalf("Run() error = %v, want EOF", err)
+		}
+	})
+}
+
+func startGuest(t *testing.T, guest ownsandv1connect.GuestServiceHandler) guestclient.Dialer {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(ownsandv1connect.NewGuestServiceHandler(guest))
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.Protocols = &protocols
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 	}
 }
