@@ -49,8 +49,9 @@ function handleSearch(query: string) {
 
 **With timeout for required work:**
 
+If the callback is still pending when the timeout expires, the browser queues a task to run it. The task waits until the main thread can run it, so the callback can run after the timeout.
+
 ```typescript
-// Ensure analytics fires within 2 seconds even if browser stays busy
 requestIdleCallback(
   () => analytics.track('page_view', { path: location.pathname }),
   { timeout: 2000 }
