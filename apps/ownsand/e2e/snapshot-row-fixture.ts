@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+export const SNAPSHOT_COLLISION_FIXTURE = "ownsand-e2e-snapshot-id-collision";
+export const FIRST_COLLIDING_SNAPSHOT_ID =
+  "0193a001-0000-7000-8000-000000001234";
+export const SECOND_COLLIDING_SNAPSHOT_ID =
+  "0193a001-0000-7000-8000-000000011234";

@@ -72,6 +72,11 @@ import {
 } from "./sandbox-last-known-state-fixture.ts";
 import { sandboxDeviceFilterTransport } from "./sandbox-device-filter-fixture.ts";
 import { browserSandboxTransitionMock } from "./sandbox-transition-mock.ts";
+import {
+  FIRST_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_SNAPSHOT_ID,
+  SNAPSHOT_COLLISION_FIXTURE,
+} from "./snapshot-row-fixture.ts";
 
 const lists = {
   ListApiKeys: { field: "apiKeys", firstPageSize: 1 },
@@ -495,6 +500,8 @@ export function createMockTransport(): Transport {
   let heldRefresh = false;
   const createResponse = sessionStorage.getItem("ownsand-e2e-create-response");
   const creates: { request: string; sandboxId: string }[] = [];
+  const snapshotCollision =
+    sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
   const mock = browserSandboxTransitionMock(
     createBaseMock({
@@ -520,6 +527,9 @@ export function createMockTransport(): Transport {
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
       extraSnapshots: pageSources ? 200 : 0,
+      extraSnapshotIds: snapshotCollision
+        ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
+        : undefined,
       extraTemplates: pageSources && !refreshTemplateSource ? 200 : 0,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
@@ -585,6 +595,21 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      if (
+        snapshotCollision &&
+        (method.name === "DeleteSnapshot" ||
+          method.name === "ExportSnapshot" ||
+          method.name === "CreateTemplate")
+      ) {
+        const { organizationId, snapshotId } = input as {
+          organizationId: string;
+          snapshotId: string;
+        };
+        const key = `${SNAPSHOT_COLLISION_FIXTURE}-requests`;
+        const requests = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+        requests.push({ method: method.name, organizationId, snapshotId });
+        sessionStorage.setItem(key, JSON.stringify(requests));
+      }
       if (method.name === "ListSnapshots" || method.name === "ListTemplates") {
         const key = `ownsand-e2e-hold-initial-${method.name}`;
         const state = sessionStorage.getItem(key);

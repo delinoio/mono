@@ -724,6 +724,8 @@ export interface MockTransportOptions {
   extraDevices?: number;
   /** Ready snapshots to add after the seeded Acme snapshot. */
   extraSnapshots?: number;
+  /** IDs of additional copies of the seeded Acme snapshot. */
+  extraSnapshotIds?: readonly string[];
   /** Give Northwind a ready snapshot for tests that use two organizations. */
   northwindReadySnapshot?: boolean;
   /** Templates to add after the seeded Acme template. */
@@ -1014,9 +1016,13 @@ export function createMockTransport(
       );
     }
     const seededSnapshot = acmeOrg.snapshots[0]!;
-    for (let i = 0; i < (options.extraSnapshots ?? 0); i++) {
+    const snapshotIds = [
+      ...Array.from({ length: options.extraSnapshots ?? 0 }, () => newMockId()),
+      ...(options.extraSnapshotIds ?? []),
+    ];
+    for (const snapshotId of snapshotIds) {
       const snapshot = clone(SnapshotSchema, seededSnapshot);
-      snapshot.snapshotId = newMockId();
+      snapshot.snapshotId = snapshotId;
       acmeOrg.snapshots.push(snapshot);
     }
     const seededTemplate = acmeOrg.templates[0]!;
