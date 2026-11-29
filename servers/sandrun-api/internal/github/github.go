@@ -105,6 +105,10 @@ func Register(r *app.Registry, engine *work.Engine, m *metrics.Metrics, opts Opt
 	r.Handle(sandrunv1connect.NewGitHubServiceHandler(&Handler{l: l}, r.HandlerOptions()...))
 	r.Handle("POST /webhooks/github", WebhookHandler{l: l})
 	engine.RegisterAdapter(&Adapter{l: l})
+	l.profiles.OnGitHubLabelClaim(profile.GitHubLabelClaim{
+		Prepare: l.prepareLabelClaim,
+		Check:   l.checkLabelClaim,
+	})
 	r.AddDailyJob(jobs.SQLJob(r.Service.DB, "github_install_states", "DELETE FROM github_install_states WHERE expire_time < $1::timestamptz"))
 	if l.gh != nil {
 		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "github_redelivery", RunFunc: l.runRedelivery})

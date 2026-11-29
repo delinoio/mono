@@ -112,6 +112,8 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 If the selected agent integration is missing during validation or when SandRun saves the profile, `CreateRunnerProfile` returns `not_found` with `agent integration not found`. The failed request creates no profile or profile-created audit event.
 
+When `CreateRunnerProfile` or `UpdateRunnerProfile` claims a former GitHub label, SandRun first tries to retire that label on other profiles. A busy runner or a pending registration returns `failed_precondition`. A GitHub cleanup error returns `unavailable`. The caller can retry. The failed claim saves no profile change or profile audit event. Any retirement that already succeeded stays in effect.
+
 Use `base_image` or `ownsand_template_id` to replace the source. If the mask names either member, the request profile must select a member named in the mask. This rule also applies when the mask includes the legacy `source` alias. A mask with `source` alone can select either member. The server replaces the source once regardless of path order. If the request omits the source or selects a member outside the mask when either member path is present, the RPC returns `invalid_argument` and leaves the stored profile and its audit history unchanged.
 
 Create and update return `invalid_argument` for a Windows `base_image` in the resulting profile. OwnSand Windows base images require `NONE` networking, and SandRun requires `OUTBOUND`.

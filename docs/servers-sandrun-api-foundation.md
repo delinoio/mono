@@ -143,6 +143,7 @@ Installation and linking:
 Job matching:
 
 - A runner profile of kind `GITHUB_JOB` has the GitHub label `sandrun-<profile name>`.
+- A GitHub profile can claim a former label only after registrations from other profiles in the organization release it. SandRun compares labels without case and tries to retire idle registrations across all affected installation pools before it saves the profile. It keeps busy runners and reserves the label while a JIT request can still publish a registration. An unsettled registration on an ended runner also blocks reuse. If cleanup cannot finish, the administrator can retry the create or rename. An ordinary rename does not wait for retirement of the label it releases.
 - A `workflow_job` `queued` event creates a request only when the job's labels consist of exactly one label `sandrun-<profile name>` of an existing runner profile of the linked SandRun organization, optionally with `self-hosted`. The server ignores every other job, so that a SandRun runner never waits for a job whose other labels it does not have.
 - The request key is the GitHub job ID. A repeated event for the same job ID does not create a second request.
 
