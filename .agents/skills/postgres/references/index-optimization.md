@@ -8,10 +8,20 @@ tags: postgres, indexes, unused-indexes, duplicate-indexes, invalid-indexes, blo
 
 ## Identify Unused Indexes
 
-Query to find unused indexes:
+Check when PostgreSQL last reset statistics for the current database:
 
 ```sql
--- indexes with 0 scans (check pg_stat_reset / pg_postmaster_start_time first)
+SELECT stats_reset
+FROM pg_catalog.pg_stat_database
+WHERE datname = current_database();
+```
+
+Interpret a zero scan count only after observing a representative workload since
+the reset.
+
+Query to find indexes with zero scans:
+
+```sql
 SELECT
    s.schemaname,
    s.relname AS table_name,
