@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "../src/index.css";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
+import {
+  type ListMembersRequest,
+  type ListMembersResponse,
+  MemberService,
+  type RemoveMemberRequest,
+} from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,7 +25,31 @@ const callerId = params.has("owner")
   : params.has("member")
     ? "user-member-ada"
     : "user-admin-jun";
-const mock = createMockTransport({ userId: callerId });
+const collisions = params.has("collisions");
+const holdContinuation = params.has("hold-continuation");
+const mock = createMockTransport({
+  userId: callerId,
+  extraMembers: collisions ? 2 : 0,
+});
+// Expose two accounts with the same name while keeping the mock's normal
+// membership and removal behavior.
+const alexIds = new Map([
+  [
+    "user-extra-001",
+    params.has("long-id") ? `alex-${"a".repeat(100)}` : "user-alex-a",
+  ],
+  ["user-extra-002", "user-alex-b"],
+]);
+const mockIds = new Map(Array.from(alexIds, ([raw, shown]) => [shown, raw]));
+const continuation = new Promise<void>((resolve) => {
+  window.addEventListener(
+    "ownsand-e2e-release-member-continuation",
+    () => resolve(),
+    {
+      once: true,
+    },
+  );
+});
 const mutationLogKey = "ownsand-e2e-member-mutations";
 const leaveRequestsKey = "ownsand-e2e-leave-requests";
 const leaveRefreshPathKey = "ownsand-e2e-leave-refresh-path";
@@ -40,30 +69,69 @@ const organizationRefresh = new Promise<void>((resolve) => {
 });
 const transport: typeof mock = {
   ...mock,
-  async unary(method, ...rest) {
+  async unary(method, signal, timeout, header, input, contextValues) {
+    const isMemberMethod = method.parent.typeName === MemberService.typeName;
     if (
-      method.parent.typeName === MemberService.typeName &&
+      collisions &&
+      isMemberMethod &&
+      method.name === MemberService.method.listMembers.name
+    ) {
+      const request = input as ListMembersRequest;
+      if (holdContinuation && request.pageToken) await continuation;
+      const response = await mock.unary(
+        method,
+        signal,
+        timeout,
+        header,
+        holdContinuation ? { ...input, pageSize: 4 } : input,
+        contextValues,
+      );
+      const message = response.message as ListMembersResponse;
+      const members = message.members.map((member) => {
+        const alexId = alexIds.get(member.userId);
+        if (alexId !== undefined) {
+          return { ...member, userId: alexId, displayName: "Alex Kim" };
+        }
+        if (member.userId === "user-member-ada") {
+          return { ...member, userId: "user-unnamed" };
+        }
+        return member;
+      });
+      return {
+        ...response,
+        message: { ...response.message, members },
+      };
+    }
+    if (
+      isMemberMethod &&
       method.name !== MemberService.method.listMembers.name &&
       method.name !== MemberService.method.listInvitations.name
     ) {
       memberMutations.push(method.name);
       sessionStorage.setItem(mutationLogKey, JSON.stringify(memberMutations));
       if (method.name === MemberService.method.removeMember.name) {
-        const { organizationId, userId } =
-          rest[3] as (typeof leaveRequests)[number];
+        const request = input as RemoveMemberRequest;
+        const { organizationId, userId } = request;
         leaveRequests.push({ organizationId, userId });
         sessionStorage.setItem(leaveRequestsKey, JSON.stringify(leaveRequests));
+        if (collisions) {
+          input = {
+            ...input,
+            userId: mockIds.get(userId) ?? userId,
+          };
+        }
       }
     }
     if (
       method.parent.typeName === OrganizationService.typeName &&
       method.name === OrganizationService.method.listOrganizations.name &&
+      !collisions &&
       leaveRequests.length > 0
     ) {
       sessionStorage.setItem(leaveRefreshPathKey, location.pathname);
       await organizationRefresh;
     }
-    return mock.unary(method, ...rest);
+    return mock.unary(method, signal, timeout, header, input, contextValues);
   },
 };
 

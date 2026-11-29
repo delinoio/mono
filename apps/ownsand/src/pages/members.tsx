@@ -42,7 +42,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
-import { repeatedPrefixes } from "../revocation.ts";
+import { repeatedLabels } from "../revocation.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -64,6 +64,16 @@ export function MembersPage() {
   // Read every page: a member that sorts after the first 200 would otherwise
   // be missing from the list and could not get a role change or a removal.
   const members = useMembers(organizationId);
+  const collidingNames = useMemo(
+    () => repeatedLabels(members.members.map(displayName)),
+    [members.members],
+  );
+  const showUserId = (member: Member) =>
+    member.displayName !== "" && collidingNames.has(member.displayName);
+  const removalName = (member: Member) =>
+    showUserId(member)
+      ? `${member.displayName} (${member.userId})`
+      : displayName(member);
   const updateRole = useMutation(MemberService.method.updateMemberRole, {
     onSuccess: refresh,
   });
@@ -135,6 +145,11 @@ export function MembersPage() {
                           </span>
                         ) : null}
                       </span>
+                      {showUserId(m) ? (
+                        <span className="muted list-record-id">
+                          <code>{m.userId}</code>
+                        </span>
+                      ) : null}
                       <span className="muted">
                         {t("members.joined", {
                           time: formatTime(m.joinTime, lang),
@@ -171,7 +186,7 @@ export function MembersPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           aria-label={t("members.removeNamed", {
-                            name: displayName(m),
+                            name: removalName(m),
                           })}
                           onClick={() => setRemovingUserId(m.userId)}
                         >
@@ -196,7 +211,7 @@ export function MembersPage() {
         open={canRemove && !terminalMembersError}
         onOpenChange={(open) => !open && setRemovingUserId(undefined)}
         title={t("members.removeDialog.title", {
-          name: removing ? displayName(removing) : "",
+          name: removing ? removalName(removing) : "",
         })}
         description={t("members.removeDialog.description")}
         confirmLabel={t("members.removeDialog.confirm")}
@@ -271,8 +286,7 @@ function Invitations() {
     [list.data],
   );
   const collisions = useMemo(
-    () =>
-      repeatedPrefixes(pending.map((invitation) => invitation.secretPrefix)),
+    () => repeatedLabels(pending.map((invitation) => invitation.secretPrefix)),
     [pending],
   );
   const create = useMutation(MemberService.method.createInvitation, {
