@@ -597,6 +597,66 @@ test("generation and offline check preserve bare URLs in messages, Markdown and 
   }
 });
 
+test("offline check preserves the sequence of Markdown heading levels", async (t) => {
+  const { root } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await mkdir(join(root, "docs/ko"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const fence = "   ~~~md\n   # Example\n   Example\n   ===\n   ~~~\n";
+  const source = `${fence}---\n\nTitle\n===\n\n   ## Section\n\n### Details\n`;
+  await writeFile(sourcePath, source);
+  await writeJson(join(root, "i18n/state.json"), {
+    ko: {
+      "messages/greeting": fingerprint("Hello {name}"),
+      "docs/index.md": fingerprint(source),
+    },
+  });
+
+  // Moving the thematic break and fence must not change the heading sequence.
+  const target = `제목\n===\n\n   ## 구역\n\n### 세부 정보\n\n${fence}* * *\n`;
+  await writeFile(targetPath, target);
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /translations_checked/u);
+
+  for (const [from, to] of [
+    ["제목\n===", "제목\n---"],
+    ["   ## 구역", "   ### 구역"],
+    ["\n### 세부 정보", "\n## 세부 정보"],
+    ["   ## 구역\n\n### 세부 정보", "   ### 구역\n\n## 세부 정보"],
+  ]) {
+    await writeFile(targetPath, target.replace(from, to));
+    const invalid = check();
+    assert.equal(invalid.status, 1, invalid.stdout);
+    assert.match(
+      invalid.stderr,
+      /Translation changed protected heading structure/u,
+    );
+  }
+});
+
+test("Markdown counts empty ATX headings and multiline Setext headings", () => {
+  const source = "##\r\n\r\nFirst line\r\nSecond line\r\n  -\r\n";
+  validateTranslation(source, "  ## 제목\n\n두 줄\n제목\n  ---\n", true);
+  assert.throws(
+    () =>
+      validateTranslation(source, "##\n\nFirst line\nSecond line\n  =\n", true),
+    /protected heading structure/u,
+  );
+  validateTranslation(
+    "    # Example\n\n> Quote\n---\n",
+    "    ## Example\n\n- Item\n---\n",
+    true,
+  );
+});
+
 test("generation and the offline check protect indented and nested Markdown fences", async (t) => {
   const { root } = await project(t);
   const sourcePath = join(root, "docs/en/index.md");
