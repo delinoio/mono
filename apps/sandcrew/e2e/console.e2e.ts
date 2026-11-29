@@ -667,6 +667,35 @@ describe("settings", () => {
     await expect(screen.getByText("Settings saved")).toBeVisible();
     await app.screenshot("organization-settings");
   });
+
+  test("formats pause delay validation bounds in the selected language", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").tap();
+    await screen.getByLabel("Délai de mise en pause en minutes").fill("");
+    await screen.getByRole("button", "Enregistrer les paramètres").tap();
+
+    await expect(
+      screen
+        .getByRole("region", "Mise en pause et conservation")
+        .getByText(
+          /^Saisissez un nombre entier de minutes compris entre 1 et 1\u202f440\.$/,
+        ),
+    ).toBeVisible();
+    await app.screenshot("pause-delay-validation-fr");
+
+    await screen.getByRole("combobox", "Langue").tap();
+    await screen.getByRole("option", "English").tap();
+    const englishError = screen
+      .getByRole("region", "Pause and retention")
+      .getByText("Enter a whole number of minutes from 1 to 1,440.");
+    await expect(englishError).toBeVisible();
+    await screen.getByRole("button", "Save settings").tap();
+    await expect(englishError).toBeVisible();
+  });
 });
 
 describe("session permissions", () => {
