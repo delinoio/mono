@@ -1,0 +1,73 @@
+diff --git a/dist/components/avatar/avatar.d.ts b/dist/components/avatar/avatar.d.ts
+index d15d9361f1f2474633e588316b288a8d60339a42..008eb9437d9c4d696049bd6fca47f163df9ac5c3 100644
+--- a/dist/components/avatar/avatar.d.ts
++++ b/dist/components/avatar/avatar.d.ts
+@@ -25,6 +25,7 @@ type AvatarOptions = {
+     onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+ } & PrimitiveOptions;
+ type AvatarInternalOptions = AvatarOptions & {
++    showFallbackOnSrcChange?: boolean;
+     fallbackDelay?: number;
+ };
+ /**
+@@ -61,6 +62,7 @@ declare const avatarPrimitive: ((initialOptions: {
+      */
+     onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+ } & PrimitiveOptions & {
++    showFallbackOnSrcChange?: boolean;
+     fallbackDelay?: number;
+ } & {
+     id: string;
+@@ -178,6 +180,7 @@ declare const avatarPrimitive: ((initialOptions: {
+          */
+         onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+     } & PrimitiveOptions & {
++        showFallbackOnSrcChange?: boolean;
+         fallbackDelay?: number;
+     } & {
+         id: string;
+@@ -193,6 +196,7 @@ declare const avatarPrimitive: ((initialOptions: {
+          */
+         onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+     } & PrimitiveOptions & {
++        showFallbackOnSrcChange?: boolean;
+         fallbackDelay?: number;
+     } & {
+         id: string;
+@@ -207,6 +211,7 @@ declare const avatarPrimitive: ((initialOptions: {
+          */
+         onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+     } & PrimitiveOptions & {
++        showFallbackOnSrcChange?: boolean;
+         fallbackDelay?: number;
+     } & {
+         id: string;
+@@ -221,6 +226,7 @@ declare const avatarPrimitive: ((initialOptions: {
+          */
+         onLoadingStatusChange?: (status: AvatarLoadingStatus, details: ChangeDetails<AvatarLoadingStatusChangeReason>) => void;
+     } & PrimitiveOptions & {
++        showFallbackOnSrcChange?: boolean;
+         fallbackDelay?: number;
+     } & {
+         id: string;
+diff --git a/dist/components/avatar/avatar.js b/dist/components/avatar/avatar.js
+index c779e644be509861cb92a50518f8152c4e508aed..b9a80a78199f3c225b0aa14a2fbbda69d54f0461 100644
+--- a/dist/components/avatar/avatar.js
++++ b/dist/components/avatar/avatar.js
+@@ -24,6 +24,7 @@ var avatarPrimitive = /* @__PURE__ */ definePrimitive({
+   name: "avatar",
+   options: {
+     onLoadingStatusChange: "callback",
++    showFallbackOnSrcChange: "boolean",
+     // Internal: passed by renderers.
+     fallbackDelay: "number"
+   },
+@@ -40,7 +41,7 @@ var avatarPrimitive = /* @__PURE__ */ definePrimitive({
+     );
+     const report = (status, reason, event) => change("loadingStatus", status, { reason, event });
+     const startLoading = () => {
+-      if (store.get().loadingStatus !== "loaded") {
++      if (options().showFallbackOnSrcChange || store.get().loadingStatus !== "loaded") {
+         report("loading", "src-change");
+       }
+     };
