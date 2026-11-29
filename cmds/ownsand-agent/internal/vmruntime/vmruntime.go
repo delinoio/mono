@@ -94,6 +94,9 @@ type HostCleaner interface {
 
 // Capabilities are the runtime facts of the capability report.
 type Capabilities struct {
+	// Deferred means a base image could not be checked within the lock
+	// deadline. The caller must wait for a complete report before publishing.
+	Deferred             bool
 	GuestOSes            []ownsandv1.GuestOs
 	BaseImages           []ownsandv1.BaseImage
 	MacOSGuestsSupported bool

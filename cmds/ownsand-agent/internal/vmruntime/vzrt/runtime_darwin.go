@@ -157,7 +157,10 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
 	check(checkNetwork, true, "OUTBOUND sandboxes use the agent's userspace network stack")
-	macModel, macDetail := r.macOSImage()
+	macModel, macDetail, deferred := r.macOSImage(ctx)
+	if deferred {
+		return vmruntime.Capabilities{Deferred: true}
+	}
 	check(checkMacOSImage, macModel != nil, macDetail)
 	if framework && entitled {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}

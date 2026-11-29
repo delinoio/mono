@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -41,29 +40,31 @@ func readWindowsImage(dir string) (images.Metadata, error) {
 	return m, nil
 }
 
-// recoverWindowsImage restores the previous Windows base image when an
-// `ownsand-agent image build` ended between the two renames of its install
-// (see images.Recover). It does nothing while a build holds the image lock.
-// A failure is logged; the callers then see the image as it is.
-func (r *Runtime) recoverWindowsImage() {
-	if r.opts.WindowsImage == "" {
-		return
+// windowsImageCheck reports whether the Windows base image is present.
+// A deferred check leaves the capability report pending.
+func (r *Runtime) windowsImageCheck(ctx context.Context) (present bool, detail string, deferred bool) {
+	dir := r.opts.WindowsImage
+	if dir == "" {
+		return false, "no Windows image directory is configured", false
 	}
-	if _, err := images.Recover(r.opts.WindowsImage); err != nil {
-		slog.Warn("recover the Windows base image failed", "image_dir", r.opts.WindowsImage, "error", err)
+	err := images.ProbeBaseImage(ctx, dir, func() error {
+		present, detail = checkWindowsImageFiles(dir)
+		return nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false, "", true
 	}
+	if err != nil {
+		return false, fmt.Sprintf("cannot check the Windows base image: %v", err), false
+	}
+	return present, detail, false
 }
 
-// windowsImageCheck reports whether the Windows base image is present.
-func (r *Runtime) windowsImageCheck() (bool, string) {
-	if r.opts.WindowsImage == "" {
-		return false, "no Windows image directory is configured"
-	}
-	r.recoverWindowsImage()
-	if !fileExists(filepath.Join(r.opts.WindowsImage, images.WindowsDisk)) {
+func checkWindowsImageFiles(dir string) (bool, string) {
+	if !fileExists(filepath.Join(dir, images.WindowsDisk)) {
 		return false, "the Windows base image is not built; run `ownsand-agent image build --iso <Windows ISO>`"
 	}
-	m, err := readWindowsImage(r.opts.WindowsImage)
+	m, err := readWindowsImage(dir)
 	if err != nil {
 		return false, fmt.Sprintf("the Windows base image has no valid %s: %v", images.MetadataFile, err)
 	}

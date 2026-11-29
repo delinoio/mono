@@ -96,6 +96,11 @@ func (a *Agent) runChannel(ctx context.Context) error {
 	}
 	a.logger.Info("authenticated", "device_id", a.DeviceID(), "credential_expires_in_s", int64(res.Session.ExpiresIn.Seconds()))
 
+	initialReport := a.capabilityReport(ctx)
+	if initialReport == nil {
+		return errors.New("image publication deferred the initial capability report")
+	}
+
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream := a.cp.Agent.Channel(cctx)
@@ -139,7 +144,6 @@ func (a *Agent) runChannel(ctx context.Context) error {
 		}
 	}()
 
-	initialReport := a.capabilityReport(ctx)
 	if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: initialReport}}) {
 		return errors.New("agent channel lost before the initial capability report")
 	}
@@ -148,7 +152,7 @@ func (a *Agent) runChannel(ctx context.Context) error {
 	a.reportSeq++
 	seq := a.reportSeq
 	a.mu.Unlock()
-	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, a.rt.Capabilities(ctx).BaseImages)}})
+	c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: a.Sandboxes.StateReport(seq, initialReport.GetCapabilities().GetBuiltBaseImages())}})
 	a.dataPath.ChannelOpened(c)
 	a.setConnected(ctx, true)
 	a.logger.Info("agent channel connected", "generation", c.gen)
@@ -209,6 +213,9 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		free, _ := a.opts.FreeDisk()
 		if time.Since(lastCap) >= CapabilityInterval || abs(free-lastFree) > capabilityDiskDelta {
 			report := a.capabilityReport(ctx)
+			if report == nil {
+				continue
+			}
 			if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
 				return
 			}
@@ -227,6 +234,9 @@ func abs(v int64) int64 {
 
 func (a *Agent) capabilityReport(ctx context.Context) *ownsandv1.CapabilityReport {
 	caps := a.rt.Capabilities(ctx)
+	if caps.Deferred {
+		return nil
+	}
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
 	free, _ := a.opts.FreeDisk()
 	report := &ownsandv1.CapabilityReport{

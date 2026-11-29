@@ -108,7 +108,7 @@ func hyperVCheck(isElevated func() bool) (bool, string) {
 }
 
 // Capabilities runs the hypervisor checks.
-func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
+func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
@@ -121,7 +121,10 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	winImage, winDetail := r.windowsImageCheck()
+	winImage, winDetail, deferred := r.windowsImageCheck(ctx)
+	if deferred {
+		return vmruntime.Capabilities{Deferred: true}
+	}
 	check(checkWindowsImage, winImage, winDetail)
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {

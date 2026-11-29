@@ -4,6 +4,7 @@ package images_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -581,14 +582,82 @@ func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
 	}
 }
 
-func TestResolveRecoversAndReadsTheMetadata(t *testing.T) {
+func TestProbeBaseImageDuringReplacement(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
-	writeImage(t, dir+".old", "old")
-	m, err := images.Resolve(dir)
-	if err != nil || m.Source != "old" {
-		t.Fatalf("Resolve = %+v %v", m, err)
+	staged := images.BuildDir(dir)
+	read := func() error {
+		_, err := images.ReadMetadata(dir)
+		return err
 	}
-	if _, err := images.Resolve(filepath.Join(t.TempDir(), images.WindowsDir)); err == nil {
-		t.Fatal("Resolve of a missing image succeeded")
+	if err := images.ProbeBaseImage(t.Context(), dir, read); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("probe of missing image = %v, want a missing file error", err)
+	}
+	writeImage(t, dir, "old")
+	writeImage(t, staged, "new")
+
+	probed := false
+	restore := images.SetRename(func(src, dst string) error {
+		if src == staged && dst == dir {
+			probed = true
+			if exists(dir) || !images.Complete(images.OldDir(dir)) {
+				t.Error("expected the previous image at the backup path during the exchange")
+			}
+			if err := images.ProbeBaseImage(t.Context(), dir, func() error {
+				t.Error("probe read during the directory exchange")
+				return read()
+			}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("probe during the exchange = %v, want deadline exceeded", err)
+			}
+		}
+		return os.Rename(src, dst)
+	})
+	t.Cleanup(restore)
+	lock, err := images.TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lock.Release(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := images.Install(t.Context(), dir, macOS); err != nil {
+		t.Fatal(err)
+	}
+	if !probed {
+		t.Fatal("the install did not reach the probe between renames")
+	}
+	if err := images.ProbeBaseImage(t.Context(), dir, func() error {
+		m, err := images.ReadMetadata(dir)
+		if m.Source != "new" {
+			t.Errorf("published image source = %q, want new", m.Source)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("probe after the exchange: %v", err)
+	}
+}
+
+func TestProbeBaseImageRecoversAndReadsTheMetadata(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), images.MacOSDir)
+	writeImage(t, images.OldDir(dir), "old")
+	if err := images.ProbeBaseImage(t.Context(), dir, func() error {
+		m, err := images.ReadMetadata(dir)
+		if m.Source != "old" {
+			t.Errorf("recovered image source = %q, want old", m.Source)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("probe after interruption: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, images.MetadataFile), []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var invalid *json.SyntaxError
+	if err := images.ProbeBaseImage(t.Context(), dir, func() error {
+		_, err := images.ReadMetadata(dir)
+		return err
+	}); !errors.As(err, &invalid) {
+		t.Fatalf("probe of invalid image metadata = %v, want a syntax error", err)
 	}
 }

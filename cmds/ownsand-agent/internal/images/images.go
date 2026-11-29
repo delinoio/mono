@@ -252,6 +252,14 @@ func recoverWithLocks(dir string, acquire func(string, lockMode) (*Lock, error))
 	return recoverLocked(dir)
 }
 
+// ProbeBaseImage reads one stable generation for a capability report. Its
+// short deadline bounds the wait for publication and recovery locks.
+func ProbeBaseImage(ctx context.Context, dir string, read func() error) error {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	return WithBaseImage(ctx, dir, read)
+}
+
 // WithBaseImage keeps the installed image stable until read returns. Read
 // must finish all validation and copies that use the base directory before
 // returning. When a backup needs recovery, release shared access before
@@ -314,17 +322,6 @@ func recoverLocked(dir string) (RecoverResult, error) {
 	}
 	slog.Warn("restored the previous image after an interrupted install", "dir", dir, "backup_dir", old)
 	return RecoverRestored, nil
-}
-
-// Resolve recovers dir (see Recover) and reads its image.json. Readers use
-// it where they need the metadata of the base image. A recovery failure is
-// logged and does not hide the read result, because the image directory may
-// be usable anyway.
-func Resolve(dir string) (Metadata, error) {
-	if _, err := Recover(dir); err != nil {
-		slog.Warn("image recovery failed", "dir", dir, "error", err)
-	}
-	return ReadMetadata(dir)
 }
 
 // Install replaces the image directory dir with the finished build

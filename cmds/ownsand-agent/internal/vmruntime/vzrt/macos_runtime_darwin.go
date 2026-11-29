@@ -7,6 +7,7 @@ package vzrt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -33,20 +34,36 @@ func (r *Runtime) MacOSHardwareModelSupported(model []byte) bool {
 
 var _ vmruntime.MacOSHardwareModelChecker = (*Runtime)(nil)
 
-// macOSImage returns the hardware model of the built macOS base image, or
-// nil and the reason why there is no usable image.
-func (r *Runtime) macOSImage() ([]byte, string) {
+// macOSImage returns the built image's hardware model and diagnostic.
+// A deferred check leaves the capability report pending.
+func (r *Runtime) macOSImage(ctx context.Context) (model []byte, detail string, deferred bool) {
 	if !macOSGuestsSupported {
-		return nil, "macOS guests need an Apple silicon Mac"
+		return nil, "macOS guests need an Apple silicon Mac", false
 	}
 	dir := r.opts.MacOSImage
 	if dir == "" {
-		return nil, "no macOS image directory is configured"
+		return nil, "no macOS image directory is configured", false
 	}
-	// Resolve first restores the previous image when an image build ended
-	// between the two renames of its install.
-	if _, err := images.Resolve(dir); err != nil {
+	err := images.ProbeBaseImage(ctx, dir, func() error {
+		model, detail = checkMacOSImageFiles(dir)
+		return nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil, "", true
+	}
+	if err != nil {
+		return nil, fmt.Sprintf("cannot check the macOS base image: %v", err), false
+	}
+	return model, detail, false
+}
+
+func checkMacOSImageFiles(dir string) ([]byte, string) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, "the macOS base image is not built; run `ownsand-agent image build`"
+	}
+	m, err := images.ReadMetadata(dir)
+	if err != nil || m.GuestOS != ownsandv1.GuestOs_GUEST_OS_MACOS {
+		return nil, "the macOS base image has no valid image.json; build it again"
 	}
 	if _, err := images.MacOSStorage(dir); err != nil {
 		return nil, "the macOS base image is incomplete; build it again"

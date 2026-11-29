@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -494,6 +495,107 @@ func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
 		}
 		if got := (<-c.queue).GetCapabilityReport().GetCapabilities().GetFreeDiskBytes(); got != free {
 			t.Fatalf("periodic refresh free disk = %d, want %d", got, free)
+		}
+	})
+}
+
+type capabilityRefreshRuntime struct {
+	vmruntime.Runtime
+	deferred atomic.Bool
+	probes   atomic.Int64
+}
+
+func (r *capabilityRefreshRuntime) Capabilities(context.Context) vmruntime.Capabilities {
+	r.probes.Add(1)
+	if r.deferred.Load() {
+		return vmruntime.Capabilities{Deferred: true}
+	}
+	return vmruntime.Capabilities{BaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_WINDOWS}}
+}
+
+func TestInitialCapabilityDeferralRetriesBeforeOpeningChannel(t *testing.T) {
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	rt := &capabilityRefreshRuntime{}
+	rt.deferred.Store(true)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		rt.Runtime = opts.Runtime
+		opts.Runtime = rt
+		opts.HeartbeatInterval = time.Hour
+	})
+	t.Cleanup(a.shutdown)
+
+	if err := a.runChannel(t.Context()); err == nil {
+		t.Fatal("initial channel attempt should retry after capability deferral")
+	}
+	if a.generation != 0 || !a.status.CapabilitiesAt.IsZero() {
+		t.Fatal("initial deferral opened a channel or updated the capability status")
+	}
+
+	rt.deferred.Store(false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.runChannel(ctx) }()
+	h := &harness{t: t, cp: cp}
+	capEnv, index := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetCapabilityReport() != nil
+	})
+	stateEnv, _ := h.wait(index+1, "state report", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetStateReport() != nil
+	})
+	got := stateEnv.GetStateReport().GetBuiltBaseImages()
+	if !slices.Equal(got, capEnv.GetCapabilityReport().GetCapabilities().GetBuiltBaseImages()) ||
+		!slices.Contains(got, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+		t.Fatalf("initial state report images = %v, want the capability report's Windows image", got)
+	}
+	if got := rt.probes.Load(); got != 2 {
+		t.Fatalf("capability probes = %d, want one for each channel attempt", got)
+	}
+	cancel()
+	<-done
+}
+
+func TestHeartbeatRetriesDeferredCapabilityRefresh(t *testing.T) {
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	rt := &capabilityRefreshRuntime{}
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		rt.Runtime = opts.Runtime
+		opts.Runtime = rt
+	})
+	t.Cleanup(a.shutdown)
+	a.capabilityReport(t.Context())
+	initial := a.status.CapabilitiesAt
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		rt.deferred.Store(true)
+		go a.heartbeats(ctx, c, cancel, time.Now().Add(-CapabilityInterval), 0)
+
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 1 || (<-c.queue).GetHeartbeat().GetSequence() != 1 {
+			t.Fatal("expected the heartbeat alone during a deferred refresh")
+		}
+		a.mu.Lock()
+		reportedAt := a.status.CapabilitiesAt
+		a.mu.Unlock()
+		if reportedAt != initial {
+			t.Fatal("deferred refresh updated the local capability status")
+		}
+
+		rt.deferred.Store(false)
+		time.Sleep(a.opts.HeartbeatInterval)
+		synctest.Wait()
+		if len(c.queue) != 2 || (<-c.queue).GetHeartbeat().GetSequence() != 2 {
+			t.Fatal("expected a heartbeat and the retried capability refresh")
+		}
+		report := (<-c.queue).GetCapabilityReport()
+		if !slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Fatalf("retried capability report = %v, want the Windows image", report)
 		}
 	})
 }
