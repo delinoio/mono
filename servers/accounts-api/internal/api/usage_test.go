@@ -1149,6 +1149,19 @@ func TestLinkOrganizationDoesNotLogRolledBackChanges(t *testing.T) {
 	}
 }
 
+func checkUsagePageToken(t *testing.T, rpc string, page, pageLimit int, token, nextToken string) {
+	t.Helper()
+	if nextToken == "" {
+		return
+	}
+	if nextToken == token {
+		t.Fatalf("%s page %d returned a repeated continuation token", rpc, page)
+	}
+	if page == pageLimit {
+		t.Fatalf("%s page %d returned a continuation token at the page limit (%d)", rpc, page, pageLimit)
+	}
+}
+
 func TestListManageableBillingAccounts(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -1165,13 +1178,16 @@ func TestListManageableBillingAccounts(t *testing.T) {
 
 	var got []string
 	token, firstToken := "", ""
-	for {
+	const pageLimit = 2 // Four eligible accounts, three per page.
+	for page := 1; page <= pageLimit; page++ {
 		resp, err := env.Service().ListManageableBillingAccounts(ctx(), connect.NewRequest(&accountsv1.ListManageableBillingAccountsRequest{
 			UserId: user.ID, PageSize: 3, PageToken: token,
 		}))
 		if err != nil {
 			t.Fatal(err)
 		}
+		nextToken := resp.Msg.GetNextPageToken()
+		checkUsagePageToken(t, "ListManageableBillingAccounts", page, pageLimit, token, nextToken)
 		for _, a := range resp.Msg.GetBillingAccounts() {
 			want := roleOwner
 			if a.GetBillingAccountId() == f.AccountID {
@@ -1182,10 +1198,10 @@ func TestListManageableBillingAccounts(t *testing.T) {
 			}
 			got = append(got, a.GetBillingAccountId())
 		}
-		if firstToken == "" {
-			firstToken = resp.Msg.GetNextPageToken()
+		if page == 1 {
+			firstToken = nextToken
 		}
-		if token = resp.Msg.GetNextPageToken(); token == "" {
+		if token = nextToken; token == "" {
 			break
 		}
 	}
@@ -1300,16 +1316,19 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 	var rows []string
 	var total int64
 	token := ""
-	for {
+	const pageLimit = 2 // Three summary rows, two per page.
+	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
 		page, err := summary(f.Viewer, token, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
+		nextToken := page.GetNextPageToken()
+		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
 		total = page.GetTotalAmountUsdMicros()
 		for _, r := range page.GetRows() {
 			rows = append(rows, fmt.Sprintf("%s/%s/%d", r.GetOrganizationId()[len(r.GetOrganizationId())-4:], r.GetMeter(), r.GetQuantity()))
 		}
-		if token = page.GetNextPageToken(); token == "" {
+		if token = nextToken; token == "" {
 			break
 		}
 	}
@@ -1379,13 +1398,16 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 	}
 	rows = map[string]string{}
 	token := ""
-	for pages := 0; ; pages++ {
+	const pageLimit = 2 // The saturation fixtures have three or four rows, two per page.
+	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
 		page, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
 			BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month()), PageSize: 2, PageToken: token}))
 		if err != nil {
 			t.Fatalf("ListUsageSummary: %v", err)
 		}
-		if pages > 0 && page.Msg.GetTotalAmountUsdMicros() != total {
+		nextToken := page.Msg.GetNextPageToken()
+		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
+		if pageNumber > 1 && page.Msg.GetTotalAmountUsdMicros() != total {
 			t.Fatalf("total changed between pages: %d then %d", total, page.Msg.GetTotalAmountUsdMicros())
 		}
 		total = page.Msg.GetTotalAmountUsdMicros()
@@ -1393,10 +1415,11 @@ func monthlyUsage(t *testing.T, env *testenv.Env, f fixture, org string, w time.
 			id := r.GetOrganizationId()
 			rows[fmt.Sprintf("%s/%s", id[len(id)-4:], r.GetMeter())] = fmt.Sprintf("%d/%d", r.GetQuantity(), r.GetAmountUsdMicros())
 		}
-		if token = page.Msg.GetNextPageToken(); token == "" {
-			return meters, rows, total
+		if token = nextToken; token == "" {
+			break
 		}
 	}
+	return meters, rows, total
 }
 
 func storedSum(t *testing.T, env *testenv.Env, column, org string, meter accountsv1.Meter) string {

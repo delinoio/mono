@@ -52,13 +52,12 @@ func lockStateDir(dir string) (*stateLock, error) {
 	return &stateLock{file: f}, nil
 }
 
-// release drops the lock. It is safe to call more than once. Closing the
-// file releases the lock on every platform.
+// release drops the lock and closes its file. It is safe to call more than once.
 func (l *stateLock) release() {
 	if l == nil {
 		return
 	}
-	l.once.Do(func() { _ = l.file.Close() })
+	l.once.Do(func() { closeStateLockFile(l.file) })
 }
 
 // pathFree returns the operating system error inside a *os.PathError, whose

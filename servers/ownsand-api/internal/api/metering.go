@@ -25,21 +25,21 @@ type UsageRecorder interface {
 	Add(orgID string, meter ownsandv1.BillingMeter, at time.Time, quantity int64)
 }
 
-// ErrUsageDrainIncomplete is returned by DrainUsage when requests that can
+// ErrUsageDrainIncomplete is returned by DrainUsage when producers that can
 // still record usage did not end before the context ended.
 var ErrUsageDrainIncomplete = errors.New("api: requests that record usage did not finish")
 
-// usageGate counts the requests that can still record usage. A request
-// enters before its handler runs and leaves after it recorded its usage, so
-// waiting for the count to reach zero orders the final usage flush after
-// every such request. The zero value is ready to use.
+// usageGate counts requests and relay frames that can still record usage.
+// Each producer enters before it can record and leaves when its work ends.
+// Waiting for zero orders the final flush after all usage is recorded.
+// The zero value is ready to use.
 type usageGate struct {
 	mu      sync.Mutex
 	n       int
 	waiters []chan struct{}
 }
 
-// enter registers one request and returns the function that ends it.
+// enter registers one producer and returns the function that ends it.
 func (g *usageGate) enter() (leave func()) {
 	g.mu.Lock()
 	g.n++
@@ -60,8 +60,8 @@ func (g *usageGate) enter() (leave func()) {
 	}
 }
 
-// wait blocks until no request is registered or ctx ends. It returns the
-// number of requests that were still registered when it returned.
+// wait blocks until no producer is registered or ctx ends. It returns the
+// number of producers that are still registered.
 func (g *usageGate) wait(ctx context.Context) int {
 	g.mu.Lock()
 	if g.n == 0 {
@@ -81,7 +81,7 @@ func (g *usageGate) wait(ctx context.Context) int {
 	}
 }
 
-// enterUsage registers a request that can record usage; the returned
+// enterUsage registers a producer that can record usage. The returned
 // function ends it and is safe to call more than once. Without metering it
 // registers nothing.
 func (s *Service) enterUsage() (leave func()) {
@@ -101,9 +101,9 @@ func (s *Service) enterBilledRPC(procedure string) (leave func()) {
 	return s.enterUsage()
 }
 
-// DrainUsage waits until every request that can record usage has recorded
-// it and ended, or ctx ends. It returns ErrUsageDrainIncomplete, wrapped
-// with the number of requests that are still running, when ctx ends first.
+// DrainUsage waits until every usage producer ends or ctx ends. It returns
+// ErrUsageDrainIncomplete with the number of producers still running when
+// ctx ends first.
 // Call it after the HTTP server stopped accepting requests and before the
 // final usage flush.
 func (s *Service) DrainUsage(ctx context.Context) error {
