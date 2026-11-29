@@ -205,11 +205,14 @@ export function addMonths(value: UtcMonth, delta: number): UtcMonth {
 
 /** Formats a month in the language, for example `November 2026`. */
 export function formatMonth(value: UtcMonth, lang = englishText.lang): string {
+  const date = new Date(0);
+  // Date.UTC adds 1900 to years from 0 to 99.
+  date.setUTCFullYear(value.year, value.month - 1, 1);
   return new Intl.DateTimeFormat(lang, {
     year: "numeric",
     month: "long",
     timeZone: "UTC",
-  }).format(Date.UTC(value.year, value.month - 1, 1));
+  }).format(date);
 }
 
 /**
