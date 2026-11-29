@@ -625,6 +625,7 @@ function EndedPanel({
       <form className="form" onSubmit={submit} noValidate>
         <Textarea
           label={t("chat.ended.firstMessage")}
+          autoFocus
           description={t("chat.ended.firstMessageHelp")}
           value={text}
           onValueChange={(v: string) => {
