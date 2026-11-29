@@ -40,8 +40,7 @@ type BuildVMOptions struct {
 
 // BuildVM is a running image build VM. It boots the disk with UEFI and
 // keeps running across guest reboots (Windows Setup reboots between its
-// passes). The VM ends when its handle closes, also when the build process
-// ends.
+// passes). The caller owns the VM and must close it when the build ends.
 type BuildVM struct {
 	sys       *system
 	runtimeID guid.GUID
@@ -64,38 +63,65 @@ func CheckHost() error {
 
 // StartBuildVM creates and starts the image build VM.
 func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
-	if opts.Logger == nil {
-		opts.Logger = slog.Default()
-	}
 	if err := CheckHost(); err != nil {
 		return nil, err
 	}
 	if err := grantVM(opts.ID, opts.Disk); err != nil {
 		return nil, err
 	}
+	return startBuildVM(opts, createSystem, (*system).properties, (*system).start)
+}
+
+func startBuildVM(
+	opts BuildVMOptions,
+	create func(string, any) (*system, error),
+	properties func(*system) (systemProperties, error),
+	start func(*system) error,
+) (*BuildVM, error) {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
 	pipe := `\\.\pipe\` + opts.ID + `-com1`
 	doc := newComputeSystemDoc(vmSpec{Owner: BuildOwner, Windows: true, AllowReset: true, Disk: opts.Disk,
 		ConsolePipe: pipe, VCPUs: opts.VCPUs, MemoryMiB: opts.MemoryMiB})
-	sys, err := createSystem(opts.ID, doc)
+	sys, err := create(opts.ID, doc)
 	if err != nil {
 		return nil, fmt.Errorf("hcsrt: create image build VM %q: %w", opts.ID, err)
 	}
-	b := &BuildVM{sys: sys, logger: opts.Logger, stop: make(chan struct{}), console: make(chan struct{})}
-	props, err := sys.properties()
+	var runtimeID guid.GUID
+	props, err := properties(sys)
 	if err == nil {
-		b.runtimeID, err = guid.FromString(props.RuntimeID)
+		runtimeID, err = guid.FromString(props.RuntimeID)
 	}
 	if err != nil {
-		sys.close()
-		return nil, fmt.Errorf("hcsrt: read the VM runtime ID: %w", err)
+		cause := fmt.Errorf("hcsrt: read the runtime ID of image build VM %q: %w", opts.ID, err)
+		return nil, cleanUpBuildVMStart(sys, cause)
 	}
-	if err := sys.start(); err != nil {
-		sys.close()
-		return nil, err
+	if err := start(sys); err != nil {
+		cause := fmt.Errorf("hcsrt: start image build VM %q: %w", opts.ID, err)
+		return nil, cleanUpBuildVMStart(sys, cause)
 	}
+	b := &BuildVM{sys: sys, runtimeID: runtimeID, logger: opts.Logger, stop: make(chan struct{}), console: make(chan struct{})}
 	go b.copyConsole(pipe, filepath.Join(opts.Dir, consoleFile))
 	opts.Logger.Info("started the Windows image build VM", "hcs_id", opts.ID, "com1_pipe", pipe)
 	return b, nil
+}
+
+// cleanUpBuildVMStart stops the system while startup still owns its handle.
+// Another open handle can keep the VM and its staging disk in use.
+func cleanUpBuildVMStart(sys *system, cause error) error {
+	termErr := sys.terminate()
+	ctx, cancel := context.WithTimeout(context.Background(), stopSystemTimeout)
+	defer cancel()
+	waitErr := sys.waitExit(ctx)
+	sys.close()
+	if sys.exitConfirmed() {
+		return cause
+	}
+	if termErr != nil {
+		termErr = fmt.Errorf("hcsrt: terminate image build VM: %w", termErr)
+	}
+	return errors.Join(cause, fmt.Errorf("%w: %w", errStopUnconfirmed, waitErr), termErr)
 }
 
 // Exited is closed when the VM ends.
