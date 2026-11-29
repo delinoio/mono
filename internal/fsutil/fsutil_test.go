@@ -619,6 +619,33 @@ func (w *cancelAfterWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestWriteTarContextRejectsFileSource(t *testing.T) {
+	t.Parallel()
+	src := filepath.Join(t.TempDir(), "disk")
+	if err := os.WriteFile(src, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := WriteTarContext(context.Background(), &buf, src); err == nil {
+		t.Fatal("WriteTarContext accepted a regular file source")
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("wrote %d bytes for a regular file source", buf.Len())
+	}
+}
+
+func TestWriteTarContextPacksEmptyDirectory(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	if err := WriteTarContext(context.Background(), &buf, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	// A tar ends with two 512-byte zero blocks, even when it has no entries.
+	if !bytes.Equal(buf.Bytes(), make([]byte, 1024)) {
+		t.Fatalf("empty tar has %d bytes, want two zero blocks", buf.Len())
+	}
+}
+
 func TestWriteTarContextStopsInsideALargeFile(t *testing.T) {
 	src := t.TempDir()
 	const size = 64 << 20

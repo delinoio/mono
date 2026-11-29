@@ -638,6 +638,32 @@ func (h *hookURLs) RequestURLs(ctx context.Context, id string, op ownsandv1.Sign
 	return h.URLSource.RequestURLs(ctx, id, op, parts)
 }
 
+func TestExportRejectsFileSource(t *testing.T) {
+	t.Parallel()
+	src := filepath.Join(t.TempDir(), "content")
+	if err := os.WriteFile(src, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := newBucket(t)
+	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: t.TempDir()}
+	parts, size, err := tr.Export(context.Background(), "snap", src, 4096)
+	if err == nil {
+		t.Error("export accepted a regular file source")
+	}
+	if parts != nil || size != 0 {
+		t.Errorf("parts = %v, size = %d, want nil parts and zero size", parts, size)
+	}
+	b.mu.Lock()
+	requests, objects := b.requests, len(b.objects)
+	b.mu.Unlock()
+	if requests != 0 || objects != 0 {
+		t.Errorf("URL requests = %d, uploads = %d, want zero for both", requests, objects)
+	}
+	if names := listDir(t, tr.TempDir); len(names) != 0 {
+		t.Errorf("export left %v", names)
+	}
+}
+
 func TestExportStopsWhenTheContextIsDone(t *testing.T) {
 	src := t.TempDir()
 	os.WriteFile(filepath.Join(src, "disk"), []byte(strings.Repeat("snapshot-", 5000)), 0o600)
