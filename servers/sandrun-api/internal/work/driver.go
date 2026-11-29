@@ -331,9 +331,10 @@ func (e *Engine) checkRunnerGuestOS(ctx context.Context, r *Runner, sb *ownsandv
 func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner, preparing bool) (*Guest, error) {
 	g := &Guest{Client: client, Runner: r}
 	agent := r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	// Agent preparation uses the profile. Agent startup uses the request and
-	// its held claim, so it can start a warm runner without reloading the profile.
-	if r.RequestID != "" && (!agent || !preparing) {
+	// Agent preparation uses the profile and checks the bound request's
+	// deadline. Agent startup uses the request and its held claim, so it can
+	// start a warm runner without reloading the profile.
+	if r.RequestID != "" {
 		req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
 		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
 			return nil, fmt.Errorf("load request: %w", err)
@@ -375,6 +376,17 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 		return e.retryGuestRead(ctx, r, err)
 	}
 	if err := a.Prepare(ctx, g); err != nil {
+		if errors.Is(err, ErrPreparationExpired) {
+			_, err := e.EndAgentRequestForClaimPoller(ctx, g.Request.OrganizationID, g.Request.ID, RequestEnd{
+				State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
+			})
+			if err != nil {
+				e.svc.Logger.WarnContext(ctx, "request_update_failed", slog.String("request_id", g.Request.ID), slog.Any("error", err))
+				return e.timing.SandboxPoll
+			}
+			// The next driver pass cleans up the runner of the ended request.
+			return 0
+		}
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			e.startFailed(ctx, r, "prepare_failed")

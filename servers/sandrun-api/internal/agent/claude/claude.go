@@ -518,7 +518,14 @@ ok || exit 13
 
 // Prepare checks git and installs claude when it is missing or too old.
 func (v *Vendor) Prepare(ctx context.Context, g *work.Guest, _ integration.Integration) error {
+	if req := g.Request; req != nil && req.Source == v.Source() && !v.hub.Service().NowUTC().Before(v.workOrderDeadline(req)) {
+		return work.ErrPreparationExpired
+	}
 	return agent.RunStep(ctx, g, "install Claude Code", InstallScript(g.Runner.GuestOS), agent.InstallTimeout, installCodes)
+}
+
+func (v *Vendor) workOrderDeadline(req *work.Request) time.Time {
+	return req.QueueTime.Add(v.opts.ExpectedSpawn)
 }
 
 // errWorkOrderUsed reports a request whose work order a runner received
@@ -549,7 +556,7 @@ func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integr
 		}
 		return work.StartResult{}, err
 	}
-	deadline := req.QueueTime.Add(v.opts.ExpectedSpawn)
+	deadline := v.workOrderDeadline(req)
 	expire := func() (work.StartResult, error) {
 		return end(sandrunv1.RequestState_REQUEST_STATE_EXPIRED, sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
 			errors.New("the work order expired before the runner could start"))
