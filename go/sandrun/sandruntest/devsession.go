@@ -486,6 +486,9 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	if m.GetMode() > 0o7777 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid mode: must be at most 07777"))
 	}
+	if m.GetPath() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: is required"))
+	}
 	key := writeKey{
 		organizationID: ds.GetOrganizationId(),
 		devSessionID:   ds.GetDevSessionId(),
