@@ -12,7 +12,7 @@ import {
   type DeviceCapacity,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
 import { SetupGuide } from "../components/setup.tsx";
 import {
@@ -64,7 +64,11 @@ const LIVE_TEXT = {
  */
 export function OverviewPage() {
   const i18n = useI18n();
-  const { t, plural } = i18n;
+  const { lang, t, plural } = i18n;
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
   const { organizationId } = useOrg();
   const transport = useTransport();
   const [view, dispatch] = useReducer(
@@ -177,7 +181,7 @@ export function OverviewPage() {
               <tbody>
                 {waiting.map((r, index) => (
                   <tr key={r.requestId}>
-                    <td>{index + 1}</td>
+                    <td>{formatNumber(index + 1)}</td>
                     <td>
                       <ShortId id={r.requestId} />
                     </td>
@@ -210,7 +214,7 @@ export function OverviewPage() {
             {runnersByState.map(({ state, runners }) => (
               <div className="detail" key={state}>
                 <dt>{t(labels.runnerState[state])}</dt>
-                <dd>{runners.length}</dd>
+                <dd>{formatNumber(runners.length)}</dd>
               </div>
             ))}
           </dl>
@@ -240,7 +244,10 @@ export function OverviewPage() {
         >
           {({ link: ownSandLink }) =>
             ownSandLink?.state === OwnSandLinkState.ACTIVE ? (
-              <DeviceCapacityTable organizationId={organizationId} />
+              <DeviceCapacityTable
+                organizationId={organizationId}
+                formatNumber={formatNumber}
+              />
             ) : (
               <Empty title={t("overview.devices.linkRequired.title")}>
                 {ownSandLink === undefined
@@ -258,7 +265,13 @@ export function OverviewPage() {
   );
 }
 
-function DeviceCapacityTable({ organizationId }: { organizationId: string }) {
+function DeviceCapacityTable({
+  organizationId,
+  formatNumber,
+}: {
+  organizationId: string;
+  formatNumber: Intl.NumberFormat["format"];
+}) {
   const { t } = useI18n();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
   return (
@@ -289,7 +302,11 @@ function DeviceCapacityTable({ organizationId }: { organizationId: string }) {
               </thead>
               <tbody>
                 {data.devices.map((d) => (
-                  <DeviceRow key={d.ownsandDeviceId} device={d} />
+                  <DeviceRow
+                    key={d.ownsandDeviceId}
+                    device={d}
+                    formatNumber={formatNumber}
+                  />
                 ))}
               </tbody>
             </table>
@@ -300,7 +317,13 @@ function DeviceCapacityTable({ organizationId }: { organizationId: string }) {
   );
 }
 
-function DeviceRow({ device: d }: { device: DeviceCapacity }) {
+function DeviceRow({
+  device: d,
+  formatNumber,
+}: {
+  device: DeviceCapacity;
+  formatNumber: Intl.NumberFormat["format"];
+}) {
   const { lang, t } = useI18n();
   const runners = d.runners.reduce((sum, r) => sum + r.count, 0);
   return (
@@ -321,33 +344,33 @@ function DeviceRow({ device: d }: { device: DeviceCapacity }) {
       </td>
       <td>
         {t("overview.devices.vcpuUsage", {
-          used: String(d.allocation?.vcpuCount ?? 0n),
-          limit: String(d.effectiveVcpuLimit),
+          used: formatNumber(d.allocation?.vcpuCount ?? 0n),
+          limit: formatNumber(d.effectiveVcpuLimit),
         })}
         {d.limits !== undefined && d.limits.vcpuOvercommitPercent !== 100 ? (
           <span className="muted">
             {" "}
             {t("overview.devices.overcommit", {
-              vcpus: d.limits.vcpuCount,
-              percent: d.limits.vcpuOvercommitPercent,
+              vcpus: formatNumber(d.limits.vcpuCount),
+              percent: formatNumber(d.limits.vcpuOvercommitPercent),
             })}
           </span>
         ) : null}
       </td>
       <td>
         {t("overview.devices.memoryUsage", {
-          used: String(d.allocation?.memoryMib ?? 0n),
-          limit: String(d.limits?.memoryMib ?? 0n),
+          used: formatNumber(d.allocation?.memoryMib ?? 0n),
+          limit: formatNumber(d.limits?.memoryMib ?? 0n),
         })}
       </td>
       <td>
         {t("overview.devices.diskUsage", {
-          used: String(d.allocation?.diskGib ?? 0n),
-          limit: String(d.limits?.diskGib ?? 0n),
+          used: formatNumber(d.allocation?.diskGib ?? 0n),
+          limit: formatNumber(d.limits?.diskGib ?? 0n),
         })}
       </td>
       <td>
-        {runners}
+        {formatNumber(runners)}
         {d.runners.length > 0 ? (
           <span className="muted">
             {" "}
@@ -361,7 +384,7 @@ function DeviceRow({ device: d }: { device: DeviceCapacity }) {
                   .map((r) =>
                     t("overview.devices.runnerCount", {
                       state: t(labels.runnerState[r.state]),
-                      count: r.count,
+                      count: formatNumber(r.count),
                     }),
                   ),
               ),
