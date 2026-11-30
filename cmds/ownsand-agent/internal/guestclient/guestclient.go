@@ -95,6 +95,13 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 		resp, err := c.CheckReady(attempt)
 		cancel()
 		if err == nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// The deadline can pass before the context timer signals it.
+			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+				return nil, context.DeadlineExceeded
+			}
 			return resp, nil
 		}
 		lastErr = err
