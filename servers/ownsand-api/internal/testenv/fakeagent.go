@@ -126,9 +126,8 @@ func (a *FakeAgent) Connect() {
 	})
 }
 
-// LeaseWaitTimeout bounds how long test setup waits for the instance lease.
-// It matches the bound of Eventually, so a lease that is never acquired
-// fails the test instead of stalling it until the package timeout.
+// LeaseWaitTimeout bounds each setup wait for the instance lease or the
+// control baseline.
 const LeaseWaitTimeout = 10 * time.Second
 
 // WaitForLease waits until the instance holds the lease and fails the test
@@ -151,11 +150,30 @@ func waitForLease(l *lease.Lease, timeout time.Duration) error {
 	return nil
 }
 
-// OpenChannel does what Connect does, but does not wait until the server
-// applied the state report, for a test where the report is expected to fail.
+// OpenChannel waits for the lease and control baseline, then opens the
+// channel and sends the initial reports without waiting for their acknowledgement.
 func (a *FakeAgent) OpenChannel() {
 	a.T.Helper()
 	a.Env.WaitForLease()
+	// Read the cursor directly because the admission gate can block
+	// Service.BaselineReady inside the channel handler.
+	eventually(a.T, "the control baseline", LeaseWaitTimeout, func() bool {
+		_, ready := a.Env.App.Control.ProcessedCursor()
+		return ready
+	})
+	a.openChannel()
+}
+
+// OpenChannelBeforeBaseline waits for the lease, then opens the channel
+// without waiting for the baseline so a test can check the server's refusal.
+func (a *FakeAgent) OpenChannelBeforeBaseline() {
+	a.T.Helper()
+	a.Env.WaitForLease()
+	a.openChannel()
+}
+
+func (a *FakeAgent) openChannel() {
+	a.T.Helper()
 	cred := a.Env.SessionCredential(a.Device)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.mu.Lock()
@@ -597,7 +615,12 @@ func (a *FakeAgent) Eventually(what string, cond func() bool) {
 // Eventually polls cond every 10 ms for up to 10 seconds.
 func Eventually(t testing.TB, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	eventually(t, what, 10*time.Second, cond)
+}
+
+func eventually(t testing.TB, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

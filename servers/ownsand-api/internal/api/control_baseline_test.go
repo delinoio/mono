@@ -49,6 +49,9 @@ func TestControlBaselinePreservesLimitsDuringAcquisition(t *testing.T) {
 	// Drive a poll after the lease is held and before the acquisition
 	// callback reads Postgres, with the same ordering as the race.
 	refused := env.NewFakeAgent(dev)
+	agent := env.NewFakeAgent(dev)
+	var connected <-chan struct{}
+	var recorder *failureRecorder
 	var realLatestID func(context.Context) (int64, error)
 	realLatestID = control.SetLatestIDForTest(func(ctx context.Context) (int64, error) {
 		if !env.App.Lease.Held() {
@@ -59,14 +62,20 @@ func TestControlBaselinePreservesLimitsDuringAcquisition(t *testing.T) {
 		if id, ok := control.ProcessedCursor(); ok {
 			t.Fatalf("poll published cursor %d while the acquisition read was pending", id)
 		}
-		refused.OpenChannel()
+		refused.OpenChannelBeforeBaseline()
 		select {
 		case <-refused.Closed():
-		case <-ctx.Done():
+		case <-time.After(testenv.LeaseWaitTimeout):
 			t.Fatal("channel stayed open while the acquisition read was pending")
 		}
 		if code := testenv.Code(refused.CloseErr()); code != connect.CodeUnavailable {
 			t.Fatalf("channel ended with %v, want unavailable", refused.CloseErr())
+		}
+		connected, recorder = connectInBackground(agent, t)
+		select {
+		case <-connected:
+			t.Fatalf("Connect ended before the baseline read: %q", recorder.failure())
+		case <-time.After(250 * time.Millisecond):
 		}
 		return realLatestID(ctx)
 	})
@@ -76,8 +85,13 @@ func TestControlBaselinePreservesLimitsDuringAcquisition(t *testing.T) {
 		t.Fatalf("acquired baseline = %d, %v, want %d", id, ok, baselineID)
 	}
 
-	agent := env.NewFakeAgent(dev)
-	agent.Connect()
+	awaitDone(t, "Connect after the baseline read", connected)
+	if msg := recorder.failure(); msg != "" {
+		t.Fatalf("Connect failed: %s", msg)
+	}
+	if acks := stateAcks(agent); len(acks) != 1 {
+		t.Fatalf("state acknowledgements = %v, want one", acks)
+	}
 	first := agent.WaitFor("initial configuration", func(e *ownsandv1.AgentEnvelope) bool { return e.GetConfiguration() != nil })
 	if got := first.GetConfiguration().GetLimits().GetVcpuCount(); got != 6 {
 		t.Fatalf("initial configuration has %d vCPUs, want 6", got)
@@ -151,7 +165,7 @@ func TestControlBaselinePrecedesChannelAdmission(t *testing.T) {
 	// A channel that connects now is refused, and the hub stays empty.
 	refused := env.NewFakeAgent(dev)
 	refused.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
-	refused.OpenChannel()
+	refused.OpenChannelBeforeBaseline()
 	select {
 	case <-refused.Closed():
 	case <-time.After(10 * time.Second):
