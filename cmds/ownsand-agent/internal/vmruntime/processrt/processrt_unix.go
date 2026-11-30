@@ -36,7 +36,7 @@ var hostGuestOS, hostBaseImage = func() (ownsandv1.GuestOs, ownsandv1.BaseImage)
 	return ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.BaseImage_BASE_IMAGE_LINUX
 }()
 
-// psTimeout bounds one process listing.
+// psTimeout bounds one ps invocation.
 const psTimeout = 5 * time.Second
 
 // signalGroupID sends sig to every process of the process group pgid. A
@@ -52,11 +52,11 @@ func signalGroupID(pgid int, sig syscall.Signal) error {
 // descendantGroups returns the distinct process groups of the processes
 // below rootPID in the parent-process tree, without the group of rootPID,
 // the agent's own group and the groups 0 and 1. The result is sorted.
-//
-// `ps -A -o pid=,ppid=,pgid=` lists the same columns on Linux (procps) and
-// macOS.
-func descendantGroups(ctx context.Context, rootPID int) ([]int, error) {
-	procs, err := listProcesses(ctx)
+func descendantGroups(ctx context.Context, rootPID int, list func(context.Context) ([]process, error)) ([]int, error) {
+	if list == nil {
+		list = listProcesses
+	}
+	procs, err := list(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -69,66 +69,66 @@ func descendantGroups(ctx context.Context, rootPID int) ([]int, error) {
 	return groupsBelow(procs, rootPID, exclude), nil
 }
 
-func listProcesses(ctx context.Context) ([]process, error) {
-	ctx, cancel := context.WithTimeout(ctx, psTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
-	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
-	}
-	return parseProcessList(out)
-}
-
-func workerGroupsStopped(ctx context.Context, groups map[int]bool, observe func(context.Context, int) (bool, error)) (bool, error) {
+// pendingWorker returns the first worker whose stop still needs confirmation.
+// A zero process and a nil error mean that no workers remain unconfirmed.
+func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, error) {
 	if len(groups) == 0 {
-		return true, nil
+		return process{}, nil
 	}
-	procs, err := listProcesses(ctx)
+	list := v.listProcesses
+	if list == nil {
+		list = listProcesses
+	}
+	observe := workerStopped
+	if v.observeWorkerStopped != nil {
+		observe = v.observeWorkerStopped
+	}
+	procs, err := list(ctx)
 	if err != nil {
-		return false, err
+		return process{}, err
 	}
 	confirmed := make(map[int]int)
 	for _, p := range procs {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return process{}, err
 		}
 		if !groups[p.pgid] {
 			continue
 		}
 		member, err := p.stillInGroup()
 		if err != nil {
-			return false, err
+			return p, err
 		}
 		if !member {
 			continue
 		}
 		stopped, err := observe(ctx, p.pid)
 		if err != nil {
-			return false, fmt.Errorf("observe worker PID %d in group %d: %w", p.pid, p.pgid, err)
+			return p, fmt.Errorf("observe worker PID %d in group %d: %w", p.pid, p.pgid, err)
 		}
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return p, err
 		}
 		if !stopped {
 			member, err := p.stillInGroup()
 			if err != nil || !member {
-				return false, err
+				return p, err
 			}
 			// A child forked after the first signal can still be running
 			// in a discovered group. Send the stop again to reach it.
 			if err := signalGroupID(p.pgid, sigStop); err != nil {
-				return false, fmt.Errorf("stop exec worker group %d again: %w", p.pgid, err)
+				return p, fmt.Errorf("stop exec worker group %d again: %w", p.pgid, err)
 			}
-			return false, nil
+			return p, nil
 		}
 		confirmed[p.pid] = p.pgid
 	}
 
 	// A member could fork after the first listing and before we observed it
 	// stop. Check for members that did not appear in the confirmed set.
-	procs, err = listProcesses(ctx)
+	procs, err = list(ctx)
 	if err != nil {
-		return false, err
+		return process{}, err
 	}
 	for _, p := range procs {
 		if !groups[p.pgid] || confirmed[p.pid] == p.pgid {
@@ -136,10 +136,10 @@ func workerGroupsStopped(ctx context.Context, groups map[int]bool, observe func(
 		}
 		member, err := p.stillInGroup()
 		if err != nil || member {
-			return false, err
+			return p, err
 		}
 	}
-	return true, nil
+	return process{}, nil
 }
 
 // processStopped reports whether the process pid is stopped (by SIGSTOP) or
@@ -183,7 +183,7 @@ func procThreadsStopped(ctx context.Context, pid int) (bool, error) {
 			return false, err
 		}
 		data, err := os.ReadFile(taskDir + "/" + tid.Name() + "/stat")
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			// The thread ended between the listing and the read.
 			continue
 		}
@@ -268,9 +268,6 @@ func psStoppedResult(out []byte, err, ctxErr error) (bool, error) {
 	}
 	return stateIsStopped(stat[0]), nil
 }
-
-// process is one row of the process listing.
-type process struct{ pid, ppid, pgid int }
 
 // stillInGroup verifies membership after the process listing.
 func (p process) stillInGroup() (bool, error) {

@@ -228,7 +228,7 @@ func killGuestWorkers(pid int) error {
 	if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
 		return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
 	}
-	groups, err := descendantGroups(context.Background(), pid)
+	groups, err := descendantGroups(context.Background(), pid, listProcesses)
 	if err != nil {
 		return fmt.Errorf("list guest exec process groups: %w", err)
 	}

@@ -7,9 +7,11 @@ package processrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -28,8 +30,8 @@ func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
 	rt, mgr := newPauseManager(t)
 	target := createManagedSandbox(t, rt, mgr)
 	other := createManagedSandbox(t, rt, mgr)
-	shell, child := startProgressWorker(t, target)
-	startProgressWorker(t, other)
+	shell, child, assertTargetProgress := startProgressWorker(t, target)
+	_, _, assertOtherProgress := startProgressWorker(t, other)
 
 	entered, release := make(chan struct{}), make(chan struct{})
 	var enterOnce sync.Once
@@ -82,7 +84,7 @@ func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
 			t.Fatalf("PID %d after stop dispatch has state %q, want T", pid, state)
 		}
 	}
-	assertWorkerProgress(t, other)
+	assertOtherProgress()
 	select {
 	case <-done:
 		t.Fatalf("Pause completed with a worker observation pending: %v", pauseErr)
@@ -96,31 +98,34 @@ func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
 		t.Fatalf("Pause = %v, observed PIDs %v, want confirmation of %d and %d", pauseErr, observed, shell, child)
 	}
 	assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
-	assertWorkerProgress(t, other)
+	assertOtherProgress()
 	if _, err := mgr.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: target.id}); err != nil {
 		t.Fatal(err)
 	}
 	assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	assertWorkerProgress(t, target)
+	assertTargetProgress()
 	t.Log("Confirming both members published PAUSED. Resume returned the target to RUNNING and its worker advanced.")
 }
 
 func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 	probeErr := errors.New("worker state probe failed")
+	const testWorkerTimeout = 12 * time.Second
 	for _, tc := range []struct {
 		name          string
 		cause         error
 		callerTimeout time.Duration
+		workerTimeout time.Duration
 	}{
-		{"worker timeout", context.DeadlineExceeded, 9 * time.Second},
-		{"caller deadline", context.DeadlineExceeded, 2 * time.Second},
-		{"cancel", context.Canceled, 9 * time.Second},
-		{"observation error", probeErr, 9 * time.Second},
+		{"worker timeout", context.DeadlineExceeded, 20 * time.Second, 2 * time.Second},
+		{"caller deadline", context.DeadlineExceeded, 2 * time.Second, testWorkerTimeout},
+		{"cancel", context.Canceled, 20 * time.Second, testWorkerTimeout},
+		{"observation error", probeErr, 20 * time.Second, testWorkerTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt, mgr := newPauseManager(t)
 			target := createManagedSandbox(t, rt, mgr)
-			shell, child := startProgressWorker(t, target)
+			target.workerStopWait = tc.workerTimeout
+			shell, child, assertProgress := startProgressWorker(t, target)
 
 			ctx, cancel := context.WithTimeout(context.Background(), tc.callerTimeout)
 			defer cancel()
@@ -128,11 +133,16 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			var observedErr error
 			var observationDeadline time.Time
 			target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
-				stopped, err := processStopped(ctx, pid)
+				stopped, err := workerStopped(ctx, pid)
 				if err != nil || !stopped || pid != child {
 					return stopped, err
 				}
 				observationDeadline, _ = ctx.Deadline()
+				if tc.name == "worker timeout" {
+					// Simulate a worker that never confirms SIGSTOP. The OS
+					// does not let a real test process ignore this signal.
+					return false, nil
+				}
 				if tc.cause == probeErr {
 					return false, probeErr
 				}
@@ -145,17 +155,26 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 				return true, nil
 			}
 
-			entry, err := mgr.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: target.id})
-			var cmdErr *sandboxes.CommandError
-			if !errors.As(err, &cmdErr) || cmdErr.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL ||
-				entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-				t.Fatalf("failed Pause = %v, %v, want RUNNING and an internal error", entry, err)
-			}
-			if tc.cause != probeErr && !errors.Is(observedErr, tc.cause) {
-				t.Fatalf("worker observation context ended with %v, want %v", observedErr, tc.cause)
-			}
-			if tc.name == "worker timeout" && (observationDeadline.IsZero() || !observationDeadline.Before(callerDeadline)) {
-				t.Fatalf("worker confirmation deadline %v did not shorten the caller deadline %v", observationDeadline, callerDeadline)
+			if tc.name == "worker timeout" {
+				// Inspect the runtime error directly because the manager
+				// logs it and returns a generic internal error to callers.
+				err := rt.Pause(ctx, target)
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), fmt.Sprintf("worker PID %d in group %d", child, shell)) {
+					t.Fatalf("Pause = %v, want a timeout naming worker PID %d in group %d", err, child, shell)
+				}
+				if observationDeadline.IsZero() || !observationDeadline.Before(callerDeadline) || time.Now().Before(observationDeadline) {
+					t.Fatalf("Pause must expire at worker deadline %v before caller deadline %v", observationDeadline, callerDeadline)
+				}
+			} else {
+				entry, err := mgr.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: target.id})
+				var cmdErr *sandboxes.CommandError
+				if !errors.As(err, &cmdErr) || cmdErr.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL ||
+					entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Fatalf("failed Pause = %v, %v, want RUNNING and an internal error", entry, err)
+				}
+				if tc.cause != probeErr && !errors.Is(observedErr, tc.cause) {
+					t.Fatalf("worker observation context ended with %v, want %v", observedErr, tc.cause)
+				}
 			}
 			if tc.name == "caller deadline" && !observationDeadline.Equal(callerDeadline) {
 				t.Fatalf("worker confirmation deadline %v, want caller deadline %v", observationDeadline, callerDeadline)
@@ -164,17 +183,35 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			for _, pid := range []int{target.helper.pid, shell, child} {
 				waitState(t, "worker confirmation rollback", pid, "S", "R")
 			}
-			assertWorkerProgress(t, target)
+			assertProgress()
 
 			target.observeWorkerStopped = nil
+			target.workerStopWait = testWorkerTimeout
+			listings := 0
+			target.listProcesses = func(ctx context.Context) ([]process, error) {
+				listings++
+				// The first scan discovers groups. Delay the next scan,
+				// which runs inside worker confirmation.
+				if listings == 2 {
+					select {
+					case <-time.After(3 * stopPoll):
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				return listProcesses(ctx)
+			}
 			if _, err := mgr.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: target.id}); err != nil {
 				t.Fatalf("retry Pause: %v", err)
+			}
+			if listings < 3 {
+				t.Fatalf("retry Pause completed after %d process listings, want discovery and at least two confirmation scans", listings)
 			}
 			assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 			if _, err := mgr.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: target.id}); err != nil {
 				t.Fatal(err)
 			}
-			assertWorkerProgress(t, target)
+			assertProgress()
 			t.Log("Failed confirmation kept RUNNING and continued the helper and both workers. Retry paused successfully and resume restored progress.")
 		})
 	}
@@ -257,16 +294,37 @@ func createManagedSandbox(t *testing.T, rt *Runtime, mgr *sandboxes.Manager) *vm
 	return target
 }
 
-func startProgressWorker(t *testing.T, target *vm) (shell, child int) {
+func startProgressWorker(t *testing.T, target *vm) (shell, child int, assertProgress func()) {
 	t.Helper()
-	return startWorkerCommand(t, target, `
-		(while :; do printf x >> progress; sleep 0.05; done) &
+	inputPath := filepath.Join(target.dir, rootDir, "progress-input")
+	if err := syscall.Mkfifo(inputPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Keep both workers alive without forking during pause. A stop signal
+	// delivered during vfork can stop the child before it releases the parent.
+	shell, child = startWorkerCommand(t, target, `
+		(while IFS= read -r line; do printf x >> progress; done) < progress-input &
 		echo $! $$
 		wait
 	`)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		input, err := os.OpenFile(inputPath, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			t.Cleanup(func() { _ = input.Close() })
+			return shell, child, func() {
+				t.Helper()
+				assertWorkerProgress(t, target, input)
+			}
+		}
+		if !errors.Is(err, syscall.ENXIO) || time.Now().After(deadline) {
+			t.Fatalf("open progress input: %v", err)
+		}
+		time.Sleep(stopPoll)
+	}
 }
 
-func assertWorkerProgress(t *testing.T, target *vm) {
+func assertWorkerProgress(t *testing.T, target *vm, input *os.File) {
 	t.Helper()
 	path := filepath.Join(target.dir, rootDir, "progress")
 	size := func() int64 {
@@ -281,6 +339,9 @@ func assertWorkerProgress(t *testing.T, target *vm) {
 		return 0
 	}
 	initial := size()
+	if _, err := input.WriteString("advance\n"); err != nil {
+		t.Fatalf("request worker progress: %v", err)
+	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
 		if size() > initial {
 			return
