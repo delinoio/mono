@@ -608,36 +608,26 @@ func (m *Manager) Busy() bool {
 	return false
 }
 
-// stricter returns the per-field minimum of two limit sets.
-func stricter(a, b *ownsandv1.DeviceLimits) *ownsandv1.DeviceLimits {
-	switch {
-	case a == nil:
-		return b
-	case b == nil:
-		return a
-	}
-	return &ownsandv1.DeviceLimits{
-		VcpuCount:             min(a.GetVcpuCount(), b.GetVcpuCount()),
-		MemoryMib:             min(a.GetMemoryMib(), b.GetMemoryMib()),
-		DiskGib:               min(a.GetDiskGib(), b.GetDiskGib()),
-		VcpuOvercommitPercent: min(a.GetVcpuOvercommitPercent(), b.GetVcpuOvercommitPercent()),
-	}
-}
-
 // checkLimitsLocked checks a create against the stricter of the command's
 // limits and the last configuration, as a second check after the
 // scheduler.
 func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
-	l := stricter(cmd.GetLimits(), m.limits)
-	res := cmd.GetResources()
-	if l == nil {
+	commandLimits, currentLimits := cmd.GetLimits(), m.limits
+	if commandLimits == nil {
+		commandLimits = currentLimits
+	}
+	if commandLimits == nil {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device limits are unknown")
 	}
-	if res.GetVcpuCount() > l.GetVcpuCount() {
+	if currentLimits == nil {
+		currentLimits = commandLimits
+	}
+	res := cmd.GetResources()
+	if res.GetVcpuCount() > min(commandLimits.GetVcpuCount(), currentLimits.GetVcpuCount()) {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox vCPU count exceeds the device vCPU limit")
 	}
 	kind := m.rt.Kind()
-	remainingMemory := uint64(max(0, l.GetMemoryMib()))
+	remainingMemory := uint64(max(0, min(commandLimits.GetMemoryMib(), currentLimits.GetMemoryMib())))
 	var vcpu, disk int64
 	macos := 0
 	for _, sb := range m.sandboxes {
@@ -653,12 +643,13 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 			macos++
 		}
 	}
+	aggregateVCPULimit := min(validate.EffectiveVCPULimit(commandLimits), validate.EffectiveVCPULimit(currentLimits))
 	switch {
-	case vcpu+int64(res.GetVcpuCount()) > validate.EffectiveVCPULimit(l):
+	case vcpu+int64(res.GetVcpuCount()) > aggregateVCPULimit:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device vCPU limit reached")
 	case vmruntime.EffectiveMemoryMiB(kind, res.GetMemoryMib()) > remainingMemory:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device memory limit reached")
-	case disk+res.GetDiskGib() > l.GetDiskGib():
+	case disk+res.GetDiskGib() > min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib()):
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device disk limit reached")
 	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && macos >= MaxMacOSGuests:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")

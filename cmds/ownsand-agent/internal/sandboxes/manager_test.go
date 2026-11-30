@@ -1100,6 +1100,71 @@ func TestCreateLimits(t *testing.T) {
 			t.Fatalf("overcommit: %v", err)
 		}
 	})
+	cpuLimits := func(count, percent int32) *ownsandv1.DeviceLimits {
+		snapshot := proto.CloneOf(limits)
+		snapshot.VcpuCount = count
+		snapshot.VcpuOvercommitPercent = percent
+		return snapshot
+	}
+	for _, tc := range []struct {
+		name        string
+		first       *ownsandv1.DeviceLimits
+		second      *ownsandv1.DeviceLimits
+		reserved    int32
+		requested   int32
+		wantCode    ownsandv1.ErrorCode
+		wantMessage string
+	}{
+		{name: "aggregate 16", first: cpuLimits(4, 400), second: cpuLimits(8, 200), reserved: 8, requested: 1},
+		{name: "aggregate 32", first: cpuLimits(16, 200), second: cpuLimits(8, 400), reserved: 16, requested: 1},
+		{name: "lower aggregate exceeded", first: cpuLimits(4, 400), second: cpuLimits(8, 225), reserved: 16, requested: 1,
+			wantCode: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, wantMessage: "device vCPU limit reached"},
+		{name: "lower raw count exceeded", first: cpuLimits(4, 400), second: cpuLimits(8, 200), requested: 5,
+			wantCode: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, wantMessage: "sandbox vCPU count exceeds the device vCPU limit"},
+		{name: "one snapshot", first: cpuLimits(4, 400), reserved: 8, requested: 1},
+		{name: "no snapshots", requested: 1,
+			wantCode: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, wantMessage: "device limits are unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, order := range []struct {
+				name    string
+				command *ownsandv1.DeviceLimits
+				current *ownsandv1.DeviceLimits
+			}{
+				{"first snapshot in command", tc.first, tc.second},
+				{"second snapshot in command", tc.second, tc.first},
+			} {
+				t.Run(order.name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						e := newEnv(t)
+						for remaining := tc.reserved; remaining > 0; {
+							count := min(remaining, tc.first.GetVcpuCount())
+							cmd := e.createCmd(count, time.Hour, time.Hour)
+							cmd.Limits = tc.first
+							if _, err := e.m.Create(t.Context(), cmd); err != nil {
+								t.Fatalf("reserve %d vCPUs: %v", count, err)
+							}
+							remaining -= count
+						}
+						e.m.SetLimits(order.current)
+						cmd := e.createCmd(tc.requested, time.Hour, time.Hour)
+						cmd.Limits = order.command
+						entry, err := e.m.Create(t.Context(), cmd)
+						if tc.wantCode == ownsandv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+							if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+								t.Fatalf("create: entry %v, error %v, want RUNNING", entry, err)
+							}
+							return
+						}
+						var ce *CommandError
+						if !errors.As(err, &ce) || ce.Code != tc.wantCode || ce.Error() != tc.wantMessage {
+							t.Fatalf("create: %v, want %v (%s)", err, tc.wantCode, tc.wantMessage)
+						}
+					})
+				})
+			}
+		})
+	}
 }
 
 func TestCreateMemoryLimits(t *testing.T) {
