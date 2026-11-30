@@ -2464,6 +2464,42 @@ describe("settings", () => {
     await expect(screen.getByLabel("Retention in days")).toHaveValue("1");
   });
 
+  test("keeps invalid organization durations visible until corrected", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/settings/organization`);
+    const delay = screen.getByLabel("Pause delay in minutes");
+    const days = screen.getByLabel("Retention in days");
+    const save = screen.getByRole("button", "Save settings");
+    const durations = screen.getByRole("region", "Pause and retention");
+    const pauseError = durations.getByText(
+      "Enter a whole number of minutes from 1 to 1,440.",
+    );
+    const retentionError = durations.getByText(
+      "Enter a whole number of days from 1 to 365.",
+    );
+
+    await delay.fill("1.5");
+    await browser.keyboard.press("Tab");
+    await expect(delay).toHaveValue("1.5");
+    await expect(pauseError).toBeVisible();
+    await days.fill("366");
+    await browser.keyboard.press("Enter");
+    await expect(days).toHaveValue("366");
+    await expect(retentionError).toBeVisible();
+    await expect(screen.getByText("Settings saved")).toHaveCount(0);
+
+    await delay.fill("7");
+    await days.fill("17");
+    await save.tap();
+    await expect(screen.getByText("Settings saved")).toBeVisible();
+    await expect(delay).toHaveValue("7");
+    await expect(days).toHaveValue("17");
+    await expect(save).toBeDisabled();
+  });
+
   test("formats pause delay validation bounds in the selected language", async ({
     app,
     screen,
