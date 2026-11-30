@@ -19,7 +19,7 @@ import (
 
 // Export verification. The control plane bills snapshot storage from the part
 // sizes that the agent reports, so after every upload URL of an export attempt
-// expired it lists the attempt's prefix in R2 and compares the objects with
+// expired it lists the export's parts in R2 and compares the objects with
 // the manifest. A snapshot is EXPORTED, importable and billed from the
 // reported sizes immediately; a failed verification turns it into
 // EXPORT_FAILED and removes its manifest, so billing stops counting the parts.
@@ -76,6 +76,10 @@ type exportVerifyJob struct {
 	orgID, snapshotID, commandID string
 	// parts maps the part numbers of the manifest to their reported sizes.
 	parts map[int32]int64
+}
+
+func (job exportVerifyJob) partsPrefix() string {
+	return exportedPartsPrefix(job.orgID, job.snapshotID, job.commandID)
 }
 
 // runExportVerifier verifies the exports while the instance holds the lease.
@@ -140,9 +144,8 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 		if ctx.Err() != nil || !stillHeld() {
 			return
 		}
-		prefix := attemptPrefix(job.orgID, job.snapshotID, job.commandID)
 		listCtx, cancelList := context.WithTimeout(ctx, exportVerifyListTimeout)
-		objects, err := s.Objects.ListPrefix(listCtx, prefix)
+		objects, err := s.Objects.ListPrefix(listCtx, job.partsPrefix())
 		cancelList()
 		if ctx.Err() != nil || !stillHeld() {
 			return
@@ -265,7 +268,7 @@ func loadManifest(ctx context.Context, q pgx.Tx, snapshotID string) (map[int32]i
 	return parts, rows.Err()
 }
 
-// compareExport compares the listed objects of an attempt with its manifest.
+// compareExport compares the listed objects of an export with its manifest.
 // It returns the reason of the first difference and the object key it concerns,
 // checking the missing parts, then the sizes, then the unlisted objects, or an
 // empty reason when the keys equal the manifest's part keys and every size
@@ -281,15 +284,16 @@ func compareExport(job exportVerifyJob, objects []objectstore.Object) (ExportVer
 	}
 	slices.Sort(numbers)
 	manifest := make(map[string]struct{}, len(numbers))
+	prefix := job.partsPrefix()
 	for _, n := range numbers {
-		key := partKey(job.orgID, job.snapshotID, job.commandID, n)
+		key := partKey(prefix, n)
 		if _, listed := sizes[key]; !listed {
 			return ExportVerifyMissingPart, key
 		}
 		manifest[key] = struct{}{}
 	}
 	for _, n := range numbers {
-		key := partKey(job.orgID, job.snapshotID, job.commandID, n)
+		key := partKey(prefix, n)
 		if sizes[key] != job.parts[n] {
 			return ExportVerifySizeMismatch, key
 		}
@@ -307,8 +311,8 @@ func compareExport(job exportVerifyJob, objects []objectstore.Object) (ExportVer
 // EXPORTED, was exported again, or was verified meanwhile. A match marks the
 // row verified. A difference fails the export like a failed export attempt:
 // the snapshot becomes EXPORT_FAILED, its manifest is removed so that billing
-// stops counting the reported sizes, and a clean-up job deletes the attempt
-// prefix.
+// stops counting the reported sizes, and a clean-up job deletes the export's
+// parts.
 func (s *Service) applyExportVerification(ctx context.Context, period *lease.Period, job exportVerifyJob, objects []objectstore.Object) error {
 	reason, key := compareExport(job, objects)
 	var applied bool
@@ -355,7 +359,7 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 			if _, err := tx.Exec(ctx, "DELETE FROM snapshot_parts WHERE snapshot_id = $1", job.snapshotID); err != nil {
 				return err
 			}
-			if err := s.startCleanupJobTx(ctx, tx, job.orgID, attemptPrefix(job.orgID, job.snapshotID, job.commandID)); err != nil {
+			if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix()); err != nil {
 				return err
 			}
 		}

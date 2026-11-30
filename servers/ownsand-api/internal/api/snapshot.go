@@ -38,8 +38,8 @@ type snapshotRow struct {
 	pb      *ownsandv1.Snapshot
 	lineage string
 	// exportCommandID is the command ID of the latest export attempt; it is
-	// also the attempt ID in the object keys of the attempt's parts. It is
-	// empty for a snapshot that was never exported.
+	// also the attempt ID in the part keys. It is empty for snapshots that
+	// predate attempt IDs or were never exported.
 	exportCommandID string
 	// exportChannelID is the ID of the agent channel that received the
 	// command of the latest export attempt.
@@ -579,10 +579,17 @@ func attemptPrefix(orgID, snapshotID, attemptID string) string {
 	return snapshotPrefix(orgID, snapshotID) + "attempts/" + attemptID + "/"
 }
 
-// partKey is the R2 object key of one exported part of the attempt
-// attemptID.
-func partKey(orgID, snapshotID, attemptID string, part int32) string {
-	return fmt.Sprintf("%s%d", attemptPrefix(orgID, snapshotID, attemptID), part)
+// exportedPartsPrefix is the R2 prefix of the parts of an EXPORTED snapshot.
+// Migration 0004 kept the command ID NULL for exports in the original layout.
+func exportedPartsPrefix(orgID, snapshotID, commandID string) string {
+	if commandID == "" {
+		return snapshotPrefix(orgID, snapshotID) + "parts/"
+	}
+	return attemptPrefix(orgID, snapshotID, commandID)
+}
+
+func partKey(prefix string, part int32) string {
+	return fmt.Sprintf("%s%d", prefix, part)
 }
 
 // handleSignedURLRequest issues fresh part URLs to the agent that runs an
@@ -639,6 +646,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			return err
 		}
 		var presign func(string, time.Duration) (string, time.Time, error)
+		var prefix string
 		switch r.GetOperation() {
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD:
 			// The owner is the channel that received the command of the
@@ -648,6 +656,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the snapshot is not being exported by this channel")
 			}
 			presign = s.Objects.PresignPut
+			prefix = attemptPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD:
 			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED ||
 				ownsandv1.HostOs(host) != sn.pb.GetHostOs() || ownsandv1.Arch(arch) != sn.pb.GetArch() {
@@ -660,6 +669,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "no import of the snapshot is assigned to this channel")
 			}
 			presign = s.Objects.PresignGet
+			prefix = exportedPartsPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		default:
 			return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid operation")
 		}
@@ -668,9 +678,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			if n < 1 || n > maxSnapshotParts {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid part number")
 			}
-			// Uploads use the current attempt; downloads use the successful
-			// attempt, which the row keeps.
-			u, exp, err := presign(partKey(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID, n), signedURLLifetime)
+			u, exp, err := presign(partKey(prefix, n), signedURLLifetime)
 			if err != nil {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "signing failed")
 			}
