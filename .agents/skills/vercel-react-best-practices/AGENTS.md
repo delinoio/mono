@@ -1994,7 +1994,7 @@ const UserAvatar = memo(function UserAvatar({
   size?: number
 }) {
   return <Icon onClick={onClick} />
-})
+});
 
 // Used without optional onClick. Rerendering the parent with unchanged props skips UserAvatar.
 // When another prop such as `size` changes, UserAvatar renders and Icon re-renders too.
@@ -2014,7 +2014,7 @@ const UserAvatar = memo(function UserAvatar({
   size?: number
 }) {
   return <Icon onClick={onClick} />
-})
+});
 
 // When `size` changes, UserAvatar renders but Icon skips: it still gets NOOP.
 // A supplied onClick is forwarded unchanged: <UserAvatar onClick={handleClick} />
