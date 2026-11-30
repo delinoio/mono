@@ -1572,14 +1572,16 @@ export function createMockTransport(
         const requestsOnNewlyDeletedRunners = new Set<string>();
         for (const runner of org.runners) {
           if (TERMINAL_RUNNER_STATES.has(runner.state)) continue;
+          const alreadyDeleting = runner.state === RunnerState.DELETING;
           // Finishing an existing deletion does not apply the runner-specific request outcome again.
-          if (
-            runner.state !== RunnerState.DELETING &&
-            runner.requestId !== ""
-          ) {
+          if (!alreadyDeleting && runner.requestId !== "") {
             requestsOnNewlyDeletedRunners.add(runner.requestId);
           }
-          endRunner(org, runner, RunnerEndReason.CLEAN_UP);
+          endRunner(
+            org,
+            runner,
+            alreadyDeleting ? runner.endReason : RunnerEndReason.CLEAN_UP,
+          );
         }
         for (const r of org.requests) {
           if (r.state === RequestState.QUEUED) {

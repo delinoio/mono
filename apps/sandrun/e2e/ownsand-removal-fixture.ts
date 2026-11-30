@@ -7,6 +7,11 @@ import {
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
+import {
+  RunnerEndReason,
+  RunnerState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
@@ -14,6 +19,7 @@ import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import { devSessionDeletionFixtures } from "./dev-session-deletion-fixture.ts";
 
 export const OWNSAND_REMOVAL_FIXTURE = "sandrun-e2e-ownsand-removal";
+export const DELETING_RUNNER_ID = "deleting-old";
 
 export function ownSandRemovalFixture(
   createMock: (options?: MockTransportOptions) => Transport,
@@ -25,6 +31,18 @@ export function ownSandRemovalFixture(
     workFixtures: [
       ...(options?.workFixtures ?? []),
       ...(devSessionDeletionFixtures("running") ?? []),
+      {
+        organizationId: MOCK_IDS.acme,
+        runners: [
+          {
+            runnerId: DELETING_RUNNER_ID,
+            runnerProfileId: MOCK_IDS.devProfile,
+            kind: WorkloadKind.DEV_SESSION,
+            state: RunnerState.DELETING,
+            endReason: RunnerEndReason.DELETED_BY_USER,
+          },
+        ],
+      },
     ],
   });
   const link = createClient(OwnSandLinkService, mock);
