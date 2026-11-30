@@ -409,7 +409,12 @@ function newMembership(
   };
 }
 
-function emptyOrg(id: string, name: string, createTime: Timestamp): OrgState {
+function emptyOrg(
+  id: string,
+  name: string,
+  createTime: Timestamp,
+  blockedSinceMs = now(),
+): OrgState {
   return {
     organization: create(OrganizationSchema, {
       organizationId: id,
@@ -430,10 +435,9 @@ function emptyOrg(id: string, name: string, createTime: Timestamp): OrgState {
       organizationId: id,
       mode: AgentVersionPolicyMode.FOLLOW_DEFAULT,
     }),
-    // A new organization has no link, so it is blocked from its creation.
     billing: {
       billingAccountId: undefined,
-      blockedSinceMs: now(),
+      blockedSinceMs,
       usage: zeroUsage(),
     },
   };
@@ -1410,8 +1414,9 @@ function createMockTransportFor(
       createOrganization(req) {
         const name = requireDisplayName(req.name);
         const id = newMockId();
-        const createTime = ts();
-        const org = emptyOrg(id, name, createTime);
+        const createdAtMs = now();
+        const createTime = timestampFromMs(createdAtMs);
+        const org = emptyOrg(id, name, createTime, createdAtMs);
         org.members.push(
           newMembership(id, userId, Role.OWNER, "Mina Kim", createTime),
         );

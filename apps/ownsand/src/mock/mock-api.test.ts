@@ -2524,13 +2524,37 @@ describe("mock organization and membership timestamps", () => {
     rs.useRealTimers();
   });
 
+  test("starts the billing block at creation even when the clock advances", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const billing = createClient(BillingService, transport);
+
+    let clock = Date.UTC(2026, 10, 20);
+    const dateNow = rs.spyOn(Date, "now").mockImplementation(() => clock++);
+    try {
+      const { organization } = await organizations.createOrganization({
+        name: "Fabrikam",
+      });
+      const { billing: status } = await billing.getBillingStatus({
+        organizationId: organization!.organizationId,
+      });
+      expect(status?.blockedSince).toEqual(organization!.createTime);
+    } finally {
+      dateNow.mockRestore();
+    }
+  });
+
   test("records mutation times and keeps historical seed timestamps", async () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     const start = Date.UTC(2026, 10, 20);
     rs.setSystemTime(start);
-    const transport = createMockTransport({ extraMembers: 1 });
+    const transport = createMockTransport({
+      extraMembers: 1,
+      billing: { [MOCK_IDS.acme]: MockBillingState.BlockedLinked },
+    });
     const organizations = createClient(OrganizationService, transport);
     const members = createClient(MemberService, transport);
+    const billing = createClient(BillingService, transport);
 
     const createdAt = start + 12_345;
     rs.setSystemTime(createdAt);
@@ -2544,6 +2568,17 @@ describe("mock organization and membership timestamps", () => {
     const organizationId = organization!.organizationId;
     const readback = await organizations.getOrganization({ organizationId });
     expect(readback.organization).toEqual(organization);
+    const { organizations: listed } = await organizations.listOrganizations({});
+    expect(listed.find((row) => row.organizationId === organizationId)).toEqual(
+      organization,
+    );
+    const { billing: status } = await billing.getBillingStatus({
+      organizationId,
+    });
+    expect(status).toMatchObject({
+      reason: BillingReason.ACCOUNT_REQUIRED,
+      blockedSince: createTime,
+    });
     const created = await members.listMembers({ organizationId });
     expect(created.members).toMatchObject([
       { userId: MOCK_USER, role: Role.OWNER, joinTime: createTime },
@@ -2590,6 +2625,18 @@ describe("mock organization and membership timestamps", () => {
         timestampFromMs(Date.UTC(2026, 8, 21)),
       );
     }
+    const acmeBilling = await billing.getBillingStatus({
+      organizationId: MOCK_IDS.acme,
+    });
+    expect(acmeBilling.billing?.blockedSince).toEqual(
+      timestampFromMs(Date.UTC(2026, 10, 19)),
+    );
+    const northwindBilling = await billing.getBillingStatus({
+      organizationId: MOCK_IDS.northwind,
+    });
+    expect(northwindBilling.billing?.blockedSince).toEqual(
+      timestampFromMs(Date.UTC(2026, 10, 16)),
+    );
   });
 });
 

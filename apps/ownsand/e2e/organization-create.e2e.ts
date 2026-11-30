@@ -97,6 +97,41 @@ describe("incomplete organization creation replies", () => {
   );
 });
 
+test("shows the initial billing deadline after organization creation", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  const deadline = await browser.evaluate(() => {
+    Date.now = () => Date.UTC(2026, 10, 20, 12);
+    return new Date(Date.UTC(2026, 10, 23, 12)).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  });
+
+  await screen.getByRole("button", "Create organization").tap();
+  const dialog = screen.getByRole("dialog", "Create an organization");
+  await dialog.getByLabel("Organization name").fill("Fabrikam");
+  await dialog.getByRole("button", "Create", { exact: true }).tap();
+
+  await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+\/sandboxes$/);
+  const banner = screen.getByRole("region", "This organization is blocked");
+  await expect(
+    banner.getByText("No billing account is linked to this organization."),
+  ).toBeVisible();
+  await expect(
+    banner.getByText(
+      `Unless billing is fixed, the organization is suspended on ${deadline} and its running sandboxes are paused.`,
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await app.screenshot("organization-create-billing-deadline");
+});
+
 describe("display name byte limits", () => {
   const mixedBoundary = `${"한".repeat(33)}A`;
   const overlongMultibyte = "한".repeat(34);
