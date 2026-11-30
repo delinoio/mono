@@ -40,14 +40,7 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  rs,
-  test,
-} from "@rstest/core";
+import { beforeEach, describe, expect, rs, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -182,10 +175,6 @@ function storedText(): string {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 describe("sign-in", () => {
@@ -2389,11 +2378,13 @@ describe("settings", () => {
     await type(delay, "");
     await act(async () => fireEvent.blur(delay));
     await click(screen.getByRole("button", { name: "Save settings" }));
-    expect(
-      await screen.findByText(
-        "Enter a whole number of minutes from 1 to 1,440.",
-      ),
-    ).toBeTruthy();
+    const message = "Enter a whole number of minutes from 1 to 1,440.";
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-ui-sdk-announcer=""]')?.textContent,
+      ).toBe(message);
+    });
+    expect(await screen.findByText(message)).toBeTruthy();
   });
 });
 
