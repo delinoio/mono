@@ -1597,11 +1597,6 @@ const eventMatrix = [
     ref: "refs/heads/main2",
   },
   { name: "pull request", event: "pull_request", ref: "refs/pull/1/merge" },
-  {
-    name: "merge queue",
-    event: "merge_group",
-    ref: `refs/heads/gh-readonly-queue/main/pr-1-${"a".repeat(40)}`,
-  },
   { name: "manual dispatch", event: "workflow_dispatch", ref: MAIN_REF },
   { name: "main tag-like ref on push", event: "push", ref: "refs/tags/main" },
   {
@@ -1669,25 +1664,29 @@ for (const row of eventMatrix) {
       },
       f.cwd,
     );
-    // Only the scheduled main run forces the platform jobs; every other
-    // output follows the comparison for every event, including a main push.
+    // Only a push to main forces fixtures, go and e2e (and so quality), and
+    // only the scheduled main run forces the platform jobs; format still
+    // follows the comparison for every event.
+    const mainPush = row.main === true;
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\n`,
+      `quality=true\nformat=true\nfixtures=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\n`,
     );
     const record = JSON.parse(logged.join(""));
-    for (const output of [
-      "fixtures",
-      "go",
-      "rust",
-      "e2e",
-      "workspace",
-      "workflows",
-    ]) {
-      assert.equal(record[output], false, output);
-      assert.equal(Object.hasOwn(record, `${output}Reason`), false, output);
-    }
+    assert.equal(record.go, mainPush);
+    assert.equal(record.rust, mainPush);
+    assert.equal(record.fixtures, mainPush);
+    assert.equal(record.e2e, mainPush);
+    assert.equal(record.workspace, mainPush);
+    assert.equal(record.workflows, mainPush);
+    const reason = mainPush ? OutputReason.MainPush : OutputReason.Diff;
+    assert.equal(record.goReason, reason);
+    assert.equal(record.rustReason, reason);
+    assert.equal(record.fixturesReason, reason);
+    assert.equal(record.e2eReason, reason);
+    assert.equal(record.workspaceReason, reason);
+    assert.equal(record.workflowsReason, reason);
     const platformReason = scheduled
       ? OutputReason.Schedule
       : OutputReason.Diff;
@@ -1700,15 +1699,14 @@ for (const row of eventMatrix) {
   });
 }
 
-test("a documentation-only main push after a cancelled predecessor keeps affected selection", (t) => {
+test("a later documentation-only main push still selects the fixtures and e2e of a cancelled predecessor", (t) => {
   const f = fixture(t);
   // Push A selects fixtures (package.json) and e2e (an app path).
   f.write("package.json", "{}\n");
   f.write("apps/example/src/index.ts");
   const first = f.commit();
   // Push B, which cancelled A's run, only changes documentation and compares
-  // from A's head only. The merge queue already validated A, so B selects
-  // only the checks of its own comparison.
+  // from A's head only.
   f.write("docs/example.md");
   const second = f.commit();
   assert.deepEqual(plan(f.cwd, first, second), {
@@ -1739,13 +1737,17 @@ test("a documentation-only main push after a cancelled predecessor keeps affecte
     t.mock.restoreAll();
     return readFileSync(output, "utf8");
   };
-  const affected =
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n";
-  assert.equal(run(MAIN_PUSH_EVENT, MAIN_REF), affected);
-  assert.equal(run("pull_request", "refs/pull/1/merge"), affected);
+  assert.equal(
+    run(MAIN_PUSH_EVENT, MAIN_REF),
+    "quality=true\nformat=true\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
+  );
+  assert.equal(
+    run("pull_request", "refs/pull/1/merge"),
+    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+  );
 });
 
-test("Go changes select go for every event", (t) => {
+test("Go changes select go for every event and keep the diff reason", (t) => {
   const f = fixture(t);
   f.write("servers/example/main.go");
   const head = f.commit();
@@ -1769,6 +1771,7 @@ test("Go changes select go for every event", (t) => {
     );
     assert.match(readFileSync(output, "utf8"), /\ngo=true\n/, row.name);
     const record = JSON.parse(logged.at(-1));
+    assert.equal(record.goReason, OutputReason.Diff, row.name);
     // Every event except a main push runs the Go platform job for Go changes.
     assert.equal(record.goPlatforms, row.main !== true, row.name);
     assert.equal(
@@ -1776,9 +1779,18 @@ test("Go changes select go for every event", (t) => {
       platformReasonFor(row, true),
       row.name,
     );
-    // A Go-only range does not select fixtures or e2e for any event.
-    assert.equal(record.fixtures, false, row.name);
-    assert.equal(record.e2e, false, row.name);
+    // A Go-only range does not select fixtures or e2e, so only a main push
+    // forces them.
+    assert.equal(
+      record.fixturesReason,
+      row.main ? OutputReason.MainPush : OutputReason.Diff,
+      row.name,
+    );
+    assert.equal(
+      record.e2eReason,
+      row.main ? OutputReason.MainPush : OutputReason.Diff,
+      row.name,
+    );
     t.mock.restoreAll();
   }
 });
@@ -1832,13 +1844,14 @@ for (const [path, operations, selected] of [
         assert.ok(outputs.includes(`go=${selected}`), event);
         assert.ok(outputs.includes(`goPlatforms=${selected}`), event);
         const record = JSON.parse(logged.at(-1));
+        assert.equal(record.goReason, OutputReason.Diff, event);
         assert.equal(record.goPlatformsReason, OutputReason.Diff, event);
       }
     });
   }
 }
 
-test("a main push selects only the checks of its comparison", (t) => {
+test("fixture and e2e changes keep the diff reason on a main push", (t) => {
   const f = fixture(t);
   // lefthook.yml selects fixtures without selecting the Go checks.
   f.write("lefthook.yml");
@@ -1858,16 +1871,17 @@ test("a main push selects only the checks of its comparison", (t) => {
     f.cwd,
   );
   const record = JSON.parse(logged.at(-1));
-  // The diff selects fixtures, e2e and the workspace tasks; the main push
-  // forces neither go nor rust.
-  assert.equal(record.fixtures, true);
-  assert.equal(record.e2e, true);
+  // The diff selects fixtures, e2e and the workspace tasks on its own; only go
+  // and rust are forced.
+  assert.equal(record.fixturesReason, OutputReason.Diff);
+  assert.equal(record.e2eReason, OutputReason.Diff);
   assert.equal(record.workspace, true);
-  assert.equal(record.go, false);
-  assert.equal(record.rust, false);
+  assert.equal(record.workspaceReason, OutputReason.Diff);
+  assert.equal(record.goReason, OutputReason.MainPush);
+  assert.equal(record.rustReason, OutputReason.MainPush);
 });
 
-test("a main push with an empty comparison selects no check", (t) => {
+test("main push selects every whole-suite check for an empty comparison", (t) => {
   const f = fixture(t);
   const output = join(f.cwd, "output");
   t.mock.method(console, "log", () => {});
@@ -1884,7 +1898,7 @@ test("a main push with an empty comparison selects no check", (t) => {
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=false\nformat=false\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
   );
 });
 
@@ -1940,15 +1954,14 @@ test("main push deselects the platform jobs that its Go and Rust changes select"
   assert.equal(record.rustPlatformsReason, OutputReason.MainPush);
 });
 
-test("planner CLI keeps affected selection for a main push, a merge queue run and a pull request", (t) => {
+test("planner CLI forces whole-suite checks for a main push and keeps pull request selection", (t) => {
   const f = fixture(t);
   f.write("docs/guide.md");
   const head = f.commit();
-  for (const [event, ref] of [
-    [MAIN_PUSH_EVENT, MAIN_REF],
-    ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1-merge"],
-    ["pull_request", "refs/pull/1/merge"],
-    ["workflow_dispatch", MAIN_REF],
+  for (const [event, ref, forced] of [
+    [MAIN_PUSH_EVENT, MAIN_REF, "true"],
+    ["pull_request", "refs/pull/1/merge", "false"],
+    ["workflow_dispatch", MAIN_REF, "false"],
   ]) {
     const output = join(f.cwd, `cli-${event}`);
     const result = spawnSync(
@@ -1970,7 +1983,7 @@ test("planner CLI keeps affected selection for a main push, a merge queue run an
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+      `quality=true\nformat=true\nfixtures=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\n`,
       event,
     );
   }
@@ -2093,8 +2106,8 @@ function ciResultTable(jobs) {
 
 // Read-only text check: each validation job runs only when the planner output
 // in the ci-result table selects it, and ci-result needs every validation
-// job. The planner's selection is therefore enforced by ci-result without a
-// workflow edit.
+// job. The planner's main-push selection is therefore enforced by ci-result
+// without a workflow edit.
 test("CI workflow aggregates every validation job by the planner output that selects it", () => {
   const jobs = workflowJobs();
   const changes = jobs.get("changes");
@@ -2300,7 +2313,7 @@ test("CI workflow checks protobuf schemas in the protos job", () => {
   );
 });
 
-test("Rust changes select rust for every event", (t) => {
+test("Rust changes select rust for every event and keep the diff reason", (t) => {
   const f = fixture(t);
   f.write("apps/example/src-tauri/src/lib.rs");
   const head = f.commit();
@@ -2324,6 +2337,7 @@ test("Rust changes select rust for every event", (t) => {
     );
     assert.match(readFileSync(output, "utf8"), /\nrust=true\n/, row.name);
     const record = JSON.parse(logged.at(-1));
+    assert.equal(record.rustReason, OutputReason.Diff, row.name);
     // Every event except a main push runs the Rust platform job for Rust
     // changes.
     assert.equal(record.rustPlatforms, row.main !== true, row.name);
@@ -2332,8 +2346,12 @@ test("Rust changes select rust for every event", (t) => {
       platformReasonFor(row, true),
       row.name,
     );
-    // A Rust-only range does not select Go for any event.
-    assert.equal(record.go, false, row.name);
+    // A Rust-only range does not select Go, so only a main push forces it.
+    assert.equal(
+      record.goReason,
+      row.main ? OutputReason.MainPush : OutputReason.Diff,
+      row.name,
+    );
     t.mock.restoreAll();
   }
 });

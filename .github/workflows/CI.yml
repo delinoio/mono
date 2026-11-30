@@ -434,8 +434,8 @@ jobs:
     # code (build tags and `_darwin`/`_windows` files), and the macOS
     # Virtualization.framework runtime builds only with cgo on a macOS host.
     # The Linux go-vet and go-test jobs do not compile or run that code.
-    # Pull requests, merge queue runs, manual dispatches and the scheduled main
-    # run select it; main pushes do not.
+    # Pull requests, manual dispatches and the scheduled main run select it;
+    # main pushes do not.
     needs: changes
     if: needs.changes.outputs.goPlatforms == 'true'
     strategy:
@@ -766,8 +766,8 @@ jobs:
     # The delidev desktop app links CEF on macOS and Windows differently from
     # Linux (a framework on macOS, import libraries and runtime DLLs on
     # Windows), so the Linux rust-clippy and rust-test jobs do not cover them.
-    # Pull requests, merge queue runs, manual dispatches and the scheduled main
-    # run select it; main pushes do not.
+    # Pull requests, manual dispatches and the scheduled main run select it;
+    # main pushes do not.
     needs: changes
     if: needs.changes.outputs.rustPlatforms == 'true'
     strategy:
