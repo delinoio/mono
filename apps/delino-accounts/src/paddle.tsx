@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createContext, type ReactNode, useContext } from "react";
-import type { Paddle } from "@paddle/paddle-js";
+import type { Paddle, PaddleEventData } from "@paddle/paddle-js";
 import type { PaddleSettings } from "./config.ts";
 
 /**
@@ -10,13 +10,14 @@ import type { PaddleSettings } from "./config.ts";
 export interface Checkout {
   /**
    * Opens the checkout overlay for `transactionId` (`txn_...`) and calls
-   * `onClosed` when the user closes it or the payment completes. Rejects
-   * when Paddle.js cannot load.
+   * `onClosed` when the user closes it or the payment completes. Resolves when
+   * Paddle reports that the checkout loaded, closed, or completed. Rejects
+   * when Paddle.js cannot load or reports a fatal opening error.
    *
-   * When `signal` aborts before the checkout opens, including while Paddle.js
-   * still loads, the call resolves without installing the event callback or
-   * opening the overlay. The shared Paddle.js load is not canceled, so a later
-   * call reuses it.
+   * An aborted signal prevents a queued call from opening the overlay. If the
+   * SDK call has already started, its launch still settles before the next
+   * one starts. The caller uses the signal to ignore errors from a stale view.
+   * The shared Paddle.js load is not canceled.
    *
    * `locale` is the selected app language. Paddle accepts every registered
    * language tag of the app as its checkout `locale`; without it, Paddle uses
@@ -82,7 +83,10 @@ function loadPaddleScript(
 export function createPaddleCheckout(settings: PaddleSettings): Checkout {
   // Paddle.js reports checkout events through the one callback that it gets
   // at initialization, so the callback of the open checkout lives here.
-  let onEvent: ((name: string) => void) | undefined;
+  let onEvent: ((event: PaddleEventData) => void) | undefined;
+  // Fatal errors have no checkout or transaction ID. Let Paddle settle each
+  // launch before calling open again, even when the initiating view is gone.
+  let opening = Promise.resolve();
   // The initialized Paddle.js. A failed load clears it, so only a successful
   // initialization is reused and the script is requested once.
   let loading: Promise<Paddle> | undefined;
@@ -93,9 +97,7 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
     paddle.Environment.set(settings.environment);
     paddle.Initialize({
       token: settings.clientToken,
-      eventCallback: (event) => {
-        if (event.name !== undefined) onEvent?.(event.name);
-      },
+      eventCallback: (event) => onEvent?.(event),
     });
     return paddle;
   }
@@ -110,18 +112,50 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
         if (loading === attempt) loading = undefined;
         throw error;
       }
-      // The checkout can lose its permission or view while Paddle.js loads.
       if (signal?.aborted) return;
-      onEvent = (name) => {
-        if (name === "checkout.closed" || name === "checkout.completed") {
-          onClosed();
-        }
-      };
-      paddle.Checkout.open(
-        locale === undefined
-          ? { transactionId }
-          : { transactionId, settings: { locale } },
-      );
+      const launch = opening.then(() => {
+        if (signal?.aborted) return;
+        return new Promise<void>((resolve, reject) => {
+          let awaitingLoad = true;
+          onEvent = ({ name, data }) => {
+            if (
+              data?.transaction_id !== undefined &&
+              data.transaction_id !== transactionId
+            ) {
+              return;
+            }
+            if (name === "checkout.error" && awaitingLoad) {
+              onEvent = undefined;
+              reject(new Error("Paddle checkout could not open"));
+              return;
+            }
+            if (
+              name === "checkout.loaded" ||
+              name === "checkout.closed" ||
+              name === "checkout.completed"
+            ) {
+              awaitingLoad = false;
+              resolve();
+            }
+            if (name === "checkout.closed" || name === "checkout.completed") {
+              onClosed();
+            }
+          };
+          try {
+            paddle.Checkout.open(
+              locale === undefined
+                ? { transactionId }
+                : { transactionId, settings: { locale } },
+            );
+          } catch (error) {
+            onEvent = undefined;
+            reject(error);
+          }
+        });
+      });
+      // Keep a failed launch from rejecting the next queued attempt.
+      opening = launch.catch(() => {});
+      await launch;
     },
   };
 }
