@@ -211,13 +211,6 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 			s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
 		}
 	})
-	// fail ends the session, which removes it from the session map and
-	// closes its peer connection.
-	fail := func(msg string, err error) *ownsandv1.SignalingAnswer {
-		logger.Warn("answer failed", "step", msg, "error", err)
-		s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
-		return answerError(offer.GetSessionId(), ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "offer could not be answered: "+msg)
-	}
 	// ended answers an offer whose session ended before the answer was
 	// ready (revoked, closed data plane or lost channel). A closed data plane
 	// answers unavailable like an offer that arrives after Close; every other
@@ -227,6 +220,16 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 		closed := d.closed
 		d.mu.Unlock()
 		return canceledOfferAnswer(logger, id, s.endedBy(), closed)
+	}
+	// fail closes the peer and removes the session if setup owns teardown.
+	fail := func(msg string, err error) *ownsandv1.SignalingAnswer {
+		teardown, ok := s.beginEnd(ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
+		if !ok {
+			return ended()
+		}
+		logger.Warn("answer failed", "step", msg, "error", err)
+		s.finishEnd(teardown)
+		return answerError(id, ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "offer could not be answered: "+msg)
 	}
 	// expired answers an offer whose lifetime ran out during setup. It ends
 	// the session, which closes the peer connection and removes the session
@@ -247,23 +250,14 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	default:
 	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.GetSdp()}); err != nil {
-		if s.isEnded() {
-			return ended()
-		}
 		return fail("remote description", err)
 	}
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
-		if s.isEnded() {
-			return ended()
-		}
 		return fail("create answer", err)
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(answer); err != nil {
-		if s.isEnded() {
-			return ended()
-		}
 		return fail("local description", err)
 	}
 	timeout := time.NewTimer(gatherTimeout)
@@ -272,28 +266,35 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	// while its candidates are gathered ends at its deadline.
 	expiry := time.NewTimer(time.Until(deadline))
 	defer expiry.Stop()
+	var gatherErr error
 	select {
 	case <-gathered:
 	case <-expiry.C:
-		return expired()
 	case <-timeout.C:
-		return fail("candidate gathering", errors.New("timed out"))
+		gatherErr = errors.New("timed out")
 	case <-ctx.Done():
-		return fail("candidate gathering", ctx.Err())
+		gatherErr = ctx.Err()
+	case <-ch.Done():
+	case <-s.ctx.Done():
+		return ended()
+	}
+	// The agent closes ch.Done before it cancels the offer context. Check
+	// for channel loss even if the select picked another ready case.
+	select {
 	case <-ch.Done():
 		s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST)
 		return ended()
-	case <-s.ctx.Done():
-		return ended()
+	default:
 	}
 	if s.isEnded() {
 		return ended()
 	}
-	// The gathered select above may pick the candidates although the
-	// deadline passed in the same instant.
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		return expired()
+	}
+	if gatherErr != nil {
+		return fail("candidate gathering", gatherErr)
 	}
 	s.mu.Lock()
 	s.remainingAtAnswer = remaining
