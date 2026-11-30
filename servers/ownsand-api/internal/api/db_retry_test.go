@@ -62,26 +62,65 @@ func TestRetryTransientDBBackoff(t *testing.T) {
 	})
 }
 
-func TestRetryTransientDBMakesFinalAttemptAfterDeadline(t *testing.T) {
+func TestRetryTransientDBStopsDuringBackoff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const budget = time.Second
 		s := &Service{
 			Timing: Timing{ExportApplyRetryBackoff: exportApplyRetryBackoffMax},
 			Logger: slog.New(slog.DiscardHandler),
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		finalErr := &pgconn.PgError{Code: "40001", Message: "final attempt"}
-		start := time.Now()
-		attempts, err := s.retryTransientDB(ctx, "db_retry", nil, func(ctx context.Context) error {
-			if ctx.Err() != nil {
-				return finalErr
-			}
-			return &pgconn.PgError{Code: "40001"}
+		go func() {
+			synctest.Wait()
+			cancel()
+		}()
+
+		lastErr := &pgconn.PgError{Code: "40001"}
+		calls := 0
+		attempts, err := s.retryTransientDB(ctx, "db_retry", nil, func(context.Context) error {
+			calls++
+			return lastErr
 		})
-		if attempts != 2 || err != finalErr || time.Since(start) != budget {
-			t.Fatalf("got %d attempts and %v after %s, want two attempts, the final error, and %s", attempts, err, time.Since(start), budget)
+		if calls != 1 || attempts != 1 || err != lastErr {
+			t.Fatalf("got %d calls, %d attempts and %v, want one call, one attempt and %v", calls, attempts, err, lastErr)
+		}
+	})
+}
+
+// cancelAtTimerContext ends the context while the backoff select evaluates
+// Done, so both select cases are ready when it chooses one.
+type cancelAtTimerContext struct {
+	context.Context
+	cancel context.CancelFunc
+	delay  time.Duration
+}
+
+func (c cancelAtTimerContext) Done() <-chan struct{} {
+	time.Sleep(c.delay)
+	c.cancel()
+	return c.Context.Done()
+}
+
+func TestRetryTransientDBStopsWhenTimerAndCancellationAreReady(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// A one-nanosecond step has no jitter.
+		const delay = time.Nanosecond
+		s := &Service{
+			Timing: Timing{ExportApplyRetryBackoff: delay},
+			Logger: slog.New(slog.DiscardHandler),
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		lastErr := &pgconn.PgError{Code: "40001"}
+		calls := 0
+		attempts, err := s.retryTransientDB(cancelAtTimerContext{ctx, cancel, delay}, "db_retry", nil, func(context.Context) error {
+			calls++
+			return lastErr
+		})
+		if calls != 1 || attempts != 1 || err != lastErr {
+			t.Fatalf("got %d calls, %d attempts and %v, want one call, one attempt and %v", calls, attempts, err, lastErr)
 		}
 	})
 }

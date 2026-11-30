@@ -41,8 +41,9 @@ func (s *Service) retryTransientDB(ctx context.Context, event string, attrs []an
 		}
 		delay := b.Next()
 		s.Logger.WarnContext(ctx, event, append(append([]any(nil), attrs...), slog.Int("attempt", attempt), slog.Duration("backoff", delay), slog.Any("error", err))...)
-		// Run the final attempt even if the context ends during the wait.
-		_ = backoff.Sleep(ctx, delay)
+		if backoff.Sleep(ctx, delay) != nil || ctx.Err() != nil {
+			return attempt, err
+		}
 	}
 }
 
