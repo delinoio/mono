@@ -34,7 +34,19 @@ function installPaddleGlobal() {
       paddle.options.push(options);
     },
     Checkout: {
-      open: (input: unknown) => paddle.opened.push(input),
+      open(input: { transactionId: string }) {
+        paddle.opened.push(input);
+        const callback = paddle.options.at(-1)?.eventCallback as
+          | ((event: {
+              name: string;
+              data: { transaction_id: string };
+            }) => void)
+          | undefined;
+        callback?.({
+          name: "checkout.loaded",
+          data: { transaction_id: input.transactionId },
+        });
+      },
     },
   };
 }

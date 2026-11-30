@@ -677,11 +677,15 @@ describe("subscription checkout launch", () => {
       await expect(continuation).toBeEnabled();
       const readState = () =>
         browser.evaluate(() => window.billingConfirmations.checkoutState());
-      expect((await readState()).openedTransactions).toEqual(["txn_checkout1"]);
+      const openedState = await readState();
+      expect(openedState.openedTransactions).toEqual(["txn_checkout1"]);
       await browser.evaluate(() => {
         window.billingConfirmations.closeCheckout();
         return null;
       });
+      await expect
+        .poll(async () => (await readState()).balanceReads)
+        .toBeGreaterThan(openedState.balanceReads);
       await continuation.click();
       await expect(continuation).toBeEnabled();
       expect(await startRequests()).toHaveLength(2);
@@ -729,6 +733,96 @@ describe("subscription checkout launch", () => {
     expect(
       await browser.evaluate(() => window.billingConfirmations.checkoutState()),
     ).toMatchObject({ openedTransactions: ["txn_checkout1"] });
+  });
+
+  for (const when of ["during", "after"] as const) {
+    test(`shows a fatal error emitted ${when} the SDK call and retries the transaction`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?checkout=script`);
+      const continuation = screen.getByRole("button", "Continue checkout");
+      const error = screen.getByText("Something went wrong. Try again.");
+      const readState = () =>
+        browser.evaluate(() => window.billingConfirmations.checkoutState());
+      await screen.getByRole("button", "Start subscription").click();
+      await browser.evaluate(
+        (outcome) =>
+          window.billingConfirmations.loadPaddle(outcome).then(() => null),
+        when === "during" ? ("error" as const) : ("deferred" as const),
+      );
+      if (when === "after") {
+        await expect
+          .poll(async () => (await readState()).openedTransactions)
+          .toEqual(["txn_checkout1"]);
+        await browser.evaluate(() => {
+          window.billingConfirmations.warnCheckout();
+          return null;
+        });
+        await expect(continuation).toBeDisabled();
+        await expect(error).toHaveCount(0);
+        await browser.evaluate(() => {
+          window.billingConfirmations.failCheckout();
+          return null;
+        });
+      }
+
+      await expect(error).toBeVisible();
+      await expect(error).toHaveCount(1);
+      await expect(
+        screen.getByText("Fixture Paddle error details"),
+      ).toHaveCount(0);
+      await expect(continuation).toBeEnabled();
+      await app.screenshot(`checkout-fatal-${when}-open`);
+
+      await continuation.click();
+      await expect(continuation).toBeEnabled();
+      await expect(error).toHaveCount(0);
+      expect(await readState()).toMatchObject({
+        openedTransactions: ["txn_checkout1", "txn_checkout1"],
+        paddleInitializations: 1,
+      });
+      await app.screenshot(`checkout-retry-${when}-open`);
+    });
+  }
+
+  test("ignores an abandoned launch error while a new account is waiting to open checkout", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=script&second-account`);
+    const start = screen.getByRole("button", "Start subscription");
+    const continuation = screen.getByRole("button", "Continue checkout");
+    const error = screen.getByText("Something went wrong. Try again.");
+    const readState = () =>
+      browser.evaluate(() => window.billingConfirmations.checkoutState());
+
+    await start.click();
+    await browser.evaluate(() =>
+      window.billingConfirmations.loadPaddle("deferred").then(() => null),
+    );
+    await expect
+      .poll(async () => (await readState()).openedTransactions)
+      .toEqual(["txn_checkout1"]);
+    await screen.getByRole("link", "Billing accounts", { exact: true }).click();
+    await screen.getByRole("link", "Account 0001 Owner").click();
+    await start.click();
+    await expect(continuation).toBeDisabled();
+    expect((await readState()).openedTransactions).toEqual(["txn_checkout1"]);
+
+    await browser.evaluate(() => {
+      window.billingConfirmations.failCheckout();
+      return null;
+    });
+    await expect(continuation).toBeEnabled();
+    await expect(error).toHaveCount(0);
+    expect(await readState()).toMatchObject({
+      openedTransactions: ["txn_checkout1", "txn_checkout1"],
+      paddleInitializations: 1,
+    });
+    await app.screenshot("checkout-abandoned-error-isolated");
   });
 
   test("removes each Paddle script that loads without a global and retries checkout", async ({

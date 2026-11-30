@@ -73,8 +73,21 @@ const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
 let holdFirstStart = holdStage === "response";
-let paddleEvent: ((event: { name: string }) => void) | undefined;
 let paddleInitializations = 0;
+let paddleEvent:
+  | ((event: {
+      name: string;
+      data?: { transaction_id: string };
+      detail?: string;
+    }) => void)
+  | undefined;
+
+function failCheckout() {
+  paddleEvent?.({
+    name: "checkout.error",
+    detail: "Fixture Paddle error details",
+  });
+}
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
@@ -143,7 +156,9 @@ function render(userId: string | undefined) {
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
 const topUps: ReturnType<typeof deferNextCall>[] = [];
-function installPaddle() {
+function installPaddle(
+  firstLaunch: "loaded" | "deferred" | "error" = "loaded",
+) {
   Object.assign(window, {
     PaddleBillingV1: {
       Environment: { set() {} },
@@ -154,6 +169,15 @@ function installPaddle() {
       Checkout: {
         open({ transactionId }: { transactionId: string }) {
           openedTransactions.push(transactionId);
+          const outcome =
+            openedTransactions.length === 1 ? firstLaunch : "loaded";
+          if (outcome === "error") failCheckout();
+          if (outcome === "loaded") {
+            paddleEvent?.({
+              name: "checkout.loaded",
+              data: { transaction_id: transactionId },
+            });
+          }
         },
       },
     },
@@ -171,9 +195,9 @@ const fixture = {
     await scriptReady.promise;
   },
   installPaddle,
-  async loadPaddle() {
+  async loadPaddle(firstLaunch?: Parameters<typeof installPaddle>[0]) {
     const script = await scriptReady.promise;
-    installPaddle();
+    installPaddle(firstLaunch);
     script.dispatchEvent(new Event("load"));
   },
   async failPaddle() {
@@ -185,6 +209,10 @@ const fixture = {
     deferNextCall(api, "StartSubscription").fail(
       new ConnectError("down", Code.Unavailable),
     );
+  },
+  failCheckout,
+  warnCheckout() {
+    paddleEvent?.({ name: "checkout.warning" });
   },
   closeCheckout() {
     paddleEvent?.({ name: "checkout.closed" });
