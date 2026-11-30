@@ -34,7 +34,6 @@ const (
 	windowsSetupTimeout = 60 * time.Minute
 	setupProgress       = time.Minute
 	provisionTimeout    = 5 * time.Minute
-	shutdownTimeout     = 10 * time.Minute
 )
 
 // provisionCommands run through the guest helper once setup finished.
@@ -181,11 +180,8 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		}
 	}
 	logger.Info("shutting the guest down")
-	if _, err := runGuestCode(ctx, vm, shutdownCommand); err != nil {
-		// The guest can end before the exec reports its exit.
-		logger.Debug("shutdown exec ended without a result", "error", err)
-	}
-	if err := vm.WaitExit(ctx, shutdownTimeout); err != nil {
+	code, execErr := runGuestCode(ctx, vm, shutdownCommand)
+	if err := waitForWindowsShutdown(ctx, logger, code, execErr, vm.WaitExit); err != nil {
 		return err
 	}
 	vm.Close()
