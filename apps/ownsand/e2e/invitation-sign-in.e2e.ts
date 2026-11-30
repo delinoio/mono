@@ -24,11 +24,11 @@ function acceptances(browser: Browser) {
   );
 }
 
-async function openReplacement(browser: Browser) {
+async function openReplacement(browser: Browser, secret = CONTOSO_SECRET) {
   await browser.evaluate((secret) => {
     location.hash = `secret=${secret}`;
     return null;
-  }, CONTOSO_SECRET);
+  }, secret);
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
 }
 
@@ -167,6 +167,55 @@ describe("invitation sign-in handoff", () => {
 });
 
 describe("invitation acceptance route visits", () => {
+  test("reopens a pending invitation and uses its original success", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript(() => {
+      Date.now = () => Date.UTC(2026, 10, 20, 12);
+    });
+    await app.open(
+      `/invitation-sign-in.html?held-acceptance#secret=${CONTOSO_SECRET}`,
+    );
+    const accept = screen.getByRole("button", "Accept invitation");
+    await accept.tap();
+    await expect.poll(() => acceptances(browser)).toEqual([CONTOSO_SECRET]);
+
+    await openReplacement(browser, FIRST_SECRET);
+    await accept.tap();
+    await expect
+      .poll(() => acceptances(browser))
+      .toEqual([CONTOSO_SECRET, FIRST_SECRET]);
+
+    await openReplacement(browser, CONTOSO_SECRET);
+    const pending = browser.locator("main button[data-pending]:visible");
+    await expect(pending).toBeVisible();
+    expect(
+      await browser.evaluate(() => {
+        const button = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            "main button[data-pending]",
+          ),
+        ).find((element) => element.getClientRects().length > 0);
+        button?.click();
+        return button?.getAttribute("aria-disabled") ?? null;
+      }),
+    ).toBe("true");
+    expect(await acceptances(browser)).toEqual([CONTOSO_SECRET, FIRST_SECRET]);
+    await app.screenshot("invitation-reopened-pending");
+
+    await browser.evaluate((secret) => {
+      window.dispatchEvent(
+        new Event(`ownsand-e2e-release-acceptance:${secret}`),
+      );
+      return null;
+    }, CONTOSO_SECRET);
+    await expect(browser).toHaveURL(`/orgs/${CONTOSO}/sandboxes`);
+    expect(await acceptances(browser)).toEqual([CONTOSO_SECRET, FIRST_SECRET]);
+    await app.screenshot("invitation-reopened-joined");
+  });
+
   for (const scenario of ["active", "back", "return", "not-now"] as const) {
     test(`settles a held acceptance (${scenario})`, async ({
       app,
@@ -189,9 +238,11 @@ describe("invitation acceptance route visits", () => {
         await expect(browser).toHaveURL("/");
       }
       await browser.evaluate(
-        async ({ scenario, key, secret, path }) => {
+        async ({ scenario, key, secret, path, acceptedSecret }) => {
           const release = () =>
-            window.dispatchEvent(new Event("ownsand-e2e-release-acceptance"));
+            window.dispatchEvent(
+              new Event(`ownsand-e2e-release-acceptance:${acceptedSecret}`),
+            );
           if (scenario === "back") {
             // Release the request during the Back event, after the router has
             // received the departure.
@@ -229,6 +280,7 @@ describe("invitation acceptance route visits", () => {
           key: PENDING_INVITATION_KEY,
           secret: FIRST_SECRET,
           path: INVITATION_PATH,
+          acceptedSecret: CONTOSO_SECRET,
         },
       );
       await expect
