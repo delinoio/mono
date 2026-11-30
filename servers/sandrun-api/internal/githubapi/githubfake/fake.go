@@ -82,6 +82,14 @@ type Installation struct {
 	// Users can see the installation in GET /user/installations.
 	Users  []string
 	Groups []githubapi.RunnerGroup
+	// UserInstallationsAppID overrides app_id in GET /user/installations.
+	// An empty override omits the field.
+	UserInstallationsAppID *json.RawMessage
+}
+
+type userInstallation struct {
+	githubapi.Installation
+	AppID json.RawMessage `json:"app_id,omitempty"`
 }
 
 type installationToken struct {
@@ -363,15 +371,18 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
 			return
 		}
-		var list []githubapi.Installation
+		var list []userInstallation
 		for _, inst := range f.installations {
 			if slices.Contains(inst.Users, user) {
-				entry := inst.Installation
+				entry := userInstallation{Installation: inst.Installation, AppID: strconv.AppendInt(nil, inst.AppID, 10)}
+				if inst.UserInstallationsAppID != nil {
+					entry.AppID = *inst.UserInstallationsAppID
+				}
 				entry.SuspendedAt = f.suspendedAt(inst)
 				list = append(list, entry)
 			}
 		}
-		slices.SortFunc(list, func(a, b githubapi.Installation) int { return cmp.Compare(a.ID, b.ID) })
+		slices.SortFunc(list, func(a, b userInstallation) int { return cmp.Compare(a.ID, b.ID) })
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "installations": pageOf(r, list)})
 	case r.Method == http.MethodGet && p == "/app/hook/deliveries":
 		count("list_hook_deliveries")

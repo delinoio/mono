@@ -75,7 +75,7 @@ func (h *Handler) CreateGitHubInstallUrl(ctx context.Context, req *connect.Reque
 
 // LinkGitHubInstallation consumes the state, exchanges the code for a
 // GitHub user access token, checks with GET /user/installations that the
-// user can access the installation and that it is on an organization
+// user can access the configured app's installation on an organization
 // account, selects the Default runner group and stores the link. The user
 // access token is discarded after the check.
 func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Request[sandrunv1.LinkGitHubInstallationRequest]) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
@@ -129,7 +129,7 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 			found = &list[i]
 		}
 	}
-	if found == nil || (found.AppID != 0 && found.AppID != l.gh.AppID()) {
+	if found == nil || found.AppID != l.gh.AppID() {
 		return nil, api.ErrPermission("the GitHub user cannot access this installation of the SandRun GitHub App")
 	}
 	if !found.IsOrganization() {
