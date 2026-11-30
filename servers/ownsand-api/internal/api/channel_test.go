@@ -1861,7 +1861,7 @@ func TestChannelNeedsLease(t *testing.T) {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-	env.WaitForLease()
+	env.WaitForChannelAdmission()
 	// A second instance on the same database does not get the lease and
 	// refuses agent channels.
 	second, err := app.New(app.Options{DB: env.DB, Logger: env.Logger, Now: env.Clock.Now, Logto: nil})

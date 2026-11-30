@@ -92,7 +92,7 @@ func TestInvalidInitialStateEpochClosesChannel(t *testing.T) {
 			})); err != nil {
 				t.Fatal(err)
 			}
-			env.WaitForLease()
+			env.WaitForChannelAdmission()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			stream := env.Clients(env.SessionCredential(dev)).Agent.Channel(ctx)

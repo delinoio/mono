@@ -68,6 +68,10 @@ func TestFailedInitialStateReportClosesChannel(t *testing.T) {
 	fault := initialStateReportFault(t, env)
 	fault.on("40001", 1)
 
+	// OpenChannel waits for the lease only. A channel that opens before the
+	// control event baseline of the lease period exists is refused for that
+	// reason, and never reaches the first state report that this test fails.
+	env.WaitForChannelAdmission()
 	failed := env.NewFakeAgent(dev)
 	failed.OpenChannel()
 	select {
