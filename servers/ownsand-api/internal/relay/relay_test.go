@@ -95,6 +95,38 @@ func TestRunClosesSilentConnectionWithHealthySend(t *testing.T) {
 	}
 }
 
+func TestCloseKeepsFirstStreamCount(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, testLimits)
+	openStream(t, c)
+	openStream(t, c)
+	if got := c.StreamCount(); got != 2 {
+		t.Fatalf("open streams before close = %d, want 2", got)
+	}
+
+	var closers sync.WaitGroup
+	start := make(chan struct{})
+	for range 2 {
+		closers.Go(func() {
+			<-start
+			c.Close(ErrIdle)
+		})
+	}
+	close(start)
+	closers.Wait()
+	if got := c.CloseStreamCount(); got != 2 {
+		t.Fatalf("streams detached by concurrent closes = %d, want 2", got)
+	}
+	if got := c.StreamCount(); got != 0 {
+		t.Fatalf("open streams after close = %d, want 0", got)
+	}
+
+	c.Close(ErrIdle)
+	if got := c.CloseStreamCount(); got != 2 {
+		t.Fatalf("streams detached after repeated close = %d, want 2", got)
+	}
+}
+
 func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 	// The connection runs on a stepClock, which moves only when the test
 	// advances it. On the system clock, a reader goroutine that a busy

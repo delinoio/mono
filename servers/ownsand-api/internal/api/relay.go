@@ -91,7 +91,7 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 		}
 	}()
 	err = serveRelayConn(ctx, conn, stream, h.S.now)
-	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.StreamCount()))
+	log.InfoContext(context.WithoutCancel(ctx), "relay_connection_closed", slog.String("cause", fmt.Sprint(err)), slog.Int("open_streams", conn.CloseStreamCount()))
 	return nil
 }
 

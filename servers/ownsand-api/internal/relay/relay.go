@@ -164,9 +164,10 @@ type Conn struct {
 	// connection closing.
 	openGate chan struct{}
 
-	mu      sync.Mutex
-	next    uint64
-	streams map[uint64]*Stream
+	mu               sync.Mutex
+	next             uint64
+	streams          map[uint64]*Stream // nil after Close takes ownership of the streams
+	closeStreamCount int
 	// pendingFinals counts the final frames that wait for the writer (in out
 	// or in its hands). They keep their admission slot, in pendingFinals for
 	// the connection and in perGrant for the grant, until the writer is done
@@ -301,7 +302,10 @@ func (c *Conn) Close(cause error) {
 	c.cancel(cause)
 	c.mu.Lock()
 	streams := c.streams
-	c.streams = map[uint64]*Stream{}
+	if streams != nil {
+		c.closeStreamCount = len(streams)
+		c.streams = nil
+	}
 	c.mu.Unlock()
 	for _, s := range streams {
 		s.fail(cause)
@@ -320,11 +324,18 @@ func (c *Conn) Close(cause error) {
 	}
 }
 
-// StreamCount returns the open streams (tests and logs).
+// StreamCount returns the current number of open streams.
 func (c *Conn) StreamCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.streams)
+}
+
+// CloseStreamCount returns the number of streams detached by the first Close.
+func (c *Conn) CloseStreamCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closeStreamCount
 }
 
 // LastAllocatedStreamID returns the last stream ID allocated on this
