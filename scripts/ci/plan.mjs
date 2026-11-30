@@ -468,16 +468,16 @@ export function main(env = process.env, cwd = process.cwd()) {
   // cancelled predecessor's range. The fixtures step lives in
   // the `quality` job, so forcing fixtures forces quality too. `format` stays
   // diff-derived: the formatter compares the same range and a forced run
-  // would not widen it. Pull request and manual comparisons keep affected
-  // selection.
+  // would not widen it. Pull request, merge queue and manual comparisons
+  // keep affected selection.
   const mainPush = isMainPush(env);
   const fixtures = diffPlan.fixtures || mainPush;
   // The macOS and Windows jobs (`go-platforms` and `rust-platforms`) are the
   // most expensive CI jobs, and a main push repeats the platform validation
   // that its pull request already passed. They therefore follow their own
-  // outputs: a pull request or manual comparison selects them with `go` and
-  // `rust`, a main push never selects them, and the scheduled run on main
-  // always selects both. The scheduled run validates each platform against
+  // outputs: a pull request, merge queue or manual comparison selects them
+  // with `go` and `rust`, a main push never selects them, and the scheduled
+  // run on main always selects both. The scheduled run validates each platform against
   // the main head, so a platform break that two merged pull requests make
   // together surfaces within a day, and it saves the main-scoped platform
   // caches that pull requests restore.
