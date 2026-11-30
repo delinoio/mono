@@ -23,7 +23,10 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
-const execGroupSetup = `sleep 30 & printf '%s %s\n' "$$" "$!" > "$PID_FILE"; printf ready`
+// execGroupSetup prints its marker before it publishes the PID file. Tests treat
+// the PID file as the signal that setup is complete, so a test that interrupts
+// the shell as soon as it reads the file cannot lose the marker.
+const execGroupSetup = `sleep 30 & child=$!; printf ready; printf '%s %s\n' "$$" "$child" > "$PID_FILE"`
 
 func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 	s := New()
