@@ -671,12 +671,15 @@ func (v *vm) transitionState(ctx context.Context, requested, target vmAPIState) 
 		return err
 	}
 	err := v.setState(ctx, requested)
-	if _, ambiguous := errors.AsType[*url.Error](err); !ambiguous {
+	if _, ambiguous := errors.AsType[*url.Error](err); !ambiguous || v.hasExited() {
 		return err
 	}
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateRecoveryRequestTimeout)
 	defer cancel()
 	actual, readErr := v.api.state(readCtx)
+	if v.hasExited() {
+		return err
+	}
 	if readErr != nil {
 		return fmt.Errorf("%w after %w (readback: %w)", vmruntime.ErrStateUncertain, err, readErr)
 	}
@@ -786,16 +789,18 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 			return vmruntime.SnapshotInfo{}, err
 		}
 		defer func() {
-			rerr := r.Resume(context.Background(), m)
+			rerr := v.transitionState(context.WithoutCancel(ctx), vmStateResumed, vmStateRunning)
 			if rerr == nil {
 				return
 			}
 			r.logger.Error("resume after snapshot failed", "sandbox_id", v.id, "error", rerr)
 			// A VM left paused while the manager reports it running must not
 			// yield a READY snapshot; an earlier capture error takes priority.
-			// The result tells the manager that the source is paused, with
-			// either error.
-			info = vmruntime.SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}
+			// The exit watcher records terminal state for an exited source.
+			info = vmruntime.SnapshotInfo{}
+			if !v.hasExited() {
+				info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			}
 			if err == nil {
 				err = fmt.Errorf("fcrt: resume after snapshot: %w", rerr)
 			}
