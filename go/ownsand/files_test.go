@@ -1364,16 +1364,17 @@ func writeRetryFixture(t *testing.T, cp *fakeCP, window time.Duration) (*FileWri
 func TestWriteFileRelayAttemptStartsNoRetryAfterRecoveryWindow(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
-	fw, req := writeRetryFixture(t, cp, 50*time.Millisecond)
+	fw, req := writeRetryFixture(t, cp, testTiming().recoveryWindow)
 	// A valid grant makes ensure succeed without a renewal, so the window
 	// state alone decides whether the attempt starts.
 	if err := fw.op.grant.authorize(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
+	const window = 50 * time.Millisecond
 	last := connect.NewError(connect.CodeUnavailable, errors.New("agent unavailable"))
-	rec := newRecovery(fw.s.c.timing.recoveryWindow)
+	rec := newRecovery(window)
 	rec.fail(last)
-	time.Sleep(2 * fw.s.c.timing.recoveryWindow)
+	time.Sleep(2 * window)
 	res, authErr, err := fw.op.relayAttempt(context.Background(), req, rec)
 	if res != nil || !authErr || !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, last) {
 		t.Fatalf("want a terminal errRecoveryDeadline that wraps the last failure, got res=%v authErr=%v err=%v", res, authErr, err)
@@ -1386,6 +1387,9 @@ func TestWriteFileRelayAttemptStartsNoRetryAfterRecoveryWindow(t *testing.T) {
 	}
 	if n := cp.relayCount("WriteFile"); n != 0 {
 		t.Fatalf("%d WriteFile calls after the window ended, want 0", n)
+	}
+	if n := len(cp.authRequests()); n != 1 {
+		t.Fatalf("%d AuthorizeRelay calls, want 1 initial authorization", n)
 	}
 }
 
