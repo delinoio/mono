@@ -131,13 +131,15 @@ func TestExportResultAppliesAfterTransientDatabaseError(t *testing.T) {
 }
 
 // TestExportResultAbandonedClosesChannelAndRetries checks that a database
-// that stays unavailable beyond the retry window closes the owning channel,
+// that stays unavailable beyond the retry window preserves the last attempt
+// in the log and closes the owning channel,
 // that the replacement channel's state report fails the abandoned attempt
 // with a clean-up job, and that an explicit retry sends a new command and
 // reaches EXPORTED.
 func TestExportResultAbandonedClosesChannelAndRetries(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t, retryTiming(400*time.Millisecond, 20*time.Millisecond))
+	// Let the retry window end during the first backoff.
+	env := testenv.New(t, retryTiming(time.Second, 2*time.Second))
 	org := env.NewOrg("alice")
 	c := org.OwnerClient
 	snapID, agent := exportingSnapshot(t, env, org)
@@ -145,7 +147,7 @@ func TestExportResultAbandonedClosesChannelAndRetries(t *testing.T) {
 	parts := uploadedParts(t, agent, snapID, "urls")
 
 	fault := newExportFault(t, env)
-	fault.on("08006") // connection_failure
+	fault.on("40001") // serialization_failure
 	sendExportResult(agent, first, parts)
 	select {
 	case <-agent.Closed():
@@ -153,6 +155,11 @@ func TestExportResultAbandonedClosesChannelAndRetries(t *testing.T) {
 		t.Fatal("the channel stayed open after the retry window")
 	}
 	waitLog(t, env, `"msg":"export_result_apply_abandoned"`)
+	_, abandonedLog, _ := strings.Cut(env.Logs.String(), `"msg":"export_result_apply_abandoned"`)
+	abandonedLog, _, _ = strings.Cut(abandonedLog, "\n")
+	if !strings.Contains(abandonedLog, `"attempts":1`) || !strings.Contains(abandonedLog, "injected fault (SQLSTATE 40001)") {
+		t.Fatalf("abandoned log lacks the last attempt and database error: %s", abandonedLog)
+	}
 	if got := manifestHashes(t, env, snapID); len(got) != 0 {
 		t.Fatalf("the failed application stored %d parts", len(got))
 	}
