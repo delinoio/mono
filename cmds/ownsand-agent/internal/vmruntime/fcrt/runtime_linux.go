@@ -1043,7 +1043,8 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, err
 }
 
-// Close stops every microVM and the network policy refresh loop.
+// Close cancels and joins the network policy refresh loop before it stops
+// the microVMs.
 func (r *Runtime) Close() error {
 	if r.stopRefresh != nil {
 		r.stopRefresh()
