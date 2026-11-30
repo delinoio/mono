@@ -32,6 +32,91 @@ const (
 	linkRemoved     = sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED
 )
 
+func TestOwnSandUnlinkWithBoundCursorRunner(t *testing.T) {
+	t.Parallel()
+	const (
+		starting   = sandrunv1.RequestState_REQUEST_STATE_STARTING
+		running    = sandrunv1.RequestState_REQUEST_STATE_RUNNING
+		failed     = sandrunv1.RequestState_REQUEST_STATE_FAILED
+		runnerLost = sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST
+		vendorID   = "bound-runner"
+	)
+	for _, tc := range []struct {
+		name       string
+		before     sandrunv1.RequestState
+		after      sandrunv1.RequestState
+		reason     sandrunv1.RequestEndReason
+		userDelete bool
+	}{
+		{name: "unlink queued", before: queuedRequest, after: canceledRequest, reason: linkRemoved},
+		{name: "user deletes queued", before: queuedRequest, after: failed, reason: runnerLost, userDelete: true},
+		{name: "unlink starting", before: starting, after: failed, reason: runnerLost},
+		{name: "unlink running", before: running, after: failed, reason: runnerLost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			w := newUnlinkClaimWorld(t)
+			gate := newUnlinkGate()
+			if tc.before == queuedRequest {
+				var first atomic.Bool
+				first.Store(true)
+				// Hold the dispatcher's create call. Let teardown replay it and
+				// delete the sandbox while the original call is still pending.
+				w.fake.SetCreateHook(func(ctx context.Context) error {
+					if first.Swap(false) {
+						gate.pause(ctx)
+						return connect.NewWireError(connect.CodeUnavailable, errors.New("original create response lost"))
+					}
+					return nil
+				})
+				defer close(gate.resume)
+			}
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
+			w.cursor.AddRequest(vendorID, true)
+			id := w.requestBySource(t, vendorID).GetRequestId()
+			var runnerID string
+			if tc.before == queuedRequest {
+				gate.wait(t, ctx)
+				if err := w.env.DB.Pool.QueryRow(ctx, "SELECT runner_id::text FROM runners WHERE request_id = $1 AND state = $2",
+					id, int16(sandrunv1.RunnerState_RUNNER_STATE_CREATING)).Scan(&runnerID); err != nil {
+					t.Fatalf("find the bound creating runner: %v", err)
+				}
+				w.assertUnlinkClaim(t, id, vendorID, queuedRequest, agent.ClaimHeld, 0)
+			} else {
+				runnerID = w.waitRequest(t, id, starting).GetRunnerId()
+				w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+				if tc.before == running {
+					w.cursor.Connect("sandrun-" + id)
+					w.l.Agents.Poll(ctx)
+					w.waitRequest(t, id, running)
+				}
+			}
+
+			if tc.userDelete {
+				if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+					OrganizationId: w.org.ID, RunnerId: runnerID,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := unlinkOwnSand(ctx, w.env, w.org); err != nil {
+				t.Fatal(err)
+			}
+			got := w.request(t, id)
+			if got.GetState() != tc.after || got.GetEndReason() != tc.reason {
+				t.Fatalf("request state/reason = %v/%v, want %v/%v", got.GetState(), got.GetEndReason(), tc.after, tc.reason)
+			}
+			w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+			if len(w.fake.Sandboxes(w.osOrg)) != 1 || w.fake.Active(w.osOrg) != 0 {
+				t.Fatal("expected one sandbox to have been created and deleted")
+			}
+			if tc.after == canceledRequest {
+				w.assertUnlinkClaim(t, id, vendorID, canceledRequest, agent.ClaimReleased, 1)
+			}
+		})
+	}
+}
+
 func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{"commit", "rollback"} {
@@ -194,12 +279,8 @@ func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
 	id := w.requestBySource(t, vendorID).GetRequestId()
 	// The new request starts a dispatcher pass. The pass stores a runner for
 	// the request before it calls CreateSandbox, and it deletes that runner
-	// when OwnSand reports no capacity. An unlink that starts before the
-	// deletion deletes the runner itself, and the request then ends with
-	// FAILED and RUNNER_LOST, not CANCELED. So wait until the pass deleted
-	// its runner. No later pass starts before the unlink, because the world
-	// has no periodic passes and the tests make no other work change
-	// before they unlink.
+	// when OwnSand reports no capacity. Wait for the pass to delete its
+	// runner so these tests can focus on claim ordering and retries.
 	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
 		var runners int
 		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {

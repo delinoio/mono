@@ -1121,6 +1121,11 @@ func (e *Engine) deleteLockedRunnerTx(ctx context.Context, tx pgx.Tx, cur *Runne
 	if RequestTerminal(req.State) {
 		return r, nil, 0, nil
 	}
+	if cause == DeleteOwnSandUnlink && req.State == reqQueued {
+		// The unlink transaction cancels this request and releases its claim
+		// after commit. Runner cleanup happens before that transaction.
+		return r, nil, 0, nil
+	}
 	end, keep := BaseAdapter{}.RunnerDeleted(req, cause)
 	if a := e.adapters[r.Kind]; a != nil {
 		end, keep = a.RunnerDeleted(req, cause)
