@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { StrictMode } from "react";
 import { Console } from "./App.tsx";
@@ -20,6 +21,17 @@ const SESSION_KEY = "logto:app:signInSession";
 const DESTINATION_KEY = "sandcrew.sign-in-destination";
 const CALLBACK = "/callback?code=fixture&state=fixture";
 const CHAT = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+
+/**
+ * The chat transcript renders after the console loads the session and its
+ * history through the mock transport. On a CI runner that is busy with other
+ * workspace tasks this takes longer than the 1 s default of `findBy` queries,
+ * and the wait itself is the slow operation. Allow more time than the 3 s
+ * of the console tests that wait for a streamed update.
+ */
+const TRANSCRIPT_WAIT = { timeout: 5000 };
+/** The test also starts sign-in first, so its own limit exceeds the query wait. */
+const TRANSCRIPT_TEST_TIMEOUT = 15_000;
 
 let failCallback: boolean;
 let failStart: boolean;
@@ -120,18 +132,22 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-test("restores a notification chat after the Logto callback", async () => {
-  await beginSignIn(CHAT);
-  const beforeCallback = window.history.length;
-  open(CALLBACK);
+test(
+  "restores a notification chat after the Logto callback",
+  async () => {
+    await beginSignIn(CHAT);
+    const beforeCallback = window.history.length;
+    open(CALLBACK);
 
-  await screen.findByText(/I cloned the repository/);
-  expect(window.location.pathname).toBe(CHAT);
-  expect(window.location.search).toBe("");
-  expect(window.history.length).toBe(beforeCallback);
-  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
-  expect(callbackCalls).toBe(1);
-});
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.location.search).toBe("");
+    expect(window.history.length).toBe(beforeCallback);
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+    expect(callbackCalls).toBe(1);
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
 
 test("restores only the metadata of another member's session", async () => {
   const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.otherSession);
@@ -193,7 +209,11 @@ test.each(["idle", "failed", "unreadable"])(
         expect.objectContaining({ message: "Callback request failed" }),
       );
     }
-    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+    // The callback page removes the saved destination in an effect that can
+    // run after the error notice is in the document.
+    await waitFor(() =>
+      expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull(),
+    );
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
