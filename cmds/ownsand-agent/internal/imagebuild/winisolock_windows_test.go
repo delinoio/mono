@@ -16,7 +16,13 @@ import (
 	"time"
 )
 
-const isoProcessPath = "OWNSAND_TEST_ISO_PROCESS_PATH"
+const (
+	isoProcessPath           = "OWNSAND_TEST_ISO_PROCESS_PATH"
+	isoAttemptCommand        = "attempt"
+	isoObserveRetryCommand   = "observe retry"
+	isoContentionReport      = "contended"
+	isoRetryContentionReport = "retry contended"
+)
 
 func TestMountISOWindowsProcessHelper(t *testing.T) {
 	path := os.Getenv(isoProcessPath)
@@ -27,16 +33,49 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stdin := bufio.NewReader(os.Stdin)
+	fmt.Println("waiting")
+	if command, err := stdin.ReadString('\n'); err != nil || command != isoAttemptCommand+"\n" {
+		t.Fatalf("initial helper command = %q, err = %v", command, err)
+	}
+
+	retryRequested := make(chan struct{})
+	inputClosed := make(chan struct{})
+	go func() {
+		defer close(inputClosed)
+		if command, err := stdin.ReadString('\n'); err == nil && command == isoObserveRetryCommand+"\n" {
+			close(retryRequested)
+			_, _ = io.Copy(io.Discard, stdin)
+		}
+	}()
+
+	retry := retryRequested
+	report := isoContentionReport
+	onContention := func() {
+		if report != "" {
+			fmt.Println(report)
+			report = ""
+		}
+		select {
+		case <-retry:
+			// Report from the next lock attempt, which starts after this request.
+			report = isoRetryContentionReport
+			retry = nil
+		default:
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	lock := lockWindowsISO
+	lock := func(ctx context.Context, path string) (func(), error) {
+		return lockWindowsISOWithContention(ctx, path, onContention)
+	}
 	run := powershell
 	dir := os.Getenv("OWNSAND_TEST_ISO_LOCK_DIR")
 	if dir != "" {
-		lock = fixtureISOLocker(dir)
+		lock = fixtureISOLocker(dir, onContention)
 		run = (&fakeISOHost{}).run
 	}
-	fmt.Println("waiting")
 	m, err := mountISOWith(ctx, path, func(ctx context.Context, script string, env ...string) ([]byte, error) {
 		if script == isoQueryScript {
 			fmt.Println("query")
@@ -58,15 +97,15 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 		readISOMedia(t, m)
 	}
 	fmt.Println("reading")
-	_, _ = io.Copy(io.Discard, os.Stdin)
+	<-inputClosed
 	if err := m.dismount(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func fixtureISOLocker(dir string) isoLocker {
+func fixtureISOLocker(dir string, onContention func()) isoLocker {
 	return func(ctx context.Context, path string) (func(), error) {
-		return lockISOFile(ctx, dir, path)
+		return lockISOFile(ctx, dir, path, onContention)
 	}
 }
 
@@ -118,6 +157,7 @@ func startISOProcess(t *testing.T, dir, path string, wait time.Duration) *isoPro
 	})
 	p := &isoProcess{cmd: cmd, stdin: stdin, lines: lines}
 	p.expect(t, "waiting")
+	p.send(t, isoAttemptCommand)
 	return p
 }
 
@@ -134,12 +174,10 @@ func (p *isoProcess) expect(t *testing.T, want string) {
 	}
 }
 
-func (p *isoProcess) expectBlocked(t *testing.T) {
+func (p *isoProcess) send(t *testing.T, command string) {
 	t.Helper()
-	select {
-	case got := <-p.lines:
-		t.Fatalf("helper proceeded while the ISO was locked: %q", got)
-	case <-time.After(150 * time.Millisecond):
+	if _, err := fmt.Fprintln(p.stdin, command); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -159,15 +197,15 @@ func (p *isoProcess) finish(t *testing.T) {
 func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Windows Media.iso")
-	lock := fixtureISOLocker(dir)
+	lock := fixtureISOLocker(dir, nil)
 	logger := lockTestLogger()
 	ctx := testContext(t)
 	host := &fakeISOHost{}
 	var waiter *isoProcess
 	run := func(ctx context.Context, script string, env ...string) ([]byte, error) {
 		if script == isoDismountScript && host.count("dismount") == 1 {
-			// The waiter must still be blocked inside the final detach attempt.
-			waiter.expectBlocked(t)
+			waiter.send(t, isoObserveRetryCommand)
+			waiter.expect(t, isoRetryContentionReport)
 		}
 		return host.run(ctx, script, env...)
 	}
@@ -178,6 +216,7 @@ func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 	t.Cleanup(first.releaseLock)
 
 	canceled := startISOProcess(t, dir, strings.ToUpper(path), isoCancellationWait)
+	canceled.expect(t, isoContentionReport)
 	canceled.expect(t, "canceled")
 	canceled.finish(t)
 
@@ -187,7 +226,7 @@ func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 	other.finish(t)
 
 	waiter = startISOProcess(t, dir, strings.ToUpper(path), time.Minute)
-	waiter.expectBlocked(t)
+	waiter.expect(t, isoContentionReport)
 	host.dismountErr = errors.New("transient dismount failure")
 	first.release(ctx, logger)
 	host.dismountErr = nil
@@ -207,7 +246,7 @@ func TestMountISOWindowsReleasesLockOnProcessExit(t *testing.T) {
 	holder.expect(t, "query")
 	holder.expect(t, "reading")
 	waiter := startISOProcess(t, dir, path, time.Minute)
-	waiter.expectBlocked(t)
+	waiter.expect(t, isoContentionReport)
 	if err := holder.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +260,7 @@ func TestMountISOWindowsLeavesPreAttachedMediaAttached(t *testing.T) {
 	path := filepath.Join(dir, "Windows Media.iso")
 	ctx := testContext(t)
 	host := &fakeISOHost{attached: true}
-	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir))
+	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +310,7 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 		}
 	})
 	waiter := startISOProcess(t, "", strings.ToUpper(path), time.Minute)
-	waiter.expectBlocked(t)
+	waiter.expect(t, isoContentionReport)
 	readISOMedia(t, first)
 	if err := first.dismount(ctx); err != nil {
 		t.Fatal(err)
