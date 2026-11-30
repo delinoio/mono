@@ -1100,19 +1100,20 @@ describe("new-session form", () => {
 });
 
 describe("chat view", () => {
-  test("shows final newline additions and removals in tool diffs", async ({
+  test("shows line ending changes and final newline edits in tool diffs", async ({
     app,
     browser,
     screen,
   }) => {
-    await browser.setViewport({ width: 1280, height: 1000 });
+    await browser.setViewport({ width: 1280, height: 1280 });
     await signInAndOpen(
       { app, screen },
       `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
     );
 
-    const tool = screen.getByRole("article", "Tool call: Edit final newlines");
-    await expect(tool.getByText("Final newline added")).toBeVisible();
+    const tool = screen.getByRole("article", "Tool call: Edit line endings");
+    await expect(tool.getByText("Final newline added").first()).toBeVisible();
+    await expect(tool.getByText("Line endings changed").first()).toBeVisible();
     await expect(tool.getByText("Final newline removed")).toBeVisible();
     const readDiffs = (title: string) =>
       browser.evaluate(
@@ -1126,19 +1127,40 @@ describe("chat view", () => {
               lines: Array.from(figure.querySelectorAll(".diff-line"), (line) =>
                 line.textContent.trim(),
               ),
-              note: figure.querySelector("p")?.textContent ?? "",
+              notes: Array.from(
+                figure.querySelectorAll("p"),
+                (note) => note.textContent,
+              ),
             }),
           ),
         title,
       );
 
-    expect(await readDiffs("Edit final newlines")).toEqual([
-      { path: "added.txt", lines: ["hello"], note: "Final newline added" },
-      { path: "removed.txt", lines: ["hello"], note: "Final newline removed" },
-      { path: "equal.txt", lines: ["hello"], note: "" },
-      { path: "normalized.txt", lines: ["hello"], note: "" },
-      { path: "blank.txt", lines: ["hello", "+"], note: "" },
-      { path: "new.txt (new file)", lines: ["+ hello"], note: "" },
+    expect(await readDiffs("Edit line endings")).toEqual([
+      { path: "added.txt", lines: ["hello"], notes: ["Final newline added"] },
+      {
+        path: "removed.txt",
+        lines: ["hello"],
+        notes: ["Final newline removed"],
+      },
+      { path: "equal.txt", lines: ["hello"], notes: [] },
+      {
+        path: "normalized.txt",
+        lines: ["hello"],
+        notes: ["Line endings changed"],
+      },
+      {
+        path: "mixed.txt",
+        lines: ["hello", "world"],
+        notes: ["Line endings changed"],
+      },
+      {
+        path: "style-and-final.txt",
+        lines: ["hello", "world"],
+        notes: ["Line endings changed", "Final newline added"],
+      },
+      { path: "blank.txt", lines: ["hello", "+"], notes: [] },
+      { path: "new.txt (new file)", lines: ["+ hello"], notes: [] },
     ]);
     expect(await readDiffs("Edit upload_test.go")).toEqual([
       {
@@ -1149,12 +1171,12 @@ describe("chat view", () => {
           "+ \twaitForRetry(t)",
           "}",
         ],
-        note: "",
+        notes: [],
       },
     ]);
 
     await tool.scrollIntoView();
-    await app.screenshot("tool-diff-final-newlines");
+    await app.screenshot("tool-diff-line-endings");
   });
 
   test("shows and copies raw transcript payloads as supplied", async ({

@@ -344,6 +344,7 @@
   "push.pausedRetentionExpired": "Die Sitzung wurde beendet, weil die Aufbewahrungsfrist für pausierte Sitzungen abgelaufen ist.",
   "push.bridgeUnsupported": "Die Sitzung wurde beendet, weil sie eine nicht unterstützte Version der Bridge verwendet.",
   "push.attention": "Deine SandCrew-Sitzung erfordert deine Aufmerksamkeit.",
+  "chat.diff.lineEndingsChanged": "Zeilenenden geändert",
   "chat.diff.finalNewlineAdded": "Abschließender Zeilenumbruch hinzugefügt",
   "chat.diff.finalNewlineRemoved": "Abschließender Zeilenumbruch entfernt"
 }

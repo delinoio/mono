@@ -686,7 +686,7 @@ export function createMockTransport(
         case: "toolCall",
         value: {
           toolCallId: "tool-edit-line-endings",
-          title: "Edit final newlines",
+          title: "Edit line endings",
           kind: ToolKind.EDIT,
           status: ToolCallStatus.COMPLETED,
           content: [
@@ -697,6 +697,16 @@ export function createMockTransport(
               path: "normalized.txt",
               oldText: "hello\r\n",
               newText: "hello\n",
+            },
+            {
+              path: "mixed.txt",
+              oldText: "hello\r\nworld\n",
+              newText: "hello\nworld\r\n",
+            },
+            {
+              path: "style-and-final.txt",
+              oldText: "hello\nworld",
+              newText: "hello\r\nworld\r\n",
             },
             { path: "blank.txt", oldText: "hello\n", newText: "hello\n\n" },
             { path: "new.txt", newText: "hello\n" },

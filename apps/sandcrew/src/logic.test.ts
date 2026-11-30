@@ -500,7 +500,9 @@ describe("markdown", () => {
 
 describe("diff", () => {
   test("marks removed and added lines around common lines", () => {
-    expect(diffLines("a\nb\nc\n", "a\nx\nc\n")).toEqual([
+    const diff = diffLines("a\nb\nc\n", "a\nx\nc\n");
+    expect(diff.lineEndingsChanged).toBe(false);
+    expect(diff.lines).toEqual([
       { kind: DiffLineKind.Same, text: "a" },
       { kind: DiffLineKind.Removed, text: "b" },
       { kind: DiffLineKind.Added, text: "x" },
@@ -509,10 +511,59 @@ describe("diff", () => {
   });
 
   test("shows every line of a new file as added", () => {
-    expect(diffLines(undefined, "a\nb")).toEqual([
+    const diff = diffLines(undefined, "a\r\nb");
+    expect(diff.lineEndingsChanged).toBe(false);
+    expect(diff.lines).toEqual([
       { kind: DiffLineKind.Added, text: "a" },
       { kind: DiffLineKind.Added, text: "b" },
     ]);
+  });
+
+  test.each([
+    ["CRLF to LF", "a\r\nb\r\n", "a\nb\n"],
+    ["LF to CRLF", "a\nb\n", "a\r\nb\r\n"],
+    ["mixed endings with equal counts", "a\r\nb\n", "a\nb\r\n"],
+  ])("reports changed line endings (%s)", (_name, oldText, newText) => {
+    expect(diffLines(oldText, newText)).toEqual({
+      lines: [
+        { kind: DiffLineKind.Same, text: "a" },
+        { kind: DiffLineKind.Same, text: "b" },
+      ],
+      lineEndingsChanged: true,
+    });
+  });
+
+  test("uses matching lines when a text edit shifts the line numbers", () => {
+    expect(diffLines("a\r\nb\n", "inserted\na\nb\n")).toEqual({
+      lines: [
+        { kind: DiffLineKind.Added, text: "inserted" },
+        { kind: DiffLineKind.Same, text: "a" },
+        { kind: DiffLineKind.Same, text: "b" },
+      ],
+      lineEndingsChanged: true,
+    });
+  });
+
+  test("keeps a bare carriage return in the line text", () => {
+    expect(diffLines("a\r", "a")).toEqual({
+      lines: [
+        { kind: DiffLineKind.Removed, text: "a\r" },
+        { kind: DiffLineKind.Added, text: "a" },
+      ],
+      lineEndingsChanged: false,
+    });
+  });
+
+  test("compares endings in large files with matching text", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const lf = "shared line\n".repeat(count);
+    const crlf = "shared line\r\n".repeat(count);
+    const lines = Array.from({ length: count }, () => ({
+      kind: DiffLineKind.Same,
+      text: "shared line",
+    }));
+    expect(diffLines(crlf, lf)).toEqual({ lines, lineEndingsChanged: true });
+    expect(diffLines(crlf, crlf)).toEqual({ lines, lineEndingsChanged: false });
   });
 
   test("preserves every line in order in the large diff fallback", () => {
@@ -526,7 +577,9 @@ describe("diff", () => {
       ...Array.from({ length: numberedLineCount }, (_, i) => `new line ${i}`),
     ];
     expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
-    expect(diffLines(oldLines.join("\n"), newLines.join("\n"))).toEqual([
+    const diff = diffLines(oldLines.join("\n"), newLines.join("\n"));
+    expect(diff.lineEndingsChanged).toBe(false);
+    expect(diff.lines).toEqual([
       ...oldLines.map((text) => ({ kind: DiffLineKind.Removed, text })),
       ...newLines.map((text) => ({ kind: DiffLineKind.Added, text })),
     ]);
