@@ -98,7 +98,9 @@ func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
 }
 
 // Connect authenticates, opens the channel, sends the capability report
-// and a full state report, and waits until the server applied it.
+// and a full state report, and waits until the server applied it. It first
+// waits for the lease and the control event baseline (see
+// WaitForChannelAdmission).
 //
 // The wait is per connection, not per device: Connect returns only after
 // the server acknowledged this agent's own initial state report on its own
@@ -111,6 +113,10 @@ func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
 // acknowledgement does not arrive within the bound of WaitFor.
 func (a *FakeAgent) Connect() {
 	a.T.Helper()
+	// OpenChannel waits for the lease only, because tests also use it to
+	// open a channel that the server must refuse before the baseline exists.
+	// Connect expects an admitted channel, so it waits for the baseline too.
+	a.Env.WaitForChannelAdmission()
 	before := a.Env.App.Service.Hub.Get(a.Device.ID)
 	a.OpenChannel()
 	a.mu.Lock()
@@ -137,6 +143,28 @@ func (e *Env) WaitForLease() {
 	e.T.Helper()
 	if err := waitForLease(e.App.Lease, LeaseWaitTimeout); err != nil {
 		e.T.Fatalf("instance lease not acquired: %v", err)
+	}
+}
+
+// WaitForChannelAdmission waits until the instance holds the lease and has
+// established the control event baseline of the lease period, which the
+// server requires before it admits an agent channel. The lease is held
+// before the baseline read of its acquisition callback runs, so a channel
+// that opens right after WaitForLease can be refused as unavailable, which a
+// fake agent reports as a closed channel. The wait is bounded by
+// LeaseWaitTimeout, like WaitForLease.
+func (e *Env) WaitForChannelAdmission() {
+	e.T.Helper()
+	e.WaitForLease()
+	if e.baselineReady == nil {
+		return
+	}
+	deadline := time.Now().Add(LeaseWaitTimeout)
+	for !e.baselineReady() {
+		if time.Now().After(deadline) {
+			e.T.Fatalf("the control event baseline was not established within %s", LeaseWaitTimeout)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

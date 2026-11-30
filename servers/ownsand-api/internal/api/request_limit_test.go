@@ -362,7 +362,7 @@ func TestAgentChannelStartupReadLimit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
-	env.WaitForLease()
+	env.WaitForChannelAdmission()
 
 	for _, oversized := range []bool{true, false} {
 		name := "clean request close"

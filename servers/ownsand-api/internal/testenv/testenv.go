@@ -129,6 +129,11 @@ type Env struct {
 	opts                        app.Options
 	skipPeriodicRevocationSweep bool
 	stop                        func()
+	// baselineReady is the control event baseline check that the app wired
+	// when it was built. WaitForChannelAdmission reads it instead of
+	// Service.BaselineReady, which GateChannelAdmission replaces with a
+	// wrapper that can pause the caller.
+	baselineReady func() bool
 }
 
 // Option changes the app options before New wires the app.
@@ -224,6 +229,7 @@ func (e *Env) start() {
 	if e.skipPeriodicRevocationSweep {
 		a.Service.DataPath = withoutPeriodicRevocationSweep{DataPathHooks: a.Service.DataPath}
 	}
+	e.baselineReady = a.Service.BaselineReady
 	srv := httptest.NewUnstartedServer(a.Handler())
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
@@ -294,7 +300,7 @@ func (e *Env) StartPeer() *Env {
 		srv.Close()
 		d.Close()
 	})
-	peer := &Env{T: e.T, DB: d, App: a, Server: srv, Clock: e.Clock, Logs: e.Logs, Logger: e.Logger, Objects: e.Objects, opts: o, stop: func() {}}
+	peer := &Env{T: e.T, DB: d, App: a, Server: srv, Clock: e.Clock, Logs: e.Logs, Logger: e.Logger, Objects: e.Objects, opts: o, stop: func() {}, baselineReady: a.Service.BaselineReady}
 	return peer
 }
 
