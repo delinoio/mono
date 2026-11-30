@@ -31,7 +31,7 @@ func TestRunRefreshesWhileAttached(t *testing.T) {
 	var routeChanged atomic.Bool
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
 	m.interval = time.Millisecond
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
 		n.Add(1)
 		if routeChanged.Load() {
 			return nil, []netip.Prefix{prefix}, nil
@@ -121,10 +121,10 @@ func newFakeManager(t *testing.T) (*Manager, *fakeHost) {
 	h.logger = slog.New(slog.NewJSONHandler(&lockedWriter{h: h}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	m := NewManager(h.logger)
 	m.resolvConf = filepath.Join(t.TempDir(), "resolv.conf")
-	m.refresh = func(refreshMode) error { return nil }
+	m.refresh = func(context.Context, refreshMode) error { return nil }
 	m.setForwarding = func() error { return nil }
 	m.run = h.run
-	m.tableState = func() (nftTableState, error) { return nftTablePresent, nil }
+	m.tableState = func(context.Context) (nftTableState, error) { return nftTablePresent, nil }
 	m.startDNS = func(listen netip.AddrPort, _ string, _ *slog.Logger) (dnsForwarder, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -570,8 +570,8 @@ func useRealRefresh(m *Manager) (applied func() []string, setApplyErr func(error
 	var mu sync.Mutex
 	var scripts []string
 	var applyErr error
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) { return nil, nil, nil }
-	m.applyRules = func(rules string) error {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) { return nil, nil, nil }
+	m.applyRules = func(_ context.Context, rules string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if applyErr != nil {
@@ -597,7 +597,7 @@ func TestRefreshReappliesMissingTable(t *testing.T) {
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
 
-	m.tableState = func() (nftTableState, error) { return nftTableAbsent, nil }
+	m.tableState = func(context.Context) (nftTableState, error) { return nftTableAbsent, nil }
 	if err := m.Refresh(); err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestRefreshSkipsPresentTable(t *testing.T) {
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	probes := 0
-	m.tableState = func() (nftTableState, error) {
+	m.tableState = func(context.Context) (nftTableState, error) {
 		probes++
 		return nftTablePresent, nil
 	}
@@ -701,22 +701,24 @@ func TestRefreshDNSWhileAttached(t *testing.T) {
 	before := applied()
 
 	writeResolver("nameserver 192.0.2.54\nnameserver 192.0.2.53\n")
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(second, a, b)
 	if !slices.Equal(applied(), before) {
 		t.Fatal("a DNS-only change reapplied the ruleset")
 	}
 
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) { return nil, nil, errors.New("read routes failed") }
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
+		return nil, nil, errors.New("read routes failed")
+	}
 	writeResolver("nameserver 192.0.2.53\n")
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(first, a, b)
 
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) { return nil, nil, nil }
-	m.tableState = func() (nftTableState, error) { return nftTableAbsent, nil }
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) { return nil, nil, nil }
+	m.tableState = func(context.Context) (nftTableState, error) { return nftTableAbsent, nil }
 	setApplyErr(errors.New("apply rules failed"))
 	writeResolver("nameserver fe80::53%eth-test\n")
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(second, a, b)
 	if !slices.Equal(applied(), before) || m.rules != before[len(before)-1] {
 		t.Fatal("route and apply failures changed the last successful ruleset")
@@ -725,15 +727,15 @@ func TestRefreshDNSWhileAttached(t *testing.T) {
 		t.Fatalf("expected both policy errors in the log, got %s", log)
 	}
 
-	m.tableState = func() (nftTableState, error) { return nftTablePresent, nil }
+	m.tableState = func(context.Context) (nftTableState, error) { return nftTablePresent, nil }
 	setApplyErr(nil)
 	writeResolver("nameserver invalid\n")
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(second, a, b)
 	if err := os.Remove(m.resolvConf); err != nil {
 		t.Fatal(err)
 	}
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(second, a, b)
 	fallback := attach("sandbox-fallback")
 	if got := *fallback.upstream.Load(); got != "127.0.0.53:53" {
@@ -743,7 +745,7 @@ func TestRefreshDNSWhileAttached(t *testing.T) {
 	checkQueries(second, a, b)
 
 	writeResolver("nameserver 192.0.2.53\n")
-	m.poll()
+	m.poll(t.Context())
 	checkQueries(first, a, b, fallback)
 }
 
@@ -752,7 +754,7 @@ func TestRefreshReappliesWhenTableProbeFails(t *testing.T) {
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
 
-	m.tableState = func() (nftTableState, error) {
+	m.tableState = func(context.Context) (nftTableState, error) {
 		return nftTableUnknown, errors.New("operation not permitted")
 	}
 	if err := m.Refresh(); err != nil {
@@ -773,7 +775,7 @@ func TestRefreshRetriesFailedReapply(t *testing.T) {
 	mustAttach(t, m, "sandbox-a")
 	before := m.rules
 	probes := 0
-	m.tableState = func() (nftTableState, error) {
+	m.tableState = func(context.Context) (nftTableState, error) {
 		probes++
 		return nftTableAbsent, nil
 	}
@@ -798,28 +800,30 @@ func TestRefreshRetriesFailedReapply(t *testing.T) {
 }
 
 func TestTableStateMapsNftErrors(t *testing.T) {
-	probeErr := errors.New("operation not permitted")
 	for _, tc := range []struct {
-		name  string
-		input error
-		state nftTableState
-		err   error
+		name       string
+		script     string
+		state      nftTableState
+		diagnostic string
 	}{
-		{name: "present", state: nftTablePresent},
-		{name: "missing table", input: errors.New("Error: No such file or directory"), state: nftTableAbsent},
-		{name: "missing executable", input: fmt.Errorf("run nft: %w", exec.ErrNotFound), state: nftTableAbsent},
-		{name: "unknown", input: probeErr, state: nftTableUnknown, err: probeErr},
+		{name: "present", script: "exit 0", state: nftTablePresent},
+		{name: "missing table", script: "echo 'Error: No such file or directory' >&2; exit 1", state: nftTableAbsent},
+		{name: "missing executable", state: nftTableAbsent},
+		{name: "unknown", script: "echo 'operation not permitted' >&2; exit 1", state: nftTableUnknown, diagnostic: "operation not permitted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := NewManager(discardLogger())
-			m.run = func(name string, args ...string) error {
-				if name != "nft" || !slices.Equal(args, []string{"list", "table", "inet", "ownsand"}) {
-					t.Fatalf("unexpected table probe: %s %q", name, args)
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tc.script != "" {
+				script := "#!/bin/sh\n[ \"$*\" = 'list table inet ownsand' ] || exit 2\n" + tc.script + "\n"
+				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
 				}
-				return tc.input
 			}
-			if state, err := m.tableState(); state != tc.state || !errors.Is(err, tc.err) {
-				t.Fatalf("tableState() = (%v, %v), want (%v, %v)", state, err, tc.state, tc.err)
+			state, err := probeNftTable(t.Context())
+			if state != tc.state || (tc.diagnostic == "" && err != nil) ||
+				(tc.diagnostic != "" && (err == nil || !strings.Contains(err.Error(), tc.diagnostic))) {
+				t.Fatalf("table probe = (%v, %v), want state %v and diagnostic %q", state, err, tc.state, tc.diagnostic)
 			}
 		})
 	}
@@ -978,7 +982,7 @@ func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 		attachReady = make(chan struct{})
 	)
 	openRelease := onceFunc(releaseRead)
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
 		mu.Lock()
 		routeReads++
 		n := routeReads
@@ -999,7 +1003,7 @@ func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 		}
 	}
 	refresh := m.refresh
-	m.refresh = func(mode refreshMode) error {
+	m.refresh = func(ctx context.Context, mode refreshMode) error {
 		select {
 		case <-attachReady:
 		default:
@@ -1007,7 +1011,7 @@ func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 			// which waits for the independent refresh.
 			close(attachReady)
 		}
-		return refresh(mode)
+		return refresh(ctx, mode)
 	}
 
 	waitIndependent := startGatedWorker(t, openRelease, "independent refresh", m.Refresh)
@@ -1045,7 +1049,7 @@ func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
 }
 
 // useIPRouteDump replaces the `ip` route dump for the test.
-func useIPRouteDump(t *testing.T, dump func() ([]byte, error)) {
+func useIPRouteDump(t *testing.T, dump func(context.Context) ([]byte, error)) {
 	t.Helper()
 	old := ipRouteDump
 	ipRouteDump = dump
@@ -1055,7 +1059,7 @@ func useIPRouteDump(t *testing.T, dump func() ([]byte, error)) {
 // HostRoutes collects the routes of every IPv4 table, and the block set
 // holds the prefix of a secondary table with its IPv4-mapped and NAT64 forms.
 func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
-	useIPRouteDump(t, func() ([]byte, error) { return []byte(ipRouteShowFixture), nil })
+	useIPRouteDump(t, func(context.Context) ([]byte, error) { return []byte(ipRouteShowFixture), nil })
 	routes, onLink, err := HostRoutes()
 	if err != nil {
 		t.Fatal(err)
@@ -1072,7 +1076,7 @@ func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
 
 // A failing route dump is an error of HostRoutes, not an empty route list.
 func TestHostRoutesDumpFailure(t *testing.T) {
-	useIPRouteDump(t, func() ([]byte, error) { return nil, errors.New("ip failed") })
+	useIPRouteDump(t, func(context.Context) ([]byte, error) { return nil, errors.New("ip failed") })
 	if routes, _, err := HostRoutes(); err == nil || routes != nil {
 		t.Fatalf("HostRoutes = %v, %v: want an error", routes, err)
 	}
@@ -1087,7 +1091,7 @@ func TestIPRouteDumpCommandFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	_, err := ipRouteDump()
+	_, err := ipRouteDump(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "Operation not supported") {
 		t.Fatalf("ipRouteDump error = %v, want the exit error with the stderr text", err)
 	}
@@ -1107,8 +1111,8 @@ func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) {
 		t.Fatalf("%d scripts after the first refresh", len(applied()))
 	}
 	before := m.rules
-	useIPRouteDump(t, func() ([]byte, error) { return nil, errors.New("ip failed") })
-	m.hostRoutes = HostRoutes
+	useIPRouteDump(t, func(context.Context) ([]byte, error) { return nil, errors.New("ip failed") })
+	m.hostRoutes = hostRoutes
 	if err := m.Refresh(); err == nil || !strings.Contains(err.Error(), "ip failed") {
 		t.Fatalf("Refresh error = %v, want the route dump error", err)
 	}
@@ -1217,11 +1221,11 @@ func TestManagerDelayedPollAfterCleanupHost(t *testing.T) {
 	m, h := newFakeManager(t)
 	var reads int
 	var tablePresent bool
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
 		reads++
 		return nil, nil, nil
 	}
-	m.applyRules = func(string) error {
+	m.applyRules = func(context.Context, string) error {
 		tablePresent = true
 		return nil
 	}
@@ -1235,19 +1239,19 @@ func TestManagerDelayedPollAfterCleanupHost(t *testing.T) {
 	selected := make(chan struct{})
 	release := make(chan struct{})
 	openRelease := onceFunc(release)
-	m.refresh = func(mode refreshMode) error {
+	m.refresh = func(ctx context.Context, mode refreshMode) error {
 		if mode == refreshPeriodic {
 			close(selected)
 			<-release
 		}
-		return m.refreshPolicy(mode)
+		return m.refreshPolicy(ctx, mode)
 	}
 	mustAttach(t, m, "sandbox-a")
 	if !tablePresent {
 		t.Fatal("the initial attach did not install the table")
 	}
 	waitPoll := startGatedWorker(t, openRelease, "poll after CleanupHost", func() error {
-		m.poll()
+		m.poll(t.Context())
 		return nil
 	})
 	waitFor(t, selected, "the tick before entering the serialized refresh")
@@ -1275,22 +1279,22 @@ func TestManagerRefreshInFlightDuringCleanupHost(t *testing.T) {
 	mustAttach(t, m, "sandbox-a")
 	// Bypass the serialized refresh during detach so teardown can finish
 	// while the periodic route read is paused.
-	m.refresh = func(mode refreshMode) error {
+	m.refresh = func(ctx context.Context, mode refreshMode) error {
 		if mode == refreshDirect {
 			return nil
 		}
-		return m.refreshPolicy(mode)
+		return m.refreshPolicy(ctx, mode)
 	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	openRelease := onceFunc(release)
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
 		close(entered)
 		<-release
 		return nil, nil, nil
 	}
 	waitRefresh := startGatedWorker(t, openRelease, "poll during CleanupHost", func() error {
-		m.poll()
+		m.poll(t.Context())
 		return nil
 	})
 	waitFor(t, entered, "the route read before CleanupHost")
@@ -1336,14 +1340,16 @@ func TestManagerRefreshSerializesRouteSnapshots(t *testing.T) {
 			return
 		}
 		// Check contention inside Refresh while the first route read is held.
-		// If the mutex is free, let the second refresh proceed to the route read.
-		if m.refreshMu.TryLock() {
-			m.refreshMu.Unlock()
+		// If the gate is free, let the second refresh proceed to the route read.
+		select {
+		case m.refreshGate <- struct{}{}:
+			<-m.refreshGate
 			return
+		default:
 		}
 		close(secondContended)
 	}
-	m.hostRoutes = func() ([]Route, []netip.Prefix, error) {
+	m.hostRoutes = func(context.Context) ([]Route, []netip.Prefix, error) {
 		switch reads.Add(1) {
 		case 1:
 			close(firstEntered)
