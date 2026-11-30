@@ -5,12 +5,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const root = new URL("../../", import.meta.url);
+const rootDev = "scripts/dev/start-dev.mjs";
 const entryPoints = [
   "scripts/ci/comparison.mjs",
   "scripts/ci/deploy-plan.mjs",
   "scripts/ci/format-changed.mjs",
   "scripts/ci/plan.mjs",
   "scripts/dev/rspress-preview.mjs",
+  rootDev,
   "scripts/dev/start-portless-proxy.mjs",
   "scripts/dev/with-infisical.mjs",
   "servers/accounts-api/scripts/dev.mjs",
@@ -49,12 +51,14 @@ function runWithVersion(version, args) {
 test("workspace CLI entry points reject unsupported Node.js before work", () => {
   for (const entry of entryPoints) {
     const version = "24.7.0";
-    const result = runWithVersion(version, [entry]);
+    const args = entry === rootDev ? [entry, "--dry=json"] : [entry];
+    const result = runWithVersion(version, args);
     assert.equal(result.status, 1, entry);
     assert.equal(result.stdout, "", entry);
     assert.match(result.stderr, /^Node\.js 24\.7\.0 is unsupported\./, entry);
     assert.match(result.stderr, /requires Node\.js 24\.8\.0 or newer/, entry);
     assert.match(result.stderr, /\.nvmrc.*nvm install.*nvm use/, entry);
+    assert.doesNotMatch(result.stderr.trim(), /\n/, entry);
   }
 });
 
@@ -95,6 +99,14 @@ test("the formatter enters its CLI at the workspace minimum and pinned versions"
       version,
     );
   }
+});
+
+test("root dev reaches Turbo at the workspace minimum", () => {
+  const result = runWithVersion("24.8.0", [rootDev, "--dry=json"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /portless_proxy_preflight_disabled/);
+  const graph = JSON.parse(result.stdout);
+  assert.ok(graph.tasks.some((task) => task.task === "dev"));
 });
 
 test("importing the workspace CLIs does not start their commands", () => {
