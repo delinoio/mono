@@ -741,8 +741,10 @@ type execOutcome struct {
 //
 // The wait ends only responseMargin before the tool deadline, so on a slow
 // runner the tool deadline can expire first. Then fn can also fail with
-// that deadline. Each such case gives the same outcome as an expired wait:
-// running after a confirmation, errExecUnconfirmed otherwise.
+// that deadline, and the peer can end the stream with its copy of the
+// deadline just before the local timer runs (see peerDeadlineSlack). Each
+// such case gives the same outcome as an expired wait: running after a
+// confirmation, errExecUnconfirmed otherwise.
 func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *collector, fn func(context.Context) (*sandrun.ExecResult, error)) (*sandrun.ExecResult, error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -771,7 +773,7 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 	// finished handles an outcome of fn. An error that the tool deadline
 	// caused through sctx is not a definite outcome of the exec.
 	finished := func(o execOutcome) (*sandrun.ExecResult, error) {
-		if o.err != nil && toolDeadlineExpired(ctx) &&
+		if o.err != nil && toolDeadlineReached(ctx) &&
 			(errors.Is(o.err, context.DeadlineExceeded) || connect.CodeOf(o.err) == connect.CodeDeadlineExceeded) {
 			return waitEnded()
 		}
@@ -811,6 +813,26 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 // toolDeadlineExpired reports whether the withToolDeadline deadline ended ctx.
 func toolDeadlineExpired(ctx context.Context) bool {
 	return ctx.Err() != nil && errors.Is(context.Cause(ctx), errToolDeadline)
+}
+
+// peerDeadlineSlack bounds how early the peer can end a stream with
+// deadline_exceeded before the tool deadline. Connect sends the remaining
+// time as whole milliseconds, rounded down, and the peer starts counting
+// when the request arrives, so the peer's deadline is at most 1 ms before
+// ours. On a slow runner the peer's error can reach fn before the local
+// deadline timer runs.
+const peerDeadlineSlack = time.Millisecond
+
+// toolDeadlineReached reports whether the tool deadline ended ctx or is
+// within peerDeadlineSlack, so that a deadline_exceeded error of the stream
+// is the same deadline as seen by the peer. The caller must use it only
+// for errors that a deadline can cause.
+func toolDeadlineReached(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return toolDeadlineExpired(ctx)
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) <= peerDeadlineSlack
 }
 
 func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) (*mcp.CallToolResult, execResult, error) {

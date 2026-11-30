@@ -1130,6 +1130,53 @@ func TestRunWithWaitAfterToolDeadline(t *testing.T) {
 	}
 }
 
+// TestRunWithWaitPeerDeadlineBeforeToolDeadline models a stream that the
+// peer ends with deadline_exceeded just before the local tool deadline
+// expires. Connect sends the deadline as whole milliseconds and rounds
+// down, so the peer's copy ends up to 1 ms before ours, and a slow runner
+// can deliver the peer's error before the local timer fires. Both cases
+// must give the outcome of an expired wait, not the deadline error of the
+// stream.
+func TestRunWithWaitPeerDeadlineBeforeToolDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+		early     time.Duration
+		want      error
+	}{
+		{name: "unconfirmed", early: time.Millisecond, want: errExecUnconfirmed},
+		{name: "unconfirmed less than a millisecond early", early: 100 * time.Microsecond, want: errExecUnconfirmed},
+		{name: "confirmed", confirmed: true, early: time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				const cap = 800 * time.Millisecond
+				s := New(Config{maxWait: cap})
+				defer s.Close()
+				ctx, cancel := context.WithTimeoutCause(t.Context(), cap, errToolDeadline)
+				defer cancel()
+				col := newCollector(0, 0)
+				if tc.confirmed {
+					_ = col.on(sandrun.ExecEvent{Kind: sandrun.ExecEventStarted, ExecID: "test-exec"})
+				}
+				// A wait that outlasts the deadline keeps the wait timer out of the way.
+				res, err := s.runWithWait(ctx, 2*cap, col, func(context.Context) (*sandrun.ExecResult, error) {
+					time.Sleep(cap - tc.early)
+					return nil, &sandrun.ExecStreamError{
+						ExecID: "test-exec",
+						Err:    connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded),
+					}
+				})
+				if res != nil || !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+					t.Fatalf("runWithWait with a peer deadline %v early = %v, %v; want nil, %v", tc.early, res, err, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // TestToolDeadlineWaitsForHandedOffHandler checks that a handler that
 // handed off the deadline returns its own outcome even when it returns
 // after the deadline, while a handler blocked before the handoff does not
