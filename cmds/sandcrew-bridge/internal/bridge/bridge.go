@@ -655,6 +655,11 @@ func (b *Bridge) accept(id string) bool {
 }
 
 func (b *Bridge) reject(id string, reason sandcrewv1.InputRejectionReason) {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
+	if b.agent.InputClosed() {
+		return
+	}
 	b.logger.Info("input rejected", "input_id", id, "reason", reason.String())
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputRejected{InputRejected: &sandcrewv1.InputRejected{InputId: id, Reason: reason}}})
 }
