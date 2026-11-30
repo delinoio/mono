@@ -36,6 +36,46 @@ func assertInvalidListFilter(t *testing.T, err error, message string) {
 	}
 }
 
+func TestAddOrganizationReturnsCopy(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+
+	const name = "seeded organization"
+	org := s.AddOrganization(name)
+	orgID := org.GetOrganizationId()
+	if orgID == "" || org.GetName() != name || !org.GetCreateTime().IsValid() ||
+		org.GetCallerRole() != sandrunv1.Role_ROLE_OWNER ||
+		!proto.Equal(org.GetSettings(), &sandrunv1.OrganizationSettings{}) {
+		t.Fatalf("unexpected seeded organization: %v", org)
+	}
+	want := proto.CloneOf(org)
+
+	org.OrganizationId = "changed ID"
+	org.Name = "changed name"
+	org.Settings.MaxDevSessionsPerUser = proto.Int32(3)
+
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	res, err := orgs.GetOrganization(t.Context(), listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Errorf("get organization by seeded ID: %v", err)
+	} else if got := res.Msg.GetOrganization(); !proto.Equal(got, want) {
+		t.Errorf("stored organization = %v, want %v", got, want)
+	}
+
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+	list, err := members.ListMembers(t.Context(), listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("list members by seeded ID: %v", err)
+	}
+	got := list.Msg.GetMembers()
+	if len(got) != 1 || got[0].GetOrganizationId() != orgID ||
+		got[0].GetUserId() != s.UserID || got[0].GetRole() != sandrunv1.Role_ROLE_OWNER {
+		t.Errorf("stored members = %v, want the server user as the only owner of %s", got, orgID)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 
