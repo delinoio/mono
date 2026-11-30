@@ -1474,7 +1474,7 @@ describe("chat view", () => {
     const ended = await screen.findByRole("region", { name: "Session ended" });
     expect(within(ended).getByText("The agent exited.")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-    expect(screen.getByText("The notes are in NOTES.md.")).toBeTruthy();
+    expect(await screen.findByText("The notes are in NOTES.md.")).toBeTruthy();
     await type(
       within(ended).getByRole("textbox", {
         name: "First message of the new session",
