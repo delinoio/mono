@@ -99,7 +99,8 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
-	// runtimeStateUncertain prevents a failed undo from confirming the old record.
+	// runtimeStateUncertain prevents an unconfirmed transition or a failed
+	// undo from confirming the old record.
 	runtimeStateUncertain bool
 	// snapshotPausedVM owns a runtime-confirmed pause until the new record
 	// is saved. The visible record keeps its previous state and revision.
@@ -1295,16 +1296,21 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		// The old entry cannot describe the runtime if this attempt also fails.
 		entry = nil
 	}
+	move, verb := m.rt.Resume, "resumed"
 	if pause {
-		if err := m.rt.Pause(ctx, vm); err != nil {
-			m.logger.Error("pause failed", "sandbox_id", id, "error", err)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be paused")
+		move, verb = m.rt.Pause, "paused"
+	}
+	if err := move(ctx, vm); err != nil {
+		m.logger.Error("sandbox state change failed", "sandbox_id", id, "target_state", to.String(), "error", err)
+		if errors.Is(err, vmruntime.ErrStateUncertain) {
+			m.mu.Lock()
+			sb.runtimeStateUncertain = true
+			m.mu.Unlock()
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
 		}
-	} else {
-		if err := m.rt.Resume(ctx, vm); err != nil {
-			m.logger.Error("resume failed", "sandbox_id", id, "error", err)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be resumed")
-		}
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be %s", verb)
+	}
+	if !pause {
 		clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := guest.SetClock(clockCtx, m.now()); err != nil {
 			m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)
