@@ -220,6 +220,7 @@ describe("capacity after changing the OwnSand link", () => {
       );
       await confirm.getByRole("button", "Remove link").tap();
       await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
+      await waitForDialogExit(browser);
       await overview.tap();
       await expect(pool.getByText("OwnSand link required")).toBeVisible();
 
@@ -230,6 +231,7 @@ describe("capacity after changing the OwnSand link", () => {
       await link.getByLabel("OwnSand API key").fill("osk_capacity_fixture");
       await link.getByRole("button", "Link", { exact: true }).tap();
       await expect(link).toBeHidden();
+      await waitForDialogExit(browser);
 
       await overview.tap();
       await expect(
@@ -352,6 +354,7 @@ describe("capacity after changing the OwnSand link", () => {
       window.sandrunOwnSandCapacityFixture!.holdCapacityReads();
       return null;
     });
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByText("build-box", { exact: true })).toBeVisible();
     await expect(
@@ -2024,6 +2027,7 @@ describe("runners", () => {
 
   test("attributes runner deletion to the user in Simplified Chinese", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -2038,6 +2042,7 @@ describe("runners", () => {
     const dialog = screen.getByRole("alertdialog", "删除此运行器？");
     await dialog.getByRole("button", "删除运行器").tap();
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
 
     await screen.getByRole("checkbox", "显示已结束的运行器").tap();
     await expect(
@@ -2812,6 +2817,7 @@ describe("keyboard scrolling in tables", () => {
           await dialog.getByRole("button", "Delete dev session").tap();
           await expect(dialog).toBeHidden();
           await expect(screen.getByText(scenario.empty)).toBeVisible();
+          await waitForDialogExit(browser);
           await screen.getByRole("checkbox", "Show ended dev sessions").tap();
         } else {
           await screen.getByRole("combobox", "State").tap();
@@ -3387,6 +3393,7 @@ describe("work management dialogs and organization role refresh", () => {
       await window.sandrunWorkDialogPermissionFixture!.replayOwnSessionDeletion();
       return null;
     });
+    await waitForDialogExit(browser);
 
     await screen.getByRole("checkbox", "Show ended dev sessions").tap();
     await expect(
@@ -5291,6 +5298,7 @@ describe("runner profiles", () => {
 
     for (const page of ["Requests", "Runners"]) {
       await screen.getByRole("link", page).tap();
+      await expect(browser).toHaveURL(`/orgs/${ACME}/${page.toLowerCase()}`);
       const table = screen.getByRole("table", page);
       await expect(table).toContainText("0193b000…00b1");
       await expect(table).not.toContainText("linux-build-renamed");
