@@ -1306,6 +1306,34 @@ describe("chat view", () => {
     await app.screenshot("chat-view");
   });
 
+  test("rejects a generated permission using its offered options", async ({
+    app,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    await screen.getByLabel("Message").fill("Request permission");
+    await screen.getByRole("button", "Send").tap();
+
+    const request = screen.getByRole(
+      "article",
+      "Permission request for rm -rf build",
+    );
+    await expect(request.getByRole("button", "Allow once")).toBeVisible();
+    await expect(request.getByRole("button", "Always allow")).toHaveCount(0);
+    await request.getByRole("button", "Reject").tap();
+    await expect(request).toContainText("Answer: Reject");
+    await expect(screen.getByText("I did not run the command.")).toBeVisible();
+    await expect(
+      screen
+        .getByRole("article", "Permission request for go test ./...")
+        .getByRole("button", "Always allow"),
+    ).toBeVisible();
+    await app.screenshot("rejected-generated-permission");
+  });
+
   test("stops a pending permission request", async ({ app, screen }) => {
     await signInAndOpen(
       { app, screen },
