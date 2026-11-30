@@ -7,8 +7,8 @@
 // own, so a SIGTERM sent to the launcher process (`kill`, `timeout`, a
 // supervisor, pnpm or Turbo) ended `go run` and left the server listening
 // without a graceful shutdown. This launcher builds the server into a
-// temporary directory, runs the binary as its child, forwards SIGINT,
-// SIGTERM and SIGQUIT to the active phase, waits for it to stop and removes the
+// temporary directory, runs the binary as its child, handles SIGINT,
+// SIGTERM and SIGQUIT, waits for the active phase to stop and removes the
 // build output afterwards. Each POSIX phase runs in its own process group so a
 // process-group signal (a terminal Ctrl-C or Ctrl-\) reaches it exactly once,
 // through the launcher's forward. SIGQUIT makes the Go server print its
@@ -54,7 +54,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
 
-// Signals that stop the launcher. Each one is forwarded to the active phase.
+// Signals that stop the launcher.
 const ForwardedSignal = Object.freeze({
   Interrupt: "SIGINT",
   Terminate: "SIGTERM",
@@ -315,7 +315,18 @@ function run(phase, command, args, env) {
       });
       forwardSignal = send;
     } else {
-      forwardSignal = (signal) => child.kill(signal);
+      forwardSignal = (signal) => {
+        // The Windows console sends Ctrl-C directly to the attached server.
+        // Node's kill(SIGINT) would terminate it before its drain completes.
+        if (
+          !ownProcessGroup &&
+          phase === Phase.Server &&
+          signal === ForwardedSignal.Interrupt
+        ) {
+          return;
+        }
+        child.kill(signal);
+      };
     }
     child.once("error", (error) => {
       forwardSignal = null;
