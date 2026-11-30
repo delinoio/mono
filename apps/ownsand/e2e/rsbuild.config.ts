@@ -29,6 +29,7 @@ export default mergeRsbuildConfig(consoleConfig, {
     entry: {
       index: "./src/index.tsx",
       "display-name": "./e2e/display-name-fixture.ts",
+      "device-limits": "./e2e/device-limits-fixture.ts",
       "device-removal": "./e2e/device-removal-fixture.tsx",
       "enrollment-token": "./e2e/enrollment-token-fixture.ts",
       "invitation-revocation": "./e2e/invitation-revocation-fixture.ts",

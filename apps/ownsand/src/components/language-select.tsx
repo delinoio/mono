@@ -2,6 +2,7 @@
 import type { Locale } from "delino-i18n";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
+import { useRef } from "react";
 import { useI18n } from "../i18n.ts";
 
 export interface LanguageMenuProps {
@@ -31,6 +32,8 @@ export function LanguageMenu({
   failedMessage,
   className,
 }: LanguageMenuProps) {
+  const latestSelection = useRef(0);
+
   return (
     <div
       className={className ? `language-select ${className}` : "language-select"}
@@ -40,7 +43,9 @@ export function LanguageMenu({
         value={lang}
         onValueChange={(value) => {
           if (value === null || value === lang) return;
+          const selection = ++latestSelection.current;
           setLanguage(value).catch((error: unknown) => {
+            if (selection !== latestSelection.current) return;
             // The current language stays; the catalog of the selected one
             // did not load (for example, the network is down).
             console.error("language_selection_failed", { lang: value, error });

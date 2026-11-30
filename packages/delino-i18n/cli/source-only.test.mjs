@@ -166,14 +166,11 @@ test("declarations reject stale paths, keys, duplicates, glob patterns, and malf
   }
 });
 
-test("MDX, symlinks, empty pages, duplicate routes and broken English links cannot bypass discovery", async (t) => {
+test("MDX, empty pages, duplicate routes and broken English links cannot bypass discovery", async (t) => {
   const { root } = await fixture(t);
   const path = join(root, "docs/en/services/perfine/extra.md");
   await writeFile(path, "");
   await assert.rejects(loadProject(root), /Empty source page/u);
-  await rm(path);
-  await symlink("index.md", path);
-  await assert.rejects(loadProject(root), /symbolic links/u);
   await rm(path);
   await writeFile(`${path}x`, "# MDX\n");
   await assert.rejects(loadProject(root), /MDX/u);
@@ -183,6 +180,26 @@ test("MDX, symlinks, empty pages, duplicate routes and broken English links cann
   await rm(join(root, "docs/en/services/perfine.md"));
   await writeFile(path, "# Broken\n\n[Missing](/services/perfine/missing)\n");
   await assert.rejects(loadProject(root), /Unknown document route/u);
+});
+
+test("symbolic links cannot bypass discovery", async (t) => {
+  const { root } = await fixture(t);
+  const path = join(root, "docs/en/services/perfine/extra.md");
+  try {
+    await symlink("index.md", path, "file");
+  } catch (error) {
+    // Windows can require Developer Mode or symlink privilege for this fixture.
+    if (
+      (process.platform === "win32" && error.code === "EPERM") ||
+      error.code === "ENOSYS" ||
+      error.code === "ENOTSUP"
+    ) {
+      t.skip(`Cannot create a file symlink: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(loadProject(root), /symbolic links/u);
 });
 
 test("link localization keeps English-only destinations, suffixes and literal code", () => {

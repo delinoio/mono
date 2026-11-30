@@ -8,7 +8,7 @@ import type {
 export function runnerGroupFixture(base: Transport) {
   let groupIds: readonly bigint[] | undefined;
   let failure: Code | undefined;
-  let nextListGate: Promise<void> | undefined;
+  let listGate: Promise<void> | undefined;
   const updates: UpdateGitHubInstallationRequest[] = [];
 
   const transport: Transport = {
@@ -20,9 +20,7 @@ export function runnerGroupFixture(base: Transport) {
       if (method.name !== "ListGitHubRunnerGroups") {
         return base.unary(method, ...args);
       }
-      const gate = nextListGate;
-      nextListGate = undefined;
-      if (gate) await gate;
+      if (listGate !== undefined) await listGate;
       if (failure !== undefined) {
         throw new ConnectError("Runner group refresh failed", failure);
       }
@@ -46,12 +44,16 @@ export function runnerGroupFixture(base: Transport) {
     fail(code?: Code) {
       failure = code;
     },
-    holdNextList() {
+    holdLists() {
+      // Strict Mode can restart the initial request before the list loads.
       let release!: () => void;
-      nextListGate = new Promise<void>((resolve) => {
+      listGate = new Promise<void>((resolve) => {
         release = resolve;
       });
-      return release;
+      return () => {
+        listGate = undefined;
+        release();
+      };
     },
   };
 }

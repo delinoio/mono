@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,13 +45,48 @@ function comparableHooksPath(path) {
   // missing hooks directory, resolve its parent and keep the final component.
   const existingPath = realPath(path);
   if (existingPath !== null) {
-    return existingPath;
+    return { path: existingPath, exists: true };
   }
   while (basename(path) === ".") {
     path = dirname(path);
   }
   const parent = realPath(dirname(path));
-  return parent === null ? null : join(parent, basename(path));
+  return parent === null
+    ? null
+    : { path: join(parent, basename(path)), exists: false };
+}
+
+function isSharedHooksPath(configured, shared) {
+  if (configured === null || shared === null) {
+    return false;
+  }
+  if (configured.path === shared.path) {
+    return true;
+  }
+
+  const parent = dirname(shared.path);
+  if (
+    configured.exists ||
+    shared.exists ||
+    dirname(configured.path) !== parent ||
+    !/^[Hh][Oo][Oo][Kk][Ss]$/.test(basename(configured.path))
+  ) {
+    return false;
+  }
+
+  // Neither leaf exists for realpath to resolve. Probe the common parent
+  // because case sensitivity can differ between directories on the same host.
+  const probe = mkdtempSync(join(parent, "lefthook-case-"));
+  try {
+    const entry = lstatSync(probe, { bigint: true });
+    const alias = lstatSync(join(parent, basename(probe).toUpperCase()), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    return alias?.dev === entry.dev && alias.ino === entry.ino;
+  } finally {
+    rmdirSync(probe);
+  }
 }
 
 function protectHookBackup(hooksPath) {
@@ -105,14 +147,16 @@ function install() {
     const hooksPath = comparableHooksPath(absolutePath);
 
     if (
-      hooksPath !== null &&
-      hooksPath === comparableHooksPath(join(commonDir, "hooks"))
+      isSharedHooksPath(
+        hooksPath,
+        comparableHooksPath(join(commonDir, "hooks")),
+      )
     ) {
       // Lefthook rejects a configured hooks path even when it points to Git's
       // shared hooks directory. Force only for that directory and check the
       // pre-commit backup because force bypasses Lefthook's overwrite guard.
       // Remove this branch when Lefthook handles the shared path safely.
-      protectHookBackup(hooksPath);
+      protectHookBackup(hooksPath.path);
       args.push("--force");
     }
   }

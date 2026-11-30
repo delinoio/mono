@@ -38,7 +38,7 @@ func powershell(ctx context.Context, script string, env ...string) ([]byte, erro
 	cmd := powershellCommand(ctx, script, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := runWindowsCommand(ctx, cmd); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, tail(stderr.String(), 2048))
 	}
 	return stdout.Bytes(), nil

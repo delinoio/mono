@@ -149,7 +149,8 @@ function guardFixture(
 ) {
   const dir = scratch(t);
   const bin = stubGh(dir, {
-    [`repos/owner/repo/compare/${sha}...main`]: [{ body: { status: "ahead" } }],
+    [mainBranch]: [mainBranchResponse()],
+    [comparePath(sha)]: [{ body: { status: "ahead" } }],
     ...responses,
   });
   const env = {
@@ -232,14 +233,21 @@ const runHistoryLimitError =
   /Could not verify the plan: GitHub's workflow run history limit of 1,000 results .* Start a new deployment/;
 
 const trees = "repos/owner/repo/git/trees";
-const rootTree = `${trees}/main`;
+const mainBranch = "repos/owner/repo/branches/main";
+const mainSha = "1".repeat(40);
+const rootSha = "e".repeat(40);
+const rootTree = `${trees}/${rootSha}`;
 const treeSha = "d".repeat(40);
 const changesetTree = `${trees}/${treeSha}`;
-const rootSha = "e".repeat(40);
+const mainBranchResponse = (sha = mainSha, tree = rootSha) => ({
+  body: { commit: { sha, commit: { tree: { sha: tree } } } },
+});
+const comparePath = (base = plannedSha, head = mainSha) =>
+  `repos/owner/repo/compare/${base}...${head}`;
 const treeEntry = (path, sha, type = "blob") => ({ path, sha, type });
 const treeResponse = (sha, tree) => ({ body: { sha, tree, truncated: false } });
-const mainTreeResponse = (sha = treeSha, mainSha = rootSha) =>
-  treeResponse(mainSha, [treeEntry(".changeset", sha, "tree")]);
+const mainTreeResponse = (subtree = treeSha, root = rootSha) =>
+  treeResponse(root, [treeEntry(".changeset", subtree, "tree")]);
 const changesetTrees = (entries) => ({
   [rootTree]: [mainTreeResponse()],
   [changesetTree]: [treeResponse(treeSha, entries)],
@@ -302,9 +310,8 @@ test(
           { body: { jobs: [{ started_at: null }] }, stderr },
           { body: { jobs: [] }, stderr },
         ],
-        [`repos/owner/repo/compare/${plannedSha}...main`]: [
-          { body: { status: "ahead" }, stderr },
-        ],
+        [mainBranch]: [{ ...mainBranchResponse(), stderr }],
+        [comparePath()]: [{ body: { status: "ahead" }, stderr }],
         [rootTree]: [{ ...mainTreeResponse(), stderr }],
         [changesetTree]: [
           { ...treeResponse(treeSha, [treeEntry("a.md", blobA)]), stderr },
@@ -560,9 +567,7 @@ test("guard reports a rewound main as stale", { skip }, (t) => {
     const result = runGuard(
       t,
       {
-        [`repos/owner/repo/compare/${plannedSha}...main`]: [
-          { body: { status: compare } },
-        ],
+        [comparePath()]: [{ body: { status: compare } }],
         ...runs([7, "in_progress"]),
         ...changeset("a", blobA),
       },
@@ -688,9 +693,11 @@ test(
     );
     const requests = [
       "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1",
-      `repos/owner/repo/compare/${plannedSha}...main?per_page=100`,
+      mainBranch,
+      `${comparePath()}?per_page=100`,
       rootTree,
       changesetTree,
+      mainBranch,
     ];
     for (let count = 1; count <= 11; count++) {
       const result = run();
@@ -705,16 +712,22 @@ test(
 );
 
 test("guard resolves main again on the next check", { skip }, (t) => {
+  const nextSha = "2".repeat(40);
+  const nextRootSha = "f".repeat(40);
+  const nextRootTree = `${trees}/${nextRootSha}`;
   const otherTree = `${trees}/${blobNew}`;
   const run = guardFixture(
     t,
     {
       ...runs([7, "in_progress"]),
       ...changeset("a", blobA),
-      [rootTree]: [
-        mainTreeResponse(),
-        mainTreeResponse(blobNew, "f".repeat(40)),
+      [mainBranch]: [
+        mainBranchResponse(),
+        mainBranchResponse(),
+        mainBranchResponse(nextSha, nextRootSha),
       ],
+      [comparePath(plannedSha, nextSha)]: [{ body: { status: "ahead" } }],
+      [nextRootTree]: [mainTreeResponse(blobNew, nextRootSha)],
       [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blobNew)])],
     },
     { a: blobA },
@@ -729,8 +742,85 @@ test("guard resolves main again on the next check", { skip }, (t) => {
       .trim()
       .split("\n")
       .filter((path) => path.startsWith(trees)),
-    [rootTree, changesetTree, rootTree, otherTree],
+    [rootTree, changesetTree, nextRootTree, otherTree],
   );
+});
+
+test(
+  "guard rejects main movement during revision verification",
+  { skip },
+  (t) => {
+    for (const [nextSha, nextRootSha] of [
+      ["2".repeat(40), "3".repeat(40)], // Advance with a manifest change.
+      ["4".repeat(40), rootSha], // Rewrite with the same tree.
+    ]) {
+      const result = runGuard(
+        t,
+        {
+          ...runs([7, "in_progress"]),
+          ...changeset("a", blobA),
+          [mainBranch]: [
+            mainBranchResponse(),
+            mainBranchResponse(nextSha, nextRootSha),
+          ],
+        },
+        { a: blobA },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(
+        result.stdout,
+        /The plan is stale: the tip of main changed during verification\. Start a new deployment/,
+      );
+      assert.doesNotMatch(result.stdout, /The plan is current/);
+      assert.deepEqual(result.args.trim().split("\n").slice(1), [
+        mainBranch,
+        `${comparePath()}?per_page=100`,
+        rootTree,
+        changesetTree,
+        mainBranch,
+      ]);
+    }
+  },
+);
+
+test("guard requires valid main branch responses", { skip }, (t) => {
+  for (const [responses, expectedCalls] of [
+    [[mainBranchResponse("main")], 1],
+    [[mainBranchResponse(mainSha, "invalid")], 1],
+    [[{ raw: "{} {}" }], 1],
+    [[mainBranchResponse(), { body: {} }], 2],
+    [[mainBranchResponse(), { error: "gh: Not Found (HTTP 404)" }], 2],
+  ]) {
+    const result = runGuard(
+      t,
+      {
+        ...runs([7, "in_progress"]),
+        ...changeset("a", blobA),
+        [mainBranch]: responses,
+      },
+      { a: blobA },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /Could not read the main branch/);
+    assert.doesNotMatch(result.stdout, /The plan is current/);
+    assert.equal(result.calls[mainBranch], expectedCalls);
+    if (expectedCalls === 1)
+      assert.equal(result.calls[comparePath()], undefined);
+  }
+});
+
+test("guard skips revision verification in runs-only mode", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    { ...runs([7, "in_progress"]) },
+    { a: blobA },
+    { runsOnly: true },
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /No newer run/);
+  assert.deepEqual(result.args.trim().split("\n"), [
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1",
+  ]);
 });
 
 test(
@@ -753,6 +843,7 @@ test(
         ],
         [{ body: { sha, tree: [], truncated: true } }, /Git tree is truncated/],
         [treeResponse("invalid", []), /invalid Git tree response/],
+        [treeResponse(blobNew, []), /Git tree SHA does not match/],
         [
           treeResponse(sha, [treeEntry("nested/file.md", blobA)]),
           /invalid Git tree entry/,
@@ -786,23 +877,6 @@ test(
     }
   },
 );
-
-test("guard rejects a subtree that returns the wrong SHA", { skip }, (t) => {
-  const result = runGuard(
-    t,
-    {
-      ...runs([7, "in_progress"]),
-      ...changeset("a", blobA),
-      [changesetTree]: [treeResponse(blobNew, [treeEntry("a.md", blobA)])],
-    },
-    { a: blobA },
-  );
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(
-    result.stdout,
-    /Could not read the \.changeset tree on main .*Git tree SHA does not match/,
-  );
-});
 
 test("guard reports a missing changeset directory as stale", { skip }, (t) => {
   for (const entries of [[], [treeEntry(".changeset", blobA)]]) {
@@ -851,9 +925,7 @@ test(
       const result = runGuard(
         t,
         {
-          [`repos/owner/repo/compare/${plannedSha}...main`]: [
-            { body: { status: "ahead", files } },
-          ],
+          [comparePath()]: [{ body: { status: "ahead", files } }],
           ...runs([7, "in_progress"]),
           ...changeset("a", blobA),
         },
@@ -869,7 +941,7 @@ test("guard allows unrelated changes on main", { skip }, (t) => {
   const result = runGuard(
     t,
     {
-      [`repos/owner/repo/compare/${plannedSha}...main`]: [
+      [comparePath()]: [
         { body: { status: "ahead", files: [{ filename: "docs/x.md" }] } },
       ],
       ...runs([7, "in_progress"]),
@@ -2845,9 +2917,8 @@ test(
       .map(([id, blob]) => treeEntry(`${id}.md`, blob));
     const responses = (entries) => ({
       ...runs([7, "in_progress"]),
-      [`repos/owner/repo/compare/${sha}...main`]: [
-        { body: { status: "identical" } },
-      ],
+      [mainBranch]: [mainBranchResponse(sha)],
+      [comparePath(sha, sha)]: [{ body: { status: "identical" } }],
       ...changesetTrees([...listing, ...entries]),
     });
     const unchanged = [treeEntry(`${omitted}.md`, pending[omitted])];

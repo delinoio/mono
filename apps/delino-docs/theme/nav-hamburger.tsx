@@ -20,7 +20,6 @@ import { NavScreenAppearance } from "@rspress/core/dist/theme/components/NavScre
 import { NavScreenLangs } from "@rspress/core/dist/theme/components/NavScreen/NavScreenLangs.js";
 import "@rspress/core/dist/theme/components/NavHamburger/index.css";
 import "@rspress/core/dist/theme/components/HoverGroup/index.css";
-import { CompactNavigationContext } from "./compact-appearance";
 import "./compact-nav.css";
 
 // Rspress 2.1.3 hard-codes the button names and renders the compact controls
@@ -34,7 +33,7 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
   const { isScreenOpen, toggleScreen, closeScreen } = useNavScreen();
 
   return (
-    <CompactNavigationContext.Provider value={true}>
+    <>
       <div
         className="docs-nav-screen"
         onBlur={(event) => {
@@ -80,7 +79,7 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
         )}
       </div>
       <MediumNav label={label} />
-    </CompactNavigationContext.Provider>
+    </>
   );
 }
 

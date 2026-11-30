@@ -338,6 +338,7 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	if err != nil {
 		return false, err
 	}
+	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	path := "/v0/private-workers/claims/" + url.PathEscape(cl.VendorRequestID)
 	if req.StartTime == nil && req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
 		err := c.Do(ctx, "fail_claim", http.MethodPost, path+"/fail", nil, map[string]string{"message": failMessage(req)}, nil)

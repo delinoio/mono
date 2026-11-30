@@ -631,14 +631,15 @@ const (
 	maxSummaryYear = 9999
 )
 
-// summaryKeySeparator separates the parts of a summary page position.
-// Organization IDs are printable ASCII and never contain it.
+// summaryKeySeparator separates the service and organization ID from the
+// meter. Only a malformed stored meter can contain it.
 const summaryKeySeparator = "\n"
 
 // ListUsageSummary summarizes the usage charged to the billing account in
 // one UTC calendar month by service, organization and meter.
 func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect.Request[accountsv1.ListUsageSummaryRequest]) (*connect.Response[accountsv1.ListUsageSummaryResponse], error) {
 	const rpc = "ListUsageSummary"
+	const invalidPosition = "page_token is not valid for this request"
 	if _, err := callerUserID(ctx); err != nil {
 		return nil, err
 	}
@@ -664,18 +665,45 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 		return nil, err
 	}
 	var after *billing.SummaryKey
+	var checkStoredMeter bool
 	if tok.After != "" {
-		parts := strings.Split(tok.After, summaryKeySeparator)
+		parts := strings.SplitN(tok.After, summaryKeySeparator, 3)
 		if len(parts) != 3 {
-			return nil, invalidArgument("page_token is not valid for this request")
+			return nil, invalidArgument(invalidPosition)
 		}
+		service, ok := billing.ServiceFromKey(parts[0])
+		if !ok {
+			return nil, invalidArgument(invalidPosition)
+		}
+		if _, err := organizationIDField("organization_id", parts[1]); err != nil {
+			return nil, invalidArgument(invalidPosition)
+		}
+		meter, known := billing.MeterFromKey(parts[2])
+		if known {
+			if _, meterService, _ := billing.MeterKey(meter); meterService != service {
+				return nil, invalidArgument(invalidPosition)
+			}
+		}
+		checkStoredMeter = !known
 		after = &billing.SummaryKey{Service: parts[0], OrganizationID: parts[1], Meter: parts[2]}
 	}
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_usage_summary", err)
 	}
 	from := time.Date(int(year), time.Month(month), 1, 0, 0, 0, 0, time.UTC)
-	rows, total, err := billing.UsageSummary(ctx, h.db.Pool, accountID, from, from.AddDate(0, 1, 0), after, size+1)
+	to := from.AddDate(0, 1, 0)
+	if checkStoredMeter {
+		// A legacy row can supply a noncanonical meter in an issued token.
+		// Confirm the exact position within the authorized account and month.
+		found, err := billing.HasUsageSummaryPosition(ctx, h.db.Pool, accountID, from, to, *after)
+		if err != nil {
+			return nil, h.internal(ctx, "list_usage_summary", err)
+		}
+		if !found {
+			return nil, invalidArgument(invalidPosition)
+		}
+	}
+	rows, total, err := billing.UsageSummary(ctx, h.db.Pool, accountID, from, to, after, size+1)
 	if err != nil {
 		return nil, h.internal(ctx, "list_usage_summary", err)
 	}

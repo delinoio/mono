@@ -1037,6 +1037,131 @@ func TestExecRejectedAfterClose(t *testing.T) {
 	}
 }
 
+func TestRelativeGuestPathsUseNativeResolution(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path resolution")
+	}
+	workspace := t.TempDir()
+	front, other := filepath.Join(workspace, "front"), filepath.Join(workspace, "other")
+	for _, dir := range []string{front, filepath.Join(other, "nested")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../other/nested", filepath.Join(front, "link")); err != nil {
+		t.Fatal(err)
+	}
+	frontFile, otherFile := filepath.Join(front, "file"), filepath.Join(other, "file")
+	writeFixtureFile(t, frontFile, "front")
+	writeFixtureFile(t, otherFile, "other")
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, ds := createExecTestSession(t, ctx, s, workspace)
+	org, session := ds.GetOrganizationId(), ds.GetDevSessionId()
+	const relativeDir = "front/link/.."
+	const relativeFile = relativeDir + "/file"
+
+	t.Run("read", func(t *testing.T) {
+		readID := s.newID()
+		for _, tc := range []struct{ id, path, want string }{
+			{readID, relativeFile, "other"},
+			{s.newID(), "front/file", "front"},
+			{s.newID(), otherFile, "other"},
+		} {
+			stream, err := client.ReadDevSessionFile(ctx, listTestRequest(&sandrunv1.ReadDevSessionFileRequest{
+				OrganizationId: org, DevSessionId: session, ReadId: tc.id, Path: tc.path,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			var data strings.Builder
+			for stream.Receive() {
+				data.Write(stream.Msg().GetChunk().GetData())
+			}
+			if err := stream.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if data.String() != tc.want {
+				t.Errorf("read %q = %q, want %q", tc.path, data.String(), tc.want)
+			}
+		}
+		stream, err := client.ReadDevSessionFile(ctx, listTestRequest(&sandrunv1.ReadDevSessionFileRequest{
+			OrganizationId: org, DevSessionId: session, ReadId: readID, Path: otherFile,
+		}))
+		if err == nil {
+			defer stream.Close()
+			if stream.Receive() {
+				t.Fatalf("read with a different path spelling returned an event: %v", stream.Msg())
+			}
+			err = stream.Err()
+		}
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("read with a different path spelling returned %v, want failed_precondition", err)
+		}
+	})
+
+	t.Run("write", func(t *testing.T) {
+		writeID := s.newID()
+		for _, tc := range []struct{ id, path, data, front, other string }{
+			{writeID, relativeFile, "updated other", "front", "updated other"},
+			{s.newID(), "front/file", "updated front", "updated front", "updated other"},
+			{s.newID(), otherFile, "absolute write", "updated front", "absolute write"},
+		} {
+			res, err := client.WriteDevSessionFile(ctx, listTestRequest(&sandrunv1.WriteDevSessionFileRequest{
+				OrganizationId: org, DevSessionId: session, WriteId: tc.id, Path: tc.path,
+				Data: []byte(tc.data), Final: true, Mode: 0o600,
+			}))
+			if err != nil || !res.Msg.GetFinished() {
+				t.Fatalf("write %q returned %v, %v", tc.path, res, err)
+			}
+			requireFixtureFile(t, frontFile, tc.front, 0o600)
+			requireFixtureFile(t, otherFile, tc.other, 0o600)
+		}
+		_, err := client.WriteDevSessionFile(ctx, listTestRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: org, DevSessionId: session, WriteId: writeID, Path: otherFile,
+			Data: []byte("updated other"), Final: true, Mode: 0o600,
+		}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Fatalf("write with a different path spelling returned %v, want invalid_argument", err)
+		}
+		requireFixtureFile(t, otherFile, "absolute write", 0o600)
+	})
+
+	t.Run("exec", func(t *testing.T) {
+		for _, tc := range []struct{ dir, want string }{
+			{relativeDir, other},
+			{"front", front},
+			{other, other},
+			{"", workspace},
+		} {
+			stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+				OrganizationId: org, DevSessionId: session, ExecId: s.newID(),
+				Command: []string{"sh", "-c", "pwd -P"}, WorkingDirectory: tc.dir,
+			}))
+			events := receiveExecEvents(t, stream, err)
+			if len(events) == 0 || !hasExplicitZeroExitCode(events[len(events)-1]) {
+				t.Fatalf("exec in %q returned %v, want a zero exit code", tc.dir, events)
+			}
+			var stdout strings.Builder
+			for _, event := range events {
+				stdout.Write(event.GetStdout().GetData())
+			}
+			want, err := filepath.EvalSymlinks(tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSuffix(stdout.String(), "\n"); got != want {
+				t.Errorf("exec in %q reported %q, want %q", tc.dir, got, want)
+			}
+		}
+	})
+}
+
 func TestCloseAfterExecStartFailure(t *testing.T) {
 	workspace := t.TempDir()
 	s := New()

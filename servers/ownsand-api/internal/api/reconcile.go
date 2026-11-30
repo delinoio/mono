@@ -13,6 +13,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
 // canonicalUUID returns the lowercase canonical text of a valid UUID v7 and
@@ -117,9 +118,9 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 	// canonicalize it before the byte-wise comparison.
 	if compareRevision(epoch, rev.GetCounter(), canonicalUUID(r.Epoch), r.Counter) > 0 {
 		res.applied = true
-		var idle any
-		if e.GetIdleDeadline() != nil {
-			idle = e.GetIdleDeadline().AsTime()
+		var idle, idleRemainder any
+		if deadline := e.GetIdleDeadline(); deadline != nil {
+			idle, idleRemainder = db.SplitTimestamp(deadline.AsTime())
 		}
 		var restore any
 		if e.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED {
@@ -138,15 +139,17 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 				}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET revision_epoch = $2, revision_counter = $3,
-				idle_deadline = COALESCE($4, idle_deadline), restore_path = COALESCE($5, restore_path) WHERE sandbox_id = $1`,
-				r.ID, epoch, int64(rev.GetCounter()), idle, restore); err != nil {
+				idle_deadline = COALESCE($4, idle_deadline), idle_deadline_ns_remainder = COALESCE($5, idle_deadline_ns_remainder),
+				idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($6, restore_path) WHERE sandbox_id = $1`,
+				r.ID, epoch, int64(rev.GetCounter()), idle, idleRemainder, restore); err != nil {
 				return res, err
 			}
 			return res, s.endSandboxTx(ctx, tx, r, e.GetState(), reason, r.deleteActor())
 		}
 		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET agent_state = $2, revision_epoch = $3, revision_counter = $4,
-			idle_deadline = COALESCE($5, idle_deadline), restore_path = COALESCE($6, restore_path) WHERE sandbox_id = $1`,
-			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, restore); err != nil {
+			idle_deadline = COALESCE($5, idle_deadline), idle_deadline_ns_remainder = COALESCE($6, idle_deadline_ns_remainder),
+			idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($7, restore_path) WHERE sandbox_id = $1`,
+			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, idleRemainder, restore); err != nil {
 			return res, err
 		}
 	}

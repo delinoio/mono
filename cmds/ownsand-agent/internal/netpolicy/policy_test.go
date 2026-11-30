@@ -299,6 +299,32 @@ func TestParseIPRouteShow(t *testing.T) {
 	}
 }
 
+func TestParseIPRouteShowKeywordValues(t *testing.T) {
+	t.Parallel()
+	dump := `0.0.0.0/1 dev table proto static scope link
+128.0.0.0/1 dev table scope link metric 10
+203.0.113.0/24 dev dev table table scope link
+198.51.100.0/24 table dev proto static \    nexthop via 192.0.2.7 dev eth0 weight 1 \    nexthop via 192.0.2.8 dev table weight 1
+`
+	routes, err := ParseIPRouteShow(strings.NewReader(dump))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Route{
+		{Prefix: pfx("0.0.0.0/1"), Interface: "table", Table: "main"},
+		{Prefix: pfx("128.0.0.0/1"), Interface: "table", Table: "main"},
+		{Prefix: pfx("203.0.113.0/24"), Interface: "dev", Table: "table"},
+		{Prefix: pfx("198.51.100.0/24"), Interface: "eth0", Table: "dev"},
+	}
+	if !slices.Equal(routes, want) {
+		t.Errorf("routes\n got %v\nwant %v", routes, want)
+	}
+	v4, _ := Blocked(routes, nil)
+	if has(v4, "0.0.0.0/1") || has(v4, "128.0.0.0/1") {
+		t.Error("complementary /1 routes were blocked")
+	}
+}
+
 func TestParseIPRouteShowRejectsBadPrefix(t *testing.T) {
 	for _, line := range []string{"banana dev eth0", "10.0.0.0/33 dev eth0", "2001:db8::/32 dev eth0", "local", ""} {
 		routes, err := ParseIPRouteShow(strings.NewReader(line + "\n"))

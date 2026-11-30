@@ -655,8 +655,29 @@ func appliedAt(t *testing.T, ctx context.Context, d *db.DB, version int64) time.
 // organization and an organization that a legacy writer created after
 // migration 0008, and checks the backfill and that existing rows stay.
 func TestLegacyWriterMigrationBackfill(t *testing.T) {
-	ctx := context.Background()
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, billingStatusMigration-1))
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{name: "database_default"},
+		{name: "lowercase", key: "timezone"},
+		{name: "mixed_case", key: "TimeZone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testLegacyWriterMigrationBackfill(t, tc.key)
+		})
+	}
+}
+
+func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
+	t.Helper()
+	const requestTimeZone = "Pacific/Kiritimati"
+	ctx := t.Context()
+	databaseURL := dbtest.NewURLAtVersion(t, billingStatusMigration-1)
+	if timezoneKey != "" {
+		databaseURL += "&" + timezoneKey + "=" + requestTimeZone
+	}
+	d, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,19 +689,16 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// goose records the application time from now() of the session; the
-	// migration sessions must store it as UTC whatever the database time
-	// zone is.
-	setDatabaseTimeZone(t, ctx, d, "Pacific/Kiritimati")
+	if timezoneKey == "" {
+		setDatabaseTimeZone(t, ctx, d, requestTimeZone)
+	}
 	if err := d.MigrateUpTo(ctx, testenv.Discard(), billingStatusMigration); err != nil {
 		t.Fatal(err)
 	}
 	applied := appliedAt(t, ctx, d, billingStatusMigration)
 	// Migration 0008 started the block of the existing organizations at its
 	// own now(), the time that goose recorded for it.
-	if got := readBilling(t, ctx, d.Pool, old); got.blockedSince == nil || !got.blockedSince.Equal(applied) {
-		t.Fatalf("blocked_since after migration %d = %v, want its recorded application time %v", billingStatusMigration, got.blockedSince, applied)
-	}
+	wantBlocked(t, readBilling(t, ctx, d.Pool, old), applied)
 	// Migration 0008 backfilled the two organizations; one of them links.
 	linkedAt := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
 	if _, err := d.Pool.Exec(ctx, `UPDATE organization_billing SET billing_account_id = '01900000-0000-7000-8000-00000000b111', phase = 1, reason = 0,
@@ -702,10 +720,14 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 	if got := readBilling(t, ctx, d.Pool, legacyNew); got.count != 0 {
 		t.Fatalf("the legacy writer's organization has a status row before migration %d: %+v", legacyWriterMigration, got)
 	}
-	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+	if err := d.MigrateUpTo(ctx, testenv.Discard(), legacyWriterMigration); err != nil {
 		t.Fatal(err)
 	}
-	wantBlocked(t, readBilling(t, ctx, d.Pool, legacyOld), applied)
+	backfilled := readBilling(t, ctx, d.Pool, legacyOld)
+	wantBlocked(t, backfilled, applied)
+	if recorded := appliedAt(t, ctx, d, legacyWriterMigration); !recorded.Equal(backfilled.updateTime) {
+		t.Fatalf("migration %d recorded at %v, want backfill time %v", legacyWriterMigration, recorded, backfilled.updateTime)
+	}
 	wantBlocked(t, readBilling(t, ctx, d.Pool, legacyNew), newCreate)
 	if got := readBilling(t, ctx, d.Pool, old); !reflect.DeepEqual(got, beforeOld) {
 		t.Fatalf("existing unlinked row changed: %+v, was %+v", got, beforeOld)
@@ -717,9 +739,19 @@ func TestLegacyWriterMigrationBackfill(t *testing.T) {
 	if err := d.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM organizations), (SELECT count(*) FROM organization_billing)").Scan(&orgs, &rows); err != nil || orgs != 4 || rows != 4 {
 		t.Fatalf("organizations = %d, status rows = %d, %v, want 4 each", orgs, rows, err)
 	}
-	// The migration is recorded once and the runner accepts the database.
+	// Apply the remaining migrations to the upgraded database.
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
 		t.Fatal(err)
+	}
+	if timezoneKey != "" {
+		d.Pool.Reset()
+		var got string
+		if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != requestTimeZone {
+			t.Errorf("request session time zone = %q, want %q", got, requestTimeZone)
+		}
 	}
 }
 
@@ -1272,5 +1304,63 @@ func TestFlushReceiptMigrationKeepsUsageRows(t *testing.T) {
 	}
 	if _, err := d.Pool.Exec(ctx, insertReceipt); err == nil {
 		t.Fatal("a second receipt with the same batch ID was accepted")
+	}
+}
+
+func TestSandboxTTLMigrationKeepsLegacyDeadlines(t *testing.T) {
+	t.Parallel()
+	const previousVersion = 22
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, previousVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const device = "018f0000-0000-7000-8000-0000000000d2"
+	const before = "018f0000-0000-7000-8000-0000000000e1"
+	const after = "018f0000-0000-7000-8000-0000000000e2"
+	const oldInsert = `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, max_deadline, created_by_kind, created_by_id, create_time)
+		VALUES ($1, $2, $3, 2, 1, 512, 1, 1, 1, 1, 1, 90000, 3600500, 90000000000, 3600500000000, $4, $5, 1, 'alice', $6)`
+	created := time.Date(2026, 11, 29, 0, 0, 0, 123456000, time.UTC)
+	idle, maxDeadline := created.Add(90*time.Second), created.Add(3600500*time.Millisecond)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, created)
+	exec(insertInventoryDevice, device, org, int16(1))
+	exec(oldInsert, before, org, device, idle, maxDeadline, created)
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatal(err)
+	}
+	exec(oldInsert, after, org, device, idle, maxDeadline, created)
+	for _, id := range []string{before, after} {
+		var gotCreated, gotIdle, gotMax time.Time
+		var createdRemainder, idleRemainder, maxRemainder int16
+		if err := d.Pool.QueryRow(ctx, `SELECT create_time, create_time_ns_remainder, idle_deadline, idle_deadline_ns_remainder,
+			max_deadline, max_deadline_ns_remainder FROM sandboxes WHERE sandbox_id = $1`, id).
+			Scan(&gotCreated, &createdRemainder, &gotIdle, &idleRemainder, &gotMax, &maxRemainder); err != nil {
+			t.Fatal(err)
+		}
+		if !gotCreated.Equal(created) || !gotIdle.Equal(idle) || !gotMax.Equal(maxDeadline) ||
+			createdRemainder != 0 || idleRemainder != 0 || maxRemainder != 0 {
+			t.Fatalf("legacy sandbox %s changed its deadlines or gained a nanosecond remainder", id)
+		}
+	}
+
+	exec("UPDATE sandboxes SET idle_deadline_ns_remainder = 777 WHERE sandbox_id = $1", after)
+	// The old writer reports a deadline in the same microsecond. The old
+	// nanosecond remainder must not be attached to that report.
+	exec("UPDATE sandboxes SET idle_deadline = COALESCE($2, idle_deadline) WHERE sandbox_id = $1", after, idle)
+	var idleRemainder int16
+	if err := d.Pool.QueryRow(ctx, "SELECT idle_deadline_ns_remainder FROM sandboxes WHERE sandbox_id = $1", after).Scan(&idleRemainder); err != nil {
+		t.Fatal(err)
+	}
+	if idleRemainder != 0 {
+		t.Fatalf("legacy idle update kept nanosecond remainder %d", idleRemainder)
 	}
 }

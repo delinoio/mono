@@ -299,17 +299,23 @@ describe("create sandbox device select", () => {
     expect(fixture.requests[0]?.labels).toEqual({ team: "recovery" });
   });
 
-  test("keeps a visible device usable when a later page fails", async () => {
-    const fixture = deviceFixture();
-    fixture.failContinuation();
-    const dialog = await openForm(fixture.transport, fixture.queryClient);
-    await within(dialog).findByText("Some devices are not shown yet.");
-    await chooseDevice(dialog, "build-box-1 (Online)");
-    await create(dialog);
-    expect(
-      fixture.requests.map((request) => request.placement?.deviceId),
-    ).toEqual([MOCK_IDS.buildBox]);
-  });
+  // Even with a short first page, the device-option wait can exceed the
+  // default test timeout. Remove this budget if the waits fit the default.
+  test(
+    "keeps a visible device usable when a later page fails",
+    async () => {
+      const fixture = deviceFixture();
+      fixture.failContinuation();
+      const dialog = await openForm(fixture.transport, fixture.queryClient);
+      await within(dialog).findByText("Some devices are not shown yet.");
+      await chooseDevice(dialog, "build-box-1 (Online)");
+      await create(dialog);
+      expect(
+        fixture.requests.map((request) => request.placement?.deviceId),
+      ).toEqual([MOCK_IDS.buildBox]);
+    },
+    DEVICE_OPTION_WAIT_MS + 2 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
 
   test("replays a submitted request with its original device and key after a terminal list error", async () => {
     let hold = true;

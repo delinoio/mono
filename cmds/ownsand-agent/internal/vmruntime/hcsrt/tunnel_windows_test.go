@@ -5,66 +5,54 @@ package hcsrt
 import (
 	"log/slog"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
-// TestRunTunnelJoinsAfterStopVMClearedNetDone stops the VM before the tunnel
-// worker body runs. stopVM clears v.netDone first; the worker must still
-// close the channel that stopVM waits on and must not panic.
 func TestRunTunnelJoinsAfterStopVMClearedNetDone(t *testing.T) {
-	r := &Runtime{logger: slog.Default()}
-	v := &vm{
-		id:       "sandbox-test",
-		exited:   make(chan struct{}),
-		stopping: make(chan struct{}),
-	}
-	done := make(chan struct{})
-	v.mu.Lock()
-	v.netDone = done
-	v.mu.Unlock()
+	t.Parallel()
 
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		r.stopVM(v)
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		r := &Runtime{logger: slog.Default()}
+		done := make(chan struct{})
+		v := &vm{
+			id:       "sandbox-test",
+			exited:   make(chan struct{}),
+			stopping: make(chan struct{}),
+			netDone:  done,
+		}
 
-	// Wait until stopVM has taken the channel and cleared the field.
-	deadline := time.After(5 * time.Second)
-	for {
-		v.mu.Lock()
-		cleared := v.netDone == nil
-		v.mu.Unlock()
-		if cleared {
-			break
+		stopped := make(chan struct{})
+		var stopErr error
+		go func() {
+			defer close(stopped)
+			stopErr = r.stopVM(v)
+		}()
+
+		// Let stopVM reach its join while the tunnel worker is still absent.
+		synctest.Wait()
+		if v.netDone != nil {
+			t.Error("stopVM did not clear netDone")
 		}
 		select {
-		case <-deadline:
-			t.Fatal("stopVM did not clear netDone")
-		case <-time.After(time.Millisecond):
+		case <-stopped:
+			t.Error("stopVM returned before the tunnel worker closed its completion channel")
+		default:
 		}
-	}
 
-	// The worker starts only now, after the teardown began.
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		r.runTunnel(v, nil, nil, done)
-	}()
-
-	select {
-	case <-workerDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("runTunnel did not return after stopVM")
-	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("runTunnel did not close its completion channel")
-	}
-	select {
-	case <-stopped:
-	case <-time.After(stopTimeout + 5*time.Second):
-		t.Fatal("stopVM did not return")
-	}
+		go r.runTunnel(v, nil, nil, done)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Error("runTunnel did not close its completion channel")
+		}
+		select {
+		case <-stopped:
+			if stopErr != nil {
+				t.Errorf("stopVM returned an error: %v", stopErr)
+			}
+		default:
+			t.Error("stopVM did not return after tunnel completion")
+		}
+	})
 }

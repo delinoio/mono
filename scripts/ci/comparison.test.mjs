@@ -135,16 +135,17 @@ on: # Workflow triggers
   schedule:
     - cron: "0 18 * * *"
 
-  # merge_group:
+  # pull_request_target:
   workflow_dispatch:
     inputs:
       base:
         type: string
   push:
     branches: [main]
+  merge_group:
   pull_request:
 jobs:
-  merge_group:
+  pull_request_target:
 `;
   assertWorkflowEvents(workflow);
 });
@@ -152,6 +153,7 @@ jobs:
 test("the trigger check rejects extra, missing, and repeated events", () => {
   const workflow = `on:
   pull_request:
+  merge_group:
   push:
   workflow_dispatch:
   schedule:
@@ -160,9 +162,9 @@ test("the trigger check rejects extra, missing, and repeated events", () => {
   assert.throws(
     () =>
       assertWorkflowEvents(
-        workflow.replace(pullRequest, `${pullRequest}  merge_group:\n`),
+        workflow.replace(pullRequest, `${pullRequest}  pull_request_target:\n`),
       ),
-    { operator: "deepStrictEqual", message: /merge_group/u },
+    { operator: "deepStrictEqual", message: /pull_request_target/u },
   );
   assert.throws(() => assertWorkflowEvents(workflow.replace(pullRequest, "")), {
     operator: "deepStrictEqual",
@@ -254,6 +256,69 @@ test("a pull request checkout must be the test merge commit of the event head", 
       /PR_HEAD must be a nonzero 40-character commit SHA/u,
     );
   }
+});
+
+// Builds a merge queue branch as GitHub creates it: the base branch revision
+// followed by the squashed queued pull requests, the last of which is the
+// entry that the run validates.
+function mergeGroupFixture(t) {
+  const f = fixture(t);
+  const ahead = f.commit("cmds/tool/main.go", "package main\n");
+  const head = f.commit("docs/guide.md");
+  return { ...f, ahead, head };
+}
+
+test("a merge queue run compares the base branch revision of its group", (t) => {
+  const f = mergeGroupFixture(t);
+  const comparison = resolveComparison(
+    { GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup, MERGE_GROUP_BASE: f.fork },
+    f.cwd,
+  );
+  assert.deepEqual(comparison, {
+    base: f.fork,
+    head: f.head,
+    requestedBase: f.fork,
+    baseSource: BaseSource.MergeBase,
+  });
+  // The documentation-only entry also runs the checks of the Go change that
+  // the queued pull request ahead of it adds.
+  assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
+});
+
+test("a merge queue run compares the merge base with a base revision that the group does not contain", (t) => {
+  const f = mergeGroupFixture(t);
+  // The base branch gained a commit after GitHub created the group.
+  f.git("switch", "--quiet", "-c", "newer-base", f.fork);
+  const newerBase = f.commit("crates/tool/src/lib.rs");
+  f.git("switch", "--quiet", "--detach", f.head);
+  const comparison = resolveComparison(
+    {
+      GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup,
+      MERGE_GROUP_BASE: newerBase,
+    },
+    f.cwd,
+  );
+  assert.deepEqual(comparison, {
+    base: f.fork,
+    head: f.head,
+    requestedBase: newerBase,
+    baseSource: BaseSource.MergeBase,
+  });
+  assert.equal(plan(f.cwd, comparison.base, comparison.head).rust, false);
+});
+
+test("a merge queue run rejects an invalid or unknown base revision", (t) => {
+  const f = mergeGroupFixture(t);
+  const env = { GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup };
+  for (const base of [undefined, "", "main", "0".repeat(40), "0".repeat(39)]) {
+    assert.throws(
+      () => resolveComparison({ ...env, MERGE_GROUP_BASE: base }, f.cwd),
+      /MERGE_GROUP_BASE must be a nonzero 40-character commit SHA/u,
+    );
+  }
+  assert.throws(() =>
+    resolveComparison({ ...env, MERGE_GROUP_BASE: "a".repeat(40) }, f.cwd),
+  );
 });
 
 test("a push compares the prior commit", (t) => {
@@ -431,7 +496,7 @@ test("a revision without a common ancestor fails", (t) => {
 
 test("an unsupported event fails", (t) => {
   const f = fixture(t);
-  for (const event of [undefined, "", "pull_request_target", "merge_group"]) {
+  for (const event of [undefined, "", "pull_request_target", "merge_queue"]) {
     assert.throws(
       () => resolveComparison({ GITHUB_EVENT_NAME: event }, f.cwd),
       /Unsupported comparison event/u,

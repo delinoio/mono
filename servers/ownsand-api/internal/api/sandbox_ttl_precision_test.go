@@ -4,32 +4,34 @@ package api_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// TestSandboxTTLKeepsSubMillisecondPrecision creates sandboxes with a TTL
-// below one millisecond and with a fraction of a millisecond. The API
-// accepts every positive duration, so create, get, an idempotent replay and
-// the command that the agent receives must report the same TTL.
+// TestSandboxTTLKeepsSubMillisecondPrecision checks the TTLs and deadlines
+// returned by the API and the maximum deadline sent to the agent.
 func TestSandboxTTLKeepsSubMillisecondPrecision(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name      string
-		idle, max time.Duration
+		name                      string
+		idle, max, creationOffset time.Duration
 	}{
-		{"sub-millisecond idle TTL", 500 * time.Microsecond, time.Hour},
-		{"fractional-millisecond TTLs", 1500*time.Microsecond + 7*time.Nanosecond, 2*time.Hour + 250*time.Microsecond},
-		{"whole-millisecond TTLs", 90 * time.Second, 3 * time.Hour},
-		{"one nanosecond", time.Nanosecond, time.Nanosecond},
-		{"maximum TTL", time.Hour, 7 * 24 * time.Hour},
+		{"sub-millisecond idle TTL", 500 * time.Microsecond, time.Hour, 0},
+		{"fractional-millisecond TTLs", 1500*time.Microsecond + 7*time.Nanosecond, 3*time.Hour + 777*time.Nanosecond, 0},
+		{"whole-millisecond TTLs", 90 * time.Second, 3 * time.Hour, 0},
+		{"one nanosecond", time.Nanosecond, time.Nanosecond, 0},
+		{"nearby deadlines", 100 * time.Nanosecond, 101 * time.Nanosecond, 899 * time.Nanosecond},
+		{"same microsecond", time.Nanosecond, 2 * time.Nanosecond, 123 * time.Nanosecond},
+		{"maximum TTL", time.Hour, 7 * 24 * time.Hour, 321 * time.Nanosecond},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,7 +39,10 @@ func TestSandboxTTLKeepsSubMillisecondPrecision(t *testing.T) {
 			ctx := context.Background()
 			org := env.NewOrg("alice")
 			_, agent := setupAgent(t, env, org, &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 100, VcpuOvercommitPercent: 100})
+			withholdAll(agent)
 			c := org.OwnerClient
+			env.Clock.Advance(tc.creationOffset)
+			wantCreation := env.Clock.Now()
 
 			req := createReq(org.ID)
 			req.IdleTtl, req.MaxTtl = durationpb.New(tc.idle), durationpb.New(tc.max)
@@ -54,6 +59,15 @@ func TestSandboxTTLKeepsSubMillisecondPrecision(t *testing.T) {
 				if got := sb.GetMaxTtl().AsDuration(); got != tc.max {
 					t.Errorf("%s max_ttl = %v, want %v", where, got, tc.max)
 				}
+				if got := sb.GetCreateTime().AsTime(); !got.Equal(wantCreation) {
+					t.Errorf("%s create_time = %v, want %v", where, got, wantCreation)
+				}
+				if got, want := sb.GetIdleDeadline().AsTime(), wantCreation.Add(tc.idle); !got.Equal(want) {
+					t.Errorf("%s idle_deadline = %v, want %v", where, got, want)
+				}
+				if got, want := sb.GetMaxDeadline().AsTime(), wantCreation.Add(tc.max); !got.Equal(want) {
+					t.Errorf("%s max_deadline = %v, want %v", where, got, want)
+				}
 			}
 			wantTTL("create", created.Msg.GetSandbox())
 			wantTTL("get", getSandbox(t, c, org.ID, id))
@@ -68,13 +82,17 @@ func TestSandboxTTLKeepsSubMillisecondPrecision(t *testing.T) {
 			}
 			wantTTL("list", list.Msg.GetSandboxes()[0])
 
-			agent.Eventually("create command", func() bool { return countCreateCommands(agent) >= 1 })
-			for _, cmd := range agent.Commands() {
-				if cc := cmd.GetCreateSandbox(); cc != nil {
-					if cc.GetIdleTtl().AsDuration() != tc.idle || cc.GetMaxTtl().AsDuration() != tc.max {
-						t.Fatalf("command TTLs = %v and %v, want %v and %v", cc.GetIdleTtl().AsDuration(), cc.GetMaxTtl().AsDuration(), tc.idle, tc.max)
-					}
-				}
+			cmd := agent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetCreateSandbox().GetSandboxId() == id
+			}).GetCommand().GetCreateSandbox()
+			if cmd.GetIdleTtl().AsDuration() != tc.idle || cmd.GetMaxTtl().AsDuration() != tc.max {
+				t.Errorf("command TTLs = %v and %v, want %v and %v", cmd.GetIdleTtl().AsDuration(), cmd.GetMaxTtl().AsDuration(), tc.idle, tc.max)
+			}
+			if got := cmd.GetCreateTime().AsTime(); !got.Equal(wantCreation) {
+				t.Errorf("command create_time = %v, want %v", got, wantCreation)
+			}
+			if got, want := cmd.GetMaxDeadline().AsTime(), wantCreation.Add(tc.max); !got.Equal(want) {
+				t.Errorf("command max_deadline = %v, want %v", got, want)
 			}
 		})
 	}
@@ -115,5 +133,76 @@ func TestSandboxTTLOfLegacyRows(t *testing.T) {
 	sb = getSandbox(t, c, org.ID, both)
 	if sb.GetIdleTtl().AsDuration() != 1500007*time.Nanosecond || sb.GetMaxTtl().AsDuration() != 1500007*time.Nanosecond {
 		t.Fatalf("exact row TTLs = %v and %v, want 1.500007ms", sb.GetIdleTtl().AsDuration(), sb.GetMaxTtl().AsDuration())
+	}
+}
+
+func TestSandboxTTLUsesReportedIdleDeadline(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	_, agent := setupAgent(t, env, org, nil)
+	withholdAll(agent)
+	req := createReq(org.ID)
+	req.IdleTtl = durationpb.New(time.Second + 123*time.Nanosecond)
+	resp, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.Msg.GetSandbox().GetSandboxId()
+	initial := env.Clock.Now().Add(req.GetIdleTtl().AsDuration())
+	reported := initial.Add(100 * time.Nanosecond)
+	const running = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	const deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+	for i, step := range []struct {
+		state  ownsandv1.SandboxState
+		report *timestamppb.Timestamp
+		want   time.Time
+	}{
+		{running, nil, initial},
+		{running, timestamppb.New(reported), reported},
+		{deleted, timestamppb.New(reported.Add(time.Nanosecond)), reported.Add(time.Nanosecond)},
+	} {
+		entry := agent.SetSandbox(id, step.state, 0)
+		entry.IdleDeadline = step.report
+		agent.SendUpdate(entry)
+		sequence := uint64(i + 10)
+		agent.Heartbeat(sequence)
+		agent.WaitFor("heartbeat acknowledgement after sandbox update", func(e *ownsandv1.AgentEnvelope) bool {
+			return e.GetHeartbeatAck().GetSequence() == sequence
+		})
+		sb := getSandbox(t, org.OwnerClient, org.ID, id)
+		if sb.GetState() != step.state || !sb.GetIdleDeadline().AsTime().Equal(step.want) {
+			t.Fatalf("update %d: state and idle deadline = %v and %v, want %v and %v", i, sb.GetState(), sb.GetIdleDeadline().AsTime(), step.state, step.want)
+		}
+		if !sb.GetMaxDeadline().AsTime().Equal(resp.Msg.GetSandbox().GetMaxDeadline().AsTime()) {
+			t.Fatalf("update %d changed the maximum deadline", i)
+		}
+	}
+}
+
+func TestSandboxTTLMacOSLineageCutoff(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	dev, _ := macAgent(t, env, org, macModelA)
+	req := macCreateReq(org.ID)
+	req.IdleTtl = durationpb.New(time.Second)
+	req.MaxTtl = durationpb.New(time.Minute + time.Nanosecond)
+	resp, err := org.OwnerClient.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.Msg.GetSandbox().GetSandboxId()
+	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	snapID := plainSnapshot(t, org, id)
+
+	env.Clock.Advance(time.Minute)
+	if _, err := macSnapshotCreate(org, snapID, dev.ID); connect.CodeOf(err) != connect.CodeUnavailable ||
+		!strings.Contains(err.Error(), "uses the macOS machine identifier") {
+		t.Fatalf("create one nanosecond before expiry: %v, want lineage conflict", err)
+	}
+	env.Clock.Advance(time.Nanosecond)
+	if _, err := macSnapshotCreate(org, snapID, dev.ID); err != nil {
+		t.Fatalf("create at expiry: %v", err)
 	}
 }

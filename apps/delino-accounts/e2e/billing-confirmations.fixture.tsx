@@ -73,7 +73,21 @@ const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
 let holdFirstStart = holdStage === "response";
-let paddleEvent: ((event: { name: string }) => void) | undefined;
+let paddleInitializations = 0;
+let paddleEvent:
+  | ((event: {
+      name: string;
+      data?: { transaction_id: string };
+      detail?: string;
+    }) => void)
+  | undefined;
+
+function failCheckout() {
+  paddleEvent?.({
+    name: "checkout.error",
+    detail: "Fixture Paddle error details",
+  });
+}
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
@@ -106,6 +120,8 @@ if (checkout !== undefined) {
         account.subscription.status = SubscriptionStatus.NONE;
     }
   }
+}
+if (checkout !== undefined && holdStage !== "network") {
   const appendChild = document.head.appendChild.bind(document.head);
   document.head.appendChild = function <T extends Node>(node: T): T {
     if (
@@ -140,6 +156,34 @@ function render(userId: string | undefined) {
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
 const topUps: ReturnType<typeof deferNextCall>[] = [];
+function installPaddle(
+  firstLaunch: "loaded" | "deferred" | "error" = "loaded",
+) {
+  Object.assign(window, {
+    PaddleBillingV1: {
+      Environment: { set() {} },
+      Initialize(options: { eventCallback: typeof paddleEvent }) {
+        paddleInitializations++;
+        paddleEvent = options.eventCallback;
+      },
+      Checkout: {
+        open({ transactionId }: { transactionId: string }) {
+          openedTransactions.push(transactionId);
+          const outcome =
+            openedTransactions.length === 1 ? firstLaunch : "loaded";
+          if (outcome === "error") failCheckout();
+          if (outcome === "loaded") {
+            paddleEvent?.({
+              name: "checkout.loaded",
+              data: { transaction_id: transactionId },
+            });
+          }
+        },
+      },
+    },
+  });
+}
+
 const fixture = {
   waitForStartResponse() {
     return responseReady.promise;
@@ -150,21 +194,10 @@ const fixture = {
   async waitForPaddleScript() {
     await scriptReady.promise;
   },
-  async loadPaddle() {
+  installPaddle,
+  async loadPaddle(firstLaunch?: Parameters<typeof installPaddle>[0]) {
     const script = await scriptReady.promise;
-    Object.assign(window, {
-      PaddleBillingV1: {
-        Environment: { set() {} },
-        Initialize(options: { eventCallback: typeof paddleEvent }) {
-          paddleEvent = options.eventCallback;
-        },
-        Checkout: {
-          open({ transactionId }: { transactionId: string }) {
-            openedTransactions.push(transactionId);
-          },
-        },
-      },
-    });
+    installPaddle(firstLaunch);
     script.dispatchEvent(new Event("load"));
   },
   async failPaddle() {
@@ -177,6 +210,10 @@ const fixture = {
       new ConnectError("down", Code.Unavailable),
     );
   },
+  failCheckout,
+  warnCheckout() {
+    paddleEvent?.({ name: "checkout.warning" });
+  },
   closeCheckout() {
     paddleEvent?.({ name: "checkout.closed" });
   },
@@ -186,6 +223,7 @@ const fixture = {
   checkoutState() {
     return {
       openedTransactions,
+      paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,
     };

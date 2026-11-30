@@ -4426,6 +4426,132 @@ describe("integrations", () => {
     await expect(list.getByText("acme-robotics · Active")).toBeVisible();
   });
 
+  async function runnerGroupFocusFixture({
+    app,
+    browser,
+    screen,
+  }: Pick<WebFixtures, "app" | "browser"> & Pick<TestFixtures, "screen">) {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open("/runner-group-fixture.html");
+    const trigger = screen
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics · Active" })
+      .getByRole("button", "Change runner group");
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    await expect(trigger).toBeVisible();
+    await browser.evaluate(() => {
+      const fixture = window.sandrunRunnerGroupFixture;
+      fixture.releaseList = fixture.holdLists();
+      Array.from(document.querySelectorAll("button"))
+        .find((button) => button.textContent === "Change runner group")
+        ?.focus();
+      return null;
+    });
+    await expect(trigger).toBeFocused();
+    await browser.keyboard.press("Enter");
+    const cancel = dialog.getByRole("button", "Cancel");
+    await expect(cancel).toBeFocused();
+    return {
+      trigger,
+      dialog,
+      cancel,
+      picker: dialog.getByRole("combobox", "Runner group"),
+      async releaseList() {
+        await browser.evaluate(async () => {
+          window.sandrunRunnerGroupFixture.releaseList!();
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          return null;
+        });
+      },
+    };
+  }
+
+  test("focuses the runner group picker when the first response arrives and when reopened from cache", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { trigger, dialog, cancel, picker, releaseList } =
+      await runnerGroupFocusFixture({ app, browser, screen });
+    await expect(picker).toBeHidden();
+
+    await releaseList();
+    await expect(picker).toBeFocused();
+    await app.screenshot("runner-group-focus-after-load");
+    await browser.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await waitForDialogExit(browser);
+
+    await browser.keyboard.press("Enter");
+    await expect(picker).toBeFocused();
+    await app.screenshot("runner-group-focus-from-cache");
+  });
+
+  test("keeps focus on Cancel through refreshes that update and remount the runner group picker", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, cancel, picker, releaseList } =
+      await runnerGroupFocusFixture({ app, browser, screen });
+    await releaseList();
+    await expect(picker).toBeFocused();
+    await browser.keyboard.press("Tab");
+    await expect(cancel).toBeFocused();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.holdRefresh()("default-only");
+      return null;
+    });
+    await expect(picker).toBeVisible();
+    await expect(cancel).toBeFocused();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.holdRefresh()("permission-denied");
+      return null;
+    });
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(picker).toBeHidden();
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.holdRefresh()();
+      return null;
+    });
+    await expect(picker).toBeVisible();
+    await browser.evaluate(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+      return null;
+    });
+    await expect(cancel).toBeFocused();
+  });
+
+  for (const closeWith of ["Escape", "Cancel"] as const) {
+    test(`returns focus to the runner group trigger after ${closeWith} during loading`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const { trigger, dialog, cancel, picker, releaseList } =
+        await runnerGroupFocusFixture({ app, browser, screen });
+      await expect(picker).toBeHidden();
+
+      if (closeWith === "Escape") await browser.keyboard.press("Escape");
+      else await cancel.tap();
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await releaseList();
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
+  }
+
   for (const { result, name, nextGroup, nextId } of [
     {
       result: "default-only",

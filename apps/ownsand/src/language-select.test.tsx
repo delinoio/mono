@@ -44,9 +44,13 @@ const korean = {
   greeting: "안녕하세요",
 };
 
-/** A provider with a fake catalog loader: Korean loads, French fails. */
-function testI18n() {
-  return createI18n({
+async function loadTestCatalog(lang: string) {
+  if (lang === "ko") return korean;
+  throw new Error(`no catalog for ${lang}`);
+}
+
+async function renderMenu(load = loadTestCatalog) {
+  const { I18nProvider, useI18n, loadInitialLanguage } = createI18n({
     registry: {
       sourceLang: "en",
       locales: [
@@ -57,22 +61,15 @@ function testI18n() {
     },
     source,
     storageKey: STORAGE_KEY,
-    load: async (lang) => {
-      if (lang === "ko") return korean;
-      throw new Error(`no catalog for ${lang}`);
-    },
+    load,
   });
-}
-
-async function renderMenu() {
-  const { I18nProvider, useI18n, loadInitialLanguage } = testI18n();
   function Harness() {
-    const { lang, locales, setLanguage, t } = useI18n();
+    const { lang, locales, pendingLanguage, setLanguage, t } = useI18n();
     return (
       <>
         <p>{t("greeting")}</p>
         <LanguageMenu
-          lang={lang}
+          lang={pendingLanguage ?? lang}
           locales={locales}
           setLanguage={setLanguage}
           label={t("common.language")}
@@ -124,8 +121,10 @@ describe("language menu", () => {
     expect(document.documentElement.lang).toBe("ko");
   });
 
-  test("keeps the current language and logs when a catalog fails to load", async () => {
+  test("shows retry guidance once and keeps the current language when its replacement fails", async () => {
     const logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    const showError = rs.spyOn(toast, "error").mockImplementation(() => "");
+    localStorage.setItem(STORAGE_KEY, "en");
     await renderMenu();
 
     await choose("Language", "Français");
@@ -136,8 +135,37 @@ describe("language menu", () => {
         expect.objectContaining({ lang: "fr" }),
       ),
     );
+    expect(showError).toHaveBeenCalledExactlyOnceWith(
+      source["language.failed"],
+    );
     expect(screen.getByText("Hello")).toBeTruthy();
-    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(document.documentElement.lang).toBe("en");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("en");
+  });
+
+  test("keeps Korean without a toast when the earlier French catalog fails", async () => {
+    const showError = rs.spyOn(toast, "error").mockImplementation(() => "");
+    let rejectFrench!: (error: Error) => void;
+    let resolveKorean!: (messages: typeof korean) => void;
+    const frenchCatalog = new Promise<typeof korean>((_resolve, reject) => {
+      rejectFrench = reject;
+    });
+    const koreanCatalog = new Promise<typeof korean>((resolve) => {
+      resolveKorean = resolve;
+    });
+    await renderMenu((lang) => (lang === "fr" ? frenchCatalog : koreanCatalog));
+
+    await choose("Language", "Français");
+    await choose("Language", "한국어");
+    await act(async () => resolveKorean(korean));
+    await act(async () =>
+      rejectFrench(new Error("French catalog unavailable")),
+    );
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(screen.getByText("안녕하세요")).toBeTruthy();
+    expect(document.documentElement.lang).toBe("ko");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("ko");
   });
 
   test("lists every registered language by its native label", async () => {

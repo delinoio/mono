@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+func TestQueuedPauseResumeRechecksAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *Manager, string, context.CancelFunc)
+		code   ownsandv1.ErrorCode
+	}{
+		{"removal", func(t *testing.T, m *Manager, _ string, _ context.CancelFunc) {
+			if err := m.fenceSnapshotImports(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		{"cancellation", func(_ *testing.T, _ *Manager, _ string, cancel context.CancelFunc) {
+			cancel()
+		}, ownsandv1.ErrorCode_ERROR_CODE_ABORTED},
+		{"replacement", func(_ *testing.T, m *Manager, id string, _ context.CancelFunc) {
+			m.mu.Lock()
+			m.sandboxes[id] = &sandbox{rec: m.sandboxes[id].rec}
+			m.mu.Unlock()
+		}, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND},
+	} {
+		for _, action := range []string{"pause", "resume"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				e := newEnv(t)
+				id := e.create(time.Hour, time.Hour).GetSandboxId()
+				pause := &ownsandv1.PauseSandboxCommand{SandboxId: id}
+				resume := &ownsandv1.ResumeSandboxCommand{SandboxId: id}
+				if action == "resume" {
+					if _, err := e.m.Pause(t.Context(), pause); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := e.m.StateEntry(id)
+				updates := e.out.count()
+				paused, pauses, resumes := e.rt.vmState(id)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				type result struct {
+					entry *ownsandv1.SandboxStateEntry
+					err   error
+				}
+				done := make(chan result, 1)
+				func() {
+					sb := e.m.sandboxes[id]
+					sb.cmdMu.Lock()
+					defer sb.cmdMu.Unlock()
+					go func() {
+						var entry *ownsandv1.SandboxStateEntry
+						var err error
+						if action == "pause" {
+							entry, err = e.m.Pause(ctx, pause)
+						} else {
+							entry, err = e.m.Resume(ctx, resume)
+						}
+						done <- result{entry, err}
+					}()
+					waitForPauseResumeCommandLock(t)
+					tc.change(t, e.m, id, cancel)
+				}()
+
+				select {
+				case res := <-done:
+					var ce *CommandError
+					if res.entry != nil || !errors.As(res.err, &ce) || ce.Code != tc.code {
+						t.Errorf("queued %s returned %v, %v, want no state and %v", action, res.entry, res.err, tc.code)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("queued command did not finish")
+				}
+				if p, a, r := e.rt.vmState(id); p != paused || a != pauses || r != resumes {
+					t.Error("refused command reached the runtime")
+				}
+				if !proto.Equal(e.m.StateEntry(id), before) || e.out.count() != updates {
+					t.Error("refused command changed or published sandbox state")
+				}
+				agent, err := e.st.LoadAgent()
+				if err != nil || agent.RevisionCounter != before.GetRevision().GetCounter() {
+					t.Errorf("refused command changed the durable revision: %v, %v", agent, err)
+				}
+			})
+		}
+	}
+}
+
+// Wait for the command to finish its lookup and block on cmdMu before changing admission.
+func waitForPauseResumeCommandLock(t *testing.T) {
+	t.Helper()
+	buf := make([]byte, 64<<10)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		n := runtime.Stack(buf, true)
+		if n == len(buf) {
+			buf = make([]byte, len(buf)*2)
+			continue
+		}
+		for trace := range strings.SplitSeq(string(buf[:n]), "\n\n") {
+			header, _, _ := strings.Cut(trace, "\n")
+			if (strings.Contains(header, "sync.Mutex.Lock") || strings.Contains(header, "semacquire")) &&
+				strings.Contains(trace, "(*Manager).pauseResume") {
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("pause or resume did not wait on the sandbox command lock")
+}

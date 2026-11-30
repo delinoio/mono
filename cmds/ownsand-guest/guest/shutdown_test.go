@@ -217,7 +217,7 @@ func requireStagingHandleClosed(t *testing.T, staging *os.File) {
 }
 
 func TestRunWriteShutdownLockHandoff(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (renameFile, shutdownGrace)
+	// Not parallel: the test replaces package-level variables (publishStaging, shutdownGrace)
 	// that other tests read.
 	for _, forced := range []bool{false, true} {
 		name := "within_grace"
@@ -317,14 +317,14 @@ func holdWriteRename(t *testing.T) *writeRenameGate {
 	resume := make(chan struct{})
 	renamed := make(chan struct{})
 	gate := &writeRenameGate{entered: entered, release: sync.OnceFunc(func() { close(resume) })}
-	rename := renameFile
-	renameFile = func(from, to string) error {
+	rename := publishStaging
+	publishStaging = func(e *writeEntry, identity fileIdentity) error {
 		if gate.calls.Add(1) == 1 {
 			close(entered)
 			<-resume
 			defer close(renamed)
 		}
-		return rename(from, to)
+		return rename(e, identity)
 	}
 	t.Cleanup(func() {
 		gate.release()
@@ -333,7 +333,7 @@ func holdWriteRename(t *testing.T) *writeRenameGate {
 			waitClosed(t, renamed)
 		default:
 		}
-		renameFile = rename
+		publishStaging = rename
 	})
 	return gate
 }
@@ -377,7 +377,7 @@ func requireWriteResultAndEOF(t *testing.T, s *stream, f *ownsandv1.DataFrame, i
 	}
 }
 
-func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	target := filepath.Join(t.TempDir(), "target")
 	gate := holdWriteRename(t)
@@ -410,7 +410,7 @@ func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:para
 	requireWriteResultAndEOF(t, s, r.resp.GetFrame(), 1, req)
 }
 
-func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	target := filepath.Join(t.TempDir(), "target")
 	gate := holdWriteRename(t)
@@ -453,7 +453,7 @@ func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:parall
 	requireWriteArtifacts(t, rig.srv, req, false)
 }
 
-func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	h := &harness{t: t, srv: rig.srv, client: rig.client, clock: rig.clock}
 	idle := writePartialTo(t, h, filepath.Join(t.TempDir(), "idle"))
@@ -478,32 +478,25 @@ func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralle
 	requireWriteArtifacts(t, rig.srv, req, false)
 }
 
-func TestWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
+func TestPeriodicWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
+	target := filepath.Join(t.TempDir(), "f")
+	h := newHarness(t, func(cfg *Config) { cfg.SweepInterval = 10 * time.Millisecond })
 	dir := h.srv.cfg.StateDir
-	target, req := startPartialWrite(t, h)
+	req := writePartialTo(t, h, target)
 	staging := tempPath(target, req.GetWriteId())
 	record := h.srv.writes.recordPath(req.GetWriteId())
-	h.clock.Advance(time.Hour)
 
 	entered := make(chan struct{})
 	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
 	h.srv.writes.removeFile = func(path string) error {
 		close(entered)
 		<-resume
 		return os.Remove(path)
 	}
-	swept := make(chan struct{})
-	go func() {
-		defer close(swept)
-		h.srv.Sweep()
-	}()
-	release := sync.OnceFunc(func() { close(resume) })
-	t.Cleanup(func() {
-		release()
-		waitClosed(t, swept)
-	})
+	h.clock.Advance(time.Hour)
 	waitStarted(t, entered)
 
 	closed := make(chan struct{})
@@ -518,16 +511,16 @@ func TestWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	waitClosed(t, closed)
 	requireStateDirBusy(t, dir)
 	release()
-	waitClosed(t, swept)
+	replacement := openReplacement(t, Config{StateDir: dir}, 10*time.Second)
 
 	for _, path := range []string{staging, record} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expired staging file or recovery record %s: %v", path, err)
 		}
 	}
-	replacement := openReplacement(t, Config{StateDir: dir}, 0)
 	h.srv.Close()
 	requireStateDirBusy(t, replacement.cfg.StateDir)
+	t.Log("shutdown kept the state directory locked until the periodic write sweep finished")
 }
 
 func TestWriteCloseRejectsNewWork(t *testing.T) {

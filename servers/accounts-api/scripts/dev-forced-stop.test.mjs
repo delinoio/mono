@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +27,7 @@ import test from "node:test";
 const skip = process.platform === "win32";
 const launcher = fileURLToPath(new URL("./dev.mjs", import.meta.url));
 const SignalEvent = "accounts_api_dev_signal";
+const MaxPid = 0x7fff_ffff;
 const Timeout = 60_000;
 // Stays below Timeout so that the diagnostic of waitFor is printed before the
 // runner reports a bare timeout.
@@ -180,8 +182,13 @@ if [ "$FAKE_PHASE" = build ]; then
   echo "$$" > "$MARKER_DIR/go.pid.tmp" &&
     mv "$MARKER_DIR/go.pid.tmp" "$MARKER_DIR/go.pid" || exit 1
   sleep 300 &
-  echo "$!" > "$MARKER_DIR/descendant.pid.tmp" &&
+  echo "$!" > "$MARKER_DIR/descendant.pid.tmp" || exit 1
+  if [ -n "$FAKE_HOLD_DESCENDANT_PID" ]; then
+    # Let the test publish the PID after checking readiness.
+    touch "$MARKER_DIR/descendant-pid-written" || exit 1
+  else
     mv "$MARKER_DIR/descendant.pid.tmp" "$MARKER_DIR/descendant.pid" || exit 1
+  fi
   wait
   exit 0
 fi
@@ -378,19 +385,36 @@ async function waitServer(run) {
   return server;
 }
 
-const readPid = (file) => Number(readFileSync(file, "utf8").trim());
+function readPid(file) {
+  let value;
+  try {
+    value = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  if (!/^[1-9]\d*$/.test(value)) return null;
+  const pid = Number(value);
+  return pid <= MaxPid ? pid : null;
+}
 
 // Waits for the fake build and records its pid, its descendant and its
 // supervisor.
 async function waitBuild(run) {
-  const go = join(run.markerDir, "go.pid");
-  const descendant = join(run.markerDir, "descendant.pid");
+  const goMarker = join(run.markerDir, "go.pid");
+  const descendantMarker = join(run.markerDir, "descendant.pid");
+  let pids;
   await waitFor(
     run,
-    () => existsSync(go) && existsSync(descendant),
+    () => {
+      const go = readPid(goMarker);
+      const descendant = readPid(descendantMarker);
+      if (go === null || descendant === null) return false;
+      pids = { go, descendant };
+      return true;
+    },
     "the build",
   );
-  const pids = { go: readPid(go), descendant: readPid(descendant) };
   for (const pid of Object.values(pids)) run.pids.add(pid);
   run.supervisor = parentOf(pids.go);
   run.pids.add(run.supervisor);
@@ -471,7 +495,11 @@ for (const [phase, label] of [
     { skip, timeout: Timeout },
     async (t) => {
       const run = startLauncher(t, {
-        env: { FAKE_PHASE: phase, FAKE_MODE: "child" },
+        env: {
+          FAKE_PHASE: phase,
+          FAKE_MODE: "child",
+          FAKE_HOLD_DESCENDANT_PID: phase === "build" ? "1" : "",
+        },
       });
       let all;
       if (phase === "server") {
@@ -484,7 +512,35 @@ for (const [phase, label] of [
         assertSupervised(run, server.pid);
         all = [server.pid, server.descendant, run.supervisor];
       } else {
-        const build = await waitBuild(run);
+        const marker = join(run.markerDir, "descendant.pid");
+        const stagedMarker = `${marker}.tmp`;
+        await waitFor(
+          run,
+          () => existsSync(join(run.markerDir, "descendant-pid-written")),
+          "the descendant to write its temporary PID marker",
+        );
+        const expected = {
+          go: Number(readFileSync(join(run.markerDir, "go.pid"), "utf8")),
+          descendant: Number(readFileSync(stagedMarker, "utf8")),
+        };
+        const readiness = waitBuild(run);
+        for (const value of [
+          null,
+          "",
+          "0",
+          `0x${expected.descendant.toString(16)}`,
+        ]) {
+          if (value !== null) writeFileSync(marker, value);
+          assert.equal(
+            await Promise.race([readiness, pause(75)]),
+            undefined,
+            `build became ready with PID marker ${JSON.stringify(value)}`,
+          );
+          assert.equal(run.pids.size, 0);
+        }
+        renameSync(stagedMarker, marker);
+        const build = await readiness;
+        assert.deepEqual(build, expected);
         assert.equal(parentOf(run.supervisor), run.child.pid);
         all = [build.go, build.descendant, run.supervisor];
       }

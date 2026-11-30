@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build unix
+
+package guest
+
+import (
+	"errors"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+func publishWriteFile(e *writeEntry, identity fileIdentity) error {
+	if e.reservation == nil {
+		return errUnverifiedStaging
+	}
+
+	dir, target := splitTarget(e.target)
+	_, staging := splitTarget(e.tmp)
+	_, reservation := splitTarget(e.reservation.Dir)
+	parent, err := unix.Open(dir, writeParentAccess|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return stagingLookupError(err)
+	}
+	defer unix.Close(parent)
+
+	// The parent can be writable by other users. Pin the private reservation
+	// and verify it before using a name inside it as the source of the rename.
+	private, err := unix.Openat(parent, reservation, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return stagingLookupError(err)
+	}
+	defer unix.Close(private)
+	var info unix.Stat_t
+	if err := unix.Fstat(private, &info); err != nil {
+		return err
+	}
+	if !matchesWriteIdentity(&info, e.reservation.Identity) ||
+		info.Uid != uint32(os.Geteuid()) || info.Mode&0o077 != 0 {
+		return errUnverifiedStaging
+	}
+	if err := verifyWriteReservationACL(private); err != nil {
+		return err
+	}
+
+	if err := verifyWriteLink(private, writeSeedName, identity); err != nil {
+		return err
+	}
+	// Keep the seed until cleanup. It pins the identity even if the helper
+	// stops after the rename and leaves the public staging name behind.
+	if err := unix.Linkat(private, writeSeedName, private, writePublishName, 0); err != nil && !errors.Is(err, unix.EEXIST) {
+		return stagingLookupError(err)
+	}
+	if err := verifyWriteLink(private, writePublishName, identity); err != nil {
+		return err
+	}
+	if err := verifyWriteLink(parent, staging, identity); err != nil {
+		return err
+	}
+	if err := unix.Renameat(private, writePublishName, parent, target); err != nil {
+		return err
+	}
+	// POSIX can leave both names intact when the destination already names
+	// this inode. In that case the staging name could alias the destination.
+	e.recordOnly = !errors.Is(unix.Fstatat(private, writePublishName, &info, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
+	return nil
+}
+
+func verifyWriteLink(dir int, name string, identity fileIdentity) error {
+	var info unix.Stat_t
+	if err := unix.Fstatat(dir, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return stagingLookupError(err)
+	}
+	if info.Mode&unix.S_IFMT != unix.S_IFREG || !matchesWriteIdentity(&info, identity) {
+		return errUnverifiedStaging
+	}
+	return nil
+}
+
+func matchesWriteIdentity(info *unix.Stat_t, identity fileIdentity) bool {
+	return uint64(info.Dev) == identity.Device && uint64(info.Ino) == identity.Index //nolint:unconvert // field types differ between Unix systems
+}
+
+func stagingLookupError(err error) error {
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return errUnverifiedStaging
+	}
+	return err
+}

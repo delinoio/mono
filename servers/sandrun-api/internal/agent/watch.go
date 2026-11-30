@@ -18,6 +18,8 @@ type Watch struct {
 	h  *Hub
 	v  Vendor
 	In integration.Integration
+	// OwnSandLinkID is the dispatchable link selected for this watcher.
+	OwnSandLinkID string
 	// Logger has the organization, integration and vendor attributes.
 	Logger *slog.Logger
 
@@ -35,14 +37,13 @@ func (w *Watch) Credential(ctx context.Context, cred sandrunv1.AgentCredential) 
 // repeated event of the same entry creates nothing. Errors are logged by
 // the caller; the next list retries the entry.
 func (w *Watch) Admit(ctx context.Context, d Demand) error {
-	return w.h.admit(ctx, w.leaseContext, w.v, w.In, d)
+	return w.h.admit(ctx, w.leaseContext, w.v, w.In, w.OwnSandLinkID, d)
 }
 
-// Lost reports that another worker holds a vendor request or that it left
-// the vendor queue: a QUEUED SandRun request of it ends with CANCELED and
-// CANCELED_BY_SOURCE.
-func (w *Watch) Lost(ctx context.Context, vendorRequestID string) error {
-	return w.h.lost(ctx, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
+// Lost confirms loss of the observed claim before settling it. A QUEUED
+// request ends with CANCELED and CANCELED_BY_SOURCE.
+func (w *Watch) Lost(ctx context.Context, claim *Claim, confirm func(context.Context) (bool, error)) error {
+	return w.h.lost(ctx, claim, confirm)
 }
 
 // Claim returns the newest claim of a vendor request and its request, or
@@ -126,13 +127,14 @@ func stopWatchers(watchers []*watcher) {
 // desired is one integration that needs a watcher.
 type desired struct {
 	in      integration.Integration
+	linkID  string
 	version string
 }
 
 // desiredWatchers returns the integrations of registered vendors whose
 // organization has an ACTIVE OwnSand link that is not being removed and a
-// runner profile that names the integration. The version changes when the
-// settings or a credential change, so the watcher restarts with them.
+// runner profile that names the integration. The watcher restarts when the
+// link, settings, or credentials change.
 func (h *Hub) desiredWatchers(ctx context.Context) (map[string]desired, error) {
 	vendors := make([]int16, 0, len(h.vendors))
 	for v, impl := range h.vendors {
@@ -141,10 +143,12 @@ func (h *Hub) desiredWatchers(ctx context.Context) (map[string]desired, error) {
 		}
 	}
 	rows, err := h.svc.DB.Pool.Query(ctx, `SELECT i.agent_integration_id::text, i.organization_id::text, i.vendor, i.name, i.pool_name, i.outpost_name,
-		i.create_time, i.update_time, COALESCE((SELECT max(c.set_time) FROM agent_integration_credentials c WHERE c.agent_integration_id = i.agent_integration_id), i.create_time)
+		i.create_time, i.update_time, COALESCE((SELECT max(c.set_time) FROM agent_integration_credentials c WHERE c.agent_integration_id = i.agent_integration_id), i.create_time),
+		l.ownsand_link_id::text
 		FROM agent_integrations i JOIN ownsand_links l ON l.organization_id = i.organization_id
-		WHERE l.state = 1 AND NOT l.removing AND i.vendor = ANY($1)
-		AND EXISTS (SELECT 1 FROM runner_profiles p WHERE p.organization_id = i.organization_id AND p.agent_integration_id = i.agent_integration_id)`, vendors)
+		WHERE l.state = $2 AND NOT l.removing AND i.vendor = ANY($1)
+		AND EXISTS (SELECT 1 FROM runner_profiles p WHERE p.organization_id = i.organization_id AND p.agent_integration_id = i.agent_integration_id)`,
+		vendors, int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE))
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +158,12 @@ func (h *Hub) desiredWatchers(ctx context.Context) (map[string]desired, error) {
 		var in integration.Integration
 		var vendor int16
 		var credTime time.Time
-		if err := rows.Scan(&in.ID, &in.OrganizationID, &vendor, &in.Name, &in.PoolName, &in.OutpostName, &in.CreateTime, &in.UpdateTime, &credTime); err != nil {
+		var linkID string
+		if err := rows.Scan(&in.ID, &in.OrganizationID, &vendor, &in.Name, &in.PoolName, &in.OutpostName, &in.CreateTime, &in.UpdateTime, &credTime, &linkID); err != nil {
 			return nil, err
 		}
 		in.Vendor = sandrunv1.AgentVendor(vendor)
-		out[in.ID] = desired{in: in, version: in.UpdateTime.UTC().Format(time.RFC3339Nano) + "/" + credTime.UTC().Format(time.RFC3339Nano)}
+		out[in.ID] = desired{in: in, linkID: linkID, version: linkID + "/" + in.UpdateTime.UTC().Format(time.RFC3339Nano) + "/" + credTime.UTC().Format(time.RFC3339Nano)}
 	}
 	return out, rows.Err()
 }
@@ -236,15 +241,16 @@ func (h *Hub) syncWatchers(ctx context.Context) {
 		h.mu.Unlock()
 		go func() {
 			defer h.finishWatcher(w)
-			h.watch(wctx, ctx, v, d.in)
+			h.watch(wctx, ctx, v, d)
 		}()
 	}
 }
 
-func (h *Hub) watch(ctx, leaseContext context.Context, v Vendor, in integration.Integration) {
+func (h *Hub) watch(ctx, leaseContext context.Context, v Vendor, d desired) {
+	in := d.in
 	log := h.log.With(slog.String("organization_id", in.OrganizationID), slog.String("agent_integration_id", in.ID), slog.String("vendor", VendorLabel(in.Vendor)))
 	log.InfoContext(ctx, "vendor_watch_started")
-	v.Watch(ctx, &Watch{h: h, v: v, leaseContext: leaseContext, In: in, Logger: log})
+	v.Watch(ctx, &Watch{h: h, v: v, leaseContext: leaseContext, In: in, Logger: log, OwnSandLinkID: d.linkID})
 }
 
 // Run reconnects an integration's watch sessions until ctx ends. A nil

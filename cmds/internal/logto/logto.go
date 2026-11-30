@@ -245,9 +245,16 @@ func (c Config) post(ctx context.Context, path string, form url.Values, out any)
 		return fmt.Errorf("logto: %s: %w", path, err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	const maxResponseBytes = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("logto: %s: %w", path, err)
+	}
+	if len(body) > maxResponseBytes {
+		if res.StatusCode/100 != 2 {
+			return &Error{Status: res.StatusCode}
+		}
+		return fmt.Errorf("logto: %s: invalid response", path)
 	}
 	if res.StatusCode/100 != 2 {
 		return oauthError(res.StatusCode, body)

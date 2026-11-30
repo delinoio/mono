@@ -747,7 +747,23 @@ func startHelper(t *testing.T, bin, dir, id string) *exec.Cmd {
 			t.Errorf("helper %d was not reaped within 10s of the kill", cmd.Process.Pid)
 		}
 	})
-	return cmd
+
+	// The child can still have an empty /proc cmdline when cmd.Start returns.
+	const readyTimeout = 5 * time.Second
+	deadline := time.Now().Add(readyTimeout)
+	procs := newLinuxProcs()
+	pid := cmd.Process.Pid
+	for {
+		args, err := procs.cmdline(pid)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("helper %d did not show sandbox ID %q within %s (last cmdline %q, read error %v)", pid, id, readyTimeout, args, err)
+		}
+		if err == nil && cmdlineHasID(args, id) {
+			return cmd
+		}
+		time.Sleep(min(5*time.Millisecond, remaining))
+	}
 }
 
 func processAlive(pid int) bool {

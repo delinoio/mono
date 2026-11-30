@@ -99,7 +99,8 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
-	// runtimeStateUncertain prevents a failed undo from confirming the old record.
+	// runtimeStateUncertain prevents an unconfirmed transition or a failed
+	// undo from confirming the old record.
 	runtimeStateUncertain bool
 	// snapshotPausedVM owns a runtime-confirmed pause until the new record
 	// is saved. The visible record keeps its previous state and revision.
@@ -174,9 +175,9 @@ type Manager struct {
 	// nothing clears it, because the removal notice is final (a failed
 	// removal retries in the same process or after a restart that sets the
 	// fence again). While it is set, fresh creates, ordinary deletes,
-	// periodic sandbox ends, snapshot captures and snapshot imports cannot
-	// start. imports counts the imports that passed BeginSnapshotImport and
-	// have yet to end.
+	// periodic sandbox ends, pauses, resumes, snapshot captures and snapshot
+	// imports cannot start. imports counts the imports that passed
+	// BeginSnapshotImport and have yet to end.
 	// importsDrained is closed and cleared when the count reaches zero
 	// while RemoveAll waits for it.
 	removing       bool
@@ -608,36 +609,26 @@ func (m *Manager) Busy() bool {
 	return false
 }
 
-// stricter returns the per-field minimum of two limit sets.
-func stricter(a, b *ownsandv1.DeviceLimits) *ownsandv1.DeviceLimits {
-	switch {
-	case a == nil:
-		return b
-	case b == nil:
-		return a
-	}
-	return &ownsandv1.DeviceLimits{
-		VcpuCount:             min(a.GetVcpuCount(), b.GetVcpuCount()),
-		MemoryMib:             min(a.GetMemoryMib(), b.GetMemoryMib()),
-		DiskGib:               min(a.GetDiskGib(), b.GetDiskGib()),
-		VcpuOvercommitPercent: min(a.GetVcpuOvercommitPercent(), b.GetVcpuOvercommitPercent()),
-	}
-}
-
 // checkLimitsLocked checks a create against the stricter of the command's
 // limits and the last configuration, as a second check after the
 // scheduler.
 func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
-	l := stricter(cmd.GetLimits(), m.limits)
-	res := cmd.GetResources()
-	if l == nil {
+	commandLimits, currentLimits := cmd.GetLimits(), m.limits
+	if commandLimits == nil {
+		commandLimits = currentLimits
+	}
+	if commandLimits == nil {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device limits are unknown")
 	}
-	if res.GetVcpuCount() > l.GetVcpuCount() {
+	if currentLimits == nil {
+		currentLimits = commandLimits
+	}
+	res := cmd.GetResources()
+	if res.GetVcpuCount() > min(commandLimits.GetVcpuCount(), currentLimits.GetVcpuCount()) {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox vCPU count exceeds the device vCPU limit")
 	}
 	kind := m.rt.Kind()
-	remainingMemory := uint64(max(0, l.GetMemoryMib()))
+	remainingMemory := uint64(max(0, min(commandLimits.GetMemoryMib(), currentLimits.GetMemoryMib())))
 	var vcpu, disk int64
 	macos := 0
 	for _, sb := range m.sandboxes {
@@ -653,12 +644,13 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 			macos++
 		}
 	}
+	aggregateVCPULimit := min(validate.EffectiveVCPULimit(commandLimits), validate.EffectiveVCPULimit(currentLimits))
 	switch {
-	case vcpu+int64(res.GetVcpuCount()) > validate.EffectiveVCPULimit(l):
+	case vcpu+int64(res.GetVcpuCount()) > aggregateVCPULimit:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device vCPU limit reached")
 	case vmruntime.EffectiveMemoryMiB(kind, res.GetMemoryMib()) > remainingMemory:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device memory limit reached")
-	case disk+res.GetDiskGib() > l.GetDiskGib():
+	case disk+res.GetDiskGib() > min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib()):
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device disk limit reached")
 	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && macos >= MaxMacOSGuests:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")
@@ -1267,7 +1259,20 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	if !pause {
 		from, to = to, from
 	}
+	// Removal waits on cmdMu for any command admitted before its fence.
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox command was canceled: %v", err)
+	}
+	if m.removing {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
+	}
+	if m.sandboxes[id] != sb {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "sandbox is unknown on this device")
+	}
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
 	uncertain := sb.runtimeStateUncertain
 	switch {
@@ -1295,16 +1300,21 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		// The old entry cannot describe the runtime if this attempt also fails.
 		entry = nil
 	}
+	move, verb := m.rt.Resume, "resumed"
 	if pause {
-		if err := m.rt.Pause(ctx, vm); err != nil {
-			m.logger.Error("pause failed", "sandbox_id", id, "error", err)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be paused")
+		move, verb = m.rt.Pause, "paused"
+	}
+	if err := move(ctx, vm); err != nil {
+		m.logger.Error("sandbox state change failed", "sandbox_id", id, "target_state", to.String(), "error", err)
+		if errors.Is(err, vmruntime.ErrStateUncertain) {
+			m.mu.Lock()
+			sb.runtimeStateUncertain = true
+			m.mu.Unlock()
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
 		}
-	} else {
-		if err := m.rt.Resume(ctx, vm); err != nil {
-			m.logger.Error("resume failed", "sandbox_id", id, "error", err)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be resumed")
-		}
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "sandbox could not be %s", verb)
+	}
+	if !pause {
 		clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := guest.SetClock(clockCtx, m.now()); err != nil {
 			m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)

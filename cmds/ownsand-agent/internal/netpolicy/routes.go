@@ -105,11 +105,13 @@ func ParseIPRouteShow(r io.Reader) ([]Route, error) {
 		for i := 1; i+1 < len(f); i++ {
 			switch f[i] {
 			case "dev":
+				i++
 				if route.Interface == "" {
-					route.Interface = f[i+1]
+					route.Interface = f[i]
 				}
 			case "table":
-				route.Table = f[i+1]
+				i++
+				route.Table = f[i]
 			}
 		}
 		out = append(out, route)

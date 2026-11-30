@@ -92,14 +92,15 @@ type Env struct {
 
 // exitError ends a run with a status and an optional message.
 type exitError struct {
-	code int
-	msg  string
+	code  int
+	msg   string
+	usage bool
 }
 
 func (e *exitError) Error() string { return e.msg }
 
 func usageErr(format string, args ...any) error {
-	return &exitError{code: ExitUsage, msg: fmt.Sprintf(format, args...)}
+	return &exitError{code: ExitUsage, usage: true, msg: fmt.Sprintf(format, args...)}
 }
 
 // globals are the flags that every command accepts.
@@ -165,13 +166,13 @@ func Run(ctx context.Context, env Env) int {
 	var ee *exitError
 	if errors.As(err, &ee) {
 		if ee.msg != "" {
-			if ee.code == ExitUsage {
+			if ee.usage {
 				// Parsing may have accepted --no-color before it failed.
 				a.color = a.colorEnabled()
 			}
 			a.errorf("%s", ee.msg)
 		}
-		if ee.code == ExitUsage {
+		if ee.usage {
 			fmt.Fprintln(a.env.Stderr, "Run 'sandrun help' for usage.")
 		}
 		return ee.code
@@ -341,7 +342,7 @@ func (a *app) run(ctx context.Context, args []string) error {
 	}
 	if len(rest) == 0 {
 		_ = a.usage(a.env.Stderr)
-		return &exitError{code: ExitUsage}
+		return &exitError{code: ExitUsage, usage: true}
 	}
 	group := rest[0]
 	switch group {

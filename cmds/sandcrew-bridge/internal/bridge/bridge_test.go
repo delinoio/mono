@@ -1214,6 +1214,54 @@ func TestClosedAgentStdoutStopsPromptAdmission(t *testing.T) {
 	h.checkLog()
 }
 
+func TestClosedAgentStdinStopsPromptAdmission(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.killDelay = 100 * time.Millisecond
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("close stdin"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("queued before stdin closed"))
+	h.waitAccepted(idle, queued)
+	close(h.agent.release)
+
+	h.waitFor(idle, "ACP transport error", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
+	})
+	laterID := h.write(prompt("after stdin write failed"))
+	if code := h.wait(); code != ExitAgentExited {
+		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
+	}
+	events := h.events()
+	var failures, exits, turnEnds int
+	for _, e := range events {
+		if e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			failures++
+		}
+		if e.GetAgentExited() != nil {
+			exits++
+		}
+		if e.GetTurnEnded() != nil {
+			turnEnds++
+		}
+		if e.GetInputAccepted().GetInputId() == laterID {
+			t.Fatal("the bridge accepted a prompt after the write failed")
+		}
+		if e.GetUserMessageChunk().GetContent().GetText() == "queued before stdin closed" {
+			t.Fatal("the bridge started a queued turn after the write failed")
+		}
+	}
+	if failures != 1 || exits != 1 || turnEnds != 1 || events[len(events)-1].GetAgentExited().GetSignal() != "killed" {
+		t.Fatalf("expected one protocol error, one ended turn, and one terminal exit: %v", kinds(events))
+	}
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{laterID + ".json"}) {
+		t.Fatalf("inbox files = %v, want only the unaccepted prompt", files)
+	}
+	h.checkLog()
+}
+
 func TestAgentExitEndsTheBridge(t *testing.T) {
 	t.Parallel()
 
