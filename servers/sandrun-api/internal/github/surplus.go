@@ -130,13 +130,19 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	const key = surplusCheckKey + " AND generation = $3"
 	args := []any{check.installationID, check.profileID, check.generation}
 	query := "DELETE FROM github_surplus_checks" + key
+	var querier db.Querier = conn
 	if !complete {
 		// Move a failing pool past other due pools so it cannot monopolize
 		// the batch. A new completion makes the check due immediately.
 		query = "UPDATE github_surplus_checks SET check_after = now() + $4::bigint * interval '1 microsecond'" + key
 		args = append(args, l.timing.SurplusInterval.Microseconds())
+		if conn.IsClosed() {
+			// A claim timeout can close the dedicated session. The retry
+			// only updates the due time of the matching generation.
+			querier = l.svc.DB.Pool
+		}
 	}
-	if _, err := conn.Exec(ctx, query, args...); err != nil {
+	if _, err := querier.Exec(ctx, query, args...); err != nil {
 		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
 	}
 }

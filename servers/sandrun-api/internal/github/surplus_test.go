@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -398,6 +399,94 @@ func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 		t.Fatalf("new generation was not acknowledged: %q", got)
 	}
 }
+
+func TestSurplusReschedulesAfterClaimConnectionCloses(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = surplusClaimDisconnect{}
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	installationID := w.link(t, 501, "acme").GetInstallationId()
+	pool := w.env.DB.Pool
+	var before time.Time
+	if err := pool.QueryRow(t.Context(), "SELECT now()").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	oldDue, healthyDue := before.Add(-time.Hour), before.Add(-time.Minute)
+	const batchSize = 16
+	var affectedProfiles []string
+	for i := range batchSize + 1 {
+		profileID := w.createProfile(t, ghProfile(fmt.Sprintf("linux-%d", i), 0))
+		affectedProfiles = append(affectedProfiles, profileID)
+		due := oldDue
+		if i == batchSize {
+			due = healthyDue
+		}
+		if _, err := pool.Exec(t.Context(), `INSERT INTO github_surplus_checks
+			(installation_id, runner_profile_id, organization_id, generation, check_after)
+			VALUES ($1, $2, $3, $4, $5)`, installationID, profileID, w.org.ID, api.NewID(), due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacedProfile, healthyProfile := affectedProfiles[0], affectedProfiles[batchSize]
+	newGeneration, newDue := api.NewID(), oldDue.Add(time.Second)
+	disconnected := 0
+	ctx := context.WithValue(t.Context(), surplusClaimDisconnect{}, func(conn *pgx.Conn, profileID string) {
+		// Simulate the driver discarding the session during the claim transaction.
+		if err := conn.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		disconnected++
+		if profileID == replacedProfile {
+			if _, err := pool.Exec(t.Context(), `UPDATE github_surplus_checks SET generation = $2, check_after = $3
+				WHERE runner_profile_id = $1`, profileID, newGeneration, newDue); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	w.l.GitHub.CheckSurplusOnce(ctx)
+	if disconnected != batchSize {
+		t.Fatalf("closed %d claim connections, want %d", disconnected, batchSize)
+	}
+	var delayed int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM github_surplus_checks WHERE check_after > $1", before).Scan(&delayed); err != nil {
+		t.Fatal(err)
+	}
+	if delayed != batchSize-1 {
+		t.Fatalf("delayed %d checks after closing claim connections, want %d", delayed, batchSize-1)
+	}
+	var generation string
+	var due time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT generation::text, check_after FROM github_surplus_checks
+		WHERE runner_profile_id = $1`, replacedProfile).Scan(&generation, &due); err != nil {
+		t.Fatal(err)
+	}
+	if generation != newGeneration || !due.Equal(newDue) {
+		t.Fatalf("replacement generation and due time = %s, %s, want %s, %s", generation, due, newGeneration, newDue)
+	}
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if err := pool.QueryRow(t.Context(), `SELECT generation FROM github_surplus_checks
+		WHERE runner_profile_id = $1`, healthyProfile).Scan(&generation); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("healthy check was not acknowledged on the next scan: %v", err)
+	}
+}
+
+type surplusClaimDisconnect struct{}
+
+func (surplusClaimDisconnect) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if disconnect, ok := ctx.Value(surplusClaimDisconnect{}).(func(*pgx.Conn, string)); ok && strings.Contains(q.SQL, "COALESCE(claimed_runner_id::text") {
+		disconnect(conn, q.Args[1].(string))
+	}
+	return ctx
+}
+
+func (surplusClaimDisconnect) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	t.Parallel()
