@@ -252,6 +252,7 @@ func TestStartScriptWindows(t *testing.T) {
 		`$env:CURSOR_AGENT_WORKER_ID = 'sandrun-1'`,
 		`$env:SANDRUN_TEST_LABEL = 'O’’Brien'`,
 		`& 'agent' 'worker' '--pool' 'it''s' '--worker-dir' $env:USERPROFILE '--base' ($env:USERPROFILE + '\w') 'Bob’’s pool' 'start' *>> 'C:\ProgramData\sandrun\runners\r1\runner.log'`,
+		"$global:LASTEXITCODE = 1\n& ",
 		"exit $LASTEXITCODE",
 	} {
 		if !strings.Contains(s, want) {

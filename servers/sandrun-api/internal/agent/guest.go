@@ -236,7 +236,10 @@ func StartScript(guest sandrunv1.GuestOs, p Program) string {
 		}
 		b.WriteString("Set-Location -LiteralPath $env:USERPROFILE\n")
 		// Native stderr must not stop the script; it goes to the log.
-		b.WriteString("$ErrorActionPreference = 'Continue'\n& ")
+		b.WriteString("$ErrorActionPreference = 'Continue'\n")
+		// PowerShell 5.1 can leave LASTEXITCODE unchanged if the program
+		// fails to launch. A native process that runs replaces this default.
+		b.WriteString("$global:LASTEXITCODE = 1\n& ")
 		for i, a := range p.Args {
 			if i > 0 {
 				b.WriteByte(' ')
