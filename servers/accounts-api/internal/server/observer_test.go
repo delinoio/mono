@@ -1313,6 +1313,33 @@ type readBoundaries struct {
 	// fullReads counts the reads through the full connection buffer that are
 	// blocked in the underlying connection.
 	fullReads atomic.Int32
+	// readDeadlinesSuspended makes the accepted connections ignore a future
+	// read deadline that net/http sets. See suspendReadDeadlines.
+	readDeadlinesSuspended atomic.Bool
+}
+
+// suspendReadDeadlines makes the connections ignore the future read deadlines
+// that net/http arms while suspended is true, so that a ReadHeaderTimeout
+// cannot expire while a test transfers a head of about 1 MiB.
+//
+// Workaround for the cost of that transfer. net/http arms ReadHeaderTimeout
+// when the first bytes of a head arrive and applies it to the whole head. The
+// observer parses every byte of such a head, which takes about as long as the
+// 300 ms stall timeout that the tests use on a slow runner (the Windows CI
+// runner, or a race build on one CPU). When the timeout expires first, net/http
+// closes the connection with the rest of the head unread. The kernel then
+// sends a TCP reset, which discards the 200 response that the client has not
+// read yet, and the test fails with a connection reset before it reaches the
+// stall that it tests.
+//
+// The suspension covers only the large head and its response. net/http arms
+// the timeout of the stall that follows when the stall bytes arrive, after
+// the test resumed the deadlines, so the timeout under test is unchanged.
+// Deadlines in the past are never ignored: net/http uses one to interrupt its
+// background read. Remove this when the stall timeout is longer than the
+// slowest transfer of the large head by a wide margin.
+func (l *readBoundaries) suspendReadDeadlines(suspended bool) {
+	l.readDeadlinesSuspended.Store(suspended)
 }
 
 // set arms the next qualifying read of any accepted connection. The mode
@@ -1360,6 +1387,13 @@ type boundedConn struct {
 	// held is the part of an earlier read that a short read held back. Only
 	// the goroutine that reads the connection touches it.
 	held []byte
+}
+
+func (c *boundedConn) SetReadDeadline(t time.Time) error {
+	if c.owner.readDeadlinesSuspended.Load() && t.After(time.Now()) {
+		return nil
+	}
+	return c.Conn.SetReadDeadline(t)
 }
 
 func (c *boundedConn) Read(p []byte) (int, error) {
@@ -2354,9 +2388,13 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			t.Fatalf("first status = %d, want 200", got)
 		}
 		bounds.setAtKeepAliveWait(t, readBoundaryFullPrebuffer)
+		// The header timeout is for the stall below, not for the transfer of
+		// the large head.
+		bounds.suspendReadDeadlines(true)
 		if got := roundTrip(t, conn, reader, headOfSize("/big", maxObservedHeadBytes+5000-4096, "")); got != http.StatusOK {
 			t.Fatalf("big status = %d, want 200", got)
 		}
+		bounds.suspendReadDeadlines(false)
 		if _, err := io.WriteString(conn, "GET /stall HTTP/1.1\r\nHost: t\r\n"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
@@ -2476,9 +2514,13 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			t.Fatalf("first status = %d, want 200", got)
 		}
 		bounds.setAtKeepAliveWait(t, readBoundaryFullPrebuffer)
+		// The header timeout is for the stall below, not for the transfer of
+		// the large head.
+		bounds.suspendReadDeadlines(true)
 		if got := roundTrip(t, conn, reader, headOfSize("/big", maxObservedHeadBytes+904, "")); got != http.StatusOK {
 			t.Fatalf("big status = %d, want 200", got)
 		}
+		bounds.suspendReadDeadlines(false)
 		if _, err := io.WriteString(conn, "GET /stall HTTP/1.1\r\nHos"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
