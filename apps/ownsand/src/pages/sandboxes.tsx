@@ -64,7 +64,12 @@ import {
   formatTime,
   labels,
 } from "../format.ts";
-import { parseLabels, resourceErrors, ttlErrors } from "../forms.ts";
+import {
+  MAX_RESOURCE_INT64,
+  parseLabels,
+  resourceErrors,
+  ttlErrors,
+} from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import {
   cancelUncachedList,
@@ -572,6 +577,9 @@ function CreateSandboxDialog({
           );
           if (ttl.idle) next.idle = ttl.idle;
           if (ttl.max) next.max = ttl.max;
+          const memoryValue = memoryDraft.current?.isInvalid()
+            ? Number.NaN
+            : (memoryDraft.current?.valueBelowMin() ?? memory);
           Object.assign(
             next,
             resourceErrors(
@@ -579,9 +587,7 @@ function CreateSandboxDialog({
                 vcpu: vcpuDraft.current?.hasFraction()
                   ? Number.NaN
                   : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
-                memory: memoryDraft.current?.hasFraction()
-                  ? Number.NaN
-                  : (memoryDraft.current?.valueBelowMin() ?? memory),
+                memory: memoryValue,
                 disk: diskDraft.current?.hasFraction()
                   ? Number.NaN
                   : (diskDraft.current?.valueBelowMin() ?? disk),
@@ -614,7 +620,7 @@ function CreateSandboxDialog({
               source: sourceRequest,
               resources: {
                 vcpuCount: vcpu!,
-                memoryMib: BigInt(memory!),
+                memoryMib: BigInt(memoryValue!),
                 diskGib: BigInt(disk!),
               },
               idleTtl: { seconds: BigInt(Math.round(idleMinutes! * 60)) },
@@ -754,10 +760,9 @@ function CreateSandboxDialog({
           onValueChange={setMemory}
           draftRef={memoryDraft}
           min={256}
+          max={MAX_RESOURCE_INT64}
           preserveBelowMin="zero"
-          // `step` is also the grid that Enter and blur snap the typed value
-          // to, so 256 here would turn 1000 into 1,024. The arrow keys and
-          // buttons move by 1 and Shift moves by 256.
+          validateDraftBounds="max"
           step={1}
           largeStep={256}
           error={errors.memory}

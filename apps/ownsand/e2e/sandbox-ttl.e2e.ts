@@ -207,6 +207,107 @@ describe("sandbox create TTLs", () => {
 });
 
 describe("sandbox create memory", () => {
+  for (const action of ["Enter", "blur"] as const) {
+    for (const draft of ["1", "255", "1000000000000257", "9007199254740991"]) {
+      testCreateForm(
+        `commits memory of ${draft} on ${action}`,
+        async ({ app, browser, screen, creates }) => {
+          const dialog = screen.getByRole("dialog", "Create a sandbox");
+          const memory = dialog.getByLabel("Memory (MiB)");
+          const expected = BigInt(draft) < 256n ? 256n : BigInt(draft);
+          await memory.fill(draft);
+          if (action === "Enter") {
+            await browser.keyboard.press("Enter");
+          } else {
+            await browser.keyboard.press("Tab");
+            await expect(memory).toHaveValue(expected.toLocaleString("en-US"));
+            if (expected === 9007199254740991n) {
+              await app.screenshot("sandbox-create-exact-maximum-memory");
+            }
+            await dialog.getByRole("button", "Create").tap();
+          }
+          await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+          const recorded = await creates();
+          expect(recorded).toHaveLength(1);
+          const { resources } = fromJsonString(
+            CreateSandboxRequestSchema,
+            recorded[0]!.request,
+          );
+          expect(resources?.memoryMib).toBe(expected);
+        },
+      );
+    }
+
+    for (const [label, draft] of [
+      ["above the safe integer limit", "9007199254740992"],
+      ["beyond the numeric parser range", "9".repeat(310)],
+    ] as const) {
+      testCreateForm(
+        `rejects memory ${label} on ${action} and creates after correction`,
+        async ({ app, browser, screen, creates }) => {
+          const dialog = screen.getByRole("dialog", "Create a sandbox");
+          const memory = dialog.getByLabel("Memory (MiB)");
+          const submit = async () => {
+            if (action === "Enter") {
+              await browser.keyboard.press("Enter");
+            } else {
+              await browser.keyboard.press("Tab");
+              await dialog.getByRole("button", "Create").tap();
+            }
+          };
+          await memory.fill("512");
+          await browser.keyboard.press("Tab");
+          await expect(memory).toHaveValue("512");
+          await memory.fill(draft);
+          await submit();
+          await expect(dialog).toBeVisible();
+          await expect(memory).toHaveValue(draft);
+          await expect(memory).toHaveAttribute("aria-invalid", "true");
+          await expect(
+            dialog.getByText(
+              "Enter a whole number of MiB from 1 to 9007199254740991.",
+            ),
+          ).toBeVisible();
+          expect(await creates()).toEqual([]);
+          await app.screenshot(
+            `sandbox-create-oversized-memory-${draft.length}`,
+          );
+
+          await memory.fill("1024");
+          await submit();
+          await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+          const recorded = await creates();
+          expect(recorded).toHaveLength(1);
+          const { resources } = fromJsonString(
+            CreateSandboxRequestSchema,
+            recorded[0]!.request,
+          );
+          expect(resources?.memoryMib).toBe(1024n);
+        },
+      );
+    }
+  }
+
+  testCreateForm(
+    "steps memory by one or 256 MiB and stays within the bounds",
+    async ({ browser, screen, creates }) => {
+      const memory = screen
+        .getByRole("dialog", "Create a sandbox")
+        .getByLabel("Memory (MiB)");
+      for (const [draft, key, expected] of [
+        ["1000", "ArrowUp", "1,001"],
+        ["1000", "Shift+ArrowUp", "1,256"],
+        ["257", "ArrowDown", "256"],
+        ["9007199254740990", "ArrowUp", "9,007,199,254,740,991"],
+      ] as const) {
+        await memory.fill(draft);
+        await browser.keyboard.press(key);
+        await expect(memory).toHaveValue(expected);
+      }
+      expect(await creates()).toEqual([]);
+    },
+  );
+
   const cases = [
     { action: "Enter", correction: "1000", expectedMemory: 1_000n },
     { action: "Tab then Create", correction: "100", expectedMemory: 256n },

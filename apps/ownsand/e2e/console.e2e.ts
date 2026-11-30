@@ -594,12 +594,14 @@ describe("sandboxes", () => {
 
   test("shows a field error when the sandbox disk exceeds 8589934591 GiB", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/sandboxes`);
     await screen.getByRole("button", "Create sandbox").tap();
+    await trackResourceMutation(browser, "CreateSandbox");
 
     const dialog = screen.getByRole("dialog", "Create a sandbox");
     const disk = dialog.getByLabel("Disk (GiB)");
@@ -611,6 +613,15 @@ describe("sandboxes", () => {
     await expect(
       dialog.getByText("Enter a whole number of GiB from 1 to 8589934591."),
     ).toBeVisible();
+    expect(await resourceWrites(browser)).toHaveLength(0);
+    await app.screenshot("sandbox-create-oversized-disk");
+
+    await disk.fill("8589934591");
+    await dialog.getByRole("button", "Create").tap();
+    await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+    const writes = await resourceWrites(browser);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.resources?.diskGib).toBe("8589934591");
   });
 
   for (const [field, name, expected, message] of [
