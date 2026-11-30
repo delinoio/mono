@@ -4289,14 +4289,25 @@ func TestMacOSSnapshotHardwareModels(t *testing.T) {
 	}
 }
 
+// waitFor polls cond until it holds. It uses waitStateTimeout, like
+// waitState: every condition here waits for a manager step that persists
+// records, and each save is a synchronous fsync plus rename. On a loaded
+// Windows runner one such step took 7 s, longer than the 5 s that this
+// helper used to allow, while the manager itself was healthy. The limit
+// only matters for a failing run, because a passing run returns at the
+// first true read. A final read after the deadline accepts a condition that
+// became true during the last sleep.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitStateTimeout)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if cond() {
+		return
 	}
 	t.Fatal("condition not met in time")
 }
