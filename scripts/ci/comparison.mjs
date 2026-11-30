@@ -24,7 +24,6 @@ import { isWorkspaceCli } from "./workspace-node.mjs";
 // The workflow events that CI.yml runs on.
 export const ComparisonEvent = Object.freeze({
   PullRequest: "pull_request",
-  MergeGroup: "merge_group",
   Push: "push",
   WorkflowDispatch: "workflow_dispatch",
   Schedule: "schedule",
@@ -132,28 +131,6 @@ export function resolveComparison(env, cwd = process.cwd()) {
         head,
         requestedBase: parents[0],
         baseSource: BaseSource.MergeParent,
-      };
-    }
-    case ComparisonEvent.MergeGroup: {
-      // A merge queue run checks out the head of the temporary
-      // `gh-readonly-queue/<base>/...` branch, which contains the base branch
-      // revision plus the queued pull requests ahead of this entry and the
-      // entry itself. GitHub sets `merge_group.base_sha` to the base branch
-      // revision for the first entry and to the group head of the entry
-      // ahead for every later entry, so the comparison lists only the
-      // changes of this entry. Its checks run on a tree that contains the
-      // entries ahead, and every entry ahead ran the checks of its own
-      // changes, so the queue validates the checks of the combination that a
-      // change selects. The comparison uses the merge base of
-      // `merge_group.base_sha` and the checkout, so the base stays an
-      // ancestor of the head even if GitHub reports a revision that the
-      // group does not contain.
-      const requestedBase = commitSha(env.MERGE_GROUP_BASE, "MERGE_GROUP_BASE");
-      return {
-        base: mergeBase(root, requestedBase, head),
-        head,
-        requestedBase,
-        baseSource: BaseSource.MergeBase,
       };
     }
     case ComparisonEvent.Push: {
