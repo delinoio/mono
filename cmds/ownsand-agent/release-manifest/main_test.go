@@ -234,57 +234,56 @@ func TestAddReleaseSetsSequence(t *testing.T) {
 	f := newFixture(t)
 	const platform = "linux-amd64"
 	artifactDir := f.artifacts(t, "assets", "agent", PlatformLinuxAmd64)
-	legacy := filepath.Join(f.dir, "legacy.json")
-	f.writeSignedCurrent(t, legacy, []byte(`{"schema":1,"releases":[],"revoked_versions":[]}`))
-	first := filepath.Join(f.dir, "first.json")
-	second := filepath.Join(f.dir, "second.json")
 
-	for _, tc := range []struct {
-		name, current, out, version string
-		sequence                    uint64
-	}{
-		{"initial", "", first, "0.1.0", 1},
-		{"next", first, second, "0.2.0", 2},
-		{"rerun", second, filepath.Join(f.dir, "rerun.json"), "0.2.0", 2},
-		{"legacy migration", legacy, filepath.Join(f.dir, "migrated.json"), "0.1.0", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := f.addRelease(t, tc.current, tc.version, artifactDir, tc.out, platform); err != nil {
-				t.Fatal(err)
-			}
-			raw, err := os.ReadFile(tc.out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			m, err := decodeManifest(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m.Sequence != tc.sequence {
-				t.Fatalf("sequence = %d, want %d", m.Sequence, tc.sequence)
-			}
-			switch tc.name {
-			case "initial":
-				if err := f.run(t, "sign", "--manifest", tc.out, "--out", tc.out+".sig"); err != nil {
-					t.Fatal(err)
-				}
-			case "next":
-				// Exercise a current manifest with different formatting.
-				f.writeSignedCurrent(t, tc.out, append(raw, ' ', '\n'))
-			}
-		})
+	requireRelease := func(t *testing.T, current, version string, wantSequence uint64) (string, []byte) {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "manifest.json")
+		if err := f.addRelease(t, current, version, artifactDir, out, platform); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := decodeManifest(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Sequence != wantSequence {
+			t.Fatalf("sequence = %d, want %d", m.Sequence, wantSequence)
+		}
+		return out, raw
 	}
-	previous, err := os.ReadFile(second)
-	if err != nil {
-		t.Fatal(err)
+	signedFirstRelease := func(t *testing.T) string {
+		t.Helper()
+		first, _ := requireRelease(t, "", "0.1.0", 1)
+		if err := f.run(t, "sign", "--manifest", first, "--out", first+".sig"); err != nil {
+			t.Fatal(err)
+		}
+		return first
 	}
-	rerun, err := os.ReadFile(filepath.Join(f.dir, "rerun.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(rerun, previous) {
-		t.Fatal("the rerun rewrote the signed manifest bytes")
-	}
+
+	t.Run("initial", func(t *testing.T) {
+		requireRelease(t, "", "0.1.0", 1)
+	})
+	t.Run("next", func(t *testing.T) {
+		requireRelease(t, signedFirstRelease(t), "0.2.0", 2)
+	})
+	t.Run("rerun", func(t *testing.T) {
+		second, raw := requireRelease(t, signedFirstRelease(t), "0.2.0", 2)
+		// Sign a manifest with extra whitespace to detect reformatting on rerun.
+		previous := append(raw, ' ', '\n')
+		f.writeSignedCurrent(t, second, previous)
+		_, rerun := requireRelease(t, second, "0.2.0", 2)
+		if !bytes.Equal(rerun, previous) {
+			t.Fatal("the rerun rewrote the signed manifest bytes")
+		}
+	})
+	t.Run("legacy migration", func(t *testing.T) {
+		legacy := filepath.Join(t.TempDir(), "legacy.json")
+		f.writeSignedCurrent(t, legacy, []byte(`{"schema":1,"releases":[],"revoked_versions":[]}`))
+		requireRelease(t, legacy, "0.1.0", 1)
+	})
 }
 
 func TestAddReleaseSequenceExhaustion(t *testing.T) {
