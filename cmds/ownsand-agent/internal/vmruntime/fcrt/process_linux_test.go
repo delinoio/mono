@@ -771,8 +771,22 @@ func processAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	// A zombie of a child that the test did not reap yet counts as ended.
-	return !strings.Contains(string(raw[strings.LastIndexByte(string(raw), ')'):]), " Z ")
+	// The state is the first field after the command name, which the last
+	// ')' ends because the name itself can contain ')'.
+	fields := strings.Fields(string(raw[strings.LastIndexByte(string(raw), ')')+1:]))
+	if len(fields) == 0 {
+		return false
+	}
+	// Z is a zombie that the parent did not reap yet. X (or x on older
+	// kernels) is a process that the parent's wait call is reaping right now:
+	// the pidfd reports the exit, the child still has a /proc entry, and the
+	// state reads X until the entry vanishes. Both count as ended, or a test
+	// that checks right after the kill sees a process that is already gone.
+	switch fields[0] {
+	case "Z", "X", "x":
+		return false
+	}
+	return true
 }
 
 func requireOrphanCleanupPrerequisites(t *testing.T) {
