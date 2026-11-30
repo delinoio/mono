@@ -80,6 +80,20 @@ function mergeBase(cwd, base, head) {
   }
 }
 
+// The remote-tracking ref of a merge queue base branch. The checkout with
+// `fetch-depth: 0` fetches every branch into `refs/remotes/origin/`.
+function remoteBaseBranch(baseRef) {
+  const match = /^refs\/heads\/(\w[\w.-]*(?:\/\w[\w.-]*)*)$/u.exec(
+    baseRef ?? "",
+  );
+  if (!match || match[1].includes("..")) {
+    throw new Error(
+      "MERGE_GROUP_BASE_REF must be a branch ref such as refs/heads/main",
+    );
+  }
+  return `refs/remotes/origin/${match[1]}`;
+}
+
 // A push without a prior commit (the first push of the branch) compares
 // against a local commit of the empty tree, so every path of the head is
 // changed. The commit is never pushed; the protos job skips its
@@ -138,17 +152,21 @@ export function resolveComparison(env, cwd = process.cwd()) {
       // A merge queue run checks out the head of the temporary
       // `gh-readonly-queue/<base>/...` branch, which contains the base branch
       // revision plus the queued pull requests ahead of this entry and the
-      // entry itself. GitHub sets `merge_group.base_sha` to the base branch
-      // revision for the first entry and to the group head of the entry
-      // ahead for every later entry, so the comparison lists only the
-      // changes of this entry. Its checks run on a tree that contains the
-      // entries ahead, and every entry ahead ran the checks of its own
-      // changes, so the queue validates the checks of the combination that a
-      // change selects. The comparison uses the merge base of
-      // `merge_group.base_sha` and the checkout, so the base stays an
-      // ancestor of the head even if GitHub reports a revision that the
-      // group does not contain.
-      const requestedBase = commitSha(env.MERGE_GROUP_BASE, "MERGE_GROUP_BASE");
+      // entry itself. GitHub sets `merge_group.base_sha` to the group head of
+      // the entry ahead, so a comparison from it would list only the changes
+      // of this entry. The `main` ruleset uses the `HEADGREEN` grouping
+      // strategy: when this run passes, GitHub also merges the entries ahead
+      // whose own runs failed or did not finish. The comparison therefore
+      // starts at the merge base of the base branch tip in the checkout and
+      // the head, so it lists every queued change that is not on the base
+      // branch yet, and the planner selects checks for all of them.
+      const requestedBase = git(
+        root,
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${remoteBaseBranch(env.MERGE_GROUP_BASE_REF)}^{commit}`,
+      );
       return {
         base: mergeBase(root, requestedBase, head),
         head,

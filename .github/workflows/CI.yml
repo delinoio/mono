@@ -60,10 +60,10 @@ jobs:
         # every event. A pull request compares the first parent of its test
         # merge commit, not the event's `pull_request.base.sha`, which GitHub
         # does not update when the base branch moves. A merge queue run
-        # compares the merge base of `merge_group.base_sha` and its checkout.
+        # compares the merge base of the base branch tip and its checkout.
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           PUSH_BASE: ${{ github.event.before }}
           MANUAL_BASE: ${{ inputs.base }}
         run: node scripts/ci/comparison.mjs

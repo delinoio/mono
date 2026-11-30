@@ -260,64 +260,57 @@ test("a pull request checkout must be the test merge commit of the event head", 
 
 // Builds a merge queue branch as GitHub creates it: the base branch revision
 // followed by the squashed queued pull requests, the last of which is the
-// entry that the run validates.
+// entry that the run validates. `refs/remotes/origin/main` is the base branch
+// tip that the checkout fetched.
 function mergeGroupFixture(t) {
   const f = fixture(t);
   const ahead = f.commit("cmds/tool/main.go", "package main\n");
   const head = f.commit("docs/guide.md");
+  f.git("update-ref", "refs/remotes/origin/main", f.fork);
   return { ...f, ahead, head };
 }
 
-test("the first merge queue entry compares the base branch revision", (t) => {
+const mergeGroupEnv = Object.freeze({
+  GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup,
+  MERGE_GROUP_BASE_REF: "refs/heads/main",
+});
+
+test("a merge queue run compares every queued change that the base branch does not contain", (t) => {
   const f = mergeGroupFixture(t);
-  const comparison = resolveComparison(
-    { GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup, MERGE_GROUP_BASE: f.fork },
-    f.cwd,
-  );
+  const comparison = resolveComparison(mergeGroupEnv, f.cwd);
   assert.deepEqual(comparison, {
     base: f.fork,
     head: f.head,
     requestedBase: f.fork,
     baseSource: BaseSource.MergeBase,
   });
-  // A comparison from the base branch revision lists every change of the
-  // group, so it also selects the checks of the Go change below the head.
+  // With HEADGREEN, a passing run also merges the entry ahead, so the
+  // documentation-only entry selects the Go checks of the entry ahead.
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
 });
 
-test("a later merge queue entry compares the group head of the entry ahead", (t) => {
+test("a merge queue run skips the entries that the base branch already contains", (t) => {
   const f = mergeGroupFixture(t);
-  const comparison = resolveComparison(
-    {
-      GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup,
-      MERGE_GROUP_BASE: f.ahead,
-    },
-    f.cwd,
-  );
+  // GitHub merged the entry ahead while this run waited.
+  f.git("update-ref", "refs/remotes/origin/main", f.ahead);
+  const comparison = resolveComparison(mergeGroupEnv, f.cwd);
   assert.deepEqual(comparison, {
     base: f.ahead,
     head: f.head,
     requestedBase: f.ahead,
     baseSource: BaseSource.MergeBase,
   });
-  // The documentation-only entry selects only its own checks; the entry
-  // ahead ran the Go checks of its change.
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, false);
 });
 
-test("a merge queue run compares the merge base with a base revision that the group does not contain", (t) => {
+test("a merge queue run compares the merge base with a base branch tip that the group does not contain", (t) => {
   const f = mergeGroupFixture(t);
   // The base branch gained a commit after GitHub created the group.
   f.git("switch", "--quiet", "-c", "newer-base", f.fork);
   const newerBase = f.commit("crates/tool/src/lib.rs");
+  f.git("update-ref", "refs/remotes/origin/main", newerBase);
   f.git("switch", "--quiet", "--detach", f.head);
-  const comparison = resolveComparison(
-    {
-      GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup,
-      MERGE_GROUP_BASE: newerBase,
-    },
-    f.cwd,
-  );
+  const comparison = resolveComparison(mergeGroupEnv, f.cwd);
   assert.deepEqual(comparison, {
     base: f.fork,
     head: f.head,
@@ -325,19 +318,37 @@ test("a merge queue run compares the merge base with a base revision that the gr
     baseSource: BaseSource.MergeBase,
   });
   assert.equal(plan(f.cwd, comparison.base, comparison.head).rust, false);
+  assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
 });
 
-test("a merge queue run rejects an invalid or unknown base revision", (t) => {
+test("a merge queue run rejects an invalid or unknown base branch", (t) => {
   const f = mergeGroupFixture(t);
-  const env = { GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup };
-  for (const base of [undefined, "", "main", "0".repeat(40), "0".repeat(39)]) {
+  for (const baseRef of [
+    undefined,
+    "",
+    "main",
+    "refs/tags/main",
+    "refs/heads/",
+    "refs/heads/main/",
+    "refs/heads/../main",
+    "refs/heads/-main",
+    "refs/heads/main..dev",
+  ]) {
     assert.throws(
-      () => resolveComparison({ ...env, MERGE_GROUP_BASE: base }, f.cwd),
-      /MERGE_GROUP_BASE must be a nonzero 40-character commit SHA/u,
+      () =>
+        resolveComparison(
+          { ...mergeGroupEnv, MERGE_GROUP_BASE_REF: baseRef },
+          f.cwd,
+        ),
+      /MERGE_GROUP_BASE_REF must be a branch ref/u,
+      String(baseRef),
     );
   }
   assert.throws(() =>
-    resolveComparison({ ...env, MERGE_GROUP_BASE: "a".repeat(40) }, f.cwd),
+    resolveComparison(
+      { ...mergeGroupEnv, MERGE_GROUP_BASE_REF: "refs/heads/missing" },
+      f.cwd,
+    ),
   );
 });
 
