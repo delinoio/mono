@@ -37,6 +37,11 @@ type ControlCursor func() (id int64, ok bool)
 // retention of 1 hour. $1 is the time of the run and $2 the cursor.
 const controlEventsJob = "DELETE FROM control_events WHERE create_time < $1::timestamptz - interval '1 hour' AND delivery_id <= $2"
 
+// A sandbox record stays while it reserves a macOS machine identifier.
+// $1 and $2 are the run time split into whole microseconds and a remainder.
+const endedSandboxesJob = `DELETE FROM sandboxes WHERE end_time IS NOT NULL AND end_time < $1::timestamptz - interval '30 days'
+	AND (machine_lineage IS NULL OR (max_deadline, max_deadline_ns_remainder) <= ($1, $2))`
+
 type job struct {
 	name string
 	sql  string
@@ -51,10 +56,6 @@ func jobs() []job {
 		// it, also when its scheduled deletion was missed.
 		{"device_tombstones", "DELETE FROM devices WHERE state = 3 /* REMOVED */ AND tombstone_expire_time <= $1"},
 		{"audit_events", "DELETE FROM audit_events WHERE create_time < $1::timestamptz - interval '90 days'"},
-		// A sandbox record stays while it reserves a macOS machine identifier
-		// (its max_ttl deadline has not passed).
-		{"ended_sandboxes", `DELETE FROM sandboxes WHERE end_time IS NOT NULL AND end_time < $1::timestamptz - interval '30 days'
-			AND (machine_lineage IS NULL OR max_deadline <= $1::timestamptz)`},
 		// Only rows that accounts-api accepted; unreported rows stay until
 		// they are reported, also for deleted organizations.
 		{"usage_outbox", "DELETE FROM usage_outbox WHERE report_time < $1::timestamptz - interval '35 days'"},
@@ -72,6 +73,8 @@ func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, 
 	for _, j := range jobs() {
 		run(ctx, d, logger, j.name, j.sql, now)
 	}
+	cutoff, cutoffRemainder := db.SplitTimestamp(now)
+	run(ctx, d, logger, "ended_sandboxes", endedSandboxesJob, cutoff, cutoffRemainder)
 	if cursor == nil {
 		return
 	}
