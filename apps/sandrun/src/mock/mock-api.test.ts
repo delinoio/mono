@@ -73,6 +73,39 @@ function connectToAcmeWithRejoinInvitation() {
 const settingsMask = { paths: ["max_dev_sessions_per_user"] };
 const unknownSettingsPath = "unknown_setting";
 
+test("returns the same organization and caller role for either UUID case", async () => {
+  const client = createClient(OrganizationService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const lower = await client.getOrganization({ organizationId });
+
+  expect(lower.organization).toMatchObject({
+    organizationId,
+    callerRole: Role.OWNER,
+  });
+  await expect(
+    client.getOrganization({ organizationId: organizationId.toUpperCase() }),
+  ).resolves.toEqual(lower);
+});
+
+test.each([
+  ["missing", "0193b000-0000-7000-8000-0000000000ff"],
+  ["inaccessible", MOCK_IDS.contoso],
+] as const)(
+  "returns not found for %s organizations in either UUID case",
+  async (_scenario, organizationId) => {
+    const client = createClient(OrganizationService, createMockTransport());
+
+    for (const id of [organizationId, organizationId.toUpperCase()]) {
+      await expect(
+        client.getOrganization({ organizationId: id }),
+      ).rejects.toMatchObject({
+        code: Code.NotFound,
+        rawMessage: "organization not found",
+      });
+    }
+  },
+);
+
 test.each([
   ["omitted mask", undefined, 3],
   ["empty mask", { paths: [] }, 3],

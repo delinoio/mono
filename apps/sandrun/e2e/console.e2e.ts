@@ -844,6 +844,32 @@ describe("organization creation", () => {
 });
 
 describe("organizations", () => {
+  test("opens the same organization from lowercase and uppercase UUID routes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+
+    for (const [spelling, organizationId] of [
+      ["lowercase", GLOBEX],
+      ["uppercase", GLOBEX.toUpperCase()],
+    ]) {
+      const path = `/orgs/${organizationId}/settings`;
+      await app.open(path);
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Globex · Admin");
+      await expect(
+        screen.getByRole("heading", "Settings", { level: 1 }),
+      ).toBeVisible();
+      await expect(browser).toHaveURL(path);
+      await app.screenshot(`organization-${spelling}-uuid`);
+    }
+  });
+
   test("keeps the Requests section when switching organizations", async ({
     app,
     browser,
