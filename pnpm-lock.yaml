@@ -12,7 +12,7 @@ patchedDependencies:
     hash: 31dbdef22ed5338fc3390b1a4f89af4fef7bc973042a2c76fde44a3096d33f99
     path: patches/@rspress__core@2.1.3.patch
   '@ui-sdk/core@0.1.0-beta.2':
-    hash: fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990
+    hash: 662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620
     path: patches/@ui-sdk__core@0.1.0-beta.2.patch
 
 importers:
@@ -523,10 +523,10 @@ importers:
     dependencies:
       '@ui-sdk/core':
         specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(patch_hash=fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990)
+        version: 0.1.0-beta.2(patch_hash=662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.2(patch_hash=fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0-beta.2(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.2(patch_hash=662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@rstest/core':
         specifier: 0.12.6
@@ -5001,11 +5001,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ui-sdk/core@0.1.0-beta.2(patch_hash=fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990)': {}
+  '@ui-sdk/core@0.1.0-beta.2(patch_hash=662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620)': {}
 
-  '@ui-sdk/react@0.1.0-beta.2(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.2(patch_hash=fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ui-sdk/react@0.1.0-beta.2(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.2(patch_hash=662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.2(patch_hash=fc52f848ccfc2042e408a13c325d1ef0c727e89bcab6d66135afa60c2e6ea990)
+      '@ui-sdk/core': 0.1.0-beta.2(patch_hash=662cc46fe07d86ae3b4a984a12bc1a776a7de4967e88100974d4b76e8679c620)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:

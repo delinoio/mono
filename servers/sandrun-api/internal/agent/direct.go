@@ -73,7 +73,7 @@ type DirectDemand struct {
 	// duplicate.
 	Repeat bool
 	// RequiredLinkID is the OwnSand link that must remain dispatchable
-	// through the creation of new demand. Empty skips this check.
+	// through the creation of new demand.
 	RequiredLinkID string
 	// MaxQueueWait caps the profile's maximum queue wait (zero: no cap).
 	MaxQueueWait time.Duration

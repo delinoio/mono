@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1406,7 +1407,7 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 	env.Clock.Advance(midMonth.Sub(env.Clock.Now()) - time.Millisecond)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
-	org1, org2 := newOrg(t), newOrg(t)
+	org1, org2 := "Z-usage", "a-usage"
 	_, err := env.Service().GetOrganizationBilling(ctx(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: ownsand, OrganizationId: org1}))
 	wantCode(t, err, connect.CodeNotFound)
 	link(t, env, f.AccountID, org1, f.Owner.ID, "First")
@@ -1469,8 +1470,20 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 		}
 		return resp.Msg, nil
 	}
+	wantTotal := int64(15_000 + 30 + 90)
+	wantRows := []string{
+		fmt.Sprintf("%s/%s/3", org1, meterClassB),
+		fmt.Sprintf("%s/%s/150", org1, meterEgress),
+		fmt.Sprintf("%s/%s/9", org2, meterClassA),
+	}
+	rowKeys := func(page *accountsv1.ListUsageSummaryResponse) []string {
+		var keys []string
+		for _, r := range page.GetRows() {
+			keys = append(keys, fmt.Sprintf("%s/%s/%d", r.GetOrganizationId(), r.GetMeter(), r.GetQuantity()))
+		}
+		return keys
+	}
 	var rows []string
-	var total int64
 	token := ""
 	const pageLimit = 2 // Three summary rows, two per page.
 	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
@@ -1480,17 +1493,31 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 		}
 		nextToken := page.GetNextPageToken()
 		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
-		total = page.GetTotalAmountUsdMicros()
-		for _, r := range page.GetRows() {
-			rows = append(rows, fmt.Sprintf("%s/%s/%d", r.GetOrganizationId()[len(r.GetOrganizationId())-4:], r.GetMeter(), r.GetQuantity()))
+		if page.GetTotalAmountUsdMicros() != wantTotal {
+			t.Fatalf("page %d total = %d, want %d", pageNumber, page.GetTotalAmountUsdMicros(), wantTotal)
 		}
+		if pageNumber == 1 {
+			_, err := summary(f.Outsider, nextToken, 2)
+			wantCode(t, err, connect.CodeNotFound)
+		}
+		rows = append(rows, rowKeys(page)...)
 		if token = nextToken; token == "" {
 			break
 		}
 	}
-	wantTotal := int64(15_000 + 30 + 90)
-	if len(rows) != 3 || total != wantTotal {
-		t.Fatalf("summary rows = %v with total %d, want 3 rows with %d", rows, total, wantTotal)
+	if !slices.Equal(rows, wantRows) {
+		t.Fatalf("summary rows = %v, want %v", rows, wantRows)
+	}
+	// A canonical position can precede a row even if no report has that key.
+	scope := fmt.Sprintf("%s/%04d-%02d", f.AccountID, year, month)
+	absentToken := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org1+"\nownsand.r2_storage", 0)
+	afterAbsent, err := summary(f.Viewer, absentToken, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := rowKeys(afterAbsent); !slices.Equal(keys, wantRows[1:]) ||
+		afterAbsent.GetNextPageToken() != "" || afterAbsent.GetTotalAmountUsdMicros() != wantTotal {
+		t.Fatalf("summary after an absent position = %v", afterAbsent)
 	}
 	_, err = summary(f.Outsider, "", 0)
 	wantCode(t, err, connect.CodeNotFound)

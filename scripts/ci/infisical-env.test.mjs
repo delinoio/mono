@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Tests of `infisical-env.sh` against a stubbed `curl`. The stub reads the
-// request URL from the curl configuration file, records the process arguments
-// and the configuration, and answers with the status and body of the matching
-// fixture response.
+// The curl stub records arguments, configuration and scratch permissions,
+// then returns a fixture response. The jq wrapper records arguments before
+// forwarding the call to the real JSON encoder.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -22,12 +21,15 @@ import test from "node:test";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const helper = join(root, "scripts/ci/infisical-env.sh");
-const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
-const skip = !hasJq && "jq is not installed";
+const realJq = spawnSync("sh", ["-c", "command -v jq"], {
+  encoding: "utf8",
+}).stdout.trim();
+const skip = !realJq && "jq is not installed";
 
 const requestToken = "request-token-marker";
 const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvIn0.signature-marker";
 const accessToken = "access-token-marker";
+const tokenMarkers = [requestToken, jwt, accessToken];
 
 const secret = (secretKey, secretValue, extra = {}) => ({
   secretKey,
@@ -47,11 +49,13 @@ function run(
     ],
     secretsBody,
     oidcStatus = 200,
+    oidcBody = { value: jwt },
     loginStatus = 200,
     loginBody,
     secretsStatus = 200,
     env = {},
     args = ["/servers/accounts-api"],
+    trace = false,
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "infisical-env-"));
@@ -69,7 +73,7 @@ function run(
       typeof body === "string" ? body : JSON.stringify(body),
     );
   };
-  respond("oidc", oidcStatus, { value: jwt });
+  respond("oidc", oidcStatus, oidcBody);
   respond(
     "login",
     loginStatus,
@@ -87,11 +91,22 @@ function run(
         : { statusCode: secretsStatus, message: "Folder not found" }),
   );
   const curl = join(bin, "curl");
+  const jq = join(bin, "jq");
+  writeFileSync(join(dir, "jq.args"), "");
+  writeFileSync(
+    jq,
+    `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$@" >> "$STUB_DIR/jq.args"
+exec "$REAL_JQ" "$@"
+`,
+  );
+  chmodSync(jq, 0o755);
   writeFileSync(
     curl,
     `#!/usr/bin/env bash
 set -euo pipefail
-n=$(ls "$STUB_DIR" | grep -c '^request-' || true)
+n=$(ls "$STUB_DIR" | grep -c '^request-.*\\.args$' || true)
 printf '%s\\n' "$*" > "$STUB_DIR/request-$n.args"
 config="" output=""
 while (( $# > 0 )); do
@@ -102,42 +117,57 @@ while (( $# > 0 )); do
   shift
 done
 cp "$config" "$STUB_DIR/request-$n.conf"
+file_mode() {
+  stat -c '%a' "$@" 2>/dev/null || stat -f '%Lp' "$@"
+}
+file_mode "\${config%/*}" "$config" > "$STUB_DIR/request-$n.modes"
 url="$(sed -n 's/^url = "\\(.*\\)"$/\\1/p' "$config")"
 case "$url" in
   https://token.actions.example/*) name=oidc ;;
   */api/v1/auth/oidc-auth/login) name=login
     body="$(sed -n 's/^data-binary = "@\\(.*\\)"$/\\1/p' "$config")"
+    file_mode "$body" >> "$STUB_DIR/request-$n.modes"
     cp "$body" "$STUB_DIR/login-request.json" ;;
   */api/v4/secrets\\?*) name=secrets ;;
   *) echo "unexpected URL $url" >&2; exit 2 ;;
 esac
 cp "$STUB_DIR/responses/$name.body" "$output"
+file_mode "$output" >> "$STUB_DIR/request-$n.modes"
 printf '%s' "$(cat "$STUB_DIR/responses/$name.status")"
 `,
   );
   chmodSync(curl, 0o755);
-  const result = spawnSync("bash", [helper, ...args], {
-    encoding: "utf8",
-    env: {
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
-      STUB_DIR: dir,
-      RUNNER_TEMP: runnerTemp,
-      INFISICAL_API_URL: "https://infisical.example/",
-      INFISICAL_IDENTITY_ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
-      INFISICAL_PROJECT_ID: "0190a1b2-c3d4-7e5f-8a9b-000000000001",
-      ACTIONS_ID_TOKEN_REQUEST_URL:
-        "https://token.actions.example/token?api-version=2.0",
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: requestToken,
-      ...env,
+  const result = spawnSync(
+    "bash",
+    [...(trace ? ["-x"] : []), helper, ...args],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        STUB_DIR: dir,
+        REAL_JQ: realJq,
+        RUNNER_TEMP: runnerTemp,
+        INFISICAL_API_URL: "https://infisical.example/",
+        INFISICAL_IDENTITY_ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        INFISICAL_PROJECT_ID: "0190a1b2-c3d4-7e5f-8a9b-000000000001",
+        ACTIONS_ID_TOKEN_REQUEST_URL:
+          "https://token.actions.example/token?api-version=2.0",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: requestToken,
+        ...env,
+      },
     },
-  });
+  );
   const requests = readdirSync(dir)
     .filter((file) => /^request-\d+\.args$/.test(file))
     .sort()
     .map((file) => ({
       args: readFileSync(join(dir, file), "utf8"),
       config: readFileSync(join(dir, file.replace(".args", ".conf")), "utf8"),
+      modes: readFileSync(join(dir, file.replace(".args", ".modes")), "utf8")
+        .trim()
+        .split("\n"),
     }));
+  const jqArgs = readFileSync(join(dir, "jq.args"), "utf8");
   let loginRequest;
   try {
     loginRequest = JSON.parse(
@@ -149,16 +179,28 @@ printf '%s' "$(cat "$STUB_DIR/responses/$name.status")"
   return {
     ...result,
     requests,
+    jqArgs,
     loginRequest,
     runnerTempEntries: readdirSync(runnerTemp),
   };
+}
+
+function assertTokensPrivate(result) {
+  for (const marker of tokenMarkers) {
+    assert.ok(!result.jqArgs.includes(marker), "token in jq arguments");
+    for (const request of result.requests) {
+      assert.ok(!request.args.includes(marker), "token in curl arguments");
+    }
+    assert.ok(!result.stderr.includes(marker), "token in diagnostics");
+    assert.ok(!result.stdout.includes(marker), "token in output");
+  }
 }
 
 test(
   "prints the secrets of the folder as a sorted Docker env file",
   { skip },
   (t) => {
-    const result = run(t);
+    const result = run(t, { trace: true });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
@@ -205,15 +247,15 @@ test(
       viewSecretValue: "true",
     });
     assert.match(url.search, /secretPath=%2Fservers%2Faccounts-api/);
-    // Tokens stay out of the process arguments, and every request is HTTPS
-    // only and ignores a curl startup file.
+    assert.ok(result.jqArgs.length > 0);
+    assertTokensPrivate(result);
     for (const request of result.requests) {
       assert.match(request.args, /^--disable /);
       assert.match(request.args, /--proto =https/);
-      for (const marker of [requestToken, jwt, accessToken]) {
-        assert.ok(!request.args.includes(marker), request.args);
-      }
     }
+    assert.deepEqual(oidc.modes, ["700", "600", "600"]);
+    assert.deepEqual(login.modes, ["700", "600", "600", "600"]);
+    assert.deepEqual(secrets.modes, ["700", "600", "600"]);
     // The private scratch directory is removed.
     assert.deepEqual(result.runnerTempEntries, []);
   },
@@ -298,8 +340,8 @@ test(
       ],
       [
         "login rejected",
-        { loginStatus: 401 },
-        /rejected the OIDC login .* \(HTTP status 401\): No matching subject/,
+        { loginStatus: 401, loginBody: { message: tokenMarkers.join(" ") } },
+        /rejected the OIDC login .* \(HTTP status 401\)/,
       ],
       [
         "no access token",
@@ -308,8 +350,8 @@ test(
       ],
       [
         "folder missing",
-        { secretsStatus: 404 },
-        /did not list the secrets of prod:\/servers\/accounts-api \(HTTP status 404\): Folder not found/,
+        { secretsStatus: 404, secretsBody: { error: tokenMarkers.join(" ") } },
+        /did not list the secrets of prod:\/servers\/accounts-api \(HTTP status 404\)/,
       ],
       ["not JSON", { secretsBody: "<html>" }, /response .* that is not JSON/],
       [
@@ -322,12 +364,41 @@ test(
       assert.equal(result.status, 1, name);
       assert.equal(result.stdout, "", name);
       assert.match(result.stderr, message, name);
-      for (const marker of [requestToken, jwt, accessToken]) {
-        assert.ok(!result.stderr.includes(marker), name);
+      assertTokensPrivate(result);
+      assert.deepEqual(result.runnerTempEntries, [], name);
+      if (name === "login rejected") {
+        assert.equal(result.requests.length, 2);
+        assert.deepEqual(result.requests[1].modes, [
+          "700",
+          "600",
+          "600",
+          "600",
+        ]);
       }
     }
   },
 );
+
+test("rejects an invalid OIDC response before login", { skip }, (t) => {
+  for (const [name, oidcBody] of [
+    ["malformed JSON", "<html>"],
+    ["missing token", {}],
+    ["empty token", { value: "" }],
+    ["wrong type", { value: [jwt] }],
+    ["trailing line break", { value: `${jwt}\n` }],
+    ["NUL", { value: `${jwt}\u0000` }],
+    ["multiple JSON values", `${JSON.stringify({ value: jwt })}\n{}`],
+  ]) {
+    const result = run(t, { oidcBody });
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stdout, "", name);
+    assert.match(result.stderr, /GitHub returned no OIDC token/, name);
+    assert.equal(result.requests.length, 1, name);
+    assert.equal(result.loginRequest, undefined, name);
+    assert.deepEqual(result.runnerTempEntries, [], name);
+    assertTokensPrivate(result);
+  }
+});
 
 test("checks its configuration before the first request", { skip }, (t) => {
   for (const [name, env, args, message] of [

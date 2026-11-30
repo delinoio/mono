@@ -68,16 +68,17 @@ image="debian:trixie-20261104"
 here="$(CDPATH= cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 cache="${OWNSAND_KERNEL_CACHE:-$HOME/.cache/ownsand-kernel}"
-mkdir -p "$cache"
+# Qualify relative paths so a leading dash is part of the directory name.
+case "$cache" in
+  /*) ;;
+  *) cache="./$cache" ;;
+esac
+mkdir -p -- "$cache"
 # Docker reads a -v source without a slash as the name of a named volume, so
 # a bare name such as kernel-cache would hide the host archives. The absolute
-# path always names the host directory. pwd -P prints the physical path with
-# symbolic links resolved (for example /private/var for /var on macOS), so the
-# mount source does not depend on the logical path that the caller passed. A
-# failure here stops the script (set -e) before docker runs. Clear CDPATH
-# so cd resolves a relative cache from the directory where mkdir ran.
+# physical path names the same host directory as mkdir.
 # The marker keeps command substitution from trimming newlines in the path.
-cache="$(CDPATH= cd "$cache" && pwd -P && printf '.')"
+cache="$(CDPATH= cd -P -- "$cache" && pwd -P && printf '.')"
 cache="${cache%$'\n.'}"
 
 # Keep the stage on the destination filesystem so each final move is a rename.

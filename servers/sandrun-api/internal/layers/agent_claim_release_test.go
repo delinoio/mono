@@ -53,7 +53,7 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 			holder := holdTx(t, w.env, tc.lockSQL, args...)
 			w.env.Clock.Advance(time.Hour)
 			w.l.Engine.Kick(w.org.ID)
-			waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: tc.blockedSQL})
+			waiterPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: tc.blockedSQL})
 
 			assertQueueExpiry(t, w.request(t, requestID))
 			if _, ok := w.cursor.Failed(vendorID); ok != tc.vendorDone {
@@ -70,9 +70,19 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 			case <-time.After(lockWaitTimeout):
 				t.Fatal("SandRun did not stop while the claim operation was blocked")
 			}
+			// pgx sends cancellation asynchronously. Keep the lock held
+			// until PostgreSQL stops waiting, so the update cannot run.
+			ctx := t.Context()
+			eventually(t, "PostgreSQL to stop waiting for the claim lock", func() bool {
+				var blocked bool
+				err := w.env.DB.Pool.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", holder.pid, waiterPID).Scan(&blocked)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return !blocked
+			})
 			holder.commit()
 
-			ctx := t.Context()
 			claim, err := w.l.Agents.Claim(ctx, requestID)
 			if err != nil || claim.State != agent.ClaimHeld {
 				t.Fatalf("claim after lease shutdown = %+v, %v, want held", claim, err)

@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -14,12 +15,8 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
-// A usage_reports row whose stored meter key is not the canonical key of a
-// meter ("ownsand_relay.egress" has its separator in the wrong place) is
-// summarized as its own row with METER_UNSPECIFIED. It does not decode as the
-// meter of the canonical key "ownsand.relay_egress", whose row keeps its
-// meter. The row quantities, the row amounts and the account total are the
-// stored values.
+// A malformed stored meter keeps its position, quantity and amount in the
+// summary, even if its key contains a newline.
 func TestListUsageSummaryMalformedStoredMeterKey(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -46,26 +43,72 @@ func TestListUsageSummaryMalformedStoredMeterKey(t *testing.T) {
 		}
 	}
 	insert(canonical, 7, 700)
-	insert("ownsand_relay.egress", 11, 1_100)
+	newlineMeter := canonical + "\nlegacy"
+	insert(newlineMeter, 11, 1_100)
+	insert("ownsand_relay.egress", 13, 1_300)
 
-	resp, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
-		BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month())}))
-	if err != nil {
-		t.Fatal(err)
+	type usageRow struct {
+		meter            accountsv1.Meter
+		quantity, amount int64
 	}
-	got := map[string]string{}
-	for _, r := range resp.Msg.GetRows() {
-		got[r.GetMeter().String()] = fmt.Sprintf("%t/%d/%d", r.GetOrganizationId() == org, r.GetQuantity(), r.GetAmountUsdMicros())
+	page := func(token string, size int32) ([]usageRow, string) {
+		t.Helper()
+		resp, err := env.BillingUsage(f.Viewer.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
+			BillingAccountId: f.AccountID, Year: int32(w.Year()), Month: int32(w.Month()), PageToken: token, PageSize: size,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if total := resp.Msg.GetTotalAmountUsdMicros(); total != 3_100 {
+			t.Fatalf("total = %d, want 3100", total)
+		}
+		var rows []usageRow
+		for _, r := range resp.Msg.GetRows() {
+			if r.GetService() != ownsand || r.GetOrganizationId() != org {
+				t.Fatalf("unexpected service or organization: %v", r)
+			}
+			rows = append(rows, usageRow{r.GetMeter(), r.GetQuantity(), r.GetAmountUsdMicros()})
+		}
+		return rows, resp.Msg.GetNextPageToken()
 	}
-	want := map[string]string{
-		accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS.String(): "true/7/700",
-		accountsv1.Meter_METER_UNSPECIFIED.String():          "true/11/1100",
+	want := []usageRow{
+		{meterEgress, 7, 700},
+		{accountsv1.Meter_METER_UNSPECIFIED, 11, 1_100},
+		{accountsv1.Meter_METER_UNSPECIFIED, 13, 1_300},
 	}
-	if len(resp.Msg.GetRows()) != 2 || len(got) != 2 || got[accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS.String()] != want[accountsv1.Meter_METER_OWNSAND_RELAY_EGRESS.String()] ||
-		got[accountsv1.Meter_METER_UNSPECIFIED.String()] != want[accountsv1.Meter_METER_UNSPECIFIED.String()] {
-		t.Fatalf("rows = %v, want %v", got, want)
+	first, token := page("", 2)
+	if !slices.Equal(first, want[:2]) || token == "" {
+		t.Fatalf("first page = %v, want %v and a next token", first, want[:2])
 	}
-	if resp.Msg.GetTotalAmountUsdMicros() != 1_800 {
-		t.Fatalf("total = %d, want 1800", resp.Msg.GetTotalAmountUsdMicros())
+	second, next := page(token, 2)
+	if !slices.Equal(second, want[2:]) || next != "" {
+		t.Fatalf("second page = %v, want %v and an empty next token", second, want[2:])
+	}
+
+	scope := fmt.Sprintf("%s/%04d-%02d", f.AccountID, w.Year(), w.Month())
+	oldCanonical := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\n"+canonical, 0)
+	if rows, next := page(oldCanonical, 0); !slices.Equal(rows, want[1:]) || next != "" {
+		t.Fatalf("page after legacy canonical token = %v, want %v and an empty next token", rows, want[1:])
+	}
+	oldMalformed := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\nownsand_relay.egress", 0)
+	if rows, next := page(oldMalformed, 0); len(rows) != 0 || next != "" {
+		t.Fatalf("page after legacy malformed token = %v, want empty rows and next token", rows)
+	}
+
+	otherAccount := createAccount(t, f.Owner, "Other").GetBillingAccountId()
+	for _, tc := range []struct {
+		account string
+		year    int
+		month   int
+	}{
+		{f.AccountID, w.AddDate(0, 1, 0).Year(), int(w.AddDate(0, 1, 0).Month())},
+		{otherAccount, w.Year(), int(w.Month())},
+	} {
+		scope := fmt.Sprintf("%s/%04d-%02d", tc.account, tc.year, tc.month)
+		token := forgedPageToken(t, "ListUsageSummary", scope, "ownsand\n"+org+"\n"+newlineMeter, 0)
+		_, err := env.BillingUsage(f.Owner.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
+			BillingAccountId: tc.account, Year: int32(tc.year), Month: int32(tc.month), PageToken: token,
+		}))
+		wantCode(t, err, connect.CodeInvalidArgument)
 	}
 }

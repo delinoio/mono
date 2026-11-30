@@ -57,9 +57,14 @@ func newClaudeWorld(t *testing.T, guest sandrunv1.GuestOs, expectedSpawn time.Du
 
 func newClaudeWorldWithProfile(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, opts ...testenv.Option) *claudeWorld {
 	t.Helper()
+	return startClaudeWorld(t, profile, expectedSpawn, layers.Options{}, opts...)
+}
+
+func startClaudeWorld(t *testing.T, profile *sandrunv1.RunnerProfile, expectedSpawn time.Duration, layerOpts layers.Options, opts ...testenv.Option) *claudeWorld {
+	t.Helper()
 	orch := claudefake.New(t)
-	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn,
-		StopTimeout: time.Second}}, opts...)
+	layerOpts.Claude = claude.Options{Start: orch.Start, HookPath: claudeHookPath, ExpectedSpawn: expectedSpawn, StopTimeout: time.Second}
+	w := newAgentWorld(t, layerOpts, opts...)
 	cw := &claudeWorld{agentWorld: w, orch: orch}
 	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",

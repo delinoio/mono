@@ -3,7 +3,9 @@ import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, createClient } from "@connectrpc/connect";
 import {
   BridgeErrorKind,
+  PermissionOutcome,
   StopReason,
+  ToolCallStatus,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
@@ -544,6 +546,121 @@ test("replays a paused send with the first session snapshot after resume", async
     rs.useRealTimers();
   }
 });
+
+test.each([
+  {
+    fixture: "seeded",
+    state: SessionState.WAITING_FOR_INPUT,
+    invalidOption: "unoffered",
+    validOption: "always",
+    toolStatus: ToolCallStatus.COMPLETED,
+  },
+  {
+    fixture: "paused",
+    state: SessionState.PAUSED,
+    invalidOption: "unoffered",
+    validOption: "allow",
+    toolStatus: ToolCallStatus.COMPLETED,
+  },
+  {
+    fixture: "generated",
+    state: SessionState.WAITING_FOR_INPUT,
+    invalidOption: "always",
+    validOption: "reject",
+    toolStatus: ToolCallStatus.FAILED,
+  },
+])(
+  "validates the advertised options on the $fixture permission request",
+  async ({ fixture, state, invalidOption, validOption, toolStatus }) => {
+    rs.useFakeTimers();
+    try {
+      const client = createClient(
+        SessionService,
+        createMockTransport({
+          agentStepMs: 20,
+          pauseSeededPermission: state === SessionState.PAUSED,
+        }),
+      );
+      const target = {
+        organizationId: MOCK_IDS.acme,
+        sessionId: MOCK_IDS.activeSession,
+      };
+      if (fixture === "generated") {
+        await client.sendMessage({ ...target, text: "Request permission" });
+        await rs.advanceTimersByTimeAsync(20);
+      }
+
+      const before = await client.getSession(target);
+      expect(before.session?.state).toBe(state);
+      const transcript = await client.listSessionEvents(target);
+      const pending = transcript.events.findLast(
+        ({ event }) => event.case === "permissionRequest",
+      )?.event;
+      if (pending?.case !== "permissionRequest") {
+        throw new Error("Missing pending permission fixture");
+      }
+      const { permissionRequestId, toolCallId, options } = pending.value;
+      expect(options.map(({ optionId }) => optionId)).toContain(validOption);
+      expect(options.map(({ optionId }) => optionId)).not.toContain(
+        invalidOption,
+      );
+      const request = { ...target, permissionRequestId };
+
+      await expect(
+        client.answerPermission({
+          ...request,
+          permissionRequestId: "missing",
+          optionId: validOption,
+        }),
+      ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      await expect(
+        client.answerPermission({ ...request, optionId: invalidOption }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect(await client.getSession(target)).toEqual(before);
+      await rs.advanceTimersByTimeAsync(60);
+      expect(await client.getSession(target)).toEqual(before);
+      expect(await client.listSessionEvents(target)).toEqual(transcript);
+
+      const answered = await client.answerPermission({
+        ...request,
+        optionId: validOption,
+      });
+      if (state === SessionState.PAUSED) {
+        expect(answered.session?.state).toBe(SessionState.RESUMING);
+      }
+      await rs.advanceTimersByTimeAsync(60);
+      const { events } = await client.listSessionEvents(target);
+      expect(events.slice(transcript.events.length)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: {
+              case: "permissionResponse",
+              value: expect.objectContaining({
+                permissionRequestId,
+                outcome: PermissionOutcome.SELECTED,
+                optionId: validOption,
+              }),
+            },
+          }),
+          expect.objectContaining({
+            event: {
+              case: "toolCallUpdate",
+              value: expect.objectContaining({
+                toolCallId,
+                status: toolStatus,
+              }),
+            },
+          }),
+        ]),
+      );
+      await expect(
+        client.answerPermission({ ...request, optionId: validOption }),
+      ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    } finally {
+      rs.useRealTimers();
+    }
+  },
+);
 
 test("replays control inputs without repeating their transcript events", async () => {
   rs.useFakeTimers();

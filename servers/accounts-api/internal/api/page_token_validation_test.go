@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -73,6 +75,28 @@ func TestForgedPageTokenPositions(t *testing.T) {
 			wantCode(t, listSummary(forgedPageToken(t, "ListUsageSummary", summaryScope, after, 0)), connect.CodeInvalidArgument)
 		}
 	})
+	t.Run("invalid summary positions", func(t *testing.T) {
+		const meter = "ownsand.relay_egress"
+		for _, tc := range []struct{ name, service, organization, meter string }{
+			{"unknown service", "unknown", org, meter},
+			{"empty organization ID", "ownsand", "", meter},
+			{"overlength organization ID", "ownsand", strings.Repeat("x", 129), meter},
+			{"non-printable organization ID", "ownsand", "org\t", meter},
+			{"empty meter", "ownsand", org, ""},
+			{"unsupported meter", "ownsand", org, "ownsand.unknown"},
+			{"noncanonical meter", "ownsand", org, "ownsand_relay.egress"},
+			{"meter with another service prefix", "ownsand", org, "sandrun.relay_egress"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				after := strings.Join([]string{tc.service, tc.organization, tc.meter}, "\n")
+				err := listSummary(forgedPageToken(t, "ListUsageSummary", summaryScope, after, 0))
+				wantCode(t, err, connect.CodeInvalidArgument)
+				if err.Error() != "invalid_argument: page_token is not valid for this request" {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			})
+		}
+	})
 	t.Run("positions the server issues", func(t *testing.T) {
 		// A join time of the Unix epoch and a far future time are valid
 		// positions of ListMembers.
@@ -81,7 +105,10 @@ func TestForgedPageTokenPositions(t *testing.T) {
 		wantCode(t, listMembers(forgedPageToken(t, "ListMembers", f.AccountID, f.Owner.ID, far)), 0)
 		wantCode(t, listInvoices(forgedPageToken(t, "ListInvoices", f.AccountID, org, far)), 0)
 		wantCode(t, listLinked(forgedPageToken(t, "ListLinkedOrganizations", f.AccountID, org, far)), 0)
-		wantCode(t, listSummary(forgedPageToken(t, "ListUsageSummary", summaryScope, "ownsand\n"+org+"\nmeter", 0)), 0)
+		meter, _, _ := billing.MeterKey(meterEgress)
+		for _, id := range []string{"!", strings.Repeat("~", 128), org} {
+			wantCode(t, listSummary(forgedPageToken(t, "ListUsageSummary", summaryScope, "ownsand\n"+id+"\n"+meter, 0)), 0)
+		}
 	})
 	requireNoInternalError(t, env)
 }

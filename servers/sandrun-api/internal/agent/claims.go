@@ -236,7 +236,7 @@ func demandProfileID(ctx context.Context, q db.Querier, in integration.Integrati
 	return id, err
 }
 
-// lockDemandProfile locks the organization, the required link (if any), then
+// lockDemandProfile locks the organization, the required link, then
 // the profile. It checks that the selected profile still serves the integration.
 func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.Integration, id, requiredLinkID string) (*profile.Profile, error) {
 	if err := api.LockOrganizationShare(ctx, tx, in.OrganizationID); err != nil {
@@ -245,14 +245,15 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 		}
 		return nil, err
 	}
-	if requiredLinkID != "" {
-		ok, err := h.engine.Links().LockDispatchable(ctx, tx, in.OrganizationID, requiredLinkID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, ErrNoActiveLink
-		}
+	if requiredLinkID == "" {
+		return nil, ErrNoActiveLink
+	}
+	ok, err := h.engine.Links().LockDispatchable(ctx, tx, in.OrganizationID, requiredLinkID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNoActiveLink
 	}
 	if err := profile.LockShare(ctx, tx, in.OrganizationID, id); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
@@ -288,7 +289,7 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 //     the vendor request ID, with `#<n>` for a later request of the same
 //     vendor request (a Cursor follow-up or a Devin resume reuses the ID);
 //     see nextSourceKey.
-func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.Integration, d Demand) error {
+func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.Integration, linkID string, d Demand) error {
 	logAttrs := []slog.Attr{slog.String("organization_id", in.OrganizationID), slog.String("agent_integration_id", in.ID),
 		slog.String("vendor", VendorLabel(in.Vendor)), slog.String("vendor_request_id", d.VendorRequestID)}
 	vendorKey := vendorRequestKey{in.OrganizationID, in.Vendor, d.VendorRequestID}
@@ -361,7 +362,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	claim := &Claim{RequestID: requestID, OrganizationID: in.OrganizationID, IntegrationID: in.ID, Vendor: in.Vendor, VendorRequestID: d.VendorRequestID,
 		DemandMarker: d.Marker, WorkerID: workerID, Scope: d.Scope, State: ClaimHeld}
 	admission := pendingAdmission{claim: claim, integration: in, profileID: profileID, lease: leaseContext}
-	reserved, err := h.reserveAdmission(ctx, claim)
+	reserved, err := h.reserveAdmission(ctx, claim, linkID)
 	if err != nil {
 		if reserved {
 			// COMMIT may have succeeded. No vendor call was made.
@@ -388,7 +389,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	}
 	var transactionID string
 	err = h.inTx(ctx, func(tx pgx.Tx) error {
-		p, err := h.lockDemandProfile(ctx, tx, in, profileID, "")
+		p, err := h.lockDemandProfile(ctx, tx, in, profileID, linkID)
 		if errors.Is(err, ErrNoProfile) {
 			h.log.LogAttrs(ctx, slog.LevelDebug, "agent_demand_ignored", append(logAttrs, slog.String("cause", "profile_deleted"))...)
 			return nil
@@ -437,9 +438,10 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 }
 
 // reserveAdmission commits a marker before any vendor call. It takes the
-// organization and integration locks in deletion order. The organization
-// intent also prevents a new admission during deletion preparation.
-func (h *Hub) reserveAdmission(ctx context.Context, c *Claim) (bool, error) {
+// organization, link and integration locks in that order. The link check
+// prevents a stale watcher from claiming demand again after release.
+// Organization deletion intent prevents new admissions during preparation.
+func (h *Hub) reserveAdmission(ctx context.Context, c *Claim, linkID string) (bool, error) {
 	var reserved bool
 	err := h.inTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
@@ -448,8 +450,12 @@ func (h *Hub) reserveAdmission(ctx context.Context, c *Claim) (bool, error) {
 			}
 			return err
 		}
+		ok, err := h.engine.Links().LockDispatchable(ctx, tx, c.OrganizationID, linkID)
+		if err != nil || !ok {
+			return err
+		}
 		var integrationExists int
-		err := tx.QueryRow(ctx, `SELECT 1 FROM agent_integrations i
+		err = tx.QueryRow(ctx, `SELECT 1 FROM agent_integrations i
 			JOIN organizations o ON o.organization_id = i.organization_id
 			WHERE i.agent_integration_id = $1 AND i.organization_id = $2
 			AND o.deletion_attempt_id IS NULL FOR KEY SHARE OF i`, c.IntegrationID, c.OrganizationID).Scan(&integrationExists)
@@ -632,19 +638,27 @@ func canceledBeforeStart(req *work.Request) bool {
 	return req.StartTime == nil && req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
 }
 
-// lost records that SandRun no longer holds the claim. Only a request that
-// is still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
-func (h *Hub) lost(ctx context.Context, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID string) error {
+// lost settles the observed claim after the vendor confirms loss. Only a
+// request still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
+func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Context) (bool, error)) error {
+	orgID, vendor, vendorRequestID := observed.OrganizationID, observed.Vendor, observed.VendorRequestID
 	unlock, err := h.lockVendorRequest(ctx, vendorRequestKey{orgID, vendor, vendorRequestID})
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
+	// Serialize confirmation with admission, which can reclaim the same
+	// request with the same worker ID.
+	confirmed, err := confirm(ctx)
+	if err != nil || !confirmed {
+		return err
+	}
+
 	var canceled *work.Request
 	err = h.inTx(ctx, func(tx pgx.Tx) error {
 		c, err := h.latestVendorClaim(ctx, tx, orgID, vendor, vendorRequestID)
-		if err != nil || c == nil {
+		if err != nil || c == nil || c.RequestID != observed.RequestID || c.State != ClaimHeld {
 			return err
 		}
 		req, err := h.engine.LockRequest(ctx, tx, c.RequestID)
@@ -652,7 +666,7 @@ func (h *Hub) lost(ctx context.Context, orgID string, vendor sandrunv1.AgentVend
 			// Retention can remove the request and claim after the lookup.
 			return nil
 		}
-		if err != nil || work.RequestTerminal(req.State) {
+		if err != nil {
 			return err
 		}
 		if err := h.setClaimState(ctx, tx, req.ID, ClaimHeld, ClaimReleased); err != nil {

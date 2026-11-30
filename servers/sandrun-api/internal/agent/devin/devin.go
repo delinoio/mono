@@ -292,8 +292,7 @@ func (e *Entry) matchesOutpost(outpost string) bool {
 //     acceptor ID when SandRun's claim lapsed);
 //   - an entry that SandRun's acceptor ID claimed and whose session runs means
 //     that the worker took the session;
-//   - an entry that another acceptor claimed, or a DELETED entry, ends a
-//     QUEUED SandRun request with CANCELED_BY_SOURCE.
+//   - a conflicting entry prompts a lookup to confirm claim loss.
 func (v *Vendor) handle(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, outpost, typ string, e *Entry) {
 	if !e.matchesOutpost(outpost) {
 		return
@@ -301,8 +300,8 @@ func (v *Vendor) handle(ctx context.Context, w *agent.Watch, c *vendorhttp.Clien
 	sid := e.Metadata.SessionID
 	var err error
 	switch {
-	case typ == "DELETED":
-		err = w.Lost(ctx, sid)
+	case typ == "DELETED" || e.Status.Phase == "claimed":
+		err = v.handleClaim(ctx, w, c, outpost, typ == "DELETED", e)
 	case e.Status.Phase == "pending":
 		err = w.Admit(ctx, agent.Demand{VendorRequestID: sid, Marker: e.marker(), Scope: outpost,
 			Claim: func(ctx context.Context, acceptorID string) error {
@@ -312,23 +311,38 @@ func (v *Vendor) handle(ctx context.Context, w *agent.Watch, c *vendorhttp.Clien
 				}
 				return err
 			}})
-	case e.Status.Phase == "claimed":
-		var cl *agent.Claim
-		var req *work.Request
-		cl, req, err = w.Claim(ctx, sid)
-		if err != nil || cl == nil || work.RequestTerminal(req.State) {
-			break
-		}
-		switch {
-		case e.Status.AcceptorID != cl.WorkerID:
-			err = w.Lost(ctx, sid)
-		case e.Status.SessionStatus == "running":
-			err = w.Taken(ctx, sid, cl.WorkerID)
-		}
 	}
 	if err != nil && ctx.Err() == nil {
 		w.Logger.WarnContext(ctx, "agent_admit_failed", slog.String("vendor_request_id", sid), slog.Any("error", err))
 	}
+}
+
+func (v *Vendor) handleClaim(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, outpost string, deleted bool, e *Entry) error {
+	sid := e.Metadata.SessionID
+	cl, req, err := w.Claim(ctx, sid)
+	if err != nil || cl == nil {
+		return err
+	}
+	if deleted || e.Status.AcceptorID != cl.WorkerID {
+		if cl.Scope != outpost || cl.State != agent.ClaimHeld {
+			return nil
+		}
+		return w.Lost(ctx, cl, func(ctx context.Context) (bool, error) {
+			current, err := v.entry(ctx, c, sid)
+			if deleted && vendorhttp.Status(err) == http.StatusNotFound {
+				return true, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			return current.Metadata.OutpostID == outpost && current.Status.Phase == "claimed" &&
+				current.Status.AcceptorID != cl.WorkerID, nil
+		})
+	}
+	if e.Status.SessionStatus == "running" && req.State == sandrunv1.RequestState_REQUEST_STATE_STARTING {
+		return w.Taken(ctx, sid, cl.WorkerID)
+	}
+	return nil
 }
 
 func (v *Vendor) entry(ctx context.Context, c *vendorhttp.Client, sid string) (*Entry, error) {
