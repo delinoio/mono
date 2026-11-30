@@ -107,8 +107,12 @@ func TestDrainUsageIgnoresUnbilledRPC(t *testing.T) {
 	t.Parallel()
 	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, Usage: countingUsage{added: make(chan int64, 1)}}
 	m := &meterInterceptor{s: s}
+	const fixtureTimeout = 5 * time.Second
+
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	releaseHandler := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseHandler)
 	done := make(chan struct{})
 	handler := m.WrapStreamingHandler(func(context.Context, connect.StreamingHandlerConn) error {
 		close(entered)
@@ -119,14 +123,22 @@ func TestDrainUsageIgnoresUnbilledRPC(t *testing.T) {
 		defer close(done)
 		_ = handler(context.Background(), fakeStreamConn{procedure: ownsandv1connect.AgentServiceChannelProcedure})
 	}()
-	<-entered
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	select {
+	case <-entered:
+	case <-time.After(fixtureTimeout):
+		t.Fatal("timed out waiting for the unbilled handler to enter")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if err := s.DrainUsage(ctx); err != nil {
 		t.Errorf("DrainUsage with an unbilled stream = %v", err)
 	}
-	close(release)
-	<-done
+	releaseHandler()
+	select {
+	case <-done:
+	case <-time.After(fixtureTimeout):
+		t.Fatal("timed out waiting for the unbilled handler to finish")
+	}
 }
 
 // TestUsageGateWithoutMetering checks that a service without metering never
@@ -136,8 +148,10 @@ func TestUsageGateWithoutMetering(t *testing.T) {
 	s := &Service{}
 	leave := s.enterBilledRPC(ownsandv1connect.SandboxServiceListSandboxesProcedure)
 	defer leave()
-	if err := s.DrainUsage(context.Background()); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := s.DrainUsage(ctx); err != nil {
+		t.Fatalf("DrainUsage without metering = %v", err)
 	}
 }
 
