@@ -14,8 +14,9 @@
 #   when the queue of 100 pending runs, `queue: max`, is full).
 #   A queued rerun counts when an earlier attempt started a job;
 # - `main` no longer contains the planned revision (rewound or rewritten);
-# - a planned changeset is no longer on `main` (another run released it); or
-# - a planned changeset changed on `main` after planning (different blob).
+# - a planned changeset is no longer on `main` (another run released it);
+# - a planned changeset changed on `main` after planning (different blob);
+# - the tip of `main` changes during revision verification.
 #
 # A missing changeset entry is stale only if a complete tree proves it.
 # The tree lookups report HTTP 404 as an error. Other API errors are retried.
@@ -164,6 +165,26 @@ if [[ "${RUNS_ONLY:-}" == true ]]; then
   exit 0
 fi
 
+git_sha_filter='def git_sha: type == "string" and test("\\A[0-9a-f]{40}\\z");'
+
+read_main() {
+  if ! api "repos/$REPOSITORY/branches/main"; then
+    echo "::error::Could not read the main branch: $api_error"
+    exit 1
+  fi
+  if ! main_output="$(jq -ers "$git_sha_filter"'
+      if length != 1 then error("expected one main branch response") else .[0] end
+      | [.commit.sha, .commit.commit.tree.sha]
+      | if all(.[]; git_sha) then @tsv else error("invalid main commit or tree SHA") end
+    ' 2>"$api_stderr_file" <<< "$api_output")"; then
+    echo "::error::Could not read the main branch: $(<"$api_stderr_file")"
+    exit 1
+  fi
+}
+
+read_main
+IFS=$'\t' read -r main_sha main_tree_sha <<< "$main_output"
+
 # The planned revision must still be on `main`. A `main` that was rewound or
 # rewritten after planning can keep a changeset with the same blob, but the
 # code to deploy is no longer on `main`.
@@ -172,12 +193,12 @@ fi
 # A changed package manifest, lockfile, workspace file or Changesets config
 # makes the release job refuse to version and tag, so stop before uploading.
 status=0
-api "repos/$REPOSITORY/compare/$SHA...main?per_page=100" \
+api "repos/$REPOSITORY/compare/$SHA...$main_sha?per_page=100" \
   --jq '{status, total: ((.files // []) | length), manifests: [(.files // [])[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json")]}' \
   || status=$?
 case "$status" in
   0) ;;
-  4) stale "the planned revision $SHA is not in the repository any more." ;;
+  4) stale "the planned revision $SHA or the pinned main revision $main_sha is no longer in the repository." ;;
   *)
     echo "::error::Could not compare the planned revision with main: $api_error"
     exit 1
@@ -201,15 +222,14 @@ fi
 
 # Validate the full nonrecursive tree before using any entry. Each path
 # must name exactly one direct child.
-tree_filter='
-  def git_sha: type == "string" and test("\\A[0-9a-f]{40}\\z");
+tree_filter="$git_sha_filter"'
   if length != 1 or (.[0] | type != "object") then
     error("expected one Git tree object")
   else .[0] end
   | if .truncated == true then error("Git tree is truncated")
     elif .truncated != false or (.sha | git_sha | not) or (.tree | type != "array") then
       error("invalid Git tree response")
-    elif $ref != "main" and .sha != $ref then error("Git tree SHA does not match the requested SHA")
+    elif .sha != $ref then error("Git tree SHA does not match the requested SHA")
     elif any(.tree[];
       type != "object"
       or (.path | (type == "string" and length > 0 and index("/") == null) | not)
@@ -233,9 +253,9 @@ read_tree() {
   fi
 }
 
-# Resolve main on every check, then read the immutable subtree it names.
+# Read the root tree from the pinned commit, then the subtree it names.
 # Both requests omit the recursive parameter so paths are direct children.
-read_tree main "the root tree on main" \
+read_tree "$main_tree_sha" "the root tree on main" \
   'first(.[] | select(.path == ".changeset" and .type == "tree") | .sha) // ""'
 if [[ -z "$tree_output" ]]; then
   stale "the .changeset directory is no longer on main."
@@ -257,4 +277,10 @@ while IFS=$'\t' read -r id expected actual; do
   fi
   (( checked += 1 ))
 done <<< "$tree_output"
+
+read_main
+if [[ "${main_output%%$'\t'*}" != "$main_sha" ]]; then
+  stale "the tip of main changed during verification."
+fi
+
 echo "The plan is current: no newer run, and all $checked planned changesets are unchanged on main."
