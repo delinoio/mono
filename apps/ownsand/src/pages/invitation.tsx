@@ -3,7 +3,7 @@ import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { SIGN_IN_NOT_CONFIGURED, useAuth } from "../auth.tsx";
 import { PublicTopBar } from "../components/shell.tsx";
@@ -33,15 +33,16 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   const auth = useAuth();
   const { t } = useI18n();
   const { isCurrentVisit, navigate } = useRouter();
-  const [invitation, setInvitation] = useState(() => ({
-    secret:
+  const [secret, setSecret] = useState(
+    () =>
       openInvitationFromAddress(window.location, window.history) ??
       pendingInvitation.read(),
-    generation: 0,
-  }));
-  const { secret, generation } = invitation;
-  const [recoveryGeneration, setRecoveryGeneration] = useState<number>();
-  const currentInvitation = useRef(invitation);
+  );
+  const currentSecret = useRef(secret);
+  const [pendingSecrets, setPendingSecrets] = useState(() => new Set<string>());
+  const [acceptError, setAcceptError] = useState<unknown>();
+  const [showRecovery, setShowRecovery] = useState(false);
+  const mounted = useRef(false);
   const signingIn = useRef(false);
   const queryClient = useQueryClient();
   const accept = useMutation(MemberService.method.acceptInvitation, {
@@ -52,16 +53,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       void invalidateServices(queryClient, MemberService);
     },
   });
-  const resetAccept = accept.reset;
-  // Identifies the invitation attempt that the page currently shows. A new
-  // link or the unmount of the page replaces it, so that the late success of
-  // an earlier accept request does not navigate away from what the user sees.
-  const currentAttempt = useRef(0);
-
   useEffect(() => {
+    mounted.current = true;
     return () => {
-      currentAttempt.current += 1;
-      signingIn.current = false;
+      mounted.current = false;
     };
   }, []);
 
@@ -75,177 +70,160 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     const onHash = () => {
       if (!isCurrentVisit()) return;
       const secret = takeSecretFromAddress(window.location, window.history);
-      if (secret === undefined || secret === currentInvitation.current.secret) {
+      if (secret === undefined || secret === currentSecret.current) {
         return;
       }
-      // A different link gets its own button and mutation state. The
-      // previous button may still be waiting for its request to settle.
-      currentAttempt.current += 1;
-      const next = { secret, generation: currentAttempt.current };
-      currentInvitation.current = next;
+      currentSecret.current = secret;
       pendingInvitation.clear();
       if (signingIn.current) {
         pendingInvitation.save(secret);
       }
-      resetAccept();
-      setInvitation(next);
+      setAcceptError(undefined);
+      setShowRecovery(false);
+      setSecret(secret);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [isCurrentVisit, resetAccept]);
+  }, [isCurrentVisit]);
 
   function signIn() {
-    const currentSecret = currentInvitation.current.secret;
-    if (!isCurrentVisit() || currentSecret === undefined) {
+    const invitationSecret = currentSecret.current;
+    if (!isCurrentVisit() || invitationSecret === undefined) {
       return;
     }
     // The fragment does not survive the redirect. Save the current secret
     // and keep the saved copy up to date until sign-in fails or the page leaves.
     signingIn.current = true;
-    pendingInvitation.save(currentSecret);
+    pendingInvitation.save(invitationSecret);
     return auth.signIn();
   }
 
+  async function acceptInvitation(invitationSecret: string) {
+    if (!isCurrentVisit() || invitationSecret !== currentSecret.current) {
+      return;
+    }
+    setAcceptError(undefined);
+    setPendingSecrets((secrets) => new Set(secrets).add(invitationSecret));
+    const result = await accept.mutateAsync({ invitationSecret }).then(
+      (response) => ({ response }),
+      (error: unknown) => ({ error }),
+    );
+    if (!mounted.current || !isCurrentVisit()) return;
+
+    setPendingSecrets((secrets) => {
+      const remaining = new Set(secrets);
+      remaining.delete(invitationSecret);
+      return remaining;
+    });
+    // The address can change before hashchange runs. Leave the fragment
+    // for the listener to consume.
+    const addressSecret = secretFromFragment(window.location.hash);
+    if (
+      invitationSecret !== currentSecret.current ||
+      (addressSecret !== undefined && addressSecret !== invitationSecret)
+    ) {
+      return;
+    }
+    if (pendingInvitation.read() === invitationSecret) {
+      pendingInvitation.clear();
+    }
+    if ("error" in result) {
+      setAcceptError(result.error);
+      return;
+    }
+    const organizationId = result.response.organization?.organizationId?.trim();
+    if (!organizationId) {
+      setShowRecovery(true);
+      return;
+    }
+    navigate(routePath({ id: RouteId.Sandboxes, organizationId }), {
+      replace: true,
+    });
+  }
+
+  let content: ReactNode;
+  let showAccept = false;
   if (secret === undefined) {
-    return (
+    content = (
       <>
-        <PublicTopBar />
-        <main className="content content-narrow">
-          <PageHeader
-            title={t("invitation.title")}
-            description={t("invitation.missingLink")}
-          />
+        <PageHeader
+          title={t("invitation.title")}
+          description={t("invitation.missingLink")}
+        />
+        <Link to="/">{t("common.goToOrganizations")}</Link>
+      </>
+    );
+  } else if (showRecovery) {
+    content = (
+      <>
+        <PageHeader title={t("invitation.join")} />
+        <div className="notice">
+          <p role="alert">{t("invitation.mayHaveJoined")}</p>
           <Link to="/">{t("common.goToOrganizations")}</Link>
-        </main>
+        </div>
       </>
     );
-  }
-
-  if (recoveryGeneration === generation) {
-    return (
-      <>
-        <PublicTopBar />
-        <main className="content content-narrow">
-          <PageHeader title={t("invitation.join")} />
-          <div className="notice">
-            <p role="alert">{t("invitation.mayHaveJoined")}</p>
-            <Link to="/">{t("common.goToOrganizations")}</Link>
-          </div>
-        </main>
-      </>
-    );
-  }
-
-  if (!auth.isAuthenticated && !configured) {
+  } else if (!auth.isAuthenticated && !configured) {
     // The secret stays in memory only: there is no sign-in redirect that it
     // would have to survive. The fragment is already gone from the address.
-    return (
+    content = (
       <>
-        <PublicTopBar />
-        <main className="content content-narrow">
-          <PageHeader title={t("invitation.invited")} />
-          <p role="alert">{t(SIGN_IN_NOT_CONFIGURED)}</p>
-        </main>
+        <PageHeader title={t("invitation.invited")} />
+        <p role="alert">{t(SIGN_IN_NOT_CONFIGURED)}</p>
       </>
     );
-  }
-
-  if (!auth.isAuthenticated) {
-    return (
+  } else if (!auth.isAuthenticated) {
+    content = (
       <>
-        <PublicTopBar />
-        <main className="content content-narrow">
-          <PageHeader
-            title={t("invitation.invited")}
-            description={t("invitation.signInToAccept")}
-          />
-          <Button pendingAnnouncement={t("common.loading")} onClick={signIn}>
-            {t("invitation.signInButton")}
-          </Button>
-          <SignInFailureNotice />
-        </main>
+        <PageHeader
+          title={t("invitation.invited")}
+          description={t("invitation.signInToAccept")}
+        />
+        <Button pendingAnnouncement={t("common.loading")} onClick={signIn}>
+          {t("invitation.signInButton")}
+        </Button>
+        <SignInFailureNotice />
       </>
     );
-  }
-
-  return (
-    <>
-      <PublicTopBar />
-      <main className="content content-narrow">
+  } else {
+    showAccept = true;
+    content = (
+      <>
         <PageHeader
           title={t("invitation.join")}
           description={t("invitation.joinDescription")}
         />
-        {accept.error ? (
-          <ErrorNotice error={accept.error} onSignIn={signIn} />
+        {acceptError ? (
+          <ErrorNotice error={acceptError} onSignIn={signIn} />
         ) : null}
-        <div className="actions">
-          <Button
-            key={generation}
-            pendingAnnouncement={t("common.loading")}
-            onClick={async () => {
-              if (
-                !isCurrentVisit() ||
-                invitation !== currentInvitation.current
-              ) {
-                return;
-              }
-              const attempt = currentAttempt.current;
-              // Whether the attempt still belongs to the shown invitation,
-              // read the moment its request settles: the navigation below
-              // unmounts the page and so ends the attempt, and a current
-              // success must still delete its stored copy.
-              let current = false;
-              try {
-                let res;
-                try {
-                  res = await accept.mutateAsync({ invitationSecret: secret });
-                } finally {
-                  // The address can change before hashchange runs. Leave the
-                  // fragment in place for the listener to consume.
-                  const addressSecret = secretFromFragment(
-                    window.location.hash,
-                  );
-                  current =
-                    isCurrentVisit() &&
-                    attempt === currentAttempt.current &&
-                    (addressSecret === undefined || addressSecret === secret);
-                }
-                // The server request is not aborted. Only a result that still
-                // belongs to the shown invitation may change the page.
-                if (!current) {
-                  return;
-                }
-                const organizationId = res.organization?.organizationId?.trim();
-                if (!organizationId) {
-                  setRecoveryGeneration(generation);
-                  return;
-                }
-                navigate(
-                  routePath({
-                    id: RouteId.Sandboxes,
-                    organizationId,
-                  }),
-                  { replace: true },
-                );
-              } catch {
-                // accept.error shows the failure above. The in-memory secret
-                // stays so that the user can accept again: the server leaves
-                // the invitation unused when AcceptInvitation fails. Only the
-                // stored copy is deleted (below).
-              } finally {
-                // The stored secret may belong to a newer link whose sign-in
-                // redirect is pending. A settled request of an earlier link
-                // must not delete it.
-                if (current) {
-                  pendingInvitation.clear();
-                }
-              }
-            }}
-          >
-            {t("invitation.accept")}
-          </Button>
-          <Link to="/">{t("invitation.notNow")}</Link>
+      </>
+    );
+  }
+
+  // Keep each pending button mounted so its Promise still prevents another
+  // press if the user returns to the same secret.
+  const acceptSecrets = [
+    ...new Set(secret === undefined ? [] : [secret, ...pendingSecrets]),
+  ];
+  return (
+    <>
+      <PublicTopBar />
+      <main className="content content-narrow">
+        {content}
+        <div hidden={!showAccept}>
+          <div className="actions">
+            {acceptSecrets.map((invitationSecret) => (
+              <span key={invitationSecret} hidden={invitationSecret !== secret}>
+                <Button
+                  pendingAnnouncement={t("common.loading")}
+                  onClick={() => acceptInvitation(invitationSecret)}
+                >
+                  {t("invitation.accept")}
+                </Button>
+              </span>
+            ))}
+            <Link to="/">{t("invitation.notNow")}</Link>
+          </div>
         </div>
       </main>
     </>

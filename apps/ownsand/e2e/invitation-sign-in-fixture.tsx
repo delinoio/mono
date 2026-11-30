@@ -48,7 +48,7 @@ const transport: typeof mock = {
       if (heldAcceptance) {
         await new Promise<void>((resolve) => {
           window.addEventListener(
-            "ownsand-e2e-release-acceptance",
+            `ownsand-e2e-release-acceptance:${invitationSecret}`,
             () => resolve(),
             {
               once: true,

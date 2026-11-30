@@ -215,6 +215,60 @@ function holdBothAcceptances(
 }
 
 describe("opening another invitation while acceptance is pending", () => {
+  test.each(["succeeds", "fails"] as const)(
+    "keeps the original request when its link is reopened and acceptance %s",
+    async (outcome) => {
+      const held = holdBothAcceptances({ organizationId: MOCK_IDS.acme });
+      renderConsole(`/invitations/accept#secret=${SECRET_A}`, {
+        transport: held.transport,
+      });
+      const acceptButton = () =>
+        screen.getByRole("button", { name: "Accept invitation" });
+      const openLink = async (secret: string) => {
+        await act(async () => {
+          window.history.replaceState(null, "", `#secret=${secret}`);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        });
+      };
+      await act(async () => fireEvent.click(acceptButton()));
+      await openLink(EARLIER_SECRET);
+      expect(acceptButton().hasAttribute("data-pending")).toBe(false);
+      await act(async () => fireEvent.click(acceptButton()));
+      await openLink(SECRET_A);
+      expect(acceptButton().hasAttribute("data-pending")).toBe(true);
+      await act(async () => fireEvent.click(acceptButton()));
+
+      const calls = held.calls.AcceptInvitation;
+      expect(calls.map(({ input }) => input)).toMatchObject([
+        { invitationSecret: SECRET_A },
+        { invitationSecret: EARLIER_SECRET },
+      ]);
+      pendingInvitation.save(SECRET_A);
+      await act(async () => calls[1].settle());
+      expect(window.location.pathname).toBe("/invitations/accept");
+      expect(pendingInvitation.read()).toBe(SECRET_A);
+      expect(acceptButton().hasAttribute("data-pending")).toBe(true);
+
+      await act(async () => {
+        calls[0].settle(
+          outcome === "fails"
+            ? new ConnectError("down", Code.Unavailable)
+            : undefined,
+        );
+      });
+      expect(pendingInvitation.read()).toBeUndefined();
+      if (outcome === "succeeds") {
+        expect(window.location.pathname).toBe(
+          `/orgs/${MOCK_IDS.contoso}/sandboxes`,
+        );
+      } else {
+        expect(window.location.pathname).toBe("/invitations/accept");
+        expect(await screen.findByText(/not available right now/)).toBeTruthy();
+        expect(acceptButton().hasAttribute("data-pending")).toBe(false);
+      }
+    },
+  );
+
   test.each([
     ["succeeds", { organizationId: MOCK_IDS.acme }, undefined],
     ["succeeds without an organization", undefined, undefined],
