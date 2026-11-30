@@ -68,7 +68,9 @@ const fakeTurbo = `
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-assert.deepEqual(process.argv.slice(2), ["run", "dev"]);
+assert.deepEqual(process.argv.slice(2, 4), ["run", "dev"]);
+assert.match(process.argv[4], /^--concurrency=[0-9]+$/);
+assert.equal(process.argv.length, 5);
 for (const name of ${JSON.stringify(appNames)}) {
   const result = spawnSync(
     process.execPath,
@@ -82,7 +84,9 @@ for (const name of ${JSON.stringify(appNames)}) {
 // A fake Turbo CLI that waits for the test to close stdin after a signal.
 const signalCountingTurbo = `
 import assert from "node:assert/strict";
-assert.deepEqual(process.argv.slice(2), ["run", "dev", "--filter=web"]);
+assert.deepEqual(process.argv.slice(2, 4), ["run", "dev"]);
+assert.match(process.argv[4], /^--concurrency=[0-9]+$/);
+assert.deepEqual(process.argv.slice(5), ["--filter=web"]);
 assert.equal(process.env.PORTLESS, "0");
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => console.log(signal));
@@ -91,6 +95,8 @@ process.stdin.on("end", () => { process.exitCode = 42; });
 process.stdin.resume();
 console.log("ready");
 `;
+
+const recordTurboArgs = "console.log(JSON.stringify(process.argv.slice(2)));";
 
 // Keep launcher fixtures independent of the developer's listener on port 443.
 const fakeProbe = `
@@ -132,7 +138,7 @@ syncBuiltinESMExports();
 `;
 
 // Creates a repository fixture with two Portless apps and a Turbo CLI.
-function fixture(t) {
+function fixture(t, turboCli = fakeTurbo) {
   // The real path keeps working directories comparable where the temporary
   // directory is a symbolic link, as on macOS.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "portless-state-dir-")));
@@ -156,7 +162,7 @@ function fixture(t) {
     join(turboDir, "package.json"),
     JSON.stringify({ bin: { turbo: "./cli.mjs" } }),
   );
-  writeFileSync(join(turboDir, "cli.mjs"), fakeTurbo);
+  writeFileSync(join(turboDir, "cli.mjs"), turboCli);
   const [appDir, siblingDir] = appNames.map((name) => addFakeApp(dir, name));
   return { dir, appDir, siblingDir };
 }
@@ -254,6 +260,7 @@ function run(
     probe = "refused",
     mode,
     psOptions,
+    args = [],
   },
 ) {
   const record = join(dir, "record.jsonl");
@@ -286,6 +293,7 @@ function run(
       "--import",
       pathToFileURL(join(dir, "probe.mjs")).href,
       join(dir, "scripts", "dev", script),
+      ...args,
     ],
     { encoding: "utf8", env, cwd: dir },
   );
@@ -444,6 +452,45 @@ test("root dev starts Turbo without a proxy when PORTLESS=0", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.calls, appCalls(appDir, siblingDir, null));
   assert.match(result.stderr, /portless_proxy_preflight_disabled/);
+});
+
+test("root dev concurrency covers the workspace's persistent tasks", (t) => {
+  const { dir } = fixture(t, recordTurboArgs);
+  const args = ["--dry=json", "--", "--concurrency", "1"];
+  const forwarded = run(dir, { script: launcher, portless: "0", args });
+  assert.equal(forwarded.status, 0, forwarded.stderr);
+  const [runCommand, task, option, ...remaining] = JSON.parse(forwarded.stdout);
+  assert.deepEqual([runCommand, task], ["run", "dev"]);
+  assert.match(option, /^--concurrency=\d+$/);
+  assert.deepEqual(remaining, args);
+
+  const dryRun = spawnSync(
+    process.execPath,
+    [join(root, "scripts", "dev", launcher), "--dry=json"],
+    { cwd: root, env: { ...process.env, PORTLESS: "0" }, encoding: "utf8" },
+  );
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  // Turbo can print warnings before the JSON graph.
+  const { tasks } = JSON.parse(dryRun.stdout.slice(dryRun.stdout.indexOf("{")));
+  const persistent = tasks.filter(
+    ({ command, resolvedTaskDefinition }) =>
+      command !== "<NONEXISTENT>" && resolvedTaskDefinition.persistent,
+  );
+  const concurrency = Number(option.split("=")[1]);
+  assert.ok(
+    concurrency > persistent.length,
+    `Root dev concurrency ${concurrency} must exceed ${persistent.length} runnable persistent tasks`,
+  );
+});
+
+test("root dev forwards both explicit concurrency spellings", (t) => {
+  for (const concurrency of [["--concurrency=7"], ["--concurrency", "7"]]) {
+    const { dir } = fixture(t, recordTurboArgs);
+    const args = ["--filter=web", ...concurrency, "--", "--watch"];
+    const result = run(dir, { script: launcher, portless: "0", args });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), ["run", "dev", ...args]);
+  }
 });
 
 test(
