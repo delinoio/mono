@@ -306,7 +306,7 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		deadline := time.NewTimer(2 * drainTimeout)
 		defer deadline.Stop()
 		select {
-		case <-a.conn.Done():
+		case <-a.conn.ReadDone():
 		case <-time.After(drainTimeout):
 			a.logger.Warn("the agent output did not end after the agent exit")
 			a.conn.Close()
@@ -473,7 +473,7 @@ func (a *ACPAgent) InputClosed() bool {
 	case <-a.stopping:
 		return true
 	default:
-		// The reader records the error before it releases pending calls.
+		// The connection records the failure before it releases callers.
 		return a.conn.Err() != nil
 	}
 }

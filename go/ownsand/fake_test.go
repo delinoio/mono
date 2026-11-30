@@ -505,7 +505,7 @@ type fakeSandboxes struct {
 	cp *fakeCP
 }
 
-func (f *fakeSandboxes) record() *ownsandv1.Sandbox {
+func (f *fakeSandboxes) defaultRecordLocked() *ownsandv1.Sandbox {
 	cp := f.cp
 	sb := &ownsandv1.Sandbox{SandboxId: cp.sandboxID, OrganizationId: cp.orgID, State: cp.state}
 	if IsTerminal(cp.state) {
@@ -513,6 +513,15 @@ func (f *fakeSandboxes) record() *ownsandv1.Sandbox {
 		sb.EndReason = &r
 	}
 	return sb
+}
+
+func (f *fakeSandboxes) createdSandboxLocked(id string) *ownsandv1.Sandbox {
+	for _, sb := range f.cp.created {
+		if sb.GetSandboxId() == id {
+			return sb
+		}
+	}
+	return nil
 }
 
 func (f *fakeSandboxes) CreateSandbox(ctx context.Context, req *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
@@ -564,44 +573,74 @@ func (f *fakeSandboxes) GetSandbox(ctx context.Context, req *connect.Request[own
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	for _, sb := range cp.created {
-		if sb.GetSandboxId() == canonicalFakeID(req.Msg.GetSandboxId()) {
+	id := canonicalFakeID(req.Msg.GetSandboxId())
+	if sb := f.createdSandboxLocked(id); sb != nil {
+		if sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 			sb.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-			return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: proto.CloneOf(sb)}), nil
 		}
+		return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: proto.CloneOf(sb)}), nil
 	}
-	if canonicalFakeID(req.Msg.GetSandboxId()) != cp.sandboxID {
+	if id != cp.sandboxID {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	sb := f.record()
+	sb := f.defaultRecordLocked()
 	if cp.onGetSandbox != nil {
 		cp.onGetSandbox(sb)
 	}
 	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
 }
 
-func (f *fakeSandboxes) PauseSandbox(_ context.Context, _ *connect.Request[ownsandv1.PauseSandboxRequest]) (*connect.Response[ownsandv1.PauseSandboxResponse], error) {
-	f.cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
-	f.cp.mu.Lock()
-	defer f.cp.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.PauseSandboxResponse{Sandbox: f.record()}), nil
+func (f *fakeSandboxes) transition(id string, state ownsandv1.SandboxState) (*ownsandv1.Sandbox, error) {
+	cp := f.cp
+	id = canonicalFakeID(id)
+	cp.mu.Lock()
+	if id == cp.sandboxID {
+		cp.state = state
+		if state == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+			cp.endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
+		}
+		sb := f.defaultRecordLocked()
+		cp.mu.Unlock()
+		cp.agent.notifyAll()
+		return sb, nil
+	}
+	defer cp.mu.Unlock()
+
+	sb := f.createdSandboxLocked(id)
+	if sb == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	sb.State = state
+	sb.EndReason = nil
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
+		sb.EndReason = &reason
+	}
+	return proto.CloneOf(sb), nil
 }
 
-func (f *fakeSandboxes) ResumeSandbox(_ context.Context, _ *connect.Request[ownsandv1.ResumeSandboxRequest]) (*connect.Response[ownsandv1.ResumeSandboxResponse], error) {
-	f.cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	f.cp.mu.Lock()
-	defer f.cp.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.ResumeSandboxResponse{Sandbox: f.record()}), nil
+func (f *fakeSandboxes) PauseSandbox(_ context.Context, req *connect.Request[ownsandv1.PauseSandboxRequest]) (*connect.Response[ownsandv1.PauseSandboxResponse], error) {
+	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&ownsandv1.PauseSandboxResponse{Sandbox: sb}), nil
 }
 
-func (f *fakeSandboxes) DeleteSandbox(_ context.Context, _ *connect.Request[ownsandv1.DeleteSandboxRequest]) (*connect.Response[ownsandv1.DeleteSandboxResponse], error) {
-	f.cp.mu.Lock()
-	f.cp.endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
-	f.cp.mu.Unlock()
-	f.cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	f.cp.mu.Lock()
-	defer f.cp.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{Sandbox: f.record()}), nil
+func (f *fakeSandboxes) ResumeSandbox(_ context.Context, req *connect.Request[ownsandv1.ResumeSandboxRequest]) (*connect.Response[ownsandv1.ResumeSandboxResponse], error) {
+	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&ownsandv1.ResumeSandboxResponse{Sandbox: sb}), nil
+}
+
+func (f *fakeSandboxes) DeleteSandbox(_ context.Context, req *connect.Request[ownsandv1.DeleteSandboxRequest]) (*connect.Response[ownsandv1.DeleteSandboxResponse], error) {
+	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{Sandbox: sb}), nil
 }
 
 // fakeDataPath serves DataPathService with a pion answerer.

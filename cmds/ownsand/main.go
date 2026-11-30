@@ -11,12 +11,12 @@ import (
 )
 
 func main() {
-	os.Exit(run(nil))
+	os.Exit(run(runCLI, nil))
 }
 
 // run calls afterFirstInterrupt after it restores the default interrupt action.
 // The Linux subprocess test uses this callback to synchronize its two signals.
-func run(afterFirstInterrupt func()) int {
+func run(command func(context.Context, []string) int, afterFirstInterrupt func()) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	// The first interrupt cancels ctx. Stop catching the signal at that point
 	// so that a second interrupt takes the default action and ends a command
@@ -29,7 +29,7 @@ func run(afterFirstInterrupt func()) int {
 			afterFirstInterrupt()
 		}
 	}()
-	code := runCLI(ctx, os.Args[1:])
+	code := command(ctx, os.Args[1:])
 	stop()
 	return code
 }

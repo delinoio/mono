@@ -20,3 +20,5 @@ type fileIdentity struct {
 func identityOfFile(*os.File) (fileIdentity, error) { return fileIdentity{}, errors.ErrUnsupported }
 
 func identityOfPath(string) (fileIdentity, error) { return fileIdentity{}, errors.ErrUnsupported }
+
+func publishWriteFile(*writeEntry, fileIdentity) error { return errors.ErrUnsupported }

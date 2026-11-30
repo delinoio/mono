@@ -155,19 +155,41 @@ describe("createPaddleCheckout", () => {
 
   test("fails and retries the load when the script defines no Paddle global", async () => {
     const checkout = newCheckout();
-    const failed = checkout.open("txn_1", () => {});
-    const failedAssertion = expect(failed).rejects.toThrow(
-      "Paddle checkout could not load",
-    );
-    const script = await insertedScript(0);
-    script.dispatchEvent(new Event("load"));
-    await failedAssertion;
+    for (const previous of [0, 1]) {
+      const failed = checkout.open("txn_1", () => {});
+      const failedAssertion = expect(failed).rejects.toThrow(
+        "Paddle checkout could not load",
+      );
+      const script = await insertedScript(previous);
+      script.dispatchEvent(new Event("load"));
+      await failedAssertion;
+      expect(removed.has(script)).toBe(true);
+    }
+    expect(paddle.options).toHaveLength(0);
 
     const retry = checkout.open("txn_1", () => {});
-    const secondScript = await insertedScript(1);
+    const retryScript = await insertedScript(2);
+    expect(removed.has(retryScript)).toBe(false);
     installPaddleGlobal();
-    secondScript.dispatchEvent(new Event("load"));
+    retryScript.dispatchEvent(new Event("load"));
     await retry;
+    await checkout.open("txn_2", () => {});
+    expect(inserted).toHaveLength(3);
+    expect(removed).toEqual(new Set(inserted.slice(0, 2)));
+    expect(paddle.options).toHaveLength(1);
+    expect(paddle.opened).toEqual([
+      { transactionId: "txn_1" },
+      { transactionId: "txn_2" },
+    ]);
+  });
+
+  test("uses the preinstalled Paddle global without inserting a script", async () => {
+    installPaddleGlobal();
+    const checkout = newCheckout();
+    await checkout.open("txn_1", () => {});
+    expect(inserted).toHaveLength(0);
+    expect(removed.size).toBe(0);
+    expect(paddle.options).toHaveLength(1);
     expect(paddle.opened).toEqual([{ transactionId: "txn_1" }]);
   });
 

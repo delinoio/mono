@@ -54,8 +54,9 @@ const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.dev
 	s.revision_epoch, s.revision_counter, s.delete_pending, COALESCE(s.delete_end_reason, 0), COALESCE(s.delete_actor_kind, 0), COALESCE(s.delete_actor_id, ''),
 	COALESCE(s.source_base_image, 0), COALESCE(s.source_snapshot_id::text, ''), COALESCE(s.source_template_id::text, ''), COALESCE(s.resolved_snapshot_id::text, ''),
 	s.vcpu_count, s.memory_mib, s.disk_gib, s.guest_os, s.host_os, s.arch, s.network_mode, s.labels,
-	COALESCE(s.idle_ttl_ns, s.idle_ttl_ms * 1000000), COALESCE(s.max_ttl_ns, s.max_ttl_ms * 1000000), s.idle_deadline, s.max_deadline, s.restore_path, COALESCE(s.machine_lineage::text, ''),
-	s.created_by_kind, s.created_by_id, s.create_time, s.end_time, COALESCE(d.state, 3)
+	COALESCE(s.idle_ttl_ns, s.idle_ttl_ms * 1000000), COALESCE(s.max_ttl_ns, s.max_ttl_ms * 1000000), s.idle_deadline, s.idle_deadline_ns_remainder,
+	s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text, ''),
+	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state, 3)
 	FROM sandboxes s LEFT JOIN devices d ON d.device_id = s.device_id`
 
 const sandboxPointLookup = sandboxSelect + " WHERE s.organization_id = $1 AND s.sandbox_id = $2"
@@ -66,9 +67,11 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var counter int64
 	var labels []byte
 	var idleNs, maxNs int64
+	var idleRemainder, maxRemainder, createdRemainder int16
 	if err := row.Scan(&r.ID, &r.OrgID, &r.DeviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
-		&idleNs, &maxNs, &r.IdleDeadline, &r.MaxDeadline, &restore, &r.MachineLineage, &createdKind, &r.CreatedBy.ID, &r.CreateTime, &r.EndTime, &devState); err != nil {
+		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &r.MaxDeadline, &maxRemainder, &restore, &r.MachineLineage,
+		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState); err != nil {
 		return nil, err
 	}
 	r.AgentState = ownsandv1.SandboxState(agentState)
@@ -83,6 +86,11 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	r.NetworkMode = ownsandv1.NetworkMode(network)
 	r.IdleTTL = time.Duration(idleNs)
 	r.MaxTTL = time.Duration(maxNs)
+	if r.IdleDeadline != nil {
+		*r.IdleDeadline = r.IdleDeadline.Add(time.Duration(idleRemainder))
+	}
+	r.MaxDeadline = r.MaxDeadline.Add(time.Duration(maxRemainder))
+	r.CreateTime = r.CreateTime.Add(time.Duration(createdRemainder))
 	r.RestorePath = ownsandv1.SandboxRestorePath(restore)
 	r.CreatedBy.Kind = ownsandv1.PrincipalKind(createdKind)
 	r.DeviceState = ownsandv1.DeviceState(devState)

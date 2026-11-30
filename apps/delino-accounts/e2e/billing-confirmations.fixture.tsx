@@ -74,6 +74,7 @@ const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
 let holdFirstStart = holdStage === "response";
 let paddleEvent: ((event: { name: string }) => void) | undefined;
+let paddleInitializations = 0;
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
@@ -106,6 +107,8 @@ if (checkout !== undefined) {
         account.subscription.status = SubscriptionStatus.NONE;
     }
   }
+}
+if (checkout !== undefined && holdStage !== "network") {
   const appendChild = document.head.appendChild.bind(document.head);
   document.head.appendChild = function <T extends Node>(node: T): T {
     if (
@@ -140,6 +143,23 @@ function render(userId: string | undefined) {
 
 let resume: ReturnType<typeof deferNextCall> | undefined;
 const topUps: ReturnType<typeof deferNextCall>[] = [];
+function installPaddle() {
+  Object.assign(window, {
+    PaddleBillingV1: {
+      Environment: { set() {} },
+      Initialize(options: { eventCallback: typeof paddleEvent }) {
+        paddleInitializations++;
+        paddleEvent = options.eventCallback;
+      },
+      Checkout: {
+        open({ transactionId }: { transactionId: string }) {
+          openedTransactions.push(transactionId);
+        },
+      },
+    },
+  });
+}
+
 const fixture = {
   waitForStartResponse() {
     return responseReady.promise;
@@ -150,21 +170,10 @@ const fixture = {
   async waitForPaddleScript() {
     await scriptReady.promise;
   },
+  installPaddle,
   async loadPaddle() {
     const script = await scriptReady.promise;
-    Object.assign(window, {
-      PaddleBillingV1: {
-        Environment: { set() {} },
-        Initialize(options: { eventCallback: typeof paddleEvent }) {
-          paddleEvent = options.eventCallback;
-        },
-        Checkout: {
-          open({ transactionId }: { transactionId: string }) {
-            openedTransactions.push(transactionId);
-          },
-        },
-      },
-    });
+    installPaddle();
     script.dispatchEvent(new Event("load"));
   },
   async failPaddle() {
@@ -186,6 +195,7 @@ const fixture = {
   checkoutState() {
     return {
       openedTransactions,
+      paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,
     };

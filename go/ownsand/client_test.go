@@ -266,17 +266,23 @@ func TestFakeSandboxResponsesHaveIndependentLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	paused, err := f.PauseSandbox(t.Context(), connect.NewRequest(&ownsandv1.PauseSandboxRequest{SandboxId: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, response := range []struct {
 		name    string
 		sandbox *ownsandv1.Sandbox
+		state   ownsandv1.SandboxState
 	}{
-		{"first create", first.Msg.GetSandbox()},
-		{"retry", retry.Msg.GetSandbox()},
-		{"lookup", lookup.Msg.GetSandbox()},
+		{"first create", first.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
+		{"retry", retry.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
+		{"lookup", lookup.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
+		{"pause", paused.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
 	} {
 		sandbox := response.sandbox
-		if sandbox.GetSandboxId() != id || sandbox.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-			t.Fatalf("%s returned %v, want sandbox %q in RUNNING", response.name, sandbox, id)
+		if sandbox.GetSandboxId() != id || sandbox.GetState() != response.state {
+			t.Fatalf("%s returned %v, want sandbox %q in %v", response.name, sandbox, id, response.state)
 		}
 		if got := sandbox.GetLabels()["label"]; got != "original" {
 			t.Fatalf("%s label = %q, want original", response.name, got)
@@ -462,6 +468,61 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 	if sb, err := s.Delete(ctx); err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || sb.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER {
 		t.Fatalf("delete: %v %v", sb, err)
+	}
+}
+
+func TestSandboxLifecycleCreatedSandbox(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	c := cp.client(t, TransportRelay)
+	defaultSandbox := cp.handle(t, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// Use a distinct state to detect any lifecycle update to the default sandbox.
+	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
+	defaultRecord, err := defaultSandbox.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := c.CreateSandbox(ctx, validParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = created.Close() })
+	id := created.ID()
+	if id == defaultSandbox.ID() || created.Info().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("create returned %v, want a distinct sandbox in CREATING", created.Info())
+	}
+
+	fresh, err := c.Sandbox("", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+	for _, step := range []struct {
+		name   string
+		call   func(context.Context) (*ownsandv1.Sandbox, error)
+		state  ownsandv1.SandboxState
+		reason ownsandv1.SandboxEndReason
+	}{
+		{"wait stable", created.WaitStable, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0},
+		{"pause", created.Pause, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0},
+		{"resume", created.Resume, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0},
+		{"delete", created.Delete, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER},
+	} {
+		sb, err := step.call(ctx)
+		if err != nil || sb.GetSandboxId() != id || sb.GetState() != step.state || sb.GetEndReason() != step.reason {
+			t.Fatalf("%s returned %v, %v; want sandbox %q in %v with end reason %v", step.name, sb, err, id, step.state, step.reason)
+		}
+		got, err := fresh.Get(ctx)
+		if err != nil || !proto.Equal(got, sb) {
+			t.Fatalf("fresh get after %s returned %v, %v; want %v", step.name, got, err, sb)
+		}
+		got, err = defaultSandbox.Get(ctx)
+		if err != nil || !proto.Equal(got, defaultRecord) {
+			t.Fatalf("default sandbox after %s returned %v, %v; want %v", step.name, got, err, defaultRecord)
+		}
 	}
 }
 

@@ -40,8 +40,8 @@ const (
 )
 
 const (
-	snapshotPauseRecoveryTimeout        = 6 * time.Second
-	snapshotPauseRecoveryRequestTimeout = 2 * time.Second
+	snapshotPauseRecoveryTimeout = 6 * time.Second
+	stateRecoveryRequestTimeout  = 2 * time.Second
 )
 
 // Runtime runs Firecracker microVMs.
@@ -663,6 +663,33 @@ func (v *vm) setPaused(paused bool) {
 	v.mu.Unlock()
 }
 
+// transitionState confirms the live state when a PATCH may have applied
+// before the HTTP connection failed. A canceled caller can still leave
+// a changed VM, so the readback has a separate deadline.
+func (v *vm) transitionState(ctx context.Context, requested, target vmAPIState) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := v.setState(ctx, requested)
+	if _, ambiguous := errors.AsType[*url.Error](err); !ambiguous || v.hasExited() {
+		return err
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateRecoveryRequestTimeout)
+	defer cancel()
+	actual, readErr := v.api.state(readCtx)
+	if v.hasExited() {
+		return err
+	}
+	if readErr != nil {
+		return fmt.Errorf("%w after %w (readback: %w)", vmruntime.ErrStateUncertain, err, readErr)
+	}
+	v.setPaused(actual == vmStatePaused)
+	if actual == target {
+		return nil
+	}
+	return err
+}
+
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM (Snapshot of
 // an already paused sandbox) hold every write completed before the pause.
@@ -672,7 +699,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	r.syncBeforePause(ctx, v)
-	return v.setState(ctx, vmStatePaused)
+	return v.transitionState(ctx, vmStatePaused, vmStatePaused)
 }
 
 func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
@@ -687,7 +714,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	return v.setState(ctx, vmStateResumed)
+	return v.transitionState(ctx, vmStateResumed, vmStateRunning)
 }
 
 // recoverSnapshotPause reconciles a pause for which Firecracker did not
@@ -697,7 +724,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotPauseRecoveryTimeout)
 	defer cancel()
 	readState := func() (vmAPIState, error) {
-		reqCtx, cancel := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+		reqCtx, cancel := context.WithTimeout(ctx, stateRecoveryRequestTimeout)
 		defer cancel()
 		return v.api.state(reqCtx)
 	}
@@ -710,7 +737,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 		return vmruntime.SnapshotInfo{}
 	}
 
-	reqCtx, cancelResume := context.WithTimeout(ctx, snapshotPauseRecoveryRequestTimeout)
+	reqCtx, cancelResume := context.WithTimeout(ctx, stateRecoveryRequestTimeout)
 	resumeErr := v.setState(reqCtx, vmStateResumed)
 	cancelResume()
 	if resumeErr == nil || v.hasExited() {
@@ -762,16 +789,18 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 			return vmruntime.SnapshotInfo{}, err
 		}
 		defer func() {
-			rerr := r.Resume(context.Background(), m)
+			rerr := v.transitionState(context.WithoutCancel(ctx), vmStateResumed, vmStateRunning)
 			if rerr == nil {
 				return
 			}
 			r.logger.Error("resume after snapshot failed", "sandbox_id", v.id, "error", rerr)
 			// A VM left paused while the manager reports it running must not
 			// yield a READY snapshot; an earlier capture error takes priority.
-			// The result tells the manager that the source is paused, with
-			// either error.
-			info = vmruntime.SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}
+			// The exit watcher records terminal state for an exited source.
+			info = vmruntime.SnapshotInfo{}
+			if !v.hasExited() {
+				info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			}
 			if err == nil {
 				err = fmt.Errorf("fcrt: resume after snapshot: %w", rerr)
 			}
@@ -1043,7 +1072,8 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, err
 }
 
-// Close stops every microVM and the network policy refresh loop.
+// Close cancels and joins the network policy refresh loop before it stops
+// the microVMs.
 func (r *Runtime) Close() error {
 	if r.stopRefresh != nil {
 		r.stopRefresh()

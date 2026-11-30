@@ -396,6 +396,75 @@ func TestReadPendingRemovalReservesIDAfterExpiry(t *testing.T) {
 	requireReadPayload(t, h, req, updated)
 }
 
+func TestPeriodicWriteSweepRunsWhileReadRemovalIsBlocked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := newHarness(t, func(cfg *Config) { cfg.SweepInterval = 10 * time.Millisecond })
+	src := filepath.Join(dir, "src")
+	const payload = "read snapshot"
+	if err := os.WriteFile(src, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := readReq(t, src)
+	requireReadPayload(t, h, read, payload)
+	h.waitReadCallsEnded(read.GetReadId())
+	readDir := filepath.Join(h.srv.cfg.StateDir, "reads")
+	files := filesUnder(t, readDir)
+	if len(files) != 1 {
+		t.Fatalf("found %d snapshots, want 1", len(files))
+	}
+	blockedSnapshot := files[0]
+	gate, entered, release := newReadPreparationGate(t)
+	defer release()
+	h.srv.reads.removeFile = func(path string) error {
+		if path == blockedSnapshot {
+			gate()
+		}
+		return os.Remove(path)
+	}
+	h.clock.Advance(OperationRetention)
+	waitReadShutdownStep(t, entered, "periodic read removal")
+
+	// Start a new read and write after the first removal has stalled.
+	nextRead := readReq(t, src)
+	requireReadPayload(t, h, nextRead, payload)
+	h.waitReadCallsEnded(nextRead.GetReadId())
+	write := writePartialTo(t, h, filepath.Join(dir, "target"))
+	requireWriteArtifacts(t, h.srv, write, true)
+	h.clock.Advance(OperationRetention)
+
+	waitForRemoval := func(path, what string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			_, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			if err != nil || time.Now().After(deadline) {
+				t.Fatalf("%s was not removed by the periodic sweep: %v", what, err)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	waitForRemoval(h.srv.writes.recordPath(write.GetWriteId()), "write recovery record")
+	requireWriteArtifacts(t, h.srv, write, false)
+	if _, got := h.write(write); got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND || got.GetMessage() != "write expired" {
+		t.Fatalf("write after expiry: %v, want not_found (write expired)", got)
+	}
+	files = filesUnder(t, readDir)
+	if len(files) != 2 {
+		t.Fatalf("found %d snapshots during blocked removal, want 2", len(files))
+	}
+	t.Log("periodic sweep removed the write artifacts and expired the write ID while both snapshots remained")
+
+	release()
+	for _, path := range files {
+		waitForRemoval(path, "read snapshot")
+	}
+	t.Log("read cleanup resumed and a later sweep removed the second snapshot")
+}
+
 func waitReadShutdownStep(t *testing.T, done <-chan struct{}, step string) {
 	t.Helper()
 	select {

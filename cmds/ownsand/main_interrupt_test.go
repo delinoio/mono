@@ -5,151 +5,103 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
 )
 
-// envRunMain makes the test binary run the CLI entry point as a child process.
-const envRunMain = "OWNSAND_TEST_RUN_MAIN"
+const (
+	envRunInterruptFixture = "OWNSAND_TEST_RUN_INTERRUPT_FIXTURE"
+	fixtureReady           = 'R'
+	firstInterruptHandled  = 'I'
+)
 
 func TestMain(m *testing.M) {
-	if os.Getenv(envRunMain) == "1" {
-		// The parent passes the acknowledgement pipe as the first ExtraFile.
-		ack := os.NewFile(3, "interrupt acknowledgement")
-		os.Exit(run(func() {
-			_, _ = ack.Write([]byte{1})
+	if os.Getenv(envRunInterruptFixture) == "1" {
+		// The parent passes the status pipe as the first ExtraFile.
+		status := os.NewFile(3, "interrupt fixture status")
+		os.Exit(run(func(context.Context, []string) int {
+			if _, err := status.Write([]byte{fixtureReady}); err != nil {
+				return 1
+			}
+			// The parent holds stdin open without writing to it. This read
+			// stays blocked even after the first interrupt cancels the context.
+			var release [1]byte
+			_, _ = os.Stdin.Read(release[:])
+			return 0
+		}, func() {
+			_, _ = status.Write([]byte{firstInterruptHandled})
 		}))
 	}
 	os.Exit(m.Run())
 }
 
-// holdsFile reports whether the process has path open, by reading /proc.
-func holdsFile(pid int, path string) (bool, error) {
-	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		if target, err := os.Readlink(filepath.Join(dir, e.Name())); err == nil && target == path {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// A command that cannot observe the context (here, a read of a FIFO through
-// --secret-file) ignores the first interrupt. The second interrupt must end
-// the process: main stops catching the signal once the first one canceled the
-// context.
 func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
 	const phaseTimeout = 30 * time.Second
+	const observationInterval = 200 * time.Millisecond
 
-	if _, err := os.ReadDir("/proc/self/fd"); err != nil {
-		t.Skipf("/proc is not available: %v", err)
-	}
-	fifo := filepath.Join(t.TempDir(), "secret.fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Skipf("mkfifo is not available: %v", err)
-	}
-	// Holding the FIFO open for reading and writing lets the command open it
-	// at once; its read then blocks because no data arrives.
-	hold, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	statusReader, statusWriter, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("open the FIFO: %v", err)
+		t.Fatalf("create the status pipe: %v", err)
 	}
-	t.Cleanup(func() { _ = hold.Close() })
+	defer statusReader.Close()
+	defer statusWriter.Close()
 
-	ackReader, ackWriter, err := os.Pipe()
+	cmd := exec.Command(os.Args[0])
+	cmd.ExtraFiles = []*os.File{statusWriter}
+	cmd.Env = append(os.Environ(), envRunInterruptFixture+"=1")
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatalf("create the acknowledgement pipe: %v", err)
+		t.Fatalf("create the fixture gate: %v", err)
 	}
-	t.Cleanup(func() { _ = ackReader.Close() })
-
-	cmd := exec.Command(os.Args[0], "member", "accept", "--secret-file", fifo)
-	cmd.ExtraFiles = []*os.File{ackWriter}
-	cmd.Env = append(os.Environ(),
-		envRunMain+"=1",
-		"OWNSAND_API_KEY=osk_testkey",
-		"OWNSAND_API_URL=http://127.0.0.1:1",
-		"OWNSAND_ORG=00000000-0000-7000-8000-000000000000",
-	)
 	startErr := cmd.Start()
-	// Close the parent's writer so that a child exit before acknowledgement
-	// produces EOF on the reader.
-	_ = ackWriter.Close()
+	// Close the parent's copy so a child exit produces EOF on the reader.
+	_ = statusWriter.Close()
 	if startErr != nil {
 		t.Fatalf("start the command: %v", startErr)
 	}
+
 	var waitErr error
 	ended := make(chan struct{})
 	go func() { waitErr = cmd.Wait(); close(ended) }()
 	t.Cleanup(func() {
+		_ = stdin.Close()
 		_ = cmd.Process.Kill()
-		<-ended
+		select {
+		case <-ended:
+		case <-time.After(phaseTimeout):
+			t.Error("the command did not end during cleanup")
+		}
 	})
 
-	// Wait until the command reads the FIFO, which is after main installed
-	// the interrupt handler.
-	deadline := time.NewTimer(phaseTimeout)
-	defer deadline.Stop()
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
-	var lastProbeErr error
-	for {
-		held, err := holdsFile(cmd.Process.Pid, fifo)
-		if held {
-			break
+	waitForStatus := func(want byte, phase string) {
+		t.Helper()
+		if err := statusReader.SetReadDeadline(time.Now().Add(phaseTimeout)); err != nil {
+			t.Fatalf("set the deadline for %s: %v", phase, err)
 		}
-		if err != nil {
-			// Wait can reap the child before it closes ended.
-			lastProbeErr = err
+		var status [1]byte
+		if _, err := io.ReadFull(statusReader, status[:]); err != nil {
+			t.Fatalf("wait for %s: %v", phase, err)
 		}
-		select {
-		case <-ended:
-		case <-deadline.C:
-		case <-poll.C:
-			continue
+		if status[0] != want {
+			t.Fatalf("wait for %s: got status %q, want %q", phase, status[0], want)
 		}
-		// Prefer the wait status if the child finished by the time we
-		// handle the readiness deadline.
-		select {
-		case <-ended:
-			t.Fatalf("the command ended before it opened the FIFO: %v", waitErr)
-		default:
-		}
-		if lastProbeErr != nil {
-			t.Fatalf("the command did not open the FIFO: last descriptor probe failed: %v", lastProbeErr)
-		}
-		t.Fatal("the command did not open the FIFO")
 	}
 
-	if err := ackReader.SetReadDeadline(time.Now().Add(phaseTimeout)); err != nil {
-		t.Fatalf("set the acknowledgement deadline: %v", err)
-	}
+	waitForStatus(fixtureReady, "fixture readiness")
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatalf("send the first SIGINT: %v", err)
 	}
-	var ack [1]byte
-	if _, err := io.ReadFull(ackReader, ack[:]); err != nil {
-		if errors.Is(err, io.EOF) {
-			t.Fatal("the command exited before acknowledging the first SIGINT")
-		}
-		t.Fatalf("the command did not acknowledge the first SIGINT: %v", err)
-	}
-	held, err := holdsFile(cmd.Process.Pid, fifo)
-	if err != nil {
-		t.Fatalf("inspect the command after the first SIGINT: %v", err)
-	}
-	if !held {
-		t.Fatal("the command did not keep the FIFO open after the first SIGINT")
+	waitForStatus(firstInterruptHandled, "first SIGINT acknowledgement")
+	select {
+	case <-ended:
+		t.Fatalf("the command ended after the first SIGINT: %v", waitErr)
+	case <-time.After(observationInterval):
 	}
 
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {

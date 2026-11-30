@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -578,4 +579,106 @@ func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestWriteFailureClosesConnAndDrainsReader(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		reader, adapterOut := io.Pipe()
+		adapterIn, writer := io.Pipe()
+		defer adapterOut.Close()
+		defer adapterIn.Close()
+		handler := &recordingHandler{}
+		conn := NewConn(reader, writer, handler)
+		defer conn.Close()
+
+		pending := make(chan error, 1)
+		go func() { pending <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+		line, err := bufio.NewReader(adapterIn).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request message
+		if err := json.Unmarshal(line, &request); err != nil {
+			t.Fatal(err)
+		}
+
+		writeErr := errors.New("adapter input failed")
+		adapterIn.CloseWithError(writeErr)
+		if err := conn.Call(t.Context(), "session/set_mode", nil, nil); !errors.Is(err, ErrClosed) {
+			t.Fatalf("failed write returned %v, want ErrClosed", err)
+		}
+		synctest.Wait()
+		select {
+		case <-conn.Done():
+		default:
+			t.Fatal("connection is still active after the write failure")
+		}
+		select {
+		case err := <-pending:
+			if !errors.Is(err, ErrClosed) {
+				t.Fatalf("pending call returned %v, want ErrClosed", err)
+			}
+		default:
+			t.Fatal("pending call is still waiting for its reply")
+		}
+		if err := conn.Notify(t.Context(), "session/cancel", nil); !errors.Is(err, ErrClosed) {
+			t.Fatalf("notification on failed connection returned %v, want ErrClosed", err)
+		}
+		select {
+		case <-conn.ReadDone():
+			t.Fatal("reader stopped before the adapter closed stdout")
+		default:
+		}
+
+		buffered := `{"jsonrpc":"2.0","id":` + string(request.ID) + `,"result":{}}` + "\n" +
+			`{"jsonrpc":"2.0","method":"session/update","params":{}}` + "\n"
+		if _, err := io.WriteString(adapterOut, buffered); err != nil {
+			t.Fatal(err)
+		}
+		adapterOut.Close()
+		<-conn.Drained()
+		if err := conn.Err(); !errors.Is(err, writeErr) {
+			t.Fatalf("connection error after EOF = %v, want %v", err, writeErr)
+		}
+		handler.checkMalformed(t)
+		if !slices.Equal(handler.notifications, []string{"session/update"}) {
+			t.Fatalf("reader did not drain the notification: %v", handler.notifications)
+		}
+	})
+}
+
+func TestConcurrentTransportFailuresKeepFirstError(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		reader, adapterOut := io.Pipe()
+		adapterIn, writer := io.Pipe()
+		defer adapterOut.Close()
+		defer adapterIn.Close()
+		conn := NewConn(reader, writer, &recordingHandler{})
+		defer conn.Close()
+
+		pending := make(chan error, 1)
+		go func() { pending <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+		synctest.Wait()
+
+		readErr := errors.New("adapter output failed")
+		writeErr := errors.New("adapter input failed")
+		go adapterOut.CloseWithError(readErr)
+		go adapterIn.CloseWithError(writeErr)
+		<-conn.Done()
+		first := conn.Err()
+		if !errors.Is(first, readErr) && !errors.Is(first, writeErr) {
+			t.Fatalf("unexpected terminal error: %v", first)
+		}
+		synctest.Wait()
+		if err := conn.Err(); err != first {
+			t.Fatalf("terminal error changed from %v to %v", first, err)
+		}
+		if err := <-pending; !errors.Is(err, ErrClosed) {
+			t.Fatalf("call returned %v, want ErrClosed", err)
+		}
+	})
 }

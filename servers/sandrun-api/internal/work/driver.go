@@ -227,7 +227,7 @@ func (e *Engine) orphaned(ctx context.Context, r *Runner) (bool, error) {
 	case !RequestTerminal(req.State):
 		return false, nil
 	}
-	_, err = e.deleteRunnerMatching(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
+	_, err = e.deleteRunnerMatching(ctx, ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
 		return hasStartupRequest(cur) && cur.RequestID == r.RequestID
 	})
 	// Reload the runner even if its state changed before we could lock it.
@@ -287,6 +287,7 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 	})
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return e.timing.SandboxPoll
 	}
 	return 0
 }
@@ -444,6 +445,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	})
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "runner_update_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
+		return e.timing.SandboxPoll
 	}
 	e.Kick(r.OrganizationID)
 	return 0
@@ -1064,12 +1066,12 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 // end, for example a warm runner). It returns the runner, or nil when it was
 // already ended. The driver, or DeleteRunnerNow, deletes the sandbox.
 func (e *Engine) deleteRunner(ctx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause) (*Runner, error) {
-	return e.deleteRunnerMatching(ctx, orgID, runnerID, reason, cause, nil)
+	return e.deleteRunnerMatching(ctx, ctx, orgID, runnerID, reason, cause, nil)
 }
 
 // deleteRunnerMatching checks cleanup eligibility against the locked runner.
 // Cleanup can also resume a matching runner that is already DELETING.
-func (e *Engine) deleteRunnerMatching(ctx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause, match func(*Runner) bool) (*Runner, error) {
+func (e *Engine) deleteRunnerMatching(ctx, releaseCtx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause, match func(*Runner) bool) (*Runner, error) {
 	var out *Runner
 	var ended *Request
 	var prevReq sandrunv1.RequestState
@@ -1094,7 +1096,7 @@ func (e *Engine) deleteRunnerMatching(ctx context.Context, orgID, runnerID strin
 		return nil, err
 	}
 	if ended != nil && prevReq != reqRunning {
-		e.releaseClaim(ctx, ended)
+		e.releaseClaim(releaseCtx, ended)
 	}
 	if out != nil {
 		e.kickRunner(out.ID)
@@ -1171,7 +1173,7 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 		return nil
 	}
 	if d.ended != nil && d.prevReq != reqRunning {
-		e.releaseClaim(ctx, d.ended)
+		e.releaseClaim(context.WithoutCancel(ctx), d.ended)
 	}
 	e.kickRunner(d.runner.ID)
 	e.Kick(d.runner.OrganizationID)

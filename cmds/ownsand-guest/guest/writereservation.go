@@ -10,7 +10,11 @@ import (
 	"strings"
 )
 
-const reservationPrefix = ".ownsand-reserve-"
+const (
+	reservationPrefix = ".ownsand-reserve-"
+	writeSeedName     = "file"
+	writePublishName  = "publish"
+)
 
 type writeReservation struct {
 	Dir      string       `json:"dir"`
@@ -25,7 +29,7 @@ func (r *writeReservation) validFor(staging string) bool {
 }
 
 func (r *writeReservation) file() string {
-	return siblingPath(r.Dir, "file")
+	return siblingPath(r.Dir, writeSeedName)
 }
 
 // stageLink exposes the reserved object at the staging path. Tests interrupt
@@ -33,11 +37,6 @@ func (r *writeReservation) file() string {
 var stageLink = os.Link
 
 func (m *writeManager) createStaging(e *writeEntry, parent string) (err error) {
-	if e.recordPath == "" {
-		e.file, err = os.OpenFile(e.tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-		return err
-	}
-
 	dir := siblingPath(parent, reservationPrefix+rand.Text())
 	if err := mkdirWriteReservation(dir); err != nil {
 		return err
@@ -153,6 +152,15 @@ func (e *writeEntry) removeReservation() error {
 
 	seed := r.file()
 	if e.identity != nil {
+		// A finish can leave this link after a failure or a restart.
+		publish := siblingPath(r.Dir, writePublishName)
+		if owned, err := checkWriteIdentity(publish, *e.identity); err != nil {
+			return err
+		} else if owned {
+			if err := os.Remove(publish); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
 		owned, err = checkWriteIdentity(seed, *e.identity)
 	} else {
 		// The initial intent only authorizes cleanup inside the verified,

@@ -531,18 +531,9 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 		ErrorLog:          slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
 	}
 	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(s.cfg.SweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				s.Sweep()
-			}
-		}
-	}()
+	go s.sweepPeriodically(done, s.execs.sweep)
+	go s.sweepPeriodically(done, s.reads.sweep)
+	go s.sweepPeriodically(done, s.sweepWrites)
 	// shutdownDone closes after Shutdown or Close returned. Serve returns
 	// http.ErrServerClosed as soon as Shutdown starts, not when the open
 	// requests ended, so Run waits for this channel before it returns.
@@ -573,11 +564,30 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	return fmt.Errorf("guest: serve: %w", err)
 }
 
+// Each periodic worker sweeps one resource group. A busy worker handles
+// another tick only after its current sweep returns.
+func (s *Server) sweepPeriodically(done <-chan struct{}, sweep func(time.Time)) {
+	ticker := time.NewTicker(s.cfg.SweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			sweep(s.now())
+		}
+	}
+}
+
 // Sweep removes expired execs, read snapshots and writes.
 func (s *Server) Sweep() {
 	now := s.now()
 	s.execs.sweep(now)
 	s.reads.sweep(now)
+	s.sweepWrites(now)
+}
+
+func (s *Server) sweepWrites(now time.Time) {
 	if !s.beginWrite() {
 		return
 	}

@@ -24,13 +24,15 @@ var hostGuestOS, hostBaseImage = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.B
 
 // descendantGroups and signalGroupID exist only so that this package
 // compiles on Windows, where New fails before any lifecycle call.
-func descendantGroups(context.Context, int) ([]int, error) { return nil, errors.ErrUnsupported }
+func descendantGroups(context.Context, int, func(context.Context) ([]process, error)) ([]int, error) {
+	return nil, errors.ErrUnsupported
+}
 
 func signalGroupID(int, syscall.Signal) error { return errors.ErrUnsupported }
 
 // processStopped exists only so that this package compiles on Windows.
 func processStopped(context.Context, int) (bool, error) { return false, errors.ErrUnsupported }
 
-func workerGroupsStopped(context.Context, map[int]bool, func(context.Context, int) (bool, error)) (bool, error) {
-	return false, errors.ErrUnsupported
+func (*vm) pendingWorker(context.Context, map[int]bool) (process, error) {
+	return process{}, errors.ErrUnsupported
 }

@@ -268,7 +268,7 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 	if err != nil {
 		return nil, s.Internal(ctx, "cancel request", err)
 	}
-	e.releaseClaim(ctx, out)
+	e.releaseClaim(context.WithoutCancel(ctx), out)
 	msg := out.Proto()
 	e.decorateBestEffort(ctx, out.OrganizationID, msg)
 	return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: msg}), nil

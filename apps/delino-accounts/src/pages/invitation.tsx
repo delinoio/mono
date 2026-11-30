@@ -38,13 +38,14 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     );
     return fromAddress ?? pendingInvitation.read();
   });
+  // Track the latest token even if another hashchange runs before React renders.
+  const activeToken = useRef(token);
   const [needsRecovery, setNeedsRecovery] = useState(false);
   const accept = useMutation(BillingAccountService.method.acceptInvitation);
   const resetAccept = accept.reset;
   const signingIn = useRef(false);
-  // Identifies the invitation attempt that the page shows. A new link or the
-  // unmount of the page replaces it, so the late success of an earlier
-  // request does not navigate away from what the user sees.
+  // A different token or a page unmount invalidates the current attempt.
+  // This keeps a late success from navigating away from the current page.
   const currentAttempt = useRef(0);
   // Keys the accept button by invitation attempt. The button keeps its
   // pending state until the click promise of the request that it sent
@@ -65,19 +66,21 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   }, [auth.signInFailed]);
 
   useEffect(() => {
-    // A new link opened while the page is shown.
+    // An invitation link opened while the page is shown.
     const onHash = () => {
       const next = openInvitationFromAddress(window.location, window.history);
-      if (next !== undefined) {
-        if (signingIn.current) {
-          pendingInvitation.save(next);
-        }
-        currentAttempt.current += 1;
-        resetAccept();
-        setAttempt((n) => n + 1);
-        setToken(next);
-        setNeedsRecovery(false);
+      if (next === undefined) return;
+      if (signingIn.current) {
+        pendingInvitation.save(next);
       }
+      if (next === activeToken.current) return;
+
+      activeToken.current = next;
+      currentAttempt.current += 1;
+      resetAccept();
+      setAttempt((n) => n + 1);
+      setToken(next);
+      setNeedsRecovery(false);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);

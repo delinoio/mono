@@ -204,7 +204,14 @@ type vm struct {
 	stopWait       time.Duration
 	// observeWorkerStopped overrides worker stop observations in tests.
 	observeWorkerStopped func(ctx context.Context, pid int) (bool, error)
+	// listProcesses and workerStopWait override process listings and the
+	// worker confirmation deadline in tests.
+	listProcesses  func(context.Context) ([]process, error)
+	workerStopWait time.Duration
 }
+
+// process is one row of the process listing.
+type process struct{ pid, ppid, pgid int }
 
 func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
@@ -549,32 +556,42 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 // waitWorkersStopped uses one deadline for process listings and observations
 // after the worker group signals have been sent.
 func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
-	ctx, cancel := context.WithTimeout(ctx, workerStopTimeout)
+	timeout := workerStopTimeout
+	if v.workerStopWait > 0 {
+		timeout = v.workerStopWait
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	groupIDs := make(map[int]bool, len(groups))
 	for _, pgid := range groups {
 		groupIDs[pgid] = true
 	}
-	observe := processStopped
-	if v.observeWorkerStopped != nil {
-		observe = v.observeWorkerStopped
+	var pending process
+	confirmationError := func(err error) error {
+		if pending.pid != 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("worker PID %d in group %d: %w", pending.pid, pending.pgid, err)
+		}
+		return fmt.Errorf("processrt: confirm exec workers of sandbox %s stopped: %w", v.id, err)
 	}
 	ticker := time.NewTicker(stopPoll)
 	defer ticker.Stop()
 	for {
-		stopped, err := workerGroupsStopped(ctx, groupIDs, observe)
+		worker, err := v.pendingWorker(ctx, groupIDs)
+		if worker.pid != 0 {
+			pending = worker
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
 		if err != nil {
-			return fmt.Errorf("processrt: confirm exec workers of sandbox %s stopped: %w", v.id, err)
+			return confirmationError(err)
 		}
-		if stopped {
+		if worker.pid == 0 {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("processrt: confirm exec workers of sandbox %s stopped: %w", v.id, ctx.Err())
+			return confirmationError(ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -645,7 +662,7 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 		// process now.
 		return nil, nil
 	}
-	groups, err := descendantGroups(ctx, v.helper.pid)
+	groups, err := descendantGroups(ctx, v.helper.pid, v.listProcesses)
 	if err != nil {
 		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
 	}

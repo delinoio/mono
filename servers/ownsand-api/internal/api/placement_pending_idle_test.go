@@ -119,8 +119,7 @@ func TestCreatePlacementPendingIdle(t *testing.T) {
 			command := chosenAgent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
 				return e.GetCommand().GetCreateSandbox().GetSandboxId() == got.sandbox.GetSandboxId()
 			}).GetCommand().GetCreateSandbox()
-			// PostgreSQL timestamps have microsecond precision.
-			wantCreation := requestTime.Add(tc.advance).Truncate(time.Microsecond)
+			wantCreation := requestTime.Add(tc.advance)
 			if !got.sandbox.GetCreateTime().AsTime().Equal(wantCreation) ||
 				!got.sandbox.GetIdleDeadline().AsTime().Equal(wantCreation.Add(req.GetIdleTtl().AsDuration())) ||
 				!got.sandbox.GetMaxDeadline().AsTime().Equal(wantCreation.Add(req.GetMaxTtl().AsDuration())) {
@@ -137,7 +136,7 @@ func TestCreatePlacementPendingIdle(t *testing.T) {
 				org.ID, req.GetIdempotencyKey()).Scan(&expiry); err != nil {
 				t.Fatal(err)
 			}
-			if want := wantCreation.Add(24 * time.Hour); !expiry.Equal(want) {
+			if want := wantCreation.Add(24 * time.Hour).Truncate(time.Microsecond); !expiry.Equal(want) {
 				t.Fatalf("key expiry: got %s, want %s", expiry, want)
 			}
 		})

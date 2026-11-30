@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -457,6 +458,55 @@ func TestRefreshTokenLifetime(t *testing.T) {
 			if err != nil || tok == nil || int64(tok.ExpiresIn) != tc.want ||
 				tok.AccessToken != "synthetic-access-marker" || tok.RefreshToken != "synthetic-refresh-marker" {
 				t.Fatalf("Refresh() = %v, %v, want both tokens and expires_in %d", tok, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestOAuthResponseBodyLimit(t *testing.T) {
+	t.Parallel()
+	const (
+		limit        = 1 << 20
+		successBody  = `{"access_token":"test-access","expires_in":60}`
+		oauthErrBody = `{"error":"invalid_grant","error_description":"synthetic-description-marker"}`
+	)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		size   int
+		code   ErrorCode
+		want   string
+	}{
+		{"success at limit", http.StatusOK, successBody, limit, "", ""},
+		{"success over limit", http.StatusOK, successBody, limit + 1, "", "logto: /oidc/token: invalid response"},
+		{"OAuth error at limit", http.StatusBadRequest, oauthErrBody, limit, InvalidGrant, "logto: invalid_grant"},
+		{"OAuth error over limit", http.StatusBadRequest, oauthErrBody, limit + 1, "", "logto: http_400"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The first 1 MiB is valid JSON even when the full body is larger.
+			body := tc.body + strings.Repeat(" ", tc.size-len(tc.body))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, body)
+			}))
+			defer srv.Close()
+
+			token, err := Config{Endpoint: srv.URL, AppID: "app"}.Refresh(t.Context(), "synthetic-refresh-marker")
+			if tc.want == "" {
+				if err != nil || token == nil || token.AccessToken != "test-access" {
+					t.Fatalf("got token %v and error %v, want a valid token", token, err)
+				}
+				return
+			}
+			if token != nil || err == nil || err.Error() != tc.want {
+				t.Fatalf("got token %v and error %v, want no token and %q", token, err, tc.want)
+			}
+			if tc.status != http.StatusOK {
+				var oe *Error
+				if !errors.As(err, &oe) || oe.Status != tc.status || oe.Code() != tc.code {
+					t.Fatalf("got %v, want OAuth status %d and code %q", err, tc.status, tc.code)
+				}
 			}
 		})
 	}

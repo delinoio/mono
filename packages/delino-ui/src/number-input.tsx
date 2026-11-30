@@ -79,9 +79,10 @@ export type NumberInputProps = Omit<
   preserveBelowMin?: boolean | "zero";
   /**
    * Preserves nonempty drafts outside the bounds or without a numeric value.
+   * Set to "max" to let the SDK clamp drafts below the minimum.
    * Use with draftRef for a plain decimal field that requires whole numbers.
    */
-  validateDraftBounds?: boolean;
+  validateDraftBounds?: boolean | "max";
   /** Reports validity on text edits and when a step clears an invalid draft. */
   onDraftChange?: (invalid: boolean) => void;
 };
@@ -208,11 +209,12 @@ export function NumberInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const reportedInvalidDraft = useRef(false);
   const { min, max, locale, format } = rootProps;
+  const validateDraftMin = validateDraftBounds === true;
   const draftMin =
-    draftRef && (preserveBelowMin || validateDraftBounds) ? min : undefined;
+    draftRef && (preserveBelowMin || validateDraftMin) ? min : undefined;
   const negativeDraftMin =
     integerBoundsDraftRef ||
-    (draftRef && (preserveBelowMin === true || validateDraftBounds))
+    (draftRef && (preserveBelowMin === true || validateDraftMin))
       ? min
       : undefined;
   const valueBelowMin = useCallback(
@@ -268,7 +270,12 @@ export function NumberInput({
       return (
         (checkBounds &&
           text.trim() !== "" &&
-          (value === null || isOutsideBounds(value, min, max))) ||
+          (value === null ||
+            isOutsideBounds(
+              value,
+              checkBounds === "max" ? undefined : min,
+              max,
+            ))) ||
         hasFraction(text, value, inputLocale)
       );
     },

@@ -5,6 +5,7 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -137,6 +138,127 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			if tc.elapsedAtCreate == timing.StartTimeout && statusCalls.Load() != 0 {
 				t.Fatalf("expired runner issued %d status RPCs", statusCalls.Load())
 			}
+		})
+	}
+}
+
+func TestRunnerTransitionWriteRetry(t *testing.T) {
+	t.Parallel()
+	const poll = 2 * time.Second
+	const creating = sandrunv1.RunnerState_RUNNER_STATE_CREATING
+	const preparing = sandrunv1.RunnerState_RUNNER_STATE_PREPARING
+	const warm = sandrunv1.RunnerState_RUNNER_STATE_WARM
+	for _, tc := range []struct {
+		name   string
+		from   sandrunv1.RunnerState
+		to     sandrunv1.RunnerState
+		cancel bool
+	}{
+		{name: "preparing", from: creating, to: preparing},
+		{name: "warm", from: preparing, to: warm},
+		{name: "lease cancellation", from: creating, to: preparing, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			calls := make(chan time.Time, 16)
+			var statusCalls atomic.Int32
+			handler := connect.NewUnaryHandler(ownsandv1connect.SandboxServiceGetSandboxProcedure,
+				func(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+					statusCalls.Add(1)
+					select {
+					case calls <- time.Now():
+					default:
+					}
+					client, err := fake.New(req.Msg.GetOrganizationId(), ownsandKey('a'))
+					if err != nil {
+						return nil, err
+					}
+					sb, err := client.GetSandbox(ctx, req.Msg.GetSandboxId())
+					if err != nil {
+						return nil, err
+					}
+					return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
+				})
+			server := httptest.NewUnstartedServer(handler)
+			server.Config.Protocols = new(http.Protocols)
+			server.Config.Protocols.SetUnencryptedHTTP2(true)
+			server.Start()
+			t.Cleanup(server.Close)
+
+			timing := testenv.FastWorkTiming()
+			timing.SandboxPoll = poll
+			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL}}
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+			ctx := t.Context()
+			pool := w.env.DB.Pool
+			const failure = "injected runner transition write failure"
+			_, err := pool.Exec(ctx, fmt.Sprintf(`
+				CREATE FUNCTION reject_runner_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					RAISE EXCEPTION '%s';
+				END;
+				$$;
+				CREATE TRIGGER reject_runner_transition BEFORE UPDATE OF state ON runners
+				FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
+				EXECUTE FUNCTION reject_runner_transition();`, failure, tc.from, tc.to))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nextCall := func() time.Time {
+				t.Helper()
+				select {
+				case at := <-calls:
+					return at
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for GetSandbox")
+					return time.Time{}
+				}
+			}
+			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
+			if tc.from == preparing {
+				nextCall() // The status RPC for the preceding CREATING step.
+			}
+			nextCall() // The initial sandbox ID write can leave a wake queued.
+			previous, last := nextCall(), nextCall()
+			if elapsed := last.Sub(previous); elapsed < poll {
+				t.Fatalf("status RPC arrived after %v, want at least %v between retry RPCs", elapsed, poll)
+			}
+			eventually(t, "the third transition failure", func() bool {
+				return strings.Count(w.env.Logs.String(), failure) >= 3
+			})
+			var runnerID string
+			if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE runner_profile_id = $1", profileID).Scan(&runnerID); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.runner(t, runnerID).GetState(); got != tc.from {
+				t.Fatalf("state after failed transition = %s, want %s", got, tc.from)
+			}
+
+			if tc.cancel {
+				before := statusCalls.Load()
+				w.env.StopBackground()
+				if got := statusCalls.Load(); got != before {
+					t.Fatalf("status RPCs after cancellation = %d, want %d", got, before)
+				}
+				return
+			}
+
+			if _, err := pool.Exec(ctx, "DROP TRIGGER reject_runner_transition ON runners"); err != nil {
+				t.Fatal(err)
+			}
+			w.l.Engine.RunnerChanged(runnerID)
+			retry := nextCall()
+			if elapsed := retry.Sub(last); elapsed >= poll {
+				t.Fatalf("runner wake took %v after the last status RPC, want less than %v", elapsed, poll)
+			}
+			if elapsed := nextCall().Sub(retry); elapsed >= poll {
+				t.Fatalf("driver continued after %v on success, want less than %v", elapsed, poll)
+			}
+			eventually(t, "runner to reach WARM", func() bool {
+				return w.runner(t, runnerID).GetState() == warm
+			})
 		})
 	}
 }

@@ -731,6 +731,68 @@ describe("subscription checkout launch", () => {
     ).toMatchObject({ openedTransactions: ["txn_checkout1"] });
   });
 
+  test("removes each Paddle script that loads without a global and retries checkout", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const scriptUrl = "https://cdn.paddle.com/paddle/v2/paddle.js";
+    let scriptRequests = 0;
+    await browser.route(scriptUrl, (route) => {
+      scriptRequests++;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/javascript",
+        body:
+          scriptRequests <= 2
+            ? ""
+            : "window.billingConfirmations.installPaddle();",
+      });
+    });
+    await app.open(`${FIXTURE}?checkout=network`);
+    const start = screen.getByRole("button", "Start subscription");
+    const continuation = screen.getByRole("button", "Continue checkout");
+    const error = screen.getByText("Something went wrong. Try again.");
+    const scripts = browser.locator(`script[src="${scriptUrl}"]`);
+    const readState = () =>
+      browser.evaluate(() => window.billingConfirmations.checkoutState());
+
+    for (const [button, requestCount] of [
+      [start, 1],
+      [continuation, 2],
+    ] as const) {
+      await button.click();
+      await expect.poll(() => scriptRequests).toBe(requestCount);
+      await expect(error).toBeVisible();
+      await expect(continuation).toBeEnabled();
+      await expect(scripts).toHaveCount(0);
+    }
+    expect(await readState()).toMatchObject({
+      paddleInitializations: 0,
+      openedTransactions: [],
+    });
+    await app.screenshot("checkout-paddle-global-missing");
+
+    await continuation.click();
+    await expect(error).toBeHidden();
+    await expect(continuation).toBeEnabled();
+    await expect(scripts).toHaveCount(1);
+    expect(await readState()).toMatchObject({
+      paddleInitializations: 1,
+      openedTransactions: ["txn_checkout1"],
+    });
+    await app.screenshot("checkout-paddle-global-retry");
+
+    await continuation.click();
+    await expect(continuation).toBeEnabled();
+    await expect(scripts).toHaveCount(1);
+    expect(scriptRequests).toBe(3);
+    expect(await readState()).toMatchObject({
+      paddleInitializations: 1,
+      openedTransactions: ["txn_checkout1", "txn_checkout1"],
+    });
+  });
+
   test("keeps the new billing account guarded when an old request finishes", async ({
     app,
     browser,

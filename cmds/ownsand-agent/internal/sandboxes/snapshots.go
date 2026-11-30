@@ -285,6 +285,10 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox pause is being recorded")
 	}
+	if sb.runtimeStateUncertain {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "confirm the sandbox state with pause or resume before taking a snapshot")
+	}
 	state, vm, rec := sb.rec.State, sb.vm, sb.rec
 	if state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		m.mu.Unlock()

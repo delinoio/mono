@@ -254,6 +254,42 @@ for (const spelling of sharedHooksSpellings) {
   });
 }
 
+test("handles a missing uppercase hooks path according to the Git directory's case sensitivity", (t) => {
+  const { base, git, initRepository, copyProject, linkLefthook, install } =
+    fixture(t);
+  const clone = join(base, "clone");
+  initRepository(clone);
+  copyProject(clone);
+  linkLefthook(clone);
+  const gitDir = join(clone, ".git");
+  const sharedHooks = join(gitDir, "hooks");
+  const caseInsensitive = existsSync(join(gitDir, "head"));
+  rmSync(sharedHooks, { recursive: true, force: true });
+  git(clone, "config", "core.hooksPath", ".git/HOOKS");
+
+  const result = install(clone);
+
+  if (caseInsensitive) {
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(
+      readFileSync(join(sharedHooks, "pre-commit"), "utf8"),
+      /LEFTHOOK/,
+    );
+  } else {
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(
+      result.stdout + result.stderr,
+      /Custom hooks paths are not supported/,
+    );
+    assert.equal(existsSync(join(gitDir, "HOOKS")), false);
+    assert.equal(existsSync(sharedHooks), false);
+  }
+  assert.equal(
+    readdirSync(gitDir).some((name) => name.startsWith("lefthook-case-")),
+    false,
+  );
+});
+
 test("recognizes a symlink to the shared hooks directory", (t) => {
   const { base, git, initRepository, copyProject, linkLefthook, install } =
     fixture(t);

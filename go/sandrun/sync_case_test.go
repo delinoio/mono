@@ -146,22 +146,28 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 	}
 }
 
-func TestSplitSyncDeletionsCaseOnlyReplacement(t *testing.T) {
-	deleted := []string{"Assets", "Assets/Subdir", "Exact", "Same-File", "unrelated"}
-	changed := []localFile{{rel: "assets/subdir/new"}, {rel: "Exact/new"}, {rel: "same-file"}}
-	exact := []string{"Exact"}
-	for _, matchAliases := range []bool{false, true} {
-		wantStrict := deleted[:2]
-		var wantAliases []string
-		if matchAliases {
-			wantStrict = nil
-			wantAliases = []string{"Assets", "assets", "Assets/Subdir", "assets/subdir"}
-		}
-		wantStrict = append(slices.Clone(wantStrict), "Same-File", "unrelated")
-		strict, replaced, aliases := splitSyncDeletions(deleted, changed, matchAliases)
-		if !slices.Equal(strict, wantStrict) || !slices.Equal(replaced, exact) || !slices.Equal(aliases, wantAliases) {
-			t.Fatalf("splitSyncDeletions(matchAliases=%t) = %q, %q, %q; want %q, %q, %q", matchAliases, strict, replaced, aliases, wantStrict, exact, wantAliases)
-		}
+func TestSplitSyncDeletions(t *testing.T) {
+	const former = "caf\u00e9"
+	const incoming = "cafe\u0301"
+	deleted := []string{"Assets", "Assets/Subdir", former, "Exact", "Same-File", "unrelated"}
+	changed := []localFile{{rel: "assets/subdir/new"}, {rel: incoming + "/new"}, {rel: "Exact/new"}, {rel: "same-file"}}
+	wantExact := []string{"Exact"}
+	caseAliases := []string{"Assets", "assets", "Assets/Subdir", "assets/subdir"}
+	for _, tc := range []struct {
+		osys        sandrunv1.GuestOs
+		wantStrict  []string
+		wantAliases []string
+	}{
+		{sandrunv1.GuestOs_GUEST_OS_LINUX, []string{"Assets", "Assets/Subdir", former, "Same-File", "unrelated"}, nil},
+		{sandrunv1.GuestOs_GUEST_OS_WINDOWS, []string{former, "Same-File", "unrelated"}, caseAliases},
+		{sandrunv1.GuestOs_GUEST_OS_MACOS, []string{"Same-File", "unrelated"}, append(slices.Clone(caseAliases), former, incoming)},
+	} {
+		t.Run(tc.osys.String(), func(t *testing.T) {
+			strict, replaced, aliases := splitSyncDeletions(deleted, changed, tc.osys)
+			if !slices.Equal(strict, tc.wantStrict) || !slices.Equal(replaced, wantExact) || !slices.Equal(aliases, tc.wantAliases) {
+				t.Fatalf("splitSyncDeletions = %q, %q, %q; want %q, %q, %q", strict, replaced, aliases, tc.wantStrict, wantExact, tc.wantAliases)
+			}
+		})
 	}
 }
 

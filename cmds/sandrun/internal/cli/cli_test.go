@@ -289,6 +289,40 @@ func (w *failingExecOutput) Write(p []byte) (int, error) {
 	return w.Buffer.Write(p)
 }
 
+func TestSessionExecAndAttachGuestExitTwo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake guest runs POSIX sh commands")
+	}
+	f := newFixture(t)
+	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, f.wd)
+	f.env[EnvAPIKey] = f.srv.APIKey
+	f.env[EnvOrganization] = f.org
+	var session struct {
+		ID string `json:"dev_session_id"`
+	}
+	if err := json.Unmarshal([]byte(f.ok("", "--output", "json", "session", "create", "linux").stdout), &session); err != nil {
+		t.Fatal(err)
+	}
+
+	const command = "printf 'out\\000\\377'; printf 'err\\377\\000' >&2; exit 2"
+	want := result{code: 2, stdout: "out\x00\xff", stderr: "err\xff\x00"}
+	if got := f.run("", "session", "exec", session.ID, "--", "sh", "-c", command); got != want {
+		t.Errorf("exec = %#v, want %#v", got, want)
+	}
+	requests := f.srv.ExecRequests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d exec requests, want 1", len(requests))
+	}
+	if got := f.run("", "session", "attach", session.ID, requests[0].GetExecId()); got != want {
+		t.Errorf("attach = %#v, want %#v", got, want)
+	}
+
+	got := f.run("", "session", "exec", session.ID)
+	if got.code != ExitUsage || got.stdout != "" || !strings.HasSuffix(got.stderr, "\nRun 'sandrun help' for usage.\n") {
+		t.Errorf("invalid invocation = %#v, want exit 2 and usage diagnostics on stderr", got)
+	}
+}
+
 func TestSessionExecAndAttachOutputWriteFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")

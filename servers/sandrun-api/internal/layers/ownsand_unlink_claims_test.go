@@ -5,6 +5,8 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,8 +19,11 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -31,6 +36,235 @@ const (
 	canceledRequest = sandrunv1.RequestState_REQUEST_STATE_CANCELED
 	linkRemoved     = sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED
 )
+
+func TestOwnSandUnlinkDuringCursorAdmission(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"removing", "removed", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			tracer := &watchSyncTracer{}
+			w := newQueuedCursorWorld(t, tracer.option(t))
+			resumeSync := tracer.hold(t)
+			const id = "cursor-unlink"
+			resumeClaim := make(chan struct{})
+			releaseClaim := sync.OnceFunc(func() { close(resumeClaim) })
+			defer releaseClaim()
+			w.cursor.HoldClaim(id, resumeClaim)
+			w.cursor.AddRequest(id, true)
+			eventually(t, "the Cursor claim call", func() bool {
+				_, calls, _ := w.cursor.WatchCalls()
+				return len(calls) == 1
+			})
+
+			ctx := t.Context()
+			if change == "removing" {
+				claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+				if err != nil || !claim.HasLink() {
+					t.Fatalf("claim removal: has link = %t, error = %v", claim.HasLink(), err)
+				}
+				defer w.l.Links.ReleaseRemoval(context.WithoutCancel(ctx), claim)
+			} else if err := unlinkOwnSand(ctx, w.env, w.org); err != nil {
+				t.Fatal(err)
+			}
+			if change == "replaced" {
+				if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			releaseClaim()
+			eventually(t, "release of the acknowledged Cursor claim", func() bool { return w.cursor.Released(id) == 1 })
+			if _, held := w.cursor.Claim(id); held {
+				t.Fatal("Cursor still holds the unused claim")
+			}
+			w.assertUnusedWatchClaimCleared(t)
+			t.Log("Cursor released the acknowledged claim. No request, claim, or pending admission remained.")
+
+			if change == "replaced" {
+				resumeSync()
+				// Cursor lists the pending entry again on the replacement watcher.
+				if req := w.requestBySource(t, id); req.GetState() != queuedRequest {
+					t.Fatalf("request under the new link = %s, want QUEUED", req.GetState())
+				}
+			}
+		})
+	}
+}
+
+func TestDevinAdmissionDuringOwnSandUnlink(t *testing.T) {
+	t.Parallel()
+	const id = "devin-unlink"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	claimGate := newUnlinkGate()
+	var gateOnce sync.Once
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/opbeta/outposts/devins/"+id+"/claim" {
+			gateOnce.Do(func() { claimGate.pause(r.Context()) })
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(api.Close)
+	tracer := &watchSyncTracer{}
+	workTiming := testenv.FastWorkTiming()
+	workTiming.PassInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, layers.Options{
+		Devin: devin.Options{BaseURL: api.URL}, WorkTiming: &workTiming,
+	}, tracer.option(t))
+	w.full()
+	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+	resumeSync := tracer.hold(t)
+	resumeClaim := sync.OnceFunc(func() { close(claimGate.resume) })
+	defer resumeClaim()
+	fake.AddSession(id, true)
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
+	claimGate.wait(t, ctx)
+	if err := unlinkOwnSand(ctx, w.env, w.org); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	resumeClaim()
+	eventually(t, "release of the acknowledged Devin claim", func() bool { return fake.Releases(id) == 1 })
+	if phase, acceptor := fake.State(id); phase != "pending" || acceptor != "" {
+		t.Fatalf("Devin claim after release = %q, %q", phase, acceptor)
+	}
+	w.assertUnusedWatchClaimCleared(t)
+	t.Log("Devin released the acknowledged claim without admitting work on the replacement link.")
+
+	// The replacement watcher lists the released session and claims it again.
+	resumeSync()
+	req := w.requestBySource(t, id)
+	w.waitForUnlinkClaimDispatch(t, id, 0)
+	if err := unlinkOwnSand(ctx, w.env, w.org); err != nil {
+		t.Fatal(err)
+	}
+	w.assertRequestCanceledByUnlink(t, req.GetRequestId())
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+	if n := fake.Releases(id); n != 2 {
+		t.Fatalf("Devin releases = %d, want one per successful claim", n)
+	}
+	t.Log("The replacement watcher admitted the session. The next unlink canceled it and released its claim.")
+}
+
+func TestOwnSandUnlinkDuringClaudeAdmission(t *testing.T) {
+	t.Parallel()
+	tracer := &watchSyncTracer{}
+	workTiming := testenv.FastWorkTiming()
+	workTiming.PassInterval = time.Hour
+	profile := agentProfileProto("claude-agents", "", sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour)
+	w := startClaudeWorld(t, profile, 0, layers.Options{WorkTiming: &workTiming}, tracer.option(t))
+	w.full()
+	proc := w.proc(t)
+	resumeSync := tracer.hold(t)
+	const orderID = "order_unlink"
+	spawn := claudefake.Spawn{OrderID: orderID, SessionID: "session_unlink", WorkOrder: claudeWorkOrder}
+	type hookResult struct {
+		code    int
+		message string
+	}
+	var hooks sync.WaitGroup
+	t.Cleanup(hooks.Wait)
+	holder := holdTxOn(t, directAdmissionSession(t, w.env.DB).Begin, `SELECT pg_advisory_xact_lock(
+		hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
+		w.org.ID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE), orderID)
+	done := make(chan hookResult, 1)
+	hooks.Go(func() {
+		code, message := proc.Spawn(spawn)
+		done <- hookResult{code: code, message: message}
+	})
+	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("})
+	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	holder.commit()
+	if got := directAdmissionResult(t, done, "the hook from the removed link"); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
+		t.Fatalf("stale Claude hook = %+v, want retry due to the missing link", got)
+	}
+	w.assertNoRequestsOrClaims(t)
+	t.Log("The Claude hook from the old orchestrator returned retry and created no request or claim.")
+
+	resumeSync()
+	eventually(t, "the replacement Claude orchestrator", func() bool {
+		running := w.orch.Running()
+		return len(running) == 1 && running[0] != proc
+	})
+	if code, message := w.proc(t).Spawn(spawn); code != 0 || !strings.Contains(message, "queued") {
+		t.Fatalf("replacement Claude hook = %d: %s, want queued", code, message)
+	}
+	req := w.requestBySource(t, orderID)
+	w.waitForUnlinkClaimDispatch(t, orderID, 0)
+	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
+		t.Fatal(err)
+	}
+	w.assertRequestCanceledByUnlink(t, req.GetRequestId())
+	t.Log("The replacement orchestrator admitted the order. The next unlink canceled it.")
+}
+
+func (w *agentWorld) assertRequestCanceledByUnlink(t *testing.T, requestID string) {
+	t.Helper()
+	r := w.request(t, requestID)
+	if r.GetState() != canceledRequest || r.GetEndReason() != linkRemoved {
+		t.Fatalf("request after unlink = %s/%s, want CANCELED/INTEGRATION_REMOVED", r.GetState(), r.GetEndReason())
+	}
+}
+
+func (w *agentWorld) assertUnusedWatchClaimCleared(t *testing.T) {
+	t.Helper()
+	eventually(t, "the pending admission to clear", func() bool {
+		var pending bool
+		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE organization_id = $1)", w.org.ID).Scan(&pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !pending
+	})
+	w.assertNoRequestsOrClaims(t)
+}
+
+// watchSyncTracer pauses reconciliation while a watcher still has its old
+// link ID. The next reconciliation sees the replacement as already active.
+type watchSyncTracer struct {
+	next atomic.Pointer[unlinkGate]
+}
+
+func (tr *watchSyncTracer) option(t *testing.T) testenv.Option {
+	t.Helper()
+	return func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = tr
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+func (tr *watchSyncTracer) hold(t *testing.T) func() {
+	t.Helper()
+	gate := newUnlinkGate()
+	resume := sync.OnceFunc(func() { close(gate.resume) })
+	t.Cleanup(resume)
+	tr.next.Store(gate)
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
+	gate.wait(t, ctx)
+	return resume
+}
+
+func (tr *watchSyncTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "FROM agent_integrations i JOIN ownsand_links l") {
+		tr.next.Swap(nil).pause(ctx)
+	}
+	return ctx
+}
+
+func (*watchSyncTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestOwnSandUnlinkWithBoundCursorRunner(t *testing.T) {
 	t.Parallel()
@@ -56,7 +290,7 @@ func TestOwnSandUnlinkWithBoundCursorRunner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newUnlinkClaimWorld(t)
+			w := newQueuedCursorWorld(t)
 			gate := newUnlinkGate()
 			if tc.before == queuedRequest {
 				var first atomic.Bool
@@ -124,7 +358,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			tracer := &unlinkCommitTracer{}
-			w := newUnlinkClaimWorld(t, func(o *app.Options) {
+			w := newQueuedCursorWorld(t, func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = tracer
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -151,7 +385,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 				}
 			}
 
-			firstID := w.queueUnlinkClaim(t, "first")
+			firstID := w.queueCursorClaim(t, "first")
 			firstCommit := newUnlinkGate()
 			tracer.next.Store(&unlinkCommitGates{after: firstCommit})
 			first := removeAsync()
@@ -159,7 +393,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			w.assertUnlinkClaim(t, firstID, "first", canceledRequest, agent.ClaimHeld, 0)
 
 			w.relinkAndWaitForWatch(t)
-			secondID := w.queueUnlinkClaim(t, "second")
+			secondID := w.queueCursorClaim(t, "second")
 			if outcome == "rollback" {
 				if _, err := pool.Exec(ctx, `
 					CREATE FUNCTION reject_unlink_commit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -219,9 +453,9 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 
 func TestOwnSandUnlinkClaimReleaseRetries(t *testing.T) {
 	t.Parallel()
-	w := newUnlinkClaimWorld(t)
+	w := newQueuedCursorWorld(t)
 	const vendorID = "retry"
-	id := w.queueUnlinkClaim(t, vendorID)
+	id := w.queueCursorClaim(t, vendorID)
 	w.cursor.FailClaimCalls(true)
 	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
 		t.Fatal(err)
@@ -237,13 +471,13 @@ func TestOwnSandUnlinkClaimReleaseRetries(t *testing.T) {
 	t.Log("Unlink committed while Cursor returned HTTP 503. The next claim poll released the held claim.")
 }
 
-func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
+func newQueuedCursorWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour // Keep automatic retries out of the ordering checks.
 	workTiming := testenv.FastWorkTiming()
-	// Only work changes start dispatcher passes. See queueUnlinkClaim.
+	// Only work changes start dispatcher passes. See queueCursorClaim.
 	workTiming.PassInterval = time.Hour
 	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, layers.Options{
 		Cursor: cursor.Options{RelistInterval: time.Hour}, AgentTiming: timing, WorkTiming: &workTiming,
@@ -272,15 +506,21 @@ func (w *cursorWorld) relinkAndWaitForWatch(t *testing.T) {
 	eventually(t, "the Cursor stream of the new link", func() bool { return w.cursor.Streams() == 1 })
 }
 
-func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
+func (w *cursorWorld) queueCursorClaim(t *testing.T, vendorID string) string {
 	t.Helper()
 	creates := w.fake.Calls("CreateSandbox")
 	w.cursor.AddRequest(vendorID, true)
 	id := w.requestBySource(t, vendorID).GetRequestId()
-	// The new request starts a dispatcher pass. The pass stores a runner for
-	// the request before it calls CreateSandbox, and it deletes that runner
-	// when OwnSand reports no capacity. Wait for the pass to delete its
-	// runner so these tests can focus on claim ordering and retries.
+	w.waitForUnlinkClaimDispatch(t, vendorID, creates)
+	w.assertUnlinkClaim(t, id, vendorID, queuedRequest, agent.ClaimHeld, 0)
+	return id
+}
+
+func (w *agentWorld) waitForUnlinkClaimDispatch(t *testing.T, vendorID string, creates int) {
+	t.Helper()
+	// The first dispatcher pass reserves a runner and then deletes it when
+	// OwnSand reports no capacity. Wait until that pass leaves the request
+	// queued without a runner. The world has no periodic passes.
 	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
 		var runners int
 		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {
@@ -288,8 +528,6 @@ func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
 		}
 		return w.fake.Calls("CreateSandbox") > creates && runners == 0
 	})
-	w.assertUnlinkClaim(t, id, vendorID, queuedRequest, agent.ClaimHeld, 0)
-	return id
 }
 
 func (w *cursorWorld) assertUnlinkClaim(t *testing.T, id, vendorID string, state sandrunv1.RequestState, claimState agent.ClaimState, attempts int) {
@@ -335,7 +573,7 @@ func (g *unlinkGate) wait(t *testing.T, ctx context.Context) {
 	select {
 	case <-g.reached:
 	case <-ctx.Done():
-		t.Fatal("unlink did not reach the commit gate:", ctx.Err())
+		t.Fatal("operation did not reach its gate:", ctx.Err())
 	}
 }
 

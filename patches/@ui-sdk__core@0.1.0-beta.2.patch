@@ -71,3 +71,18 @@ index c779e644be509861cb92a50518f8152c4e508aed..b9a80a78199f3c225b0aa14a2fbbda69
          report("loading", "src-change");
        }
      };
+diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
+--- a/dist/foundation/number/steps.js
++++ b/dist/foundation/number/steps.js
+@@ -13,6 +13,11 @@ function roundTo(value, decimals) {
+   return Number(value.toFixed(Math.min(decimals, 100)));
+ }
+ function stepCount(distance, step) {
++  // Unit steps already have an exact integer offset. The decimal cleanup
++  // below rounds 16-digit offsets. Remove this guard when the SDK keeps them.
++  if (step === 1 && Number.isSafeInteger(distance)) {
++    return distance;
++  }
+   return Number((distance / step).toPrecision(15));
+ }
+ function stepBase(range) {
