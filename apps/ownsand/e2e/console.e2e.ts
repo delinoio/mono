@@ -11,6 +11,13 @@ const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
 const CONTOSO = "0193a000-0000-7000-8000-000000000003";
 const BUILD_BOX = "0193a000-0000-7000-8000-0000000000d1";
+/**
+ * A toast closes itself after five seconds, and five seconds is also the
+ * default budget of an assertion. A wait for the toast to close starts after
+ * the wait for it to open. It can end together with the toast timer, so a busy
+ * runner makes it fail. Allow twice the toast lifetime.
+ */
+const TOAST_EXPIRY = { timeout: 10_000 };
 const INVITATION_SECRET = "osi_mock_contoso_invitation";
 // A seeded Acme invitation. The mock user already belongs to Acme, so
 // accepting it fails and leaves the invitation unused.
@@ -1603,7 +1610,7 @@ describe("agent version policy", () => {
     await version.fill(acceptedVersion);
     await save.tap();
     await expect(saved).toBeVisible();
-    await expect(saved).toBeHidden();
+    await expect(saved).toBeHidden(TOAST_EXPIRY);
 
     const oversizedVersion = "界".repeat(22);
     await version.fill(oversizedVersion);
@@ -1634,7 +1641,7 @@ describe("agent version policy", () => {
     await version.fill("1.4.2");
     await save.tap();
     await expect(saved).toBeVisible();
-    await expect(saved).toBeHidden();
+    await expect(saved).toBeHidden(TOAST_EXPIRY);
 
     await version.fill("1. 4.2");
     await save.tap();
