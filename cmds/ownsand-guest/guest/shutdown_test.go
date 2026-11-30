@@ -217,7 +217,7 @@ func requireStagingHandleClosed(t *testing.T, staging *os.File) {
 }
 
 func TestRunWriteShutdownLockHandoff(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (renameFile, shutdownGrace)
+	// Not parallel: the test replaces package-level variables (publishStaging, shutdownGrace)
 	// that other tests read.
 	for _, forced := range []bool{false, true} {
 		name := "within_grace"
@@ -317,14 +317,14 @@ func holdWriteRename(t *testing.T) *writeRenameGate {
 	resume := make(chan struct{})
 	renamed := make(chan struct{})
 	gate := &writeRenameGate{entered: entered, release: sync.OnceFunc(func() { close(resume) })}
-	rename := renameFile
-	renameFile = func(from, to string) error {
+	rename := publishStaging
+	publishStaging = func(e *writeEntry, identity fileIdentity) error {
 		if gate.calls.Add(1) == 1 {
 			close(entered)
 			<-resume
 			defer close(renamed)
 		}
-		return rename(from, to)
+		return rename(e, identity)
 	}
 	t.Cleanup(func() {
 		gate.release()
@@ -333,7 +333,7 @@ func holdWriteRename(t *testing.T) *writeRenameGate {
 			waitClosed(t, renamed)
 		default:
 		}
-		renameFile = rename
+		publishStaging = rename
 	})
 	return gate
 }
@@ -377,7 +377,7 @@ func requireWriteResultAndEOF(t *testing.T, s *stream, f *ownsandv1.DataFrame, i
 	}
 }
 
-func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	target := filepath.Join(t.TempDir(), "target")
 	gate := holdWriteRename(t)
@@ -410,7 +410,7 @@ func TestServeWriteHalfCloseDrainsAdmittedResponse(t *testing.T) { //nolint:para
 	requireWriteResultAndEOF(t, s, r.resp.GetFrame(), 1, req)
 }
 
-func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	target := filepath.Join(t.TempDir(), "target")
 	gate := holdWriteRename(t)
@@ -453,7 +453,7 @@ func TestServeWriteReceiveErrorAllowsSameIDRetry(t *testing.T) { //nolint:parall
 	requireWriteArtifacts(t, rig.srv, req, false)
 }
 
-func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralleltest // Replaces renameFile.
+func TestServeWriteReceiveErrorRetainsStateLock(t *testing.T) { //nolint:paralleltest // Replaces publishStaging.
 	rig := startShutdownRig(t)
 	h := &harness{t: t, srv: rig.srv, client: rig.client, clock: rig.clock}
 	idle := writePartialTo(t, h, filepath.Join(t.TempDir(), "idle"))
