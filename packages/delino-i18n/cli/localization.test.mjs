@@ -268,6 +268,50 @@ test("offline check detects catalog whitespace changes and generation saves exac
   }
 });
 
+test("offline check queues Markdown when the first content line becomes indented code", async (t) => {
+  const { root, state } = await project(t);
+  const sourcePath = join(root, "docs/en/index.md");
+  const targetPath = join(root, "docs/ko/index.md");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await mkdir(join(root, "docs/ko"), { recursive: true });
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+
+  const paragraph = "Plain source paragraph.\n";
+  const id = "docs/index.md";
+  state.ko[id] = fingerprint(paragraph);
+  await writeJson(join(root, "i18n/state.json"), state);
+  await writeFile(targetPath, "번역된 문단입니다.\n");
+
+  for (const source of [paragraph, " \t\r\nPlain source paragraph.\r\n"]) {
+    await writeFile(sourcePath, source);
+    const current = check();
+    assert.equal(current.status, 0, current.stderr);
+    assert.deepEqual((await inspect(await loadProject(root))).pending, []);
+  }
+
+  for (const source of [`    ${paragraph}`, `\n\t${paragraph}`]) {
+    await writeFile(sourcePath, source);
+    const stale = check();
+    assert.equal(stale.status, 1, stale.stdout);
+    assert.match(stale.stderr, /ko: docs\/index\.md: source changed/u);
+    assert.notEqual(fingerprint(source), state.ko[id]);
+    assert.equal(
+      fingerprint(source),
+      fingerprint(source.replaceAll("\n", "\r\n")),
+    );
+    const { pending } = await inspect(await loadProject(root));
+    assert.deepEqual(
+      pending.map(({ locale, unit }) => [locale.lang, unit.id]),
+      [["ko", id]],
+    );
+  }
+});
+
 test("missing, invalid and obsolete translations fail offline validation", async (t) => {
   const data = await project(t);
   await writeJson(join(data.root, "i18n/messages/ko.json"), {
