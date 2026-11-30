@@ -6,6 +6,8 @@ import { dirname, resolve } from "node:path";
 import { startPortlessProxy } from "./start-portless-proxy.mjs";
 
 const require = createRequire(import.meta.url);
+// Turbo requires one more slot than the number of runnable persistent tasks.
+const defaultConcurrency = 16;
 
 async function runPreflight() {
   if (process.platform === "win32") return startPortlessProxy();
@@ -35,9 +37,18 @@ async function main() {
   // node_modules/.bin .cmd shim on Windows.
   const manifest = require.resolve("turbo/package.json");
   const cli = resolve(dirname(manifest), require(manifest).bin.turbo);
+  const args = process.argv.slice(2);
+  const separator = args.indexOf("--");
+  const turboArgs = separator === -1 ? args : args.slice(0, separator);
+  const hasConcurrency = turboArgs.some(
+    (arg) => arg === "--concurrency" || arg.startsWith("--concurrency="),
+  );
+  const defaultArgs = hasConcurrency
+    ? []
+    : [`--concurrency=${defaultConcurrency}`];
   const child = spawn(
     process.execPath,
-    [cli, "run", "dev", ...process.argv.slice(2)],
+    [cli, "run", "dev", ...defaultArgs, ...args],
     { stdio: "inherit", shell: false },
   );
 
