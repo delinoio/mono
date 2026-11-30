@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -315,12 +316,13 @@ type vendorRequestKey struct {
 
 // claimLock is one entry of Hub.claimLocks.
 type claimLock struct {
-	mu    sync.Mutex
+	gate  *semaphore.Weighted
 	users int
 }
 
 // lockVendorRequest serializes claim, release and loss handling for one
-// vendor request and returns the unlock function. The vendor APIs identify a claim only by
+// vendor request. It waits until the lock is available or ctx ends.
+// The vendor APIs identify a claim only by
 // the vendor request ID (Cursor `claims/{id}/release`, Devin
 // `devins/{session_id}/release`), so a release of an earlier claim that
 // runs after the claim of a follow-up would end the follow-up's claim.
@@ -330,30 +332,39 @@ type claimLock struct {
 // release only claims of requests that they ended before a runner took the
 // session, and the vendor queues the follow-up of such a request only after
 // that release took effect.
-func (h *Hub) lockVendorRequest(key vendorRequestKey) func() {
+func (h *Hub) lockVendorRequest(ctx context.Context, key vendorRequestKey) (func(), error) {
 	h.claimLocksMu.Lock()
 	l := h.claimLocks[key]
 	if l == nil {
-		l = &claimLock{}
+		l = &claimLock{gate: semaphore.NewWeighted(1)}
 		h.claimLocks[key] = l
 	}
 	l.users++
 	h.claimLocksMu.Unlock()
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
+	unref := func() {
 		h.claimLocksMu.Lock()
 		if l.users--; l.users == 0 {
 			delete(h.claimLocks, key)
 		}
 		h.claimLocksMu.Unlock()
 	}
+	if err := l.gate.Acquire(ctx, 1); err != nil {
+		unref()
+		return nil, err
+	}
+	return func() {
+		l.gate.Release(1)
+		unref()
+	}, nil
 }
 
 // releaseClaim asks the vendor to release c and marks it released when the
 // vendor confirms. It returns whether the claim is released.
 func (h *Hub) releaseClaim(ctx context.Context, c *Claim, req *work.Request) (bool, error) {
-	unlock := h.lockVendorRequest(vendorRequestKey{c.OrganizationID, c.Vendor, c.VendorRequestID})
+	unlock, err := h.lockVendorRequest(ctx, vendorRequestKey{c.OrganizationID, c.Vendor, c.VendorRequestID})
+	if err != nil {
+		return false, err
+	}
 	defer unlock()
 	return h.releaseClaimLocked(ctx, c, req)
 }

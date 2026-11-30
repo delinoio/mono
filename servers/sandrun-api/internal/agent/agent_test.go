@@ -27,6 +27,42 @@ const (
 	windows = sandrunv1.GuestOs_GUEST_OS_WINDOWS
 )
 
+func TestReleaseClaimCancelsVendorLockWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := &Hub{claimLocks: map[vendorRequestKey]*claimLock{}}
+		claim := &Claim{OrganizationID: "org", VendorRequestID: "request"}
+		key := vendorRequestKey{claim.OrganizationID, claim.Vendor, claim.VendorRequestID}
+		unlock, err := h.lockVendorRequest(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := h.releaseClaim(ctx, claim, nil)
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("release = %v, want context canceled", err)
+			}
+		default:
+			t.Fatal("release did not return while the vendor request lock was held")
+		}
+		if users := h.claimLocks[key].users; users != 1 {
+			t.Fatalf("vendor request lock users = %d, want 1", users)
+		}
+	})
+}
+
 func TestPrepareOrgDeletionKeepsOtherAttemptStopped(t *testing.T) {
 	h := &Hub{
 		svc:     &api.Service{DB: dbtest.New(t)},

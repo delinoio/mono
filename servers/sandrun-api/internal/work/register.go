@@ -208,7 +208,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, match func(*R
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		r, err := e.deleteRunnerMatching(ctx, orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, DeleteCleanUp, match)
+		r, err := e.deleteRunnerMatching(ctx, context.WithoutCancel(ctx), orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, DeleteCleanUp, match)
 		if err != nil {
 			if isCode(err, connect.CodeNotFound) {
 				// OwnSand rejected the creation and the dispatcher removed

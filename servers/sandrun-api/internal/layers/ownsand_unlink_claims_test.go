@@ -39,7 +39,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			tracer := &unlinkCommitTracer{}
-			w := newUnlinkClaimWorld(t, func(o *app.Options) {
+			w := newQueuedCursorWorld(t, func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = tracer
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -66,7 +66,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 				}
 			}
 
-			firstID := w.queueUnlinkClaim(t, "first")
+			firstID := w.queueCursorClaim(t, "first")
 			firstCommit := newUnlinkGate()
 			tracer.next.Store(&unlinkCommitGates{after: firstCommit})
 			first := removeAsync()
@@ -74,7 +74,7 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			w.assertUnlinkClaim(t, firstID, "first", canceledRequest, agent.ClaimHeld, 0)
 
 			w.relinkAndWaitForWatch(t)
-			secondID := w.queueUnlinkClaim(t, "second")
+			secondID := w.queueCursorClaim(t, "second")
 			if outcome == "rollback" {
 				if _, err := pool.Exec(ctx, `
 					CREATE FUNCTION reject_unlink_commit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -134,9 +134,9 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 
 func TestOwnSandUnlinkClaimReleaseRetries(t *testing.T) {
 	t.Parallel()
-	w := newUnlinkClaimWorld(t)
+	w := newQueuedCursorWorld(t)
 	const vendorID = "retry"
-	id := w.queueUnlinkClaim(t, vendorID)
+	id := w.queueCursorClaim(t, vendorID)
 	w.cursor.FailClaimCalls(true)
 	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
 		t.Fatal(err)
@@ -152,13 +152,13 @@ func TestOwnSandUnlinkClaimReleaseRetries(t *testing.T) {
 	t.Log("Unlink committed while Cursor returned HTTP 503. The next claim poll released the held claim.")
 }
 
-func newUnlinkClaimWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
+func newQueuedCursorWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour // Keep automatic retries out of the ordering checks.
 	workTiming := testenv.FastWorkTiming()
-	// Only work changes start dispatcher passes. See queueUnlinkClaim.
+	// Only work changes start dispatcher passes. See queueCursorClaim.
 	workTiming.PassInterval = time.Hour
 	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, layers.Options{
 		Cursor: cursor.Options{RelistInterval: time.Hour}, AgentTiming: timing, WorkTiming: &workTiming,
@@ -187,19 +187,14 @@ func (w *cursorWorld) relinkAndWaitForWatch(t *testing.T) {
 	eventually(t, "the Cursor stream of the new link", func() bool { return w.cursor.Streams() == 1 })
 }
 
-func (w *cursorWorld) queueUnlinkClaim(t *testing.T, vendorID string) string {
+func (w *cursorWorld) queueCursorClaim(t *testing.T, vendorID string) string {
 	t.Helper()
 	creates := w.fake.Calls("CreateSandbox")
 	w.cursor.AddRequest(vendorID, true)
 	id := w.requestBySource(t, vendorID).GetRequestId()
-	// The new request starts a dispatcher pass. The pass stores a runner for
-	// the request before it calls CreateSandbox, and it deletes that runner
-	// when OwnSand reports no capacity. An unlink that starts before the
-	// deletion deletes the runner itself, and the request then ends with
-	// FAILED and RUNNER_LOST, not CANCELED. So wait until the pass deleted
-	// its runner. No later pass starts before the unlink, because the world
-	// has no periodic passes and the tests make no other work change
-	// before they unlink.
+	// The first dispatcher pass reserves a runner and then deletes it when
+	// OwnSand reports no capacity. Wait until that pass leaves the request
+	// queued without a runner. The world has no periodic passes.
 	eventually(t, "the dispatcher to delete the runner of "+vendorID, func() bool {
 		var runners int
 		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runners); err != nil {
