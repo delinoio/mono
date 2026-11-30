@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package guestclient
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+)
+
+type readinessService struct {
+	ownsandv1connect.GuestServiceClient
+	check func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error)
+}
+
+func (s readinessService) CheckReady(ctx context.Context, _ *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+	return s.check(ctx)
+}
+
+// unsignaledDeadline models the interval before the parent deadline timer runs.
+type unsignaledDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (c unsignaledDeadline) Deadline() (time.Time, bool) { return c.at, true }
+
+func TestWaitReadyChecksContextBeforeAcceptingReply(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{name: "active"},
+		{name: "canceled", want: context.Canceled},
+		{name: "deadline elapsed", want: context.DeadlineExceeded},
+		{name: "deadline timer pending", want: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if tc.name == "deadline timer pending" {
+					ctx = unsignaledDeadline{Context: t.Context(), at: time.Now().Add(time.Second)}
+				}
+
+				client := New(nil)
+				defer client.Close()
+				const version = "test-version"
+				client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+					switch tc.name {
+					case "canceled":
+						cancel()
+					case "deadline elapsed":
+						<-ctx.Done()
+					case "deadline timer pending":
+						time.Sleep(time.Second)
+						if ctx.Err() != nil {
+							t.Fatal("caller deadline was signaled before the reply")
+						}
+					}
+					return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: version}), nil
+				}}
+
+				reply, err := client.WaitReady(ctx, time.Millisecond)
+				if err != tc.want {
+					t.Fatalf("WaitReady error = %v, want %v", err, tc.want)
+				}
+				if tc.want == nil {
+					if reply.GetHelperVersion() != version {
+						t.Fatalf("helper version = %q, want %q", reply.GetHelperVersion(), version)
+					}
+				} else if reply != nil {
+					t.Fatal("WaitReady returned a reply after the caller budget ended")
+				}
+			})
+		})
+	}
+}
+
+func TestWaitReadyRetriesFailedAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := New(nil)
+		defer client.Close()
+		const interval = 100 * time.Millisecond
+		const version = "test-version"
+		start := time.Now()
+		attempts := 0
+		client.svc = readinessService{check: func(ctx context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+			attempts++
+			deadline, ok := ctx.Deadline()
+			if !ok || deadline.Sub(time.Now()) != 2*time.Second {
+				t.Fatalf("attempt deadline = %v, want 2 seconds from now", deadline)
+			}
+			if attempts == 1 {
+				return nil, connect.NewError(connect.CodeUnavailable, errors.New("guest is starting"))
+			}
+			if elapsed := time.Since(start); elapsed != interval {
+				t.Fatalf("retry started after %v, want %v", elapsed, interval)
+			}
+			return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: version}), nil
+		}}
+
+		reply, err := client.WaitReady(t.Context(), interval)
+		if err != nil || reply.GetHelperVersion() != version || attempts != 2 {
+			t.Fatalf("WaitReady returned version %q and error %v after %d attempts, want version %q after 2 attempts",
+				reply.GetHelperVersion(), err, attempts, version)
+		}
+	})
+}
+
+func TestWaitReadyReportsFailedAttemptOnCancellation(t *testing.T) {
+	client := New(nil)
+	defer client.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rpcErr := connect.NewError(connect.CodeUnavailable, errors.New("guest is starting"))
+	client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+		cancel()
+		return nil, rpcErr
+	}}
+
+	reply, err := client.WaitReady(ctx, time.Hour)
+	if reply != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, rpcErr) {
+		t.Fatalf("WaitReady returned reply %v and error %v, want caller cancellation and RPC error", reply, err)
+	}
+}
