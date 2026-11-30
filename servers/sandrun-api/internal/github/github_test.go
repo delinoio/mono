@@ -1865,6 +1865,48 @@ func TestLinkFlow(t *testing.T) {
 	}
 }
 
+func TestLinkGitHubInstallationAppID(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	const installationID = 501
+	inst := w.gh.AddInstallation(installationID, "acme", "Organization", "octo")
+	assertLinkCount := func(t *testing.T, want int) {
+		t.Helper()
+		var count int
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_installations").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != want {
+			t.Fatalf("installation rows: got %d, want %d", count, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		appID json.RawMessage
+	}{
+		{name: "absent"},
+		{name: "null", appID: json.RawMessage(`null`)},
+		{name: "zero", appID: json.RawMessage(`0`)},
+		{name: "different", appID: fmt.Appendf(nil, "%d", w.gh.AppID+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w.gh.Update(func() { inst.UserInstallationsAppID = &tc.appID })
+			client, req := newGitHubLinkAttempt(t, t.Context(), w, w.org, installationID, "app-id-"+tc.name)
+			_, err := client.LinkGitHubInstallation(t.Context(), req)
+			wantCode(t, "link installation", err, connect.CodePermissionDenied)
+			assertLinkCount(t, 0)
+		})
+	}
+	t.Run("matching", func(t *testing.T) {
+		linked := w.link(t, installationID, "acme")
+		if got := linked.GetGithubInstallationId(); got != installationID {
+			t.Fatalf("linked GitHub installation ID: got %d, want %d", got, installationID)
+		}
+		assertLinkCount(t, 1)
+	})
+}
+
 func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
