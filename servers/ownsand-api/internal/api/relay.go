@@ -280,12 +280,11 @@ func (p *DataPlane) releaseGate(ctx context.Context, g *relayGate, procedure str
 	// The RPC has ended, so its response writer must not be used any more
 	// (net/http reuses it); the read deadline ends with the request.
 	g.call.stream.Close(true)
-	// The gate does not see why Connect rejected the request; a deadline that
-	// has passed is the cause that the contract names, anything else is a
-	// request that ended before its handler ran.
-	err := error(connect.NewError(connect.CodeCanceled, errors.New("the request ended before the relay handler ran")))
+	// Connect does not pass body read or decode errors to the gate. Record
+	// the RPC context error unless the upload deadline has expired.
+	err := ctx.Err()
 	if !time.Now().Before(g.deadline) {
-		err = connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request body was not received within the request deadline"))
+		err = context.DeadlineExceeded
 	}
 	ctx = context.WithoutCancel(ctx)
 	p.logCall(ctx, g.call, err)
