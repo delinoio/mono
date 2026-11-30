@@ -218,6 +218,81 @@ func TestRelayBodyDeadline(t *testing.T) {
 	}
 }
 
+func TestRelayGateLogsStalledUpload(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, func(o *app.Options) {
+		o.RelayTiming.RequestDeadline = 3 * time.Second
+	})
+	org, agent, sandboxID := runningSandbox(t, env)
+	relay := agent.ConnectRelay(serveRelay)
+	relay.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+	stop := keepAlive(relay)
+	defer stop()
+
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		cancel  bool
+		want    connect.Code
+	}{
+		{name: "caller deadline", timeout: time.Second, want: connect.CodeDeadlineExceeded},
+		{name: "caller cancellation", cancel: true, want: connect.CodeCanceled},
+		{name: "upload deadline", want: connect.CodeDeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Use a unary RPC so Connect reads the body before it enters
+			// the interceptor and the gate must write the fallback log.
+			const procedure = ownsandv1connect.RelayServiceWriteFileProcedure
+			writeID, _ := uuidv7.NewString()
+			salt, _ := relaybinding.NewSalt()
+			write := &ownsandv1.WriteFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, WriteId: writeID, Path: "/tmp/x", BindingSalt: salt, Data: []byte("chunk")}
+			grant := authorize(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(write))
+			before := countRPCCode(env, procedure, tc.want)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body, upload := io.Pipe()
+			defer upload.Close()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, env.Server.URL+procedure, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/proto")
+			req.Header.Set("Connect-Protocol-Version", "1")
+			client := &http.Client{Transport: timeoutTransport{
+				base: env.Server.Client().Transport, token: testenv.UserToken(org.Owner), grant: grant, timeout: tc.timeout,
+			}}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if resp, err := client.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			defer func() {
+				cancel()
+				_ = upload.Close()
+				<-done
+			}()
+
+			// Hold the upload open until the relay closes its stream. For
+			// the caller deadline case only the server sets an RPC timer.
+			id := streamOf(relay, grant)
+			if tc.cancel {
+				cancel()
+			}
+			relay.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool {
+				return f.GetStreamId() == id && f.GetRelayStreamClose() != nil
+			})
+			if n := countRequestFrames(relay, id); n != 0 {
+				t.Fatalf("received %d request frames for the stalled upload, want 0", n)
+			}
+			waitRPCCode(t, env, procedure, tc.want, before, time.Now().Add(5*time.Second))
+			waitRelayRPC(t, env, grant, tc.want)
+			t.Logf("relay stream opened and closed without a request frame; both log records report %s", tc.want)
+		})
+	}
+}
+
 // relayRPCRecord is the part of a relay_rpc log record that the tests match.
 type relayRPCRecord struct {
 	Msg       string `json:"msg"`
