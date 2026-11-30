@@ -71,13 +71,15 @@ type linkDispatchRecorder struct {
 	observation linkDispatchRecord
 }
 
-func (r *linkDispatchRecorder) record(budget time.Duration) {
+func (r *linkDispatchRecorder) record(budget time.Duration) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.observation.calls == 0 {
+	first := r.observation.calls == 0
+	if first {
 		r.observation.firstBudget = budget
 	}
 	r.observation.calls++
+	return first
 }
 
 func (r *linkDispatchRecorder) snapshot() linkDispatchRecord {
@@ -88,17 +90,19 @@ func (r *linkDispatchRecorder) snapshot() linkDispatchRecord {
 
 func (c linkDispatchClient) LinkOrganization(ctx context.Context, req *connect.Request[accountsv1.LinkOrganizationRequest]) (*connect.Response[accountsv1.LinkOrganizationResponse], error) {
 	deadline, ok := ctx.Deadline()
-	if !ok {
-		c.recorder.record(0)
-		if c.observations != nil {
-			c.observations <- linkDispatchObservation{hasDeadline: false}
-		}
-		return nil, errLinkDispatchMissingDeadline
+	var budget time.Duration
+	if ok {
+		budget = time.Until(deadline)
 	}
-	budget := time.Until(deadline)
-	c.recorder.record(budget)
-	if c.observations != nil {
-		c.observations <- linkDispatchObservation{hasDeadline: true, budget: budget}
+	if c.recorder.record(budget) {
+		// The fixture reads the first observation after the RPC returns.
+		select {
+		case c.observations <- linkDispatchObservation{hasDeadline: ok, budget: budget}:
+		default:
+		}
+	}
+	if !ok {
+		return nil, errLinkDispatchMissingDeadline
 	}
 	return c.UsageServiceClient.LinkOrganization(ctx, req)
 }
@@ -159,7 +163,8 @@ func TestLinkDispatchClientRecordsBothCalls(t *testing.T) {
 	}}
 
 	var recorder linkDispatchRecorder
-	client := linkDispatchClient{UsageServiceClient: stub, recorder: &recorder}
+	observations := make(chan linkDispatchObservation, 1)
+	client := linkDispatchClient{UsageServiceClient: stub, recorder: &recorder, observations: observations}
 	var firstResp, secondResp *connect.Response[accountsv1.LinkOrganizationResponse]
 	var firstErr, secondErr error
 	done := make(chan struct{})
@@ -172,7 +177,12 @@ func TestLinkDispatchClientRecordsBothCalls(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("two link dispatches did not return before reading the recorder")
+		// Release a sender if the observation channel filled.
+		select {
+		case <-observations:
+		default:
+		}
+		t.Fatal("two link dispatches did not return before reading the observation")
 	}
 	after := time.Until(firstDeadline)
 
@@ -194,6 +204,14 @@ func TestLinkDispatchClientRecordsBothCalls(t *testing.T) {
 	}
 	if budget := observation.firstBudget; budget < after || budget > before {
 		t.Errorf("first recorded budget = %v, want [%v, %v]", budget, after, before)
+	}
+	select {
+	case first := <-observations:
+		if !first.hasDeadline || first.budget != observation.firstBudget {
+			t.Errorf("first dispatch observation = %+v, want deadline with budget %v", first, observation.firstBudget)
+		}
+	default:
+		t.Error("no first LinkOrganization dispatch observation")
 	}
 }
 
