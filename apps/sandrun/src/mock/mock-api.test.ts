@@ -41,6 +41,7 @@ import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   type Request,
+  type Runner,
   type WatchQueueResponse,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
@@ -1844,6 +1845,7 @@ test("removing OwnSand ends each active request and publishes its terminal outco
             requestId: deletingAgentId,
             kind: WorkloadKind.AGENT_SESSION,
             state: RunnerState.DELETING,
+            endReason: RunnerEndReason.DELETED_BY_USER,
           },
         ],
         devSessions: [
@@ -1907,9 +1909,12 @@ test("removing OwnSand ends each active request and publishes its terminal outco
     const removalFinishedAt = Date.now();
 
     const updates: Request[] = [];
+    const runnerUpdates: Runner[] = [];
     for (let next = await watch.next(); !next.done; next = await watch.next()) {
       if (next.value.event.case === "request")
         updates.push(next.value.event.value);
+      if (next.value.event.case === "runner")
+        runnerUpdates.push(next.value.event.value);
     }
     const history = (
       await work.listRequests({ organizationId, includeEnded: true })
@@ -1970,14 +1975,16 @@ test("removing OwnSand ends each active request and publishes its terminal outco
     expect(
       (await link.getOwnSandLink({ organizationId })).link,
     ).toBeUndefined();
-    const { runner } = await work.getRunner({
-      organizationId,
-      runnerId: MOCK_IDS.busyRunner,
-    });
-    expect(runner).toMatchObject({
-      state: RunnerState.DELETED,
-      endReason: RunnerEndReason.CLEAN_UP,
-    });
+    for (const [runnerId, endReason] of [
+      ["deleting-runner", RunnerEndReason.DELETED_BY_USER],
+      [MOCK_IDS.busyRunner, RunnerEndReason.CLEAN_UP],
+    ] as const) {
+      const { runner } = await work.getRunner({ organizationId, runnerId });
+      expect(runner).toMatchObject({ state: RunnerState.DELETED, endReason });
+      expect(
+        runnerUpdates.filter((update) => update.runnerId === runnerId),
+      ).toEqual([runner]);
+    }
     const events = (await audit.listAuditEvents({ organizationId })).events;
     expect(
       events.filter(

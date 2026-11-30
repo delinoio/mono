@@ -28,7 +28,10 @@ import {
   REMOVED_MEMBER_ID,
   REMOVED_MEMBER_KEY_ID,
 } from "./member-removal-fixture.ts";
-import { OWNSAND_REMOVAL_FIXTURE } from "./ownsand-removal-fixture.ts";
+import {
+  DELETING_RUNNER_ID,
+  OWNSAND_REMOVAL_FIXTURE,
+} from "./ownsand-removal-fixture.ts";
 import {
   ORGANIZATION_CREATION_FIXTURE,
   OrganizationCreationMode,
@@ -2350,6 +2353,19 @@ describe("OwnSand removal and work lists", () => {
         const row = workRow(list);
         await expect(row.getByRole("cell", list.ended)).toBeVisible();
         await expect(row.getByRole("button", list.action)).toHaveCount(0);
+        if (list.name === "Runners") {
+          await expect(row.getByRole("cell", "Clean up")).toBeVisible();
+          const deletingRunner = screen
+            .getByRole("table", "Runners")
+            .getByRole("row")
+            .filter({ hasText: DELETING_RUNNER_ID });
+          await expect(
+            deletingRunner.getByRole("cell", "Deleted", { exact: true }),
+          ).toBeVisible();
+          await expect(
+            deletingRunner.getByRole("cell", "Deleted by user"),
+          ).toBeVisible();
+        }
         expect(
           (await reads())
             .slice(before.length)
