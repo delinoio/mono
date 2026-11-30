@@ -52,7 +52,7 @@ func TestWatchQueueRotationDeadline(t *testing.T) {
 				}
 				v := &Vendor{opts: Options{WatchRefreshInterval: tc.override}}
 				go func() {
-					result <- v.watchQueue(parent, &agent.Watch{}, client, "outpost", "cursor")
+					result <- v.watchQueue(parent, &agent.Watch{}, client, "outpost", "cursor", &watchEventHandler{})
 				}()
 				request := <-opened
 				wantDeadline := time.Now().Add(tc.want)

@@ -860,6 +860,89 @@ func receiveDevinWatchTime(t *testing.T, observations <-chan time.Time, what str
 	}
 }
 
+func TestDevinWatchRotationDuringClaim(t *testing.T) {
+	t.Parallel()
+	const (
+		sid     = "ses-held-at-rotation"
+		refresh = time.Second
+	)
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	opened := make(chan time.Time, 1)
+	relisted := make(chan time.Time, 1)
+	claimStarted := make(chan time.Time, 1)
+	respond := make(chan struct{})
+	var watches, lists, claims atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" {
+			q := r.URL.Query()
+			if q.Get("watch") == "true" && watches.Add(1) == 1 {
+				opened <- time.Now()
+			}
+			if q.Get("phase") == "pending" && lists.Add(1) == 2 {
+				relisted <- time.Now()
+			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/opbeta/outposts/devins/"+sid+"/claim" && claims.Add(1) == 1 {
+			// Let Devin take the claim but keep the outcome unknown to SandRun.
+			result := httptest.NewRecorder()
+			fake.Server.Config.Handler.ServeHTTP(result, r)
+			if result.Code != http.StatusOK {
+				t.Errorf("first claim status = %d, want 200", result.Code)
+			}
+			claimStarted <- time.Now()
+			select {
+			case <-r.Context().Done():
+			case <-respond:
+				http.Error(w, "claim outcome unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	opts := layers.Options{Devin: devin.Options{BaseURL: server.URL, WatchRefreshInterval: refresh}}
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts)
+	w.full()
+	start := receiveDevinWatchTime(t, opened, "initial watch")
+	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+	fake.AddSession(sid, true)
+	claim := receiveDevinWatchTime(t, claimStarted, "the held claim")
+	list := receiveDevinWatchTime(t, relisted, "the relist with the claim still held")
+	if elapsed := list.Sub(start); claim.After(list) || elapsed > refresh+500*time.Millisecond {
+		t.Fatalf("claim began %s after the watch and the relist began after %s", claim.Sub(start), elapsed)
+	}
+	var pendingID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT request_id FROM pending_agent_claims
+		WHERE organization_id = $1 AND vendor_request_id = $2`, w.org.ID, sid).Scan(&pendingID); err != nil {
+		t.Fatalf("read the durable pending claim after relisting: %v", err)
+	}
+	if phase, acceptor := fake.State(sid); phase != "claimed" || acceptor != "sandrun-"+pendingID || claims.Load() != 1 {
+		t.Fatalf("in-flight claim: phase %s, acceptor %q, attempts %d", phase, acceptor, claims.Load())
+	}
+	close(respond)
+	eventually(t, "pending claim cleanup after the ambiguous response", func() bool {
+		var pending bool
+		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE request_id = $1)`, pendingID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		return !pending
+	})
+	fake.ExpireClaim(sid)
+	req := w.requestBySource(t, sid)
+	w.env.Stop()
+	if phase, acceptor := fake.State(sid); req.GetRequestId() == pendingID || phase != "claimed" || acceptor != "sandrun-"+req.GetRequestId() {
+		t.Fatalf("recovered claim: request %s, phase %s, acceptor %q", req.GetRequestId(), phase, acceptor)
+	}
+	if count := fake.ReleaseAttempts(sid); count != 0 || claims.Load() != 2 {
+		t.Fatalf("claim attempts = %d, release attempts = %d, want 2 and 0", claims.Load(), count)
+	}
+	var count int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM requests WHERE organization_id = $1`, w.org.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("persisted requests = %d, want one, error %v", count, err)
+	}
+	t.Logf("relisted after %s with the original claim in flight, then recovered one request after claim expiry", list.Sub(start))
+}
+
 func TestDevinWatchDefaultPagination(t *testing.T) {
 	t.Parallel()
 	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")

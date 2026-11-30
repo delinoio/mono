@@ -189,13 +189,48 @@ func (v *Vendor) outpostID(ctx context.Context, c *vendorhttp.Client, name strin
 }
 
 func (v *Vendor) Watch(ctx context.Context, w *agent.Watch) {
-	w.Run(ctx, func() error { return v.watchSession(ctx, w) })
+	var handler watchEventHandler
+	w.Run(ctx, func() error { return v.watchSession(ctx, w, &handler) })
+	if handler.done != nil {
+		<-handler.done
+	}
+}
+
+// watchEventHandler runs at most one stream event across all watch sessions.
+// Rotation stops waiting for the event, but its claim and cleanup still use
+// the watcher and lease contexts. Only the watcher reads or writes done.
+type watchEventHandler struct {
+	done <-chan struct{}
+}
+
+func (h *watchEventHandler) wait(ctx context.Context) error {
+	if h.done != nil {
+		select {
+		case <-h.done:
+			h.done = nil
+		case <-ctx.Done():
+		}
+	}
+	return ctx.Err()
+}
+
+func (h *watchEventHandler) run(ctx context.Context, handle func()) error {
+	if err := h.wait(ctx); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	h.done = done
+	go func() {
+		defer close(done)
+		handle()
+	}()
+	return h.wait(ctx)
 }
 
 // watchSession resolves the outpost, lists its pending sessions, admits each one,
 // and follows the watch stream from the list's cursor until scheduled rotation
 // or a failure.
-func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
+func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, handler *watchEventHandler) error {
 	c, err := v.api(ctx, w.In)
 	if err != nil {
 		return err
@@ -216,6 +251,13 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		var page entryPage
 		if err := c.Do(ctx, "list_queue", http.MethodGet, "/opbeta/outposts/devins", q, nil, &page); err != nil {
 			return err
+		}
+		// Fetch the new list on schedule, then apply it in order after any
+		// in-flight event from the previous stream.
+		if len(page.Items) > 0 {
+			if err := handler.wait(ctx); err != nil {
+				return err
+			}
 		}
 		_, used := usedCursors[page.Cursor]
 		stalled := page.HasNextPage && (page.Cursor == "" || used)
@@ -243,10 +285,10 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 			break
 		}
 	}
-	return v.watchQueue(ctx, w, c, outpost, cursor)
+	return v.watchQueue(ctx, w, c, outpost, cursor, handler)
 }
 
-func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, outpost, cursor string) error {
+func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.Client, outpost, cursor string, handler *watchEventHandler) error {
 	q := url.Values{"outpost": {outpost}, "watch": {"true"}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
@@ -268,8 +310,7 @@ func (v *Vendor) watchQueue(ctx context.Context, w *agent.Watch, c *vendorhttp.C
 			w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("event", e.Name))
 			return nil
 		}
-		v.handle(ctx, w, c, outpost, ev.Type, &ev.Object)
-		return nil
+		return handler.run(streamCtx, func() { v.handle(ctx, w, c, outpost, ev.Type, &ev.Object) })
 	})
 	switch {
 	case ctx.Err() != nil:
