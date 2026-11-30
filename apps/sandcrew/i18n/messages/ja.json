@@ -344,6 +344,7 @@
   "push.pausedRetentionExpired": "一時停止中のセッションの保持期間が過ぎたため、セッションが終了しました。",
   "push.bridgeUnsupported": "サポートされていないバージョンのブリッジを使用しているため、セッションが終了しました。",
   "push.attention": "SandCrew のセッションを確認してください。",
+  "chat.diff.lineEndingsChanged": "改行コードが変更されました",
   "chat.diff.finalNewlineAdded": "ファイル末尾の改行を追加",
   "chat.diff.finalNewlineRemoved": "ファイル末尾の改行を削除"
 }

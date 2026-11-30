@@ -345,6 +345,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -694,6 +695,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -1043,6 +1045,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -1392,6 +1395,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -1741,6 +1745,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -2090,6 +2095,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   },
@@ -2439,6 +2445,7 @@
     "messages/push.pausedRetentionExpired": "96cf6c2c7105c0621e762380500050735af6f369be8569caa8f7758ccea53897",
     "messages/push.bridgeUnsupported": "84e42b5b8416446c225c51c8bf0a57ab2a38f2c05e78e1b16deae16e289c711f",
     "messages/push.attention": "694b9273c318523076195a08408ea477b97df2b89ce715af303269ab7c36ef43",
+    "messages/chat.diff.lineEndingsChanged": "0a6d40ea57a44dc16fa94a09e0585d0d02e0b0e4a7773d1c96c33721b5d05846",
     "messages/chat.diff.finalNewlineAdded": "56879eff686046db11e25134b4de4493d08b79c22ee307654e3437415c1b2f90",
     "messages/chat.diff.finalNewlineRemoved": "5c70a4370dddbc0630a661260e31df80829d343f78c79b4cf75aba26b5896c1d"
   }

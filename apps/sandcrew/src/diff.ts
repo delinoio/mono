@@ -13,33 +13,70 @@ export interface DiffLine {
 }
 
 /**
- * Above this many line pairs the diff does not search for common lines and
- * shows the old text as removed and the new text as added, so a large file
- * cannot block the page.
+ * Above this many line pairs, skip the search for common lines. If the
+ * text differs, show the old text as removed and the new text as added.
  */
 export const MAX_DIFF_CELLS = 250_000;
 
-function splitLines(text: string): string[] {
-  if (text === "") return [];
-  return text.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
+enum LineEnding {
+  None,
+  LF,
+  CRLF,
+}
+
+interface TextLine {
+  text: string;
+  ending: LineEnding;
+}
+
+function splitLines(text: string): TextLine[] {
+  const parts = text.split("\n");
+  const lastPart = parts.length - 1;
+  if (parts[lastPart] === "") parts.pop();
+  return parts.map((part, index) => {
+    if (index === lastPart) return { text: part, ending: LineEnding.None };
+    if (part.endsWith("\r")) {
+      return { text: part.slice(0, -1), ending: LineEnding.CRLF };
+    }
+    return { text: part, ending: LineEnding.LF };
+  });
+}
+
+function lineEndingChanged(a: TextLine, b: TextLine): boolean {
+  return (
+    a.ending !== LineEnding.None &&
+    b.ending !== LineEnding.None &&
+    a.ending !== b.ending
+  );
 }
 
 /**
  * A line diff of a tool call `Diff`: the longest common subsequence of the
  * lines, with removed lines before added lines in each changed run. An
- * unset old text (a new file) shows every line as added.
+ * unset old text (a new file) shows every line as added. Compare line endings
+ * on matching lines that each have a terminator.
  */
 export function diffLines(
   oldText: string | undefined,
   newText: string,
-): DiffLine[] {
+): { lines: DiffLine[]; lineEndingsChanged: boolean } {
   const a = splitLines(oldText ?? "");
   const b = splitLines(newText);
+  // Matching text needs no LCS, including files that exceed the cell limit.
+  if (a.length === b.length && a.every(({ text }, i) => text === b[i]!.text)) {
+    return {
+      lines: a.map(({ text }) => ({ kind: DiffLineKind.Same, text })),
+      lineEndingsChanged: a.some((line, i) => lineEndingChanged(line, b[i]!)),
+    };
+  }
   if (a.length * b.length > MAX_DIFF_CELLS) {
-    return [
-      ...a.map((text) => ({ kind: DiffLineKind.Removed, text })),
-      ...b.map((text) => ({ kind: DiffLineKind.Added, text })),
-    ];
+    return {
+      lines: [
+        ...a.map(({ text }) => ({ kind: DiffLineKind.Removed, text })),
+        ...b.map(({ text }) => ({ kind: DiffLineKind.Added, text })),
+      ],
+      lineEndingsChanged: false,
+    };
   }
   // lengths[i][j]: LCS length of a[i:] and b[j:].
   const width = b.length + 1;
@@ -47,7 +84,7 @@ export function diffLines(
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
       lengths[i * width + j] =
-        a[i] === b[j]
+        a[i]!.text === b[j]!.text
           ? lengths[(i + 1) * width + j + 1]! + 1
           : Math.max(
               lengths[(i + 1) * width + j]!,
@@ -55,24 +92,27 @@ export function diffLines(
             );
     }
   }
-  const out: DiffLine[] = [];
+  const lines: DiffLine[] = [];
+  let lineEndingsChanged = false;
   let i = 0;
   let j = 0;
   while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      out.push({ kind: DiffLineKind.Same, text: a[i]! });
+    if (a[i]!.text === b[j]!.text) {
+      lines.push({ kind: DiffLineKind.Same, text: a[i]!.text });
+      lineEndingsChanged ||= lineEndingChanged(a[i]!, b[j]!);
       i++;
       j++;
     } else if (lengths[(i + 1) * width + j]! >= lengths[i * width + j + 1]!) {
-      out.push({ kind: DiffLineKind.Removed, text: a[i]! });
+      lines.push({ kind: DiffLineKind.Removed, text: a[i]!.text });
       i++;
     } else {
-      out.push({ kind: DiffLineKind.Added, text: b[j]! });
+      lines.push({ kind: DiffLineKind.Added, text: b[j]!.text });
       j++;
     }
   }
   for (; i < a.length; i++)
-    out.push({ kind: DiffLineKind.Removed, text: a[i]! });
-  for (; j < b.length; j++) out.push({ kind: DiffLineKind.Added, text: b[j]! });
-  return out;
+    lines.push({ kind: DiffLineKind.Removed, text: a[i]!.text });
+  for (; j < b.length; j++)
+    lines.push({ kind: DiffLineKind.Added, text: b[j]!.text });
+  return { lines, lineEndingsChanged };
 }
