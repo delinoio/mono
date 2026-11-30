@@ -3613,6 +3613,71 @@ func TestFailedPauseAndResumeKeepTheRecordedState(t *testing.T) {
 	}
 }
 
+func TestPauseResumeRetriesAnUnconfirmedRuntimeMove(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pause", "resume"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			pause := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			}
+			resume := func() (*ownsandv1.SandboxStateEntry, error) {
+				return e.m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+			}
+			move, correct, fault := pause, resume, &e.rt.pauseErr
+			if name == "resume" {
+				if _, err := pause(); err != nil {
+					t.Fatal(err)
+				}
+				move, correct, fault = resume, pause, &e.rt.resumeErr
+			}
+
+			before := e.m.StateEntry(id)
+			updates := e.out.count()
+			// Simulate a change that took effect before communication failed.
+			e.rt.mu.Lock()
+			e.rt.paused[id] = name == "pause"
+			e.rt.mu.Unlock()
+			*fault = fmt.Errorf("injected lost reply: %w", vmruntime.ErrStateUncertain)
+			entry, err := move()
+			var ce *CommandError
+			if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+				t.Fatalf("unconfirmed move = %v, %v, want no entry and UNAVAILABLE", entry, err)
+			}
+			if got := e.m.StateEntry(id); !proto.Equal(got, before) || e.out.count() != updates {
+				t.Fatalf("unconfirmed move changed or published the old record: %v, want %v", got, before)
+			}
+			if entry, known := e.m.PauseResumeFenceEntry(id); entry != nil || !known {
+				t.Fatalf("unconfirmed fence = %v, known=%v, want no state", entry, known)
+			}
+			snapID, _ := uuidv7.NewString()
+			snap, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SandboxId: id, SnapshotId: snapID})
+			if snap != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE || e.rt.snapshotCallCount() != 0 {
+				t.Fatalf("snapshot during uncertainty = %v, %v, want UNAVAILABLE before capture", snap, err)
+			}
+
+			*fault = nil
+			_, pauses, resumes := e.rt.vmState(id)
+			entry, err = correct()
+			if err != nil || entry.GetState() != before.GetState() || entry.GetRevision().GetCounter() <= before.GetRevision().GetCounter() {
+				t.Fatalf("corrective command = %v, %v, want the original state with a new revision", entry, err)
+			}
+			paused, gotPauses, gotResumes := e.rt.vmState(id)
+			if paused != (name == "resume") || gotPauses+gotResumes != pauses+resumes+1 {
+				t.Fatalf("corrective command did not settle the runtime: paused=%v, pause calls=%d, resume calls=%d", paused, gotPauses, gotResumes)
+			}
+			if fenced, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(fenced, entry) {
+				t.Fatalf("fence after correction = %v, known=%v, want %v", fenced, known, entry)
+			}
+			if got := e.out.lastEntry(id); !proto.Equal(got, entry) {
+				t.Fatalf("published entry = %v, want %v", got, entry)
+			}
+		})
+	}
+}
+
 // vmState reports the pause and call counters of the fake runtime for a sandbox.
 func (r *fakeRuntime) vmState(id string) (paused bool, pauseCalls, resumeCalls int) {
 	r.mu.Lock()

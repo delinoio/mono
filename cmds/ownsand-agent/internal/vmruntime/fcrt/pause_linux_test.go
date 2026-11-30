@@ -21,6 +21,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -243,6 +244,93 @@ type pauseRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f pauseRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestDirectTransitionReconcilesLostReply(t *testing.T) {
+	t.Parallel()
+	for _, startingState := range []vmAPIState{vmStateRunning, vmStatePaused} {
+		for _, tc := range []struct {
+			name    string
+			applied bool
+			reply   int
+			stall   bool
+		}{
+			{name: "applied", applied: true},
+			{name: "unapplied"},
+			{name: "rejected", reply: http.StatusBadRequest},
+			{name: "readback timed out", applied: true, stall: true},
+		} {
+			t.Run(string(startingState)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := newFlushCheckedRuntime(t)
+				rec := &recorder{}
+				v := startFakeVM(t, r, "s1", rec)
+				v.setPaused(startingState == vmStatePaused)
+				move, requested, target := r.Pause, vmStatePaused, vmStatePaused
+				if startingState == vmStatePaused {
+					move, requested, target = r.Resume, vmStateResumed, vmStateRunning
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				live := startingState
+				var requests []string
+				v.api.hc.Transport = pauseRoundTripper(func(req *http.Request) (*http.Response, error) {
+					requests = append(requests, req.Method+" "+req.URL.Path)
+					if req.Method == http.MethodPatch {
+						var patch vmState
+						if err := json.NewDecoder(req.Body).Decode(&patch); err != nil || patch.State != requested {
+							t.Errorf("PATCH body = %+v, %v, want %s", patch, err, requested)
+						}
+						req.Body.Close()
+						if tc.reply != 0 {
+							return &http.Response{StatusCode: tc.reply, Body: http.NoBody}, nil
+						}
+						if tc.applied {
+							live = target
+						}
+						cancel()
+						return nil, io.ErrUnexpectedEOF
+					}
+					if deadline, ok := req.Context().Deadline(); !ok || time.Until(deadline) > stateRecoveryRequestTimeout {
+						t.Error("readback lacks its own bounded deadline")
+					}
+					if tc.stall {
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					}
+					body := `{"state":"` + string(live) + `"}`
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})
+				err := move(ctx, v)
+				wantPaused := startingState == vmStatePaused
+				switch {
+				case tc.stall:
+					if !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("transition error = %v, want uncertain state after readback timeout", err)
+					}
+				case tc.applied:
+					if err != nil {
+						t.Fatalf("confirmed transition = %v", err)
+					}
+					wantPaused = target == vmStatePaused
+				default:
+					if err == nil || errors.Is(err, vmruntime.ErrStateUncertain) {
+						t.Fatalf("transition error = %v, want a failure with known state", err)
+					}
+				}
+				if v.paused != wantPaused {
+					t.Fatalf("pause flag = %v, want %v", v.paused, wantPaused)
+				}
+				wantRequests := []string{"PATCH /vm"}
+				if tc.reply == 0 {
+					wantRequests = append(wantRequests, "GET /")
+				}
+				if !slices.Equal(requests, wantRequests) {
+					t.Fatalf("API calls = %v, want %v", requests, wantRequests)
+				}
+			})
+		}
+	}
 }
 
 func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
@@ -566,6 +654,32 @@ func TestSnapshotCaptureErrorWinsOverResumeFailure(t *testing.T) {
 	}
 	if got := strings.Join(rec.list(), "\n"); !strings.Contains(got, `"state":"Resumed"`) {
 		t.Fatalf("no resume attempted: %q", got)
+	}
+}
+
+func TestSnapshotCaptureErrorAfterConfirmedResume(t *testing.T) {
+	t.Parallel()
+	r := newFlushCheckedRuntime(t)
+	rec := &recorder{handleAPI: func(w http.ResponseWriter, req *http.Request, body string) {
+		switch {
+		case req.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"state":"Running"}`)
+		case strings.Contains(body, `"Resumed"`):
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			conn.Close()
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}}
+	v := startFakeVM(t, r, "capture", rec)
+	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+	info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
+	if !errors.Is(err, os.ErrNotExist) || info.SourceState != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED || v.paused {
+		t.Fatalf("snapshot = %+v, %v, paused=%v, want the missing disk error and running VM", info, err, v.paused)
 	}
 }
 
