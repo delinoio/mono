@@ -13,16 +13,23 @@ const PUBLIC_ENV_NAMES = [
   "PUBLIC_PADDLE_ENVIRONMENT",
 ] as const;
 
-// Fail the build and the dev server early when the configuration (the API
-// origin, the Logto registration or the Paddle checkout) is not valid. The
-// Rsbuild CLI loads `.env*` files into `process.env` before this file, unless
-// it runs with `--no-env`, which the e2e app command uses.
-// `src/api-origin.ts` and `src/build-config.ts` inline the same validated
-// values into the client bundle.
-readAccountsConfig(process.env);
-
 export default defineConfig({
-  plugins: [pluginReact()],
+  plugins: [
+    pluginReact(),
+    {
+      name: "delino-accounts:build-config",
+      setup(api) {
+        api.modifyEnvironmentConfig(() => {
+          // Preview serves files with their compiled values.
+          if (api.context.action === "preview") {
+            return;
+          }
+
+          readAccountsConfig(process.env);
+        });
+      },
+    },
+  ],
   source: {
     // Always inline the `PUBLIC_*` values from `process.env`. Without the
     // dotenv step (`rsbuild dev --no-env`) the Rsbuild CLI does not expose
