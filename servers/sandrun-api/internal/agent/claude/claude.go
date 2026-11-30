@@ -417,6 +417,7 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 		var err error
 		r, created, err = v.hub.CreateDirectTx(ctx, tx, v, w.In, agent.DirectDemand{
 			VendorRequestID: req.OrderID, Scope: req.SessionID, Marker: clean(reasonPattern, req.SpawnReason),
+			RequiredLinkID: w.OwnSandLinkID,
 			// The work order expires with the spawn request's lease, so
 			// the request cannot wait longer in the queue.
 			MaxQueueWait: v.opts.ExpectedSpawn,
@@ -434,6 +435,8 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 	switch {
 	case errors.Is(err, agent.ErrNoProfile):
 		return reply(HookRetry, "", "no SandRun runner profile serves this Claude Code integration yet")
+	case errors.Is(err, agent.ErrNoActiveLink):
+		return reply(HookRetry, "", "the OwnSand link for this Claude Code orchestrator is no longer active")
 	case err != nil:
 		w.Logger.WarnContext(ctx, "claude_spawn_store_failed", slog.Any("error", err))
 		return reply(HookRetry, "", "SandRun could not store the spawn request")

@@ -237,6 +237,10 @@ func TestCreateDirectDuringProfileChange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			lk, ok, err := w.l.Links.Get(ctx, w.env.DB.Pool, w.org.ID)
+			if err != nil || !ok {
+				t.Fatalf("load OwnSand link: found = %t, error = %v", ok, err)
+			}
 			args := append([]any{w.profileID}, tc.args...)
 			holder := holdTx(t, w.env, tc.change, args...)
 			waiterPID := make(chan int32, 1)
@@ -244,7 +248,9 @@ func TestCreateDirectDuringProfileChange(t *testing.T) {
 			go func() {
 				done <- w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
 					waiterPID <- int32(tx.Conn().PgConn().PID())
-					_, _, err := w.l.Agents.CreateDirectTx(ctx, tx, w.l.Codex, in, agent.DirectDemand{VendorRequestID: "sess_profile_changed"})
+					_, _, err := w.l.Agents.CreateDirectTx(ctx, tx, w.l.Codex, in, agent.DirectDemand{
+						VendorRequestID: "sess_profile_changed", RequiredLinkID: lk.LinkID,
+					})
 					return err
 				})
 			}()
