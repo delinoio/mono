@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
+import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 import { startPortlessProxy } from "./start-portless-proxy.mjs";
 
 const require = createRequire(import.meta.url);
@@ -75,11 +76,13 @@ async function main() {
   }
 }
 
-try {
-  process.exitCode = await main();
-} catch (error) {
-  console.error(
-    JSON.stringify({ event: "root_dev_failed", reason: error.message }),
-  );
-  process.exitCode = 1;
+if (isWorkspaceCli(import.meta)) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(
+      JSON.stringify({ event: "root_dev_failed", reason: error.message }),
+    );
+    process.exitCode = 1;
+  }
 }
