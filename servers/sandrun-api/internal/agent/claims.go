@@ -629,16 +629,24 @@ func canceledBeforeStart(req *work.Request) bool {
 	return req.StartTime == nil && req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
 }
 
-// lost records that SandRun no longer holds the claim. Only a request that
-// is still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
-func (h *Hub) lost(ctx context.Context, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID string) error {
+// lost settles the observed claim after the vendor confirms loss. Only a
+// request still queued under the dispatch lock ends with CANCELED_BY_SOURCE.
+func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Context) (bool, error)) error {
+	orgID, vendor, vendorRequestID := observed.OrganizationID, observed.Vendor, observed.VendorRequestID
 	unlock := h.lockVendorRequest(vendorRequestKey{orgID, vendor, vendorRequestID})
 	defer unlock()
 
+	// Serialize confirmation with admission, which can reclaim the same
+	// request with the same worker ID.
+	confirmed, err := confirm(ctx)
+	if err != nil || !confirmed {
+		return err
+	}
+
 	var canceled *work.Request
-	err := h.inTx(ctx, func(tx pgx.Tx) error {
+	err = h.inTx(ctx, func(tx pgx.Tx) error {
 		c, err := h.latestVendorClaim(ctx, tx, orgID, vendor, vendorRequestID)
-		if err != nil || c == nil {
+		if err != nil || c == nil || c.RequestID != observed.RequestID || c.State != ClaimHeld {
 			return err
 		}
 		req, err := h.engine.LockRequest(ctx, tx, c.RequestID)
@@ -646,7 +654,7 @@ func (h *Hub) lost(ctx context.Context, orgID string, vendor sandrunv1.AgentVend
 			// Retention can remove the request and claim after the lookup.
 			return nil
 		}
-		if err != nil || work.RequestTerminal(req.State) {
+		if err != nil {
 			return err
 		}
 		if err := h.setClaimState(ctx, tx, req.ID, ClaimHeld, ClaimReleased); err != nil {

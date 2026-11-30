@@ -34,6 +34,7 @@ type Fake struct {
 	entries         map[string]*entry
 	order           []string
 	streams         map[int]chan string
+	nextWatchReady  <-chan struct{}
 	nextID          int
 	listTimes       []time.Time
 	failWatch       int
@@ -255,6 +256,8 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = ch
+	ready := f.nextWatchReady
+	f.nextWatchReady = nil
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
@@ -266,6 +269,13 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	fl, _ := w.(http.Flusher)
 	if fl != nil {
 		fl.Flush()
+	}
+	if ready != nil {
+		select {
+		case <-ready:
+		case <-r.Context().Done():
+			return
+		}
 	}
 	for {
 		select {
@@ -281,6 +291,13 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// GateNextWatch lets the next watch queue events before sending them.
+func (f *Fake) GateNextWatch(ready <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextWatchReady = ready
 }
 
 func (f *Fake) broadcastLocked(typ string, e *entry) {
