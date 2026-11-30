@@ -15,6 +15,8 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/vzrt"
 )
 
+const macOSDataVolume = "/System/Volumes/Data"
+
 func cleanupFailedMacOSBuild(run hostRunner, mountPoints func() ([]string, error), build string, logger *slog.Logger, buildErr error) error {
 	switch {
 	case buildErr == nil:
@@ -27,20 +29,20 @@ func cleanupFailedMacOSBuild(run hostRunner, mountPoints func() ([]string, error
 	}
 	// The build context may already be canceled. Cleanup still needs a fresh
 	// attachment inventory before removing staging.
-	if err := removeMacOSBuild(context.Background(), run, mountPoints, build); err != nil {
+	if err := removeMacOSBuild(context.Background(), run, mountPoints, build, logger); err != nil {
 		return errors.Join(buildErr, err)
 	}
 	return buildErr
 }
 
 // The caller holds the image build lock through both the checks and removal.
-func removeMacOSBuild(ctx context.Context, run hostRunner, mountPoints func() ([]string, error), build string) error {
+func removeMacOSBuild(ctx context.Context, run hostRunner, mountPoints func() ([]string, error), build string, logger *slog.Logger) error {
 	info, err := os.Lstat(build)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err == nil {
-		err = checkMacOSBuildUnused(ctx, run, mountPoints, build, info)
+		err = checkMacOSBuildUnused(ctx, run, mountPoints, build, info, logger)
 	}
 	if err != nil {
 		return fmt.Errorf("imagebuild: keeping the macOS build directory %q: %w", build, err)
@@ -48,45 +50,38 @@ func removeMacOSBuild(ctx context.Context, run hostRunner, mountPoints func() ([
 	return os.RemoveAll(build)
 }
 
-func checkMacOSBuildUnused(ctx context.Context, run hostRunner, mountPoints func() ([]string, error), build string, buildInfo os.FileInfo) error {
+func checkMacOSBuildUnused(ctx context.Context, run hostRunner, mountPoints func() ([]string, error), build string, buildInfo os.FileInfo, logger *slog.Logger) error {
 	if !buildInfo.IsDir() {
 		return errors.New("staging path is not a directory")
 	}
+	absBuild, err := filepath.Abs(build)
+	if err != nil {
+		return fmt.Errorf("resolve the staging path: %w", err)
+	}
+	resolvedBuild, err := filepath.EvalSymlinks(absBuild)
+	if err != nil {
+		return fmt.Errorf("resolve the staging path: %w", err)
+	}
+	dataAlias := macOSDataVolume + resolvedBuild
+	if path, ok := strings.CutPrefix(resolvedBuild, macOSDataVolume+"/"); ok {
+		dataAlias = "/" + path
+	}
+	stagingPaths := []string{absBuild, resolvedBuild, dataAlias}
+
 	mounts, err := mountPoints()
 	if err != nil {
 		return fmt.Errorf("read the host mount table: %w", err)
 	}
 	for _, mount := range mounts {
-		if !filepath.IsAbs(mount) {
-			return fmt.Errorf("invalid host mount point %q", mount)
-		}
-		// Compare directory identities to recognize symlinks and alternate
-		// paths to the same directory on the macOS Data volume.
-		for dir := filepath.Clean(mount); ; dir = filepath.Dir(dir) {
-			info, err := os.Stat(dir)
-			if err != nil {
-				return fmt.Errorf("verify host mount point %q: %w", mount, err)
-			}
-			if os.SameFile(info, buildInfo) {
-				return fmt.Errorf("host mount %q is still active; unmount it before retrying", mount)
-			}
-			if filepath.Dir(dir) == dir {
-				break
-			}
+		if err := checkMacOSBuildMount(ctx, mount, buildInfo, stagingPaths, logger); err != nil {
+			return err
 		}
 	}
 
-	disk, err := filepath.Abs(filepath.Join(build, images.MacOSDisk))
-	if err != nil {
-		return fmt.Errorf("resolve the staged disk path: %w", err)
-	}
+	disk := filepath.Join(absBuild, images.MacOSDisk)
 	diskInfo, err := os.Stat(disk)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect the staged disk: %w", err)
-	}
-	resolvedBuild, err := filepath.EvalSymlinks(filepath.Dir(disk))
-	if err != nil {
-		return fmt.Errorf("resolve the staging path: %w", err)
 	}
 	resolvedDisk := filepath.Join(resolvedBuild, images.MacOSDisk)
 
@@ -129,4 +124,71 @@ func checkMacOSBuildUnused(ctx context.Context, run hostRunner, mountPoints func
 		}
 	}
 	return nil
+}
+
+func checkMacOSBuildMount(ctx context.Context, mount string, buildInfo os.FileInfo, stagingPaths []string, logger *slog.Logger) error {
+	if !filepath.IsAbs(mount) {
+		return fmt.Errorf("invalid host mount point %q", mount)
+	}
+
+	path := filepath.Clean(mount)
+	var statErr error
+	var readableParent string
+	// Compare identities to recognize symlinks and alternate paths to the
+	// same directory on the macOS Data volume. Continue past a stat error
+	// because a readable parent can still identify staging.
+	for dir := path; ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		switch {
+		case err != nil:
+			if statErr == nil {
+				statErr = err
+				if macOSMountWithinStaging(path, stagingPaths) {
+					return fmt.Errorf("verify host mount point %q: %w", mount, statErr)
+				}
+			}
+		case os.SameFile(info, buildInfo):
+			if statErr != nil {
+				return fmt.Errorf("verify host mount point %q: %w", mount, statErr)
+			}
+			return fmt.Errorf("host mount %q is still active; unmount it before retrying", mount)
+		case statErr != nil && readableParent == "":
+			readableParent = dir
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+
+	if statErr == nil {
+		return nil
+	}
+	if readableParent == "" {
+		return fmt.Errorf("verify host mount point %q: %w", mount, statErr)
+	}
+	// A symlink in the readable prefix can lead into staging below its
+	// root. Check the remaining path from the symlink's target.
+	resolvedParent, err := filepath.EvalSymlinks(readableParent)
+	if err != nil {
+		return fmt.Errorf("verify host mount point %q: %w", mount, errors.Join(statErr, err))
+	}
+	resolvedMount := filepath.Join(resolvedParent, path[len(readableParent):])
+	if macOSMountWithinStaging(resolvedMount, stagingPaths) {
+		return fmt.Errorf("verify host mount point %q: %w", mount, statErr)
+	}
+	logger.DebugContext(ctx, "skipped unverifiable host mount point", "mount_point", mount, "error", statErr)
+	return nil
+}
+
+func macOSMountWithinStaging(path string, stagingPaths []string) bool {
+	for dir := path; ; dir = filepath.Dir(dir) {
+		for _, staging := range stagingPaths {
+			if strings.EqualFold(dir, staging) {
+				return true
+			}
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }

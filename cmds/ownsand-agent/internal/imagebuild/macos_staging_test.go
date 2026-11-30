@@ -3,10 +3,14 @@
 package imagebuild
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,7 +23,10 @@ const emptyDiskInventory = "<plist><dict><key>images</key><array/></dict></plist
 func TestMacOSStaleBuildRemoval(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
+		aliasRoot bool
 		mountPath string
+		mountList func(t *testing.T, build string) []string
+		wantSkip  bool
 		mountErr  error
 		inventory func(t *testing.T, build string) string
 		infoErr   error
@@ -29,6 +36,70 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		{name: "mount at staging root", mountPath: ".", wantErr: "is still active"},
 		{name: "unavailable mount table", mountErr: errors.New("mount table unavailable"), wantErr: "mount table unavailable"},
 		{name: "inconclusive mount point", mountPath: "vanished", wantErr: "verify host mount point"},
+		{name: "unrelated mount vanished", mountList: func(t *testing.T, _ string) []string {
+			return []string{filepath.Join(t.TempDir(), "elsewhere", "vanished")}
+		}, wantSkip: true},
+		{name: "unrelated mount below an unreadable directory", mountList: func(t *testing.T, _ string) []string {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("requires Unix permissions and a non-root user")
+			}
+			locked := filepath.Join(t.TempDir(), "locked")
+			mount := filepath.Join(locked, "mnt")
+			if err := os.MkdirAll(mount, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(locked, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+			if _, err := os.Stat(mount); !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("mount stat error = %v, want os.ErrPermission", err)
+			}
+			return []string{mount}
+		}, wantSkip: true},
+		{name: "vanished mount below a similarly named sibling", mountPath: "../macos.build-other/vanished", wantSkip: true},
+		{name: "vanished mount below staging in another letter case", mountList: func(_ *testing.T, build string) []string {
+			return []string{filepath.Join(strings.ToUpper(build), "vanished")}
+		}, wantErr: "verify host mount point"},
+		{name: "vanished mount below the resolved staging path", aliasRoot: true, mountList: func(t *testing.T, build string) []string {
+			resolvedBuild, err := filepath.EvalSymlinks(build)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return []string{filepath.Join(resolvedBuild, "vanished")}
+		}, wantErr: "verify host mount point"},
+		{name: "vanished mount below a Data-volume alias", mountList: func(t *testing.T, build string) []string {
+			if runtime.GOOS == "windows" {
+				t.Skip("requires Unix absolute paths")
+			}
+			resolvedBuild, err := filepath.EvalSymlinks(build)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if withoutDataPrefix, ok := strings.CutPrefix(resolvedBuild, macOSDataVolume+"/"); ok {
+				return []string{"/" + withoutDataPrefix + "/vanished"}
+			}
+			return []string{macOSDataVolume + resolvedBuild + "/vanished"}
+		}, wantErr: "verify host mount point"},
+		{name: "vanished mount below a symlink to staging", mountList: func(t *testing.T, build string) []string {
+			return []string{filepath.Join(macOSTestSymlink(t, build), "vanished")}
+		}, wantErr: "verify host mount point"},
+		{name: "vanished mount below a symlink into staging", mountList: func(t *testing.T, build string) []string {
+			return []string{filepath.Join(macOSTestSymlink(t, filepath.Join(build, "mnt")), "vanished")}
+		}, wantErr: "verify host mount point"},
+		{name: "active mount after an unrelated mount vanished", mountList: func(_ *testing.T, build string) []string {
+			return []string{filepath.Join(build+"-other", "vanished"), filepath.Join(build, "mnt")}
+		}, wantSkip: true, wantErr: "is still active"},
+		{name: "relative mount point", mountList: func(*testing.T, string) []string {
+			return []string{"relative"}
+		}, wantErr: "invalid host mount point"},
+		{name: "attached disk after an unrelated mount vanished", mountPath: "../macos.build-other/vanished", wantSkip: true, inventory: func(_ *testing.T, build string) string {
+			return diskInfoPlist(filepath.Join(build, images.MacOSDisk), "/dev/disk4")
+		}, wantErr: "is still attached"},
 		{name: "attached without a mount", inventory: func(_ *testing.T, build string) string {
 			return diskInfoPlist(filepath.Join(build, images.MacOSDisk), "/dev/disk4")
 		}, wantErr: "is still attached"},
@@ -81,7 +152,11 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			build := filepath.Join(t.TempDir(), "macos.build")
+			root := t.TempDir()
+			if tc.aliasRoot {
+				root = macOSTestSymlink(t, root)
+			}
+			build := filepath.Join(root, "macos.build")
 			sentinel := filepath.Join(build, "mnt", "sentinel")
 			if err := os.MkdirAll(filepath.Dir(sentinel), 0o700); err != nil {
 				t.Fatal(err)
@@ -94,12 +169,14 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			mounts := func() ([]string, error) {
-				if tc.mountPath == "" {
-					return nil, tc.mountErr
-				}
-				return []string{filepath.Join(build, tc.mountPath)}, nil
+			var mountPaths []string
+			switch {
+			case tc.mountList != nil:
+				mountPaths = tc.mountList(t, build)
+			case tc.mountPath != "":
+				mountPaths = []string{filepath.Join(build, tc.mountPath)}
 			}
+			mounts := func() ([]string, error) { return mountPaths, tc.mountErr }
 			run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
 				if name != hdiutilPath || strings.Join(args, " ") != "info -plist" {
 					t.Fatalf("unexpected host tool: %s %v", name, args)
@@ -112,7 +189,26 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 				}
 				return []byte(emptyDiskInventory), tc.infoErr
 			}
-			err := removeMacOSBuild(t.Context(), run, mounts, build)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			err := removeMacOSBuild(t.Context(), run, mounts, build, logger)
+			if tc.wantSkip {
+				var record struct {
+					Level      string `json:"level"`
+					Message    string `json:"msg"`
+					MountPoint string `json:"mount_point"`
+					Error      string `json:"error"`
+				}
+				if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+					t.Fatalf("decode skipped mount log: %v (log %q)", err, logs.String())
+				}
+				if record.Level != "DEBUG" || record.Message != "skipped unverifiable host mount point" ||
+					record.MountPoint != mountPaths[0] || record.Error == "" {
+					t.Fatalf("unexpected skipped mount log: %+v", record)
+				}
+			} else if logs.Len() != 0 {
+				t.Fatalf("unexpected log: %s", logs.String())
+			}
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), strconv.Quote(build)) {
 					t.Fatalf("cleanup error = %v, want quoted staging path %q and %q", err, build, tc.wantErr)
@@ -130,4 +226,16 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 			}
 		})
 	}
+}
+
+func macOSTestSymlink(t *testing.T, target string) string {
+	t.Helper()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(target, alias); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	return alias
 }

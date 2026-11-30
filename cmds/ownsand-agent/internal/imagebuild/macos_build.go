@@ -18,7 +18,7 @@ func withMacOSBuildDir(ctx context.Context, dir string, opts Options, logger *sl
 	if err := protectStagingInputs(build, stagingInput{"--ipsw", opts.IPSW}, stagingInput{"--guest-binary", opts.GuestBinary}); err != nil {
 		return err
 	}
-	if err := removeMacOSBuild(ctx, run, mountPoints, build); err != nil {
+	if err := removeMacOSBuild(ctx, run, mountPoints, build, logger); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(build, 0o700); err != nil {
