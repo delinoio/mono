@@ -267,6 +267,10 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 	} else {
 		results, err = provider.UpTo(ctx, maxVersion)
 	}
+	var partial *goose.PartialError
+	if errors.As(err, &partial) {
+		results = partial.Applied
+	}
 	for _, r := range results {
 		if r.Error != nil {
 			continue

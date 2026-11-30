@@ -3,7 +3,9 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pressly/goose/v3"
 )
 
 func TestOpenInvalidDatabaseURL(t *testing.T) {
@@ -181,6 +184,77 @@ func TestMigrateTwice(t *testing.T) {
 		if err := d.Pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil || !exists {
 			t.Errorf("table %s: %v %v", table, exists, err)
 		}
+	}
+}
+
+func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		maxVersion int64
+	}{
+		{name: "up"},
+		{name: "up to version 11", maxVersion: 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 9))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(d.Close)
+
+			// Migration 10 can commit, but migration 11 tries to add this column.
+			if _, err := d.Pool.Exec(ctx, "ALTER TABLE runners ADD COLUMN sponsor_request_id uuid"); err != nil {
+				t.Fatalf("create conflicting column: %v", err)
+			}
+
+			for run := 1; run <= 2; run++ {
+				var logs bytes.Buffer
+				logger := slog.New(slog.NewJSONHandler(&logs, nil))
+				if tc.maxVersion == 0 {
+					err = d.Migrate(ctx, logger)
+				} else {
+					err = d.MigrateUpTo(ctx, logger, tc.maxVersion)
+				}
+				var partial *goose.PartialError
+				if !errors.As(err, &partial) || errors.Unwrap(err) != partial || partial.Failed.Source.Version != 11 {
+					t.Fatalf("run %d: migration error = %v, want wrapped Goose failure at version 11", run, err)
+				}
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) || pgErr.Code != "42701" {
+					t.Fatalf("run %d: migration error = %v, want PostgreSQL duplicate_column", run, err)
+				}
+
+				var version int64
+				if err := d.Pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+					t.Fatalf("read migration history: %v", err)
+				}
+				if version != 10 {
+					t.Errorf("run %d: latest committed version = %d, want 10", run, version)
+				}
+
+				var versions []int64
+				decoder := json.NewDecoder(&logs)
+				for decoder.More() {
+					var record struct {
+						Message string `json:"msg"`
+						Version int64  `json:"version"`
+					}
+					if err := decoder.Decode(&record); err != nil {
+						t.Fatalf("decode migration log: %v", err)
+					}
+					if record.Message == "db_migration_applied" {
+						versions = append(versions, record.Version)
+					}
+				}
+				if run == 1 && (len(versions) != 1 || versions[0] != 10) {
+					t.Errorf("first run logged migration versions %v, want [10]", versions)
+				}
+				if run == 2 && len(versions) != 0 {
+					t.Errorf("retry logged migration versions %v, want none", versions)
+				}
+			}
+		})
 	}
 }
 
