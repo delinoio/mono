@@ -18,9 +18,14 @@ import yaml from "js-yaml";
 import { scanMarkdownCode } from "./markdown-code.mjs";
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const normalizeLineEndings = (text) => text.replace(/\r\n/gu, "\n");
 
 export const fingerprint = (text) =>
-  sha256(text.replace(/\r\n/gu, "\n").trim());
+  sha256(
+    normalizeLineEndings(text)
+      .replace(/^(?:[ \t]*\n)+/u, "")
+      .trimEnd(),
+  );
 
 function unitFingerprint({ text, markdown }) {
   return markdown ? fingerprint(text) : sha256(text);
@@ -733,10 +738,10 @@ export async function generate(
   concurrency = DEFAULT_CONCURRENCY,
 ) {
   // A per-checkout lock protects catalogs and state while other apps translate.
-  const lock = join(
-    tmpdir(),
-    `delino-translation-${fingerprint(await realpath(project.root))}.lock`,
+  const lockKey = sha256(
+    normalizeLineEndings(await realpath(project.root)).trim(),
   );
+  const lock = join(tmpdir(), `delino-translation-${lockKey}.lock`);
   try {
     await mkdir(lock);
   } catch (error) {

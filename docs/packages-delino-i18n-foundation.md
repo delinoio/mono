@@ -34,7 +34,7 @@ Each participating app owns these files:
 - `i18n/state.json`: the SHA-256 fingerprint of the source text of each translated unit, per language. The tool writes it.
 - `docs/<lang>/`: for Rspress apps, the Markdown pages. `docs/en/` is the source. Target directories are generated.
 
-The tool hashes each decoded catalog value exactly, including leading and trailing whitespace and line endings. For Markdown, it converts CRLF to LF and trims leading and trailing whitespace before hashing. If an older catalog fingerprint differs from the exact hash, the next successful translation refreshes it.
+The tool hashes each decoded catalog value exactly, including leading and trailing whitespace and line endings. For Markdown, it converts CRLF to LF, removes leading blank lines and trims trailing whitespace before hashing. It keeps the indentation of the first content line because indentation can change Markdown structure. If an older catalog fingerprint differs from the exact hash, the next successful translation refreshes it.
 
 The CLI validates every registry tag with `Intl.getCanonicalLocales` before it reads any catalog. It also rejects tags that are unsafe in catalog paths and duplicate registry entries. It uses each accepted tag as written for paths and language selection.
 
