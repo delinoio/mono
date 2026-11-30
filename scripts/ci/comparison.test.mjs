@@ -268,7 +268,7 @@ function mergeGroupFixture(t) {
   return { ...f, ahead, head };
 }
 
-test("a merge queue run compares the base branch revision of its group", (t) => {
+test("the first merge queue entry compares the base branch revision", (t) => {
   const f = mergeGroupFixture(t);
   const comparison = resolveComparison(
     { GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup, MERGE_GROUP_BASE: f.fork },
@@ -280,9 +280,29 @@ test("a merge queue run compares the base branch revision of its group", (t) => 
     requestedBase: f.fork,
     baseSource: BaseSource.MergeBase,
   });
-  // The documentation-only entry also runs the checks of the Go change that
-  // the queued pull request ahead of it adds.
+  // A comparison from the base branch revision lists every change of the
+  // group, so it also selects the checks of the Go change below the head.
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
+});
+
+test("a later merge queue entry compares the group head of the entry ahead", (t) => {
+  const f = mergeGroupFixture(t);
+  const comparison = resolveComparison(
+    {
+      GITHUB_EVENT_NAME: ComparisonEvent.MergeGroup,
+      MERGE_GROUP_BASE: f.ahead,
+    },
+    f.cwd,
+  );
+  assert.deepEqual(comparison, {
+    base: f.ahead,
+    head: f.head,
+    requestedBase: f.ahead,
+    baseSource: BaseSource.MergeBase,
+  });
+  // The documentation-only entry selects only its own checks; the entry
+  // ahead ran the Go checks of its change.
+  assert.equal(plan(f.cwd, comparison.base, comparison.head).go, false);
 });
 
 test("a merge queue run compares the merge base with a base revision that the group does not contain", (t) => {
